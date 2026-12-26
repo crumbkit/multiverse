@@ -118,6 +118,7 @@ use crate::service::{Backend, Service};
 mod check_task;
 mod command;
 mod container;
+mod copy;
 pub(crate) mod deployed;
 mod env_value;
 mod error;
@@ -146,6 +147,7 @@ mod unit;
 
 use command::CommandKey;
 pub use command::{BadCommand, Command};
+pub use copy::ManifestCopy;
 pub use env_value::EnvValue;
 use error::Errors;
 pub use error::{ManifestError, ManifestProblem};

@@ -1,7 +1,11 @@
 //! `mxv add`, which adds a checkout to a workspace.
 
+use std::path::Path;
+
 use crumbkit::Run;
-use multiverse::{AddOutcome, Cloned, Manifest, Mode};
+use multiverse::{
+    AddOutcome, Cloned, Git, Manifest, ManifestCopy, Mode, Workspace, Workspaces, in_quotes,
+};
 
 use super::ignored::clone_into;
 use super::password_note::password_notes;
@@ -56,20 +60,7 @@ pub(crate) fn add(
     let started = || StartGiven::Add(Box::new(given.clone()));
     let repo = repo_of(args.repo.as_deref(), args.folder.as_deref())?;
     let repo = starting(repo, args.start().as_ref(), 0, started)?;
-    let manifest = match &args.manifest {
-        Some(file) => {
-            let from = match environment.current_dir() {
-                Some(dir) if file.is_relative() => dir.join(file),
-                _ => file.clone(),
-            };
-            let text = Manifest::read_named_unchecked(&from).map_err(RunFailure::manifest)?;
-            workspaces
-                .check_manifest_source(&from, &root.path)
-                .map_err(MxvFailure::from)?;
-            Some(text)
-        }
-        None => None,
-    };
+    let manifest = copied(environment, &workspaces, args, &root.path)?;
     // The record under the lock may differ from the one read before the
     // wait, such as in its ports or volumes, so the checks below read it.
     let (_lock, workspace) = processes::lock_workspace(environment, &workspace)?;
@@ -97,10 +88,15 @@ pub(crate) fn add(
         .into());
     }
     let outcome = workspaces
-        .add(&name, &repo, mode, manifest.as_deref())
+        .add(&name, &repo, mode, manifest.as_ref())
         .map_err(MxvFailure::from)?;
+    let mut not_listed = None;
     let workspace = match outcome {
         AddOutcome::Added(workspace) | AddOutcome::Planned(workspace) => workspace,
+        AddOutcome::AddedUnlisted(workspace) => {
+            not_listed = unlisted(&workspace);
+            workspace
+        }
         AddOutcome::NotFound => {
             return Err(MxvFailure::NotFound {
                 name: name.to_string(),
@@ -168,7 +164,7 @@ pub(crate) fn add(
         }
         _ => Cloned::default(),
     };
-    let warnings = workspace
+    let mut warnings = workspace
         .manifest()
         .map(|manifest| {
             manifest
@@ -176,9 +172,45 @@ pub(crate) fn add(
                 .unwrap_or_default()
         })
         .unwrap_or_else(|error| vec![error.to_string()]);
+    warnings.extend(not_listed);
     let notes = password_notes(workspace.checkouts.last(), mode);
     crate::say(&notes);
     Ok(NewRow::new(&workspace, &root, cloned, None)
         .with_warnings(&warnings)
         .with_notes(&notes))
+}
+
+/// Returns the workspace manifest that `--manifest` names, whose relative path
+/// starts at the current directory, or `None` without the flag. `root` is the
+/// root of the workspaces.
+fn copied(
+    environment: &Environment,
+    workspaces: &Workspaces<Git>,
+    args: &AddArgs,
+    root: &Path,
+) -> Result<Option<ManifestCopy>, crumbkit::Error> {
+    let Some(file) = &args.manifest else {
+        return Ok(None);
+    };
+    let from = match environment.current_dir() {
+        Some(dir) if file.is_relative() => dir.join(file),
+        _ => file.clone(),
+    };
+    let copy = Manifest::read_named_unchecked(&from).map_err(RunFailure::manifest)?;
+    workspaces
+        .check_manifest_source(&from, root)
+        .map_err(MxvFailure::from)?;
+    Ok(Some(copy))
+}
+
+/// Returns the warning that the `AGENTS.md` of `workspace` does not list its
+/// last checkout, which mxv just added.
+fn unlisted(workspace: &Workspace) -> Option<String> {
+    workspace.checkouts.last().map(|added| {
+        format!(
+            "mxv did not find the text that it wrote in {}, so it left that file as it is, and the file does not list the new checkout {}",
+            in_quotes(&workspace.agents_file().display()),
+            in_quotes(&added.name)
+        )
+    })
 }

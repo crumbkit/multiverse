@@ -1,9 +1,9 @@
 //! The tests of an archive of a workspace that started on a branch of its
-//! origin, and of the `AGENTS.md` that an earlier release wrote.
+//! origin, and of an `AGENTS.md` that an earlier release or an `add` wrote.
 
 use super::test_output::with_remove_alone;
 use super::*;
-use crate::workspaces::Start;
+use crate::workspaces::{AddOutcome, Start};
 
 /// Creates the workspace `triage` on the branch `login` of the origin.
 fn created_on_login(setup: &Setup) -> Workspace {
@@ -127,4 +127,32 @@ fn an_edit_of_the_text_of_an_earlier_release_is_the_persons() {
     assert!(archive.root.iter().any(|entry| entry.path == "AGENTS.md"));
     setup.restore();
     assert_eq!(fs::read_to_string(&agents).unwrap(), text);
+}
+
+#[test]
+fn an_archive_after_an_add_keeps_the_lines_of_a_person_and_a_restore_brings_them_back() {
+    for mine in [true, false] {
+        let setup = setup(Kind::Clone);
+        setup.create();
+        let agents = setup.root.join("triage/AGENTS.md");
+        if mine {
+            let text = fs::read_to_string(&agents).unwrap();
+            write(&agents, format!("Top\n{text}End\n"));
+        }
+        let web = crate::testing::fixture_named("web");
+        let outcome = setup
+            .workspaces
+            .add(&name(), &Repo::new(&web.clone), Mode::Change, None)
+            .unwrap();
+        assert!(matches!(outcome, AddOutcome::Added(_)), "{outcome:?}");
+        let text = fs::read_to_string(&agents).unwrap();
+        assert_eq!(text.starts_with("Top\n# Workspace"), mine, "{text}");
+        assert!(text.contains("`web/`"), "{text}");
+        let archive = setup.archive();
+        let carried = archive.root.iter().any(|entry| entry.path == "AGENTS.md");
+        assert_eq!(carried, mine);
+        assert!(!agents.exists());
+        setup.restore();
+        assert_eq!(fs::read_to_string(&agents).unwrap(), text);
+    }
 }

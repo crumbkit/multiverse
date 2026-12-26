@@ -9,6 +9,11 @@ workspace may need to act on.
 
 - multiverse: `AskedSecret` and `SecretFailure` have the field `consumer`, a
   `Consumer`, in place of `unit`, because a task can read a secret too.
+- multiverse: `Workspaces::add`, `create_repos` and `create_with_manifest`,
+  `CreateOptions`, `Manifest::read_named` and `read_named_unchecked`, and
+  `Template`, whose field `text` is now `manifest`, hold a manifest to copy as
+  a `ManifestCopy`, which carries the permission bits of its file.
+  `ManifestCopy::from` takes text alone. `AddOutcome` gains `AddedUnlisted`.
 - multiverse: `Repo` gains the field `start`, `NewOutcome` and `AddOutcome`
   gain `StartRefused`, and `Backend::origin_heads` replaces
   `Backend::remote_default`.
@@ -94,6 +99,15 @@ workspace may need to act on.
 - On a file system that ignores letter case, `mxv new` no longer fails once the
   origin gains a branch whose name differs from a fetched one only in case. When
   git cannot fetch such names, `mxv::mirror::fetch_failed` says why.
+- `mxv add` keeps what you wrote in the workspace's `AGENTS.md`, before and
+  after mxv's own text, and an `add` that fails puts the file back. Before,
+  both replaced the whole file. When `add` cannot find its own text there, it
+  leaves the file as it is, and `warnings` says that it does not list the new
+  checkout.
+- `mxv new --manifest`, `mxv add --manifest` and a template keep the permission
+  bits of the file that they copy, so a manifest that only you can read stays
+  so. Before, the copy got the bits of your umask, usually 0644. A failed
+  `add` puts back the earlier manifest with its bits.
 
 ## [0.18.0] - 2026-12-25
 

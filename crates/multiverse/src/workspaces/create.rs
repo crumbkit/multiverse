@@ -10,6 +10,7 @@ use super::undo::MadeSoFar;
 use super::{Entry, Mode, NewOutcome, Repo, Workspaces};
 use crate::backend::Backend;
 use crate::error::Error;
+use crate::manifest::ManifestCopy;
 use crate::name::WorkspaceName;
 use crate::record::{self, Checkout, HostData, Workspace};
 use crate::store::Created;
@@ -18,9 +19,9 @@ use crate::store::Created;
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct CreateOptions<'a> {
-    /// The text of the workspace manifest, as
+    /// The workspace manifest, as
     /// [`Workspaces::create_with_manifest`] takes it, or `None`.
-    pub manifest: Option<&'a str>,
+    pub manifest: Option<&'a ManifestCopy>,
     /// The data of the host that owns the workspace, or `None`.
     pub host: Option<HostData>,
 }
@@ -28,7 +29,7 @@ pub struct CreateOptions<'a> {
 impl<'a> CreateOptions<'a> {
     /// Returns the options with `manifest` and `host`.
     #[must_use]
-    pub const fn new(manifest: Option<&'a str>, host: Option<HostData>) -> Self {
+    pub const fn new(manifest: Option<&'a ManifestCopy>, host: Option<HostData>) -> Self {
         Self { manifest, host }
     }
 }
@@ -91,7 +92,7 @@ impl<B: Backend> Workspaces<B> {
         name: &WorkspaceName,
         repository: &Path,
         mode: Mode,
-        manifest: Option<&str>,
+        manifest: Option<&ManifestCopy>,
     ) -> Result<NewOutcome, Error> {
         self.create_repos(root, name, &[Repo::new(repository)], mode, manifest)
     }
@@ -117,7 +118,7 @@ impl<B: Backend> Workspaces<B> {
         name: &WorkspaceName,
         repos: &[Repo],
         mode: Mode,
-        manifest: Option<&str>,
+        manifest: Option<&ManifestCopy>,
     ) -> Result<NewOutcome, Error> {
         let options = CreateOptions {
             manifest,

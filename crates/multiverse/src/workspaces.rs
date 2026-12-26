@@ -16,6 +16,8 @@ use crate::record::{HostData, Workspace};
 use crate::store::{Records, Store};
 
 mod add;
+#[cfg(test)]
+mod agents_tests;
 mod clone;
 mod clone_removal;
 #[cfg(test)]
@@ -26,6 +28,7 @@ mod existing;
 #[cfg(test)]
 mod host_tests;
 mod leftover;
+mod listing;
 mod make;
 mod manifest_source;
 #[cfg(test)]

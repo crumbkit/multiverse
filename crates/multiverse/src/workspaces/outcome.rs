@@ -67,6 +67,10 @@ pub enum NewOutcome {
 pub enum AddOutcome {
     /// The checkout was added, and the workspace's record holds it.
     Added(Workspace),
+    /// The checkout was added, and the workspace's record holds it. Its
+    /// `AGENTS.md` does not list it: mxv did not find the text that it wrote
+    /// there, or found it more than once, and left the file as it is.
+    AddedUnlisted(Workspace),
     /// A dry run found nothing in the way, and the workspace is what a run
     /// would make it. The new checkout has no commit.
     Planned(Workspace),

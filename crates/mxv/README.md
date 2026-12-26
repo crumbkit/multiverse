@@ -97,8 +97,16 @@ describes.
 with `mxv::checkout::not_found`, which lists the workspace's folders, when
 the workspace has no such checkout.
 
-`AGENTS.md` lists every checkout with its path and its origin. `show`,
-`status`, `clean`, `remove` and `cd` cover every checkout. `remove`
+`AGENTS.md` lists every checkout with its path and its origin. You can add
+lines of your own before and after the text that mxv wrote there: `add`
+replaces only its own text, also one that an earlier mxv wrote, and keeps
+every other byte and the file's permission bits. When it does not find its own
+text exactly once, such as after an edit inside it, or when `AGENTS.md` is a
+symbolic link, not UTF-8 or larger than 4 MiB, `add` leaves the file as it is,
+adds the checkout, and says in `warnings` that the file does not list it. An
+`add` that fails puts the file back as it was.
+
+`show`, `status`, `clean`, `remove` and `cd` cover every checkout. `remove`
 refuses unpushed commits, commits on a detached head, stashes, submodule
 commits and an origin that cannot be reached in any checkout, and names the
 checkout that holds them.
@@ -2828,6 +2836,12 @@ declares differently, without changing the repository.
    repository's origin.
 3. Nothing, and the workspace reads the repository's `mxv.toml`, if any.
 
+The copy has the read, write and execute bits of the file or the template
+that it comes from, so a manifest that only you can read stays so, and you can
+always read and write the copy. The set-user, set-group and sticky bits are
+left out. Text from something other than a regular file, such as a pipe at
+`/dev/stdin`, gets the bits that your umask gives a new file.
+
 The result's `manifest_from` names the file that `new` copied, and
 `manifest` says which manifest the workspace reads. A dry run reports the
 same and writes nothing.
@@ -3062,8 +3076,9 @@ therefore refuses such a workspace with `mxv::manifest::needed` unless
 afterwards, with paths relative to the workspace's directory, such as
 `cwd = "app"` in place of `cwd = "."`. `add` clones the new checkout,
 checks the merged manifest with that file, and only then copies it into
-the workspace. When the check fails, `add` deletes the new clone, changes
-nothing else, and fails with the manifest's error. mxv never changes the
+the workspace, with the file's permission bits as `new` does. When the check
+fails, `add` deletes the new clone, changes nothing else, and fails with the
+manifest's error. mxv never changes the
 file that `--manifest` names.
 
 `mxv add` writes the record with the new checkout before it clones. When
@@ -3084,7 +3099,8 @@ step says so. mxv does not record the `--manifest` or the `--no-clone` of a
 run that stopped, so in every other case the step leaves them out, and a
 workspace manifest that is there stays. `status`, `show`, `down`, `logs` and `remove`
 keep working. When a resumed `add` fails, it restores the workspace's
-earlier record and deletes the new clone, unless the clone finished and
+earlier record, takes the checkout out of `AGENTS.md` again and deletes the
+new clone, unless the clone finished and
 holds work; then it keeps both and fails with
 `mxv::checkout::resume_blocked`, which names the work.
 

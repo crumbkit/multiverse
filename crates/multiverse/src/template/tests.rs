@@ -52,19 +52,27 @@ fn the_copied_text_has_no_template_table_and_keeps_the_rest_untouched() {
     let template = found(dir.path(), "https://github.com/acme/app")
         .unwrap()
         .unwrap();
-    assert!(!template.text.contains("[template]"), "{}", template.text);
-    assert!(!template.text.contains("origins"), "{}", template.text);
     assert!(
-        template.text.contains("[app]\nname = \"app\"\n"),
+        !template.manifest.text().contains("[template]"),
         "{}",
-        template.text
+        template.manifest.text()
     );
     assert!(
-        template.text.starts_with("ports = [\"web\"]\n"),
+        !template.manifest.text().contains("origins"),
         "{}",
-        template.text
+        template.manifest.text()
     );
-    let manifest = Manifest::parse(&template.text, Path::new("/x/mxv.toml")).unwrap();
+    assert!(
+        template.manifest.text().contains("[app]\nname = \"app\"\n"),
+        "{}",
+        template.manifest.text()
+    );
+    assert!(
+        template.manifest.text().starts_with("ports = [\"web\"]\n"),
+        "{}",
+        template.manifest.text()
+    );
+    let manifest = Manifest::parse(template.manifest.text(), Path::new("/x/mxv.toml")).unwrap();
     assert_eq!(manifest.ports, ["web"]);
 }
 
@@ -342,7 +350,7 @@ fn the_copied_text_keeps_the_comments_of_the_template_table() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        template.text,
+        template.manifest.text(),
         "ports = [\"web\"]\n\n# Only for the app.\n\n# The web server.\n[processes.web]\nargv = [\"true\"]\n"
     );
 }

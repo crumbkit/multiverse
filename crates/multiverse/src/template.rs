@@ -44,6 +44,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
+use crate::manifest::ManifestCopy;
 use crate::printable::in_quotes;
 use crate::repo_url::RepoUrl;
 use crate::store;
@@ -63,8 +64,8 @@ pub struct Template {
     /// The template's file.
     pub path: PathBuf,
     /// The template's text without its `[template]` table, which is a
-    /// manifest that parses.
-    pub text: String,
+    /// manifest that parses, with the permission bits of the template's file.
+    pub manifest: ManifestCopy,
 }
 
 /// What [`find`] found in the directory of templates.
@@ -174,7 +175,7 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
     Ok(Found {
         template: matched.pop().map(|read| Template {
             path: read.path,
-            text: read.text,
+            manifest: read.manifest,
         }),
         skipped,
     })

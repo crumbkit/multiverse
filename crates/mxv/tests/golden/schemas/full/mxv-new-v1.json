@@ -120,7 +120,7 @@
           ]
         },
         "warnings": {
-          "description": "The sentences, joined with `; `, for each template that `new`\nskipped because it cannot use it, and for each table of the copied\nmanifest that mxv ignores although its name is close to one of\nmxv's own, or null.",
+          "description": "The sentences, joined with `; `, for each template that `new`\nskipped because it cannot use it, and for each table of the copied\nmanifest that mxv ignores although its name is close to one of\nmxv's own, and the one of `add` when it left `AGENTS.md` as it is,\nso that the file does not list the new checkout, or null.",
           "type": [
             "string",
             "null"

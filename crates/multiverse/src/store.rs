@@ -8,7 +8,8 @@
 //! locks. `store/records.rs` and `store/read_records.rs` keep one JSON
 //! record for each workspace, named after the workspace, in one directory,
 //! and `store/replace.rs` writes a whole file in one step, such as a
-//! record or a workspace's `AGENTS.md`.
+//! record or a workspace's `AGENTS.md`. `store/kept.rs` holds what was at a
+//! path before such a write, so a command that fails can put it back.
 //!
 //! The advisory locks keep two mxv commands from starting
 //! or stopping one workspace's app, or allocating ports, at the same time.
@@ -36,6 +37,7 @@ use crate::clock;
 use crate::error::Error;
 
 mod digest;
+mod kept;
 mod listing;
 mod read_records;
 mod records;
@@ -44,10 +46,13 @@ mod replace;
 mod tests;
 
 pub(crate) use digest::{file_digest, hex_digest};
+pub(crate) use kept::Kept;
 pub(crate) use listing::{entries_if_present, relative_entry};
 pub use read_records::{MOST_RECORD_BYTES, Records};
 pub use records::{Created, Store};
-pub(crate) use replace::{copy_file, replace_file, temp_of, write_file_with, write_from};
+pub(crate) use replace::{
+    copy_file, replace_file, replace_file_as, temp_of, write_file_with, write_from,
+};
 
 /// Reads the whole file at `path`, as [`fs::read`] does.
 ///
