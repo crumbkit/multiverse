@@ -248,7 +248,7 @@ pub(crate) fn app_up(up: &AppUp<'_>, env: impl ChildEnv, until: (Duration, &Canc
         up.file.to_string().into_bytes(),
         "compose up",
         deadline,
-        cancel,
+        (cancel, up.scope.app_name()),
     );
     let mut finished = match ran {
         Ok(finished) => finished,

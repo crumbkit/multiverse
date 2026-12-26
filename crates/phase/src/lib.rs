@@ -47,7 +47,7 @@ mod test_docker;
 #[path = "test_docker/tests.rs"]
 mod test_docker_tests;
 
-pub use crate::cancel::Cancel;
+pub use crate::cancel::{COMPOSE_PATIENCE, Cancel};
 pub use crate::engine::container;
 pub use crate::engine::container::{BadLabelPrefix, LabelPrefix};
 pub use crate::engine::exec::{

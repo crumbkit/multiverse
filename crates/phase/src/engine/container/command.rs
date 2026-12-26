@@ -15,13 +15,14 @@ use std::time::Duration;
 
 use crumbkit_process::{Capture, Input, Outcome, OverLimit, RunOptions, Scope, Zeroizing};
 
-use crate::cancel::Cancel;
+use crate::cancel::{COMPOSE_PATIENCE, Cancel};
 use crate::clock::deadline_in;
 use crate::engine::container::ContainerError as Error;
 use crate::engine::container::compose::ComposeEnv;
 use crate::engine::container::names::ContainerId;
 use crate::engine::probe::{CommandEnd, ProbeExec, run_bounded};
 use crate::exit::exit_status;
+use crate::name::AppName;
 
 mod answer;
 mod child_env;
@@ -46,10 +47,6 @@ pub(crate) const DOCKER: &str = "docker";
 /// whose deadline is its grace plus this.
 pub(crate) const DOCKER_DEADLINE: Duration = Duration::from_secs(30);
 
-/// How long a `docker compose up` may end by itself after the caller
-/// cancelled, so that phase learns whether Docker made a container.
-pub(super) const COMPOSE_PATIENCE: Duration = Duration::from_secs(5);
-
 /// The most bytes of each output stream that a docker command keeps.
 pub(super) const MOST_OUTPUT_BYTES: u64 = 1024 * 1024;
 
@@ -70,7 +67,7 @@ where
     run_program(DOCKER.as_ref(), args, env, operation, deadline)
 }
 
-/// Runs `docker <args>` as [`run`] does, with `input` on its standard
+/// Runs `docker <args>` for `app` as [`run`] does, with `input` on its standard
 /// input, such as a compose file that `docker compose --file -` reads.
 /// Once `cancel` is set, `docker` may end by itself for at most
 /// [`COMPOSE_PATIENCE`], and is stopped with [`Error::Cancelled`] after that.
@@ -82,7 +79,7 @@ pub(super) fn run_input<I, S, E>(
     input: Vec<u8>,
     operation: &'static str,
     deadline: Duration,
-    cancel: &Cancel,
+    (cancel, app): (&Cancel, &AppName),
 ) -> Result<Finished, Error>
 where
     I: IntoIterator<Item = S>,
@@ -97,7 +94,7 @@ where
         operation,
         Until {
             deadline,
-            cancel: OnCancel::Within(cancel, COMPOSE_PATIENCE),
+            cancel: OnCancel::Within(cancel, app),
         },
     )
 }
@@ -158,9 +155,10 @@ enum OnCancel<'a> {
     Ignored,
     /// The flag stops the command at once.
     AtOnce(&'a Cancel),
-    /// The command, which leads a process group of its own, may end by itself
-    /// for this long after the flag is set, and is stopped then.
-    Within(&'a Cancel, Duration),
+    /// The command, which runs for this app and leads a process group of its
+    /// own, may end by itself for [`COMPOSE_PATIENCE`] after the flag is set,
+    /// and is stopped then.
+    Within(&'a Cancel, &'a AppName),
 }
 
 /// Runs `<program> <args>`, where `program` is the `docker` program, as
@@ -235,8 +233,8 @@ where
     let ran = match cancel {
         OnCancel::Ignored => run(options),
         OnCancel::AtOnce(cancel) => run(options.cancel(cancel.runs())),
-        OnCancel::Within(cancel, patience) => {
-            cancel.patiently(patience, |late| run(options.cancel(late)))
+        OnCancel::Within(cancel, app) => {
+            cancel.patiently(app, COMPOSE_PATIENCE, |late| run(options.cancel(late)))
         }
     };
     let finished = ran.map_err(|error| run_failure(operation, deadline, error))?;

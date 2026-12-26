@@ -20,6 +20,12 @@
 mod grants;
 #[path = "support/git.rs"]
 mod support;
+#[path = "support/terminal.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests start `script` themselves, so that they can interrupt what it runs"
+)]
+mod terminal;
 #[path = "support/ports.rs"]
 mod test_ports;
 
@@ -28,7 +34,7 @@ use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
@@ -92,6 +98,7 @@ case "$1 $2" in
   if [ -e block ]; then
     touch "creating/$name"
     echo $$ > client
+    echo $PPID > parent
     touch asked
     read -r _ < pipe
     rm -f "creating/$name"
@@ -463,7 +470,7 @@ fn the_first_down_removes_a_container_that_appears_while_it_looks() {
     }
     // `down` can remove the container at once, so nothing waits to see it.
     fs::write(setup.docker().join("pipe"), "go\n").unwrap();
-    assert_eq!(down.wait().unwrap().code(), Some(0));
+    assert_eq!(end_of(&mut down).code(), Some(0));
     assert_eq!((setup.containers(), setup.removals()), (0, 1));
     assert!(setup.run_records().is_empty());
 }
@@ -550,7 +557,8 @@ const PROMPT: Duration = Duration::from_secs(4);
 /// does.
 fn ctrl_c(up: &Child) {
     let sent = Command::new("kill")
-        .args(["-INT", &format!("-{}", up.id())])
+        // procps sends nothing to a group that no `--` precedes.
+        .args(["-INT", "--", &format!("-{}", up.id())])
         .env("PATH", PATH)
         .status()
         .unwrap();
@@ -562,8 +570,25 @@ fn ctrl_c(up: &Child) {
 fn interrupt(up: &mut Child) -> Duration {
     let pressed = Instant::now();
     ctrl_c(up);
-    assert_ne!(up.wait().unwrap().code(), Some(0));
+    assert_ne!(end_of(up).code(), Some(0));
     pressed.elapsed()
+}
+
+/// Waits for the end of `child`, and kills it when it still runs after
+/// [`MOST_WAIT`], so that a signal which never arrived fails the test soon.
+fn end_of(child: &mut Child) -> ExitStatus {
+    let deadline = Instant::now() + MOST_WAIT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the child still ran after {MOST_WAIT:?}; did its signal arrive?");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 impl Setup {
@@ -575,7 +600,8 @@ impl Setup {
         let mut up = self.up("triage");
         self.wait_for("asked", &mut up);
         ctrl_c(&up);
-        std::thread::sleep(Duration::from_millis(500));
+        // The line says that the signal arrived and that the `up` waits.
+        self.wait_until_said(WAITING);
         assert_eq!(up.try_wait().unwrap(), None, "up did not wait for docker");
         up
     }
@@ -602,12 +628,136 @@ impl Setup {
     }
 }
 
+/// What `up` says when it waits for docker after a signal.
+const WAITING: &str =
+    "Waiting up to 5 seconds for docker to finish with db, so that mxv can remove its container.";
+
+/// What `up` adds for a person who can press Ctrl-C again.
+const AGAIN: &str = " Press Ctrl-C again to stop now.";
+
+impl Setup {
+    /// Returns what the last `up` printed so far.
+    fn said(&self) -> String {
+        fs::read_to_string(self.root().join("up-said")).unwrap()
+    }
+
+    /// Waits until the last `up` has printed `text`, for less time than it
+    /// waits for docker.
+    fn wait_until_said(&self, text: &str) {
+        let deadline = Instant::now() + PROMPT;
+        while !self.said().contains(text) {
+            assert!(Instant::now() < deadline, "up said only {:?}", self.said());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Starts an `up` of `triage` at a terminal, sends it `signal` while
+    /// docker creates its container, lets docker finish once the `up` says
+    /// that it waits, and returns everything that the terminal showed.
+    fn shown_at_a_terminal(&self, signal: &str) -> String {
+        self.workspace("triage");
+        write(&self.docker().join("block"), "");
+        let up = self.command(&["up", "-w", "triage"]);
+        let words: Vec<String> = std::iter::once(up.get_program())
+            .chain(up.get_args())
+            .map(|word| word.to_str().unwrap().to_owned())
+            .collect();
+        let shown = fs::File::create(self.root().join("up-said")).unwrap();
+        let mut script = Command::new("script")
+            .args(terminal::script_args(&words))
+            .current_dir(self.root())
+            .env_clear()
+            .envs(
+                up.get_envs()
+                    .filter_map(|(name, value)| Some((name, value?))),
+            )
+            .stdin(Stdio::piped())
+            .stdout(shown.try_clone().unwrap())
+            .stderr(shown)
+            .spawn()
+            .unwrap();
+        self.wait_for("asked", &mut script);
+        let mxv = fs::read_to_string(self.docker().join("parent")).unwrap();
+        let sent = Command::new("kill")
+            .args([signal, mxv.trim()])
+            .env("PATH", PATH)
+            .status()
+            .unwrap();
+        assert!(sent.success());
+        self.wait_until_said(WAITING);
+        assert_eq!(script.try_wait().unwrap(), None, "up ended before docker");
+        fs::write(self.docker().join("pipe"), "go\n").unwrap();
+        end_of(&mut script);
+        self.said()
+    }
+}
+
+#[test]
+fn an_up_at_a_terminal_says_what_it_waits_for_and_what_a_second_ctrl_c_does() {
+    let shown = Setup::new().shown_at_a_terminal("-INT");
+    assert_eq!(
+        shown.matches(&format!("{WAITING}{AGAIN}\r\n")).count(),
+        1,
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn an_up_that_something_terminates_does_not_speak_of_ctrl_c() {
+    let shown = Setup::new().shown_at_a_terminal("-TERM");
+    assert_eq!(
+        shown.matches(&format!("{WAITING}\r\n")).count(),
+        1,
+        "{shown:?}"
+    );
+    assert!(!shown.contains("Press Ctrl-C"), "{shown:?}");
+}
+
+#[test]
+fn a_blocked_standard_error_does_not_hold_a_second_ctrl_c() {
+    let setup = Setup::new();
+    setup.workspace("triage");
+    write(&setup.docker().join("block"), "");
+    // Nobody reads the pipe, and it is full, so every write to it blocks.
+    let (reader, mut full) = std::io::pipe().unwrap();
+    let flags = rustix::fs::fcntl_getfl(&full).unwrap();
+    rustix::fs::fcntl_setfl(&full, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
+    while full.write(&[b'x'; 4096]).is_ok() {}
+    while full.write(b"x").is_ok() {}
+    rustix::fs::fcntl_setfl(&full, flags).unwrap();
+    let mut up = setup
+        .command(&["up", "-w", "triage"])
+        .stdout(Stdio::null())
+        .stderr(full)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    write(&setup.root().join("up-said"), "");
+    setup.wait_for("asked", &mut up);
+    ctrl_c(&up);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(up.try_wait().unwrap(), None, "up did not wait for docker");
+    let took = interrupt(&mut up);
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert!(!setup.client_runs());
+    drop(reader);
+}
+
 #[test]
 fn an_up_after_a_ctrl_c_removes_the_container_that_docker_finishes_within_the_wait() {
     let setup = Setup::new();
     let mut up = setup.interrupted_and_waiting();
+    // The line comes before the `up` ends. No person can press Ctrl-C here,
+    // because standard input is no terminal.
+    assert_eq!(setup.said(), format!("{WAITING}\n"));
     fs::write(setup.docker().join("pipe"), "go\n").unwrap();
-    assert_ne!(up.wait().unwrap().code(), Some(0));
+    assert_ne!(end_of(&mut up).code(), Some(0));
+    assert_eq!(
+        setup.said().matches("Waiting").count(),
+        1,
+        "{}",
+        setup.said()
+    );
     assert_eq!((setup.containers(), setup.removals()), (0, 1));
     setup.assert_down_is_prompt();
 }
@@ -621,7 +771,7 @@ fn an_up_after_a_ctrl_c_settles_a_refusal_that_arrives_within_the_wait() {
         "Error response from daemon: invalid mount config\n",
     );
     fs::write(setup.docker().join("pipe"), "go\n").unwrap();
-    assert_ne!(up.wait().unwrap().code(), Some(0));
+    assert_ne!(end_of(&mut up).code(), Some(0));
     assert_eq!((setup.containers(), setup.removals()), (0, 0));
     setup.assert_down_is_prompt();
 }
@@ -649,6 +799,7 @@ fn a_ctrl_c_during_the_image_pull_leaves_nothing_that_down_waits_for() {
     assert_eq!(setup.status("triage"), "starting");
     let took = interrupt(&mut up);
     assert!(took < PROMPT, "{took:?}");
+    assert!(!setup.said().contains("Waiting"), "{}", setup.said());
     let calls = fs::read_to_string(setup.docker().join("calls")).unwrap();
     assert!(!calls.contains("compose --project-name"), "{calls}");
     let (exit, document) = setup.json(&["archive", "-w", "triage", "--force", "--yes"]);
@@ -679,6 +830,7 @@ fn a_ctrl_c_while_docker_creates_the_container_keeps_it_until_down_removes_it() 
     let took = interrupt(&mut up);
     assert!(took >= Duration::from_secs(4), "{took:?}");
     assert!(took < Duration::from_secs(15), "{took:?}");
+    assert!(setup.said().contains(WAITING), "{}", setup.said());
     assert!(!setup.client_runs());
     let (exit, document) = setup.json(&["down", "-w", "triage"]);
     assert_eq!(exit, 1, "{document}");

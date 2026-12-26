@@ -1,6 +1,8 @@
 #![expect(clippy::disallowed_methods, reason = "the tests read the real clock")]
 
 use super::Cancel;
+use crate::name::AppName;
+use crate::record::testing::app;
 
 #[test]
 fn a_new_cancel_is_not_cancelled() {
@@ -76,7 +78,7 @@ fn patient_child(
     script: &str,
 ) -> (crumbkit_process::Outcome, std::time::Duration) {
     let begun = std::time::Instant::now();
-    let ran = cancel.patiently(patience, |late| {
+    let ran = cancel.patiently(&app("db"), patience, |late| {
         #[expect(
             clippy::disallowed_methods,
             reason = "the test runs a child of its own through the library's runner"
@@ -140,11 +142,31 @@ fn insisting_ends_a_patient_child_and_returns_once_it_is_gone() {
         "{outcome:?}"
     );
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
-    assert_eq!(cancel.patient.state().running, 0);
+    assert!(cancel.patient.state().running.is_empty());
 }
 
 #[test]
 fn a_patient_child_without_a_cancel_ends_at_once() {
     let (_, took) = patient_child(&Cancel::new(), LONG, "exit 0");
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn a_cancel_names_each_app_that_it_waits_for_once_and_only_while_it_waits() {
+    let names = |cancel: &Cancel| -> Vec<String> {
+        cancel.waits_for().iter().map(AppName::to_string).collect()
+    };
+    let cancel = Cancel::new();
+    cancel.patiently(&app("db"), LONG, |_| {
+        cancel.patiently(&app("cache"), LONG, |_| {
+            cancel.patiently(&app("db"), LONG, |_| {
+                assert!(names(&cancel).is_empty(), "nothing is cancelled yet");
+                cancel.cancel();
+                assert_eq!(names(&cancel), ["db", "cache"]);
+            });
+            assert_eq!(names(&cancel), ["db", "cache"]);
+        });
+        assert_eq!(names(&cancel), ["db"]);
+    });
+    assert!(names(&cancel).is_empty(), "every child has ended");
 }

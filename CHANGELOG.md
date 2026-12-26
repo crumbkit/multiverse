@@ -26,9 +26,11 @@ workspace may need to act on.
   volumes while docker may still be creating a container for that workspace.
   Before, they could delete the workspace and leave the container behind.
 - After a Ctrl-C while docker creates or starts a container, `mxv up` and
-  `mxv restart` wait up to 5 seconds for docker and remove the container. A
-  second Ctrl-C ends the wait at once.
-  - mxv-phase: `Cancel::insist` is new.
+  `mxv restart` wait up to 5 seconds for docker and remove the container. They
+  say so on standard error, with the unit's name. A second Ctrl-C ends the wait
+  at once.
+  - mxv-phase: `Cancel::insist`, `Cancel::waits_for` and `COMPOSE_PATIENCE` are
+    new.
 
 ## [0.20.0] - 2026-12-26
 

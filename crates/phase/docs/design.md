@@ -549,7 +549,9 @@ its answer tells whether Docker made a container: `up` then removes a
 container that exists, and takes the hash of one that Docker refused away. It
 runs in a process group of its own, so a Ctrl-C at the terminal does not reach
 it, and phase stops the whole group when the 5 seconds pass or the caller
-insists with `Cancel::insist`. A SIGKILL to the host program, or to its group,
+insists with `Cancel::insist`. phase prints nothing about the wait:
+`Cancel::waits_for` names the apps that it waits for, and the host program
+says so. A SIGKILL to the host program, or to its group,
 does not reach it, and it then runs until Docker answers. A
 deadline that cuts off the wait for a container leaves the app's start
 uncertain, as it does for a host process.

@@ -1621,6 +1621,9 @@ mxv/src/run_failures/unrunnable.rs | words | 1 | server
 mxv/src/run_failures/unrunnable.rs | name | 1 | workspace
 mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( || "the starmap file".to_owned(), |file| multiverse::quoted_path(file).to_string() )
 mxv/src/run_failures/unrunnable.rs | name | 2 | variable
+mxv/src/signals/waiting.rs | words | 1 | containers
+mxv/src/signals/waiting.rs | name | 1 | joined(units)
+mxv/src/signals/waiting.rs | words | 1 | next
 mxv/src/sweep.rs | system | 4 | error
 mxv/src/sweep.rs | name | 1 | merged.join(", ")
 mxv/src/sweep.rs | name | 3 | name

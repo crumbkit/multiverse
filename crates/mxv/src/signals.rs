@@ -16,7 +16,9 @@
 //!
 //! A [`Cancelling`] opens work of a [`Kind`]. While it is open, a signal
 //! that [`cancels`] says cancels that kind records its number and then sets
-//! the work's [`Cancel`], and phase stops what the work started. A second
+//! the work's [`Cancel`], and phase stops what the work started. When phase
+//! still waits for a container's `docker compose`, the `waiting` module says
+//! so on standard error. A second
 //! such signal ends a `docker compose` that phase still waits for, and then
 //! mxv, and leaves the rest running. Any other
 //! signal is noted and leaves mxv waiting for the work, because the work
@@ -38,6 +40,7 @@ use signal_hook::iterator::Signals;
 
 #[cfg(test)]
 mod tests;
+mod waiting;
 
 /// The signals that this module takes, unless mxv started out ignoring
 /// them.
@@ -259,7 +262,10 @@ fn listen(taken: Vec<i32>) {
             for signal in signals.forever() {
                 let decided = act(&mut open(), HELD.load(Ordering::SeqCst), signal);
                 match decided {
-                    Act::Cancel(cancel) => cancel.cancel(),
+                    Act::Cancel(cancel) => {
+                        cancel.cancel();
+                        waiting::tell(&cancel, signal);
+                    }
                     Act::Insist(cancel) => {
                         cancel.insist();
                         end(signal);
