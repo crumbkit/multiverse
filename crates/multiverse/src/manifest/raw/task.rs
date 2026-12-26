@@ -30,7 +30,8 @@ pub(in crate::manifest) struct RawTask {
     /// DYLD_, and with
     /// `needs`, no variable that starts with AWS_ or that a service sets, nor
     /// with a postgres service one that starts with PG. It may list
-    /// AWS_REGION when it needs no dynamodb, s3, sqs, kms or ses service.
+    /// AWS_REGION when it needs no dynamodb, s3, sqs, kms, ses or sts
+    /// service.
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(in crate::manifest) secrets: Vec<Spanned<String>>,

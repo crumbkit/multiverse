@@ -63,10 +63,10 @@ A manifest's `redis` services are database indexes of one Redis or Valkey for ea
 
 ## AWS services
 
-A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each workspace, which phase runs from the host's PATH with no `mxv phase` command in between.
+A manifest's `s3`, `sqs`, `kms`, `ses` and `sts` services share one Rustack for each workspace, which phase runs from the host's PATH with no `mxv phase` command in between.
 
-1. `phase_plan::native::aws_app` in `crates/multiverse/src/phase_plan/native/aws.rs`, which `native.rs` re-exports, plans the host app `mxv-aws`, which runs `rustack` with `GATEWAY_LISTEN` on 127.0.0.1 and the ledger port `mxv-aws`, `SERVICES` set to all four kinds whichever the manifest declares, and the caller's `TMPDIR`, and waits for `/_localstack/health`. Its `inputs` hold the version of `rustack`.
-2. `mxv phase provision` creates the buckets, queues and keys with unsigned HTTP requests (`crates/multiverse/src/provision/resources.rs` and `provision/request.rs`), and nothing for an `ses` service.
+1. `phase_plan::native::aws_app` in `crates/multiverse/src/phase_plan/native/aws.rs`, which `native.rs` re-exports, plans the host app `mxv-aws`, which runs `rustack` with `GATEWAY_LISTEN` on 127.0.0.1 and the ledger port `mxv-aws`, `SERVICES` set to all five kinds whichever the manifest declares, and the caller's `TMPDIR`, and waits for `/_localstack/health`. Its `inputs` hold the version of `rustack` and the list in `SERVICES`, so an mxv that serves another list restarts it.
+2. `mxv phase provision` creates the buckets, queues and keys with unsigned HTTP requests (`crates/multiverse/src/provision/resources.rs` and `provision/request.rs`), and nothing for an `ses` or `sts` service.
 3. `service::variables` in `crates/multiverse/src/service.rs` gives a process each needed kind's endpoint variables, which `ServiceKind::endpoint_variables` names, two for `ses`.
 
 ## `mxv run`

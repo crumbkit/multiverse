@@ -384,6 +384,49 @@ fn a_process_that_needs_ses_gets_both_ses_endpoints_on_the_mxv_aws_port() {
 }
 
 #[test]
+fn a_plain_sts_service_parses() {
+    let manifest =
+        parse("[service.tokens]\nkind = \"sts\"\nenv = { STS_URL = \"{endpoint}\" }\n").unwrap();
+    assert_eq!(manifest.services["tokens"].kind, ServiceKind::Sts);
+    assert_eq!(manifest.ledger_ports(), ["mxv-aws"]);
+    assert_eq!(manifest.service_apps(), ["mxv-aws", "mxv-provision"]);
+}
+
+#[test]
+fn an_sts_service_with_any_resource_key_is_refused_with_its_line() {
+    for resources in [
+        "tables.t = { hash = \"pk:S\" }",
+        "buckets = [\"b\"]",
+        "queues.q = {}",
+        "keys = [\"k\"]",
+    ] {
+        let (line, message) = invalid(&format!("[service.tokens]\nkind = \"sts\"\n{resources}\n"));
+        assert_eq!(line, Some(3), "{resources}");
+        assert!(message.contains("declares no resources"), "{message}");
+    }
+}
+
+#[test]
+fn only_a_process_that_needs_sts_gets_the_sts_endpoint_on_the_mxv_aws_port() {
+    let manifest = parse(
+        "[service.tokens]\nkind = \"sts\"\n\n[service.files]\nkind = \"s3\"\n\n[processes.assumes]\nargv = [\"assumes\"]\nneeds = [\"tokens\"]\n\n[processes.stores]\nargv = [\"stores\"]\nneeds = [\"files\"]\n",
+    )
+    .unwrap();
+    let ports = BTreeMap::from([("mxv-aws".to_owned(), 41_001)]);
+    let variables = |name: &str| {
+        let login = crate::service::Login::of(name, None);
+        manifest.service_variables(&manifest.processes[name], &ports, &login)
+    };
+    let assumes = variables("assumes");
+    assert_eq!(assumes["AWS_ENDPOINT_URL_STS"], "http://127.0.0.1:41001");
+    assert_eq!(assumes["AWS_ACCESS_KEY_ID"], "test");
+    let stores = variables("stores");
+    assert_eq!(stores["AWS_ENDPOINT_URL_S3"], "http://127.0.0.1:41001");
+    assert!(!stores.contains_key("AWS_ENDPOINT_URL_STS"), "{stores:?}");
+    assert_eq!(stores["AWS_ENDPOINT_URL"], "http://127.0.0.1:9");
+}
+
+#[test]
 fn an_inbox_url_outside_an_smtp_service_is_refused_with_its_line() {
     let (line, message) =
         invalid("[service.cache]\nkind = \"redis\"\nenv = { INBOX = \"{inbox_url}\" }\n");
@@ -639,7 +682,7 @@ fn a_process_without_needs_may_set_its_own_aws_variables() {
 const WITHOUT_AWS: [&str; 4] = ["postgres", "mysql", "redis", "smtp"];
 
 /// The kinds whose services give a process the `AWS_` variables.
-const WITH_AWS: [&str; 5] = ["dynamodb", "s3", "sqs", "kms", "ses"];
+const WITH_AWS: [&str; 6] = ["dynamodb", "s3", "sqs", "kms", "ses", "sts"];
 
 /// Returns a manifest with one service of each of `kinds`, named `my-` and
 /// its kind, and the process or task `w` that needs them all and sets, or lists

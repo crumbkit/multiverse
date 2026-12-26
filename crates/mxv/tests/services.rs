@@ -1,7 +1,7 @@
 //! End-to-end tests of a manifest's local AWS services: `up` starts
 //! `mxv-services`, which serves DynamoDB in memory on the host, and
-//! `mxv-aws`, which runs the host's `rustack` for S3, SQS, KMS and SES on
-//! one port, provisions the declared resources, and gives a process that
+//! `mxv-aws`, which runs the host's `rustack` for S3, SQS, KMS, SES and
+//! STS on one port, provisions the declared resources, and gives a process that
 //! needs the services the AWS SDKs' variables. No test needs Docker. The
 //! tests that need Rustack use the `rustack` that the test runner's PATH
 //! holds, and skip with a line that says so when it holds none, unless
@@ -643,6 +643,95 @@ fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
     assert_eq!(messages.len(), 1, "{body}");
     assert_eq!(messages[0]["subject"], "mxv-test-subject", "{body}");
     assert_eq!(messages[0]["source"], "sender@example.test", "{body}");
+}
+
+/// The script of a process that saves its environment and asks STS for a
+/// session with a session tag. Rustack routes the request by the service
+/// that its Authorization header names, and checks no signature.
+const ASSUME: &str = r#"set -e
+env | sort > env.txt
+curl -sSf -X POST "$AWS_ENDPOINT_URL_STS" -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/sts/aws4_request, SignedHeaders=host, Signature=0' -H 'Content-Type: application/x-www-form-urlencoded' -d 'Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A000000000000%3Arole%2Fmxv-test&RoleSessionName=mxv-test&Tags.member.1.Key=mxv-test-tag&Tags.member.1.Value=one' > sts.xml
+echo ready
+trap 'exit 0' TERM
+sleep 600 & wait"#;
+
+/// Returns a manifest with the s3 service of [`FILES`], an sts service and
+/// the process `assumes`, which needs both.
+fn files_and_tokens() -> String {
+    format!(
+        "{FILES}\n[service.tokens]\nkind = \"sts\"\n\n[processes.assumes]\nargv = [\"sh\", \"-c\", {}]\nneeds = [\"files\", \"tokens\"]\nready = {{ log = \"^ready$\", timeout_seconds = 120 }}\n",
+        toml_string(ASSUME)
+    )
+}
+
+#[test]
+fn a_process_that_needs_sts_assumes_a_role_with_a_session_tag_at_the_sts_endpoint() {
+    let Some(rustack) = rustack_directory("a_process_that_needs_sts_assumes_a_role") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-sts", &files_and_tokens(), Some(&rustack));
+
+    setup.up();
+
+    let environment = saved_environment(&setup);
+    let endpoint = ("AWS_ENDPOINT_URL_STS".to_owned(), setup.aws());
+    assert!(environment.contains(&endpoint), "{environment:?}");
+    let session = fs::read_to_string(setup.checkout().join("sts.xml")).unwrap();
+    for element in ["AccessKeyId", "SecretAccessKey", "SessionToken"] {
+        let value = session
+            .split_once(&format!("<{element}>"))
+            .and_then(|(_, rest)| rest.split_once(&format!("</{element}>")))
+            .map(|(value, _)| value);
+        assert!(value.is_some_and(|value| !value.is_empty()), "{session}");
+    }
+}
+
+/// A Rustack built without STS exits at once when `SERVICES` names sts. The
+/// stand-in does what Rustack 0.12.2 built with `--no-default-features
+/// --features s3,sqs,kms,ses` does.
+#[test]
+fn up_with_a_rustack_built_without_sts_fails_and_says_how_to_install_one_with_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let program = dir.path().join("rustack");
+    write(
+        &program,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'rustack 0.12.2'; exit 0; fi\ncase \",$SERVICES,\" in\n*,sts,*) echo \"Error: requested service 'sts' is unknown or not compiled in; see rustack --help\" >&2; exit 1 ;;\nesac\nexec sleep 600\n",
+    );
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let setup = Setup::new("mxvtest-services-no-sts", FILES, Some(dir.path()));
+
+    let (exit, document) = setup.json(&["up", "-w", &setup.name]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+    assert_eq!(document["fields"]["process"], "mxv-aws", "{document}");
+    let repair = document["alternatives"][0]["repair"].as_str().unwrap();
+    assert!(
+        repair.contains("`sts`") && repair.contains("`cargo install --force rustack-cli`"),
+        "{document}"
+    );
+    let log = fs::read_to_string(document["fields"]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("not compiled in"), "{log}");
+}
+
+#[test]
+fn an_sts_service_added_to_a_running_workspace_keeps_mxv_aws_and_its_objects() {
+    let Some(rustack) = rustack_directory("an_sts_service_added_to_a_running_workspace") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-sts-added", FILES, Some(&rustack));
+    setup.up();
+    let object = format!("{}/mxv-test-files/kept.txt", setup.aws());
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
+    assert_eq!(status, "200", "{body}");
+
+    setup.write_manifest(&files_and_tokens());
+    let document = setup.up();
+
+    assert_eq!(row(&document, "assumes")["state"], "running", "{document}");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "kept".to_owned()));
 }
 
 /// Pins Rustack's answer to SESv2, which `AWS_ENDPOINT_URL_SESV2` points
