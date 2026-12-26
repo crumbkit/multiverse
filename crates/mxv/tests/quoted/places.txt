@@ -1809,7 +1809,7 @@ phase/src/plan/check/permissions.rs | name | 1 | process
 phase/src/plan/check/process_problem.rs | name | 2 | port
 phase/src/plan/check/process_problem.rs | name | 1 | process
 phase/src/plan/check/process_problem.rs | system | 1 | status
-phase/src/plan/probe.rs | text | 1 | &self.0
+phase/src/plan/probe/expectation.rs | text | 1 | &self.0
 phase/src/random.rs | value | 1 | byte
 phase/src/record.rs | name | 1 | &self.0
 phase/src/record/docker/error.rs | value | 1 | line.get(..end).unwrap_or_default()
