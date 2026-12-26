@@ -1137,9 +1137,12 @@ the record has a state: `planned`, `running`, `stopping` or `stopped`.
 A container's entry with a plan hash and no id is one that phase asked Docker
 for, or was about to: `up` writes the hash directly before the first
 `docker compose up` of the process. An entry with neither was never asked for,
-as during the pull of its image. When `docker compose up` ends by itself and
-Docker made no container, `up` takes the hash away again. It does not when
-Docker refuses the name, because Docker may be creating a container that an
+as during the pull of its image. When `docker compose up` succeeds, or
+Docker's daemon or Compose refuses it with a text that phase knows as a
+refusal, and Docker made no container, `up` takes the hash away again. It does
+not after any other failure, such as a lost connection, a compose plugin that
+a signal ended or a text that phase does not know. It does not when Docker
+refuses the name either, because Docker may be creating a container that an
 earlier `up` asked for. An asked entry with no id is open while it is
 `planned`, and for two minutes after a stop wrote it as `stopping`. The time is
 the modification time of the record as the operation found it, and a stop

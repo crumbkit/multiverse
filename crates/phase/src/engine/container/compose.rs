@@ -11,7 +11,7 @@ use crate::DockerCause;
 use crate::cancel::Cancel;
 use crate::engine::container::ContainerError as Error;
 use crate::engine::container::command::{
-    ChildEnv, Finished, check, compose_docker_line, message, run_input,
+    ChildEnv, DAEMON_ANSWER, Finished, check, compose_docker_line, message, run_input,
 };
 use crate::engine::container::names::{Scope, ServiceName};
 use crate::engine::container::objects::{image_config, inspect_named};
@@ -153,10 +153,11 @@ pub(crate) struct Ran {
     pub(crate) up: Result<Up, Error>,
     /// Whether Docker creates no container for the command any more, so one
     /// that it does not list does not appear later. It holds when the
-    /// command ended by itself and Docker answered it. It does not hold for
-    /// a command that a cancel, a deadline or a signal ended, for one that
-    /// lost its connection, and for a name conflict, which Docker also
-    /// reports while it still creates a container of that name.
+    /// command succeeded, when Docker's daemon or Compose refused it, as
+    /// [`refused_or_done`] reads from its status and its text, and when there
+    /// is no `docker` program. It does not hold for a name conflict, for a
+    /// command that a cancel, a deadline or a signal ended, or for any other
+    /// failure.
     pub(crate) settled: bool,
 }
 
@@ -246,7 +247,7 @@ pub(crate) fn app_up(up: &AppUp<'_>, env: impl ChildEnv, until: (Duration, &Canc
             };
         }
     };
-    let ended = !cancel.is_cancelled() && ended_by_itself(&finished);
+    let ended = !cancel.is_cancelled() && refused_or_done(&finished);
     if !finished.status.success()
         && let Some(image) = up.runs_as_image_of
     {
@@ -265,36 +266,84 @@ pub(crate) fn app_up(up: &AppUp<'_>, env: impl ChildEnv, until: (Duration, &Canc
     }
 }
 
-/// What a `docker compose up` prints, in lower case, when it ended before
-/// Docker answered its last request, or when Docker may still be creating a
-/// container of the name.
-const UNSETTLED: [&str; 7] = [
+/// The words of an answer of Docker's daemon, in lower case, after which
+/// Docker may still be creating a container: a name conflict, which Docker
+/// also gives while it creates a container of the name, a request that was
+/// cut off, and a proxy that answers in the daemon's place.
+const UNSETTLED: [&str; 15] = [
     "conflict",
     "canceled",
     "cancelled",
     "interrupt",
+    "interrupted",
     "eof",
     "connection",
     "timeout",
+    "timed out",
+    "broken pipe",
+    "deadline exceeded",
+    "bad gateway",
+    "service unavailable",
+    "gateway time-out",
+    "upstream",
 ];
 
-/// The status of a command that ended because of a Ctrl-C.
-const INTERRUPTED: i32 = 130;
+/// What Compose prints when it refuses the compose file or the service,
+/// which it does before it asks Docker for a container.
+const COMPOSE_REFUSALS: [&str; 3] = [
+    "additional properties",
+    "invalid compose project",
+    "no such service",
+];
 
-/// Reports whether `finished` ended with a status of its own, and not
-/// because a signal or a lost connection ended it, as its status and
-/// [`UNSETTLED`] tell. A command that says anything of the kind does not
-/// count.
-fn ended_by_itself(finished: &Finished) -> bool {
+/// The statuses of a `docker compose up` that did not end by itself: 130
+/// after a Ctrl-C, and 255 when a signal such as SIGKILL ended the compose
+/// plugin, whose standard error then holds only its progress.
+const CUT_OFF: [i32; 2] = [130, 255];
+
+/// Reports whether `finished` succeeded, or failed with a refusal after
+/// which Docker creates no container for it. A failure counts only when it
+/// has a status that is not one of [`CUT_OFF`] and its standard error holds
+/// an answer of Docker's daemon without the words of [`UNSETTLED`], or no
+/// answer of the daemon and one of [`COMPOSE_REFUSALS`]. Any other failure
+/// may leave Docker creating the container, one with an unknown text
+/// included.
+fn refused_or_done(finished: &Finished) -> bool {
     if finished.status.success() {
         return true;
     }
-    let said = finished.stderr.to_lowercase();
-    finished
+    let ended = finished
         .status
         .code()
-        .is_some_and(|code| code != INTERRUPTED)
-        && !UNSETTLED.iter().any(|sign| said.contains(sign))
+        .is_some_and(|code| !CUT_OFF.contains(&code));
+    ended
+        && match finished.stderr.split_once(DAEMON_ANSWER) {
+            Some((_, answer)) => !says_unsettled(answer),
+            None => COMPOSE_REFUSALS
+                .iter()
+                .any(|refusal| finished.stderr.contains(refusal)),
+        }
+}
+
+/// Reports whether `answer`, what Docker's daemon answered, holds one of
+/// [`UNSETTLED`] as whole words. A name, a path or an image that contains
+/// such a word, such as the container of a unit called `geofence` or
+/// `connection-pool`, is one word of its own and does not count.
+fn says_unsettled(answer: &str) -> bool {
+    let words: Vec<String> = answer
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.' | '/' | ':' | '@'))
+        .map(|word| {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    UNSETTLED.iter().any(|sign| {
+        let sign: Vec<&str> = sign.split(' ').collect();
+        words
+            .windows(sign.len())
+            .any(|said| said.iter().map(String::as_str).eq(sign.iter().copied()))
+    })
 }
 
 /// Returns what the `docker compose up` of `service` in `scope` that
@@ -330,46 +379,4 @@ fn up_result(scope: &Scope, service: &ServiceName, finished: &Finished) -> Resul
 }
 
 #[cfg(test)]
-mod tests {
-    use std::os::unix::process::ExitStatusExt as _;
-
-    use super::{Finished, ended_by_itself};
-
-    /// Returns a `docker compose up` that ended with the wait status
-    /// `status` and printed `stderr`.
-    fn finished(status: i32, stderr: &str) -> Finished {
-        Finished {
-            status: std::process::ExitStatus::from_raw(status),
-            stdout: String::new(),
-            stderr: stderr.to_owned(),
-        }
-    }
-
-    #[test]
-    fn a_compose_up_that_docker_or_compose_refused_ended_by_itself() {
-        for stderr in [
-            "Error response from daemon: invalid mount config for type \"bind\"",
-            "Error response from daemon: Bind for 127.0.0.1:80 failed: port is already allocated",
-            "services.db additional properties 'x' not allowed",
-        ] {
-            assert!(ended_by_itself(&finished(1 << 8, stderr)), "{stderr}");
-        }
-        assert!(ended_by_itself(&finished(0, "Container db Created")));
-    }
-
-    #[test]
-    fn a_compose_up_that_docker_may_go_on_with_did_not_end_by_itself() {
-        for stderr in [
-            "Error response from daemon: Conflict. The container name \"/db\" is already in use",
-            "context canceled",
-            "unexpected EOF",
-            "read unix docker.sock: connection reset by peer",
-        ] {
-            assert!(!ended_by_itself(&finished(1 << 8, stderr)), "{stderr}");
-        }
-        // A Ctrl-C at the terminal reaches docker too, which exits with 130,
-        // and a kill leaves no exit status.
-        assert!(!ended_by_itself(&finished(130 << 8, "")));
-        assert!(!ended_by_itself(&finished(9, "")));
-    }
-}
+mod tests;

@@ -31,7 +31,7 @@ mod stream;
 pub(crate) use self::answer::message;
 #[cfg(test)]
 pub(super) use self::answer::says_missing;
-pub(super) use self::answer::{Finished, compose_docker_line};
+pub(super) use self::answer::{DAEMON_ANSWER, Finished, compose_docker_line};
 use self::answer::{docker_line, run_failure, timed_out};
 pub(crate) use self::child_env::{ChildEnv, Referenced};
 #[cfg(test)]

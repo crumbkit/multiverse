@@ -424,6 +424,42 @@ fn down_keeps_a_container_that_docker_is_still_creating_and_the_next_down_remove
     assert!(setup.run_records().is_empty());
 }
 
+/// The start of the call with which a stop looks for a container.
+const LOOK: &str = "container inspect --format {{json .Config.Labels}}";
+
+#[test]
+fn the_first_down_removes_a_container_that_appears_while_it_looks() {
+    let setup = Setup::new();
+    setup.interrupted("triage");
+    let looks = || {
+        fs::read_to_string(setup.docker().join("calls"))
+            .unwrap()
+            .lines()
+            .filter(|call| call.starts_with(LOOK))
+            .count()
+    };
+    let before = looks();
+    let mut down = setup
+        .command(&["down", "-w", "triage"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // The second look says that the first one found nothing. A `down` that
+    // looks once ends before it.
+    let deadline = Instant::now() + MOST_WAIT;
+    while looks() < before + 2 {
+        assert!(Instant::now() < deadline, "down never looked again");
+        assert_eq!(down.try_wait().unwrap(), None, "down ended after one look");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // `down` can remove the container at once, so nothing waits to see it.
+    fs::write(setup.docker().join("pipe"), "go\n").unwrap();
+    assert_eq!(down.wait().unwrap().code(), Some(0));
+    assert_eq!((setup.containers(), setup.removals()), (0, 1));
+    assert!(setup.run_records().is_empty());
+}
+
 /// Runs `command`, which deletes the workspace `triage`, while docker may be
 /// creating its container, and again once the wait is over.
 fn deletes_only_after_the_wait(command: &[&str]) {
