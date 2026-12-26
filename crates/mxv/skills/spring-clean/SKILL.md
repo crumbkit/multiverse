@@ -41,8 +41,9 @@ Clean when one of these holds:
    deletes the archives.
 
    Once the person has agreed, run `mxv clean --expire --dry-run` again directly
-   before `mxv clean --expire --yes`. When it names an archive that the person
-   has not seen, show it and ask again before you delete anything.
+   before `mxv clean --expire --yes`. When it would delete an archive that the
+   person did not agree to delete, show it and ask again before you delete
+   anything.
 
    Delete another archive or the data that `mxv repair --orphans` lists only
    when the person asked for that deletion in this session. Run
