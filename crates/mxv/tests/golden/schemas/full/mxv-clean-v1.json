@@ -709,6 +709,19 @@
             "type": "string"
           }
         },
+        "services": {
+          "description": "The directory of the workspace's service data, such as its local\ndatabases, that the run deleted with an expired archive, or would\ndelete, or null when it has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secrets": {
+          "description": "How many Keychain items the run deleted with an expired archive, which\nis 0 on a dry run, because mxv reads no Keychain before it deletes.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
         "ignored": {
           "description": "The ignored files, such as `app/.env`, that the run deleted with an\nexpired archive, or would delete.",
           "type": "array",
@@ -729,6 +742,8 @@
         "skipped",
         "manifest_paths",
         "volumes",
+        "services",
+        "secrets",
         "ignored"
       ]
     },

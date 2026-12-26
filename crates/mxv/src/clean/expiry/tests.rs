@@ -41,6 +41,7 @@ fn due(name: &str, days: u32, ignored: usize, volumes: &[&str]) -> Due {
     Due {
         archive: archive(name, 0, ignored),
         age: DAY * days,
+        services: None,
         volumes: volumes.iter().map(|name| (*name).to_owned()).collect(),
         bytes: 0,
     }
@@ -84,12 +85,13 @@ fn the_question_is_the_approved_line_under_what_goes_with_each_archive() {
     let (spike, billing) = (due("spike", 34, 0, &[]), due("billing", 41, 0, &[]));
     assert_eq!(
         words::question(&[&spike, &billing], DAY * 30),
-        "Delete the archives spike (archived 34d ago) and billing (archived 41d ago), older than retain (30d), with their pins, docker volumes and service data? `mxv restore` cannot bring them back afterwards."
+        "spike: archived 34d ago, longer than retain (30d)\nbilling: archived 41d ago, longer than retain (30d)\nDelete the archives spike (archived 34d ago) and billing (archived 41d ago), older than retain (30d), with their pins, docker volumes and service data, and the secrets saved for their workspaces in the login Keychain? `mxv restore` cannot bring them back afterwards."
     );
-    let spike = due("spike", 34, 2, &["mxv-2b91-db", "mxv-2b91-redis"]);
+    let mut spike = due("spike", 34, 2, &["mxv-2b91-db", "mxv-2b91-redis"]);
+    spike.services = Some("/data/mxv/services/0123".into());
     assert_eq!(
         words::question(&[&spike], DAY * 30),
-        "spike: archived 34d ago, longer than retain (30d)\n  docker volume \"mxv-2b91-db\"\n  docker volume \"mxv-2b91-redis\"\n  ignored file \"app/.env.0\"\n  ignored file \"app/.env.1\"\nDelete the archive spike (archived 34d ago), older than retain (30d), with its pins, docker volumes and service data? `mxv restore` cannot bring it back afterwards."
+        "spike: archived 34d ago, longer than retain (30d)\n  docker volume \"mxv-2b91-db\"\n  docker volume \"mxv-2b91-redis\"\n  service data, such as its local databases\n  ignored file \"app/.env.0\"\n  ignored file \"app/.env.1\"\nDelete the archive spike (archived 34d ago), older than retain (30d), with its pins, docker volumes and service data, and the secrets saved for its workspace in the login Keychain? `mxv restore` cannot bring it back afterwards."
     );
 }
 
@@ -195,6 +197,10 @@ fn every_text_of_the_expiry_names_no_command_that_can_lose_work() {
         words::broken("the archive stopped before it finished"),
         words::nothing(DAY * 30),
         words::OFF.to_owned(),
+        words::with_each(),
+        words::secrets(2),
+        words::unknown("the config file is invalid"),
+        words::kept(DAY * 52, words::GONE),
         words::due(1, DAY * 30),
         words::due(2, DAY * 30),
         words::NEVER_OFF.to_owned(),

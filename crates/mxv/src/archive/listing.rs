@@ -7,7 +7,7 @@ use multiverse::health::{self, Broken, Problem};
 use multiverse::{Archive, ArchiveRecords, ArchiveState, Git};
 
 use super::archives;
-use crate::clean::Expiry;
+use crate::clean::{Expiry, unknown};
 use crate::cli::ListArgs;
 use crate::clock;
 use crate::environment::Environment;
@@ -45,13 +45,18 @@ pub(crate) fn list(
     );
     let shown = args.page.limit().unwrap_or(usize::MAX).min(found.len());
     // Each answer asks git what origin holds, so only the page gets one.
-    let expiry = Expiry::read(environment)?;
+    // The archives do not depend on what decides their expiry, such as the
+    // config file, so a failure there leaves them listed.
+    let expiry = Expiry::read(environment);
     let rows: Vec<WorkspaceRow> = found
         .into_iter()
         .enumerate()
         .map(|(place, (archive, row))| match archive {
             Some(archive) if place < shown && archive.state == ArchiveState::Archived => {
-                row.expiring(expiry.expires(archive))
+                match &expiry {
+                    Ok(expiry) => row.expiring(expiry.expires(archive)),
+                    Err(_) => row,
+                }
             }
             _ => row,
         })
@@ -67,7 +72,10 @@ pub(crate) fn list(
             Recovery::Run(Call::new(&["restore"]).arg("name")),
         ));
     }
-    let listing = args.page.first_of(rows).described("archives");
+    let mut listing = args.page.first_of(rows).described("archives");
+    if let Err(failure) = &expiry {
+        listing = listing.note(crate::question::lines(&unknown(failure)));
+    }
     Ok(next::with(listing, steps))
 }
 

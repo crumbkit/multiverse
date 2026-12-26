@@ -93,6 +93,15 @@ pub(crate) struct CleanRow {
     /// would delete.
     #[row(long)]
     pub(super) volumes: Vec<String>,
+    /// The directory of the workspace's service data, such as its local
+    /// databases, that the run deleted with an expired archive, or would
+    /// delete, or null when it has none.
+    #[row(long)]
+    pub(super) services: Option<String>,
+    /// How many Keychain items the run deleted with an expired archive, which
+    /// is 0 on a dry run, because mxv reads no Keychain before it deletes.
+    #[row(long)]
+    pub(super) secrets: usize,
     /// The ignored files, such as `app/.env`, that the run deleted with an
     /// expired archive, or would delete.
     #[row(long)]
@@ -115,6 +124,8 @@ impl CleanRow {
             skipped: Vec::new(),
             manifest_paths: Vec::new(),
             volumes: Vec::new(),
+            services: None,
+            secrets: 0,
             ignored: Vec::new(),
         }
     }

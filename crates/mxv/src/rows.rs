@@ -104,7 +104,8 @@ pub(crate) struct WorkspaceRow {
     archived: Option<Age>,
     /// The date from which `mxv clean --expire` deletes the archive, or never
     /// with the reason, or null in a row of a workspace that is not archived
-    /// and of an archive that has not finished.
+    /// and of an archive that has not finished, and when mxv cannot read the
+    /// config file.
     expires: Option<Expires>,
     /// The number of commits of an archived workspace that exist only on
     /// this machine, or null in a row of a workspace that is not archived.

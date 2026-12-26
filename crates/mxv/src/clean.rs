@@ -47,7 +47,7 @@ mod tests;
 pub(crate) use archiving::Archiving;
 use candidate::Candidate;
 pub(crate) use candidate::Holder;
-pub(crate) use expiry::Expiry;
+pub(crate) use expiry::{Expiry, WITH_EACH, unknown};
 pub(crate) use row::{CleanRow, CleanState};
 use row::{CleanSummary, from_manifest, workspaces_text};
 pub(crate) use selected::record_name;

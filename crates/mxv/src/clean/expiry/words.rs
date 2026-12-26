@@ -13,6 +13,28 @@ use crate::calls;
 use crate::question::ending::most_of;
 use crate::rows::text_of_problem;
 
+/// What goes with each archive, after `with ` or `go `, for the note and for a
+/// failure's next step.
+pub(crate) const WITH_EACH: &str = "its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain";
+
+/// The line of an archive that has service data.
+const SERVICE_DATA: &str = "  service data, such as its local databases";
+
+/// Returns the line of a dry run and of a run with `--yes` that names what
+/// goes with each archive. mxv reads no Keychain before it deletes, so no line
+/// says whether an archive has saved secrets.
+pub(super) fn with_each() -> String {
+    format!("With each archive go {WITH_EACH}.")
+}
+
+/// Returns the line that counts the `count` secrets that a run deleted.
+pub(super) fn secrets(count: usize) -> String {
+    format!(
+        "mxv deleted {} from the login Keychain.",
+        counted(count, "secret", "secrets")
+    )
+}
+
 /// Returns `length` in days, or in a smaller unit when it is no whole number
 /// of days, such as `30d` or `36h`, so two ages near a month differ.
 pub(super) fn length(length: Duration) -> String {
@@ -51,6 +73,16 @@ pub(super) fn expired(age: Duration, retain: Duration) -> String {
 /// because of `why`.
 pub(super) fn kept(age: Duration, why: &str) -> String {
     format!("archived {} ago, but {why}", age_text(age))
+}
+
+/// The reason of the row of an archive whose record was gone when the run came
+/// to delete it.
+pub(super) const GONE: &str = "it was no longer there, so this run deleted nothing";
+
+/// Returns the note of `mxv list --archived` when `failure`, such as one of
+/// the config file, keeps mxv from knowing when an archive expires.
+pub(super) fn unknown(failure: &str) -> String {
+    format!("mxv cannot tell when an archive expires: {failure}")
 }
 
 /// Returns why the archive `name` does not expire.
@@ -220,16 +252,13 @@ pub(super) fn ignored(archive: &Archive) -> Vec<String> {
         .collect()
 }
 
-/// Returns a line for each archive of `due` that has docker volumes or ignored
-/// files, and below it each volume and the ignored files. Of many ignored
+/// Returns a line for each archive of `due`, and below it each docker volume,
+/// its service data when it has some, and the ignored files. Of many ignored
 /// files it names the first few and counts the others.
 pub(super) fn details(due: &[&Due], retain: Duration) -> Vec<String> {
     let mut lines = Vec::new();
     for one in due {
         let ignored = ignored(&one.archive);
-        if one.volumes.is_empty() && ignored.is_empty() {
-            continue;
-        }
         lines.push(format!(
             "{}: {}",
             one.archive.name,
@@ -240,6 +269,9 @@ pub(super) fn details(due: &[&Due], retain: Duration) -> Vec<String> {
                 .iter()
                 .map(|volume| format!("  docker volume {}", in_quotes(volume))),
         );
+        if one.services.is_some() {
+            lines.push(SERVICE_DATA.to_owned());
+        }
         let shown = most_of(ignored.len());
         lines.extend(
             ignored
@@ -264,14 +296,14 @@ pub(super) fn question(due: &[&Due], retain: Duration) -> String {
         .iter()
         .map(|one| format!("{} (archived {} ago)", one.archive.name, age_text(one.age)))
         .collect();
-    let (archives, its, them) = if names.len() == 1 {
-        ("archive", "its", "it")
+    let (archives, its, workspaces, them) = if names.len() == 1 {
+        ("archive", "its", "workspace", "it")
     } else {
-        ("archives", "their", "them")
+        ("archives", "their", "workspaces", "them")
     };
     let mut lines = details(due, retain);
     lines.push(format!(
-        "Delete the {archives} {}, older than retain ({}), with {its} pins, docker volumes and service data? `mxv restore` cannot bring {them} back afterwards.",
+        "Delete the {archives} {}, older than retain ({}), with {its} pins, docker volumes and service data, and the secrets saved for {its} {workspaces} in the login Keychain? `mxv restore` cannot bring {them} back afterwards.",
         and_list(&names),
         length(retain)
     ));

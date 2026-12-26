@@ -23,8 +23,13 @@ pub(super) const SWEEP_GOES: &str = "the directory, the build output and the doc
 /// What `mxv new` deletes, which sweeps first.
 pub(crate) const SWEPT_FIRST: &str = "unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them";
 
-/// What the expiry of archives deletes.
-pub(crate) const EXPIRY_GOES: &str = "each archive that its dry run names, with its pins, its ignored files, its service data and its docker volumes with the data in them";
+/// Returns what the expiry of archives deletes.
+pub(crate) fn expiry_goes() -> String {
+    format!(
+        "each archive that its dry run names, with {}",
+        crate::clean::WITH_EACH
+    )
+}
 
 /// What the repair of the records of one name can delete.
 pub(crate) const REPAIR_GOES: &str = "what its dry run names: the record, the pins and the copies of ignored files of an archive that it abandons or that a restore rebuilt, or what a stopped restore made";

@@ -187,13 +187,15 @@ fn the_spring_clean_skill_passes_expire_only_in_the_step_that_needs_the_persons_
         "{before}"
     );
     for line in [
-        "Run `mxv clean --expire --dry-run` and show the person each archive it would delete, with its age, its docker volumes and its size, and each archive it keeps, with the reason.",
+        "Run `mxv clean --expire --dry-run` and show the person each archive it would delete, with its age, its size, its docker volumes, its ignored files and its service data, and each archive it keeps, with the reason.",
+        "Say that the secrets saved for the workspace of each archive go too.",
         "Run `mxv clean --expire --yes` only when the person asked in this session to delete the archives the dry run showed.",
         "Otherwise, tell the person to run `mxv clean --expire` in their own terminal, where mxv asks them before it deletes the archives.",
+        "Once the person has agreed, run `mxv clean --expire --dry-run` again directly before `mxv clean --expire --yes`. When it names an archive that the person has not seen, show it and ask again before you delete anything.",
     ] {
         assert!(third.contains(line), "{line}: {third}");
     }
-    assert_eq!(joined.matches("--expire --yes").count(), 1, "{joined}");
+    assert_eq!(joined.matches("--expire --yes").count(), 2, "{joined}");
     assert!(
         after.contains(
             "name the archives older than retain that wait for the person's yes, and their size"

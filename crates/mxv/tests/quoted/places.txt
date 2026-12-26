@@ -1059,11 +1059,13 @@ mxv/src/clean/expiry/words.rs | name | 1 | and_list(&names)
 mxv/src/clean/expiry/words.rs | words | 2 | and_list(&what)
 mxv/src/clean/expiry/words.rs | words | 1 | archives
 mxv/src/clean/expiry/words.rs | number | 1 | count
+mxv/src/clean/expiry/words.rs | number | 1 | counted(count, "secret", "secrets")
 mxv/src/clean/expiry/words.rs | words | 1 | error
 mxv/src/clean/expiry/words.rs | words | 1 | exist
 mxv/src/clean/expiry/words.rs | words | 1 | expired(one.age, retain)
+mxv/src/clean/expiry/words.rs | words | 1 | failure
 mxv/src/clean/expiry/words.rs | number | 1 | ignored.len() - shown
-mxv/src/clean/expiry/words.rs | words | 1 | its
+mxv/src/clean/expiry/words.rs | words | 2 | its
 mxv/src/clean/expiry/words.rs | number | 3 | length(retain)
 mxv/src/clean/expiry/words.rs | words | 2 | name
 mxv/src/clean/expiry/words.rs | words | 1 | need
@@ -1075,6 +1077,7 @@ mxv/src/clean/expiry/words.rs | number | 2 | retain
 mxv/src/clean/expiry/words.rs | number | 2 | seconds / unit
 mxv/src/clean/expiry/words.rs | words | 1 | them
 mxv/src/clean/expiry/words.rs | words | 1 | why
+mxv/src/clean/expiry/words.rs | words | 1 | workspaces
 mxv/src/clean/repair.rs | number | 1 | Size(bytes)
 mxv/src/clean/repair.rs | number | 2 | Size(self.derived_bytes())
 mxv/src/clean/repair.rs | words | 1 | archive::and_list(&parts)

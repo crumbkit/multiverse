@@ -13,7 +13,7 @@ use crumbkit::{Call, Recovery, Then};
 use multiverse::in_quotes;
 
 use super::{ArchiveFailure, Finisher, Given, Holder};
-use crate::caller::EXPIRY_GOES;
+use crate::caller::expiry_goes;
 use crate::failures::steps::{Steps, retry_after};
 use crate::question::seen;
 
@@ -144,7 +144,7 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
         }
         ArchiveFailure::ExpiryChanged { .. } => after_a_look(
             "look at the archives that have expired now",
-            EXPIRY_GOES,
+            &expiry_goes(),
             Given::default(),
             &["clean", "--expire"],
         ),

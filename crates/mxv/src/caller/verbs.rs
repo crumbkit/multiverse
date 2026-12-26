@@ -3,7 +3,7 @@
 //! gave, and what the command deletes or allows.
 
 use super::consequences::{
-    EXPIRY_GOES, FORWARD_ALLOWS, REPAIR_GOES, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes,
+    FORWARD_ALLOWS, REPAIR_GOES, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes, expiry_goes,
     grant_allows, orphans_goes,
 };
 use super::{Caller, add_age, chosen};
@@ -70,7 +70,7 @@ impl Caller {
         if args.expire {
             return Self::Deletes {
                 words: chosen(&[(true, "clean"), (true, "--expire")]),
-                goes: EXPIRY_GOES.to_owned(),
+                goes: expiry_goes(),
                 loses: true,
                 always: None,
             };

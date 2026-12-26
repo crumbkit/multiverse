@@ -39,9 +39,11 @@ mod unpushed;
 
 use modules::module_dirs;
 use run::{
-    Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_with,
-    run_with_input, trimmed,
+    Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_unswayed,
+    run_with, run_with_input, trimmed,
 };
+#[cfg(test)]
+pub(crate) use ssh::with_env;
 pub(crate) use stderr::explanation;
 use stderr::signal;
 use unpushed::origin_refs;

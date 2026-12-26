@@ -15,7 +15,11 @@ use crate::support::{PATH, git};
 const DAY: u64 = 24 * 60 * 60;
 
 /// The question of the approved mockup for one archive.
-const QUESTION: &str = "Delete the archive spike (archived 34d ago), older than retain (30d), with its pins, docker volumes and service data? `mxv restore` cannot bring it back afterwards.";
+const QUESTION: &str = "Delete the archive spike (archived 34d ago), older than retain (30d), with its pins, docker volumes and service data, and the secrets saved for its workspace in the login Keychain? `mxv restore` cannot bring it back afterwards.";
+
+/// The line of a dry run and of a run with `--yes` that names what goes with
+/// every archive.
+const WITH_EACH: &str = "With each archive go its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain.";
 
 /// A kind of work that only an archive holds: the workspace's name, what makes
 /// the work in its checkout, the reason of its row, and its `EXPIRES`.
@@ -180,6 +184,22 @@ impl Setup {
         volume
     }
 
+    /// Gives the archive `name` service data and two secrets in the directory
+    /// that stands in for the login Keychain, and returns both directories.
+    fn data_and_secrets(&self, name: &str) -> (PathBuf, PathBuf) {
+        let record = self.read_record(name);
+        let id = record["workspace_id"].as_str().unwrap();
+        let services = self.root().join("data/mxv/services").join(id);
+        write(&services.join("postgres/PG_VERSION"), "18\n");
+        let secrets = self
+            .root()
+            .join("state/mxv/test-keychain")
+            .join(format!("starmap.mxv-{id}"));
+        write(&secrets.join("web/API_TOKEN"), "a-token");
+        write(&secrets.join("web/SESSION_KEY"), "a-key");
+        (services, secrets)
+    }
+
     fn docker_calls(&self) -> String {
         fs::read_to_string(self.root().join("docker.log")).unwrap_or_default()
     }
@@ -226,11 +246,7 @@ fn clean_all_yes_never_deletes_an_archive() {
 fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
     let setup = Setup::new();
     setup.expired(&[("spike", 34), ("young", 29)]);
-    let services = setup
-        .root()
-        .join("data/mxv/services")
-        .join(setup.read_record("spike")["workspace_id"].as_str().unwrap());
-    write(&services.join("postgres/PG_VERSION"), "18\n");
+    let (services, secrets) = setup.data_and_secrets("spike");
     let id = setup.read_record("spike")["id"]
         .as_str()
         .unwrap()
@@ -243,11 +259,12 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
 
     let shown = question.replace("\r\n", "\n");
     let whole = format!(
-        "spike: archived 34d ago, longer than retain (30d)\n  ignored file \"app/.env\"\n{QUESTION} [y/N]"
+        "spike: archived 34d ago, longer than retain (30d)\n  service data, such as its local databases\n  ignored file \"app/.env\"\n{QUESTION} [y/N]"
     );
     assert!(shown.contains(&whole), "{shown}");
     assert!(!shown.contains("young"), "{shown}");
     assert_eq!(setup.kept(), before, "{rest}");
+    assert!(secrets.join("web/API_TOKEN").is_file());
 
     let (_, rest) = setup.answered("y", &["clean", "--expire"], &[]);
 
@@ -258,6 +275,10 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
     assert!(!setup.record("spike").parent().unwrap().exists());
     assert!(!tar.exists());
     assert!(!services.exists());
+    assert!(!secrets.exists());
+    assert!(rest.contains("mxv deleted 2 secrets"), "{rest}");
+    assert!(!rest.contains("a-token"), "{rest}");
+    assert!(!rest.contains(WITH_EACH), "{rest}");
     assert!(!setup.pins().contains(&id), "{}", setup.pins());
     assert!(!setup.pins().is_empty(), "the pins of young stay");
 }
@@ -593,6 +614,111 @@ fn list_archived_shows_when_each_archive_expires_and_list_does_not() {
     assert!(printed.contains(&date), "{printed}");
     let (_, live) = setup.text(&["list"]);
     assert!(!live.contains("EXPIRES"), "{live}");
+}
+
+#[test]
+fn the_dry_run_and_yes_name_everything_that_goes_with_each_archive() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34), ("billing", 41)]);
+    let (services, secrets) = setup.data_and_secrets("spike");
+    // This archive has nothing of its own to name, and still gets its line.
+    setup.change("billing", |record| {
+        record["ignored"] = serde_json::json!([])
+    });
+    let whole = format!(
+        "billing: archived 41d ago, longer than retain (30d)\nspike: archived 34d ago, longer than retain (30d)\n  service data, such as its local databases\n  ignored file \"app/.env\"\n{WITH_EACH}\n"
+    );
+
+    let (_, printed) = setup.text(&["clean", "--expire", "--dry-run"]);
+    assert!(printed.contains(&whole), "{printed}");
+    assert!(!printed.contains("secrets that"), "{printed}");
+    let (exit, document) = setup.json(&["clean", "--expire", "--dry-run"]);
+    assert_eq!(exit, 0, "{document}");
+    let spike = row(&document, "spike");
+    assert_eq!(spike["services"], services.display().to_string(), "{spike}");
+    assert_eq!(spike["secrets"], 0, "a dry run reads no Keychain: {spike}");
+    assert_eq!(row(&document, "billing")["services"], Value::Null);
+    assert!(secrets.join("web/API_TOKEN").is_file());
+
+    let (exit, printed) = setup.text(&["clean", "--expire", "--yes"]);
+    assert_eq!(exit, 0, "{printed}");
+    assert!(printed.contains(&whole), "{printed}");
+    assert!(printed.contains("mxv deleted 2 secrets"), "{printed}");
+    assert!(!secrets.exists());
+}
+
+#[test]
+fn the_row_of_a_deleted_archive_counts_its_secrets_and_names_its_service_data() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34), ("billing", 41)]);
+    let (services, _) = setup.data_and_secrets("spike");
+
+    let (exit, document) = setup.json(&["clean", "--expire", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let spike = row(&document, "spike");
+    assert_eq!(spike["state"], "deleted");
+    assert_eq!(spike["secrets"], 2, "{spike}");
+    assert_eq!(spike["services"], services.display().to_string(), "{spike}");
+    assert_eq!(row(&document, "billing")["secrets"], 0, "{document}");
+    assert_eq!(row(&document, "billing")["services"], Value::Null);
+    assert!(!document.to_string().contains("a-token"), "{document}");
+}
+
+#[test]
+fn an_archive_that_a_restore_took_during_the_question_is_not_called_deleted() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34)]);
+    let (services, secrets) = setup.data_and_secrets("spike");
+
+    let (_, rest) = setup.answered_after("y", &["clean", "--expire"], &[], || {
+        let (exit, document) = setup.json(&["restore", "spike", "--yes"]);
+        assert_eq!(exit, 0, "{document}");
+    });
+
+    assert!(
+        rest.contains("it was no longer there, so this run deleted nothing"),
+        "{rest}"
+    );
+    assert!(rest.contains("kept"), "{rest}");
+    assert!(rest.contains("mxv freed 0 B."), "{rest}");
+    for word in ["deleting", "app/.env", "docker volume", "secrets"] {
+        assert!(!rest.contains(word), "{word}: {rest}");
+    }
+    assert!(setup.live().contains(&"spike".to_owned()));
+    assert!(services.join("postgres/PG_VERSION").is_file());
+    assert!(secrets.join("web/API_TOKEN").is_file());
+    assert!(setup.checkout("spike").join(".env").is_file());
+}
+
+#[test]
+fn a_bad_config_file_leaves_the_archives_listed_without_their_expiry() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34)]);
+    for (bad, line) in [
+        ("retain = [\n", None),
+        (
+            "clean_idle = \"7d\"\nretain = \"30\"\n",
+            Some("`retain` is refused"),
+        ),
+        ("unknown = 1\n", Some("unknown")),
+    ] {
+        setup.config(bad);
+
+        let (exit, printed) = setup.text(&["list", "--archived"]);
+        assert_eq!(exit, 0, "{printed}");
+        assert!(printed.contains("spike"), "{printed}");
+        assert!(printed.contains("config.toml"), "{printed}");
+        assert!(line.is_none_or(|line| printed.contains(line)), "{printed}");
+        let (exit, document) = setup.json(&["list", "--archived"]);
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(row(&document, "spike")["expires"], Value::Null);
+        // The expiry itself needs the setting, so it still fails.
+        let (exit, document) = setup.json(&["clean", "--expire", "--yes"]);
+        assert_eq!(exit, 1, "{document}");
+        assert_eq!(document["code"], "mxv::config::invalid", "{document}");
+        assert!(setup.record("spike").is_file());
+    }
 }
 
 #[test]

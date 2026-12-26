@@ -4170,9 +4170,12 @@ An archive goes as `mxv remove --archived NAME --delete-volumes` deletes it: its
 record, its pins, its private tar of ignored files, the workspace's docker
 volumes and service data, and the secrets that mxv saved for it. `mxv restore`
 cannot bring it back. One question names every archive with its age, and above
-that line each docker volume and each ignored file that goes; of more than ten
-ignored files of an archive it names five and counts the others. `--yes` answers
-the question, and `--dry-run` prints the same and deletes nothing. The rows are
+that line each docker volume, the service data when there is some, and each
+ignored file that goes; of more than ten ignored files of an archive it names
+five and counts the others. mxv reads no Keychain before it deletes, so it cannot
+say beforehand whether an archive has saved secrets; afterwards the result counts
+those that it deleted. `--yes` answers the question. With it, and with
+`--dry-run`, which deletes nothing, mxv prints the same lines. The rows are
 `deleted` or `would_delete`, with the bytes that the archive's files and service
 data take, and `kept` with the reason. The size of a docker volume is not
 counted.
@@ -4201,17 +4204,27 @@ holds origin's branches and tags as of its last fetch; `mxv new` fetches it. An
 archive of a branch that merged therefore stays until the mirror has fetched the
 merge. A branch that was squashed into another commit and then deleted on origin
 leaves its commits only in the archive, which then never expires. In the other
-direction, a branch that somebody deleted on origin without a merge, after the
-mirror's last fetch, still counts as held by origin, so its last copy can go with
-the archive. An archive of worktrees is compared with the remote-tracking
-branches of `origin` in your repository.
+direction, commits that origin lost after the mirror's last fetch still count as
+held by origin, so their last copy can go with the archive. Origin loses them
+when somebody deletes a branch without a merge, and when somebody force-pushes
+one, such as after a rebase.
+
+An archive of worktrees is compared with the remote-tracking branches of `origin`
+in your repository. A `git fetch` without `--prune` never removes a deleted branch
+from them, so such a branch counts as held until something prunes it. They can
+also name commits that origin never had: when `remote.origin.pushurl` sends your
+pushes to another repository, or when `origin` was pointed at another URL later.
+
+The name of a local branch, or of a tag that names a commit directly, goes with
+the archive when origin holds the commit.
 
 The age comes from the machine's clock. An archive whose time lies ahead of the
 clock does not expire, and a clock that is set ahead makes archives expire
 early, so read the ages in the question.
 
 `mxv list --archived` shows the date in UTC from which an archive expires in
-`EXPIRES`, or `never` and the reason.
+`EXPIRES`, or `never` and the reason. When mxv cannot read the config file, it
+lists the archives without that date and a note names the failure.
 
 ### Cleaning idle workspaces
 

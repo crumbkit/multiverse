@@ -388,7 +388,7 @@ mxv::archive::changed exits 1
   field name = Text("triage")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the archives that have expired now", then: Run(Call { target: Typed(["clean", "--expire", "--dry-run"]), slot: None, root: [] }) }
-  alternative After { repair: "then check that you can do without what goes, because the command deletes each archive that its dry run names, with its pins, its ignored files, its service data and its docker volumes with the data in them", then: Terminal(Call { target: Typed(["clean", "--expire"]), slot: None, root: [] }) }
+  alternative After { repair: "then check that you can do without what goes, because the command deletes each archive that its dry run names, with its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain", then: Terminal(Call { target: Typed(["clean", "--expire"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the workspace as it now stands", then: Retry }

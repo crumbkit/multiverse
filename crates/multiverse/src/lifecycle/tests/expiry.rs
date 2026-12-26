@@ -7,6 +7,7 @@ use std::path::Path;
 use super::*;
 use crate::archive::Held;
 use crate::backend::Backend as _;
+use crate::git::with_env;
 use crate::testing::advance_origin;
 
 /// Returns a setup whose workspaces are clones of a mirror.
@@ -466,23 +467,85 @@ fn a_mirror_without_any_branch_holds_nothing_for_origin() {
     );
 }
 
-#[test]
-fn a_replaced_commit_joins_no_archive_to_origin() {
-    let setup = fresh();
-    let clone = &setup.fixture.clone;
+/// Leaves the archive of a worktree whose commit origin held on the day of
+/// the archive and lost later, and returns the archive and a commit of
+/// origin's `main`.
+fn lost_by_origin(setup: &Setup) -> (Archive, String) {
     let checkout = setup.create().checkouts[0].path.clone();
-    let own = commit(&checkout, "change.txt");
+    commit(&checkout, "change.txt");
     git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
     let archive = setup.archive();
     assert_eq!(archive.checkouts[0].local_only, [] as [String; 0]);
     git(&setup.fixture.origin, &["branch", "-D", "triage"]);
     let main = advance_origin(&setup.fixture);
+    (archive, main)
+}
+
+#[test]
+fn a_replaced_commit_joins_no_archive_to_origin() {
+    let setup = fresh();
+    let clone = &setup.fixture.clone;
+    let (archive, main) = lost_by_origin(&setup);
     git(clone, &["fetch", "--quiet", "--prune", "origin"]);
     // The person's repository shows the archived commit as the parent of a
     // commit of origin, which it is not.
-    git(clone, &["replace", "--graft", &main, &own]);
+    git(
+        clone,
+        &["replace", "--graft", &main, &archive.checkouts[0].commit],
+    );
 
     setup.assert_held(&archive, &[Held::Commits(1)]);
+}
+
+#[test]
+fn a_graft_joins_no_archive_to_origin() {
+    let setup = fresh();
+    let clone = &setup.fixture.clone;
+    let (archive, main) = lost_by_origin(&setup);
+    git(clone, &["fetch", "--quiet", "--prune", "origin"]);
+    let graft = format!("{main} {}\n", archive.checkouts[0].commit);
+    let file = clone.join(".git/info/grafts");
+    write(&file, &graft);
+    setup.assert_held(&archive, &[Held::Commits(1)]);
+
+    // The caller's variable names such a file too.
+    let elsewhere = setup.base.join("grafts");
+    fs::rename(&file, &elsewhere).unwrap();
+    let elsewhere = elsewhere.display().to_string();
+    with_env(&[("GIT_GRAFT_FILE", &elsewhere)], || {
+        setup.assert_held(&archive, &[Held::Commits(1)]);
+    });
+}
+
+#[test]
+fn a_repository_that_the_callers_variables_name_answers_for_no_archive() {
+    let setup = fresh();
+    let clone = &setup.fixture.clone;
+    let (archive, _) = lost_by_origin(&setup);
+    // Another clone still shows the branch that origin lost.
+    let other = setup.base.join("other");
+    git(
+        &setup.base,
+        &[
+            "clone",
+            "--quiet",
+            "--mirror",
+            &clone.display().to_string(),
+            "other",
+        ],
+    );
+    git(clone, &["fetch", "--quiet", "--prune", "origin"]);
+    let other = other.display().to_string();
+
+    for variable in ["GIT_DIR", "GIT_COMMON_DIR"] {
+        with_env(&[(variable, &other)], || {
+            assert_eq!(
+                setup.unexpired(&archive),
+                Some(Unexpired::Holds(vec![Held::Commits(1)])),
+                "{variable}"
+            );
+        });
+    }
 }
 
 #[test]

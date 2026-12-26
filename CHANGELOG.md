@@ -25,7 +25,7 @@ workspace may need to act on.
   nowhere else never expires. `mxv list --archived` shows when each archive
   expires.
   - `mxv clean --json` has the new states `deleted` and `would_delete` and the
-    new fields `volumes` and `ignored`, and `mxv list --json` the new field
+    new fields `volumes`, `ignored`, `services` and `secrets`, and `mxv list --json` the new field
     `expires`.
   - multiverse: `Lifecycle::expire_archive`, `unexpired`, `expiry_records` and
     `archive_bytes`, `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,

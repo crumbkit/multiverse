@@ -200,7 +200,7 @@ mxv list
 - `size`: The bytes that the workspace's directory takes on disk, with each file that has several hard links counted once and no symbolic link followed, or null when `--sizes` was not given.
 - `disposable`: The bytes that the workspace's disposable directories take on disk, such as `target/` and `node_modules/`, which `mxv clean` deletes, or null when `--sizes` was not given.
 - `archived`: How long ago the workspace was archived, or null in a row of a workspace that is not archived.
-- `expires`: The date from which `mxv clean --expire` deletes the archive, or never with the reason, or null in a row of a workspace that is not archived and of an archive that has not finished.
+- `expires`: The date from which `mxv clean --expire` deletes the archive, or never with the reason, or null in a row of a workspace that is not archived and of an archive that has not finished, and when mxv cannot read the config file.
 - `local_only`: The number of commits of an archived workspace that exist only on this machine, or null in a row of a workspace that is not archived.
 - `ignored`: The number of ignored files and links, such as `.env`, that the archive keeps in its private tar, or null in a row of a workspace that is not archived.
 - `ignored_bytes`: The bytes that the ignored files and links in the archive's private tar take, or null in a row of a workspace that is not archived.
@@ -827,6 +827,8 @@ mxv clean --all --dry-run
 - `skipped`: Each path that the disposable set matches and that the run kept, with the reason, such as a directory that holds a `.git` entry.
 - `manifest_paths`: The paths of `paths` that only the repository's own `mxv.toml` declares disposable, which the prompt named.
 - `volumes`: The docker volumes that the run deleted with an expired archive, or would delete.
+- `services`: The directory of the workspace's service data, such as its local databases, that the run deleted with an expired archive, or would delete, or null when it has none.
+- `secrets`: How many Keychain items the run deleted with an expired archive, which is 0 on a dry run, because mxv reads no Keychain before it deletes.
 - `ignored`: The ignored files, such as `app/.env`, that the run deleted with an expired archive, or would delete.
 
 Effects: destructive, idempotent, closed-world.

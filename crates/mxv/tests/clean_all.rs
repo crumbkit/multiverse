@@ -148,6 +148,18 @@ impl Setup {
     /// `script` makes, answers `answer` to its question, and returns what the
     /// terminal showed up to the end of the question, and after it.
     fn answered(&self, answer: &str, args: &[&str], extra: &[(&str, &Path)]) -> (String, String) {
+        self.answered_after(answer, args, extra, || ())
+    }
+
+    /// Runs `mxv` as [`Setup::answered`] does, and calls `meanwhile` while the
+    /// question waits for its answer.
+    fn answered_after(
+        &self,
+        answer: &str,
+        args: &[&str],
+        extra: &[(&str, &Path)],
+        meanwhile: impl FnOnce(),
+    ) -> (String, String) {
         let mut words = vec![env!("CARGO_BIN_EXE_mxv")];
         words.extend(args);
         let line = words.join(" ");
@@ -180,6 +192,7 @@ impl Setup {
             );
             shown.extend_from_slice(&chunk[..count]);
         }
+        meanwhile();
         writeln!(stdin, "{answer}").unwrap();
         // `script` ends the run when its input ends, so the input stays open
         // until the run printed everything.

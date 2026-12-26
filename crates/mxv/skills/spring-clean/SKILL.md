@@ -32,11 +32,17 @@ Clean when one of these holds:
    `mxv clean --all` deletes no archive. Step 3 deals with archives older than
    retain, and asks the person first.
 3. Run `mxv clean --expire --dry-run` and show the person each archive it would
-   delete, with its age, its docker volumes and its size, and each archive it
-   keeps, with the reason. Run `mxv clean --expire --yes` only when the person
-   asked in this session to delete the archives the dry run showed. Otherwise,
-   tell the person to run `mxv clean --expire` in their own terminal, where mxv
-   asks them before it deletes the archives.
+   delete, with its age, its size, its docker volumes, its ignored files and its
+   service data, and each archive it keeps, with the reason. Say that the secrets
+   saved for the workspace of each archive go too. Run
+   `mxv clean --expire --yes` only when the person asked in this session to
+   delete the archives the dry run showed. Otherwise, tell the person to run
+   `mxv clean --expire` in their own terminal, where mxv asks them before it
+   deletes the archives.
+
+   Once the person has agreed, run `mxv clean --expire --dry-run` again directly
+   before `mxv clean --expire --yes`. When it names an archive that the person
+   has not seen, show it and ask again before you delete anything.
 
    Delete another archive or the data that `mxv repair --orphans` lists only
    when the person asked for that deletion in this session. Run

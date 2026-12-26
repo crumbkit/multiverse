@@ -9,6 +9,7 @@
 //! says why. The library checks all of it again under the archive's lock
 //! before it deletes anything.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crumbkit::{Batch, Run, Yes};
@@ -34,6 +35,8 @@ use crate::verbs::configured;
 #[cfg(test)]
 mod tests;
 mod words;
+
+pub(crate) use words::WITH_EACH;
 
 /// The age from which an archive expires when the config file sets no
 /// `retain`: 30 days.
@@ -71,6 +74,8 @@ struct Due {
     age: Duration,
     /// Its docker volumes, which go with it.
     volumes: Vec<String>,
+    /// The directory of its service data, or `None` when it has none.
+    services: Option<PathBuf>,
     /// The bytes that its files and its service data take.
     bytes: u64,
 }
@@ -85,9 +90,15 @@ impl Due {
         );
         row.freed = Size(bytes);
         row.volumes.clone_from(&self.volumes);
+        row.services = shown(self.services.as_deref());
         row.ignored = words::ignored(&self.archive);
         row
     }
+}
+
+/// Returns the directory `services` of service data as a row's JSON shows it.
+fn shown(services: Option<&Path>) -> Option<String> {
+    services.map(|path| path.display().to_string())
 }
 
 /// What the expiry does with one archive that is older than `retain`, or with
@@ -235,6 +246,7 @@ impl Expiry {
                     archive: archive.clone(),
                     age,
                     volumes: deletion.volumes,
+                    services: deletion.services,
                     bytes: lifecycle.archive_bytes(archive),
                 })),
                 Err(error) => Planned::Fail(name, error),
@@ -258,12 +270,17 @@ impl Expiry {
             Expired::Ended(ArchiveDeleted::Done(removed)) => {
                 let mut row = due.row(CleanState::Deleted, retain, due.bytes);
                 row.warnings = crate::rows::joined(&removed.warnings);
+                row.services = shown(removed.services.as_deref());
+                row.secrets = removed.secrets;
                 Ok(row)
             }
-            // Another run deleted the archive after the question.
-            Expired::Ended(ArchiveDeleted::Unchanged) => {
-                Ok(due.row(CleanState::Deleted, retain, 0))
-            }
+            // A restore, another run or a move to a dated name took the
+            // record after the plan.
+            Expired::Ended(ArchiveDeleted::Unchanged) => Ok(CleanRow::of_archive(
+                name,
+                CleanState::Kept,
+                words::kept(due.age, words::GONE),
+            )),
             Expired::Kept(why) => Ok(CleanRow::of_archive(
                 name.clone(),
                 CleanState::Kept,
@@ -308,11 +325,11 @@ pub(super) fn run(
         .collect();
     let dry = output.is_dry_run();
     // A person who answered the question has read what goes with each one.
-    let mut note = if dry || yes != Yes::default() {
-        words::details(&due, retain)
-    } else {
-        Vec::new()
-    };
+    let mut note = Vec::new();
+    if !due.is_empty() && (dry || yes != Yes::default()) {
+        note = words::details(&due, retain);
+        note.push(words::with_each());
+    }
     if !dry && !due.is_empty() {
         crate::question::confirm(output, yes, &words::question(&due, retain))?;
     }
@@ -325,6 +342,7 @@ pub(super) fn run(
         .collect();
     let mut batch = Batch::new(&["clean"], "names", &keys);
     let mut tally = Tally::default();
+    let mut secrets = 0;
     for one in planned {
         let result = match one {
             Planned::Delete(due) if dry => Ok(due.row(CleanState::WouldDelete, retain, due.bytes)),
@@ -334,11 +352,21 @@ pub(super) fn run(
         };
         if let Ok(row) = &result {
             tally.count(row);
+            secrets += row.secrets;
         }
         batch.push(caller.told(result));
     }
+    if secrets > 0 {
+        note.push(words::secrets(secrets));
+    }
     note.push(tally.summary(0, &[], dry));
     Ok(batch.note(crate::question::lines(&note.join("\n"))))
+}
+
+/// Returns the note of `mxv list --archived` when `failure` keeps [`Expiry`]
+/// from reading what decides when an archive expires.
+pub(crate) fn unknown(failure: &MxvFailure) -> String {
+    words::unknown(&failure.to_string())
 }
 
 /// Returns the line of `mxv clean --all` about the archives that `mxv clean

@@ -50,13 +50,13 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::process::ExitStatus;
+use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope, Zeroizing};
 
 use super::modules::is_module_git_dir;
-use super::{GIT, MOST_OUTPUT_BYTES, explanation, ssh};
+use super::{GIT, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, explanation, ssh};
 use crate::backend::RefHolder;
 use crate::clock::deadline_in;
 use crate::error::Error;
@@ -245,6 +245,46 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    let mut command = command_in(dir);
+    command.args(args).envs(env.iter().copied());
+    finish(command, dir, input, operation, deadline, kept_bytes)
+}
+
+/// Runs `args` in `holder` as [`run_in_holder`] does, with `input` on its
+/// standard input, in the repository of `holder` alone: the caller's `GIT_DIR`
+/// and `GIT_COMMON_DIR` name no other one, and no graft file gives a commit
+/// other parents than its own. The caller deletes what git says `origin`
+/// holds, so the answer must be about that repository as it is.
+pub(super) fn run_unswayed<'a>(
+    holder: RefHolder<'_>,
+    args: impl IntoIterator<Item = &'a str>,
+    input: Option<Vec<u8>>,
+    operation: &'static str,
+) -> Result<String, Error> {
+    let dir = holder.path();
+    let mut command = command_in(dir);
+    command
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env("GIT_GRAFT_FILE", "/dev/null");
+    if let RefHolder::Mirror(_) = holder {
+        command.arg("--git-dir=.");
+    }
+    command.args(args);
+    finish(
+        command,
+        dir,
+        input,
+        operation,
+        LOCAL_DEADLINE,
+        MOST_OUTPUT_BYTES,
+    )?
+    .ok(operation, dir)
+}
+
+/// Returns the command `git -C <dir>`, for a submodule's git directory with a
+/// work tree that exists.
+fn command_in(dir: &Path) -> Command {
     let mut command = ssh::git_command(dir);
     if is_module_git_dir(dir) {
         // A submodule's git directory names its work tree in
@@ -254,7 +294,19 @@ where
         // submodule's git directory read only its references and objects.
         command.arg("--work-tree=.");
     }
-    command.args(args).envs(env.iter().copied());
+    command
+}
+
+/// Runs `command`, a git command in `dir`, with `input`, when given, on its
+/// standard input, to its end.
+fn finish(
+    command: Command,
+    dir: &Path,
+    input: Option<Vec<u8>>,
+    operation: &'static str,
+    deadline: Duration,
+    kept_bytes: u64,
+) -> Result<Finished, Error> {
     // Each stream keeps its first bytes and reads the rest into nothing, so
     // git never blocks on a full pipe. The input is written on a thread of
     // crumbkit-process, so a child that fills its output pipe before it

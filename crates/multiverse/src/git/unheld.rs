@@ -2,8 +2,7 @@
 //! archive. Every doubt is an error or counts as not held, because the caller
 //! deletes an object that `origin` holds.
 
-use super::archive::refs_under;
-use super::{LOCAL_DEADLINE, run_in_holder, run_with_input, trimmed};
+use super::{lines, run_unswayed, trimmed};
 use crate::backend::RefHolder;
 use crate::error::Error;
 use crate::printable::in_quotes;
@@ -52,30 +51,19 @@ fn are_commits(holder: RefHolder<'_>, objects: &[String]) -> Result<Vec<bool>, E
             format!("{} is not an object id", in_quotes(strange)),
         ));
     }
-    let mut args = Vec::new();
-    if let RefHolder::Mirror(_) = holder {
-        args.push("--git-dir=.");
-    }
-    args.extend([
+    let args = [
         OWN_PARENTS,
         "cat-file",
         "--batch-check=%(objectname) %(objecttype)",
-    ]);
+    ];
     let mut input = objects.join("\n");
     input.push('\n');
-    let listed = run_with_input(
-        holder.path(),
-        args,
-        input.into_bytes(),
-        "cat-file",
-        LOCAL_DEADLINE,
-    )?
-    .ok("cat-file", holder.path())?;
-    let mut lines = listed.lines();
+    let listed = run_unswayed(holder, args, Some(input.into_bytes()), "cat-file")?;
+    let mut described = listed.lines();
     objects
         .iter()
         .map(|object| {
-            let kind = lines
+            let kind = described
                 .next()
                 .and_then(|line| line.strip_prefix(object.as_str()))
                 .map(str::trim);
@@ -99,8 +87,7 @@ fn any_unheld(holder: RefHolder<'_>, commits: &[String]) -> Result<bool, Error> 
     args.push("--not");
     args.extend(origin(holder));
     args.push("--");
-    let found =
-        run_in_holder(holder, args, "rev-list", LOCAL_DEADLINE)?.ok("rev-list", holder.path())?;
+    let found = run_unswayed(holder, args, None, "rev-list")?;
     Ok(!found.trim().is_empty())
 }
 
@@ -131,7 +118,12 @@ pub(super) fn unheld(holder: RefHolder<'_>, objects: &[String]) -> Result<Vec<St
     // rev-list passes over an object that is no commit without a word, so
     // only a tag of origin that names the object itself holds it.
     let tags = match holder {
-        RefHolder::Mirror(_) if commits.len() < objects.len() => refs_under(holder, "refs/tags/")?,
+        RefHolder::Mirror(_) if commits.len() < objects.len() => lines(&run_unswayed(
+            holder,
+            ["for-each-ref", "--format=%(objectname)", "refs/tags/"],
+            None,
+            "for-each-ref",
+        )?),
         RefHolder::Mirror(_) | RefHolder::Repository(_) => Vec::new(),
     };
     Ok(objects
@@ -141,7 +133,7 @@ pub(super) fn unheld(holder: RefHolder<'_>, objects: &[String]) -> Result<Vec<St
             if *commit {
                 found.contains(object)
             } else {
-                !tags.iter().any(|(_, held)| held == *object)
+                !tags.contains(object)
             }
         })
         .map(|(object, _)| object.clone())
@@ -157,8 +149,7 @@ pub(super) fn count_unheld(holder: RefHolder<'_>, commits: &[String]) -> Result<
     args.push("--not");
     args.extend(origin(holder));
     args.push("--");
-    let printed =
-        run_in_holder(holder, args, "rev-list", LOCAL_DEADLINE)?.ok("rev-list", holder.path())?;
+    let printed = run_unswayed(holder, args, None, "rev-list")?;
     let count = trimmed(&printed);
     count.parse().map_err(|_| Error::CommandFailed {
         operation: "rev-list",
