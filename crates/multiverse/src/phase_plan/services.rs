@@ -1,6 +1,6 @@
 //! The apps that a manifest's services add to its plan: the host app
 //! [`SERVICES_APP`], which serves the dynamodb services, the host apps
-//! `mxv-aws`, which serves the s3, sqs, kms and ses services, and
+//! `mxv-aws`, which serves the s3, sqs, kms, ses and sts services, and
 //! `mxv-postgres`, `mxv-redis` and `mxv-smtp`, of the `native` module, and
 //! the host oneshot
 //! [`PROVISION_APP`], which creates the services' resources once the

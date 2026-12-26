@@ -3,7 +3,7 @@
 //! with the host's `postgres`, the workspace's service data and its port,
 //! `mxv-redis`, which runs the host's `redis-server` or `valkey-server`,
 //! `mxv-smtp`, which runs the host's `mailpit`, and `mxv-aws`, which runs
-//! the host's `rustack` for every s3, sqs, kms and ses service.
+//! the host's `rustack` for every s3, sqs, kms, ses and sts service.
 //!
 //! Each server is looked up while the plan is built, before any unit
 //! starts, with the PATH and the other variables that host processes
@@ -56,7 +56,7 @@ const VERSION_INPUT: &str = "version";
 const SECRET_INPUT: &str = "secret-fingerprint";
 
 /// The input of [`REDIS_APP`] that holds the redis services in index
-/// order.
+/// order, and of `mxv-aws` that holds the kinds it serves.
 const SERVICES_INPUT: &str = "services";
 
 /// A server that the plan looked up on PATH, or why it was refused.

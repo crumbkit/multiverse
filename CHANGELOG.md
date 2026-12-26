@@ -29,6 +29,16 @@ workspace may need to act on.
   - mxv 0.19.0 and earlier refuse the key with `mxv::manifest::unknown_key`.
   - multiverse: `PostgresCollation`, `Service::collation` and
     `PostgresSpec::collations` are new.
+- A service in `mxv.toml` can be `kind = "sts"`. `mxv-aws` serves it on its
+  one port, and a process that needs it receives `AWS_ENDPOINT_URL_STS`, so
+  it can call AWS STS `AssumeRole` locally.
+  - The first `mxv up` after the upgrade restarts `mxv-aws` once, which
+    empties S3, SQS, KMS and SES. `mxv-provision` then creates the declared
+    buckets, queues and keys again.
+  - Rustack must have its `sts` service, as `cargo install rustack-cli`
+    builds it. With one built without it, `mxv up` fails and says so, also
+    when the manifest declares no sts service.
+  - mxv 0.19.0 and earlier refuse the kind with `mxv::manifest::invalid`.
 - multiverse: `EarlierArchive`, `ArchivePlan::earlier` and
   `Archives::other_half` are new.
 

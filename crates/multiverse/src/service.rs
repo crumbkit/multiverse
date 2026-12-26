@@ -29,8 +29,8 @@
 //!
 //! Every dynamodb service of a workspace shares one in-memory DynamoDB,
 //! which Dynoxide serves in the host app [`SERVICES_APP`], the backend
-//! [`Backend::Services`]. Every s3, sqs, kms and ses service shares the
-//! host app `mxv-aws`, the backend [`Backend::Rustack`], which runs the
+//! [`Backend::Services`]. Every s3, sqs, kms, ses and sts service shares
+//! the host app `mxv-aws`, the backend [`Backend::Rustack`], which runs the
 //! host's Rustack on one port and needs no container. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
 //! names. The host app [`PROVISION_APP`] creates the declared resources
