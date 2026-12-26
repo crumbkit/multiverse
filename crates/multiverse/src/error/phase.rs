@@ -123,11 +123,14 @@ pub(super) fn describe(
     code: &str,
     message: &str,
 ) -> fmt::Result {
-    let message = printable(message);
     if code == STOP_CREATING {
-        write!(formatter, "{message}")
+        write!(formatter, "{}", printable(message))
     } else {
-        write!(formatter, "phase failed with {code}: {message}")
+        write!(
+            formatter,
+            "phase failed with {code}: {}",
+            printable(message)
+        )
     }
 }
 

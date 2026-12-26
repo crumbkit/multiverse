@@ -135,12 +135,11 @@ multiverse/src/error/docker.rs | words | 1 | kind
 multiverse/src/error/docker.rs | words | 2 | lead
 multiverse/src/error/docker.rs | words | 2 | operation
 multiverse/src/error/message.rs | name | 2 | acted_on
-multiverse/src/error/message.rs | number | 1 | code
 multiverse/src/error/message.rs | name | 1 | from
 multiverse/src/error/message.rs | name | 1 | locked
 multiverse/src/error/message.rs | name | 4 | name
 multiverse/src/error/message.rs | words | 2 | origin::detail(message)
-multiverse/src/error/message.rs | words | 3 | printable(message)
+multiverse/src/error/message.rs | words | 2 | printable(message)
 multiverse/src/error/message.rs | words | 1 | program
 multiverse/src/error/message.rs | system | 3 | source
 multiverse/src/error/message.rs | name | 1 | to
@@ -149,7 +148,10 @@ multiverse/src/error/message.rs | words | 1 | why
 multiverse/src/error/origin.rs | words | 1 | printable(message)
 multiverse/src/error/origin.rs | words | 1 | refusal
 multiverse/src/error/origin.rs | words | 1 | tail
+multiverse/src/error/phase.rs | words | 1 | code
 multiverse/src/error/phase.rs | words | 1 | failure
+multiverse/src/error/phase.rs | words | 2 | printable(message)
+multiverse/src/error/phase.rs | name | 3 | unit
 multiverse/src/error/texts.rs | name | 1 | archives
 multiverse/src/error/texts.rs | number | 1 | code
 multiverse/src/error/texts.rs | words | 1 | lock
@@ -233,6 +235,8 @@ multiverse/src/git/ssh.rs | name | 1 | user
 multiverse/src/git/stderr.rs | words | 1 | explained
 multiverse/src/git/stderr.rs | number | 2 | signal
 multiverse/src/git/unpushed.rs | value | 1 | host.origin_namespace()
+multiverse/src/health/orphans/sweep.rs | number | 1 | phase::CREATION_WAIT.as_secs() / 60
+multiverse/src/health/orphans/sweep.rs | name | 1 | unit
 multiverse/src/health/repair.rs | value | 2 | date
 multiverse/src/health/repair.rs | value | 1 | day
 multiverse/src/health/repair.rs | value | 1 | month
@@ -1134,6 +1138,7 @@ mxv/src/failures/origin.rs | words | 1 | crate::command::git_in( repository, &[&
 mxv/src/failures/origin.rs | words | 1 | match refusal { RepoUrlError::Query => "the origin without the query", RepoUrlError::UserInfo => "the origin without the user name and password", RepoUrlError::Host => { "the origin with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone," } RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => { "an ssh, git, http or https origin, or a path on this machine," } }
 mxv/src/failures/origin.rs | words | 1 | refusal
 mxv/src/failures/origin.rs | words | 1 | tail
+mxv/src/failures/recovery.rs | number | 1 | CREATION_WAIT.as_secs() / 60
 mxv/src/failures/recovery.rs | words | 1 | kind
 mxv/src/failures/recovery.rs | words | 1 | last
 mxv/src/failures/recovery.rs | words | 1 | list
@@ -1794,13 +1799,13 @@ phase/src/env/digest.rs | value | 1 | mode
 phase/src/env/digest.rs | value | 1 | name
 phase/src/env/digest.rs | number | 1 | std::process::id()
 phase/src/env/digest.rs | value | 1 | uid
-phase/src/error/message.rs | name | 10 | app
+phase/src/error/message.rs | name | 11 | app
 phase/src/error/message.rs | words | 1 | match self { Self::Release => "phase does not download and verify a release yet", Self::CheckoutBuild => "phase does not build a checkout's program yet", Self::ContainerWorkingDirectory => { "phase does not set a container's working directory yet" } Self::ContainerWithoutImage => "the container app does not run from an image", Self::Oneshot => "phase does not run a oneshot process in a container yet", }
 phase/src/error/message.rs | words | 1 | match self { Self::Up => "up", Self::Down => "down", Self::Status => "status", Self::Logs => "logs", Self::Sweep => "sweep", Self::Exec => "exec", Self::Restart => "restart", }
 phase/src/error/message.rs | words | 1 | message
 phase/src/error/message.rs | name | 1 | object
 phase/src/error/message.rs | words | 1 | operation
-phase/src/error/message.rs | name | 6 | process
+phase/src/error/message.rs | name | 7 | process
 phase/src/error/message.rs | words | 6 | reason
 phase/src/error/message.rs | words | 1 | said
 phase/src/error/message.rs | words | 1 | source.message()
