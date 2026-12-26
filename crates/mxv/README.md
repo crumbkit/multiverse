@@ -1722,10 +1722,11 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   `mxv status` shows the unit as `stopping`.
 
   Run `mxv down` again after 2 minutes. If the container exists, `mxv down`
-  removes it. If not, it counts the unit as stopped. Until `mxv down`
-  succeeds, `mxv remove`, `mxv archive` and `mxv repair` keep the workspace and
-  its volumes. To start the unit instead, wait 2 minutes and run `mxv up`,
-  which fails while docker is still creating the container.
+  removes it. If not, it counts the unit as stopped. During those 2 minutes,
+  `mxv remove`, `mxv archive` and `mxv repair` fail too and keep the workspace
+  and its volumes; afterwards they work without another `mxv down`. To start
+  the unit instead, wait 2 minutes and run `mxv up`, which fails while docker
+  is still creating the container.
 - `mxv restart` stops the named units, or every unit, and starts them
   again.
 - `mxv status` reports each unit as `running`, `starting`, `stopping`,
