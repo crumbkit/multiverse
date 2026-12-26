@@ -89,6 +89,41 @@ fn difference<T: Ord + Clone>(requested: &BTreeSet<T>, granted: &BTreeSet<T>) ->
     requested.difference(granted).cloned().collect()
 }
 
+impl Permissions {
+    /// Returns the plain words of each thing that an app with these permissions
+    /// may do, such as `write to "target" in its checkout`, for a person to read.
+    /// Permissions without an entry allow one thing, to run in the sandbox.
+    #[must_use]
+    pub fn words(&self) -> Vec<String> {
+        if *self == Self::default() {
+            return vec![
+                "run in the sandbox, writing only its own state and temporary directories"
+                    .to_owned(),
+            ];
+        }
+        let writes = self.write.iter().filter(|path| *path != STATE);
+        let writes = writes.map(|path| {
+            let place = if Path::new(path).is_absolute() {
+                ""
+            } else {
+                " in its checkout"
+            };
+            format!("write to {}{place}", in_quotes(path))
+        });
+        let listens = self.listen.iter();
+        let listens = listens.map(|port| format!("listen on the port {port}"));
+        let connects = self.connect.iter();
+        let connects = connects.map(|target| format!("connect to {target}"));
+        let secrets = self.secrets.iter();
+        let secrets = secrets.map(|name| format!("receive the secret {name}"));
+        writes
+            .chain(listens)
+            .chain(connects)
+            .chain(secrets)
+            .collect()
+    }
+}
+
 /// What one app asks for beyond its grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -110,40 +145,8 @@ impl Asked {
             Self::New(Grant::Unsandboxed) | Self::Unsandboxed => {
                 vec!["run outside the sandbox, with everything your account can reach".to_owned()]
             }
-            Self::New(Grant::Sandboxed(permissions)) if *permissions == Permissions::default() => {
-                vec![
-                    "run in the sandbox, writing only its own state and temporary directories"
-                        .to_owned(),
-                ]
-            }
             Self::New(Grant::Sandboxed(permissions)) | Self::More(permissions) => {
-                let mut asks = Vec::new();
-                for path in permissions.write.iter().filter(|path| *path != STATE) {
-                    if Path::new(path).is_absolute() {
-                        asks.push(format!("write to {}", in_quotes(path)));
-                    } else {
-                        asks.push(format!("write to {} in its checkout", in_quotes(path)));
-                    }
-                }
-                asks.extend(
-                    permissions
-                        .listen
-                        .iter()
-                        .map(|port| format!("listen on the port {port}")),
-                );
-                asks.extend(
-                    permissions
-                        .connect
-                        .iter()
-                        .map(|target| format!("connect to {target}")),
-                );
-                asks.extend(
-                    permissions
-                        .secrets
-                        .iter()
-                        .map(|name| format!("receive the secret {name}")),
-                );
-                asks
+                permissions.words()
             }
         }
     }

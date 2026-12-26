@@ -45,7 +45,7 @@ impl GrantRepository {
     }
 
     /// Returns the repositories of `scope`, whose name is `repository`.
-    fn named((scope, repository): (GrantScope, String)) -> Self {
+    pub(super) fn named((scope, repository): (GrantScope, String)) -> Self {
         let before_folders = (!scope.checkouts().is_empty())
             .then(|| GrantScope::new(scope.label(), scope.paths().iter().cloned()));
         Self {

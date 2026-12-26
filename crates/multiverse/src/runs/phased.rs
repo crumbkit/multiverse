@@ -52,7 +52,10 @@ pub(crate) use exec::AI_AGENT;
 pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 pub(crate) use forget::Forgotten;
 use grants::grant_scope;
-pub use grants::{AskedUnit, GrantRepository, Granting, Outside, PermissionAsk};
+pub use grants::{
+    Access, AskedUnit, AskedWrite, GrantRepository, Granting, Outside, PermissionAsk, Routine,
+    WriteReason,
+};
 use status::pid;
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
 pub use usage::LogOutput;

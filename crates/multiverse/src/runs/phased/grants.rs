@@ -2,6 +2,7 @@
 //! repository ask for: what they ask for beyond it, the person's yes that
 //! widens it, and the revoke that removes it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use phase::{AppName, GrantPlace, GrantRequest, GrantScope, Growth, Revoked, WorkspaceId};
@@ -19,21 +20,27 @@ use crate::store::Store;
 
 mod outside;
 mod repository;
+mod routine;
 #[cfg(test)]
 mod tests;
 
 pub use outside::{AskedUnit, Outside};
 pub use repository::GrantRepository;
+use routine::Judge;
+pub use routine::{AskedWrite, Routine, WriteReason};
 
 /// Permissions that the host units of a repository ask for and a person
-/// has not granted, which [`Runs::granting`] returns. Only
-/// [`Runs::grant`] adds them to the repository's grant.
+/// has not granted, which [`Runs::granting`] returns. It holds no routine
+/// access, which needs no yes. Only [`Runs::grant`] adds the permissions to the
+/// repository's grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionAsk {
     /// The repositories whose grant the units share.
     scope: GrantScope,
     /// What each unit asks for beyond the grant.
     growth: Growth,
+    /// Why each write path of `growth` is not routine, by unit and path.
+    reasons: BTreeMap<(AppName, String), WriteReason>,
     /// The repository's name as a person knows it, such as its folder.
     repository: String,
 }
@@ -68,6 +75,9 @@ impl PermissionAsk {
             return false;
         }
         self.growth.merge(&other.growth);
+        for (write, reason) in &other.reasons {
+            self.reasons.entry(write.clone()).or_insert(*reason);
+        }
         true
     }
 }
@@ -79,12 +89,23 @@ pub enum Granting {
     /// The grant covers every selected host unit, or the selection has
     /// none.
     Covered,
-    /// Some selected host unit is new or asks for more than its grant.
+    /// Some selected host unit asks for access that is not routine and that its
+    /// grant lacks.
     Asks(PermissionAsk),
     /// The manifest declares no unit with the name.
     UnknownProcess(String),
     /// phase cannot run the manifest.
     Unrunnable(Unrunnable),
+}
+
+/// What [`Runs::access`] finds about the units that a command selects.
+#[derive(Debug)]
+pub struct Access {
+    /// Whether a person's yes is missing.
+    pub granting: Granting,
+    /// The routine access of the units, which needs no yes. It is empty when
+    /// the manifest cannot be compared.
+    pub routine: Routine,
 }
 
 /// Returns the grant scope of `workspace`, whose stable id is `id`: the
@@ -173,42 +194,62 @@ pub(super) fn place_of(
 impl Runs {
     /// Returns what the host units `units` of `workspace`'s `manifest`, by
     /// name, ask for beyond the grant of the workspace's repository, whose
-    /// stable id is `id`, or `None` when the grant covers them. A
-    /// repository with no grant compares as one that granted nothing.
+    /// stable id is `id`, or `None` when nothing needs a person's yes, and their
+    /// routine access beside it. Every command that starts, runs or lists units
+    /// compares here, so routine access is left out in one place, each unit
+    /// judged in its own checkout. A repository with no grant compares as one
+    /// that granted nothing.
     pub(super) fn ask_of(
         &self,
         workspace: &Workspace,
         id: &WorkspaceId,
         manifest: &Manifest,
         units: &[AppName],
-    ) -> Result<Result<Option<PermissionAsk>, Unrunnable>, Error> {
-        let requested = match phase_plan::permissions(&self.inputs(workspace, id, manifest), units)
-        {
+    ) -> Result<Result<(Option<PermissionAsk>, Routine), Unrunnable>, Error> {
+        let inputs = self.inputs(workspace, id, manifest);
+        let requested = match phase_plan::permissions(&inputs, units) {
             Ok(requested) => requested,
             Err(unrunnable) => return Ok(Err(unrunnable)),
         };
+        let mut routine = Routine::default();
         if requested.is_empty() {
-            return Ok(Ok(None));
+            return Ok(Ok((None, routine)));
         }
-        let requested = requested
-            .into_iter()
-            .map(|(app, grant)| {
-                let from = place_of(workspace, manifest, app.as_str());
-                (app, GrantRequest::new(grant, from))
-            })
-            .collect();
         let (scope, repository) = grant_scope(workspace, id);
+        let mut judge = Judge::new(self.caller.inherited());
+        let mut asks = BTreeMap::new();
+        let mut reasons = BTreeMap::new();
+        for (app, grant) in requested {
+            let from = place_of(workspace, manifest, app.as_str());
+            let process = manifest.processes.get(&app);
+            let placed =
+                process.and_then(|process| phase_plan::placed(&inputs, app.as_str(), process).ok());
+            let judged = judge.judge(
+                grant,
+                placed.as_ref().map(|(checkout, _)| checkout.as_path()),
+            );
+            if let Some(allowed) = judged.routine {
+                routine.add(app.as_str(), scope.entry_place(from.clone()), allowed);
+            }
+            let writes = judged.reasons.into_iter();
+            reasons.extend(writes.map(|(path, reason)| ((app.clone(), path), reason)));
+            if let Some(grant) = judged.asks {
+                asks.insert(app, GrantRequest::new(grant, from));
+            }
+        }
         let growth = self
             .phase
             .granted(&scope)
             .map_err(|error| self.phase_error(id, error))?
             .unwrap_or_default()
-            .growth(&requested);
-        Ok(Ok((!growth.is_empty()).then_some(PermissionAsk {
+            .growth(&asks);
+        let ask = (!growth.is_empty()).then_some(PermissionAsk {
             scope,
             growth,
+            reasons,
             repository,
-        })))
+        });
+        Ok(Ok((ask, routine)))
     }
 
     /// Returns the stable id of the workspace `name`, which the caller
@@ -238,18 +279,13 @@ impl Runs {
         id_of_record(store, record)
     }
 
-    /// Returns whether the grant of `workspace`'s repository covers the
-    /// permissions of the host units that `names` select in `manifest`,
-    /// with their dependencies, or of every unit when `names` is empty. A
-    /// unit asks for more when its permissions hold an entry that the grant
-    /// lacks, when it would run outside the sandbox and its grant is
-    /// sandboxed, or when the grant has no entry for it. Permissions that
-    /// stay the same or shrink ask for nothing. `id` is the workspace's
-    /// stable id, which [`Runs::stable_id`] returns. It writes nothing.
+    /// Returns whether the host units that `names` select in `manifest`, with
+    /// their dependencies, or every unit when `names` is empty, need a person's
+    /// yes, as [`Runs::access`] finds it.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Phase`] when the grant file cannot be read.
+    /// Returns the errors of [`Runs::access`].
     pub fn granting(
         &self,
         id: &WorkspaceId,
@@ -257,14 +293,44 @@ impl Runs {
         manifest: &Manifest,
         names: &[String],
     ) -> Result<Granting, Error> {
+        let access = self.access(id, workspace, manifest, names)?;
+        Ok(access.granting)
+    }
+
+    /// Returns whether the grant of `workspace`'s repository covers the
+    /// permissions of the host units that `names` select in `manifest`,
+    /// with their dependencies, or of every unit when `names` is empty, and the
+    /// routine access of those units, which needs no grant. A unit asks for a
+    /// yes when it would run outside the sandbox and its grant does not say so,
+    /// or when its permissions hold a secret or a write path outside the build
+    /// folders that the grant lacks. Permissions that stay the same or shrink
+    /// ask for nothing. `id` is the workspace's
+    /// stable id, which [`Runs::stable_id`] returns. It writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Phase`] when the grant file cannot be read.
+    pub fn access(
+        &self,
+        id: &WorkspaceId,
+        workspace: &Workspace,
+        manifest: &Manifest,
+        names: &[String],
+    ) -> Result<Access, Error> {
+        let without = |granting| Access {
+            granting,
+            routine: Routine::default(),
+        };
         let order = match manifest.selection(names) {
             Ok(selected) => selected.units,
-            Err(unknown) => return Ok(Granting::UnknownProcess(unknown.into_name())),
+            Err(unknown) => return Ok(without(Granting::UnknownProcess(unknown.into_name()))),
         };
         Ok(match self.ask_of(workspace, id, manifest, &order)? {
-            Ok(None) => Granting::Covered,
-            Ok(Some(ask)) => Granting::Asks(ask),
-            Err(unrunnable) => Granting::Unrunnable(unrunnable),
+            Ok((ask, routine)) => Access {
+                granting: ask.map_or(Granting::Covered, Granting::Asks),
+                routine,
+            },
+            Err(unrunnable) => without(Granting::Unrunnable(unrunnable)),
         })
     }
 
