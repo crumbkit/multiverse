@@ -5,6 +5,19 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms`, `ses` and `sts`
+  services when a `floci-aws` is on PATH, and Rustack as before when none is.
+  - mxv admits only the published 2.7.0 builds, by their SHA-256 digests.
+  - mxv starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on S3,
+    SQS, KMS, SES, IAM with STS, and Route 53.
+  - A program on Floci creates its role with IAM `CreateRole` before it calls
+    `AssumeRole`. On Rustack any role works.
+  - The README says how to install Floci and how a domain sends mail on it.
+  - multiverse: `HostServer::Floci`, `ServiceData::aws` and
+    `ServiceData::ensure_aws` are new.
+
 ### Fixed
 
 - The recovery of `mxv::ssh::authentication_failed`, and the reason that a

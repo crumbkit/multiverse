@@ -415,3 +415,67 @@ fn prepare_task_refuses_the_lock_of_another_workspace_and_writes_nothing() {
         before
     );
 }
+
+/// One `up` reads the `floci-aws` of PATH once to take its digest, though
+/// its builds and its start each look up the server, so it reads about
+/// 325 MB once. The file here is no build of Floci, so `up` refuses it
+/// before any unit starts.
+#[test]
+fn one_up_reads_the_floci_on_path_once_to_take_its_digest() {
+    use std::os::unix::fs::PermissionsExt as _;
+    struct Never;
+    impl crate::runs::Admission for Never {
+        fn admit(&mut self, _: &crate::runs::Asked<'_>) -> Box<dyn crate::runs::Place> {
+            panic!("no build asks for a place");
+        }
+        fn output(&self) -> Box<dyn std::io::Write + Send> {
+            panic!("no build writes output");
+        }
+    }
+    let setup = Setup::new();
+    let mut workspace = setup.workspace("triage");
+    let bin = setup.dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let floci = bin.join("floci-aws");
+    fs::write(&floci, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&floci, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::ffi::OsString::from(bin.as_os_str());
+    let caller = crate::phase_plan::CallerEnvironment::from_vars([("PATH".into(), path)]);
+    let runs = setup.runs().with_caller(caller);
+    let lock = runs.lock(&workspace.name).unwrap();
+    let manifest = manifest("[service.files]\nkind = \"s3\"\nbuckets = [\"uploads\"]\n");
+    let built = runs.build(
+        &lock,
+        &setup.store(),
+        &mut workspace,
+        &manifest,
+        &crate::runs::Starting::up(&[]),
+        &mut Never,
+    );
+    let Ok(crate::runs::BuildEnd::Passed(passed)) = built else {
+        panic!("expected passed builds, got {built:?}");
+    };
+    let outcome = runs.up(
+        passed,
+        &setup.store(),
+        &mut workspace,
+        &manifest,
+        &[],
+        &mut Vec::new(),
+    );
+    let Ok(crate::runs::UpOutcome::Unrunnable(unrunnable)) = outcome else {
+        panic!("expected a refused floci-aws, got {outcome:?}");
+    };
+    assert_eq!(
+        unrunnable.kind,
+        crate::phase_plan::UnrunnableKind::HostBinary {
+            code: crate::host_binary::BinaryRefusalCode::TooOld,
+            program: "floci-aws",
+        }
+    );
+    assert_eq!(
+        crate::host_binary::digests_of(&floci),
+        1,
+        "one up read floci-aws more than once"
+    );
+}

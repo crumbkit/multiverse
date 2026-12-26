@@ -249,3 +249,8 @@ must_use_candidate = "deny"              # LIB-3
 # defaults.
 [profile.release]
 overflow-checks = true
+
+# mxv takes the SHA-256 digest of Floci's 325 MB file; an unoptimised
+# sha2 takes several seconds for it in a debug build.
+[profile.dev.package.sha2]
+opt-level = 3

@@ -890,3 +890,8 @@ fn a_mysqld_that_prints_no_ver_is_refused_as_too_old() {
         refusal.message
     );
 }
+
+#[test]
+fn the_floci_on_this_machines_path_is_admitted() {
+    the_real(HostServer::Floci);
+}

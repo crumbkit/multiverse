@@ -45,7 +45,7 @@ mod replace;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use digest::{file_digest, hex_digest};
+pub(crate) use digest::{FileStamp, file_digest, file_stamp, hex_digest, stamped_file_digest};
 pub(crate) use kept::Kept;
 pub(crate) use listing::{entries_if_present, relative_entry};
 pub use read_records::{MOST_RECORD_BYTES, Records};
