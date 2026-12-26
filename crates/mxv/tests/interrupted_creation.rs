@@ -11,6 +11,10 @@
     clippy::disallowed_methods,
     reason = "the tests read the real clock and the files that the code under test writes, and start mxv as a child so that they can interrupt it"
 )]
+#![expect(
+    clippy::disallowed_types,
+    reason = "a test holds the child mxv that it interrupts"
+)]
 
 #[path = "support/grants.rs"]
 mod grants;

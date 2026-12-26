@@ -774,7 +774,7 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     ),
     Unprovoked::new(
         PHASE_FAILED,
-        "Only a failure of phase that mxv has no code of its own for provokes it, such as a run record that phase cannot read.",
+        "Only a failure of phase that mxv has no code of its own for provokes it, such as a run record that phase cannot read, or a container that docker may still be creating for an interrupted `mxv up`.",
     ),
     Unprovoked::new(MANIFEST_UNKNOWN_KEY, LIVE),
     Unprovoked::new(MANIFEST_NEWER, LIVE),

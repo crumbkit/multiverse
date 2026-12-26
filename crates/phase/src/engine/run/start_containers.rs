@@ -153,11 +153,7 @@ impl Op<'_, '_> {
                 self.journal.ready(&key, ready)?;
             }
         }
-        for process in &started.not_made {
-            if !creating.contains(process) {
-                self.journal.container_not_made(&app.name, process)?;
-            }
-        }
+        self.record_not_made(&app.name, &started.not_made, &creating)?;
         for process in started.removed {
             self.journal
                 .stopped(&ObjectKey::Container(app.name.clone(), process))?;
@@ -187,6 +183,23 @@ impl Op<'_, '_> {
         };
         self.stop_since(mark, &mut StopsByApp::new(), &mut notes)?;
         Ok(AppStep::Done(AppOutcome::failed(process, problem), notes))
+    }
+
+    /// Records each process of `not_made`, processes of `app` for which
+    /// Docker made no container, as never asked for, except those of
+    /// `creating`.
+    fn record_not_made(
+        &mut self,
+        app: &AppName,
+        not_made: &[ProcessName],
+        creating: &BTreeSet<ProcessName>,
+    ) -> Result<(), PhaseError> {
+        for process in not_made {
+            if !creating.contains(process) {
+                self.journal.container_not_made(app, process)?;
+            }
+        }
+        Ok(())
     }
 
     /// Returns the owner that the run record says phase gave each

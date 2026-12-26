@@ -6,6 +6,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::Error;
+use crate::printable::printable;
 
 /// phase's code of a stop that found no container of a unit while docker may
 /// still be creating it for an `up` that was interrupted.
@@ -111,6 +112,22 @@ impl Error {
                 message: error.to_string(),
             },
         }
+    }
+}
+
+/// Writes the failure of phase with the code `code`, which `message`
+/// describes. The message of a container that docker may still be creating is
+/// mxv's own, so it stands alone.
+pub(super) fn describe(
+    formatter: &mut fmt::Formatter<'_>,
+    code: &str,
+    message: &str,
+) -> fmt::Result {
+    let message = printable(message);
+    if code == STOP_CREATING {
+        write!(formatter, "{message}")
+    } else {
+        write!(formatter, "phase failed with {code}: {message}")
     }
 }
 

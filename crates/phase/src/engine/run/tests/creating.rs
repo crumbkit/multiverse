@@ -1,6 +1,11 @@
 //! Tests of the containers that Docker may still be creating for an `up`
 //! that ended before Docker answered.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests set the time at which the run record was last written"
+)]
+
 use std::time::{Duration, SystemTime};
 
 use super::{
@@ -45,9 +50,10 @@ impl World {
 
 /// Returns the code of `outcome` when it is an error.
 fn code(outcome: &AppOutcome) -> Option<&str> {
-    match outcome {
-        AppOutcome::Errored { code, .. } => Some(code),
-        _ => None,
+    if let AppOutcome::Errored { code, .. } = outcome {
+        Some(code)
+    } else {
+        None
     }
 }
 

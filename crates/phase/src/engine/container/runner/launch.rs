@@ -113,6 +113,19 @@ impl Launch<'_> {
         )
     }
 
+    /// Has the caller record that Docker is about to be asked for the
+    /// container. A cancel that came first leaves Docker unasked, and the
+    /// record as it is.
+    fn asking(
+        &self,
+        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
+    ) -> Result<(), Halt> {
+        if self.start.cancel.is_cancelled() {
+            return Err(Halt::Cancelled);
+        }
+        Ok(before(Before::Create(self.name, &self.plan_hash))?)
+    }
+
     /// Reports the container `inspected` of the process in `started`.
     fn report(
         &self,
@@ -313,12 +326,7 @@ impl ComposeRunner {
                 plan_hash,
                 secret_files: owner.is_some(),
             };
-            // A cancel that came before this leaves Docker unasked, so the
-            // record says so.
-            if start.cancel.is_cancelled() {
-                return Err(Halt::Cancelled);
-            }
-            before(Before::Create(name, &launch.plan_hash))?;
+            launch.asking(before)?;
             let volumes: BTreeSet<VolumeKey> = if wanted_owner.is_some() {
                 app::process_volume_keys(app, std::slice::from_ref(name))
             } else {

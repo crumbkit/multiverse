@@ -1,6 +1,11 @@
 //! Tests of the sweep of a container that Docker may still be creating for
 //! an interrupted `up`.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests set the time at which the run record was last written"
+)]
+
 use std::time::{Duration, SystemTime};
 
 use super::{WAITS, container_id, name, run};
