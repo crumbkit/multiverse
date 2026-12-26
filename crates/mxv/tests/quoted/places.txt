@@ -1625,12 +1625,12 @@ mxv/src/verbs/remove.rs | words | 1 | reason
 mxv/src/verbs/services.rs | words | 1 | multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
 mxv/src/verbs/stopped.rs | name | 3 | name
 phase/src/engine/container/app.rs | value | 1 | byte
-phase/src/engine/container/app.rs | name | 1 | host
-phase/src/engine/container/app.rs | value | 1 | inside
-phase/src/engine/container/app.rs | value | 1 | max
-phase/src/engine/container/app.rs | value | 1 | stop_seconds(grace)
 phase/src/engine/container/app.rs | words | 1 | text
-phase/src/engine/container/app.rs | value | 1 | variable_of(index, variable)
+phase/src/engine/container/app/compose_file.rs | name | 1 | host
+phase/src/engine/container/app/compose_file.rs | value | 1 | inside
+phase/src/engine/container/app/compose_file.rs | value | 1 | max
+phase/src/engine/container/app/compose_file.rs | value | 1 | stop_seconds(grace)
+phase/src/engine/container/app/compose_file.rs | value | 1 | variable_of(index, variable)
 phase/src/engine/container/cli.rs | value | 1 | format(DockerKind::Container)
 phase/src/engine/container/cli.rs | value | 1 | id
 phase/src/engine/container/cli.rs | value | 1 | labels
