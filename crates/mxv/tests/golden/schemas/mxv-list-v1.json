@@ -215,6 +215,33 @@
           ],
           "format": "date-time"
         },
+        "expires": {
+          "description": "The date from which `mxv clean --expire` deletes the archive, or never\nwith the reason, or null in a row of a workspace that is not archived\nand of an archive that has not finished.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "date": {
+              "description": "The date in UTC, such as 2027-01-25, from which `mxv clean --expire`\ndeletes the archive, or null when it never does.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "never": {
+              "description": "Why `mxv clean --expire` never deletes the archive, or null.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "date",
+            "never"
+          ]
+        },
         "local_only": {
           "description": "The number of commits of an archived workspace that exist only on\nthis machine, or null in a row of a workspace that is not archived.",
           "type": [
@@ -261,6 +288,7 @@
         "ports",
         "size",
         "archived",
+        "expires",
         "local_only",
         "ignored",
         "ignored_bytes",

@@ -10,6 +10,8 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "clean_all/expire.rs"]
+mod expire;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "clean_all/matches_its_run.rs"]

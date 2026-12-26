@@ -98,6 +98,8 @@ impl Candidate {
             } else {
                 Vec::new()
             },
+            volumes: Vec::new(),
+            ignored: Vec::new(),
         }
     }
 }

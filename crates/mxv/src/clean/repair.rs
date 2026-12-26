@@ -218,22 +218,6 @@ pub(super) fn plan(
     Ok(repairs)
 }
 
-/// Returns the row of the archive `name` in `state`, with `reason`.
-fn finish_row(name: &str, state: CleanState, reason: String) -> CleanRow {
-    CleanRow {
-        name: name.to_owned(),
-        state,
-        freed: Size(0),
-        disposable: Size(0),
-        modified: None,
-        reason: Some(reason),
-        warnings: None,
-        paths: Vec::new(),
-        skipped: Vec::new(),
-        manifest_paths: Vec::new(),
-    }
-}
-
 /// The rows of the repair pass, each with its key, and the bytes that its
 /// deletions freed.
 type Repaired = (Vec<(String, Result<CleanRow, crumbkit::Error>)>, u64);
@@ -255,8 +239,8 @@ pub(super) fn run(
     let mut rows = Vec::new();
     for name in &repairs.finish {
         let result = if planned {
-            Ok(finish_row(
-                name,
+            Ok(CleanRow::of_archive(
+                name.clone(),
                 CleanState::WouldFinish,
                 format!(
                     "the archive stopped before it finished; {} finishes it",
@@ -265,8 +249,8 @@ pub(super) fn run(
             ))
         } else {
             archive::archive(output, environment, &ArchiveArgs::idle(name, reclaim), served).map(|_| {
-                finish_row(
-                    name,
+                CleanRow::of_archive(
+                    name.clone(),
                     CleanState::Finished,
                     format!(
                         "the archive had stopped before it finished, and mxv finished it as {} does",

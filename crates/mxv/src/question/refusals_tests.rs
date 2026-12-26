@@ -191,6 +191,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
             RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, largest = Some(unusual()), given = none() }
             VolumesInUse { name: WorkspaceName, workspace: WorkspaceName, given = none() } Changed { name: WorkspaceName, given = none() }
+            ExpiryChanged { name: WorkspaceName }
             WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
             RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }
             RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(unusual()), given = none() }

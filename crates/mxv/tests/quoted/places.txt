@@ -852,6 +852,7 @@ mxv/src/archive.rs | number | 1 | count
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
 mxv/src/archive.rs | words | 1 | rest.join(", ")
+mxv/src/archive/delete.rs | words | 1 | failure
 mxv/src/archive/earlier.rs | name | 1 | name
 mxv/src/archive/earlier.rs | name | 1 | to
 mxv/src/archive/failure/asked.rs | words | 12 | at
@@ -911,7 +912,6 @@ mxv/src/archive/options.rs | words | 1 | refuses
 mxv/src/archive/remove.rs | words | 1 | &crate::verbs::services_clause(services.as_deref())
 mxv/src/archive/remove.rs | words | 1 | &stopped::removal_clause(&stopped)
 mxv/src/archive/remove.rs | words | 1 | &volumes_clause(&names)
-mxv/src/archive/remove.rs | words | 1 | failure
 mxv/src/archive/remove.rs | name | 1 | name
 mxv/src/archive/restore.rs | name | 1 | name
 mxv/src/archive/restore_result.rs | name | 1 | commit
@@ -1012,14 +1012,17 @@ mxv/src/caller/verbs.rs | words | 1 | volumes
 mxv/src/calls.rs | words | 1 | goes
 mxv/src/calls.rs | value | 1 | path.join(" ")
 mxv/src/calls.rs | value | 1 | words.first().map_or("", String::as_str)
+mxv/src/clean.rs | words | 1 | &line
 mxv/src/clean.rs | name | 1 | candidate.workspace.name
 mxv/src/clean.rs | words | 1 | declared.join(", ")
 mxv/src/clean.rs | number | 1 | workspaces_text(picked.len())
 mxv/src/clean/archiving.rs | number | 1 | Size(derived)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.archived_bytes)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.cleaned)
+mxv/src/clean/archiving.rs | number | 1 | Size(self.deleted_bytes)
 mxv/src/clean/archiving.rs | number | 1 | Size(total)
 mxv/src/clean/archiving.rs | name | 1 | candidate.workspace.name
+mxv/src/clean/archiving.rs | number | 1 | crate::archive::counted(self.deleted, "archive", "archives")
 mxv/src/clean/archiving.rs | words | 1 | failure
 mxv/src/clean/archiving.rs | words | 1 | fallback
 mxv/src/clean/archiving.rs | words | 1 | first.join(", ")
@@ -1050,6 +1053,28 @@ mxv/src/clean/candidate.rs | name | 1 | running.join(", ")
 mxv/src/clean/ending.rs | name | 1 | name
 mxv/src/clean/ending.rs | words | 2 | paths
 mxv/src/clean/ending.rs | words | 2 | whose
+mxv/src/clean/expiry/words.rs | number | 2 | age_text(age)
+mxv/src/clean/expiry/words.rs | number | 1 | age_text(one.age)
+mxv/src/clean/expiry/words.rs | name | 1 | and_list(&names)
+mxv/src/clean/expiry/words.rs | words | 2 | and_list(&what)
+mxv/src/clean/expiry/words.rs | words | 1 | archives
+mxv/src/clean/expiry/words.rs | number | 1 | count
+mxv/src/clean/expiry/words.rs | words | 1 | error
+mxv/src/clean/expiry/words.rs | words | 1 | exist
+mxv/src/clean/expiry/words.rs | words | 1 | expired(one.age, retain)
+mxv/src/clean/expiry/words.rs | number | 1 | ignored.len() - shown
+mxv/src/clean/expiry/words.rs | words | 1 | its
+mxv/src/clean/expiry/words.rs | number | 3 | length(retain)
+mxv/src/clean/expiry/words.rs | words | 2 | name
+mxv/src/clean/expiry/words.rs | words | 1 | need
+mxv/src/clean/expiry/words.rs | name | 2 | one.archive.name
+mxv/src/clean/expiry/words.rs | name | 3 | other
+mxv/src/clean/expiry/words.rs | words | 1 | problem
+mxv/src/clean/expiry/words.rs | words | 1 | reason
+mxv/src/clean/expiry/words.rs | number | 2 | retain
+mxv/src/clean/expiry/words.rs | number | 2 | seconds / unit
+mxv/src/clean/expiry/words.rs | words | 1 | them
+mxv/src/clean/expiry/words.rs | words | 1 | why
 mxv/src/clean/repair.rs | number | 1 | Size(bytes)
 mxv/src/clean/repair.rs | number | 2 | Size(self.derived_bytes())
 mxv/src/clean/repair.rs | words | 1 | archive::and_list(&parts)
@@ -1469,6 +1494,11 @@ mxv/src/rows/archived.rs | words | 8 | deletes
 mxv/src/rows/archived.rs | words | 1 | left_directory(&self.path)
 mxv/src/rows/archived.rs | name | 1 | printable(&self.name)
 mxv/src/rows/archived.rs | words | 1 | unmerged(self.unmerged_commits)
+mxv/src/rows/expires.rs | number | 1 | day
+mxv/src/rows/expires.rs | number | 1 | month
+mxv/src/rows/expires.rs | words | 1 | reason
+mxv/src/rows/expires.rs | value | 1 | self.0.date.as_deref().unwrap_or_default()
+mxv/src/rows/expires.rs | number | 1 | year
 mxv/src/rows/placed.rs | words | 1 | match self { Self::Workspace => "workspace", Self::Repository => "repository", Self::Merged => "merged", Self::None => "none", }
 mxv/src/rows/process.rs | words | 2 | note.message
 mxv/src/rows/process.rs | value | 1 | number

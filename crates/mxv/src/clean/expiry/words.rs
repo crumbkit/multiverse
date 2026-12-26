@@ -1,0 +1,279 @@
+//! Every text of the expiry of archives, in one place: the reasons of the
+//! rows of `mxv clean --expire`, its question and its notes, the line of `mxv
+//! clean --all`, and the reasons in the column `EXPIRES`.
+
+use std::time::Duration;
+
+use multiverse::health::Problem;
+use multiverse::{Archive, Held, Unexpired, in_quotes};
+
+use super::Due;
+use crate::archive::{and_list, counted};
+use crate::calls;
+use crate::question::ending::most_of;
+use crate::rows::text_of_problem;
+
+/// Returns `length` in days, or in a smaller unit when it is no whole number
+/// of days, such as `30d` or `36h`, so two ages near a month differ.
+pub(super) fn length(length: Duration) -> String {
+    let seconds = length.as_secs();
+    let (name, unit) = UNITS
+        .iter()
+        .find(|(_, unit)| seconds >= *unit && seconds.is_multiple_of(*unit))
+        .unwrap_or(&("s", 1));
+    format!("{}{name}", seconds / unit)
+}
+
+/// The units of a length, each with the seconds it holds.
+const UNITS: [(&str, u64); 4] = [("d", 86_400), ("h", 3_600), ("m", 60), ("s", 1)];
+
+/// Returns `age` in its largest whole unit up to a day, such as `34d`.
+fn age_text(age: Duration) -> String {
+    let seconds = age.as_secs();
+    let (name, unit) = UNITS
+        .iter()
+        .find(|(_, unit)| seconds >= *unit)
+        .unwrap_or(&("s", 1));
+    format!("{}{name}", seconds / unit)
+}
+
+/// Returns the reason of the row of an archive that is `age` old and that the
+/// run deletes.
+pub(super) fn expired(age: Duration, retain: Duration) -> String {
+    format!(
+        "archived {} ago, longer than retain ({})",
+        age_text(age),
+        length(retain)
+    )
+}
+
+/// Returns the reason of the row of an archive that is `age` old and stays,
+/// because of `why`.
+pub(super) fn kept(age: Duration, why: &str) -> String {
+    format!("archived {} ago, but {why}", age_text(age))
+}
+
+/// Returns why the archive `name` does not expire.
+pub(super) fn unexpired(name: &str, why: &Unexpired) -> String {
+    let repair = calls::ticked(&calls::repair(name));
+    match why {
+        Unexpired::Holds(held) if held.contains(&Held::StoppedRestore) => {
+            broken(&text_of_problem(&Problem::RestoreStopped, name))
+        }
+        Unexpired::Holds(held) => holds(held),
+        Unexpired::HalfMoved(other) => format!(
+            "mxv stopped while it moved the archive to its dated name, so the record {other} holds it too; {repair} finishes the move"
+        ),
+        Unexpired::UsedByWorkspace(other) => {
+            format!("its docker volumes and its service data belong to the live workspace {other}")
+        }
+        Unexpired::UsedByArchive(other) => {
+            format!("its docker volumes and its service data belong to the archive {other} too")
+        }
+        Unexpired::Unreadable { reason } => {
+            format!("mxv cannot read a record that could name the same data: {reason}")
+        }
+    }
+}
+
+/// Returns why an archive stays when mxv could not find out what it holds.
+pub(super) fn unchecked(error: &str) -> String {
+    format!("mxv could not check what it holds: {error}")
+}
+
+/// Returns why a record with the problem `problem` stays.
+pub(super) fn broken(problem: &str) -> String {
+    let list = calls::list_archived();
+    format!("{problem}; {} gives the next step", calls::ticked(&list))
+}
+
+/// Returns the reason of an archive that holds `held`, such as `it holds 3
+/// commits that exist only on this machine; do not delete it unless you no
+/// longer need those commits`.
+fn holds(held: &[Held]) -> String {
+    let what: Vec<String> = held.iter().map(counted_held).collect();
+    let (exist, need) = match held {
+        [only] => one_need(*only),
+        _ => ("exist", "any of them"),
+    };
+    format!(
+        "it holds {} that {exist} only on this machine; do not delete it unless you no longer need {need}",
+        and_list(&what)
+    )
+}
+
+/// Returns the verb and the last words of the reason of an archive that holds
+/// only `held`.
+const fn one_need(held: Held) -> (&'static str, &'static str) {
+    match held {
+        Held::StoppedRestore => ("exists", "what the restore made"),
+        Held::Commits(1) => ("exists", "that commit"),
+        Held::Commits(_) => ("exist", "those commits"),
+        Held::UncommittedWork => ("exists", "that work"),
+        Held::Stashes(1) => ("exists", "that stash"),
+        Held::Stashes(_) => ("exist", "those stashes"),
+        Held::Branches(1) => ("exists", "that branch"),
+        Held::Branches(_) => ("exist", "those branches"),
+        Held::Tags(1) => ("exists", "that tag"),
+        Held::Tags(_) => ("exist", "those tags"),
+        Held::WorktreeReferences(1) => ("exists", "that reference"),
+        Held::WorktreeReferences(_) => ("exist", "those references"),
+        Held::WorkspaceManifest => ("exists", "that file"),
+        Held::HostFiles(1) => ("exists", "that file"),
+        Held::LooseFiles | Held::HostFiles(_) => ("exist", "those files"),
+    }
+}
+
+/// Returns `held` with its number.
+fn counted_held(held: &Held) -> String {
+    match *held {
+        Held::StoppedRestore => "what a stopped restore made".to_owned(),
+        Held::Commits(count) => counted(count, "commit", "commits"),
+        Held::UncommittedWork => "uncommitted work".to_owned(),
+        Held::Stashes(count) => counted(count, "stash", "stashes"),
+        Held::Branches(count) => counted(count, "local branch", "local branches"),
+        Held::Tags(count) => counted(count, "local tag", "local tags"),
+        Held::WorktreeReferences(count) => counted(
+            count,
+            "reference of a single worktree",
+            "references of a single worktree",
+        ),
+        Held::LooseFiles => "loose files from the workspace's folder".to_owned(),
+        Held::WorkspaceManifest => "the workspace's own mxv.toml".to_owned(),
+        Held::HostFiles(count) => counted(
+            count,
+            "file of the program that made it",
+            "files of the program that made it",
+        ),
+    }
+}
+
+/// Returns the reason that the column `EXPIRES` gives after `never: ` for
+/// `why`.
+pub(super) fn never(why: &Unexpired) -> String {
+    match why {
+        Unexpired::Holds(held) if held.contains(&Held::StoppedRestore) => {
+            "a restore of it stopped".to_owned()
+        }
+        Unexpired::Holds(held) => {
+            let what: Vec<String> = held
+                .iter()
+                .map(|held| {
+                    match held {
+                        Held::StoppedRestore => "what a stopped restore made",
+                        Held::Commits(_) => "local commits",
+                        Held::UncommittedWork => "uncommitted work",
+                        Held::Stashes(_) => "stashes",
+                        Held::Branches(_) => "local branches",
+                        Held::Tags(_) => "local tags",
+                        Held::WorktreeReferences(_) => "references of a single worktree",
+                        Held::LooseFiles => "loose files",
+                        Held::WorkspaceManifest => "the workspace's own mxv.toml",
+                        Held::HostFiles(_) => "files of the program that made it",
+                    }
+                    .to_owned()
+                })
+                .collect();
+            format!("it holds {}", and_list(&what))
+        }
+        Unexpired::HalfMoved(_) => "its move to a dated name stopped".to_owned(),
+        Unexpired::UsedByWorkspace(_) => "a live workspace uses its data".to_owned(),
+        Unexpired::UsedByArchive(_) => "another archive uses its data".to_owned(),
+        Unexpired::Unreadable { .. } => "mxv cannot read a record".to_owned(),
+    }
+}
+
+/// The reason in the column `EXPIRES` when a lookup failed.
+pub(super) const NEVER_UNCHECKED: &str = "mxv could not check what it holds";
+
+/// The reason in the column `EXPIRES` when `retain` is zero.
+pub(super) const NEVER_OFF: &str = "retain is \"0\"";
+
+/// The note of `mxv clean --expire` when `retain` is zero.
+pub(super) const OFF: &str = "retain is \"0\" in the config file, so no archive expires.";
+
+/// Returns the note of `mxv clean --expire` when it deletes and keeps
+/// nothing.
+pub(super) fn nothing(retain: Duration) -> String {
+    format!("No archive is older than retain ({}).", length(retain))
+}
+
+/// Returns the line of `mxv clean --all` about the `count` archives that `mxv
+/// clean --expire` would delete.
+pub(super) fn due(count: usize, retain: Duration) -> String {
+    let retain = length(retain);
+    if count == 1 {
+        format!("1 archive is older than retain ({retain}); mxv clean --expire --dry-run lists it")
+    } else {
+        format!(
+            "{count} archives are older than retain ({retain}); mxv clean --expire --dry-run lists them"
+        )
+    }
+}
+
+/// Returns the ignored files of `archive` that its deletion deletes.
+pub(super) fn ignored(archive: &Archive) -> Vec<String> {
+    archive
+        .ignored
+        .iter()
+        .map(|entry| entry.path.clone())
+        .collect()
+}
+
+/// Returns a line for each archive of `due` that has docker volumes or ignored
+/// files, and below it each volume and the ignored files. Of many ignored
+/// files it names the first few and counts the others.
+pub(super) fn details(due: &[&Due], retain: Duration) -> Vec<String> {
+    let mut lines = Vec::new();
+    for one in due {
+        let ignored = ignored(&one.archive);
+        if one.volumes.is_empty() && ignored.is_empty() {
+            continue;
+        }
+        lines.push(format!(
+            "{}: {}",
+            one.archive.name,
+            expired(one.age, retain)
+        ));
+        lines.extend(
+            one.volumes
+                .iter()
+                .map(|volume| format!("  docker volume {}", in_quotes(volume))),
+        );
+        let shown = most_of(ignored.len());
+        lines.extend(
+            ignored
+                .iter()
+                .take(shown)
+                .map(|path| format!("  ignored file {}", in_quotes(path))),
+        );
+        if ignored.len() > shown {
+            lines.push(format!(
+                "  and {} more ignored files",
+                ignored.len() - shown
+            ));
+        }
+    }
+    lines
+}
+
+/// Returns the question that `mxv clean --expire` asks before it deletes
+/// `due`.
+pub(super) fn question(due: &[&Due], retain: Duration) -> String {
+    let names: Vec<String> = due
+        .iter()
+        .map(|one| format!("{} (archived {} ago)", one.archive.name, age_text(one.age)))
+        .collect();
+    let (archives, its, them) = if names.len() == 1 {
+        ("archive", "its", "it")
+    } else {
+        ("archives", "their", "them")
+    };
+    let mut lines = details(due, retain);
+    lines.push(format!(
+        "Delete the {archives} {}, older than retain ({}), with {its} pins, docker volumes and service data? `mxv restore` cannot bring {them} back afterwards.",
+        and_list(&names),
+        length(retain)
+    ));
+    lines.join("\n")
+}

@@ -175,6 +175,12 @@ pub(crate) enum ArchiveFailure {
         /// What the caller gave.
         given: Given,
     },
+    /// The archive is not the one that the question of `mxv clean --expire`
+    /// was about.
+    ExpiryChanged {
+        /// The archive's name.
+        name: String,
+    },
     /// The workspace or its archive is not what the question of `mxv
     /// archive` was about.
     WorkspaceChanged {

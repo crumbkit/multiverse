@@ -30,6 +30,11 @@ pub(crate) fn archive(name: &str) -> Call {
     Call::new(&["archive"]).value("workspace", name)
 }
 
+/// Returns `mxv list` of the archives.
+pub(crate) fn list_archived() -> Call {
+    Call::new(&["list"]).flag("archived")
+}
+
 /// Returns `mxv restore` of the archive `name`.
 pub(crate) fn restore(name: &str) -> Call {
     Call::new(&["restore"]).value("name", name)

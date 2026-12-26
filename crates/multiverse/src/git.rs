@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::backend::{
-    Backend, Changes, Concealed, Head, LargeFile, Listed, ListsCheckouts, LocalNames, OriginHeads,
-    RefHolder, Repository, StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, Listed, ListsCheckouts, LocalNames,
+    OriginHeads, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::host::Host;
@@ -34,6 +34,7 @@ mod ssh;
 mod stderr;
 #[cfg(test)]
 mod tests;
+mod unheld;
 mod unpushed;
 
 use modules::module_dirs;
@@ -82,6 +83,16 @@ impl ListsCheckouts for Git {
 
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
         checkouts::checkouts_on(repository, branch)
+    }
+}
+
+impl KnowsOrigin for Git {
+    fn unheld(&self, holder: RefHolder<'_>, objects: &[String]) -> Result<Vec<String>, Error> {
+        unheld::unheld(holder, objects)
+    }
+
+    fn count_unheld(&self, holder: RefHolder<'_>, commits: &[String]) -> Result<usize, Error> {
+        unheld::count_unheld(holder, commits)
     }
 }
 

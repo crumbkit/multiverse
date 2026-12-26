@@ -249,6 +249,16 @@ pub(crate) fn rename_pair<'a>(
         })
 }
 
+/// Reports whether the record of `name`, which cannot be read, could be the
+/// other half of the move of `archive` to a dated name: one of the two names
+/// is a dated name of the other. Both records of a move hold the same time.
+pub(crate) fn could_be_half(archive: &Archive, name: &WorkspaceName) -> bool {
+    let mut other = archive.clone();
+    other.name = name.clone();
+    repair::dated_candidates(archive).any(|dated| dated == *name)
+        || repair::dated_candidates(&other).any(|dated| dated == archive.name)
+}
+
 /// Reports whether the pin of any checkout's `HEAD` in `archive` no longer
 /// names its commit, as when the mirror that held the pins is gone, so
 /// finishing the archive would claim that a restore brings back a commit

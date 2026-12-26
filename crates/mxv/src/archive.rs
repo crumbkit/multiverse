@@ -13,6 +13,7 @@ use multiverse::{Archives, Host, in_quotes};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 
+mod delete;
 mod earlier;
 pub(crate) mod failure;
 mod listing;
@@ -28,6 +29,7 @@ mod stopped;
 pub(crate) mod tests;
 mod text;
 
+pub(crate) use delete::Deletion;
 pub(crate) use earlier::moved;
 pub(crate) use failure::ArchiveFailure;
 pub use failure::{

@@ -9,7 +9,7 @@ use multiverse::{BadGlob, PathGlob, in_quotes};
 use toml::Spanned;
 use toml::de::DeValue;
 
-use super::ArchiveIdle;
+use super::{ArchiveIdle, Retain};
 use crate::failures::MxvFailure;
 use crate::units::parse_age;
 
@@ -24,6 +24,15 @@ pub(super) fn parse_archive_idle(text: &str) -> Result<ArchiveIdle, String> {
         ArchiveIdle::Off
     } else {
         ArchiveIdle::After(age)
+    })
+}
+
+/// Returns the `retain` that `text` names: an age, such as `"30d"`, or zero,
+/// such as `"0"`, which turns the expiry of archives off.
+pub(super) fn parse_retain(text: &str) -> Result<Retain, String> {
+    Ok(match parse_archive_idle(text)? {
+        ArchiveIdle::Off => Retain::Off,
+        ArchiveIdle::After(age) => Retain::After(age),
     })
 }
 

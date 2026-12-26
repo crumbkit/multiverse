@@ -26,8 +26,8 @@ mod verbs;
 
 use self::consequences::SWEEP_GOES;
 pub(crate) use self::consequences::{
-    CONTAINER_GOES, FORWARD_ALLOWS, REPAIR_GOES, SWEPT_FIRST, TRUST_ALLOWS, UNFORWARD_ALLOWS,
-    grant_allows, orphans_goes,
+    CONTAINER_GOES, EXPIRY_GOES, FORWARD_ALLOWS, REPAIR_GOES, SWEPT_FIRST, TRUST_ALLOWS,
+    UNFORWARD_ALLOWS, grant_allows, orphans_goes,
 };
 use self::told::Told;
 

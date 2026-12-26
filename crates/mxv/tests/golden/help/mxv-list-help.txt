@@ -16,6 +16,8 @@ Options:
 
       --archived
           List the archived workspaces instead
+          
+          EXPIRES is the date from which mxv clean --expire deletes the archive. For an archive that holds work found nowhere else, it says never and gives the reason, and mxv clean --expire keeps that archive.
 
       --json
           Print the result as a JSON document. The default prints text.
@@ -46,6 +48,7 @@ Columns:
   size           The bytes that the workspace's directory takes on disk, with each file that has several hard links counted once and no symbolic link followed, or null when `--sizes` was not given.
   disposable     The bytes that the workspace's disposable directories take on disk, such as `target/` and `node_modules/`, which `mxv clean` deletes, or null when `--sizes` was not given.
   archived       How long ago the workspace was archived, or null in a row of a workspace that is not archived.
+  expires        The date from which `mxv clean --expire` deletes the archive, or never with the reason, or null in a row of a workspace that is not archived and of an archive that has not finished.
   local_only     The number of commits of an archived workspace that exist only on this machine, or null in a row of a workspace that is not archived.
   ignored        The number of ignored files and links, such as `.env`, that the archive keeps in its private tar, or null in a row of a workspace that is not archived.
   ignored_bytes  The bytes that the ignored files and links in the archive's private tar take, or null in a row of a workspace that is not archived.

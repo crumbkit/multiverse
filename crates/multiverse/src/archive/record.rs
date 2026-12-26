@@ -24,6 +24,7 @@ use read::read_record;
 
 mod archives;
 mod foreign;
+mod half;
 mod kept;
 mod read;
 
