@@ -1,6 +1,6 @@
 //! End-to-end tests of `mxv-aws` on Floci 2.7.0: two workspaces side by
-//! side, KMS's Ed25519 keys, a domain's SES identity and the sent mail at
-//! `/_aws/ses`. Each test uses the `floci-aws` that the test runner's PATH
+//! side, KMS's Ed25519 keys, a domain's SES identity, the sent mail at
+//! `/_aws/ses`, and the sessions that STS gives for a role. Each test uses the `floci-aws` that the test runner's PATH
 //! holds, and skips with a line that says so when it holds none, unless
 //! `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it after it installs
 //! Floci.
@@ -37,7 +37,7 @@ use serde_json::Value;
 use crate::aws_workspace::{Setup, curl, host_directory};
 
 /// A manifest with one service of each kind that `mxv-aws` serves.
-const ALL_FOUR: &str = r#"[service.files]
+const EVERY_KIND: &str = r#"[service.files]
 kind = "s3"
 buckets = ["mxv-test-shared"]
 
@@ -51,6 +51,9 @@ keys = ["mxv-test-key"]
 
 [service.outbound]
 kind = "ses"
+
+[service.tokens]
+kind = "sts"
 "#;
 
 /// Returns the folder where a native Floci keeps its state when nothing
@@ -245,8 +248,8 @@ fn two_workspaces_on_floci_each_answer_on_their_own_loopback_port_share_no_bucke
     };
     let default_state = floci_default_state();
     let had_default_state = default_state.exists();
-    let first = Setup::new("mxvtest-floci-first", ALL_FOUR, Some(&floci));
-    let second = Setup::new("mxvtest-floci-second", ALL_FOUR, Some(&floci));
+    let first = Setup::new("mxvtest-floci-first", EVERY_KIND, Some(&floci));
+    let second = Setup::new("mxvtest-floci-second", EVERY_KIND, Some(&floci));
     first.up();
     second.up();
     let (one, two) = (first.aws(), second.aws());
@@ -501,4 +504,146 @@ fn an_sesv2_send_reaches_aws_ses_as_base64_raw_data_with_its_in_reply_to() {
         sent[0]
     );
     assert!(sent[0].contains("Subject: mxv-test-reply"), "{}", sent[0]);
+}
+
+/// The credentials that sign a request: an access key and, for a session,
+/// its token.
+struct Credentials {
+    key: String,
+    secret: String,
+    token: Option<String>,
+}
+
+impl Credentials {
+    /// Returns the `test` access key that mxv gives each process.
+    fn of_mxv() -> Self {
+        Self {
+            key: "test".to_owned(),
+            secret: "test".to_owned(),
+            token: None,
+        }
+    }
+
+    /// Sends the request that `args` describe to `service`, signed with
+    /// these credentials, and returns the HTTP status and the body of the
+    /// answer.
+    fn send(&self, service: &str, args: &[&str]) -> (String, String) {
+        let user = format!("{}:{}", self.key, self.secret);
+        let scope = format!("aws:amz:us-east-1:{service}");
+        let token = self
+            .token
+            .as_ref()
+            .map(|token| format!("X-Amz-Security-Token: {token}"));
+        let mut signed = vec!["--max-time", "30", "--user", &user, "--aws-sigv4", &scope];
+        if let Some(token) = &token {
+            signed.extend(["-H", token]);
+        }
+        signed.extend(args);
+        curl(&signed)
+    }
+
+    /// Calls the operation `target` of KMS at `aws` with the JSON `body`,
+    /// asserts that it succeeded, and returns the answer.
+    fn kms(&self, aws: &str, target: &str, body: &Value) -> Value {
+        let target = format!("X-Amz-Target: TrentService.{target}");
+        let json = "Content-Type: application/x-amz-json-1.1";
+        let body = body.to_string();
+        let (status, answer) = self.send("kms", &["-H", &target, "-H", json, "-d", &body, aws]);
+        assert_eq!(status, "200", "{target}: {answer}");
+        serde_json::from_str(&answer).unwrap()
+    }
+}
+
+/// Returns the text of the first `element` in the XML `document`.
+fn text_of(document: &str, element: &str) -> String {
+    document
+        .split_once(&format!("<{element}>"))
+        .and_then(|(_, rest)| rest.split_once(&format!("</{element}>")))
+        .map(|(text, _)| text.to_owned())
+        .unwrap_or_else(|| panic!("no {element} in {document}"))
+}
+
+/// Calls STS `AssumeRole` at `aws` for the role `mxv-test` with the session
+/// tag `mxv-test-tag`, whose value is `tag`.
+fn assume_role(aws: &str, tag: &str) -> (String, String) {
+    let body = format!(
+        "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A000000000000%3Arole%2Fmxv-test&RoleSessionName=mxv-test&Tags.member.1.Key=mxv-test-tag&Tags.member.1.Value={tag}"
+    );
+    Credentials::of_mxv().send("sts", &["-d", &body, aws])
+}
+
+/// Returns the session of the `AssumeRole` that succeeds for `tag`.
+fn session(aws: &str, tag: &str) -> Credentials {
+    let (status, body) = assume_role(aws, tag);
+    assert_eq!(status, "200", "{body}");
+    Credentials {
+        key: text_of(&body, "AccessKeyId"),
+        secret: text_of(&body, "SecretAccessKey"),
+        token: Some(text_of(&body, "SessionToken")),
+    }
+}
+
+#[test]
+fn sts_on_floci_gives_each_call_with_session_tags_its_own_keys_for_s3_and_kms_once_the_role_exists()
+{
+    let Some(floci) = host_directory("floci-aws", "sts_on_floci_gives_each_call") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-floci-sts", EVERY_KIND, Some(&floci));
+    setup.up();
+    let aws = setup.aws();
+
+    let (status, refused) = assume_role(&aws, "one");
+    assert_eq!(status, "403", "{refused}");
+    assert_eq!(text_of(&refused, "Code"), "AccessDenied");
+    let trust = "%7B%22Version%22%3A%222012-10-17%22%2C%22Statement%22%3A%5B%7B%22Effect%22%3A%22Allow%22%2C%22Principal%22%3A%7B%22AWS%22%3A%22%2A%22%7D%2C%22Action%22%3A%5B%22sts%3AAssumeRole%22%2C%22sts%3ATagSession%22%5D%7D%5D%7D";
+    let (status, body) = Credentials::of_mxv().send(
+        "iam",
+        &[
+            "-d",
+            &format!(
+                "Action=CreateRole&Version=2010-05-08&RoleName=mxv-test&AssumeRolePolicyDocument={trust}"
+            ),
+            &aws,
+        ],
+    );
+    assert_eq!(status, "200", "{body}");
+
+    let (one, two) = (session(&aws, "one"), session(&aws, "two"));
+    assert_ne!(one.key, two.key);
+    assert_ne!(one.secret, two.secret);
+    assert_ne!(one.token, two.token);
+
+    for (name, session) in [("one", &one), ("two", &two)] {
+        let (status, caller) = session.send(
+            "sts",
+            &["-d", "Action=GetCallerIdentity&Version=2011-06-15", &aws],
+        );
+        assert_eq!(status, "200", "{caller}");
+        assert_eq!(
+            text_of(&caller, "Arn"),
+            "arn:aws:sts::000000000000:assumed-role/mxv-test/mxv-test"
+        );
+
+        let object = format!("{aws}/mxv-test-shared/{name}");
+        let (status, body) = session.send("s3", &["-X", "PUT", "--data-binary", name, &object]);
+        assert_eq!(status, "200", "{body}");
+        assert_eq!(
+            session.send("s3", &[&object]),
+            ("200".to_owned(), name.to_owned())
+        );
+
+        let plain = base64(name.as_bytes());
+        let sealed = session.kms(
+            &aws,
+            "Encrypt",
+            &serde_json::json!({"KeyId": "alias/mxv-test-key", "Plaintext": plain}),
+        );
+        let opened = session.kms(
+            &aws,
+            "Decrypt",
+            &serde_json::json!({"CiphertextBlob": sealed["CiphertextBlob"]}),
+        );
+        assert_eq!(opened["Plaintext"], plain, "{opened}");
+    }
 }

@@ -186,10 +186,12 @@ const FLOCI_SERVICES: &[&str] = &[
     "dms",
 ];
 
-/// The services of [`FLOCI_SERVICES`] that mxv turns on: the four that
-/// `mxv-aws` serves, and Route 53, where a program puts the DKIM records that verify
-/// a domain for SES.
-const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "route53"];
+/// The services of [`FLOCI_SERVICES`] that mxv turns on whichever kinds the
+/// manifest declares, so adding a kind leaves the plan unchanged: S3, SQS,
+/// KMS and SES; IAM, whose setting also turns on STS, which has none of its
+/// own, and where a program creates the role that it assumes; and Route 53,
+/// where a program puts the DKIM records that verify a domain for SES.
+const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "iam", "route53"];
 
 /// The file in Floci's directory that `DOCKER_HOST` names, which nothing
 /// creates.
@@ -197,9 +199,10 @@ const NO_DOCKER: &str = "docker.sock";
 
 /// Returns the host app `mxv-aws`, which runs the server that the plan
 /// found, Floci or Rustack, on 127.0.0.1 and the port `mxv-aws`, serving
-/// S3, SQS, KMS, SES and STS there whichever of them the manifest declares. Its
-/// process's inputs hold the server's version, so a new version restarts
-/// it, and it stops with SIGTERM.
+/// S3, SQS, KMS, SES and STS there whichever of them the manifest declares.
+/// Its process's inputs hold the server's version and the services that mxv
+/// turns on in it, so a new version, or an mxv that serves another list,
+/// restarts it, and it stops with SIGTERM.
 ///
 /// Floci starts in its folder of the service data, not in the checkout,
 /// because Floci also reads its settings from a `.env` file and a
@@ -222,20 +225,26 @@ pub(in crate::phase_plan) fn aws_app(inputs: &Inputs<'_>) -> Result<Planned, Unr
     let ledger = ServiceKind::S3.port();
     let port = inputs.ports.get(ledger).copied().unwrap_or_default();
     let mut run = vec![program.display().to_string()];
-    let (vars, health) = if server == HostServer::Floci {
+    let (vars, health, services) = if server == HostServer::Floci {
         run.push(format!(
             "-Djava.io.tmpdir={}",
             floci_dir(inputs).join(AWS_TMP_DIR).display()
         ));
-        (floci_vars(inputs, port), FLOCI_HEALTH)
+        (
+            floci_vars(inputs, port),
+            FLOCI_HEALTH,
+            FLOCI_SERVED.join(","),
+        )
     } else {
-        (rustack_vars(inputs, port), RUSTACK_HEALTH)
+        (
+            rustack_vars(inputs, port),
+            RUSTACK_HEALTH,
+            RUSTACK_SERVICES.to_owned(),
+        )
     };
     let ready = ProbeCheck::http(health.to_owned());
     let mut values = version_input(&version);
-    if server == HostServer::Rustack {
-        values.insert(SERVICES_INPUT.to_owned(), RUSTACK_SERVICES.to_owned());
-    }
+    values.insert(SERVICES_INPUT.to_owned(), services);
     let (mut plan, _) = server_app(inputs, Backend::Rustack, run, &[ledger], ready, values)?;
     if server == HostServer::Floci {
         plan.source = Source::checkout(floci_dir(inputs), None);
@@ -272,8 +281,8 @@ fn rustack_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {
 
 /// Returns the variables that mxv sets for Floci on `port`. They start
 /// Floci on 127.0.0.1 and `port`, name that address as the base of the URLs
-/// it returns, such as a queue's URL, and turn on S3, SQS, KMS, SES and
-/// Route 53: each other service of [`FLOCI_SERVICES`] gets the setting
+/// it returns, such as a queue's URL, and turn on S3, SQS, KMS, SES, IAM
+/// with STS, and Route 53: each other service of [`FLOCI_SERVICES`] gets the setting
 /// `false`, and so do Floci's DNS bridge listener and its TLS listener.
 /// `DOCKER_HOST` names a socket that does not exist.
 ///

@@ -63,7 +63,7 @@ pub enum HostServer {
     Rustack,
     /// Oracle's MySQL: `mysqld`, with `mysql` in its directory.
     Mysql,
-    /// Floci 2.7.0, which stands in for S3, SQS, KMS and SES: `floci-aws`.
+    /// Floci 2.7.0, which stands in for S3, SQS, KMS, SES and STS: `floci-aws`.
     Floci,
 }
 

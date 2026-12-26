@@ -29,11 +29,13 @@ workspace may need to act on.
   - mxv 0.19.0 and earlier refuse the key with `mxv::manifest::unknown_key`.
   - multiverse: `PostgresCollation`, `Service::collation` and
     `PostgresSpec::collations` are new.
-- `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms` and `ses` services
-  when a `floci-aws` is on PATH, and Rustack as before when none is.
+- `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms`, `ses` and `sts`
+  services when a `floci-aws` is on PATH, and Rustack as before when none is.
   - mxv admits only the published 2.7.0 builds, by their SHA-256 digests.
   - mxv starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on S3,
-    SQS, KMS, SES and Route 53.
+    SQS, KMS, SES, IAM with STS, and Route 53.
+  - A program on Floci creates its role with IAM `CreateRole` before it calls
+    `AssumeRole`. On Rustack any role works.
   - The README says how to install Floci and how a domain sends mail on it.
   - multiverse: `HostServer::Floci`, `ServiceData::aws` and
     `ServiceData::ensure_aws` are new.

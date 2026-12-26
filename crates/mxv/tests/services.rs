@@ -461,8 +461,15 @@ fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
     assert_eq!(messages[0]["source"], "sender@example.test", "{body}");
 }
 
+/// The commands that create the role of [`ASSUME`] on Floci, which gives a
+/// session only for a role that exists. Rustack gives one for any role and
+/// serves no IAM here. `floci.rs` tests Floci's refusal.
+const CREATE_ROLE: &str = r#"set -e
+curl -sSf -X POST "$AWS_ENDPOINT_URL_STS" -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/iam/aws4_request, SignedHeaders=host, Signature=0' -H 'Content-Type: application/x-www-form-urlencoded' -d 'Action=CreateRole&Version=2010-05-08&RoleName=mxv-test' --data-urlencode 'AssumeRolePolicyDocument={"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"*"},"Action":["sts:AssumeRole","sts:TagSession"]}]}' > role.xml
+"#;
+
 /// The script of a process that saves its environment and asks STS for a
-/// session with a session tag. Rustack routes the request by the service
+/// session with a session tag. The server routes the request by the service
 /// that its Authorization header names, and checks no signature.
 const ASSUME: &str = r#"set -e
 env | sort > env.txt
@@ -472,20 +479,30 @@ trap 'exit 0' TERM
 sleep 600 & wait"#;
 
 /// Returns a manifest with the s3 service of [`FILES`], an sts service and
-/// the process `assumes`, which needs both.
-fn files_and_tokens() -> String {
+/// the process `assumes`, which needs both, and which first creates its role
+/// when the directory `server` holds Floci.
+fn files_and_tokens(server: &Path) -> String {
+    let role = if server.join("floci-aws").is_file() {
+        CREATE_ROLE
+    } else {
+        ""
+    };
     format!(
         "{FILES}\n[service.tokens]\nkind = \"sts\"\n\n[processes.assumes]\nargv = [\"sh\", \"-c\", {}]\nneeds = [\"files\", \"tokens\"]\nready = {{ log = \"^ready$\", timeout_seconds = 120 }}\n",
-        toml_string(ASSUME)
+        toml_string(&format!("{role}{ASSUME}"))
     )
 }
 
 #[test]
 fn a_process_that_needs_sts_assumes_a_role_with_a_session_tag_at_the_sts_endpoint() {
-    let Some(rustack) = rustack_directory("a_process_that_needs_sts_assumes_a_role") else {
+    let Some(server) = aws_directory("a_process_that_needs_sts_assumes_a_role") else {
         return;
     };
-    let setup = Setup::new("mxvtest-services-sts", &files_and_tokens(), Some(&rustack));
+    let setup = Setup::new(
+        "mxvtest-services-sts",
+        &files_and_tokens(&server),
+        Some(&server),
+    );
 
     setup.up();
 
@@ -534,16 +551,16 @@ fn up_with_a_rustack_built_without_sts_fails_and_says_how_to_install_one_with_it
 
 #[test]
 fn an_sts_service_added_to_a_running_workspace_keeps_mxv_aws_and_its_objects() {
-    let Some(rustack) = rustack_directory("an_sts_service_added_to_a_running_workspace") else {
+    let Some(server) = aws_directory("an_sts_service_added_to_a_running_workspace") else {
         return;
     };
-    let setup = Setup::new("mxvtest-services-sts-added", FILES, Some(&rustack));
+    let setup = Setup::new("mxvtest-services-sts-added", FILES, Some(&server));
     setup.up();
     let object = format!("{}/mxv-test-files/kept.txt", setup.aws());
     let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
     assert_eq!(status, "200", "{body}");
 
-    setup.write_manifest(&files_and_tokens());
+    setup.write_manifest(&files_and_tokens(&server));
     let document = setup.up();
 
     assert_eq!(row(&document, "assumes")["state"], "running", "{document}");

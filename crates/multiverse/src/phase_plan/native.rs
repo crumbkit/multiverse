@@ -57,7 +57,7 @@ const VERSION_INPUT: &str = "version";
 const SECRET_INPUT: &str = "secret-fingerprint";
 
 /// The input of [`REDIS_APP`] that holds the redis services in index
-/// order, and of `mxv-aws` that holds the kinds it serves.
+/// order, and of `mxv-aws` that holds the services its server serves.
 const SERVICES_INPUT: &str = "services";
 
 /// A server that the plan looked up on PATH, or why it was refused.

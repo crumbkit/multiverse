@@ -2041,14 +2041,14 @@ install -m 0755 floci-aws-darwin-arm64 ~/.local/bin/floci-aws
 The file is about 325 MB, and `up` reads all of it to check its digest.
 
 `mxv-aws` starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on
-S3, SQS, KMS, SES and Route 53. mxv sets Floci's `DOCKER_HOST` to a socket
+S3, SQS, KMS, SES, IAM with STS, and Route 53. mxv sets Floci's `DOCKER_HOST` to a socket
 that does not exist. It starts Floci in a folder of the workspace's
 service data instead of your checkout, because Floci reads a `.env` file
 and a `config/application.yml` in the folder it starts in as its own
 settings. mxv also puts Floci's state directory, which
 `FLOCI_STORAGE_PERSISTENT_PATH` names, its `TMPDIR` and its Java temporary
 folder in that folder, which `mxv remove` deletes. Floci keeps every S3,
-SQS, KMS and SES resource in memory, so a Floci that exits or restarts
+SQS, KMS and SES resource and every IAM role in memory, so a Floci that exits or restarts
 comes back empty, and `mxv-provision` creates the declared resources again. The first `up` that moves a
 workspace from Rustack to Floci, or back, restarts `mxv-aws`, which
 empties it once.
@@ -2078,6 +2078,18 @@ after step 3 can still fail with `MessageRejected`.
 `GET /_aws/ses` on the `mxv-aws` port lists every message that Floci
 accepted. A raw message's `RawData` there is the whole MIME message in
 base64; under Rustack 0.12.2 it is plain text.
+
+Floci gives a session only for a role that exists, as on AWS, and `AssumeRole`
+for any other role fails with `AccessDenied`. So a program that uses an `sts`
+service first creates its role with IAM `CreateRole` on the same endpoint, in
+the account `000000000000`, such as
+`arn:aws:iam::000000000000:role/example`. mxv sets no variable for IAM, so
+give the IAM client the value of `AWS_ENDPOINT_URL_STS` as its endpoint. The
+role is gone after `mxv-aws` restarts, and the program creates it again. Each
+`AssumeRole` returns its own access key and session token, and accepts session
+tags. mxv leaves Floci's enforcement of IAM policies off, as Floci ships it,
+so a test against it does not show that a session is limited to what its tags
+or its role allow.
 
 ##### Rustack
 
@@ -2118,7 +2130,8 @@ once with HTTP status 500 and the JSON body
 `{"__type":"InternalError","message":"Operation SES v2 is not yet implemented"}`.
 
 A program that uses an `sts` service calls `AssumeRole` at
-`AWS_ENDPOINT_URL_STS` and receives temporary credentials. Rustack accepts
+`AWS_ENDPOINT_URL_STS` and receives temporary credentials, also for a role
+that nothing created. Rustack accepts
 session tags but does not check their values, and it enforces no IAM policy,
 so a test against it does not show that a session is limited to what its tags
 or its role allow.

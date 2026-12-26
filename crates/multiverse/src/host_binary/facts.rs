@@ -199,8 +199,8 @@ pub(super) const MYSQL: Facts = Facts {
     pins: &[],
 };
 
-/// The facts of Floci, the local stand-in for S3, SQS, KMS and SES that
-/// mxv runs in place of Rustack when a `floci-aws` is on PATH. mxv admits
+/// The facts of Floci, the local stand-in for S3, SQS, KMS, SES and STS
+/// that mxv runs in place of Rustack when a `floci-aws` is on PATH. mxv admits
 /// only the four builds of 2.7.0 by their digests, and never runs
 /// `floci-aws` to read a version, because the program starts its server
 /// when it runs. mxv ignores a program named `floci`, which is Floci's

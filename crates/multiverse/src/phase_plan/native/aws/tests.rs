@@ -160,9 +160,10 @@ const FLOCI_2_7_0_SERVICES: &[&str] = &[
     "dms",
 ];
 
-/// The services that mxv turns on when it runs Floci: the four that
-/// `mxv-aws` serves, and Route 53, where a program puts a domain's DKIM records.
-const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "route53"];
+/// The services that mxv turns on when it runs Floci: S3, SQS, KMS and SES,
+/// IAM, whose setting also turns on STS, and Route 53, where a program puts
+/// a domain's DKIM records.
+const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "iam", "route53"];
 
 /// Returns what a plan of [`OBJECTS`] needs of `host` when the plan found
 /// a pinned Floci at `bin/floci-aws`, which no fake file can stand in for,
@@ -198,6 +199,10 @@ fn mxv_aws_runs_a_pinned_floci_on_its_port_with_mxvs_variables_and_its_state_in_
     ));
     assert_eq!(main.stop.signal, StopSignal::Term);
     assert_eq!(input(&built, "mxv-aws", "version"), "2.7.0");
+    assert_eq!(
+        input(&built, "mxv-aws", "services"),
+        "s3,sqs,kms,ses,iam,route53"
+    );
     let aws = host.path("data/aws");
     let expected = [
         ("QUARKUS_HTTP_HOST", "127.0.0.1".to_owned()),
@@ -346,7 +351,7 @@ fn no_native_service_on_floci_or_rustack_resolves_a_variable_that_phase_sets_its
 }
 
 #[test]
-fn floci_receives_a_false_enabled_variable_for_each_service_but_the_four_kinds_and_route_53() {
+fn floci_receives_a_false_enabled_variable_for_each_service_but_the_kinds_iam_and_route_53() {
     let host = Host::new();
     let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
     let vars = resolved(&built, "mxv-aws");
@@ -377,6 +382,20 @@ fn floci_receives_a_false_enabled_variable_for_each_service_but_the_four_kinds_a
     ] {
         assert_eq!(vars.get(name).map(String::as_str), Some(value), "{name}");
     }
+}
+
+#[test]
+fn a_kind_added_to_the_manifest_leaves_the_plan_of_mxv_aws_on_floci_unchanged() {
+    let host = Host::new();
+    let one = "[service.files]\nkind = \"s3\"\nbuckets = [\"mxv-test-files\"]\n";
+    let two = format!("{one}\n[service.tokens]\nkind = \"sts\"\n");
+    let before = plan_of(one, with_floci(&host)).unwrap();
+    let after = plan_of(&two, with_floci(&host)).unwrap();
+    assert_eq!(
+        before.plan.app(&app("mxv-aws")).unwrap(),
+        after.plan.app(&app("mxv-aws")).unwrap()
+    );
+    assert_eq!(resolved(&before, "mxv-aws"), resolved(&after, "mxv-aws"));
 }
 
 #[test]
