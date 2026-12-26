@@ -189,6 +189,7 @@ requirement = """
 purpose = "The owner and phase agreed the rule, and crates/phase/docs/design.md describes the same lookup in \"Which manifest is read\". A workspace manifest lets a person run an app that a repository declares differently, or not at all, without changing the shared repository. Reading one file keeps it clear which keys apply, and passing other tables through lets phase own the schema of its own tables in the same file."
 realizations = [
     "crates/multiverse/src/lookup.rs",
+    "crates/multiverse/src/lookup/inputs.rs",
     "crates/multiverse/src/template.rs",
     "crates/multiverse/src/template/read.rs",
     "crates/multiverse/src/manifest/read.rs",

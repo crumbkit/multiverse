@@ -263,13 +263,15 @@ multiverse/src/host_binary.rs | value | 1 | program.name
 multiverse/src/host_binary.rs | words | 1 | program.on_error
 multiverse/src/host_binary.rs | words | 4 | run_as
 multiverse/src/host_binary.rs | words | 1 | title
-multiverse/src/lookup.rs | name | 1 | clash.first
-multiverse/src/lookup.rs | name | 1 | clash.name
-multiverse/src/lookup.rs | name | 1 | clash.second
-multiverse/src/lookup.rs | words | 2 | clash.what
-multiverse/src/lookup.rs | words | 1 | crate::manifest::reserved_message(&name, prefix)
-multiverse/src/lookup.rs | name | 3 | name
+multiverse/src/lookup.rs | name | 1 | name
 multiverse/src/lookup.rs | value | 1 | prefix
+multiverse/src/lookup/joined.rs | name | 1 | clash.first
+multiverse/src/lookup/joined.rs | name | 1 | clash.name
+multiverse/src/lookup/joined.rs | name | 1 | clash.second
+multiverse/src/lookup/joined.rs | words | 2 | clash.what
+multiverse/src/lookup/joined.rs | words | 1 | crate::manifest::reserved_message(&name, prefix)
+multiverse/src/lookup/joined.rs | name | 1 | name
+multiverse/src/lookup/secrets.rs | name | 1 | name
 multiverse/src/manifest/check_task.rs | words | 1 | problem
 multiverse/src/manifest/command.rs | words | 1 | article
 multiverse/src/manifest/command.rs | words | 2 | holder
