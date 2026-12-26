@@ -35,9 +35,9 @@ workspace that holds the current directory. Pass `-w NAME` elsewhere.
 | Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory, variables and sandbox, or runs inside the container. |
 
 If old data fails a test, `mxv down` stops the app and clears all
-but PostgreSQL and MySQL.
-Without a terminal, mxv ends what a task or command leaves running, so a server
-belongs in `mxv.toml`.
+but PostgreSQL and MySQL. A process `left out` blocks only `mxv up`.
+Without a terminal, mxv ends what a task or command leaves running; put servers
+in `mxv.toml`.
 
 ## Check sign-ins first
 

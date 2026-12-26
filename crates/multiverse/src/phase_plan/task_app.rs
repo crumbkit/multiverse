@@ -54,7 +54,9 @@ pub(crate) struct BuiltTask {
 /// Returns the plan that [`build`](super::build) returns, with the app
 /// [`TASK_APP`] added for `task`. It leaves out the backends that this
 /// machine cannot start and that are not in `needed`, and the task still
-/// receives the variables of their services.
+/// receives the variables of their services. It also leaves out each host
+/// process whose starmap file or binds are refused, with a note, and the task
+/// still receives its ports.
 ///
 /// # Errors
 ///

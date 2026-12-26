@@ -890,7 +890,9 @@ service without `postgres` on PATH, mxv leaves it out, starts the rest and
 prints one warning. A task that receives the service fails with
 `mxv::service::binary_missing`. A mise task receives every service, so use
 `--no-services` for one that uses none. `mxv run --no-services` and
-`mxv exec -- COMMAND` need no program: they run and warn.
+`mxv exec -- COMMAND` need no program: they run and warn. A process whose
+starmap file or binds mxv refuses stops no task either: mxv leaves it out and
+prints one line that names it.
 
 `mxv run --no-services TASK` starts and restarts no service and waits for
 none. The task still receives the services' variables. When one of them is
@@ -1278,8 +1280,10 @@ manifest does not have, a port the unit does not have, or no port of a unit
 that listens on none, a need that cannot be used, and a bind with a
 qualifier other than `process`, `app`, `port` and `need` or with both
 `process` and `app`, fails with `mxv::manifest::provided_unknown` before any build runs
-and before any unit starts. mxv checks the starmap file of every selected
-host process first, and one failure lists every such bind, so a person who
+and before any unit starts. `mxv up`, `mxv restart` and `mxv exec UNIT` give
+that failure. `mxv run TASK` and `mxv exec -- COMMAND` start no process, so
+they leave the process out and run, as described below. mxv checks the starmap
+file of every selected host process first, and one failure lists every such bind, so a person who
 lacks three checkouts learns of all three from one `up`. The field `binds`
 holds one object per bind, in the order of the process and then the
 variable, each with `unit`, the process whose file holds the bind,
@@ -1341,6 +1345,16 @@ and its variable's name are never printed. The recovery asks the reader to
 open the file at each line that the message names, and names no command,
 because `starmap check` quotes the value of each problem it reports. That
 failure is reported alone, and lists no bind.
+
+`mxv run TASK` and `mxv exec -- COMMAND` receive nothing from a process, so a
+refused bind or starmap file stops neither. They leave the process out and
+print one line on standard error:
+``info: server: left out of this command, because its variables cannot be
+resolved; `mxv up server` says why``. The workspace keeps the process's ports,
+the command still receives them, and a process that already runs keeps running.
+A command that calls the process finds nothing listening unless it runs. A task
+that lists `secrets` still fails with `mxv::manifest::starmap_invalid` when the
+starmap file that declares them does not parse.
 
 A provided bind adds no start ordering: the process can start before the
 unit it names listens. A process that needs that unit up first still names

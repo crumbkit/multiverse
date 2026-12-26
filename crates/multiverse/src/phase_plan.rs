@@ -38,7 +38,9 @@
 //! that selects the services and no unit.
 //!
 //! [`build_with_task`] adds one more host app, [`TASK_APP`], which only
-//! `mxv run` asks for, so the plan of `mxv up` never holds a task.
+//! `mxv run` asks for, so the plan of `mxv up` never holds a task. That plan
+//! leaves out each host process whose starmap file or binds are refused,
+//! because the task neither starts it nor receives anything from it.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;
@@ -89,6 +91,7 @@ use environment::name_variables;
 use finish::finish;
 use host_app::host_app;
 pub(crate) use left_out::LeftOut;
+use left_out::processes;
 pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 pub(crate) use permissions::permissions;
@@ -248,7 +251,8 @@ pub(crate) fn build(inputs: &Inputs<'_>) -> Result<Built, Unrunnable> {
 }
 
 /// Returns the plan of the units of `inputs.manifest` and `extra`, and the
-/// values of their variables.
+/// values of their variables. With `extra`, the app of a task, it leaves out
+/// each host process that [`UnrunnableKind::is_of_a_starmap_file`] covers.
 fn assemble(
     inputs: &Inputs<'_>,
     extra: Option<(AppPlan, Vec<(String, Redacted)>)>,
@@ -256,6 +260,7 @@ fn assemble(
     let mut apps = Vec::new();
     let mut values = BTreeMap::new();
     let mut notes: BTreeMap<String, Vec<ProcessNote>> = BTreeMap::new();
+    let mut left = Vec::new();
     let mut dependencies = needs::Plan {
         known: provided::known(inputs),
         ..needs::Plan::default()
@@ -268,7 +273,14 @@ fn assemble(
         let name = app.to_string();
         let (plan, vars) = match inputs.manifest.unit(&name) {
             Some(Unit::Process(process)) => {
-                let host = host_app(inputs, &app, process)?;
+                let host = match host_app(inputs, &app, process) {
+                    Err(why) if extra.is_some() && why.kind.is_of_a_starmap_file() => {
+                        notes.insert(name, vec![processes::note(&app)]);
+                        left.push(app);
+                        continue;
+                    }
+                    host => host?,
+                };
                 if !host.notes.is_empty() {
                     notes.insert(name.clone(), host.notes);
                 }
@@ -290,6 +302,7 @@ fn assemble(
         apps.push(plan);
         values.insert(app, vars);
     }
+    processes::forget(&left, &mut apps, &mut dependencies);
     // The checks run before phase or any build sees the plan, so a plan
     // that fails one builds and starts nothing.
     needs::check(&dependencies).map_err(|failures| Unrunnable {

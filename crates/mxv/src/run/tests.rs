@@ -191,4 +191,11 @@ fn a_note_prints_a_name_with_a_line_feed_or_an_escape_sequence_on_one_info_line_
         ),
         "info: a\\u{1b}[2Kb: left AUTH_URL unset, because the workspace has no checkout of github.com/acme/a\\u{a}b\\u{2028}c"
     );
+    let left_out = multiverse::ProcessNote::ProcessLeftOut {
+        message: "left out; `mxv up a\u{1b}[2Kb` says why".to_owned(),
+    };
+    assert_eq!(
+        info_line("a\u{1b}[2Kb", left_out.message()),
+        "info: a\\u{1b}[2Kb: left out; `mxv up a\\u{1b}[2Kb` says why"
+    );
 }
