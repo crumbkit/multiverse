@@ -22,6 +22,7 @@ mod concealed;
 mod contact;
 mod detached;
 mod heads;
+mod ignored;
 mod mirror_file;
 mod mirror_record;
 mod mirrors;
@@ -36,11 +37,14 @@ mod stderr;
 mod tests;
 mod unpushed;
 
+pub(crate) use ignored::ignored;
 use modules::module_dirs;
 use run::{
-    Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_with,
-    run_with_input, trimmed,
+    Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_sealed,
+    run_with, run_with_input, trimmed,
 };
+#[cfg(test)]
+pub(crate) use ssh::with_env;
 pub(crate) use stderr::explanation;
 use stderr::signal;
 use unpushed::origin_refs;
