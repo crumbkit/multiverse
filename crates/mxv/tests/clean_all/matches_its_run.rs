@@ -118,12 +118,14 @@ fn a_merged_check_that_cannot_read_a_checkout_names_why_in_the_kept_row() {
 fn a_merged_check_that_gh_cannot_answer_names_why_in_the_kept_row() {
     let setup = Setup::new();
     with_commit(&setup, "billing");
+    // A CI runner has a `gh` of its own in `/usr/bin`.
+    program(&setup.root().join("bin"), "gh", "#!/bin/sh\nexit 1\n");
 
     let why = kept_by_both(&setup, "billing");
 
     assert_eq!(
         why,
-        "mxv could not check whether the branch \"billing\" of \"app\" merged, so it keeps the workspace: no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges"
+        "mxv could not check whether the branch \"billing\" of \"app\" merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
     );
     assert_eq!(why, sweep_reason(&setup, "billing"));
 }
