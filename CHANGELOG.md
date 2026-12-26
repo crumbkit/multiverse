@@ -13,6 +13,18 @@ workspace may need to act on.
   key that the host accepts, and to approve its prompt. Before, both named
   `ssh-add`, which uses the agent of `SSH_AUTH_SOCK` even when your ssh
   configuration names another with `IdentityAgent`.
+- `mxv down` no longer forgets a container that docker is still creating for an
+  interrupted `mxv up`. It waits up to 5 seconds for the container and removes
+  it. If the container has not appeared by then, `mxv down` fails with
+  `mxv::phase::failed` and the new `phase_code` `phase::stop::creating`; run it
+  again after 2 minutes. Before, it reported the unit as `stopped`, and the
+  container appeared later with no record of it.
+  - mxv-phase: `SweepOutcome::Creating`, `PhaseError::Creating` and
+    `CREATION_WAIT` are new.
+  - multiverse: `STOP_CREATING` is new.
+- `mxv remove`, `mxv archive` and `mxv repair` keep the workspace and its
+  volumes while docker may still be creating a container for that workspace.
+  Before, they could delete the workspace and leave the container behind.
 
 ## [0.20.0] - 2026-12-26
 
@@ -102,18 +114,6 @@ workspace may need to act on.
 - `mxv up` no longer calls a container ready that exited while docker held the
   connection of its readiness check open. It fails with `mxv::process::exited`
   and the container's exit code.
-- `mxv down` no longer forgets a container that docker is still creating for an
-  interrupted `mxv up`. It waits up to 5 seconds for the container and removes
-  it. If the container has not appeared by then, `mxv down` fails with
-  `mxv::phase::failed` and the new `phase_code` `phase::stop::creating`; run it
-  again after 2 minutes. Before, it reported the unit as `stopped`, and the
-  container appeared later with no record of it.
-  - mxv-phase: `SweepOutcome::Creating`, `PhaseError::Creating` and
-    `CREATION_WAIT` are new.
-  - multiverse: `STOP_CREATING` is new.
-- `mxv remove`, `mxv archive` and `mxv repair` keep the workspace and its
-  volumes while docker may still be creating a container for that workspace.
-  Before, they could delete the workspace and leave the container behind.
 
 ## [0.19.0] - 2026-12-26
 

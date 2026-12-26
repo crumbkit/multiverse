@@ -138,10 +138,11 @@ impl Error {
     /// Returns the failure to stop `unit`, whose container docker may still
     /// be creating for an `mxv up` that was interrupted.
     pub(crate) fn still_creating(unit: &str) -> Self {
+        let minutes = phase::CREATION_WAIT.as_secs() / 60;
         Self::Phase {
             code: STOP_CREATING,
             message: format!(
-                "docker may still be creating the container of {unit} for an interrupted `mxv up`, so mxv cannot tell yet whether {unit} has stopped. If the container exists by then, mxv removes it. If not, mxv counts {unit} as stopped. Until then mxv keeps the workspace and its volumes."
+                "docker may still be creating the container of {unit} for an interrupted `mxv up`, so mxv cannot tell yet whether {unit} has stopped. If the container exists in {minutes} minutes, mxv removes it. If not, mxv counts {unit} as stopped. Until then mxv keeps the workspace and its volumes."
             ),
         }
     }

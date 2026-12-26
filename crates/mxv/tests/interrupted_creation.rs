@@ -474,7 +474,7 @@ fn down_says_why_it_failed_and_that_the_same_command_works_in_two_minutes() {
     assert_eq!(exit, 1, "{printed}");
     assert!(
         printed.contains(
-            "docker may still be creating the container of db for an interrupted `mxv up`, so mxv cannot tell yet whether db has stopped. If the container exists by then, mxv removes it. If not, mxv counts db as stopped. Until then mxv keeps the workspace and its volumes."
+            "docker may still be creating the container of db for an interrupted `mxv up`, so mxv cannot tell yet whether db has stopped. If the container exists in 2 minutes, mxv removes it. If not, mxv counts db as stopped. Until then mxv keeps the workspace and its volumes."
         ),
         "{printed}"
     );

@@ -150,6 +150,7 @@ multiverse/src/error/origin.rs | words | 1 | refusal
 multiverse/src/error/origin.rs | words | 1 | tail
 multiverse/src/error/phase.rs | words | 1 | code
 multiverse/src/error/phase.rs | words | 1 | failure
+multiverse/src/error/phase.rs | number | 1 | minutes
 multiverse/src/error/phase.rs | words | 2 | printable(message)
 multiverse/src/error/phase.rs | name | 3 | unit
 multiverse/src/error/texts.rs | name | 1 | archives
