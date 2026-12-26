@@ -157,21 +157,18 @@ fn one_approval_of_a_set_with_one_checkout_is_printed_and_written_once_and_keeps
         runs.grant(earlier).unwrap();
 
         let waiting = place.waiting();
-        let prompt = batch_question(Screen::TESTED, &waiting);
+        let prompt = batch_question(Screen::TESTED, &waiting).text;
         let list = place.listed();
 
         for text in [&prompt, &list.to_string()] {
             assert_eq!(text.matches(ONE).count(), 1, "{text}");
             assert!(
-                text.contains("    api, outside the sandbox, reads API_KEY from "),
+                text.contains("  api, outside the sandbox, reads API_KEY from "),
                 "{text}"
             );
-            assert!(!text.contains("starts without it"), "{text}");
         }
-        assert!(
-            prompt.contains("In short:\n  api of \"shop\", outside the sandbox, reads 1 secret\n1 of 1 unit runs outside the sandbox, and a yes lets mxv read 1 secret.\n"),
-            "{prompt}"
-        );
+        // The yes does not let the unit out, because an earlier one did.
+        assert!(!prompt.contains("would run"), "{prompt}");
         let row = &serde_json::to_value(&list).unwrap()["repositories"][0]["secrets"];
         assert_eq!(row.as_array().unwrap().len(), 1, "{row}");
         assert_eq!(row[0]["outside_sandbox"], true);
@@ -209,7 +206,7 @@ fn with_several_checkouts_the_two_units_keep_an_approval_each() {
             place.secrets(name, "shop", &[("API_KEY", ONE, true)]);
         }
 
-        let prompt = batch_question(Screen::TESTED, &place.waiting());
+        let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
 
         assert_eq!(prompt.matches(ONE).count(), 2, "{prompt}");
     }
