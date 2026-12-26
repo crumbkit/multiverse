@@ -1138,6 +1138,7 @@ fn callers() -> Vec<String> {
         &["--delete-aside", "--delete-volumes", "--yes", "--dry-run"],
     );
     flagged("mxv clean --expire", &["--yes", "--dry-run"]);
+    flagged("mxv clean --expire own", &["--yes", "--dry-run"]);
     for selection in ["own", "--all", "--over-limit"] {
         flagged(
             &format!("mxv clean {selection}"),

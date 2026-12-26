@@ -203,10 +203,12 @@ pub(crate) struct SweepArgs {
 #[command(group(
     ArgGroup::new("selection")
         .required(true)
+        // `--expire` takes names. Each other pair conflicts below.
+        .multiple(true)
         .args(["names", "all", "over_limit", "expire"])
 ))]
 pub(crate) struct CleanArgs {
-    /// The names of the workspaces to clean, separated by spaces
+    /// The workspaces, or with --expire the archives, separated by spaces
     #[arg(value_name = "NAME", num_args = 1..=100)]
     pub(crate) names: Vec<String>,
 
@@ -220,8 +222,8 @@ pub(crate) struct CleanArgs {
     #[arg(long, conflicts_with = "names")]
     pub(crate) over_limit: bool,
 
-    /// Delete each finished archive older than retain in the config file (30d by default), after one question; --all never deletes an archive
-    #[arg(long, conflicts_with_all = ["names", "all", "over_limit", "idle", "disposable"])]
+    /// Delete archives, all or named, older than retain in the config file (30d by default), after one question; --all deletes none
+    #[arg(long, conflicts_with_all = ["all", "over_limit", "idle", "disposable"])]
     pub(crate) expire: bool,
 
     /// How long an idle checkout has been unmodified

@@ -1054,7 +1054,7 @@ mxv/src/clean/ending.rs | name | 1 | name
 mxv/src/clean/ending.rs | words | 2 | paths
 mxv/src/clean/ending.rs | words | 2 | whose
 mxv/src/clean/expiry/words.rs | number | 1 | age_in_words(one.age)
-mxv/src/clean/expiry/words.rs | number | 2 | age_text(age)
+mxv/src/clean/expiry/words.rs | number | 3 | age_text(age)
 mxv/src/clean/expiry/words.rs | words | 2 | and_list(&what)
 mxv/src/clean/expiry/words.rs | number | 1 | count
 mxv/src/clean/expiry/words.rs | number | 1 | counted(count, "secret", "secrets")
@@ -1067,7 +1067,7 @@ mxv/src/clean/expiry/words.rs | words | 1 | failure
 mxv/src/clean/expiry/words.rs | words | 1 | if days == 1 { "day" } else { "days" }
 mxv/src/clean/expiry/words.rs | number | 1 | ignored.len() - shown
 mxv/src/clean/expiry/words.rs | number | 1 | in_words(retain)
-mxv/src/clean/expiry/words.rs | number | 2 | length(retain)
+mxv/src/clean/expiry/words.rs | number | 3 | length(retain)
 mxv/src/clean/expiry/words.rs | words | 2 | line
 mxv/src/clean/expiry/words.rs | words | 2 | name
 mxv/src/clean/expiry/words.rs | words | 1 | need

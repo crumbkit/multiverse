@@ -4175,8 +4175,14 @@ workspaces, `mxv pin -w NAME` keeps one workspace, and `mxv clean
 
 `mxv clean --expire` deletes each finished archive older than the config file's
 `retain`, for good. `retain` is 30 days unless the file sets it, and
-`retain = "0"` turns the expiry off. The command runs no other pass and takes no
-other selection, and no other command deletes an archive by its age.
+`retain = "0"` turns the expiry off. The command runs no other pass, and no other
+command deletes an archive by its age.
+
+`mxv clean --expire NAME...` considers only the archives of those names, so an
+archive that expired since you looked stays. A name is no way round a check: a
+named archive that is not older than `retain`, or that something below keeps, has
+a `kept` row that says why. A name that no archive has fails with
+`mxv::restore::not_found`, and the others go on.
 
 An archive goes as `mxv remove --archived NAME --delete-volumes` deletes it: its
 record, its pins, its private tar of ignored files, the workspace's docker

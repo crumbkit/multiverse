@@ -74,6 +74,14 @@ fn the_reasons_give_ages_in_days_so_the_age_and_retain_differ() {
         words::expired(DAY * 34, DAY * 30),
         "archived 34d ago, longer than retain (30d)"
     );
+    assert_eq!(
+        words::young(DAY * 29, DAY * 30),
+        "archived 29d ago, not longer than retain (30d)"
+    );
+    assert_eq!(
+        words::off(DAY * 34),
+        "archived 34d ago, but retain is \"0\" in the config file, so no archive expires"
+    );
     assert_eq!(words::length(DAY * 7), "7d");
     assert_eq!(words::length(DAY + DAY / 2), "36h");
     assert_eq!(words::length(Duration::from_secs(90)), "90s");
@@ -232,6 +240,9 @@ fn every_text_of_the_expiry_names_no_command_that_can_lose_work() {
         words::secrets(2),
         words::unknown("the config file is invalid"),
         words::kept(DAY * 52, words::GONE),
+        words::young(DAY * 29, DAY * 30),
+        words::AHEAD.to_owned(),
+        words::off(DAY * 34),
         words::due(1, DAY * 30),
         words::due(2, DAY * 30),
         words::NEVER_OFF.to_owned(),

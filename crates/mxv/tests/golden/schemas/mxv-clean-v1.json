@@ -784,7 +784,7 @@
           "const": "would_delete"
         },
         {
-          "description": "The run keeps the workspace's disposable directories, or an archive\nthat is older than `retain`, for the reason that the row gives.",
+          "description": "The run keeps the workspace's disposable directories, or an archive\nthat is older than `retain` or that the caller named, for the reason\nthat the row gives.",
           "type": "string",
           "const": "kept"
         }

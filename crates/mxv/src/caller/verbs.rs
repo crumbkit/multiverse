@@ -68,8 +68,10 @@ impl Caller {
     /// Returns the caller of the clean that `args` name.
     pub(super) fn clean(args: &CleanArgs) -> Self {
         if args.expire {
+            let mut words = chosen(&[(true, "clean"), (true, "--expire")]);
+            words.extend(args.names.iter().cloned());
             return Self::Deletes {
-                words: chosen(&[(true, "clean"), (true, "--expire")]),
+                words,
                 goes: expiry_goes(),
                 loses: true,
                 always: None,

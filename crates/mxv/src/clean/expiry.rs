@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crumbkit::{Batch, Run, Yes};
-use multiverse::health::{self, Broken, Problem};
 use multiverse::{
     Archive, ArchiveDeleted, ArchiveState, Archives, Expired, ExpiryRecords, Git, Lifecycle, Runs,
     VolumesAsked, Workspaces,
@@ -21,21 +20,22 @@ use multiverse::{
 
 use super::archiving::Tally;
 use super::row::{CleanRow, CleanState};
-use crate::archive::failure::Given;
-use crate::archive::{ArchiveFailure, Deletion, archives};
+use crate::archive::{ArchiveFailure, archives};
 use crate::caller::Caller;
 use crate::clock;
 use crate::config::Retain;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::rows::{Expires, text_of_problem};
+use crate::rows::Expires;
 use crate::units::Size;
 use crate::verbs::configured;
 
+mod plan;
 #[cfg(test)]
 mod tests;
 mod words;
 
+use plan::Planned;
 pub(crate) use words::WITH_EACH;
 
 /// The age from which an archive expires when the config file sets no
@@ -99,18 +99,6 @@ impl Due {
 /// Returns the directory `services` of service data as a row's JSON shows it.
 fn shown(services: Option<&Path>) -> Option<String> {
     services.map(|path| path.display().to_string())
-}
-
-/// What the expiry does with one archive that is older than `retain`, or with
-/// a record that it cannot read.
-enum Planned {
-    /// It deletes the archive.
-    Delete(Box<Due>),
-    /// It keeps the record of this name, for this reason.
-    Keep(String, String),
-    /// It could not read what the archive of this name would take with it, so
-    /// it keeps it.
-    Fail(String, crumbkit::Error),
 }
 
 /// The records and the directories that the expiry reads.
@@ -194,68 +182,6 @@ impl Expiry {
         archives.filter(|archive| archive.state == ArchiveState::Archived)
     }
 
-    /// Returns each record that is no finished archive: one that cannot be
-    /// read, and one whose archive stopped partway and that is older than
-    /// `retain`. `mxv repair` and `mxv archive` own them.
-    fn unfinished(&self, retain: Duration) -> Vec<Planned> {
-        let records = &self.records;
-        let broken = health::classify(&Git, &records.workspaces, &records.archives).archives;
-        let kept = |broken: &Broken| {
-            let problem = text_of_problem(&broken.problem, &broken.name);
-            if matches!(broken.problem, Problem::Unreadable { .. }) {
-                return Some(words::broken(&problem));
-            }
-            let archive = records.archives.archives.iter().find(|archive| {
-                archive.name.as_str() == broken.name && archive.state != ArchiveState::Archived
-            })?;
-            let age = expired_age(archive, retain, self.now)?;
-            Some(words::kept(age, &words::broken(&problem)))
-        };
-        broken
-            .iter()
-            .filter_map(|broken| Some(Planned::Keep(broken.name.clone(), kept(broken)?)))
-            .collect()
-    }
-
-    /// Decides about every archive that is older than `retain`, and changes
-    /// nothing.
-    fn plan(&self, environment: &Environment, retain: Duration) -> Vec<Planned> {
-        let mut planned = Vec::new();
-        for archive in self.finished() {
-            let Some(age) = expired_age(archive, retain, self.now) else {
-                continue;
-            };
-            let name = archive.name.to_string();
-            if let Some(why) = self.keeps(archive) {
-                planned.push(Planned::Keep(name, words::kept(age, &why)));
-                continue;
-            }
-            let lifecycle = self.lifecycle();
-            // Only a stopped restore leaves something else to delete, and an
-            // archive with one stays.
-            let deletion = Deletion::plan(
-                environment,
-                &self.workspaces,
-                &lifecycle,
-                archive,
-                true,
-                Given::default(),
-            );
-            planned.push(match deletion {
-                Ok(deletion) => Planned::Delete(Box::new(Due {
-                    archive: archive.clone(),
-                    age,
-                    volumes: deletion.volumes,
-                    services: deletion.services,
-                    bytes: lifecycle.archive_bytes(archive),
-                })),
-                Err(error) => Planned::Fail(name, error),
-            });
-        }
-        planned.extend(self.unfinished(retain));
-        planned
-    }
-
     /// Deletes the archive of `due`, which the question named, and returns its
     /// row, or a kept row when a check under its lock found a reason to keep
     /// it.
@@ -297,20 +223,24 @@ impl Expiry {
 
 /// Runs `mxv clean --expire`: it asks one question that names every archive
 /// that has expired with what goes with it, and deletes them, or reports them
-/// on a dry run. An archive whose deletion fails stays or keeps its record,
-/// and the run goes on with the others.
+/// on a dry run. With `names` it considers only the archives of those names,
+/// and gives each one a row or a failure. An archive whose deletion fails
+/// stays or keeps its record, and the run goes on with the others.
 pub(super) fn run(
     output: &mut Run,
     environment: &Environment,
+    names: &[String],
     yes: Yes,
     caller: &Caller,
 ) -> Result<Batch<CleanRow, crumbkit::Error>, crumbkit::Error> {
     let expiry = Expiry::read(environment)?;
     let none: [String; 0] = [];
-    let Some(retain) = expiry.retain else {
+    if expiry.retain.is_none() && names.is_empty() {
         return Ok(Batch::new(&["clean"], "names", &none).note(words::OFF));
-    };
-    let mut planned = expiry.plan(environment, retain);
+    }
+    let mut planned = expiry.plan(environment, names);
+    // Without a `retain` the plan deletes nothing, so no text names it.
+    let retain = expiry.retain.unwrap_or_default();
     if planned.is_empty() {
         return Ok(Batch::new(&["clean"], "names", &none).note(words::nothing(retain)));
     }

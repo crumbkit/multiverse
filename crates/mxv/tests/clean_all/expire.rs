@@ -291,8 +291,7 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
 
 #[test]
 fn removing_an_archive_with_its_volumes_deletes_what_the_expiry_deletes() {
-    // The spring-clean skill deletes the archives that the person agreed to
-    // with `mxv remove --archived` when another one has expired meanwhile.
+    // The README says that an archive goes as this removal deletes it.
     for args in [
         &["clean", "--expire", "--yes"][..],
         &["remove", "--archived", "spike", "--delete-volumes", "--yes"],
@@ -766,20 +765,190 @@ fn a_bad_config_file_leaves_the_archives_listed_without_their_expiry() {
 }
 
 #[test]
-fn clean_expire_takes_no_other_selection() {
+fn clean_expire_takes_no_other_selection_with_and_without_a_name() {
     let setup = Setup::new();
-    for other in [
-        &["spike"][..],
-        &["--all"],
-        &["--over-limit"],
-        &["--idle", "0s"],
-        &["--disposable"],
-    ] {
-        let mut args = vec!["clean", "--expire", "--yes"];
-        args.extend(other);
-        let (exit, printed) = setup.text(&args);
-        assert_eq!(exit, 2, "{args:?}: {printed}");
+    setup.expired(&[("spike", 34)]);
+    let unnamed: &[&str] = &[];
+    for name in [unnamed, &["spike"]] {
+        for other in [
+            &["--all"][..],
+            &["--over-limit"],
+            &["--idle", "0s"],
+            &["--disposable"],
+        ] {
+            let mut args = vec!["clean", "--expire", "--yes"];
+            args.extend(name);
+            args.extend(other);
+            let (exit, printed) = setup.text(&args);
+            assert_eq!(exit, 2, "{args:?}: {printed}");
+        }
     }
+    assert_eq!(setup.archived(), ["spike"]);
+}
+
+#[test]
+fn a_new_archive_that_took_an_agreed_name_stays() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34)]);
+    let agreed = setup.read_record("spike")["id"].clone();
+    let checkout = setup.created("spike", &[]);
+    write(&checkout.join("only-here.md"), "work");
+    git(&checkout, &["add", "."]);
+    git(&checkout, &["commit", "--quiet", "-m", "Only here"]);
+    let commit = git(&checkout, &["rev-parse", "HEAD"]).trim().to_owned();
+    let (_, seen) = setup.json(&["clean", "--expire", "--dry-run"]);
+    assert_eq!(row(&seen, "spike")["state"], "would_delete", "{seen}");
+    // Another session archives the live workspace, which moves the old archive
+    // to a dated name.
+    setup.put_away("spike");
+    assert_ne!(setup.read_record("spike")["id"], agreed);
+    let before = setup.kept();
+
+    let (exit, document) = setup.json(&["clean", "--expire", "spike", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(names(&document), ["spike"]);
+    assert_eq!(row(&document, "spike")["state"], "kept", "{document}");
+    let why = reason(&document, "spike");
+    assert!(why.ends_with(" ago, not longer than retain (30d)"), "{why}");
+    assert_eq!(setup.kept(), before);
+    assert!(setup.pins().contains(&commit), "{}", setup.pins());
+
+    // Its work keeps it at any age.
+    setup.age("spike", 40);
+    let (exit, document) = setup.json(&["clean", "--expire", "spike", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    let why = reason(&document, "spike");
+    assert!(
+        why.starts_with("archived 40d ago, but it holds 1 commit "),
+        "{why}"
+    );
+    assert!(setup.pins().contains(&commit), "{}", setup.pins());
+}
+
+#[test]
+fn an_expired_archive_that_is_not_named_stays() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34), ("billing", 41), ("docs", 50)]);
+    // An unreadable record that nobody named stays out of the output. It is
+    // an archive's, so it keeps no other archive from expiring.
+    write(&setup.record("damaged"), "{ damaged");
+
+    let (exit, document) = setup.json(&["clean", "--expire", "spike", "--dry-run"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(names(&document), ["spike"]);
+    let (_, printed) = setup.text(&["clean", "--expire", "spike", "--dry-run"]);
+    for other in ["billing", "docs", "damaged"] {
+        assert!(!printed.contains(other), "{other}: {printed}");
+    }
+
+    let (question, _) = setup.answered("y", &["clean", "--expire", "spike"], &[]);
+    assert!(question.contains("  spike, archived 34 days ago"));
+    assert!(question.contains("Delete 1 archive? [y/N]"), "{question}");
+    for other in ["billing", "docs", "damaged"] {
+        assert!(!question.contains(other), "{other}: {question}");
+    }
+    assert!(!setup.record("spike").exists());
+    assert!(setup.record("billing").is_file());
+
+    let (exit, document) = setup.json(&["clean", "--expire", "billing", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(names(&document), ["billing"]);
+    assert_eq!(row(&document, "billing")["state"], "deleted");
+    assert!(!setup.record("billing").exists());
+    assert!(setup.record("docs").is_file());
+
+    let (exit, document) = setup.json(&["clean", "--expire", "damaged", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "damaged")["state"], "kept", "{document}");
+    assert!(
+        reason(&document, "damaged").contains("`mxv list --archived` gives the next step"),
+        "{document}"
+    );
+}
+
+#[test]
+fn a_name_is_no_way_round_a_check() {
+    let setup = Setup::new();
+    let checkout = setup.created("edited", &[]);
+    write(&checkout.join("draft.md"), "a draft");
+    setup.put_away("edited");
+    setup.expired(&[("young", 29), ("ahead", 0), ("halted", 3)]);
+    setup.age("edited", 52);
+    setup.change("ahead", |record| record["time"] = (now() + DAY).into());
+    setup.change("halted", |record| record["state"] = "retired".into());
+    let before = setup.kept();
+
+    for last in ["--dry-run", "--yes"] {
+        let args = [
+            "clean", "--expire", "young", "edited", "ahead", "halted", last,
+        ];
+        let (exit, document) = setup.json(&args);
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(names(&document), ["young", "edited", "ahead", "halted"]);
+        for (name, why) in [
+            ("young", "archived 29d ago, not longer than retain (30d)"),
+            (
+                "edited",
+                "archived 52d ago, but it holds uncommitted work that exists only on this machine; do not delete it unless you no longer need that work",
+            ),
+            (
+                "ahead",
+                "its time lies ahead of this machine's clock, so mxv cannot tell how old it is",
+            ),
+            (
+                "halted",
+                "archived 3d ago, but the archive stopped before it finished; `mxv list --archived` gives the next step",
+            ),
+        ] {
+            assert_eq!(row(&document, name)["state"], "kept", "{document}");
+            assert_eq!(reason(&document, name), why);
+        }
+    }
+    assert_eq!(setup.kept(), before);
+}
+
+#[test]
+fn a_name_that_no_archive_has_fails_alone_and_a_name_twice_counts_once() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34)]);
+    // `next` is a live workspace without an archive.
+    let args = [
+        "clean", "--expire", "nothing", "spike", "next", "spike", "--yes",
+    ];
+
+    let (exit, document) = setup.json(&args);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(names(&document), ["spike"]);
+    assert_eq!(row(&document, "spike")["state"], "deleted");
+    let failures = document["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 2, "{document}");
+    for (failure, name) in failures.iter().zip(["nothing", "next"]) {
+        assert_eq!(failure["key"], name, "{document}");
+        assert_eq!(failure["code"], "mxv::restore::not_found", "{document}");
+        assert_eq!(failure["message"], format!("no archive is named {name}"));
+    }
+    assert!(setup.checkout("next").is_dir());
+    assert!(setup.live().contains(&"next".to_owned()));
+}
+
+#[test]
+fn with_retain_off_a_named_archive_stays_and_its_row_says_why() {
+    let setup = Setup::new();
+    setup.expired(&[("spike", 34)]);
+    setup.config("retain = \"0\"\n");
+
+    let (exit, document) = setup.json(&["clean", "--expire", "spike", "nothing", "--yes"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(row(&document, "spike")["state"], "kept", "{document}");
+    assert_eq!(
+        reason(&document, "spike"),
+        "archived 34d ago, but retain is \"0\" in the config file, so no archive expires"
+    );
+    assert_eq!(document["failures"][0]["key"], "nothing", "{document}");
+    assert_eq!(setup.archived(), ["spike"]);
 }
 
 #[test]

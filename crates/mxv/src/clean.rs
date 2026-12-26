@@ -9,7 +9,8 @@
 //! does, and then each workspace idle for longer than `archive_idle`.
 //! `mxv clean NAME...` runs the last two passes for the named workspaces,
 //! and `--over-limit` runs only the disposable pass. `--expire` runs none of
-//! them and only deletes old archives ([`expiry`]), which no other run does.
+//! them and only deletes old archives ([`expiry`]), or those of them that it
+//! names, which no other run does.
 //!
 //! A workspace is idle when none of its units run, no
 //! other process, such as a `cargo build`, a shell or an editor, has its
@@ -155,7 +156,7 @@ pub(crate) fn clean(
 ) -> Result<Batch<CleanRow, crumbkit::Error>, crumbkit::Error> {
     // No other pass can run with the expiry, and no other command runs it.
     if args.expire {
-        return expiry::run(output, environment, args.yes, caller);
+        return expiry::run(output, environment, &args.names, args.yes, caller);
     }
     let (limit, archive) = if args.over_limit {
         let config = environment.config()?;

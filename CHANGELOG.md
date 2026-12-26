@@ -11,8 +11,8 @@ workspace may need to act on.
   `retain`, which is 30 days unless the file sets it, after one question. `mxv
   restore` cannot bring such an archive back. `mxv clean --all` deletes no
   archive and says how many are past `retain`. An archive that holds work found
-  nowhere else never expires. `mxv list --archived` shows when each archive
-  expires.
+  nowhere else never expires. With names, it considers only those archives.
+  `mxv list --archived` shows when each archive expires.
   - `mxv clean --json` has the new states `deleted` and `would_delete` and the
     new fields `volumes`, `ignored`, `services` and `secrets`, and `mxv list --json` the new field
     `expires`.

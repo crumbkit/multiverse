@@ -142,11 +142,11 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
                 &removal(name),
             )
         }
-        ArchiveFailure::ExpiryChanged { .. } => after_a_look(
-            "look at the archives that have expired now",
+        ArchiveFailure::ExpiryChanged { name } => after_a_look(
+            "look at the archive that has the name now",
             &expiry_goes(),
             Given::default(),
-            &["clean", "--expire"],
+            &["clean", "--expire", name],
         ),
         ArchiveFailure::WorkspaceChanged { name, given } => again(
             "look at the workspace as it now stands",

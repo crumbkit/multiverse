@@ -99,6 +99,27 @@ pub(super) fn kept(age: Duration, why: &str) -> String {
     format!("archived {} ago, but {why}", age_text(age))
 }
 
+/// Returns the reason of the row of a named archive that is `age` old and not
+/// older than `retain`.
+pub(super) fn young(age: Duration, retain: Duration) -> String {
+    format!(
+        "archived {} ago, not longer than retain ({})",
+        age_text(age),
+        length(retain)
+    )
+}
+
+/// The reason of the row of a named archive whose time lies ahead of the
+/// clock.
+pub(super) const AHEAD: &str =
+    "its time lies ahead of this machine's clock, so mxv cannot tell how old it is";
+
+/// Returns the reason of the row of a named archive that is `age` old while
+/// `retain` is zero.
+pub(super) fn off(age: Duration) -> String {
+    kept(age, OFF.trim_end_matches('.'))
+}
+
 /// The reason of the row of an archive whose record was gone when the run came
 /// to delete it.
 pub(super) const GONE: &str = "it was no longer there, so this run deleted nothing";

@@ -32,7 +32,8 @@ pub(crate) enum CleanState {
     /// A dry run would delete the archive for good.
     WouldDelete,
     /// The run keeps the workspace's disposable directories, or an archive
-    /// that is older than `retain`, for the reason that the row gives.
+    /// that is older than `retain` or that the caller named, for the reason
+    /// that the row gives.
     Kept,
 }
 
