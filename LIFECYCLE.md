@@ -306,7 +306,7 @@ A restore writes a mark into the archive record before each step that creates so
 
 ## Sweeping what no record names
 
-`repair::orphans` (`mxv/src/repair.rs`) calls `Workspaces::orphans` (`multiverse/src/health/orphans.rs`), which lists these kinds of item with their sizes:
+`repair::orphans` (`mxv/src/repair/orphans.rs`) calls `Workspaces::orphans` (`multiverse/src/health/orphans.rs`), which lists these kinds of item with their sizes:
 
 - the run files `$XDG_STATE_HOME/mxv/runs/<name>` of a name that no workspace record has and no unfinished archive has, when the directory holds more than the lock file `.lock` that an mxv before the move to `$XDG_STATE_HOME/mxv/locks` left there (`Runs::run_dirs`, `multiverse/src/runs/phased/forget.rs`);
 - phase's run record `phase/runs/<id>.json` and logs `phase/logs/<id>`, and with `--delete-volumes` the docker data volumes, of a workspace id that no workspace record and no archive record holds, a moved-aside one included (`Runs::phase_ids`, `Runs::volume_ids`). An id may have only volumes, such as one that a removal stopped after it forgot the id leaves; its item's path is then the first volume's name. One `docker volume ls` lists the volumes by their workspace-id label, and only the volumes whose run-record label names this state directory's phase count, so the volumes of another state directory that shares the docker daemon are never listed. Without `--delete-volumes` the listing asks docker nothing, and with it a docker that does not answer fails the listing before anything is deleted, run files included;
@@ -429,7 +429,7 @@ One attempt of a readiness probe holds no state between calls. An `http` attempt
 
 ## The services app
 
-`mxv-services` (`services/src/lib.rs`, started by `mxv phase services` in `mxv/src/lib.rs`) is a host app that phase runs for a manifest with a dynamodb service, one process for each running workspace. It keeps every table and item in memory and writes nothing to disk, so its states are stopped and running, and no crash point leaves a file behind. A crash or a stop loses every table, and the next `up` provisions them again, because `mxv-provision` runs again after a backend restarts.
+`mxv-services` (`services/src/lib.rs`, started by `mxv phase services` in `mxv/src/own_apps.rs`) is a host app that phase runs for a manifest with a dynamodb service, one process for each running workspace. It keeps every table and item in memory and writes nothing to disk, so its states are stopped and running, and no crash point leaves a file behind. A crash or a stop loses every table, and the next `up` provisions them again, because `mxv-provision` runs again after a backend restarts.
 
 | Transition | Owner | Crash point | State left | Recovery | Fault test |
 | --- | --- | --- | --- | --- | --- |

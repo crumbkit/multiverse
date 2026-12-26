@@ -1,6 +1,6 @@
 # The environment variables that the mxv command reads. The catalog
-# `VARIABLES` in crates/mxv/src/environment.rs lists the ones that mxv's own
-# code reads, and this file describes them in the same words. The variables
+# `VARIABLES` in crates/mxv/src/environment/variables.rs lists the ones that
+# mxv's own code reads, and this file describes them in the same words. The variables
 # after `PATH` are read by crates that mxv links: crumbkit, crumbkit-usage
 # and crumbkit-skills. mxv does not link crumbkit-starmap, so nothing else
 # declares those for mxv, and they are declared here. The test in
