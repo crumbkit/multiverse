@@ -5,6 +5,20 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- A postgres service in `mxv.toml` can name `collation = "en_US.UTF-8"`, and
+  `mxv up` then creates its database so that it sorts text as a server with
+  that locale does, instead of by its bytes. The order comes from ICU and is
+  very close to that of a Linux server, not identical.
+  - A database that exists keeps its data and its order, and each `mxv up`
+    warns and says how to get the new order.
+  - A PostgreSQL that was built without ICU fails `mxv up` before anything
+    changes.
+  - mxv 0.19.0 and earlier refuse the key with `mxv::manifest::unknown_key`.
+  - multiverse: `PostgresCollation`, `Service::collation` and
+    `PostgresSpec::collations` are new.
+
 ## [0.19.0] - 2026-12-26
 
 ### Breaking
@@ -52,17 +66,6 @@ workspace may need to act on.
     have the same fields, and `branch` is the branch of the first checkout.
   - `AGENTS.md` no longer says that a branch with another name than the
     workspace started from the default branch.
-- A postgres service in `mxv.toml` can name `collation = "en_US.UTF-8"`, and
-  `mxv up` then creates its database so that it sorts text as a server with
-  that locale does, instead of by its bytes. The order comes from ICU and is
-  very close to that of a Linux server, not identical.
-  - A database that exists keeps its data and its order, and each `mxv up`
-    warns and says how to get the new order.
-  - A PostgreSQL that was built without ICU fails `mxv up` before anything
-    changes.
-  - mxv 0.18.0 and earlier refuse the key with `mxv::manifest::unknown_key`.
-  - multiverse: `PostgresCollation`, `Service::collation` and
-    `PostgresSpec::collations` are new.
 - multiverse: `Start`, `StartRefusal`, `StartRefused`, `BranchName`,
   `BadBranchName`, `OriginHeads`, `Repo::starting_on` and `Backend::ignores`
   are new.
