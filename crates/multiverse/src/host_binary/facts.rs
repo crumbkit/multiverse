@@ -125,7 +125,7 @@ fn rustack_word(text: &str) -> Option<&str> {
     words.next()
 }
 
-/// The facts of Rustack, the local stand-in for S3, SQS, KMS and SES.
+/// The facts of Rustack, the local stand-in for S3, SQS, KMS, SES and STS.
 pub(super) const RUSTACK: Facts = Facts {
     title: "Rustack",
     programs: &[Program {

@@ -4,9 +4,9 @@
 //!
 //! Each kind belongs to a [`Family`]. The `aws` kinds are local stand-ins
 //! for AWS services, which a process reaches through the AWS SDKs'
-//! variables: dynamodb in `mxv-services`, and s3, sqs, kms and ses in
-//! `mxv-aws`, which runs the host's Rustack on one port for all four. The `native` kinds run a server from the host's PATH as
-//! their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
+//! variables: dynamodb in `mxv-services`, and s3, sqs, kms, ses and sts in
+//! `mxv-aws`, which runs the host's Rustack on one port for all five. The
+//! `native` kinds run a server from the host's PATH as their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
 //! `mxv-redis`, Mailpit in `mxv-smtp` and MySQL in `mxv-mysql`, which a
 //! process reaches through the connection URL of its service's `env`.
 
@@ -38,6 +38,8 @@ pub enum ServiceKind {
     Kms,
     /// SES, which declares no resources.
     Ses,
+    /// STS, which declares no resources.
+    Sts,
     /// PostgreSQL, one database of the workspace's cluster, which declares
     /// no resources.
     Postgres,
@@ -83,7 +85,7 @@ pub enum Backend {
     /// in memory with Dynoxide.
     Services,
     /// The host app `mxv-aws`, which runs the host's Rustack and serves
-    /// every s3, sqs, kms and ses service on one port.
+    /// every s3, sqs, kms, ses and sts service on one port.
     Rustack,
     /// The host app [`POSTGRES_APP`], which runs the host's PostgreSQL
     /// with one cluster for every postgres service.
@@ -228,6 +230,18 @@ const SES: Row = Row {
     http_port: None,
 };
 
+/// The row of `sts`.
+const STS: Row = Row {
+    kind: ServiceKind::Sts,
+    name: "sts",
+    family: Family::Aws,
+    backend: Backend::Rustack,
+    port: "mxv-aws",
+    endpoint_variables: &["AWS_ENDPOINT_URL_STS"],
+    resources_key: None,
+    http_port: None,
+};
+
 /// The row of `postgres`.
 const POSTGRES: Row = Row {
     kind: ServiceKind::Postgres,
@@ -278,16 +292,19 @@ const MYSQL: Row = Row {
 };
 
 /// The kind registry, one row per kind in the order of [`ServiceKind::ALL`].
-pub(crate) const KINDS: [Row; 9] = [DYNAMODB, S3, SQS, KMS, SES, POSTGRES, REDIS, SMTP, MYSQL];
+pub(crate) const KINDS: [Row; 10] = [
+    DYNAMODB, S3, SQS, KMS, SES, STS, POSTGRES, REDIS, SMTP, MYSQL,
+];
 
 impl ServiceKind {
     /// Every kind, in the order the manifest documents them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Dynamodb,
         Self::S3,
         Self::Sqs,
         Self::Kms,
         Self::Ses,
+        Self::Sts,
         Self::Postgres,
         Self::Redis,
         Self::Smtp,
@@ -302,6 +319,7 @@ impl ServiceKind {
             Self::Sqs => &SQS,
             Self::Kms => &KMS,
             Self::Ses => &SES,
+            Self::Sts => &STS,
             Self::Postgres => &POSTGRES,
             Self::Redis => &REDIS,
             Self::Smtp => &SMTP,
@@ -338,7 +356,7 @@ impl ServiceKind {
 
     /// Returns the name of the port in the workspace's port ledger that
     /// the kind's backend serves it on: `mxv-dynamodb` for dynamodb, and
-    /// `mxv-aws`, Rustack's one port, for s3, sqs, kms and ses, and the
+    /// `mxv-aws`, Rustack's one port, for s3, sqs, kms, ses and sts, and the
     /// name of the host app for each native kind, such as `mxv-smtp`.
     #[must_use]
     pub const fn port(self) -> &'static str {

@@ -663,6 +663,29 @@ fn a_container_that_mxv_removed_offers_no_log() {
 }
 
 #[test]
+fn an_mxv_aws_that_exits_says_how_to_install_a_rustack_with_sts_and_no_other_unit_does() {
+    let failed = |process: &str| {
+        steps(&RunFailure::Exited {
+            workspace: owned("drive"),
+            process: owned(process),
+            code: Some(1),
+            signal: None,
+            log: Some(Path::new("/state/main.log").into()),
+            started_by: StartedBy::ThisOperation,
+        })
+    };
+    let names_sts = |step: &Recovery| {
+        matches!(step, Recovery::After { repair, then: Then::Retry }
+            if repair.contains("`sts`") && repair.contains("`cargo install --force rustack-cli`"))
+    };
+
+    let aws = failed("mxv-aws");
+    assert!(names_sts(&aws.alternatives[0]), "{aws:?}");
+    assert_eq!(aws.alternatives[1..], failed("web").alternatives);
+    assert_eq!(aws.alternatives.len(), 2, "{aws:?}");
+}
+
+#[test]
 fn a_oneshot_past_its_limit_is_named_with_the_limit_and_its_log_and_no_port() {
     let failure = RunFailure::NotReady {
         workspace: "drive".to_owned(),
