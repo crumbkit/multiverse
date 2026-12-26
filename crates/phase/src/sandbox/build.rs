@@ -185,7 +185,7 @@ pub(crate) fn spec(
         }
         read_only.insert(canonical(&program));
     }
-    read_only.insert(checkout.join(".git"));
+    read_only.insert(canonical(&checkout.join(".git")));
     let mut path_dirs = Vec::new();
     let mut metadata: BTreeSet<PathBuf> = BTreeSet::new();
     if let Some(home) = context.home {
@@ -218,7 +218,7 @@ pub(crate) fn spec(
         );
     }
     deny.extend(protected.iter().map(|found| found.path.clone()));
-    deny.extend(SYSTEM_DENY.iter().map(PathBuf::from));
+    deny.extend(SYSTEM_DENY.iter().map(|path| canonical(Path::new(path))));
     let listen = permissions
         .listen
         .iter()

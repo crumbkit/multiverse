@@ -1262,6 +1262,24 @@ fn the_launchers_check_refuses_a_write_path_that_becomes_a_symbolic_link_after_t
 }
 
 #[test]
+fn a_spec_holds_every_path_that_the_profile_denies_or_makes_read_only_resolved() {
+    let fixture = Fixture::new();
+    let git = fixture.checkout().join("repository");
+    std::fs::create_dir(&git).unwrap();
+    link_in_checkout(&fixture, ".git", "repository");
+    let api = fixture.app(sh("true"), 41_000);
+
+    let spec = fixture
+        .spec_of(&api, "/usr/bin:/bin", BTreeSet::new())
+        .unwrap();
+
+    assert!(spec.read_only.contains(&git), "{:?}", spec.read_only);
+    for path in spec.deny.iter().chain(&spec.read_only) {
+        assert_eq!(&crate::sandbox::canonical(path), path);
+    }
+}
+
+#[test]
 fn an_apps_own_directory_that_is_a_symbolic_link_is_refused_and_its_target_keeps_its_mode() {
     use std::os::unix::fs::PermissionsExt as _;
     let fixture = Fixture::new();
@@ -1599,9 +1617,9 @@ fn a_sandboxed_command_keeps_the_git_configuration_that_its_environment_names() 
 /// on the Linux pull-request lane too.
 mod rules {
     use std::collections::BTreeSet;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
-    use super::{Fixture, sh};
+    use super::{AppDirs, Fixture, app, sh, workspace};
     use crate::sandbox::seatbelt::{NETWORK_RULE, rules};
 
     #[test]
@@ -1735,6 +1753,74 @@ mod rules {
             "(allow file-read-data process-exec* file-map-executable (subpath \"{}\"))",
             fixture.checkout().display()
         )));
+    }
+
+    /// Returns the rules of a spec of the fixture's app after `path` became a
+    /// link to `target`, and checks that they allow `path` by the name that
+    /// the spec holds and name `target` nowhere.
+    fn assert_names_the_checked_path(
+        spec: &crate::sandbox::SandboxSpec,
+        path: &Path,
+        target: &Path,
+    ) {
+        if path.exists() {
+            std::fs::remove_dir(path).unwrap();
+        }
+        std::os::unix::fs::symlink(target, path).unwrap();
+
+        let rules = rules(spec);
+
+        let named = format!("(subpath \"{}\")", path.display());
+        assert!(
+            rules
+                .iter()
+                .any(|rule| rule.starts_with("(allow file-read-data") && rule.contains(&named)),
+            "{rules:?}"
+        );
+        assert!(
+            rules
+                .iter()
+                .all(|rule| !rule.contains(&target.display().to_string())),
+            "{rules:?}"
+        );
+    }
+
+    #[test]
+    fn the_profile_names_a_write_path_as_the_spec_holds_it() {
+        let fixture = Fixture::new();
+        let mut api = fixture.app(sh("true"), 41_000);
+        api.permissions.as_mut().unwrap().write = ["target".to_owned()].into();
+        let spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        let other = fixture.checkout().join("other");
+        std::fs::create_dir(&other).unwrap();
+
+        assert_names_the_checked_path(&spec, &fixture.checkout().join("target"), &other);
+    }
+
+    #[test]
+    fn the_profile_names_a_read_path_as_the_spec_holds_it() {
+        let fixture = Fixture::new();
+        let api = fixture.app(sh("true"), 41_000);
+        let mut spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        let read = fixture.checkout().join("read");
+        spec.read.insert(read.clone());
+        let other = fixture.checkout().join("other");
+        std::fs::create_dir(&other).unwrap();
+
+        assert_names_the_checked_path(&spec, &read, &other);
+    }
+
+    #[test]
+    fn the_profile_names_the_apps_own_directories_as_the_spec_holds_them() {
+        let fixture = Fixture::new();
+        let api = fixture.app(sh("true"), 41_000);
+        let spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        let dirs = AppDirs::of(&fixture.state(), &workspace(), &app("api"));
+        let other = fixture.checkout().join("other");
+        std::fs::create_dir(&other).unwrap();
+
+        assert_names_the_checked_path(&spec, &dirs.state, &other);
+        assert_names_the_checked_path(&spec, &dirs.tmp, &other);
     }
 
     #[test]

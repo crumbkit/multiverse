@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{SandboxSpec, canonical};
+use super::SandboxSpec;
 
 /// The prefix that makes nono write a platform rule after its
 /// `(deny network*)`. nono 0.82 sorts a platform rule that starts with
@@ -63,30 +63,30 @@ pub(crate) const TERMINAL_DEVICES: &str = "^/dev/(ttys[0-9]+|pty[a-z][0-9a-f]+|t
 /// after every filesystem allow. The Mach rules deny [`DENIED_SERVICES`] and sending Apple
 /// events. The network rules allow the loopback ports, and each starts
 /// with [`NETWORK_RULE`].
+///
+/// Each rule names a path as the spec holds it. The spec's paths are
+/// resolved when phase builds it, and [`super::verify()`] checks the ones
+/// that it grants, so the profile names the checked paths. This function
+/// resolves no path.
 pub(crate) fn rules(spec: &SandboxSpec) -> Vec<String> {
-    let quoted = |path: &Path| format!("(subpath \"{}\")", canonical(path).display());
+    let quoted = |path: &Path| format!("(subpath \"{}\")", path.display());
     let deny_rule = |path: &Path| {
         format!(
             "(deny file-read-data file-write* process-exec* file-map-executable {})",
             quoted(path)
         )
     };
-    let inside_deny = |path: &Path| {
-        let path = canonical(path);
-        spec.deny.iter().any(|deny| path.starts_with(deny))
-    };
-    let allowed_again: Vec<PathBuf> = spec
+    let inside_deny = |path: &Path| spec.deny.iter().any(|deny| path.starts_with(deny));
+    let allowed_again: Vec<&PathBuf> = spec
         .read
         .iter()
         .chain(&spec.write)
         .filter(|path| inside_deny(path))
-        .map(|path| canonical(path))
         .collect();
     let (nested, outer): (Vec<&PathBuf>, Vec<&PathBuf>) = spec.deny.iter().partition(|path| {
-        let path = canonical(path);
         allowed_again
             .iter()
-            .any(|grant| path.starts_with(grant) && path != *grant)
+            .any(|grant| path.starts_with(grant) && path != grant)
     });
     let mut rules: Vec<String> = outer.into_iter().map(|path| deny_rule(path)).collect();
     for path in &spec.read_only {
