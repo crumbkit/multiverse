@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::manifest::{Joined, Manifest, ManifestError, ManifestProblem};
-use crate::service::{Backend, Extension, Placeholder, ServiceKind};
+use crate::service::{Backend, Collation, Extension, Placeholder, ServiceKind};
 use crate::testing::merged;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
@@ -1021,5 +1021,91 @@ fn the_schema_and_serde_name_each_extension_of_the_list_and_no_other() {
     }
     for other in ["\"Vector\"", "\"plpython3u\"", "0", "null"] {
         assert!(serde_json::from_str::<Extension>(other).is_err(), "{other}");
+    }
+}
+
+#[test]
+fn collation_on_a_postgres_service_parses_and_is_none_when_missing() {
+    let manifest = parse(&extended("")).unwrap();
+    assert_eq!(manifest.services["db"].collation, None);
+    let manifest = parse(&extended("collation = \"en_US.UTF-8\"\n")).unwrap();
+    assert_eq!(manifest.services["db"].collation, Some(Collation::EnUsUtf8));
+}
+
+#[test]
+fn collation_on_another_kind_is_refused_with_its_line() {
+    for kind in ServiceKind::ALL {
+        if kind == ServiceKind::Postgres {
+            continue;
+        }
+        for name in ["en_US.UTF-8", "de_DE.UTF-8"] {
+            let (line, message) = invalid(&format!(
+                "[service.cache]\nkind = \"{kind}\"\ncollation = \"{name}\"\n"
+            ));
+            assert_eq!(line, Some(3), "{kind}");
+            assert_eq!(
+                message,
+                format!(
+                    "the service `cache` of kind {kind} declares `collation`, and only a postgres service declares `collation`"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn a_collation_off_the_list_is_refused_and_the_message_names_the_list() {
+    for (name, shown) in [
+        // The message leaves out a value that could be a pasted secret.
+        ("de_DE.UTF-8", "(not quoted)"),
+        ("en_US.utf8", "(not quoted)"),
+        ("en-US-u-ka-shifted", "(not quoted)"),
+        ("en_US.UTF-8 ", "(not quoted)"),
+        ("", "(not quoted)"),
+        ("x'; DROP DATABASE db; --", "(not quoted)"),
+        ("c", "`c`"),
+    ] {
+        let (line, message) = invalid(&extended(&format!("collation = \"{name}\"\n")));
+        assert_eq!(line, Some(3), "{name}");
+        assert_eq!(
+            message,
+            format!(
+                "the postgres service `db` names the collation {shown}, and mxv knows only `en_US.UTF-8`; without the key, the database sorts text by its bytes"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_collation_that_is_no_text_is_refused() {
+    // A date is a table to serde, and a name may not come from one.
+    for value in [
+        "true",
+        "1",
+        "1979-05-27",
+        "[\"en_US.UTF-8\"]",
+        "{ name = \"en_US.UTF-8\" }",
+    ] {
+        invalid(&extended(&format!("collation = {value}\n")));
+    }
+}
+
+#[test]
+fn the_schema_and_serde_name_each_collation_of_the_list_and_no_other() {
+    let schema = <crate::ManifestFile as schemars::JsonSchema>::json_schema(
+        &mut schemars::SchemaGenerator::default(),
+    )
+    .to_value();
+    let listed = schema
+        .pointer("/properties/service/additionalProperties/properties/collation/enum")
+        .unwrap();
+    let names = Collation::ALL.map(Collation::as_str);
+    assert_eq!(*listed, serde_json::json!(names));
+    for name in names {
+        let collation = Collation::parse(name).unwrap();
+        assert_eq!(serde_json::to_value(collation).unwrap(), name);
+    }
+    for other in ["\"en_US.utf8\"", "\"EnUsUtf8\"", "0", "null"] {
+        assert!(serde_json::from_str::<Collation>(other).is_err(), "{other}");
     }
 }

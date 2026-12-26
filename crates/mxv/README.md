@@ -1894,6 +1894,7 @@ needs = ["store", "mail", "jobs", "keys"]
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
 | `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
 | `service.<name>.extensions` | The PostgreSQL extensions that mxv creates in the service's database, only for `postgres`, none when missing. The one name that mxv takes is `vector`, which is pgvector. [PostgreSQL extensions](#postgresql-extensions) describes it. |
+| `service.<name>.collation` | The order in which the service's database sorts text, only for `postgres`, the order of the bytes when missing. The one value that mxv takes is `en_US.UTF-8`. [Sort order of text](#sort-order-of-text) describes it. |
 | `service.<name>.env` | Variables that each process that needs the service receives. A value is text with placeholders. |
 | `processes.<name>.needs` | The services that the process uses, by name. |
 
@@ -2302,6 +2303,76 @@ name the extension again and run `mxv up`.
 A plain `pg_dump` file sets the extension's comment, which only the
 extension's owner may do, so loading it fails there. Make the dump with
 `pg_dump --no-comments`.
+
+#### Sort order of text
+
+mxv's PostgreSQL sorts text by its bytes, so `(copy of) Alpha` comes before
+`Alpha`. A server with the locale `en_US.UTF-8` sorts by the rules of
+English and ignores punctuation until all else is equal. A service that
+names that locale in `collation` has a database that sorts as such a server
+does:
+
+```toml
+[service.db]
+kind = "postgres"
+collation = "en_US.UTF-8"
+env = { DATABASE_URL = "{url}" }
+```
+
+`Alpha`, `Alpine`, `Beta` and `(copy of) Alpha` then come in that order.
+`upper` and `lower` also change letters outside ASCII, such as `É`. The
+language of PostgreSQL's messages stays English.
+
+`en_US.UTF-8` is the only value, spelled as `SHOW lc_collate` shows it on
+many servers. mxv refuses any other, `en_US.utf8` included, with
+`mxv::manifest::invalid` and its line.
+
+The order is very close to that of a Linux server and not identical. mxv
+uses ICU, the language library that PostgreSQL can be built with, and a
+Linux server uses its C library, glibc. In one comparison of 3,000 made-up
+Latin names with glibc 2.41, 0.001% of the pairs came in another order.
+Other scripts and other versions of glibc were not compared.
+
+The key applies when mxv creates the database, because PostgreSQL cannot
+change the order of an existing one:
+
+- When you add the key to a service whose database exists, `mxv up`
+  succeeds, the database keeps its data and its old order, and each `mxv up`
+  warns on standard error. To get the new order, save what you need with
+  `pg_dump`, run `mxv down`, move the `postgres/` directory that the warning
+  names away and run `mxv up`, which makes an empty cluster. That directory
+  holds every postgres database of the workspace.
+- When you remove the key, the database keeps its order.
+
+The PostgreSQL on PATH must be built with ICU. Without it, `up` fails before
+it changes the cluster or starts a process of the app, and the log of
+`mxv-provision` says so.
+
+A database that the app creates itself, such as one that a test suite makes
+with `createdb = true`, still sorts by bytes after a plain `CREATE
+DATABASE`. There are three ways to give it the order:
+
+- Declare a second service for the tests, such as `[service.db-test]`, with
+  the same `collation`.
+- Copy the service's database with `CREATE DATABASE db_test TEMPLATE db`,
+  which PostgreSQL refuses while another session uses `db`.
+- Name the ICU locale in the statement:
+
+  ```sql
+  CREATE DATABASE db_test LOCALE_PROVIDER icu
+    ICU_LOCALE 'en-US-u-ka-shifted-kv-symbol' TEMPLATE template0;
+  ```
+
+A new version of ICU, for example after an upgrade of PostgreSQL's packages,
+can change the order. PostgreSQL then warns at each connection to the
+database, an index on text may return wrong rows, and `TEMPLATE db` fails
+with `template database "db" has a collation version mismatch`. The app's
+role may run the two statements that end this, connected to `db`:
+
+```sql
+REINDEX DATABASE db;
+ALTER DATABASE db REFRESH COLLATION VERSION;
+```
 
 A workspace's service data, in
 `$XDG_DATA_HOME/mxv/services/<workspace id>/`, holds its cluster and secret. `mxv archive` and `mxv restore` keep

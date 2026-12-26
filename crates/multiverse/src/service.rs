@@ -67,6 +67,7 @@ pub(crate) use native::Login;
 pub use native::Urls;
 pub use native::mysql::MYSQL_APP;
 pub use native::postgres::POSTGRES_APP;
+pub use native::postgres::collation::Collation;
 pub use native::postgres::extension::Extension;
 pub use native::redis::REDIS_APP;
 pub use native::smtp::SMTP_APP;
@@ -224,6 +225,9 @@ pub struct Service {
     /// The extensions that mxv creates in the database of a postgres
     /// service. It is empty for every other kind.
     pub extensions: BTreeSet<Extension>,
+    /// The order in which the database of a postgres service sorts text, or
+    /// `None` for the order of the bytes. It is `None` for every other kind.
+    pub collation: Option<Collation>,
     /// The variables that each process that needs the service receives,
     /// whose values may name the service's endpoint and resources.
     pub env: BTreeMap<String, ServiceValue>,
@@ -231,7 +235,7 @@ pub struct Service {
 
 impl Service {
     /// Returns an empty service of `kind`, with no resources, no `env`, no
-    /// `extensions` and no `createdb`.
+    /// `extensions`, no `collation` and no `createdb`.
     #[must_use]
     pub const fn new(kind: ServiceKind) -> Self {
         Self {
@@ -242,6 +246,7 @@ impl Service {
             keys: BTreeSet::new(),
             createdb: false,
             extensions: BTreeSet::new(),
+            collation: None,
             env: BTreeMap::new(),
         }
     }

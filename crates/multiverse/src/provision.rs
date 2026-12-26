@@ -42,7 +42,9 @@ mod tests;
 pub use mysql::MysqlSpec;
 pub(crate) use mysql::kept_accounts;
 pub use postgres::PostgresSpec;
-pub(crate) use postgres::{database_warnings, existing_databases};
+pub(crate) use postgres::{
+    collations, database_warnings, existing_databases, in_another_order, order_warnings,
+};
 
 /// The most bytes of a backend's response that the provisioning reads.
 /// A longer response fails as unreadable.
