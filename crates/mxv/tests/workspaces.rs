@@ -1981,13 +1981,12 @@ fn new_over_ssh_that_would_prompt_fails_with_the_ssh_code_names_the_remote_and_l
     assert_eq!(document["fields"]["remote"], SSH_ORIGIN);
     assert_eq!(document["fields"]["host"], "example.invalid");
     assert_eq!(document["fields"]["message"], "Permission denied.");
+    let repair = document["recovery"]["repair"].as_str().unwrap();
     assert!(
-        document["recovery"]["repair"]
-            .as_str()
-            .unwrap()
-            .contains("ssh-add"),
+        repair.contains("`ssh -G git@example.invalid`"),
         "{document}"
     );
+    assert!(!repair.contains("ssh-add"), "{document}");
     assert!(!setup.workspace("reading-list").exists());
     let (_, listed) = setup.json(&["list"]);
     assert_eq!(listed["total"], 0, "{listed}");

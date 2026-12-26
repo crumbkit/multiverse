@@ -47,8 +47,8 @@ pub const MIRROR_LOCKED: Code = Code::from_spelling("mxv::mirror::locked");
 /// The code of a mirror that mxv cannot fetch from its origin.
 pub const MIRROR_FETCH_FAILED: Code = Code::from_spelling("mxv::mirror::fetch_failed");
 /// The code of a fetch from an SSH origin whose host accepted none of the
-/// keys that ssh offered, such as when the key has a passphrase and no
-/// ssh-agent holds it.
+/// keys that ssh offered, such as when the agent that ssh uses is locked,
+/// refused to sign, or holds no key that the host accepts.
 pub const SSH_AUTHENTICATION_FAILED: Code = Code::from_spelling("mxv::ssh::authentication_failed");
 /// The code of a fetch from an SSH origin whose host key the known hosts
 /// file does not hold.

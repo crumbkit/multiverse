@@ -209,7 +209,7 @@ multiverse/src/git/concealed/index.rs | value | 1 | entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | key
 multiverse/src/git/contact.rs | name | 1 | host
 multiverse/src/git/contact.rs | words | 3 | named
-multiverse/src/git/contact.rs | name | 15 | origin
+multiverse/src/git/contact.rs | name | 16 | origin
 multiverse/src/git/contact.rs | name | 1 | port
 multiverse/src/git/contact.rs | number | 1 | signal
 multiverse/src/git/detached.rs | value | 1 | oldest.saturating_sub(COPY_MARGIN).max(0)
@@ -1156,11 +1156,11 @@ mxv/src/failures/recovery.rs | words | 1 | set_head
 mxv/src/failures/recovery.rs | words | 1 | switch
 mxv/src/failures/recovery.rs | words | 1 | unlock
 mxv/src/failures/recovery/ssh.rs | words | 1 | known
-mxv/src/failures/recovery/ssh.rs | words | 2 | login
+mxv/src/failures/recovery/ssh.rs | words | 1 | login
 mxv/src/failures/recovery/ssh.rs | name | 1 | name
 mxv/src/failures/recovery/ssh.rs | name | 2 | port
-mxv/src/failures/recovery/ssh.rs | words | 2 | ssh
-mxv/src/failures/recovery/ssh.rs | words | 2 | stands
+mxv/src/failures/recovery/ssh.rs | words | 3 | stands
+mxv/src/failures/recovery/ssh.rs | words | 3 | target
 mxv/src/failures/recovery/ssh.rs | value | 1 | word
 mxv/src/failures/removal.rs | words | 1 | check
 mxv/src/failures/removal.rs | words | 1 | goes.iter() .map(|part| format!("{part}, and ")) .collect::<String>()
