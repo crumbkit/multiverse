@@ -38,6 +38,9 @@ pub(crate) struct Known {
     pub(super) routine: Routine,
 }
 
+/// What one workspace waits for, if anything, and its routine access.
+type Found = (Option<Waits>, Known);
+
 /// A workspace, or one task of it, that `mxv grant` left out, and why.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct Skipped {
@@ -273,7 +276,7 @@ fn waits_of(
     save_ids: bool,
     known: &mut Vec<(GrantRepository, Outside)>,
     left: &mut Vec<Skipped>,
-) -> Result<Result<Option<(Option<Waits>, Known)>, String>, MxvFailure> {
+) -> Result<Result<Option<Found>, String>, MxvFailure> {
     if let Err(unfinished) = refuse_unfinished(workspace, runs.mirrors()) {
         return Ok(Err(unfinished.to_string()));
     }

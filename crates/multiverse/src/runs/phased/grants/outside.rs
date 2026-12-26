@@ -67,7 +67,7 @@ impl PermissionAsk {
         let units = self.growth.apps().map(|(app, asked)| {
             let more = match asked {
                 Asked::New(Grant::Sandboxed(more)) | Asked::More(more) => Some(more),
-                _ => None,
+                Asked::New(_) | Asked::Unsandboxed | _ => None,
             };
             let writes = more.into_iter().flat_map(|more| &more.write);
             let writes = writes.map(|path| AskedWrite {

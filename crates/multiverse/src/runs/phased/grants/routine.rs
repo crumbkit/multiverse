@@ -176,7 +176,7 @@ impl Judge {
     pub(super) fn judge(&mut self, request: Grant, checkout: Option<&Path>) -> Judged {
         let requested = match request {
             Grant::Sandboxed(requested) => requested,
-            outside => {
+            outside @ (Grant::Unsandboxed | _) => {
                 return Judged {
                     asks: Some(outside),
                     ..Judged::default()

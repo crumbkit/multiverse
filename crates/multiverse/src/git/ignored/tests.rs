@@ -172,20 +172,20 @@ fn a_name_that_git_could_read_as_a_pattern_is_a_name() {
 #[test]
 fn an_answer_of_another_form_is_no_answer() {
     let asked = ["./target/".to_owned(), "./src/".to_owned()];
-    let whole = ".gitignore\01\0target/\0./target/\0\0\0\0./src/\0";
+    let whole = ".gitignore\x001\0target/\0./target/\0\0\0\0./src/\0";
     assert_eq!(rules(whole, &asked), Some(vec![true, false]));
 
     for printed in [
         "",
         "\0",
-        ".gitignore\01\0target/\0./target/\0",
-        "\0\0\0./src/\0.gitignore\01\0target/\0./target/\0",
-        ".gitignore\01\0target/\0./target/\0\0\0\0./src/\0more\0",
-        ".gitignore\01\0target/\0./target/\0\0\0\0./src/",
+        ".gitignore\x001\0target/\0./target/\0",
+        "\0\0\0./src/\0.gitignore\x001\0target/\0./target/\0",
+        ".gitignore\x001\0target/\0./target/\0\0\0\0./src/\0more\0",
+        ".gitignore\x001\0target/\0./target/\0\0\0\0./src/",
     ] {
         assert_eq!(rules(printed, &asked), None, "{printed:?}");
     }
     let one = &asked[..1];
-    let negated = ".gitignore\01\0!target/\0./target/\0";
+    let negated = ".gitignore\x001\0!target/\0./target/\0";
     assert_eq!(rules(negated, one), Some(vec![false]));
 }

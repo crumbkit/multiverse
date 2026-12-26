@@ -557,9 +557,9 @@ fn grant_list_names_the_secret_of_a_task() {
         }])
     );
     assert!(
-        text.contains(&format!(
+        text.contains(
             "    the task report, outside the sandbox, reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password\n    an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n"
-        )),
+        ),
         "{text}"
     );
     assert_eq!(setup.asked(), "", "op ran");

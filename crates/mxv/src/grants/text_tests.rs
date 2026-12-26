@@ -21,12 +21,14 @@ const SHOP: &str = r#"ports = ["api", "web"]
 [processes.api]
 argv = ["true"]
 listen = "api"
+ports = { PORT = "api" }
 depends_on = ["db"]
 permissions = { write = ["target", "vendor/lib/.git/hooks"], listen = ["api"], connect = ["db"] }
 
 [processes.web]
 argv = ["true"]
 listen = "web"
+ports = { PORT = "web" }
 depends_on = ["api"]
 starmap = "web.toml"
 permissions = { write = ["web/node_modules/.vite"], listen = ["web"], connect = ["api"] }
@@ -79,7 +81,7 @@ impl Place {
 fn init(dir: &Path) {
     #[expect(
         clippy::disallowed_methods,
-        reason = "the test makes a repository with git, as a person would"
+        reason = "no limit: the test makes an empty repository with git, and a git that hangs holds up only the test"
     )]
     let made = std::process::Command::new("git")
         .arg("-C")
@@ -264,7 +266,7 @@ fn a_question_longer_than_the_screen_prints_every_detail_first_and_ends_with_num
     write(place.file("cart", "shop", "starmap.toml"), spec(&secrets));
     write(place.file("cart", "shop", "web.toml"), "");
 
-    let asked = question(Screen::TESTED, &place.waiting().repositories[0]);
+    let asked = question(Screen::of(Some((80, 20))), &place.waiting().repositories[0]);
 
     let (above, end) = asked
         .text
@@ -304,9 +306,10 @@ fn the_end_of_a_long_question_fits_the_screen_at_every_size() {
     for (columns, rows) in [(80, 24), (60, 24), (40, 24), (40, 16), (200, 30)] {
         let screen = Screen::of(Some((columns, rows)));
         let text = question(screen, &waiting.repositories[0]).text;
-        let at = text.rfind(" its workspace. In short:\n").unwrap();
-        let start = text[..at].rfind('\n').unwrap() + 1;
-        let end = &text[start..];
+        // The end is the summary and the lines that ask, with an empty line
+        // before each.
+        let blocks: Vec<&str> = text.rsplitn(3, "\n\n").collect();
+        let end = format!("{}\n\n{}", blocks[1], blocks[0]);
         let shown: usize = format!("{end} [y/N] ")
             .lines()
             .map(|line| {
@@ -419,7 +422,7 @@ fn a_no_after_a_d_grants_nothing() {
     let waiting = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
     let mut person = Answers::new("d\nd\nn\n");
 
-    assert!(!person.ask(&batch_question(Screen::TESTED, &waiting)));
+    assert!(!person.ask(batch_question(Screen::TESTED, &waiting)));
 
     assert_eq!(person.shown().matches("Needs your yes:").count(), 2);
     let list = GrantList::new(waiting, false, &Selected::All);

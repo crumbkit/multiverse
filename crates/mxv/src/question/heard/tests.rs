@@ -59,7 +59,7 @@ fn a_d_prints_the_details_and_asks_again_and_only_a_yes_is_a_yes() {
     ] {
         let mut person = Answers::new(typed);
 
-        assert_eq!(person.ask(&question()), expected, "{typed:?}");
+        assert_eq!(person.ask(question()), expected, "{typed:?}");
 
         let shown = person.shown();
         assert!(

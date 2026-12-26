@@ -58,6 +58,9 @@ fn each_secret_of_a_unit_outside_the_sandbox_says_so_when_the_last_lines_leave_t
     }
     place.workspace("cart", "shop", &manifest);
     place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
+    for unit in &units {
+        write(place.file("cart", "shop", &format!("{unit}.toml")), "");
+    }
     place.grant_permissions();
     for unit in &units {
         let reference = format!("op://acme-staging/shop/{unit}");
