@@ -42,8 +42,8 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
     };
     let whole = name(&|name| in_quotes(name));
     let mut short = format!(
-        "{skipped}{}:\n\n",
-        heading(whole.as_deref(), repositories.len())
+        "{skipped}{}\n\n",
+        heading(screen, whole.as_deref(), repositories.len(), ":")
     );
     for (waits, lines) in repositories.iter().zip(&entries.lines) {
         let indent = if whole.is_some() {
@@ -77,8 +77,8 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
     let brief = name(&ending::brief);
     let end = |shown: usize| {
         format!(
-            "{}. In short:\n{}\n\n{}",
-            heading(brief.as_deref(), repositories.len()),
+            "{}\n{}\n\n{}",
+            heading(screen, brief.as_deref(), repositories.len(), ". In short:"),
             units.summary(screen, &entries, shown),
             last(screen, brief.as_deref(), routine, false)
         )
@@ -95,13 +95,17 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
     }
 }
 
-/// Returns the first words of the question: the one repository `name`, or the
-/// number `count` of the repositories.
-fn heading(name: Option<&str>, count: usize) -> String {
-    match name {
-        Some(name) => format!("{name} asks for access that leaves its workspace"),
-        None => format!("{count} repositories ask for access that leaves their workspaces"),
-    }
+/// Returns the first words of the question, broken between words at `screen`: the
+/// one repository `name`, or the number `count` of the repositories, and then
+/// `end`.
+fn heading(screen: Screen, name: Option<&str>, count: usize, end: &str) -> String {
+    let words = match name {
+        Some(name) => format!("{name} asks for access that leaves its workspace{end}"),
+        None => {
+            format!("{count} repositories ask for access that leaves their workspaces{end}")
+        }
+    };
+    ending::wrapped(screen, &words, "")
 }
 
 /// Returns the last lines of the question: the number `routine` of permissions
@@ -116,8 +120,8 @@ fn last(screen: Screen, name: Option<&str>, routine: usize, details: bool) -> St
     };
     let count = match routine {
         0 => String::new(),
-        1 => format!("1 routine permission inside the {inside} needs no yes.\n"),
-        count => format!("{count} routine permissions inside the {inside} need no yes.\n"),
+        1 => format!("1 routine permission inside the {inside} needs no yes."),
+        count => format!("{count} routine permissions inside the {inside} need no yes."),
     };
     let (covers, asks) = match name {
         Some(name) => (
@@ -131,12 +135,17 @@ fn last(screen: Screen, name: Option<&str>, routine: usize, details: bool) -> St
     };
     let offer = "Type d for details.";
     let one = format!("{covers} {offer}");
-    let covers = if !details {
-        covers
-    } else if ending::on_one_row(screen, &one) {
-        one
+    let mut lines = vec![count];
+    if details && ending::on_one_row(screen, &one) {
+        lines.push(one);
     } else {
-        format!("{covers}\n{offer}")
-    };
-    format!("{count}{covers}\n{asks}")
+        lines.push(covers);
+        lines.extend(details.then(|| offer.to_owned()));
+    }
+    lines.push(asks.to_owned());
+    let lines = lines.iter().filter(|line| !line.is_empty());
+    let lines: Vec<String> = lines
+        .map(|line| ending::wrapped(screen, line, ""))
+        .collect();
+    lines.join("\n")
 }
