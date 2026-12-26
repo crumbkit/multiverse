@@ -12,6 +12,8 @@
 
 #[path = "support/grants.rs"]
 mod grants;
+#[path = "clean_all/matches_its_run.rs"]
+mod matches_its_run;
 #[path = "support/git.rs"]
 mod support;
 
@@ -136,6 +138,14 @@ impl Setup {
     /// no to its question, and returns what the terminal showed up to the
     /// end of the question.
     fn question(&self, args: &[&str]) -> String {
+        let (question, _) = self.answered("n", args, &[]);
+        question
+    }
+
+    /// Runs `mxv` with `args` and the variables `extra` in a terminal that
+    /// `script` makes, answers `answer` to its question, and returns what the
+    /// terminal showed up to the end of the question, and after it.
+    fn answered(&self, answer: &str, args: &[&str], extra: &[(&str, &Path)]) -> (String, String) {
         let mut words = vec![env!("CARGO_BIN_EXE_mxv")];
         words.extend(args);
         let line = words.join(" ");
@@ -148,6 +158,7 @@ impl Setup {
             .args(script)
             .env_clear()
             .envs(self.variables())
+            .envs(extra.iter().copied())
             .current_dir(self.root())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -167,12 +178,17 @@ impl Setup {
             );
             shown.extend_from_slice(&chunk[..count]);
         }
-        writeln!(stdin, "n").unwrap();
-        drop(stdin);
+        writeln!(stdin, "{answer}").unwrap();
+        // `script` ends the run when its input ends, so the input stays open
+        // until the run printed everything.
         let mut rest = Vec::new();
         stdout.read_to_end(&mut rest).unwrap();
+        drop(stdin);
         child.wait().unwrap();
-        String::from_utf8_lossy(&shown).into_owned()
+        (
+            String::from_utf8_lossy(&shown).into_owned(),
+            String::from_utf8_lossy(&rest).into_owned(),
+        )
     }
 
     /// Runs `mxv` with `args`, `--json` and `--full`, and returns the exit

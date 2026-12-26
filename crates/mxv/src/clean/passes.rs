@@ -9,9 +9,9 @@ use crumbkit::Run;
 use multiverse::{Git, Workspaces};
 
 use super::archiving::{self, Why};
-use super::candidate::{Candidate, clean_one, measure, picked, within_limit_reason};
+use super::candidate::{Candidate, Holder, clean_one, measure, picked, within_limit_reason};
 use super::repair::{self, Repairs};
-use super::row::{CleanRow, CleanState, skipped_reason};
+use super::row::{CleanRow, CleanState, from_manifest, skipped_reason};
 use super::{DEFAULT_IDLE, Limit, Selection, selected};
 use crate::clock;
 use crate::environment::Environment;
@@ -47,6 +47,12 @@ pub(super) struct Passes {
     picked: Vec<usize>,
     /// What the archive pass does.
     archives: archiving::Plan,
+    /// The command that keeps the paths that only a repository's `mxv.toml`
+    /// declares disposable in a workspace whose archive refuses, or `None`
+    /// when `--yes` or a reclaim decided about them before the plan. The
+    /// question does not name these paths of a workspace that the run
+    /// archives, so its answer allows no deletion of them.
+    unnamed: Option<Holder>,
 }
 
 /// Measures the workspaces that `selection` selects and plans every pass
@@ -139,14 +145,19 @@ pub(super) fn plan(
         limit,
         picked,
         archives,
+        // `Yes` hides its flag, and only its default holds no `--yes`.
+        unnamed: (selection.ask == Some(crumbkit::Yes::default()))
+            .then_some(Holder(selection.idle)),
     })
 }
 
 impl Passes {
-    /// Returns the measured workspaces that the disposable pass cleans.
+    /// Returns the measured workspaces that the disposable pass cleans, which
+    /// leaves out those that the archive pass archives.
     pub(super) fn picked_candidates(&self) -> Vec<&Candidate> {
         self.picked
             .iter()
+            .filter(|index| self.archives.why(**index).is_none())
             .filter_map(|index| match self.entries.get(*index) {
                 Some(Ok(candidate)) => Some(candidate),
                 _ => None,
@@ -167,6 +178,17 @@ impl Passes {
             .collect()
     }
 
+    /// Returns whether the disposable pass deletes something of a workspace
+    /// that the archive pass archives when its archive refuses after a yes to
+    /// the question.
+    pub(super) fn falls_back(&self) -> bool {
+        self.archives.chosen.iter().any(|(index, _)| {
+            self.picked.contains(index)
+                && matches!(self.entries.get(*index), Some(Ok(candidate))
+                    if from_manifest(&candidate.paths).len() < candidate.paths.len())
+        })
+    }
+
     /// Runs the disposable pass of the workspace at `index`, or reports it
     /// on a dry run, and returns its row, or the failure of a workspace
     /// whose paths could not all be deleted.
@@ -177,7 +199,9 @@ impl Passes {
         candidate: &Candidate,
         planned: bool,
     ) -> Result<CleanRow, MxvFailure> {
-        if self.picked.contains(&index) {
+        // A refused archive can leave a picked workspace without a path that
+        // the pass may delete.
+        if self.picked.contains(&index) && !candidate.paths.is_empty() {
             // A workspace that the archive pass keeps, such as one whose
             // archive refuses, says why on the row of its clean.
             let kept = self.archives.kept.get(&index).cloned();
@@ -227,9 +251,10 @@ impl Passes {
     /// itself, and a deletion here would count as a change to the checkout
     /// when the archive pass checks again that the workspace is idle. A
     /// workspace that the archive pass keeps gets the disposable pass after
-    /// all, so a refusal never keeps its build output.
+    /// all, so a refusal never keeps its build output. That pass keeps the
+    /// paths that the question did not name.
     pub(super) fn run(
-        self,
+        mut self,
         output: &mut Run,
         environment: &Environment,
         planned: bool,
@@ -260,12 +285,21 @@ impl Passes {
             );
             let row = match outcome {
                 archiving::Outcome::Archived(row) => Ok(row),
-                archiving::Outcome::Kept(reason) => self
-                    .disposable(environment, *index, candidate, planned)
-                    .map(|mut row| {
-                        row.reason = Some(reason);
-                        row
-                    }),
+                archiving::Outcome::Kept(reason) => {
+                    if let Some(holder) = self.unnamed
+                        && let Some(Ok(candidate)) = self.entries.get_mut(*index)
+                    {
+                        candidate.hold_manifest_paths(holder);
+                    }
+                    let Some(Ok(candidate)) = self.entries.get(*index) else {
+                        continue;
+                    };
+                    self.disposable(environment, *index, candidate, planned)
+                        .map(|mut row| {
+                            row.reason = Some(reason);
+                            row
+                        })
+                }
             };
             if let Some(slot) = rows.get_mut(*index) {
                 *slot = Some(row);

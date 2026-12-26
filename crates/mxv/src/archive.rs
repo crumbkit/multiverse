@@ -41,7 +41,7 @@ pub use failure::{
 };
 pub(crate) use listing::{list, row};
 pub(crate) use options::options;
-pub(crate) use outsider::outside_reason;
+pub(crate) use outsider::{outside_reason, refuse_outsider};
 pub(crate) use remove::remove;
 pub(crate) use restore::restore;
 use restore_result::RestoreResult;

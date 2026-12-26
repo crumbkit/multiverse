@@ -79,7 +79,14 @@ fn verdict(setup: &Setup, workspace: &Workspace, pulls: bool) -> Verdict {
 fn kept(verdict: &Verdict) -> &str {
     match verdict {
         Verdict::Kept(reason) => reason,
-        other @ Verdict::Merged => panic!("{other:?}"),
+        other @ (Verdict::Merged | Verdict::Unchecked(_)) => panic!("{other:?}"),
+    }
+}
+
+fn unchecked(verdict: &Verdict) -> &str {
+    match verdict {
+        Verdict::Unchecked(reason) => reason,
+        other @ (Verdict::Merged | Verdict::Kept(_)) => panic!("{other:?}"),
     }
 }
 
@@ -172,7 +179,7 @@ fn the_pull_request_source_is_asked_about_the_base_branch_by_its_name() {
 }
 
 #[test]
-fn a_source_that_cannot_answer_keeps_the_workspace_and_names_the_cause() {
+fn a_source_that_cannot_answer_gives_an_unchecked_verdict_that_names_the_cause() {
     let setup = setup();
     let workspace = created(&setup);
     let checkout = &workspace.checkouts[0].path;
@@ -185,7 +192,7 @@ fn a_source_that_cannot_answer_keeps_the_workspace_and_names_the_cause() {
         )
         .unwrap();
     assert_eq!(
-        kept(&refused),
+        unchecked(&refused),
         "mxv could not check whether the branch \"reading-list\" of \"app\" merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
     );
 }
@@ -297,7 +304,7 @@ fn a_detached_head_keeps_a_workspace() {
 }
 
 #[test]
-fn an_unreachable_origin_keeps_a_workspace() {
+fn a_failed_fetch_gives_an_unchecked_verdict() {
     let setup = setup();
     let workspace = created(&setup);
     let checkout = &workspace.checkouts[0].path;
@@ -307,7 +314,7 @@ fn an_unreachable_origin_keeps_a_workspace() {
         &["remote", "set-url", "origin", "/nonexistent/origin.git"],
     );
     let refused = verdict(&setup, &workspace, true);
-    assert!(kept(&refused).contains("could not fetch"));
+    assert!(unchecked(&refused).starts_with("mxv could not fetch origin in \"app\": "));
 }
 
 #[test]

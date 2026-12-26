@@ -9,31 +9,20 @@ use crate::question::ending::{a_yes, declared_paths};
 /// Returns the last line of the question of a run that makes `repairs`,
 /// deletes the disposable directories of `picked` and archives `archived`.
 ///
-/// The disposable pass leaves out each workspace that the archive pass
-/// archives, whose archive keeps every path that only a repository's
-/// `mxv.toml` declares disposable. So the line counts such a workspace among
-/// the archived ones alone, and none of its paths. When the archive of one
-/// fails after the yes, the disposable pass deletes those paths after all,
-/// and the first line of the question names them.
+/// `picked` holds no workspace that the archive pass archives, so the line
+/// counts such a workspace among the archived ones alone, and none of its
+/// paths. Its archive keeps every path that only a repository's `mxv.toml`
+/// declares disposable, and so does the disposable pass when the archive
+/// refuses after the yes.
 pub(super) fn last_line(
     repairs: &Repairs,
     picked: &[&Candidate],
     archived: &[(&Candidate, &Why)],
 ) -> String {
     let mut clauses = repairs.yes_clauses();
-    let cleaned: Vec<&Candidate> = picked
-        .iter()
-        .copied()
-        .filter(|candidate| {
-            let name = &candidate.workspace.name;
-            !archived
-                .iter()
-                .any(|(other, _)| other.workspace.name == *name)
-        })
-        .collect();
-    let names: Vec<&str> = cleaned.iter().copied().map(name_of).collect();
+    let names: Vec<&str> = picked.iter().copied().map(name_of).collect();
     if let Some(whose) = workspaces(&names) {
-        let count = cleaned
+        let count = picked
             .iter()
             .map(|candidate| from_manifest(&candidate.paths).len())
             .sum();

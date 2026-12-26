@@ -48,14 +48,20 @@ impl ArchiveArgs {
 }
 
 /// Returns the part of the question of `mxv clean` that names the
-/// workspaces that the archive pass archives.
-pub(super) fn question(archived: &[(&Candidate, &Why)]) -> String {
+/// workspaces that the archive pass archives. When a refused archive of one
+/// `falls_back` to the disposable pass, it says so.
+pub(super) fn question(archived: &[(&Candidate, &Why)], falls_back: bool) -> String {
     let names: Vec<String> = archived
         .iter()
         .map(|(candidate, why)| format!("{} ({why})", candidate.workspace.name))
         .collect();
+    let fallback = if falls_back {
+        " When an archive refuses, mxv deletes that workspace's disposable directories instead."
+    } else {
+        ""
+    };
     format!(
-        "Archive {}? `mxv restore NAME` brings each one back.",
+        "Archive {}? `mxv restore NAME` brings each one back.{fallback}",
         names.join(", ")
     )
 }
