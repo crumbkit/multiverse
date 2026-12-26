@@ -44,6 +44,7 @@ use crate::status::ProcessState;
 use crate::test_docker::{OwnerLock, remove_labelled, sweep_left_behind};
 
 mod labels;
+mod published;
 mod volume_owner;
 
 /// The image of the tests.

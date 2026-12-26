@@ -4,16 +4,17 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use crate::clock::now;
-use crate::engine::container::objects::{ContainerState, Inspected, reinspect};
+use crate::engine::container::OwnedContainer;
+use crate::engine::container::objects::{ContainerState, reinspect};
 
 /// The shortest time between two reads of a waiting container's state.
 pub(crate) const STATE_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Reads the state of a waiting container at most once each
 /// [`STATE_INTERVAL`], and remembers its exit code.
-pub(super) struct Watcher {
-    /// The container.
-    container: crate::engine::container::OwnedContainer,
+pub(super) struct Watcher<'a> {
+    /// Reads the container's state once.
+    read: &'a dyn Fn() -> Seen,
     /// When the state was last read.
     last: Cell<Option<Instant>>,
     /// Whether the container has ended.
@@ -24,11 +25,12 @@ pub(super) struct Watcher {
     code: Cell<Option<i32>>,
 }
 
-impl Watcher {
-    /// Returns the watcher of the container `inspected`.
-    pub(super) fn new(inspected: &Inspected) -> Self {
+impl<'a> Watcher<'a> {
+    /// Returns the watcher of the container whose state `read` reads, as
+    /// [`read_state`] does.
+    pub(super) fn new(read: &'a dyn Fn() -> Seen) -> Self {
         Self {
-            container: inspected.container.clone(),
+            read,
             last: Cell::new(None),
             ended: Cell::new(false),
             running_since: Cell::new(None),
@@ -53,20 +55,21 @@ impl Watcher {
             return false;
         }
         self.last.set(Some(at));
-        if let Ok(read) = reinspect(&self.container) {
-            match seen(
-                read.as_ref()
-                    .map(|inspected| (inspected.state, inspected.restarts)),
-            ) {
-                Seen::Ended(code) => {
-                    self.ended.set(true);
-                    self.code.set(code);
-                }
-                Seen::Running => self.running_since.set(Some(at)),
-                Seen::Unsure => {}
+        match (self.read)() {
+            Seen::Ended(code) => {
+                self.ended.set(true);
+                self.code.set(code);
             }
+            Seen::Running => self.running_since.set(Some(at)),
+            Seen::Unsure => {}
         }
         self.ended.get()
+    }
+
+    /// Makes the next call of [`ended`](Self::ended) read the state at
+    /// once, however recent the last read is.
+    pub(super) fn read_next(&self) {
+        self.last.set(None);
     }
 
     /// Returns when the last read that found the container running began.
@@ -90,8 +93,16 @@ pub(super) enum Seen {
     Ended(Option<i32>),
     /// The container runs.
     Running,
-    /// The read shows neither, so a later read decides.
+    /// The read failed or shows neither, so a later read decides.
     Unsure,
+}
+
+/// Reads the state of `container` once and returns what the read tells. A
+/// read that fails proves nothing.
+pub(super) fn read_state(container: &OwnedContainer) -> Seen {
+    reinspect(container).map_or(Seen::Unsure, |read| {
+        seen(read.map(|inspected| (inspected.state, inspected.restarts)))
+    })
 }
 
 /// Returns what a read that found the container in `state` after
