@@ -118,6 +118,9 @@ pub(crate) enum Check<'a> {
     /// before anything in the container listens, so a TCP probe of a
     /// container process uses this check, which
     /// [`answers_within`](crate::engine::container::answers_within) describes.
+    /// The proxy can also hold a connection open for a container that has
+    /// exited, so the container runner reads the container's state after a
+    /// pass.
     Published {
         /// The published host port that the probe's port name stands for.
         port: u16,

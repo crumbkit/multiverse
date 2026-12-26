@@ -45,6 +45,9 @@ workspace may need to act on.
   bits of the file that they copy, so a manifest that only you can read stays
   so. Before, the copy got the bits of your umask, usually 0644. A failed
   `add` puts back the earlier manifest with its bits.
+- `mxv up` no longer calls a container ready that exited while docker held the
+  connection of its readiness check open. It fails with `mxv::process::exited`
+  and the container's exit code.
 
 ## [0.19.0] - 2026-12-26
 

@@ -1621,6 +1621,8 @@ workspace that has never run a container.
   readiness port. Docker's port proxy accepts a connection before anything
   in the container listens, so phase counts the port as answering only
   when a connection stays open for 0.3 seconds or the container sends data.
+  The container is ready once docker, asked after that answer, says that it
+  still runs.
   When the container stops first, `up` fails with `mxv::process::exited`
   and its exit code; when it misses its timeout, `up` fails with
   `mxv::process::not_ready`. Either way, and after any other failure, `up`
