@@ -384,7 +384,16 @@ const SAFE: &[Safe] = &[
         "docker pull",
         "the words name the operation that failed",
     ),
-    safe(WORDS, "ssh-add -l", "it only reads"),
+    safe(
+        WORDS,
+        "ssh -G *",
+        "it prints ssh's settings for a host and connects to nothing",
+    ),
+    safe(
+        WORDS,
+        "ssh -G -p * *",
+        "it prints ssh's settings for a host and connects to nothing",
+    ),
     safe(WORDS, "op vault list", "it only reads"),
     safe(WORDS, "op item list --vault *", "it only reads"),
     safe(
@@ -457,6 +466,7 @@ const QUOTED: &[&str] = &[
     "--branch *",
     "--repo <PATH|ORIGIN> --as *",
     "</dev/null 2>&1 | cat",
+    "identityagent none",
 ];
 
 /// The words that follow `git` in a sentence that names no git command.

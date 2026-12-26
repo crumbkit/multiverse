@@ -173,28 +173,61 @@ fn each_ssh_refusal_has_its_own_code_and_names_the_remote_and_the_host() {
 }
 
 #[test]
+fn the_recovery_of_a_refused_key_names_ssh_g_for_the_host_and_never_ssh_add() {
+    let refused = repair(&ssh_refused(SshRefusal::AuthenticationFailed, None));
+    assert_eq!(
+        refused,
+        "run `ssh -G git@git.example.com` to see which agent ssh uses for \"git.example.com\": its `identityagent` line names the agent's socket, `identityagent none` means ssh uses only the key files that its `identityfile` lines name, and no `identityagent` line means ssh uses the agent that SSH_AUTH_SOCK names; let a person check that this agent is unlocked and holds a key that \"git.example.com\" accepts, and approve the agent's prompt if it shows one"
+    );
+    let on_a_port = repair(&ssh_refused(SshRefusal::AuthenticationFailed, Some(2222)));
+    assert!(
+        on_a_port.contains("`ssh -G -p 2222 git@git.example.com`"),
+        "{on_a_port}"
+    );
+    for text in [refused, on_a_port] {
+        for word in ["ssh-add", "load"] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+    }
+}
+
+#[test]
 fn a_command_in_an_ssh_recovery_holds_a_login_only_when_a_shell_reads_it_as_written() {
-    for (login, words) in [
+    for (login, word) in [
         (
             "first.last@corp.invalid@example.invalid",
-            "ssh first.last@corp.invalid@example.invalid`",
+            "first.last@corp.invalid@example.invalid",
         ),
-        ("git@[::1]", "ssh git@::1`"),
-        ("a;id@example.invalid", "ssh example.invalid`"),
-        ("$(id)@example.invalid", "ssh example.invalid`"),
+        ("git@[::1]", "git@::1"),
+        ("a;id@example.invalid", "example.invalid"),
+        ("$(id)@example.invalid", "example.invalid"),
+        ("git@$(id)", "<HOST>"),
+        ("git@-oProxyCommand=id", "<HOST>"),
     ] {
-        let failure = MxvFailure::from(multiverse::Error::SshRefused {
-            remote: Box::new(multiverse::RepoUrl::parse("ssh://git@example.invalid/a").unwrap()),
-            login: login.to_owned(),
-            port: None,
-            refusal: SshRefusal::HostKeyUnverified,
-            message: String::new(),
-        });
-        assert!(
-            repair(&failure).contains(words),
-            "{login}: {}",
-            repair(&failure)
-        );
+        for (refusal, command) in [
+            (SshRefusal::AuthenticationFailed, "ssh -G"),
+            (SshRefusal::HostKeyUnverified, "ssh"),
+        ] {
+            let failure = MxvFailure::from(multiverse::Error::SshRefused {
+                remote: Box::new(
+                    multiverse::RepoUrl::parse("ssh://git@example.invalid/a").unwrap(),
+                ),
+                login: login.to_owned(),
+                port: None,
+                refusal,
+                message: String::new(),
+            });
+            let text = repair(&failure);
+            assert!(
+                text.contains(&format!("`{command} {word}`")),
+                "{login}: {text}"
+            );
+            assert_eq!(
+                text.contains("replacing <HOST> with the host that the error names"),
+                word == "<HOST>",
+                "{login}: {text}"
+            );
+        }
     }
 }
 
