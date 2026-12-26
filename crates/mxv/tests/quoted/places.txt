@@ -1900,13 +1900,13 @@ phase/src/select.rs | name | 1 | process
 phase/src/select.rs | name | 2 | self.app
 phase/src/source.rs | name | 1 | &self.0
 phase/src/source.rs | name | 1 | character:?
-phase/src/test_docker.rs | test | 1 | String::from_utf8_lossy(&output.stderr).trim()
 phase/src/test_docker.rs | test | 2 | answer
 phase/src/test_docker.rs | test | 3 | command
-phase/src/test_docker.rs | test | 1 | label
 phase/src/test_docker.rs | test | 3 | name
-phase/src/test_docker.rs | test | 1 | output.status
 phase/src/test_docker.rs | test | 1 | root.display()
+phase/src/test_docker/objects.rs | test | 1 | String::from_utf8_lossy(&output.stderr).trim()
+phase/src/test_docker/objects.rs | test | 1 | label
+phase/src/test_docker/objects.rs | test | 1 | output.status
 services/src/lib.rs | system | 2 | error
 services/src/lib.rs | words | 3 | kind
 services/src/lib.rs | words | 1 | kinds.join(", ")
