@@ -103,7 +103,8 @@ replaces only its own text, also one that an earlier mxv wrote, and keeps
 every other byte and the file's permission bits. When it does not find its own
 text exactly once, such as after an edit inside it, or when `AGENTS.md` is a
 symbolic link, not UTF-8 or larger than 4 MiB, `add` leaves the file as it is,
-adds the checkout, and says in `warnings` that the file does not list it. An
+adds the checkout, and says in `warnings` that the file does not list it.
+`mxv add --needed` says so for each checkout that it adds. An
 `add` that fails puts the file back as it was.
 
 `show`, `status`, `clean`, `remove` and `cd` cover every checkout. `remove`
@@ -706,7 +707,11 @@ mirrors it reads and adds nothing. Each provider is added as
 stopped. With `--json` the result is the document `mxv/needed/v1`, one row
 for each need with `consumer`, `need`, `provider` and `state`, which is
 `present`, `added`, `would add`, `optional`, `deployed`, `contract` or
-`unreachable`, and `contract`, `file`, `line`, `folder` and `reason`. A
+`unreachable`, and `contract`, `file`, `line`, `folder`, `reason` and
+`warnings`. `warnings` holds what `mxv add` of that provider warns of, such as
+an `AGENTS.md` that does not list the new checkout. mxv also prints each
+warning on standard error right after the add, so a run that stops at a later
+provider still shows it. A
 provider that mxv cannot fetch is `unreachable` with git's reason, the walk
 goes on, and the command fails with `mxv::needs::unreachable` and exits 1;
 a rerun adds the rest. A provider whose default branch has no `mxv.toml`

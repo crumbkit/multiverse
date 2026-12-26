@@ -815,3 +815,104 @@ fn status_without_long_prints_the_columns_it_printed_before() {
     assert!(row.get("checkout").is_none(), "{status}");
     assert!(row.get("endpoints").is_none(), "{status}");
 }
+
+/// Creates the workspace `triage` of `inbox`, which needs `auth` and `docs`,
+/// with a line of the person inside the text that mxv wrote in `AGENTS.md`,
+/// and returns the path and the text of that file.
+fn inbox_with_an_edited_agents_file(setup: &Setup) -> (PathBuf, String) {
+    let needs = need("auth", "auth", "api") + &need("docs", "docs", "api");
+    // mxv ignores this table of phase's and warns about it.
+    let inbox = app("web", "http", &needs) + "[process.old]\nargv = [\"true\"]\n";
+    setup.origin("inbox", &[("mxv.toml", &inbox)]);
+    setup.origin("auth", &[]);
+    setup.origin("docs", &[]);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let agents = setup.workspace().join("AGENTS.md");
+    let text = read_text(&agents);
+    let mine = text.replacen("## Commands\n", "MY LINE\n\n## Commands\n", 1);
+    assert_ne!(mine, text);
+    write_text(&agents, &mine);
+    (agents, mine)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads a file that mxv wrote"
+)]
+fn read_text(path: &Path) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
+/// Returns the warning that `agents` does not list the checkout `folder`.
+fn not_listed(agents: &Path, folder: &str) -> String {
+    format!(
+        "mxv did not find the text that it wrote in \"{}\", so it left that file as it is, and the file does not list the new checkout \"{folder}\"",
+        agents.display()
+    )
+}
+
+/// Returns how many lines of `stderr` are the warning `text`.
+fn warned(stderr: &str, text: &str) -> usize {
+    let line = format!("warning: {text}.");
+    stderr.lines().filter(|found| *found == line).count()
+}
+
+#[test]
+fn add_needed_warns_of_each_checkout_that_an_edited_agents_file_does_not_list() {
+    for json in [false, true] {
+        let setup = Setup::new();
+        let (agents, mine) = inbox_with_an_edited_agents_file(&setup);
+        let args = ["add", "-w", "triage", "--needed"];
+        let printed = if json {
+            let (exit, document, stderr) = setup.json(&args);
+            assert_eq!(exit, 0, "{document}{stderr}");
+            let rows = document["data"].as_array().unwrap();
+            assert_eq!(rows.len(), 2, "{document}");
+            for (index, folder) in ["auth", "docs"].into_iter().enumerate() {
+                assert_eq!(rows[index]["state"], "added", "{document}");
+                let warnings = rows[index]["warnings"].as_str().unwrap_or_default();
+                assert!(
+                    warnings.ends_with(&not_listed(&agents, folder)),
+                    "{document}"
+                );
+                // The warning about the manifest of `inbox` comes once.
+                assert_eq!(warnings.contains("[process."), index == 0, "{document}");
+            }
+            format!("{document}{stderr}")
+        } else {
+            let (exit, stdout, stderr) = setup.text(&args);
+            assert_eq!(exit, 0, "{stdout}{stderr}");
+            for folder in ["auth", "docs"] {
+                let warning = not_listed(&agents, folder);
+                assert_eq!(warned(&stderr, &warning), 1, "{stdout}{stderr}");
+            }
+            assert_eq!(stderr.matches("warning: ").count(), 3, "{stderr}");
+            format!("{stdout}{stderr}")
+        };
+        assert!(!printed.contains("MY LINE"), "{printed}");
+        assert_eq!(read_text(&agents), mine);
+        assert!(setup.workspace().join("docs/.git").is_dir());
+        let (exit, document, stderr) = setup.json(&args);
+        assert_eq!(exit, 0, "{document}{stderr}");
+        for row in document["data"].as_array().unwrap() {
+            assert!(row["warnings"].is_null(), "{document}");
+        }
+    }
+}
+
+#[test]
+fn add_needed_that_stops_at_a_later_provider_still_warns_of_the_ones_before_it() {
+    let setup = Setup::new();
+    let (agents, mine) = inbox_with_an_edited_agents_file(&setup);
+    // The directory is in the way of the second provider's checkout.
+    fs::create_dir(setup.workspace().join("docs")).unwrap();
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(document["code"], "mxv::checkout::name_taken", "{document}");
+    assert!(setup.workspace().join("auth/.git").is_dir());
+    let warning = not_listed(&agents, "auth");
+    assert_eq!(warned(&stderr, &warning), 1, "{document}{stderr}");
+    assert_eq!(read_text(&agents), mine);
+}

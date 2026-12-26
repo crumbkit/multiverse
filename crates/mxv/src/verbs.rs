@@ -23,7 +23,7 @@ mod stopped;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use add::add;
+pub(crate) use add::{add, add_with_warnings};
 pub(crate) use list::{list, show};
 pub(crate) use new::new;
 pub use password_note::password_note;

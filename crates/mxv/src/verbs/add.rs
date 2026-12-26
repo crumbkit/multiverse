@@ -30,6 +30,17 @@ pub(crate) fn add(
     environment: &Environment,
     args: &AddArgs,
 ) -> Result<NewRow, crumbkit::Error> {
+    let (row, warnings) = add_with_warnings(output, environment, args)?;
+    Ok(row.with_warnings(&warnings))
+}
+
+/// Adds the checkout as [`add`] does, and returns its warnings beside the
+/// row, for a caller that prints another document.
+pub(crate) fn add_with_warnings(
+    output: &Run,
+    environment: &Environment,
+    args: &AddArgs,
+) -> Result<(NewRow, Vec<String>), crumbkit::Error> {
     let mode = if output.is_dry_run() {
         Mode::DryRun
     } else {
@@ -175,9 +186,8 @@ pub(crate) fn add(
     warnings.extend(not_listed);
     let notes = password_notes(workspace.checkouts.last(), mode);
     crate::say(&notes);
-    Ok(NewRow::new(&workspace, &root, cloned, None)
-        .with_warnings(&warnings)
-        .with_notes(&notes))
+    let row = NewRow::new(&workspace, &root, cloned, None).with_notes(&notes);
+    Ok((row, warnings))
 }
 
 /// Returns the workspace manifest that `--manifest` names, whose relative path

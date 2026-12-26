@@ -103,7 +103,8 @@ workspace may need to act on.
   after mxv's own text, and an `add` that fails puts the file back. Before,
   both replaced the whole file. When `add` cannot find its own text there, it
   leaves the file as it is, and `warnings` says that it does not list the new
-  checkout.
+  checkout. The rows of `mxv add --needed` gain `warnings` for it, and for the
+  other warnings of an `add`, which that command left out before.
 - `mxv new --manifest`, `mxv add --manifest` and a template keep the permission
   bits of the file that they copy, so a manifest that only you can read stays
   so. Before, the copy got the bits of your umask, usually 0644. A failed
