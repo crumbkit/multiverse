@@ -1636,7 +1636,7 @@ phase/src/engine/container/cli.rs | value | 1 | id
 phase/src/engine/container/cli.rs | value | 1 | labels
 phase/src/engine/container/cli.rs | value | 1 | restarts_format(object.identity)
 phase/src/engine/container/cli.rs | value | 1 | secrets:?
-phase/src/engine/container/command.rs | system | 1 | run_cause(&error)
+phase/src/engine/container/command/secret_input.rs | system | 1 | run_cause(&error)
 phase/src/engine/container/compose.rs | value | 1 | &rest[..start]
 phase/src/engine/container/compose.rs | value | 1 | rest
 phase/src/engine/container/compose.rs | value | 1 | service

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crumbkit_process::{Capture, ChildFinished, Outcome, RunError, RunOptions, Scope};
 
-use super::{run_cause, start_failure};
+use super::answer::{run_cause, start_failure};
 use crate::cancel::Cancel;
 use crate::clock::now;
 use crate::engine::container::ContainerError as Error;

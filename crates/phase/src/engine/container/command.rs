@@ -1,251 +1,43 @@
 //! Running the `docker` program: the one place in phase that starts it and
-//! waits for it, with a deadline, and reads what it printed.
+//! waits for it, with a deadline.
+//!
+//! `child_env` holds the variables that a docker child gets, `secret_input`
+//! writes a secret to a `docker exec`, `answer` reads what docker said when
+//! a command failed, and `stream` passes on the lines of a command that
+//! runs on.
 
 use std::ffi::OsStr;
 use std::io;
+use std::process::Command;
 #[cfg(test)]
-use std::io::Write as _;
-use std::process::{Command, ExitStatus};
-use std::thread;
+use std::process::ExitStatus;
 use std::time::Duration;
 
-use crumbkit_process::{
-    Capture, Input, Outcome, OverLimit, RunError, RunOptions, Scope, Zeroizing,
-};
+use crumbkit_process::{Capture, Input, Outcome, OverLimit, RunOptions, Scope, Zeroizing};
 
 use crate::cancel::Cancel;
 use crate::clock::deadline_in;
 use crate::engine::container::ContainerError as Error;
 use crate::engine::container::compose::ComposeEnv;
 use crate::engine::container::names::ContainerId;
-use crate::engine::container::objects::DOCKER_ERROR_PREFIXES;
-use crate::engine::container::secrets::SecretBytes;
 use crate::engine::probe::{CommandEnd, ProbeExec, run_bounded};
-use crate::env::AppliedEnvironment;
 use crate::exit::exit_status;
 
+mod answer;
+mod child_env;
+mod secret_input;
 mod stream;
 
+pub(crate) use self::answer::message;
+#[cfg(test)]
+pub(super) use self::answer::says_missing;
+pub(super) use self::answer::{Finished, compose_docker_line};
+use self::answer::{docker_line, run_failure, timed_out};
+pub(crate) use self::child_env::{ChildEnv, Referenced};
+#[cfg(test)]
+pub(crate) use self::secret_input::FeedPause;
+pub(super) use self::secret_input::{secret_exec, write_secret};
 pub(crate) use self::stream::{Watch, stream_with_ticks};
-
-/// The variables that a docker command receives on top of the host
-/// program's own environment. Neither implementation implements `Debug`,
-/// `Display` or `Serialize`, and each sets its values on the `Command`
-/// only.
-pub(crate) trait ChildEnv {
-    /// Sets the variables on `command`.
-    fn set_on(self, command: &mut Command);
-}
-
-impl ChildEnv for ComposeEnv {
-    fn set_on(self, _command: &mut Command) {}
-}
-
-/// The values of a process's resolved environment that reach a `docker
-/// compose up` child, each under the private name that `reference`
-/// returns for the variable's own name. A variable for which `reference`
-/// returns `None` is left out. The child inherits none of the names in
-/// `cleared`, which are every private name that the compose file refers
-/// to.
-pub(crate) struct Referenced<'a> {
-    /// The process's resolved environment.
-    pub(crate) environment: &'a dyn AppliedEnvironment,
-    /// The private name of each variable that reaches the child.
-    pub(crate) reference: &'a dyn Fn(&str) -> Option<String>,
-    /// The private names that the child does not inherit.
-    pub(crate) cleared: &'a [String],
-}
-
-impl ChildEnv for Referenced<'_> {
-    fn set_on(self, command: &mut Command) {
-        for name in self.cleared {
-            command.env_remove(name);
-        }
-        self.environment.apply_as(command, self.reference);
-    }
-}
-
-/// How long the feeder of a secret pauses between two bytes, which a test
-/// sets through [`FeedPause`] to catch the processes of a write while they
-/// run. It is zero outside tests.
-#[cfg(test)]
-static FEED_PAUSE_MILLIS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// The pause between two bytes of every secret's feed while a test holds
-/// it, which ends when it is dropped, so no other write is slowed.
-#[cfg(test)]
-pub(crate) struct FeedPause;
-
-#[cfg(test)]
-impl FeedPause {
-    /// Pauses `millis` milliseconds between two bytes of a feed until the
-    /// returned value is dropped.
-    pub(crate) fn set(millis: u64) -> Self {
-        FEED_PAUSE_MILLIS.store(millis, std::sync::atomic::Ordering::Relaxed);
-        Self
-    }
-}
-
-#[cfg(test)]
-impl Drop for FeedPause {
-    fn drop(&mut self) {
-        FEED_PAUSE_MILLIS.store(0, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// Returns what a secret write's `docker` reads on its standard input:
-/// `input`'s framed bytes, which crumbkit-process writes from a buffer that
-/// it clears when the run's settings drop. In a test that holds a
-/// `FeedPause`, it is instead the read end of a pipe that a thread writes
-/// one byte at a time with that pause, returned with that thread, which
-/// ends at its first write after every read end of the pipe has closed.
-fn secret_input(input: &SecretBytes) -> (Input, Option<thread::JoinHandle<()>>) {
-    #[cfg(test)]
-    {
-        let millis = FEED_PAUSE_MILLIS.load(std::sync::atomic::Ordering::Relaxed);
-        if millis > 0
-            && let Ok((reader, mut writer)) = io::pipe()
-        {
-            let bytes = input.framed().to_vec();
-            let feeder = thread::spawn(move || {
-                for byte in bytes {
-                    if writer.write_all(&[byte]).is_err() {
-                        return;
-                    }
-                    crate::clock::pause(Duration::from_millis(millis));
-                }
-            });
-            let reader = std::fs::File::from(std::os::fd::OwnedFd::from(reader));
-            return (Input::File(std::sync::Arc::new(reader)), Some(feeder));
-        }
-    }
-    (Input::Bytes(Zeroizing::new(input.framed().to_vec())), None)
-}
-
-/// Runs `docker <args>`, where `args` are a `docker exec --interactive`
-/// that stages a secret, with `input`, the secret's framed bytes, on its
-/// standard input, which it then closes, as [`secret_exec`] does.
-///
-/// # Errors
-///
-/// Returns the errors of [`secret_exec`].
-pub(super) fn write_secret(
-    args: &[String],
-    input: SecretBytes,
-    environment: Option<&std::collections::BTreeMap<String, String>>,
-    until: (Duration, &Cancel),
-) -> Result<ExitStatus, Error> {
-    secret_exec(args, Some(input), environment, "secret write", until)
-}
-
-/// Runs `docker <args>`, where `args` are a `docker exec` of one of the
-/// secret scripts, with `input` on its standard input when there is one,
-/// within the deadline of `until` or until its cancel flag is set, and
-/// returns how it exited.
-///
-/// The standard output and the standard error of `docker` go to
-/// `/dev/null`, and phase never reads them. A `docker exec` passes on
-/// what the process inside the container writes, and that process, which
-/// the container's image supplies as `/bin/sh`, receives the secret's
-/// value. So the only fact that phase takes from the exec is its exit
-/// status, and a failure's message is phase's own sentence about that
-/// status.
-///
-/// crumbkit-process starts `docker` in a process group of its own
-/// (`Scope::Group`), writes the framed secret to it from a buffer that it
-/// overwrites with zeros when the run's settings drop, and kills what is
-/// left of the group however the write ends. With `environment`, `docker`
-/// receives those variables alone, which the host program chose, and
-/// otherwise the host program's environment, as phase's other `docker`
-/// commands do. No secret's value is in either. When the deadline passes
-/// or the caller cancels, the run kills the group and reaps `docker`. Its
-/// writer's next write to the closed pipe then fails with `EPIPE` and the
-/// writer ends, because Rust's runtime ignores `SIGPIPE` in every program
-/// it starts, so the write does not kill the host program.
-///
-/// # Errors
-///
-/// Returns [`Error::Missing`] when no `docker` program is on `PATH`,
-/// [`Error::Cancelled`], and [`Error::Failed`] when the deadline passes or
-/// phase cannot wait for `docker`.
-pub(super) fn secret_exec(
-    args: &[String],
-    input: Option<SecretBytes>,
-    environment: Option<&std::collections::BTreeMap<String, String>>,
-    operation: &'static str,
-    until: (Duration, &Cancel),
-) -> Result<ExitStatus, Error> {
-    let (deadline, cancel) = until;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "crates/phase/src/engine/container/command.rs is the module that runs docker (PROC-1)"
-    )]
-    let mut command = Command::new(DOCKER);
-    if let Some(environment) = environment {
-        command.env_clear().envs(environment);
-    }
-    command.args(args).env("LC_ALL", "C");
-    let (stdin, feeder) = input.as_ref().map_or((Input::Null, None), secret_input);
-    let options = RunOptions::new()
-        .stdin(stdin)
-        .scope(Scope::Group)
-        .deadline(deadline_in(deadline))
-        .cancel(cancel.runs());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "crates/phase/src/engine/container/command.rs is the module that runs docker (PROC-1)"
-    )]
-    let ran = crumbkit_process::run(command, &options);
-    // The settings hold phase's copy of the framed secret, and a test's
-    // feed pipe, so they drop before the feeder is joined.
-    drop(options);
-    drop(input);
-    if let Some(feeder) = feeder {
-        let _ = feeder.join();
-    }
-    let finished = match ran {
-        Ok(finished) => finished,
-        Err(RunError::Start(source)) => return Err(start_failure(operation, source)),
-        Err(error) => {
-            return Err(Error::unexpected(
-                operation,
-                None,
-                format!("phase could not wait for docker: {}", run_cause(&error)),
-            ));
-        }
-    };
-    match finished.outcome() {
-        Outcome::Ended(status) => Ok(exit_status(status)),
-        Outcome::TimedOut => Err(Error::timed_out(
-            operation,
-            format!(
-                "docker did not finish within {} seconds, so phase stopped it",
-                deadline.as_secs()
-            ),
-        )),
-        Outcome::Stopped(_) => Err(Error::Cancelled { operation }),
-        _ => Err(Error::Cancelled { operation }),
-    }
-}
-
-/// Returns the failure of `operation` when `docker` could not start:
-/// [`Error::Missing`] when no `docker` program is on `PATH`.
-fn start_failure(operation: &'static str, source: io::Error) -> Error {
-    if source.kind() == io::ErrorKind::NotFound {
-        Error::Missing { source }
-    } else {
-        Error::unexpected(operation, None, source.to_string())
-    }
-}
-
-/// Returns the cause of a run that crumbkit-process could not follow to its
-/// end, as text.
-fn run_cause(error: &RunError) -> String {
-    match error {
-        RunError::Start(cause) | RunError::Run(cause) => cause.to_string(),
-        other => other.to_string(),
-    }
-}
 
 /// The program that this backend runs.
 pub(crate) const DOCKER: &str = "docker";
@@ -256,164 +48,6 @@ pub(crate) const DOCKER_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The most bytes of each output stream that a docker command keeps.
 pub(super) const MOST_OUTPUT_BYTES: u64 = 1024 * 1024;
-
-/// What a finished docker command printed and how it exited.
-pub(super) struct Finished {
-    /// The command's exit status.
-    pub(super) status: ExitStatus,
-    /// The kept bytes of standard output, as text.
-    pub(super) stdout: String,
-    /// The kept bytes of standard error, as text.
-    pub(super) stderr: String,
-}
-
-impl Finished {
-    /// Returns standard output when the command succeeded, or the failure
-    /// of `operation` on the object `container`.
-    pub(super) fn ok(
-        self,
-        operation: &'static str,
-        container: Option<&str>,
-    ) -> Result<String, Error> {
-        if self.status.success() {
-            Ok(self.stdout)
-        } else {
-            Err(Error::failed(operation, container, message(&self.stderr))
-                .with_docker_line(docker_line(&self.stderr)))
-        }
-    }
-
-    /// Reports whether docker's daemon answered that the object does not
-    /// exist. Only the daemon's own answers count: a line that starts with
-    /// `Error response from daemon:` and says `No such container`, `No
-    /// such volume`, `No such object` or `network <name> not found`, or the
-    /// `no such object` line that `docker inspect` prints after the daemon
-    /// answered for every kind of object. Any other failure, such as an
-    /// unknown context or a daemon that does not answer, is no answer
-    /// about the object, so it never counts as missing.
-    pub(super) fn missing(&self) -> bool {
-        !self.status.success() && self.stderr.lines().any(says_missing)
-    }
-
-    /// Returns standard output when the command succeeded. When it failed,
-    /// it checks whether the daemon answers, and returns the failure of
-    /// `operation` on `container`.
-    pub(super) fn checked(
-        self,
-        operation: &'static str,
-        container: Option<&str>,
-    ) -> Result<String, Error> {
-        self.checked_with(DOCKER.as_ref(), operation, container)
-    }
-
-    /// Returns standard output when the command succeeded. When it failed,
-    /// it checks whether the daemon of `program` answers, and returns the
-    /// failure of `operation` on `container`.
-    pub(super) fn checked_with(
-        self,
-        program: &OsStr,
-        operation: &'static str,
-        container: Option<&str>,
-    ) -> Result<String, Error> {
-        if !self.status.success() {
-            check_with(program)?;
-        }
-        self.ok(operation, container)
-    }
-}
-
-/// The start of every answer that docker's daemon sends back as an error.
-const DAEMON_ANSWER: &str = "Error response from daemon:";
-
-/// Reports whether `line` of docker's standard error is the daemon's
-/// answer that an object does not exist, as [`Finished::missing`]
-/// describes.
-pub(super) fn says_missing(line: &str) -> bool {
-    let line = line.trim();
-    if let Some(answer) = line.strip_prefix(DAEMON_ANSWER) {
-        let answer = answer.trim();
-        return [
-            "No such container",
-            "No such image",
-            "No such volume",
-            "no such volume",
-            "No such object",
-        ]
-        .iter()
-        .any(|said| answer.contains(said))
-            || (answer.starts_with("network ") && answer.ends_with(" not found"));
-    }
-    let line = line.to_ascii_lowercase();
-    line.starts_with("error: no such object:") || line.starts_with("error: no such image:")
-}
-
-/// Returns the line of docker's standard error that says what failed: the
-/// first line that starts with `docker:` or `Error`, which is where docker
-/// puts its own message, and otherwise the last line that is not empty. It
-/// keeps the line to [`crate::MOST_DOCKER_MESSAGE_BYTES`] bytes.
-pub(crate) fn message(stderr: &str) -> String {
-    let mut lines = stderr
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty());
-    lines
-        .clone()
-        .find(|line| line.starts_with("docker:") || line.starts_with("Error"))
-        .or_else(|| lines.next_back())
-        .map(crate::record::docker::said)
-        .unwrap_or_default()
-}
-
-/// The starts of the lines that the docker client prints for its own
-/// errors, beyond [`DOCKER_ERROR_PREFIXES`]. Docker 29 prints `failed to
-/// connect to the docker API at` where older clients print `Cannot connect
-/// to the Docker daemon`.
-const CLIENT_ERROR_PREFIXES: [&str; 1] = ["failed to connect to the docker API at"];
-
-/// Reports whether `line`, as docker printed it, starts with one of
-/// Docker's own error forms: [`DOCKER_ERROR_PREFIXES`] or
-/// [`CLIENT_ERROR_PREFIXES`]. A line that starts with only `Error:`,
-/// `docker:` or white space is not one of them, because containers print
-/// such lines too.
-fn is_docker_form(line: &str) -> bool {
-    DOCKER_ERROR_PREFIXES
-        .iter()
-        .chain(CLIENT_ERROR_PREFIXES.iter())
-        .any(|prefix| line.starts_with(prefix))
-}
-
-/// Returns Docker's own error line from `stderr`, the standard error of a
-/// docker command other than `docker compose up` and `docker logs`: its
-/// last line that is not empty, and only when every line that is not
-/// empty is in one of Docker's own forms, as [`is_docker_form`] says.
-///
-/// The commands that reach it print only Docker's own lines on standard
-/// error. A `docker exec` into a container never reaches it: phase runs
-/// the secret scripts through [`secret_exec`], which discards what they
-/// print, and a probe's command, whose output goes to `/dev/null`. The rule
-/// that every line must be in Docker's forms keeps a line that some other
-/// program wrote from becoming Docker's line all the same.
-pub(super) fn docker_line(stderr: &str) -> Option<String> {
-    let mut lines = stderr.lines().filter(|line| !line.trim().is_empty());
-    if !lines.clone().all(is_docker_form) {
-        return None;
-    }
-    lines.next_back().map(|line| line.trim_end().to_owned())
-}
-
-/// Returns Docker's own error line from `stderr`, the standard error of a
-/// `docker compose up --detach`: its last line that is not empty, and only
-/// when that line is in one of Docker's own forms, as [`is_docker_form`]
-/// says. Compose prints its progress lines first, such as ` Container
-/// phase-web-1 Starting`, and Docker's error last. A detached `compose up`
-/// does not pass on what a container writes.
-pub(super) fn compose_docker_line(stderr: &str) -> Option<String> {
-    stderr
-        .lines()
-        .rfind(|line| !line.trim().is_empty())
-        .filter(|line| is_docker_form(line))
-        .map(|line| line.trim_end().to_owned())
-}
 
 /// Runs `docker <args>` with `deadline` and the variables `env` on top of
 /// the host program's own environment, and returns what it printed and how
@@ -592,30 +226,6 @@ where
         stdout: String::from_utf8_lossy(stdout.bytes()).into_owned(),
         stderr: String::from_utf8_lossy(stderr.bytes()).into_owned(),
     })
-}
-
-/// Returns the failure of a [`run_full`] that crumbkit-process could not
-/// run: the start failure when `docker` could not start, and otherwise the
-/// timed-out failure, which a failed wait has always given, because the
-/// run killed and reaped `docker` and its end is unknown.
-fn run_failure(operation: &'static str, deadline: Duration, error: RunError) -> Error {
-    match error {
-        RunError::Start(source) => start_failure(operation, source),
-        RunError::Run(_) => timed_out(operation, deadline),
-        _ => timed_out(operation, deadline),
-    }
-}
-
-/// Returns the failure of a [`run_full`] whose `docker` did not finish
-/// within `deadline`.
-fn timed_out(operation: &'static str, deadline: Duration) -> Error {
-    Error::timed_out(
-        operation,
-        format!(
-            "docker did not finish within {} seconds, so mxv stopped it",
-            deadline.as_secs()
-        ),
-    )
 }
 
 /// Runs `docker <args>` with [`DOCKER_DEADLINE`] and no added variables.
