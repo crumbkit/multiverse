@@ -93,7 +93,7 @@ mxv remove reading-list
 
 mxv restore missing --from-origin --dry-run
   fails with mxv::restore::not_found
-  run mxv list
+  run mxv list --archived
     exits 0
 
 mxv status

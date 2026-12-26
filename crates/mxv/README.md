@@ -3897,7 +3897,7 @@ A restore refuses, and builds nothing, with these codes:
 
 | Code | Cause |
 | --- | --- |
-| `mxv::restore::not_found` | No archive and no workspace has the name. |
+| `mxv::restore::not_found` | No archive and no workspace has the name, or for `mxv clean --expire NAME`, no archive has it. |
 | `mxv::restore::name_taken` | A workspace of another stable id holds the name, a workspace of the archive's stable id has lost its directory or a checkout's directory, or something exists at the recorded path. |
 | `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, or a restore that stopped after the question left a directory that the question did not name, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
 | `mxv::restore::branch_moved` | A worktree's branch points at another commit than the archive pinned. Give the branch another name, which keeps its commits, and restore again. |

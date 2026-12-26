@@ -928,6 +928,8 @@ fn a_name_that_no_archive_has_fails_alone_and_a_name_twice_counts_once() {
         assert_eq!(failure["key"], name, "{document}");
         assert_eq!(failure["code"], "mxv::restore::not_found", "{document}");
         assert_eq!(failure["message"], format!("no archive is named {name}"));
+        let step = failure["recovery"]["call"].as_str().unwrap();
+        assert!(step.starts_with("mxv list --archived"), "{document}");
     }
     assert!(setup.checkout("next").is_dir());
     assert!(setup.live().contains(&"next".to_owned()));

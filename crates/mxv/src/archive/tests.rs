@@ -401,7 +401,7 @@ mxv::restore::mirror_missing exits 1
   field mirrors = List([])
   field lost = List([])
 mxv::restore::not_found exits 1
-  recovery Run(Call { target: Command { path: ["list"], args: [] }, slot: None, root: [] })
+  recovery Run(Call { target: Command { path: ["list"], args: [Flag("archived")] }, slot: None, root: [] })
   field name = Text("triage")
 mxv::restore::unfinished exits 1
   recovery Run(Call { target: Command { path: ["archive"], args: [Value { id: "workspace", value: "triage" }] }, slot: None, root: [] })

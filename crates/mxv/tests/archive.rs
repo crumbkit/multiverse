@@ -578,6 +578,8 @@ fn removing_an_archive_clears_it_and_clean_never_touches_it() {
     let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::restore::not_found");
+    let step = document["recovery"]["call"].as_str().unwrap();
+    assert!(step.starts_with("mxv list --archived"), "{document}");
 }
 
 #[test]
