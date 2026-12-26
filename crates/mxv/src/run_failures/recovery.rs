@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
 use multiverse::phase::StartedBy;
-use multiverse::{MANIFEST_FILE, SecretProblem, in_quotes};
+use multiverse::{MANIFEST_FILE, SecretProblem, ServiceBackend, in_quotes};
 
 use super::RunFailure;
 use super::hints::volumes_renamed;
@@ -200,7 +200,8 @@ fn down_after<'a>(
 
 /// Returns the steps of the unit `process` of `workspace`, which exited or
 /// was not ready. mxv removed a container that has no `log`, and docker
-/// deleted the log with it, so no command shows one.
+/// deleted the log with it, so no command shows one. A Rustack built without
+/// a service that mxv names exits at once, so `mxv-aws` gets a step for it.
 fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
     if log.is_none() {
         return retry_after(format!(
@@ -211,7 +212,13 @@ fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
     let logs = Call::new(&["logs"])
         .value("workspace", workspace)
         .value("process", process);
-    Steps::from(Recovery::Run(logs)).or(retry_after("fix the cause that the log names; the repository's own command wrote the log, and no line in it is advice of mxv"))
+    let steps = Steps::from(Recovery::Run(logs));
+    let steps = if process == ServiceBackend::Rustack.app() {
+        steps.or(retry_after("install a Rustack that has every service that mxv starts, `s3`, `sqs`, `kms`, `ses` and `sts`, with `cargo install --force rustack-cli`, when the log says that one is not compiled in"))
+    } else {
+        steps
+    };
+    steps.or(retry_after("fix the cause that the log names; the repository's own command wrote the log, and no line in it is advice of mxv"))
 }
 
 /// Returns `steps`, and after them the `mxv down` of the unit `process` of

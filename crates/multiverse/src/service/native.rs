@@ -167,7 +167,8 @@ pub(crate) fn urls(
         | ServiceKind::S3
         | ServiceKind::Sqs
         | ServiceKind::Kms
-        | ServiceKind::Ses => Urls::default(),
+        | ServiceKind::Ses
+        | ServiceKind::Sts => Urls::default(),
     }
 }
 
