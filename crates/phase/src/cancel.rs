@@ -60,22 +60,31 @@ struct PatientState {
 impl Patient {
     /// Returns the state, whose data stays usable after a panic.
     fn state(&self) -> MutexGuard<'_, PatientState> {
-        // BASE-50: each write sets one field, so a panic while the lock is
-        // held leaves no state half-changed.
+        // BASE-50: each write sets a flag or changes the count in one step,
+        // so a panic while the lock is held leaves no state half-changed.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Ends the child that `late` stops once `patience` has passed since the
-    /// flag was set, or at once when the caller insists. It returns when the
-    /// child has `ended`.
+    /// Waits for a change of `state` for at most `longest`, and returns the
+    /// state after it.
+    fn changed_within<'a>(
+        &self,
+        state: MutexGuard<'a, PatientState>,
+        longest: Duration,
+    ) -> MutexGuard<'a, PatientState> {
+        let waited = self.changed.wait_timeout(state, longest);
+        // BASE-50: the state is never half-changed, as `state` above says.
+        waited.unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// Waits until the flag is set, and then until `patience` has passed or
+    /// the caller insists, and stops the child through `late`. It returns
+    /// early when the child has `ended`.
     fn watch(&self, patience: Duration, ended: &AtomicBool, late: &crumbkit_process::Cancel) {
         let ended = || ended.load(Ordering::SeqCst);
         let mut state = self.state();
         while !state.cancelled && !ended() {
-            state = self
-                .changed
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = self.changed_within(state, Duration::MAX);
         }
         let deadline = deadline_in(patience);
         while !state.insisted && !ended() {
@@ -83,10 +92,7 @@ impl Patient {
             if left.is_zero() {
                 break;
             }
-            (state, _) = self
-                .changed
-                .wait_timeout(state, left)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = self.changed_within(state, left);
         }
         drop(state);
         late.cancel();
@@ -156,11 +162,7 @@ impl Cancel {
             if left.is_zero() {
                 return;
             }
-            (state, _) = self
-                .patient
-                .changed
-                .wait_timeout(state, left)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = self.patient.changed_within(state, left);
         }
     }
 
