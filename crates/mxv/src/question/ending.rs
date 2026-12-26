@@ -5,6 +5,9 @@
 //! its entries in short after it, as many as fit, and says how many more there
 //! are. The line with the number stands last, directly before the words that
 //! ask.
+//!
+//! A question that deletes ends with [`a_yes`] alone, which names the
+//! workspace and counts the declared paths, so it always fits.
 
 use multiverse::in_quotes;
 
@@ -120,6 +123,29 @@ pub(crate) fn and_more(left: usize, outside: usize, named: usize) -> String {
         _ if outside == 0 => format!("and {left} more"),
         more => format!("and {left} more, {more} of them outside the sandbox"),
     }
+}
+
+/// Returns the last line of a question that deletes: what a yes does, in
+/// `clauses`, and `asks`, the words that ask, such as `A yes deletes the
+/// workspace triage. Remove it?`.
+pub(crate) fn a_yes(clauses: &[String], asks: &str) -> String {
+    let does = match clauses {
+        [] => return asks.to_owned(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    };
+    format!("A yes {does}. {asks}")
+}
+
+/// Returns `count` paths that a yes deletes and that only a repository's own
+/// `mxv.toml` declares disposable, as words, or `None` for none.
+pub(crate) fn declared_paths(count: usize) -> Option<String> {
+    let paths = match count {
+        0 => return None,
+        1 => "1 path".to_owned(),
+        _ => format!("{count} paths"),
+    };
+    Some(format!("{paths} that only a mxv.toml declares disposable"))
 }
 
 /// Returns the ending of a question at `screen`: as many of `entries` as fit,

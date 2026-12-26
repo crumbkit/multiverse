@@ -137,7 +137,7 @@ pub(crate) enum ArchiveFailure {
         /// The name.
         name: String,
     },
-    /// A repair started to move the archive to a dated name and did not
+    /// mxv started to move the archive to a dated name and did not
     /// finish, so another record holds the same archive.
     RenameUnfinished {
         /// The name.

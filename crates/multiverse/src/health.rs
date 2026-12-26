@@ -26,7 +26,9 @@ mod archive_case;
 mod orphans;
 mod repair;
 
-pub(crate) use archive_case::{ArchiveCase, archive_case, count_as_there, pins_gone, rename_pair};
+pub(crate) use archive_case::{
+    ArchiveCase, ArchiveReading, archive_case, count_as_there, pins_gone, rename_pair,
+};
 pub use archive_case::{Rebuilt, rebuilt, same_workspace};
 pub use orphans::{Orphan, OrphanKind, RUN_RECORD_REMAINS, Swept, UNRECORDED};
 pub use repair::Repaired;
@@ -100,11 +102,11 @@ pub enum Problem {
     /// The archive has not finished, and another workspace has its name,
     /// so archiving the name again refuses.
     ArchiveBesideNewerWorkspace,
-    /// A repair stopped while it moved an older archive to its dated name,
-    /// so this record and another one hold the same archive id, and the
-    /// archive's files are split between their two directories. Both rows
-    /// name the repair of the older name, and a repair of either name
-    /// finishes the move.
+    /// A repair, or an archive of a newer workspace of the name, stopped
+    /// while it moved an older archive to its dated name, so this record and
+    /// another one hold the same archive id, and the archive's files are
+    /// split between their two directories. Both rows name the repair of the
+    /// older name, and a repair of either name finishes the move.
     RenameUnfinished,
     /// The archive is [`ArchiveState::Archived`], and the workspace of its
     /// name has its stable id with its directory and every checkout's

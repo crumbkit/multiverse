@@ -1,0 +1,248 @@
+//! The undo of a stopped restore of an earlier archive that moved to its
+//! dated name, beside the newer workspace, whose git worktree shares the
+//! repository, the branch and the commit.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use super::*;
+use crate::archive::StoppedRestore;
+
+/// The three ways to undo a stopped restore.
+#[derive(Clone, Copy, Debug)]
+enum Undo {
+    Repair,
+    Restore,
+    Removal,
+}
+
+const UNDOS: [Undo; 3] = [Undo::Repair, Undo::Restore, Undo::Removal];
+
+/// The earlier archive, moved to its dated name, whose restore was killed
+/// after it made the branch and the reference that keeps a commit, beside
+/// the live newer workspace on the same branch at the same commit.
+struct Stopped {
+    setup: Setup,
+    dated: WorkspaceName,
+    checkout: PathBuf,
+    /// The commit that only `refs/mxv/kept/` of the repository holds.
+    kept: String,
+}
+
+/// Commits on a detached `HEAD` of `checkout` when `commit` is none, or
+/// looks at `commit` there, goes back to the branch, and returns the commit,
+/// which only the reflog holds.
+fn detached(checkout: &Path, commit: Option<&str>) -> String {
+    git(checkout, &["switch", "--quiet", "--detach"]);
+    match commit {
+        Some(commit) => git(checkout, &["switch", "--quiet", "--detach", commit]),
+        None => git(
+            checkout,
+            &["commit", "--quiet", "--allow-empty", "-m", "Detached"],
+        ),
+    };
+    let commit = git(checkout, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(checkout, &["switch", "--quiet", "triage"]);
+    commit
+}
+
+/// Leaves a [`Stopped`]. With `relies`, the newer workspace was archived and
+/// restored, and its restore counts on the kept reference that it found.
+fn stopped(relies: bool) -> Stopped {
+    let setup = fresh();
+    let workspace = setup.create();
+    let checkout = workspace.checkouts[0].path.clone();
+    let kept = detached(&checkout, None);
+    let archive = setup.archive();
+    git(&setup.fixture.clone, &["branch", "-D", "triage"]);
+    let plan = setup.restore_plan();
+    set_hook(|at| {
+        assert_ne!(at, "marker", "killed");
+        Ok(())
+    });
+    let killed = catch_unwind(AssertUnwindSafe(|| {
+        drop(setup.lifecycle().restore(&plan));
+    }));
+    HOOK.with(|hook| *hook.borrow_mut() = None);
+    assert!(killed.is_err(), "the restore was not killed");
+    // The person deletes the directory, and a newer workspace starts.
+    std::fs::remove_dir_all(&workspace.path).unwrap();
+    git(&setup.fixture.clone, &["worktree", "prune"]);
+    git(&setup.fixture.clone, &["branch", "-D", "triage"]);
+    setup.create();
+    if relies {
+        detached(&checkout, Some(&kept));
+        setup.archive_again();
+        setup.restore();
+    } else {
+        let outcome = setup
+            .lifecycle()
+            .with_in_use(in_use)
+            .archive(setup.archive_plan(), &VolumesAsked::default())
+            .unwrap();
+        assert!(matches!(outcome, Archived::InUse(_)), "{outcome:?}");
+    }
+    let dated = dated(&archive, "");
+    let moved = setup.archives.read(&dated).unwrap().unwrap();
+    assert!(moved.restoring.is_some());
+    let stopped = Stopped {
+        setup,
+        dated,
+        checkout,
+        kept,
+    };
+    assert!(stopped.keeps_the_commit());
+    stopped
+}
+
+impl Stopped {
+    /// Reports whether the repository's kept reference is there.
+    fn keeps_the_commit(&self) -> bool {
+        let reference = format!("refs/mxv/kept/{}", self.kept);
+        !git(&self.setup.fixture.clone, &["for-each-ref", &reference]).is_empty()
+    }
+
+    /// Undoes the stopped restore, and returns what the undo said before.
+    fn undo(&self, way: Undo) -> StoppedRestore {
+        let setup = &self.setup;
+        let archive = setup.archives.read(&self.dated).unwrap().unwrap();
+        let decided = setup.workspaces.stopped_restore(&archive).unwrap();
+        match way {
+            Undo::Repair => {
+                let planned = setup
+                    .workspaces
+                    .repair(&setup.archives, &self.dated, Mode::DryRun)
+                    .unwrap();
+                let done = setup.lifecycle().repair(&self.dated, &planned).unwrap();
+                assert!(matches!(done, Repairing::Done(_)), "{done:?}");
+            }
+            Undo::Restore => {
+                let planned = setup
+                    .workspaces
+                    .plan_restore(&setup.archives, &self.dated, RestoreOptions::default())
+                    .unwrap();
+                let RestorePlanned::Ready(plan) = planned else {
+                    panic!("{planned:?}");
+                };
+                // git refuses a second worktree on the branch, after the undo.
+                let restored = setup.lifecycle().restore(&plan);
+                assert!(restored.is_err(), "{restored:?}");
+            }
+            Undo::Removal => {
+                let asked = VolumesAsked::default().with_stopped(decided.clone());
+                let done = setup.lifecycle().delete_archive(&archive, &asked).unwrap();
+                assert!(matches!(done, ArchiveDeleted::Done(_)), "{done:?}");
+            }
+        }
+        let left = setup.archives.read(&self.dated).unwrap();
+        assert!(left.is_none_or(|archive| archive.restoring.is_none()));
+        decided
+    }
+}
+
+#[test]
+fn no_undo_of_a_moved_archive_deletes_the_branch_of_the_newer_workspace() {
+    for way in UNDOS {
+        let stopped = stopped(false);
+        let head = git(&stopped.checkout, &["rev-parse", "HEAD"]);
+
+        let decided = stopped.undo(way);
+
+        assert!(decided.branches.is_empty(), "{way:?}: {decided:?}");
+        let tip = git(&stopped.setup.fixture.clone, &["rev-parse", "triage"]);
+        assert_eq!(tip, head, "{way:?}");
+        assert_eq!(git(&stopped.checkout, &["status", "--porcelain"]), "");
+        stopped.setup.archive_again();
+    }
+}
+
+#[test]
+fn no_undo_of_a_moved_archive_deletes_a_kept_reference_that_the_newer_workspace_relies_on() {
+    for way in UNDOS {
+        let stopped = stopped(true);
+        stopped.undo(way);
+        assert!(stopped.keeps_the_commit(), "{way:?}");
+    }
+}
+
+#[test]
+fn an_undo_keeps_a_branch_that_only_the_record_of_a_live_workspace_names() {
+    let stopped = stopped(false);
+    // A person looks at another commit, so no worktree is on the branch.
+    git(&stopped.checkout, &["switch", "--quiet", "--detach"]);
+    stopped.undo(Undo::Repair);
+    git(&stopped.checkout, &["switch", "--quiet", "triage"]);
+}
+
+#[test]
+fn an_undo_keeps_a_branch_that_a_worktree_outside_mxv_is_on() {
+    let stopped = stopped(false);
+    let setup = &stopped.setup;
+    setup
+        .lifecycle()
+        .remove(setup.removal(), &RemoveAsked::default())
+        .unwrap();
+    let clone = &setup.fixture.clone;
+    let start = setup.archives.read(&stopped.dated).unwrap().unwrap();
+    git(
+        clone,
+        &["branch", "-f", "triage", &start.checkouts[0].commit],
+    );
+    let own = setup.base.join("own");
+    git(
+        clone,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            own.to_str().unwrap(),
+            "triage",
+        ],
+    );
+    stopped.undo(Undo::Repair);
+    assert_eq!(git(&own, &["status", "--porcelain"]), "");
+    git(&own, &["rev-parse", "HEAD"]);
+}
+
+#[test]
+fn an_undo_still_deletes_the_branch_and_the_kept_reference_once_nothing_uses_them() {
+    for way in [Undo::Repair, Undo::Removal] {
+        let stopped = stopped(false);
+        let setup = &stopped.setup;
+        setup
+            .lifecycle()
+            .remove(setup.removal(), &RemoveAsked::default())
+            .unwrap();
+        let clone = &setup.fixture.clone;
+        let start = setup.archives.read(&stopped.dated).unwrap().unwrap();
+        git(
+            clone,
+            &["branch", "-f", "triage", &start.checkouts[0].commit],
+        );
+
+        let decided = stopped.undo(way);
+
+        assert_eq!(decided.branches.len(), 1, "{way:?}: {decided:?}");
+        assert_eq!(git(clone, &["branch", "--list", "triage"]), "", "{way:?}");
+        assert!(!stopped.keeps_the_commit(), "{way:?}");
+    }
+}
+
+#[test]
+fn a_checkout_whose_directory_is_gone_does_not_hide_another_one_on_its_branch() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let own = &workspace.checkouts[0];
+    let other = setup.base.join("other");
+    let other_path = other.to_str().unwrap();
+    git(
+        &setup.fixture.clone,
+        &[
+            "worktree", "add", "--quiet", "--force", other_path, "triage",
+        ],
+    );
+    std::fs::remove_dir_all(&own.path).unwrap();
+    let in_use = |setup: &Setup| setup.workspaces.branch_in_use(&name(), own).unwrap();
+    assert!(in_use(&setup));
+    std::fs::remove_dir_all(&other).unwrap();
+    assert!(!in_use(&setup));
+}

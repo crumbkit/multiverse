@@ -12,6 +12,7 @@ use crate::runs::{DownOutcome, DownResult, Needed, Runs, WorkspaceLock};
 use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 
 mod archive;
+mod earlier;
 mod outcome;
 mod repair;
 #[cfg(test)]
@@ -202,7 +203,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// lock of its name as `lock`, because a second lock of one name in one
     /// process waits and fails with [`Error::Busy`]. It reads the archive of
     /// the name again, and deletes nothing unless that is `confirmed`'s
-    /// archive, with the same id, and finished.
+    /// archive, with the same id, and finished. It deletes nothing either
+    /// while a move of the archive to a dated name is half done, and returns
+    /// [`ArchiveDeleted::HalfMoved`].
     ///
     /// When `asked` names docker volumes, it refuses while a live workspace
     /// has the archive's stable id, and refuses when docker holds a volume of
@@ -247,6 +250,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         };
         if archive.id != confirmed.id || archive.state != ArchiveState::Archived {
             return Ok(ArchiveDeleted::Changed);
+        }
+        if let Some(other) = self.archives.other_half(&archive)? {
+            return Ok(ArchiveDeleted::HalfMoved(Box::new(other)));
         }
         // A stopped restore whose directory holds the person's files, or
         // that left more than the question named, ends the deletion before

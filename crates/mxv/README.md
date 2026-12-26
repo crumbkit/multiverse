@@ -396,7 +396,7 @@ pins of the archive were there and it is gone.
 | the archive stopped before it finished, and its workspace was removed | `mxv repair NAME` | Moves the archive aside to `.NAME.<ID>`, because nothing says that every checkout was retired. `mxv repair --orphans --delete-aside` deletes it later. |
 | the archive stopped before it finished, and its pins are gone | `mxv repair NAME` | Moves the archive aside, because a restore could not bring back the commits. |
 | an older archive beside a newer workspace NAME | `mxv repair NAME` | Moves the older archive to the name `NAME-YYYY-MM-DD` and finishes it, or moves it aside when it had not retired every checkout or its pins are gone. |
-| a repair stopped while it moved the archive to its dated name | `mxv repair NAME` of the older name | Finishes the move to the dated name. |
+| mxv stopped while it moved the archive to its dated name | `mxv repair NAME` of the older name | Finishes the move to the dated name. Until then `mxv restore` and `mxv remove --archived` refuse both records, which name the same pins. When the archive had finished, `mxv archive -w NAME` of a newer workspace of the older name finishes the move too. |
 | the restore stopped before it deleted the archive | `mxv repair NAME` | Deletes the archive and its pins, because the workspace holds every commit again. |
 | the restore stopped before it finished, and left what it made | `mxv repair NAME` | Deletes what the `restoring` mark lists and keeps the archive whole, so `mxv restore NAME` can run again. |
 
@@ -3609,6 +3609,20 @@ makes a directory such as a 0700 `secrets/` with the default mode, usually
 0755, though each file inside it gets its own kept mode back. Set the
 directory's mode again after a restore if it matters.
 
+You can use the name of an archived workspace again. When `mxv archive` then
+archives the newer workspace, the earlier archive takes the name
+`NAME-YYYY-MM-DD`, from the day it was archived, in UTC, or that name with `-2`
+and on when a workspace, an archive or a directory has it. mxv never overwrites
+an archive. The result says "The earlier archive of NAME is now
+NAME-2026-12-23.", and `earlier_archive` holds the name in its JSON. A dry run
+names the move and makes none. `mxv restore NAME` brings the newest workspace
+back, and `mxv restore NAME-2026-12-23` the earlier one, under that name. Two
+worktree archives of one repository on the same branch cannot stand side by
+side: rename the branch before you restore the second one.
+`mxv sweep`, `mxv new`, `mxv clean` and `mxv reclaim` move an earlier archive
+in the same way and say so on standard error. The move comes before mxv stops
+any unit, so an archive that then fails can have made it, and says so too.
+
 An archive keeps three things in git. Each checkout's git state stays reachable
 through references below `refs/mxv/archives/<archive id>/<folder>/`, called
 pins, in the worktree's repository or the clone's mirror:
@@ -3641,11 +3655,19 @@ them instead. With `--delete-volumes`, the question of an archive names the
 docker volumes that it deletes, whether the archive is new or an unfinished
 one that a second run finishes.
 
+The question of an archive ends with what a yes does, such as "A yes archives
+the workspace triage and deletes 14 paths that only a mxv.toml declares
+disposable. Archive it?", so a long list never moves the name off the screen.
+The questions of `mxv remove NAME` and `mxv clean` end in the same way. That of
+`mxv clean` gives the number of workspaces when there are several, and does
+not count a path that the archive of a workspace keeps.
+
 `mxv archive` holds the workspace's lock only while it plans. It releases the
 lock before it asks, then takes it again, plans again and compares what it
 finds with what the question named. When a unit runs that the question did
-not name, when docker holds a volume that it did not name, or when the
-archive that it would finish is another one, it changes nothing and fails with
+not name, when docker holds a volume that it did not name, when the dated
+name for an earlier archive was taken meanwhile, or when the archive that it
+would finish is another one, it changes nothing and fails with
 `mxv::archive::changed`; run `mxv archive` again to be asked about the
 workspace as it now stands. An archive that stopped before it finished is
 finished by running `mxv archive -w NAME` again, and a finished archive
@@ -3720,10 +3742,14 @@ no commit. The next step is the repair of what mxv found, such as the
 of a locked one. mxv names a git command only where it has read that the
 command works and loses nothing, and otherwise says what to put back.
 
-An archive whose name another archive holds refuses with
-`mxv::archive::name_taken`. The next step depends on that archive. For a
-finished archive of an older workspace, a person looks at it with `mxv remove
---archived NAME --dry-run` and deletes it without `--dry-run`. For an archive
+A finished archive of an earlier workspace does not keep a workspace of its
+name from being archived: it takes a dated name first, as [Archiving a
+workspace](#archiving-a-workspace) says. Any other archive that holds the name
+refuses with `mxv::archive::name_taken`, and so does one that an older mxv
+wrote without the workspace's stable id, or whose 99 dated names are all taken.
+The next step depends on that archive. For a finished one, a person looks at it
+with `mxv remove --archived NAME --dry-run` and deletes it without
+`--dry-run`. For an archive
 that a stopped restore left, a person runs `mxv restore NAME`, which deletes
 the archive, after its dry run. For one that has not finished, the step is
 `mxv repair NAME`.

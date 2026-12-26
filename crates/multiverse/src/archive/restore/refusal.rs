@@ -44,7 +44,8 @@ pub enum RestoreRefusal {
     },
     /// No archive has the name.
     NotFound,
-    /// The archive has not finished, and `mxv archive` finishes it.
+    /// The archive has not finished, and `mxv archive` finishes it, or its
+    /// move to a dated name has not, and `mxv repair` finishes that.
     Unfinished(Box<Archive>),
     /// A workspace holds the name, or something exists at the recorded
     /// path.

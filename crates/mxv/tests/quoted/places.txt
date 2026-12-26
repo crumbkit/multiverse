@@ -46,8 +46,10 @@ multiverse/src/archive/record/kept.rs | value | 1 | place
 multiverse/src/archive/record/read.rs | name | 1 | start
 multiverse/src/archive/restore.rs | name | 1 | archive.name
 multiverse/src/archive/restore.rs | system | 1 | error
+multiverse/src/archive/restore/delete.rs | name | 1 | archive.name
 multiverse/src/archive/restore/delete.rs | value | 1 | dir
 multiverse/src/archive/restore/delete.rs | system | 2 | error
+multiverse/src/archive/restore/delete.rs | name | 1 | other.name
 multiverse/src/archive/restore/delete.rs | value | 1 | rest
 multiverse/src/archive/restore/mirror.rs | words | 1 | archived
 multiverse/src/archive/restore/mirror.rs | value | 1 | branch
@@ -195,6 +197,7 @@ multiverse/src/git/branches.rs | value | 3 | base
 multiverse/src/git/branches.rs | value | 3 | branch
 multiverse/src/git/branches.rs | value | 1 | candidate
 multiverse/src/git/branches.rs | value | 1 | revision
+multiverse/src/git/checkouts.rs | value | 1 | branch
 multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed.rs | value | 1 | email
 multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()
@@ -843,6 +846,8 @@ mxv/src/archive.rs | number | 1 | count
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
 mxv/src/archive.rs | words | 1 | rest.join(", ")
+mxv/src/archive/earlier.rs | name | 1 | name
+mxv/src/archive/earlier.rs | name | 1 | to
 mxv/src/archive/failure/asked.rs | words | 12 | at
 mxv/src/archive/failure/asked.rs | words | 1 | git_in( source, &[&"worktree", &"unlock", &path], "", "worktree unlock" )
 mxv/src/archive/failure/asked.rs | words | 1 | git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
@@ -904,19 +909,22 @@ mxv/src/archive/remove.rs | words | 1 | failure
 mxv/src/archive/remove.rs | name | 1 | name
 mxv/src/archive/restore.rs | name | 1 | name
 mxv/src/archive/restore_result.rs | name | 1 | commit
-mxv/src/archive/result.rs | item | 1 | checkout.folder
-mxv/src/archive/result.rs | name | 1 | commit
 mxv/src/archive/result.rs | item | 1 | self.folder
 mxv/src/archive/result.rs | item | 1 | self.path
+mxv/src/archive/result/pins.rs | item | 1 | checkout.folder
+mxv/src/archive/result/pins.rs | item | 1 | commit
 mxv/src/archive/run.rs | words | 1 | &volumes_clause(volumes)
+mxv/src/archive/run.rs | words | 1 | a_yes(&[does], "Archive it?")
 mxv/src/archive/run.rs | words | 1 | and_list(&folders)
 mxv/src/archive/run.rs | number | 1 | counted(count, "ignored file", "ignored files")
 mxv/src/archive/run.rs | name | 1 | name
+mxv/src/archive/run.rs | words | 2 | paths
 mxv/src/archive/run.rs | words | 1 | printable(warning)
 mxv/src/archive/run.rs | name | 1 | running.join(", ")
+mxv/src/archive/run.rs | words | 1 | text
 mxv/src/archive/run.rs | words | 1 | uncommitted.join(", ")
 mxv/src/archive/run.rs | words | 1 | volumes_clause(volumes)
-mxv/src/archive/run.rs | name | 1 | workspace.name
+mxv/src/archive/run.rs | name | 2 | workspace.name
 mxv/src/archive/stopped.rs | words | 1 | &first_deleted(stopped, "that directory")
 mxv/src/archive/stopped.rs | name | 1 | archive.name
 mxv/src/archive/stopped.rs | words | 1 | branch
@@ -943,7 +951,7 @@ mxv/src/archive/text.rs | words | 1 | entry
 mxv/src/archive/text.rs | words | 1 | is
 mxv/src/archive/text.rs | words | 10 | keeps
 mxv/src/archive/text.rs | words | 1 | loses
-mxv/src/archive/text.rs | name | 1 | name
+mxv/src/archive/text.rs | name | 3 | name
 mxv/src/archive/text.rs | words | 1 | noun
 mxv/src/archive/text.rs | words | 1 | orphans.join(", ")
 mxv/src/archive/text.rs | words | 3 | path
@@ -954,6 +962,7 @@ mxv/src/archive/text.rs | value | 1 | self.folder
 mxv/src/archive/text.rs | words | 1 | shown(&self.paths).join(", ")
 mxv/src/archive/text.rs | words | 1 | stops
 mxv/src/archive/text.rs | words | 1 | tag
+mxv/src/archive/text.rs | name | 2 | to
 mxv/src/archive/text.rs | name | 1 | volume
 mxv/src/archive/text.rs | words | 1 | warning
 mxv/src/archive/text.rs | words | 1 | what
@@ -1029,10 +1038,14 @@ mxv/src/clean/candidate.rs | words | 1 | failed.error
 mxv/src/clean/candidate.rs | words | 1 | reason
 mxv/src/clean/candidate.rs | words | 1 | repair
 mxv/src/clean/candidate.rs | name | 1 | running.join(", ")
+mxv/src/clean/ending.rs | name | 1 | name
+mxv/src/clean/ending.rs | words | 2 | paths
+mxv/src/clean/ending.rs | words | 2 | whose
 mxv/src/clean/repair.rs | number | 1 | Size(bytes)
-mxv/src/clean/repair.rs | number | 1 | Size(self.derived_bytes())
+mxv/src/clean/repair.rs | number | 2 | Size(self.derived_bytes())
 mxv/src/clean/repair.rs | words | 1 | archive::and_list(&parts)
 mxv/src/clean/repair.rs | words | 1 | archive::counted(self.broken.len(), "broken record", "broken records")
+mxv/src/clean/repair.rs | name | 1 | name
 mxv/src/clean/repair.rs | name | 1 | self.finish.join(", ")
 mxv/src/clean/row.rs | number | 1 | count
 mxv/src/clean/row.rs | words | 1 | deletes
@@ -1385,12 +1398,17 @@ mxv/src/proxy/status.rs | name | 2 | shadowed.by
 mxv/src/proxy/status.rs | name | 1 | shadowed.label
 mxv/src/proxy/status.rs | name | 1 | shadowed.route.workspace
 mxv/src/proxy/status.rs | name | 2 | url
+mxv/src/question/ending.rs | words | 1 | asks
+mxv/src/question/ending.rs | number | 1 | count
+mxv/src/question/ending.rs | words | 1 | does
 mxv/src/question/ending.rs | words | 1 | entry
-mxv/src/question/ending.rs | words | 2 | last
+mxv/src/question/ending.rs | words | 3 | last
 mxv/src/question/ending.rs | number | 2 | left
 mxv/src/question/ending.rs | words | 1 | lines
 mxv/src/question/ending.rs | number | 1 | more
+mxv/src/question/ending.rs | words | 1 | paths
 mxv/src/question/ending.rs | words | 1 | rest(entries.len().saturating_sub(shown))
+mxv/src/question/ending.rs | words | 1 | rest.join(", ")
 mxv/src/reclaim/idle.rs | number | 2 | Age::compact(changed)
 mxv/src/reclaim/idle.rs | number | 2 | Age::compact(named)
 mxv/src/reclaim/idle.rs | number | 2 | idle_age
@@ -1618,12 +1636,15 @@ mxv/src/units.rs | number | 1 | tenths / 10
 mxv/src/verbs/ignored.rs | system | 2 | error
 mxv/src/verbs/list.rs | system | 2 | error
 mxv/src/verbs/remove.rs | words | 1 | &crate::archive::volumes_clause(&names)
+mxv/src/verbs/remove.rs | words | 1 | &last_line(&name, &removal)
 mxv/src/verbs/remove.rs | words | 1 | &outside_clause(outside.as_deref().map(printable))
 mxv/src/verbs/remove.rs | words | 1 | &services_clause(services.as_deref())
 mxv/src/verbs/remove.rs | words | 1 | &stash_clause(removal)
+mxv/src/verbs/remove.rs | words | 1 | a_yes(&[does], "Remove it?")
 mxv/src/verbs/remove.rs | words | 1 | crate::rows::stashes(u32::try_from(stashes).unwrap_or(u32::MAX))
-mxv/src/verbs/remove.rs | name | 2 | name
+mxv/src/verbs/remove.rs | name | 3 | name
 mxv/src/verbs/remove.rs | words | 2 | parts
+mxv/src/verbs/remove.rs | words | 2 | paths
 mxv/src/verbs/remove.rs | words | 1 | reason
 mxv/src/verbs/services.rs | words | 1 | multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
 mxv/src/verbs/stopped.rs | name | 3 | name

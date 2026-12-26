@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::backend::{
-    Backend, Changes, Concealed, Head, LargeFile, Listed, LocalNames, OriginHeads, RefHolder,
-    Repository, StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Concealed, Head, LargeFile, Listed, ListsCheckouts, LocalNames, OriginHeads,
+    RefHolder, Repository, StashEntry, WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::host::Host;
@@ -75,6 +75,16 @@ const MIRROR_ORIGIN_KEY: &str = "mxv.origin";
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Git;
 
+impl ListsCheckouts for Git {
+    fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
+        checkouts::listed_checkout(repository, checkout)
+    }
+
+    fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
+        checkouts::checkouts_on(repository, branch)
+    }
+}
+
 impl Backend for Git {
     fn repository(&self, path: &Path) -> Result<Repository, Error> {
         checkouts::repository(path)
@@ -108,10 +118,6 @@ impl Backend for Git {
         branch: &str,
     ) -> Result<String, Error> {
         checkouts::add_checkout(repository, checkout, branch)
-    }
-
-    fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
-        checkouts::listed_checkout(repository, checkout)
     }
 
     fn unlock_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error> {

@@ -10,6 +10,7 @@ use super::{Archive, ArchiveId};
 use crate::archive::ignored::IGNORED_TAR;
 use crate::archive::{ArchiveHook, Hook, RECORD_FILE, WIP_INDEX};
 use crate::error::Error;
+use crate::health::rename_pair;
 use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::store::{self, MOST_RECORD_BYTES};
@@ -261,16 +262,22 @@ impl Archives {
     /// into the new one with one rename each, then deletes the old
     /// directory. A run that stops partway leaves a record of the same id
     /// under the new name, and the next run moves the entries that are
-    /// left.
+    /// left. It calls `checkpoint` after the record and after the entries.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Unwritable`] when a record, a move or a deletion
     /// fails, and [`Error::StateUnreadable`] when the old directory cannot
     /// be read.
-    pub(crate) fn rename(&self, archive: &Archive, to: &WorkspaceName) -> Result<Archive, Error> {
+    pub(crate) fn rename(
+        &self,
+        archive: &Archive,
+        to: &WorkspaceName,
+        checkpoint: fn(&str) -> Result<(), Error>,
+    ) -> Result<Archive, Error> {
         let mut renamed = archive.renamed(to);
         self.write(&mut renamed)?;
+        checkpoint("renamed")?;
         let old = self.dir_of(&archive.name);
         let new = self.dir_of(to);
         let unreadable = |source| Error::StateUnreadable {
@@ -286,9 +293,24 @@ impl Archives {
             }
             store::move_aside(&old.join(&name), &new.join(&name))?;
         }
+        checkpoint("entries moved")?;
         delete_directory(&old)?;
         store::sync_dir(&self.dir);
         Ok(renamed)
+    }
+
+    /// Returns the other record of `archive` when its move to a dated name
+    /// stopped. Both records name the same pins and the same private tar, so
+    /// until [`Workspaces::repair`](crate::Workspaces::repair) finishes the
+    /// move, neither archive is restored or deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::StateUnreadable`] when the directory cannot be read.
+    pub fn other_half(&self, archive: &Archive) -> Result<Option<Archive>, Error> {
+        let all = self.list()?.archives;
+        let pair = rename_pair(archive, &all);
+        Ok(pair.map(|(old, dated)| if old.name == archive.name { dated } else { old }.clone()))
     }
 
     /// Deletes the data directory of `archive`, which holds its ignored

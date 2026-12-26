@@ -58,7 +58,9 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// Returns [`Error::HostMismatch`] when `archives` belongs to another
     /// host than the workspaces, before it reads or writes anything.
-    /// Returns [`Error::Unwritable`] when the archive cannot be deleted.
+    /// Returns [`Error::Unwritable`] when the archive cannot be deleted, and,
+    /// before it deletes anything, when the move of the archive to a dated
+    /// name stopped, because the other record names the same pins and tar.
     pub fn remove_archive(
         &self,
         archives: &Archives,
@@ -66,6 +68,15 @@ impl<B: Backend> Workspaces<B> {
         mode: Mode,
     ) -> Result<ArchivedRemoval, Error> {
         self.same_host(archives)?;
+        if let Some(other) = archives.other_half(&archive)? {
+            return Err(Error::Unwritable {
+                path: archives.dir_of(&archive.name),
+                source: std::io::Error::other(format!(
+                    "the move of the archive stopped, and the record {} holds it too, so `mxv repair {}` finishes the move first",
+                    other.name, archive.name
+                )),
+            });
+        }
         if mode == Mode::DryRun {
             return Ok(ArchivedRemoval {
                 archive,

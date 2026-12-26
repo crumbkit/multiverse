@@ -1784,18 +1784,6 @@ fn a_root_file_that_differs_from_its_digest_refuses_the_restore() {
 }
 
 #[test]
-fn an_archive_refuses_a_name_that_an_archive_holds() {
-    let setup = setup(Kind::Clone);
-    setup.create();
-    setup.archive();
-    setup.create();
-    assert!(matches!(
-        setup.refusal(ArchiveOptions::default()),
-        ArchiveRefusal::NameTaken(_)
-    ));
-}
-
-#[test]
 fn a_restore_refuses_a_name_that_a_workspace_holds() {
     let setup = setup(Kind::Clone);
     setup.create();

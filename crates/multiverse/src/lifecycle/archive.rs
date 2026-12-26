@@ -1,6 +1,7 @@
 //! Archiving a workspace, finishing its archive and restoring it, each under
 //! the lock of the workspace's name.
 
+use super::earlier::allows;
 use super::{
     Archived, Finish, FinishDone, Finished, Lifecycle, Restoration, RetireDone, VolumesAsked,
 };
@@ -53,8 +54,13 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// - A unit that runs and that `asked` did not name, and a docker volume
     ///   that `asked` did not name, end the run with [`Archived::Changed`]
     ///   before the first stop.
+    /// - An earlier archive of the name that would take another dated name
+    ///   than `confirmed` says, or that `confirmed` does not name, ends the
+    ///   run with [`Archived::Changed`] too.
     ///
-    /// Then it stops the units, runs the in-use check, retires the
+    /// Then it moves the earlier archive that `confirmed` names to its dated
+    /// name, whose lock it holds too, stops the units, runs the in-use check,
+    /// retires the
     /// checkouts and finishes the archive, and it holds the lock through the
     /// last write. When [`Workspaces::archive`] refuses before it deleted
     /// any checkout, it abandons the archive under the same lock, as
@@ -72,7 +78,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         asked: &VolumesAsked,
     ) -> Result<Archived, Error> {
         let name = confirmed.removal.workspace.name.clone();
-        let lock = self.runs.lock(&name)?;
+        let (lock, _dated) = self.lock_with_earlier(&name, confirmed.earlier.as_ref())?;
         // Whether containers ran is read again under the lock, because a
         // unit that started after the question may have started some.
         confirmed.options.containers_ran = self.runs.containers_ran(&name);
@@ -99,9 +105,12 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             }
         };
         let workspace = plan.removal.workspace;
-        if workspace.id != confirmed.removal.workspace.id {
+        if workspace.id != confirmed.removal.workspace.id
+            || !allows(confirmed.earlier.as_ref(), plan.earlier.as_ref())
+        {
             return Ok(Archived::Changed);
         }
+        confirmed.earlier = plan.earlier;
         let running = self.runs.running(&workspace)?;
         if running.iter().any(|unit| !asked.units.contains(unit)) {
             return Ok(Archived::Changed);
@@ -115,6 +124,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             }
             Some(volumes)
         };
+        let earlier = self.move_earlier(&mut confirmed)?;
         if !running.is_empty() {
             let outcome = self.runs.down(&lock, &workspace, None, &[], Needed::Stop)?;
             if let DownOutcome::Down(results) = outcome {
@@ -146,6 +156,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             removal,
             disposable,
             late,
+            earlier,
             finished: FinishDone { archive, finish },
         })))
     }

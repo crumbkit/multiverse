@@ -745,6 +745,13 @@
               "type": "null"
             }
           ]
+        },
+        "earlier_archive": {
+          "description": "The dated name, such as `triage-2026-12-23`, that the finished\narchive of an earlier workspace of this name has now, or would have\non a dry run, or null when no such archive held the name.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -764,7 +771,8 @@
         "warnings",
         "restore",
         "cd",
-        "with_yes"
+        "with_yes",
+        "earlier_archive"
       ]
     },
     "LifecycleState": {

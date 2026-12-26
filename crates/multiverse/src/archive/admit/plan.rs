@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::archive::admit::{ArchiveRefusal, DeclaredPaths, TestOutput};
+use crate::archive::admit::{ArchiveRefusal, DeclaredPaths, EarlierArchive, TestOutput};
 use crate::archive::ignored::{self, IgnoredEntry, IgnoredKind, IgnoredSource};
 use crate::archive::record::now;
 use crate::archive::root::{RootEntry, RootKind, Scanned};
@@ -109,6 +109,9 @@ pub struct ArchivePlan {
     pub id: ArchiveId,
     /// An earlier run's record, when this run finishes that archive.
     pub resuming: Option<Archive>,
+    /// The finished archive of an earlier workspace that holds the name,
+    /// which takes a dated name before this archive starts, or `None`.
+    pub earlier: Option<EarlierArchive>,
     /// Each checkout as the archive would record it. The commits of the
     /// uncommitted work are written later, so a checkout that the archive
     /// still retires has none yet.

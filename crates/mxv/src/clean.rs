@@ -35,6 +35,7 @@ use crate::verbs::parse_name;
 
 mod archiving;
 mod candidate;
+mod ending;
 mod passes;
 mod repair;
 mod row;
@@ -355,7 +356,8 @@ fn rank(result: &Result<CleanRow, crumbkit::Error>) -> u8 {
 /// Returns the one question that `mxv clean` asks before it changes
 /// anything: what the repair pass finishes and deletes, the question about
 /// the disposable directories of `picked`, and the workspaces that the
-/// archive pass archives, or `None` when the run changes nothing.
+/// archive pass archives, and last what a yes does, or `None` when the run
+/// changes nothing.
 fn whole_question(
     repairs: &repair::Repairs,
     picked: &[&Candidate],
@@ -368,5 +370,9 @@ fn whole_question(
     if !archived.is_empty() {
         lines.push(archiving::question(archived));
     }
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    if lines.is_empty() {
+        return None;
+    }
+    lines.push(ending::last_line(repairs, picked, archived));
+    Some(lines.join("\n"))
 }

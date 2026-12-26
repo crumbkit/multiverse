@@ -174,7 +174,7 @@ impl fmt::Display for ArchiveFailure {
             }
             Self::RenameUnfinished { name, other } => write!(
                 formatter,
-                "a repair stopped while it moved the archive {name}, so the record {other} holds the same archive and its files are split between the two; a repair finishes the move and then the archive"
+                "mxv stopped while it moved the archive {name} to its dated name, so the record {other} holds the same archive and its files are split between the two; a repair finishes the move and then the archive"
             ),
             Self::PinsGone { name, .. } => write!(
                 formatter,

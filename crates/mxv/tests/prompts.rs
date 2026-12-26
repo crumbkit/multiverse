@@ -756,6 +756,134 @@ fn assert_plain(text: &str) {
     assert_eq!(raw, None, "{text:?}");
 }
 
+/// Commits an `mxv.toml` in the checkout that declares the first `count`
+/// folders of `one/`, `two/` and `three/` disposable, with a file in each
+/// folder, which git ignores. Origin holds the commit on the workspace's
+/// branch, and on `main` too when `merged` is true.
+fn with_declared(setup: &Setup, count: usize, merged: bool) {
+    let names = &["one/", "two/", "three/"][..count];
+    let checkout = setup.checkout();
+    write(
+        &checkout.join("mxv.toml"),
+        &format!("disposable = {names:?}\n"),
+    );
+    git(&checkout, &["add", "mxv.toml"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Manifest"]);
+    let refs: &[&str] = if merged {
+        &["HEAD", "HEAD:main"]
+    } else {
+        &["HEAD"]
+    };
+    git(&checkout, &[&["push", "--quiet", "origin"], refs].concat());
+    write(&checkout.join(".git/info/exclude"), &names.join("\n"));
+    for name in names {
+        write(&checkout.join(name).join("output"), "built");
+    }
+}
+
+/// Returns the last line of the question of `mxv` with `args`.
+fn last_line(setup: &Setup, args: &[&str]) -> String {
+    let question = setup.question(args);
+    question.lines().last().unwrap().trim_end().to_owned()
+}
+
+#[test]
+fn the_question_of_remove_ends_with_the_name_and_the_number_of_declared_paths() {
+    for (count, paths) in [
+        (0, ""),
+        (1, " and 1 path that only a mxv.toml declares disposable"),
+        (3, " and 3 paths that only a mxv.toml declares disposable"),
+    ] {
+        let setup = Setup::new();
+        with_declared(&setup, count, true);
+        let expected = format!("A yes deletes the workspace triage{paths}. Remove it?");
+        // `--force` deletes the paths too, without naming each one first.
+        for flags in [&[][..], &["--force"][..]] {
+            let args = [&["remove", "triage"], flags].concat();
+            assert_eq!(last_line(&setup, &args), expected, "{args:?}");
+        }
+        assert!(setup.checkout().exists());
+    }
+}
+
+#[test]
+fn the_question_of_archive_ends_with_the_name_and_the_number_of_declared_paths() {
+    for (count, paths) in [
+        (0, ""),
+        (
+            1,
+            " and deletes 1 path that only a mxv.toml declares disposable",
+        ),
+        (
+            3,
+            " and deletes 3 paths that only a mxv.toml declares disposable",
+        ),
+    ] {
+        let setup = Setup::new();
+        with_declared(&setup, count, true);
+        let expected = format!("A yes archives the workspace triage{paths}. Archive it?");
+        for flags in [&[][..], &["--force"][..]] {
+            let args = [&["archive", "-w", "triage"], flags].concat();
+            assert_eq!(last_line(&setup, &args), expected, "{args:?}");
+        }
+        assert!(setup.checkout().exists());
+    }
+}
+
+#[test]
+fn the_question_of_clean_ends_with_the_name_and_the_number_of_declared_paths() {
+    for (count, paths) in [
+        (
+            1,
+            ", including 1 path that only a mxv.toml declares disposable",
+        ),
+        (
+            3,
+            ", including 3 paths that only a mxv.toml declares disposable",
+        ),
+    ] {
+        let setup = Setup::new();
+        with_declared(&setup, count, false);
+        let expected = format!(
+            "A yes deletes the disposable directories of the workspace triage{paths}. Delete them?"
+        );
+        let args = ["clean", "triage", "--idle", "0s"];
+        assert_eq!(last_line(&setup, &args), expected);
+    }
+    let setup = Setup::new();
+    with_declared(&setup, 0, false);
+    write(&setup.checkout().join(".git/info/exclude"), "target/\n");
+    write(&setup.checkout().join("target/output"), "built");
+    assert_eq!(
+        last_line(&setup, &["clean", "triage", "--idle", "0s"]),
+        "A yes deletes the disposable directories of the workspace triage. Delete them?"
+    );
+}
+
+#[test]
+fn the_question_of_clean_counts_no_path_that_the_archive_of_a_merged_workspace_keeps() {
+    let setup = Setup::new();
+    with_declared(&setup, 3, true);
+    let args = ["clean", "triage", "--idle", "0s"];
+
+    let question = setup.question(&args);
+
+    assert!(question.contains("three/"), "{question}");
+    let last = question.lines().last().unwrap();
+    assert_eq!(
+        last.trim_end(),
+        "A yes archives the workspace triage. Archive it?"
+    );
+    // A yes keeps each path in the archive, as the last line says.
+    let (exit, shown) = setup.typed_yes(&args, None);
+    assert_eq!(exit, 0, "{shown}");
+    let (exit, document) = setup.piped(&["restore", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    for name in ["one", "two", "three"] {
+        assert!(setup.checkout().join(name).join("output").exists());
+    }
+}
+
 #[test]
 fn the_question_of_remove_shows_each_path_it_deletes_without_a_raw_control_or_format_character() {
     let setup = Setup::new();
@@ -764,7 +892,7 @@ fn the_question_of_remove_shows_each_path_it_deletes_without_a_raw_control_or_fo
     let question = setup.question(&["remove", "triage"]);
 
     assert_escaped(&question);
-    assert_eq!(question.lines().count(), 1, "{question:?}");
+    assert_eq!(question.lines().count(), 2, "{question:?}");
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 
@@ -776,7 +904,7 @@ fn the_question_of_archive_shows_each_path_it_deletes_without_a_raw_control_or_f
     let question = setup.question(&["archive", "-w", "triage"]);
 
     assert_escaped(&question);
-    assert_eq!(question.lines().count(), 1, "{question:?}");
+    assert_eq!(question.lines().count(), 2, "{question:?}");
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 
@@ -793,7 +921,7 @@ fn the_question_of_archive_with_force_shows_what_it_loses_and_its_warnings_escap
     let (_, loses) = question.split_once(" It loses ").unwrap();
     assert_escaped(loses);
     assert!(loses.contains("no\\u{200b}tes\\u{1b}[2K"), "{loses:?}");
-    assert_eq!(question.lines().count(), 1, "{question:?}");
+    assert_eq!(question.lines().count(), 2, "{question:?}");
 }
 
 #[test]
@@ -804,9 +932,10 @@ fn the_question_of_clean_shows_each_path_it_deletes_without_a_raw_control_or_for
     let question = setup.question(&["clean", "triage", "--idle", "0s"]);
 
     assert_escaped(&question);
-    // The second line asks about the archive of the merged workspace.
+    // The second line asks about the archive of the merged workspace, and the
+    // last one says what a yes does.
     let lines: Vec<&str> = question.lines().collect();
-    assert_eq!(lines.len(), 2, "{question:?}");
+    assert_eq!(lines.len(), 3, "{question:?}");
     assert!(lines[1].starts_with("Archive triage ("), "{question:?}");
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
@@ -832,7 +961,7 @@ fn the_question_of_remove_escapes_the_directory_of_a_process_that_works_in_the_c
     let (_, inside) = question.split_once(" It is in use: ").unwrap();
     assert!(inside.contains("/app/fe\\u{a}ed"), "{question:?}");
     assert_plain(&question);
-    assert_eq!(question.lines().count(), 1, "{question:?}");
+    assert_eq!(question.lines().count(), 2, "{question:?}");
 }
 
 /// A unit whose write paths hold the hostile texts that mxv.toml admits in

@@ -192,7 +192,7 @@ fn of_problem(
         ),
         Problem::RenameUnfinished => (
             format!(
-                "A repair stopped while it moved the archive of {name} to its dated name; another repair finishes the move, and then the archive"
+                "mxv stopped while it moved the archive of {name} to its dated name; a repair finishes the move, and then the archive"
             ),
             repaired(name, lost).into(),
         ),

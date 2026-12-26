@@ -25,6 +25,8 @@ use crate::store::Store;
 use crate::testing::{Fixture, fixture, git, write};
 use crate::workspaces::{Allow, Mode, NewOutcome};
 
+mod reused_name;
+
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;
 
 thread_local! {

@@ -74,7 +74,9 @@ fn restored_already(
                             Some(pins(&removed.archive))
                         }
                         ArchiveDeleted::Unchanged => None,
-                        ArchiveDeleted::Changed | ArchiveDeleted::VolumesInUse(_) => {
+                        ArchiveDeleted::Changed
+                        | ArchiveDeleted::HalfMoved(_)
+                        | ArchiveDeleted::VolumesInUse(_) => {
                             return Err(refused.restore_changed());
                         }
                     }

@@ -73,6 +73,34 @@ impl Repairs {
         lines
     }
 
+    /// Returns what a yes to the question of `mxv clean` does in this pass, as
+    /// the clauses of its last line, each with the words that ask about it
+    /// alone.
+    pub(super) fn yes_clauses(&self) -> Vec<(String, &'static str)> {
+        let mut clauses = Vec::new();
+        match self.finish.as_slice() {
+            [] => {}
+            [name] => clauses.push((
+                format!("finishes the archive of the workspace {name}"),
+                "Finish it?",
+            )),
+            names => clauses.push((
+                format!("finishes the archives of {} workspaces", names.len()),
+                "Finish them?",
+            )),
+        }
+        if !self.derived.is_empty() {
+            clauses.push((
+                format!(
+                    "deletes {} of run files and phase run records",
+                    Size(self.derived_bytes())
+                ),
+                "Delete them?",
+            ));
+        }
+        clauses
+    }
+
     /// Returns the lines of the summary about what waits on a person: the
     /// leftovers that `mxv repair --orphans` lists and does not delete
     /// without a person, and the broken records that another command
