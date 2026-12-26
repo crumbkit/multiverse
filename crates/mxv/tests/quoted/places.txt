@@ -562,19 +562,12 @@ multiverse/src/process.rs | words | 1 | call
 multiverse/src/process.rs | number | 1 | expected
 multiverse/src/process.rs | number | 1 | pid
 multiverse/src/process.rs | number | 1 | written
-multiverse/src/provision.rs | name | 1 | alias
-multiverse/src/provision.rs | words | 1 | attribute
-multiverse/src/provision.rs | system | 2 | error
+multiverse/src/provision.rs | system | 1 | error
 multiverse/src/provision.rs | words | 1 | if *one { "it" } else { "them" }
 multiverse/src/provision.rs | words | 4 | message
-multiverse/src/provision.rs | name | 7 | name
-multiverse/src/provision.rs | words | 14 | resource
-multiverse/src/provision.rs | system | 1 | response.status
-multiverse/src/provision.rs | value | 1 | self.method
-multiverse/src/provision.rs | value | 1 | self.path
-multiverse/src/provision.rs | number | 1 | self.port
+multiverse/src/provision.rs | name | 4 | name
+multiverse/src/provision.rs | words | 4 | resource
 multiverse/src/provision.rs | system | 1 | status
-multiverse/src/provision.rs | words | 1 | value
 multiverse/src/provision.rs | words | 1 | what
 multiverse/src/provision/mysql.rs | value | 2 | host
 multiverse/src/provision/mysql.rs | value | 1 | id
@@ -666,6 +659,17 @@ multiverse/src/provision/postgres/revoke.rs | value | 1 | statements
 multiverse/src/provision/postgres/revoke.rs | value | 1 | then
 multiverse/src/provision/postgres/run.rs | value | 1 | failed
 multiverse/src/provision/postgres/run.rs | value | 1 | spec.databases .iter() .cloned() .collect::<Vec<_>>() .join(", ")
+multiverse/src/provision/request.rs | system | 1 | error
+multiverse/src/provision/request.rs | name | 1 | name
+multiverse/src/provision/request.rs | system | 1 | response.status
+multiverse/src/provision/request.rs | value | 1 | self.method
+multiverse/src/provision/request.rs | value | 1 | self.path
+multiverse/src/provision/request.rs | number | 1 | self.port
+multiverse/src/provision/request.rs | words | 1 | value
+multiverse/src/provision/resources.rs | name | 1 | alias
+multiverse/src/provision/resources.rs | words | 1 | attribute
+multiverse/src/provision/resources.rs | name | 2 | name
+multiverse/src/provision/resources.rs | words | 10 | resource
 multiverse/src/proxy/admin.rs | value | 1 | method
 multiverse/src/proxy/admin.rs | value | 1 | path
 multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTPS_SOCKET).display()
