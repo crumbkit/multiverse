@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::clock::now;
+use crate::clock::{deadline_in, now};
 use crate::engine::container::names::{self, Identity, LabelPrefix, Scope};
 use crate::engine::container::objects::{ContainerState, inspect_id};
 use crate::engine::container::{ContainerError, app, volume_owner};
@@ -56,7 +56,7 @@ use crate::engine::container::objects::{self, Inspected, inspect_named};
 use crate::engine::container::secrets::{self, SecretBytes};
 #[cfg(test)]
 use clean_up::settled;
-use clean_up::{clean_up, stop_one};
+use clean_up::{CREATION_LOOK, clean_up, stop_one};
 #[cfg(test)]
 use deliver_secrets::{Delivery, delivered, ended_message, secret_values, write_secrets};
 pub(crate) use logs::recorded_logs;
@@ -339,14 +339,18 @@ impl ContainerRunner for ComposeRunner {
         stop: &ContainerStop<'_>,
     ) -> Vec<(ProcessName, Result<ContainerStopped, PhaseError>)> {
         let scope = self.scope(stop.workspace, stop.app);
+        let mut look: Option<Instant> = None;
         let stopped = stop
             .containers
             .iter()
             .rev()
             .map(|entry| {
+                let creating = stop.creating.contains(&entry.process).then(|| {
+                    *look.get_or_insert_with(|| deadline_in(CREATION_LOOK).min(stop.deadline))
+                });
                 (
                     entry.process.clone(),
-                    stop_one(&scope, entry, stop.deadline),
+                    stop_one(&scope, entry, creating, stop.deadline),
                 )
             })
             .collect();

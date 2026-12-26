@@ -256,7 +256,7 @@ impl Runs {
                 cause,
                 context,
                 ..
-            } => Err(errored(code, message, *cause, context.as_ref()).naming(name)),
+            } => Err(errored(name, code, message, *cause, context.as_ref())),
             AppOutcome::Started
             | AppOutcome::AlreadyRunning
             | AppOutcome::Restarted

@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use crumbkit::{Call, Program, Recovery, Then};
-use multiverse::{Error, OtherFiles, in_quotes};
+use multiverse::phase::CREATION_WAIT;
+use multiverse::{Error, OtherFiles, STOP_CREATING, in_quotes};
 
 use super::origin::repository_origin_recovery;
 use super::removal::RemoveFlags;
@@ -331,6 +332,15 @@ pub(super) fn library_steps(error: &Error) -> Steps {
         | Error::DockerUnavailable { .. }
         | Error::DockerFailed { .. }
         | Error::DockerForeign { .. } => return docker_steps(error),
+        // The repair of the first step and of the second is the same wait,
+        // because `mxv up` fails while docker still holds the name.
+        Error::Phase { code, .. } if *code == STOP_CREATING => {
+            let wait = format!("wait {} minutes", CREATION_WAIT.as_secs() / 60);
+            return Steps::from(retry_after(wait.clone())).or(Recovery::after(
+                wait,
+                Then::Run(Call::new(&["up"]).arg("workspace")),
+            ));
+        }
         // The error names no workspace, and the caller may stand outside
         // it, where a bare `mxv status` is refused.
         Error::Phase { .. } => {

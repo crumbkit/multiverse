@@ -832,7 +832,7 @@ fn a_container_records_readiness_until_phase_starts_it_again() {
     );
 
     journal
-        .containers_launching(&app("db"), &[process("server")])
+        .container_launching(&app("db"), &process("server"))
         .unwrap();
     assert_eq!(on_disk(&store).containers[0].ready, None);
 

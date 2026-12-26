@@ -66,7 +66,8 @@ fn sweep_reason(setup: &Setup, name: &str) -> String {
 }
 
 /// Runs a dry run of `mxv clean --all` and then the run itself, checks that
-/// both keep the workspace `name` with the same reason, and returns it.
+/// both keep the workspace `name` with the same reason, apart from its idle
+/// age, and returns it.
 fn kept_by_both(setup: &Setup, name: &str) -> String {
     let (exit, planned) = setup.json(&["clean", "--all", "--dry-run"]);
     assert_eq!(exit, 0, "{planned}");
@@ -74,8 +75,19 @@ fn kept_by_both(setup: &Setup, name: &str) -> String {
     assert_eq!(exit, 0, "{document}");
     assert_eq!(row(&planned, name)["state"], "kept", "{planned}");
     assert_eq!(row(&document, name)["state"], "kept", "{document}");
-    assert_eq!(reason(&planned, name), reason(&document, name));
+    assert_eq!(
+        without_age(&reason(&planned, name)),
+        without_age(&reason(&document, name))
+    );
     reason(&planned, name)
+}
+
+/// Returns `why` without the age after "idle for ", because a second can pass
+/// between a dry run and its run.
+fn without_age(why: &str) -> &str {
+    why.strip_prefix("idle for ").map_or(why, |rest| {
+        rest.trim_start_matches(|letter: char| letter.is_ascii_alphanumeric())
+    })
 }
 
 #[test]

@@ -16,6 +16,7 @@ use tempfile::TempDir;
 
 use super::{Engine, Settings};
 
+mod creating;
 mod drift;
 mod oneshot;
 mod pending;
@@ -445,6 +446,9 @@ struct FakeContainers {
     starts: RefCell<Vec<Vec<String>>>,
     /// The process whose container stop fails with a Docker error.
     stop_failing: Option<&'static str>,
+    /// Whether a start asks Docker for each container and then ends without
+    /// one, and whether Docker answered that it made none.
+    start_unmade: RefCell<Option<bool>>,
     /// How a start ends after it creates every container, or `None` when
     /// every container becomes ready.
     start_ending: RefCell<Option<StartEnding>>,
@@ -548,6 +552,17 @@ impl ContainerRunner for FakeContainers {
                     .borrow_mut()
                     .push((entry.state, entry.id.is_some()));
             }
+        }
+        if let Some(answered) = *self.start_unmade.borrow() {
+            let mut started = ContainersStarted::default();
+            for process in start.processes {
+                before(Before::Create(process, &fake_plan_hash())).unwrap();
+                if answered {
+                    started.not_made.push(process.clone());
+                }
+            }
+            started.failure = Some(docker_refused());
+            return started;
         }
         self.started.borrow_mut().push(start.app.name.to_string());
         for process in start.processes {
@@ -671,6 +686,9 @@ impl ContainerRunner for FakeContainers {
                 event(format!("container stop {}/{}", stop.app, entry.process));
                 let how = match (&entry.id, self.stubborn) {
                     _ if self.stop_failing == Some(entry.process.as_str()) => Err(docker_refused()),
+                    (None, _) if stop.creating.contains(&entry.process) => {
+                        Ok(ContainerStopped::Creating)
+                    }
                     (None, _) => Ok(ContainerStopped::AlreadyGone),
                     (Some(_), true) => Ok(ContainerStopped::Unstoppable),
                     (Some(_), false) => Ok(ContainerStopped::Stopped),

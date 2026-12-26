@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::DockerCause;
 use crate::cancel::Cancel;
 use crate::engine::container::ContainerError as Error;
 use crate::engine::container::command::{
-    ChildEnv, Finished, check, compose_docker_line, message, run_input,
+    ChildEnv, DAEMON_ANSWER, Finished, check, compose_docker_line, message, run_input,
 };
 use crate::engine::container::names::{Scope, ServiceName};
 use crate::engine::container::objects::{image_config, inspect_named};
@@ -145,6 +146,23 @@ pub(crate) enum Up {
     },
 }
 
+/// How a `docker compose up` ended.
+#[derive(Debug)]
+pub(crate) struct Ran {
+    /// What the command did.
+    pub(crate) up: Result<Up, Error>,
+    /// Whether Docker creates no container for the command any more, so one
+    /// that it does not list does not appear later. It holds when the
+    /// command succeeded, when Docker's daemon or Compose refused it, as
+    /// [`refused_or_done`] reads from its status and its text, and when phase
+    /// started no command, because the caller had cancelled or there is no
+    /// `docker` program. A command that ended by itself after a cancel counts
+    /// too. It does not hold for a name conflict, for a command that phase
+    /// stopped after a cancel or a deadline or that a signal ended, or for any
+    /// other failure.
+    pub(crate) settled: bool,
+}
+
 /// What `docker compose up` does with a service of phase's app project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AppStep {
@@ -175,7 +193,9 @@ pub(crate) struct AppUp<'a> {
 }
 
 /// Runs `up`, with the variables `env`. Compose reads no `.env` file.
-/// `until` holds the time the command may take and the flag that stops it.
+/// `until` holds the time the command may take and the flag that stops it,
+/// after which the command may still end by itself for a few seconds, as
+/// [`run_input`] says.
 ///
 /// The caller has checked the compose plugin with `docker compose version`,
 /// and has pulled the image, so Compose pulls nothing. When the command
@@ -183,17 +203,11 @@ pub(crate) struct AppUp<'a> {
 /// `USER` and removes its text from Compose's standard error before it
 /// classifies or quotes any of it, as [`without_image_user`] says.
 ///
-/// # Errors
-///
-/// Returns [`Error::Foreign`] when a container with the name of the
-/// service lacks the scope's labels, [`Error::NoAddressPool`], the
-/// errors of `docker version`, and [`Error::Failed`] when docker
-/// cannot start the container.
-pub(crate) fn app_up(
-    up: &AppUp<'_>,
-    env: impl ChildEnv,
-    until: (Duration, &Cancel),
-) -> Result<Up, Error> {
+/// The result is [`Error::Foreign`] when a container with the name of the
+/// service lacks the scope's labels, [`Error::NoAddressPool`], one of the
+/// errors of `docker version`, or [`Error::Failed`] when docker cannot
+/// start the container.
+pub(crate) fn app_up(up: &AppUp<'_>, env: impl ChildEnv, until: (Duration, &Cancel)) -> Ran {
     let project = up.scope.project();
     let step_args: [&OsStr; 2] = match up.step {
         AppStep::Create => ["--no-start".as_ref(), "--no-recreate".as_ref()],
@@ -219,14 +233,34 @@ pub(crate) fn app_up(
         up.service.as_ref(),
     ];
     let (deadline, cancel) = until;
-    let mut finished = run_input(
+    // A cancel that came first leaves Docker unasked.
+    if cancel.is_cancelled() {
+        return Ran {
+            up: Err(Error::Cancelled {
+                operation: "compose up",
+            }),
+            settled: true,
+        };
+    }
+    let ran = run_input(
         args,
         env,
         up.file.to_string().into_bytes(),
         "compose up",
         deadline,
         cancel,
-    )?;
+    );
+    let mut finished = match ran {
+        Ok(finished) => finished,
+        // Without a docker program, nothing asked Docker for a container.
+        Err(error) => {
+            return Ran {
+                settled: matches!(error, Error::Missing { .. }),
+                up: Err(error),
+            };
+        }
+    };
+    let ended = refused_or_done(&finished);
     if !finished.status.success()
         && let Some(image) = up.runs_as_image_of
     {
@@ -234,7 +268,95 @@ pub(crate) fn app_up(
         finished.stderr =
             without_image_user(&finished.stderr, config.as_ref().map(ImageConfig::user));
     }
-    up_result(up.scope, up.service, &finished)
+    let result = up_result(up.scope, up.service, &finished);
+    let answered = match &result {
+        Ok(_) | Err(Error::NoAddressPool { .. } | Error::Foreign { .. }) => true,
+        Err(error) => error.cause() == DockerCause::Refused,
+    };
+    Ran {
+        up: result,
+        settled: ended && answered,
+    }
+}
+
+/// The words of an answer of Docker's daemon, in lower case, after which
+/// Docker may still be creating a container: a name conflict, which Docker
+/// also gives while it creates a container of the name, a request that was
+/// cut off, and a proxy that answers in the daemon's place.
+const UNSETTLED: [&str; 15] = [
+    "conflict",
+    "canceled",
+    "cancelled",
+    "interrupt",
+    "interrupted",
+    "eof",
+    "connection",
+    "timeout",
+    "timed out",
+    "broken pipe",
+    "deadline exceeded",
+    "bad gateway",
+    "service unavailable",
+    "gateway time-out",
+    "upstream",
+];
+
+/// What Compose prints when it refuses the compose file or the service,
+/// which it does before it asks Docker for a container.
+const COMPOSE_REFUSALS: [&str; 3] = [
+    "additional properties",
+    "invalid compose project",
+    "no such service",
+];
+
+/// The statuses of a `docker compose up` that did not end by itself: 130
+/// after a Ctrl-C, and 255 when a signal such as SIGKILL ended the compose
+/// plugin, whose standard error then holds only its progress.
+const CUT_OFF: [i32; 2] = [130, 255];
+
+/// Reports whether `finished` succeeded, or failed with a refusal after
+/// which Docker creates no container for it. A failure counts only when it
+/// has a status that is not one of [`CUT_OFF`] and its standard error holds
+/// an answer of Docker's daemon without the words of [`UNSETTLED`], or no
+/// answer of the daemon and one of [`COMPOSE_REFUSALS`]. Any other failure
+/// may leave Docker creating the container, one with an unknown text
+/// included.
+fn refused_or_done(finished: &Finished) -> bool {
+    if finished.status.success() {
+        return true;
+    }
+    let ended = finished
+        .status
+        .code()
+        .is_some_and(|code| !CUT_OFF.contains(&code));
+    ended
+        && match finished.stderr.split_once(DAEMON_ANSWER) {
+            Some((_, answer)) => !says_unsettled(answer),
+            None => COMPOSE_REFUSALS
+                .iter()
+                .any(|refusal| finished.stderr.contains(refusal)),
+        }
+}
+
+/// Reports whether `answer`, what Docker's daemon answered, holds one of
+/// [`UNSETTLED`] as whole words. A name, a path or an image that contains
+/// such a word, such as the container of a unit called `geofence` or
+/// `connection-pool`, is one word of its own and does not count.
+fn says_unsettled(answer: &str) -> bool {
+    let words: Vec<String> = answer
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.' | '/' | ':' | '@'))
+        .map(|word| {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    UNSETTLED.iter().any(|sign| {
+        let sign: Vec<&str> = sign.split(' ').collect();
+        words
+            .windows(sign.len())
+            .any(|said| said.iter().map(String::as_str).eq(sign.iter().copied()))
+    })
 }
 
 /// Returns what the `docker compose up` of `service` in `scope` that
@@ -268,3 +390,6 @@ fn up_result(scope: &Scope, service: &ServiceName, finished: &Finished) -> Resul
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

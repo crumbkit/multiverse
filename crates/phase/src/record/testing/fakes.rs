@@ -305,6 +305,17 @@ impl Docker for FakeDocker {
         Ok(found.map(|found| DockerId::printed(found.kind, &found.id)))
     }
 
+    fn name_taken(&self, object: &DockerObject<'_>) -> Result<bool, DockerError> {
+        if self.down {
+            return Err(Self::failure());
+        }
+        Ok(self
+            .objects
+            .borrow()
+            .iter()
+            .any(|found| found.kind == object.kind && found.name == object.name.as_str()))
+    }
+
     fn container_seen(
         &self,
         object: &DockerObject<'_>,
@@ -357,6 +368,10 @@ impl Unreachable {
 
 impl Docker for Unreachable {
     fn find(&self, _object: &DockerObject<'_>) -> Result<Option<DockerId>, DockerError> {
+        Err(Self::failure())
+    }
+
+    fn name_taken(&self, _object: &DockerObject<'_>) -> Result<bool, DockerError> {
         Err(Self::failure())
     }
 

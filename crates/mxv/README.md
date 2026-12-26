@@ -549,7 +549,9 @@ anything, so running units keep running:
 
 Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
 process to be ready ends the build's process group and stops the processes that
-this `up` started, and mxv exits with 128 plus the signal. A second signal
+this `up` started, and mxv exits with 128 plus the signal. When docker is
+creating or starting a container at that moment, mxv first waits up to 5
+seconds for it, so that it can remove the container. A second signal
 during that stop ends mxv at once and leaves the rest running; `mxv down` stops
 them. A signal that mxv started out ignoring, as `SIGHUP` under `nohup`, stays
 ignored. While the builds wait and run, mxv holds the
@@ -1714,6 +1716,19 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   `mxv::process::unstoppable`. When `up` meets such a group while it stops
   what it started, it fails with the same error, starts nothing more, and
   names the units it did not start.
+
+  When `mxv up` is interrupted while docker creates a container, docker may
+  still finish it. `mxv down` waits up to 5 seconds for that container and
+  removes it. If the container has not appeared by then, `mxv down` fails with
+  `mxv::phase::failed` and the `phase_code` `phase::stop::creating`, and
+  `mxv status` shows the unit as `stopping`.
+
+  Run `mxv down` again after 2 minutes. If the container exists, `mxv down`
+  removes it. If not, it counts the unit as stopped. During those 2 minutes,
+  `mxv remove`, `mxv archive` and `mxv repair` fail too and keep the workspace
+  and its volumes; afterwards they work without another `mxv down`. To start
+  the unit instead, wait 2 minutes and run `mxv up`, which fails while docker
+  is still creating the container.
 - `mxv restart` stops the named units, or every unit, and starts them
   again.
 - `mxv status` reports each unit as `running`, `starting`, `stopping`,

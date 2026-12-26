@@ -90,7 +90,7 @@ fn a_second_signal_while_the_work_stops_ends_mxv_at_once() {
     let (mut work, _cancel) = open(Kind::Build);
     assert!(matches!(act(&mut work, false, SIGINT), Act::Cancel(_)));
 
-    assert!(matches!(act(&mut work, false, SIGINT), Act::End));
+    assert!(matches!(act(&mut work, false, SIGINT), Act::Insist(_)));
     assert_eq!(work.unwrap().cancelled_by, Some(SIGINT));
 }
 

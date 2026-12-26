@@ -98,7 +98,7 @@ impl Finished {
 }
 
 /// The start of every answer that docker's daemon sends back as an error.
-const DAEMON_ANSWER: &str = "Error response from daemon:";
+pub(in crate::engine::container) const DAEMON_ANSWER: &str = "Error response from daemon:";
 
 /// Reports whether `line` of docker's standard error is the daemon's
 /// answer that an object does not exist, as [`Finished::missing`]
