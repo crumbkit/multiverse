@@ -48,7 +48,7 @@ jobs:
       # and `features` steps (LIB-2, LIB-5).
       library: true
       # The pull-request lane's time budget (BASE-25).
-      timeout-minutes: 15
+      timeout-minutes: 25
 
   # The steps that the shared lane does not run. The tests run again here
   # with the container test image present, because the shared lane has no
