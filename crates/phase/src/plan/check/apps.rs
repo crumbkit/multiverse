@@ -56,8 +56,9 @@ pub(in crate::plan) fn check_apps(apps: &[AppPlan]) -> Result<(), PlanError> {
 /// Checks that no host app may write a path strictly inside a path that
 /// another host app may write, so one sandboxed app cannot replace a name
 /// in the other's directory with a symbolic link. Two apps may write the
-/// same path, because neither may write the directory that holds it, and a
-/// link that either plants inside it resolves outside the other's grant.
+/// same path, because the sandbox refuses a write path that a link leads
+/// elsewhere, and a link that either app makes inside the path resolves
+/// outside the other's grant.
 fn check_shared_writes(apps: &[AppPlan]) -> Result<(), PlanError> {
     let writes: Vec<(&AppPlan, Vec<(&String, PathBuf)>)> = apps
         .iter()
