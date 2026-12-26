@@ -204,7 +204,11 @@ const WRITTEN: &[Prose] = &[
     prose("lib.rs", "runs mxv list", TELLS),
     prose("next.rs", "mxv new did not finish", TELLS),
     prose("next.rs", "mxv reclaim stopped units", TELLS),
-    prose("preflight.rs", "another `mxv preflight` holds", FAILS),
+    prose(
+        "preflight/approval.rs",
+        "another `mxv preflight` holds",
+        FAILS,
+    ),
     prose("processes/down.rs", "mxv new did not finish", TELLS),
     prose("processes/up.rs", "`mxv reclaim` stopped is refused", TELLS),
     prose("proxy/install.rs", "`mxv up` serves each route", TELLS),
