@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.20.0] - 2026-12-26
+
 ### Breaking
 
 - multiverse: `Workspaces::add`, `create_repos` and `create_with_manifest`,
