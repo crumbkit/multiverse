@@ -67,3 +67,84 @@ fn a_run_that_starts_after_the_cancel_starts_no_child() {
     assert_eq!(end, CommandEnd::Cancelled);
     assert!(!mark.exists());
 }
+
+/// Runs `script` as a child that may end by itself for `patience` after
+/// `cancel` is set, and returns how it ended and how long it took.
+fn patient_child(
+    cancel: &Cancel,
+    patience: std::time::Duration,
+    script: &str,
+) -> (crumbkit_process::Outcome, std::time::Duration) {
+    let begun = std::time::Instant::now();
+    let ran = cancel.patiently(patience, |late| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test runs a child of its own through the library's runner"
+        )]
+        crumbkit_process::run(
+            shell(script),
+            &crumbkit_process::RunOptions::new().cancel(late),
+        )
+        .unwrap()
+    });
+    (ran.outcome(), begun.elapsed())
+}
+
+/// Calls `act` with a clone of `cancel` after 200 ms, on a thread.
+fn soon(cancel: &Cancel, act: impl FnOnce(&Cancel) + Send + 'static) {
+    let clone = cancel.clone();
+    std::thread::spawn(move || {
+        crate::clock::pause(std::time::Duration::from_millis(200));
+        act(&clone);
+    });
+}
+
+const LONG: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[test]
+fn a_patient_child_that_ends_after_the_cancel_keeps_its_own_end() {
+    let cancel = Cancel::new();
+    soon(&cancel, Cancel::cancel);
+    let (outcome, _) = patient_child(&cancel, LONG, "sleep 1; exit 7");
+    assert!(cancel.is_cancelled());
+    assert_eq!(
+        outcome,
+        crumbkit_process::Outcome::Ended(crumbkit_process::Status::Code(7))
+    );
+}
+
+#[test]
+fn a_patient_child_that_outlasts_the_patience_is_stopped() {
+    let cancel = Cancel::new();
+    soon(&cancel, Cancel::cancel);
+    let patience = std::time::Duration::from_secs(1);
+    let (outcome, took) = patient_child(&cancel, patience, "exec sleep 20");
+    assert!(
+        matches!(outcome, crumbkit_process::Outcome::Stopped(_)),
+        "{outcome:?}"
+    );
+    assert!(took >= patience, "{took:?}");
+    assert!(took < std::time::Duration::from_secs(8), "{took:?}");
+}
+
+#[test]
+fn insisting_ends_a_patient_child_and_returns_once_it_is_gone() {
+    let cancel = Cancel::new();
+    soon(&cancel, |cancel| {
+        cancel.cancel();
+        cancel.insist();
+    });
+    let (outcome, took) = patient_child(&cancel, LONG, "exec sleep 20");
+    assert!(
+        matches!(outcome, crumbkit_process::Outcome::Stopped(_)),
+        "{outcome:?}"
+    );
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    assert_eq!(cancel.patient.state().running, 0);
+}
+
+#[test]
+fn a_patient_child_without_a_cancel_ends_at_once() {
+    let (_, took) = patient_child(&Cancel::new(), LONG, "exit 0");
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}

@@ -27,8 +27,10 @@
 //! has each one written into its container's tmpfs through `docker exec`
 //! with the value on standard input, as [`secrets`](crate::engine::container::secrets) says, and a
 //! write that fails ends the start. It then waits for the container to be
-//! ready through the probe runner before it starts the next process. A pull,
-//! `docker compose up` and a removal stop when the caller cancels.
+//! ready through the probe runner before it starts the next process. A pull
+//! and a removal stop when the caller cancels. A `docker compose up` may end
+//! by itself for a few seconds first, so that phase learns whether Docker made
+//! the container.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -142,11 +144,10 @@ impl Launch<'_> {
     }
 
     /// Returns whether the start goes on after the `docker compose up`
-    /// that ended as `ran`, when Docker then lists the container if
-    /// `listed`. A container that Docker made none of, and makes none of any
-    /// more, is reported in `started`. A taken port and a deadline end the start with
-    /// their verdict recorded in `started`, and any other failure ends it
-    /// as an error.
+    /// that ended as `ran`, after which Docker lists the container if
+    /// `listed`. `started` records a container that Docker makes none of,
+    /// and the verdict of a taken port and of a deadline, which end the start.
+    /// Any other failure ends it as an error.
     fn settled(
         &self,
         ran: Ran,
@@ -155,6 +156,10 @@ impl Launch<'_> {
     ) -> Result<bool, Halt> {
         if ran.settled && !listed {
             started.not_made.push(self.name.clone());
+        }
+        // The command may have ended by itself after a cancel.
+        if self.start.cancel.is_cancelled() {
+            return Err(Halt::Cancelled);
         }
         match ran.up {
             Ok(Up::Started) => Ok(true),

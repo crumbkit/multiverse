@@ -154,10 +154,12 @@ pub(crate) struct Ran {
     /// Whether Docker creates no container for the command any more, so one
     /// that it does not list does not appear later. It holds when the
     /// command succeeded, when Docker's daemon or Compose refused it, as
-    /// [`refused_or_done`] reads from its status and its text, and when there
-    /// is no `docker` program. It does not hold for a name conflict, for a
-    /// command that a cancel, a deadline or a signal ended, or for any other
-    /// failure.
+    /// [`refused_or_done`] reads from its status and its text, and when phase
+    /// started no command, because the caller had cancelled or there is no
+    /// `docker` program. A command that ended by itself after a cancel counts
+    /// too. It does not hold for a name conflict, for a command that phase
+    /// stopped after a cancel or a deadline or that a signal ended, or for any
+    /// other failure.
     pub(crate) settled: bool,
 }
 
@@ -191,7 +193,9 @@ pub(crate) struct AppUp<'a> {
 }
 
 /// Runs `up`, with the variables `env`. Compose reads no `.env` file.
-/// `until` holds the time the command may take and the flag that stops it.
+/// `until` holds the time the command may take and the flag that stops it,
+/// after which the command may still end by itself for a few seconds, as
+/// [`run_input`] says.
 ///
 /// The caller has checked the compose plugin with `docker compose version`,
 /// and has pulled the image, so Compose pulls nothing. When the command
@@ -229,6 +233,15 @@ pub(crate) fn app_up(up: &AppUp<'_>, env: impl ChildEnv, until: (Duration, &Canc
         up.service.as_ref(),
     ];
     let (deadline, cancel) = until;
+    // A cancel that came first leaves Docker unasked.
+    if cancel.is_cancelled() {
+        return Ran {
+            up: Err(Error::Cancelled {
+                operation: "compose up",
+            }),
+            settled: true,
+        };
+    }
     let ran = run_input(
         args,
         env,
@@ -247,7 +260,7 @@ pub(crate) fn app_up(up: &AppUp<'_>, env: impl ChildEnv, until: (Duration, &Canc
             };
         }
     };
-    let ended = !cancel.is_cancelled() && refused_or_done(&finished);
+    let ended = refused_or_done(&finished);
     if !finished.status.success()
         && let Some(image) = up.runs_as_image_of
     {

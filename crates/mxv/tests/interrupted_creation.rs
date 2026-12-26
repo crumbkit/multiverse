@@ -26,6 +26,7 @@ mod test_ports;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -90,9 +91,14 @@ case "$1 $2" in
   fi
   if [ -e block ]; then
     touch "creating/$name"
+    echo $$ > client
     touch asked
     read -r _ < pipe
     rm -f "creating/$name"
+    if [ -e refuse-late ]; then
+      cat refuse-late >&2
+      exit 1
+    fi
   fi
   printf '%s\n' "$labels" > "containers/$name" ;;
 'container inspect')
@@ -284,12 +290,14 @@ impl Setup {
         (output.status.code().unwrap(), printed)
     }
 
-    /// Starts `mxv up` of the workspace `name`.
+    /// Starts `mxv up` of the workspace `name` in a process group of its
+    /// own, as a shell at a terminal does.
     fn up(&self, name: &str) -> Child {
         let said = fs::File::create(self.root().join("up-said")).unwrap();
         self.command(&["up", "-w", name])
             .stdout(said.try_clone().unwrap())
             .stderr(said)
+            .process_group(0)
             .spawn()
             .unwrap()
     }
@@ -534,15 +542,101 @@ fn a_second_down_within_the_wait_does_not_start_the_wait_again() {
     assert!(setup.run_records().is_empty());
 }
 
-/// Sends SIGINT to `up` alone, as a Ctrl-C does, and waits for its end.
-fn interrupt(up: &mut Child) {
+/// The longest that an `up` or a `down` takes when it waits for nothing. It
+/// lies below the 5 seconds that each waits for docker.
+const PROMPT: Duration = Duration::from_secs(4);
+
+/// Sends SIGINT to the process group of `up`, as a Ctrl-C at a terminal
+/// does.
+fn ctrl_c(up: &Child) {
     let sent = Command::new("kill")
-        .args(["-INT", &up.id().to_string()])
+        .args(["-INT", &format!("-{}", up.id())])
         .env("PATH", PATH)
         .status()
         .unwrap();
     assert!(sent.success());
+}
+
+/// Presses Ctrl-C for `up` and waits for its end, which it returns the time
+/// of.
+fn interrupt(up: &mut Child) -> Duration {
+    let pressed = Instant::now();
+    ctrl_c(up);
     assert_ne!(up.wait().unwrap().code(), Some(0));
+    pressed.elapsed()
+}
+
+impl Setup {
+    /// Presses Ctrl-C for an `up` of `triage` while docker creates its
+    /// container, and returns the `up`, which still waits for docker.
+    fn interrupted_and_waiting(&self) -> Child {
+        self.workspace("triage");
+        write(&self.docker().join("block"), "");
+        let mut up = self.up("triage");
+        self.wait_for("asked", &mut up);
+        ctrl_c(&up);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(up.try_wait().unwrap(), None, "up did not wait for docker");
+        up
+    }
+
+    /// Asserts that `mxv down` succeeds and does not look for a container
+    /// that docker may be creating.
+    fn assert_down_is_prompt(&self) {
+        let begun = Instant::now();
+        let (exit, document) = self.json(&["down", "-w", "triage"]);
+        assert_eq!(exit, 0, "{document}");
+        assert!(begun.elapsed() < PROMPT, "{:?}", begun.elapsed());
+    }
+
+    /// Reports whether the docker client of the last creation still runs.
+    fn client_runs(&self) -> bool {
+        let pid = fs::read_to_string(self.docker().join("client")).unwrap();
+        Command::new("kill")
+            .args(["-0", pid.trim()])
+            .env("PATH", PATH)
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+}
+
+#[test]
+fn an_up_after_a_ctrl_c_removes_the_container_that_docker_finishes_within_the_wait() {
+    let setup = Setup::new();
+    let mut up = setup.interrupted_and_waiting();
+    fs::write(setup.docker().join("pipe"), "go\n").unwrap();
+    assert_ne!(up.wait().unwrap().code(), Some(0));
+    assert_eq!((setup.containers(), setup.removals()), (0, 1));
+    setup.assert_down_is_prompt();
+}
+
+#[test]
+fn an_up_after_a_ctrl_c_settles_a_refusal_that_arrives_within_the_wait() {
+    let setup = Setup::new();
+    let mut up = setup.interrupted_and_waiting();
+    write(
+        &setup.docker().join("refuse-late"),
+        "Error response from daemon: invalid mount config\n",
+    );
+    fs::write(setup.docker().join("pipe"), "go\n").unwrap();
+    assert_ne!(up.wait().unwrap().code(), Some(0));
+    assert_eq!((setup.containers(), setup.removals()), (0, 0));
+    setup.assert_down_is_prompt();
+}
+
+#[test]
+fn a_second_ctrl_c_ends_the_wait_for_docker_and_leaves_no_docker_client() {
+    let setup = Setup::new();
+    let mut up = setup.interrupted_and_waiting();
+    assert!(setup.client_runs());
+    let took = interrupt(&mut up);
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert!(!setup.client_runs());
+    let (exit, document) = setup.json(&["down", "-w", "triage"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_creating(&document);
 }
 
 #[test]
@@ -553,7 +647,8 @@ fn a_ctrl_c_during_the_image_pull_leaves_nothing_that_down_waits_for() {
     let mut up = setup.up("triage");
     setup.wait_for("pull-asked", &mut up);
     assert_eq!(setup.status("triage"), "starting");
-    interrupt(&mut up);
+    let took = interrupt(&mut up);
+    assert!(took < PROMPT, "{took:?}");
     let calls = fs::read_to_string(setup.docker().join("calls")).unwrap();
     assert!(!calls.contains("compose --project-name"), "{calls}");
     let (exit, document) = setup.json(&["archive", "-w", "triage", "--force", "--yes"]);
@@ -580,7 +675,11 @@ fn a_ctrl_c_while_docker_creates_the_container_keeps_it_until_down_removes_it() 
     write(&setup.docker().join("block"), "");
     let mut up = setup.up("triage");
     setup.wait_for("asked", &mut up);
-    interrupt(&mut up);
+    // The `up` gives docker 5 seconds, and then ends its client.
+    let took = interrupt(&mut up);
+    assert!(took >= Duration::from_secs(4), "{took:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert!(!setup.client_runs());
     let (exit, document) = setup.json(&["down", "-w", "triage"]);
     assert_eq!(exit, 1, "{document}");
     assert_creating(&document);

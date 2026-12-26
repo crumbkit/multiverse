@@ -542,10 +542,17 @@ build deadline, and resolves each process's environment before it removes
 the process's old container, so a pull or a resolver that fails leaves the
 old containers running. It writes each container's entry back to planned
 just before it removes or creates that container, so the entries of the
-containers it has not reached keep their ids and plan hashes. `docker compose up` then pulls nothing. A pull,
-`docker compose up` and the removal of an old container stop when the
-caller cancels. A deadline that cuts off the wait for a container leaves
-the app's start uncertain, as it does for a host process.
+containers it has not reached keep their ids and plan hashes. `docker compose up` then pulls nothing. A pull
+and the removal of an old container stop when the caller cancels. A
+`docker compose up` may end by itself for up to 5 seconds after that, because
+its answer tells whether Docker made a container: `up` then removes a
+container that exists, and takes the hash of one that Docker refused away. It
+runs in a process group of its own, so a Ctrl-C at the terminal does not reach
+it, and phase stops the whole group when the 5 seconds pass or the caller
+insists with `Cancel::insist`. A SIGKILL to the host program, or to its group,
+does not reach it, and it then runs until Docker answers. A
+deadline that cuts off the wait for a container leaves the app's start
+uncertain, as it does for a host process.
 
 `down` stops an app's containers in reverse dependency order. Each
 container gets its own stop grace, cut to what is left before the
