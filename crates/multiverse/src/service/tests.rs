@@ -150,6 +150,7 @@ fn dynamodb_runs_in_mxv_services_on_its_own_port_and_the_other_aws_kinds_share_m
         ServiceKind::Sqs,
         ServiceKind::Kms,
         ServiceKind::Ses,
+        ServiceKind::Sts,
     ] {
         assert_eq!(kind.backend(), Backend::Rustack);
         assert_eq!(kind.port(), "mxv-aws");
