@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::backend::{Backend as _, Changes};
+use crate::backend::{Backend as _, Changes, ListsCheckouts as _};
 use crate::error::Error;
 use crate::git::ssh::with_env;
 use crate::git::stderr::message;

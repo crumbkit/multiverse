@@ -217,3 +217,34 @@ fn an_archive_that_refuses_after_the_move_says_what_the_earlier_archive_is_calle
     assert!(setup.checkout().is_dir(), "{shown}");
     assert_restores(&setup, &to, &earlier, "earlier\n");
 }
+
+#[test]
+fn the_removal_of_either_half_of_a_stopped_move_refuses_and_names_the_repair() {
+    let setup = Setup::new();
+    let [earlier, _] = reused(&setup);
+    let to = setup.plant_dated_copy();
+    let pins = || {
+        let (pin, commit) = setup.first_pin();
+        assert_eq!(commit.as_deref(), Some(earlier.as_str()), "{pin}");
+    };
+    for name in ["triage", to.as_str()] {
+        for flags in [&["--dry-run"][..], &["--yes"][..], &[][..]] {
+            let args = [&["remove", "--archived", name], flags].concat();
+            let (exit, document) = setup.run(&args);
+            assert_eq!(exit, 1, "{args:?}: {document}");
+            assert_eq!(
+                document["code"], "mxv::archive::rename_unfinished",
+                "{args:?}: {document}"
+            );
+            let step = document["recovery"].to_string();
+            assert!(step.contains(&format!("mxv repair {name}")), "{step}");
+            pins();
+        }
+    }
+    let (exit, document) = setup.run(&["repair", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    setup.archive();
+    let (exit, document) = setup.run(&["remove", "--archived", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_restores(&setup, &to, &earlier, "earlier\n");
+}

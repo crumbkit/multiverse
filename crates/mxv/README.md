@@ -396,7 +396,7 @@ pins of the archive were there and it is gone.
 | the archive stopped before it finished, and its workspace was removed | `mxv repair NAME` | Moves the archive aside to `.NAME.<ID>`, because nothing says that every checkout was retired. `mxv repair --orphans --delete-aside` deletes it later. |
 | the archive stopped before it finished, and its pins are gone | `mxv repair NAME` | Moves the archive aside, because a restore could not bring back the commits. |
 | an older archive beside a newer workspace NAME | `mxv repair NAME` | Moves the older archive to the name `NAME-YYYY-MM-DD` and finishes it, or moves it aside when it had not retired every checkout or its pins are gone. |
-| mxv stopped while it moved the archive to its dated name | `mxv repair NAME` of the older name | Finishes the move to the dated name. When the archive had finished, `mxv archive -w NAME` of a newer workspace of the older name finishes the move too. |
+| mxv stopped while it moved the archive to its dated name | `mxv repair NAME` of the older name | Finishes the move to the dated name. Until then `mxv restore` and `mxv remove --archived` refuse both records, which name the same pins. When the archive had finished, `mxv archive -w NAME` of a newer workspace of the older name finishes the move too. |
 | the restore stopped before it deleted the archive | `mxv repair NAME` | Deletes the archive and its pins, because the workspace holds every commit again. |
 | the restore stopped before it finished, and left what it made | `mxv repair NAME` | Deletes what the `restoring` mark lists and keeps the archive whole, so `mxv restore NAME` can run again. |
 
@@ -3614,7 +3614,9 @@ and on when a workspace, an archive or a directory has it. mxv never overwrites
 an archive. The result says "The earlier archive of NAME is now
 NAME-2026-12-23.", and `earlier_archive` holds the name in its JSON. A dry run
 names the move and makes none. `mxv restore NAME` brings the newest workspace
-back, and `mxv restore NAME-2026-12-23` the earlier one, under that name.
+back, and `mxv restore NAME-2026-12-23` the earlier one, under that name. Two
+worktree archives of one repository on the same branch cannot stand side by
+side: rename the branch before you restore the second one.
 `mxv sweep`, `mxv new`, `mxv clean` and `mxv reclaim` move an earlier archive
 in the same way and say so on standard error. The move comes before mxv stops
 any unit, so an archive that then fails can have made it, and says so too.

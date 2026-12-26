@@ -12,8 +12,10 @@ use crate::error::Error;
 use crate::host::Host;
 use crate::repo_url::GitRemote;
 
+mod listing;
 mod state;
 
+pub use listing::ListsCheckouts;
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames, Operation,
     OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
@@ -26,7 +28,7 @@ pub use state::{
 /// backend that runs a program states the program, its arguments, its
 /// environment, its streams and deadline, and who ends it, at its own
 /// implementation.
-pub trait Backend {
+pub trait Backend: ListsCheckouts {
     /// Returns the repository that holds `path`, which has a remote named
     /// `origin`.
     ///
@@ -90,15 +92,6 @@ pub trait Backend {
         checkout: &Path,
         branch: &str,
     ) -> Result<String, Error>;
-
-    /// Returns the checkout at `checkout` as the repository lists it, or
-    /// `None` when the repository does not list it. A checkout whose
-    /// directory is gone stays listed until it is pruned.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the listing.
-    fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error>;
 
     /// Unlocks the checkout at `checkout`, so it can be removed or pruned.
     ///

@@ -46,8 +46,10 @@ multiverse/src/archive/record/kept.rs | value | 1 | place
 multiverse/src/archive/record/read.rs | name | 1 | start
 multiverse/src/archive/restore.rs | name | 1 | archive.name
 multiverse/src/archive/restore.rs | system | 1 | error
+multiverse/src/archive/restore/delete.rs | name | 1 | archive.name
 multiverse/src/archive/restore/delete.rs | value | 1 | dir
 multiverse/src/archive/restore/delete.rs | system | 2 | error
+multiverse/src/archive/restore/delete.rs | name | 1 | other.name
 multiverse/src/archive/restore/delete.rs | value | 1 | rest
 multiverse/src/archive/restore/mirror.rs | words | 1 | archived
 multiverse/src/archive/restore/mirror.rs | value | 1 | branch
@@ -195,6 +197,7 @@ multiverse/src/git/branches.rs | value | 3 | base
 multiverse/src/git/branches.rs | value | 3 | branch
 multiverse/src/git/branches.rs | value | 1 | candidate
 multiverse/src/git/branches.rs | value | 1 | revision
+multiverse/src/git/checkouts.rs | value | 1 | branch
 multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed.rs | value | 1 | email
 multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()

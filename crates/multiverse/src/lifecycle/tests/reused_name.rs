@@ -1,7 +1,11 @@
 //! An archive of a workspace whose name a finished archive of an earlier
 //! workspace holds.
 
+use std::path::Path;
+
 use super::*;
+
+mod undo;
 
 /// The steps of the move of the earlier archive at which a kill leaves two
 /// records of one archive: right after the record under the dated name, and
@@ -32,6 +36,8 @@ impl Setup {
     fn reused(&self) -> Archive {
         let earlier = self.create();
         write(earlier.path.join("notes.md"), "earlier\n");
+        write(self.fixture.clone.join(".git/info/exclude"), ".env\n");
+        write(earlier.checkouts[0].path.join(".env"), "SECRET=1\n");
         let archive = self.archive();
         // A worktree archive keeps its branch in the repository, which the
         // newer workspace of the name needs.
@@ -270,4 +276,75 @@ fn an_archive_without_the_lifecycle_never_writes_over_the_earlier_one() {
     assert_eq!(setup.archive_record(), Some(earlier));
     assert_eq!(notes(&setup, &name()), "earlier\n");
     assert!(setup.record_exists());
+}
+
+#[test]
+fn neither_half_of_a_move_that_stopped_is_deleted() {
+    for step in MOVE_STEPS {
+        let setup = fresh();
+        let earlier = setup.reused();
+        let tar = setup.archives.ignored_tar(&earlier).unwrap();
+        let to = dated(&earlier, "");
+        setup.stop_the_move(step);
+        for name in [&name(), &to] {
+            let half = setup.archives.read(name).unwrap().unwrap();
+
+            let refused = setup
+                .lifecycle()
+                .delete_archive(&half, &VolumesAsked::default());
+            let without_a_lifecycle =
+                setup
+                    .workspaces
+                    .remove_archive(&setup.archives, half.clone(), Mode::Change);
+
+            assert!(
+                !matches!(refused, Ok(ArchiveDeleted::Done(_))),
+                "{step} {name}: {refused:?}"
+            );
+            assert!(without_a_lifecycle.is_err(), "{step} {name}");
+            assert_eq!(setup.archives.read(name).unwrap(), Some(half));
+            assert!(tar.is_file(), "{step} {name}");
+            assert!(!setup.pins_of(&earlier).is_empty(), "{step} {name}");
+        }
+        let planned = setup.repair_plan();
+        setup.lifecycle().repair(&name(), &planned).unwrap();
+        setup.assert_moved(&earlier, &to);
+        assert!(tar.is_file(), "{step}");
+    }
+}
+
+#[test]
+fn after_the_repair_the_removal_of_either_archive_leaves_the_other_one_whole() {
+    for removes_the_earlier in [true, false] {
+        let setup = fresh();
+        let earlier = setup.reused();
+        let to = dated(&earlier, "");
+        setup.stop_the_move("renamed");
+        let planned = setup.repair_plan();
+        setup.lifecycle().repair(&name(), &planned).unwrap();
+        let newer = setup.archive_again();
+        let moved = setup.archives.read(&to).unwrap().unwrap();
+        let (goes, stays) = if removes_the_earlier {
+            (&moved, &newer)
+        } else {
+            (&newer, &moved)
+        };
+
+        let outcome = setup
+            .lifecycle()
+            .delete_archive(goes, &VolumesAsked::default())
+            .unwrap();
+
+        assert!(matches!(outcome, ArchiveDeleted::Done(_)), "{outcome:?}");
+        let planned = setup
+            .workspaces
+            .plan_restore(&setup.archives, &stays.name, RestoreOptions::default())
+            .unwrap();
+        let RestorePlanned::Ready(plan) = planned else {
+            panic!("{planned:?}");
+        };
+        let restored = setup.lifecycle().restore(&plan).unwrap();
+        assert!(matches!(restored, Restoration::Done(_)), "{restored:?}");
+        assert!(setup.pins_of(goes).is_empty());
+    }
 }

@@ -141,6 +141,10 @@ pub enum ArchiveDeleted {
     /// left a directory or a branch that the question did not name, and
     /// nothing was deleted.
     Changed,
+    /// The move of the archive to a dated name stopped, and this other
+    /// record names the same pins and tar, so nothing was deleted.
+    /// [`Workspaces::repair`] of either name finishes the move.
+    HalfMoved(Box<Archive>),
     /// The live workspace of this name has the stable id of the archive, so
     /// the docker volumes are its own, and nothing was deleted.
     VolumesInUse(WorkspaceName),
