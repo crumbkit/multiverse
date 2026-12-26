@@ -1,8 +1,8 @@
 Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones.
 
-The disposable pass deletes the disposable directories, such as target/ and node_modules/, of idle workspaces. A workspace is idle when none of its units run, no other process, such as a cargo build, a shell or an editor, has its working directory inside the workspace, and no file or directory of its checkout outside the disposable directories, and no commit or staged change, changed within the idle age. The disposable directories are the ignored directories named target, node_modules, dist, build and .cache, and the paths that the `disposable` globs of the checkout's mxv.toml and of the config file match while git reports them as ignored. A directory that holds a .git entry at any depth is kept. The command deletes nothing else: no tracked file, no git data and no other ignored file. It takes each workspace's lock and checks again that the workspace is idle just before it deletes anything. A workspace that mxv cannot find, measure or clean fails alone, the others are still cleaned, and the command exits with 1. Nothing runs in the background, so a cron job or a hook runs `mxv clean --over-limit --yes` to keep the disk under the config file's `max_disposable`; --over-limit runs only the disposable pass. `mxv clean --all` runs three passes, in this order. The repair pass finishes each archive that stopped partway, as `mxv archive -w NAME` finishes it, and deletes the run files of a name that no workspace has and phase's run record and logs of a workspace id that no record holds, as `mxv repair --orphans` deletes them. It leaves the service data of removed workspaces, archives moved aside and the broken records that `mxv list` names `mxv repair NAME` for, and the summary names the space that `mxv repair --orphans` lists and the commands that free it. The disposable pass comes next. The archive pass archives each merged workspace as `mxv sweep` archives it, deleting its docker volumes and updating its board mounts, and then each workspace that has been idle for longer than the config file's `archive_idle`, which is 14d by default and which `archive_idle = "0"` turns off, as `mxv archive` archives it by default, keeping its docker volumes. The archive also deletes browser-test output, as `mxv archive --yes` does; the disposable pass does not. The archive pass never archives a pinned workspace, checks an idle workspace again just before it archives it, and leaves the disposable pass to the workspaces that it does not archive. A workspace whose archive refuses stays, gets the disposable pass, and its row names the refusal and `mxv archive -w NAME`, which names what saves it. `mxv restore NAME` brings an archived workspace back, so --yes allows the archive pass. `mxv clean NAME...` runs the disposable and archive passes for the named workspaces. The run plans every pass and asks one question before it changes anything, and --dry-run lists every pass's rows and deletes and archives nothing. Its merged check still runs `git fetch` of origin, which updates each checkout's remote-tracking branches.
+The disposable pass deletes the disposable directories, such as target/ and node_modules/, of idle workspaces. A workspace is idle when none of its units run, no other process, such as a cargo build, a shell or an editor, has its working directory inside the workspace, and no file or directory of its checkout outside the disposable directories, and no commit or staged change, changed within the idle age. The disposable directories are the ignored directories named target, node_modules, dist, build and .cache, and the paths that the `disposable` globs of the checkout's mxv.toml and of the config file match while git reports them as ignored. A directory that holds a .git entry at any depth is kept. The command deletes nothing else: no tracked file, no git data and no other ignored file. It takes each workspace's lock and checks again that the workspace is idle just before it deletes anything. A workspace that mxv cannot find, measure or clean fails alone, the others are still cleaned, and the command exits with 1. Nothing runs in the background, so a cron job or a hook runs `mxv clean --over-limit --yes` to keep the disk under the config file's `max_disposable`; --over-limit runs only the disposable pass. `mxv clean --all` runs three passes, in this order. The repair pass finishes each archive that stopped partway, as `mxv archive -w NAME` finishes it, and deletes the run files of a name that no workspace has and phase's run record and logs of a workspace id that no record holds, as `mxv repair --orphans` deletes them. It leaves the service data of removed workspaces, archives moved aside and the broken records that `mxv list` names `mxv repair NAME` for, and the summary names the space that `mxv repair --orphans` lists and the commands that free it. The disposable pass comes next. The archive pass archives each merged workspace as `mxv sweep` archives it, deleting its docker volumes and updating its board mounts, and then each workspace that has been idle for longer than the config file's `archive_idle`, which is 14d by default and which `archive_idle = "0"` turns off, as `mxv archive` archives it by default, keeping its docker volumes. The archive also deletes browser-test output, as `mxv archive --yes` does; the disposable pass does not. The archive pass never archives a pinned workspace, checks an idle workspace again just before it archives it, and leaves the disposable pass to the workspaces that it does not archive. A workspace whose archive refuses stays, gets the disposable pass, and its row names the refusal and `mxv archive -w NAME`, which names what saves it. `mxv restore NAME` brings an archived workspace back, so --yes allows the archive pass. `mxv clean NAME...` runs the disposable and archive passes for the named workspaces. The run plans every pass and asks one question before it changes anything, and --dry-run lists every pass's rows and deletes and archives nothing. Its merged check still runs `git fetch` of origin, which updates each checkout's remote-tracking branches. --expire runs only the expiry pass, which deletes each finished archive older than the config file's `retain` (30d by default). Set `retain = "0"` to turn off expiry. This deletes archives the same way as `mxv remove --archived NAME --delete-volumes`. It keeps archives that hold commits, uncommitted work, stashes or branches found nowhere else. `--yes` with --expire allows this deletion, which `mxv restore` cannot undo; --all never deletes an archive.
 
-Usage: mxv clean [OPTIONS] <NAME|--all|--over-limit>
+Usage: mxv clean [OPTIONS] <NAME|--all|--over-limit|--expire>
 
 Arguments:
   [NAME]...
@@ -13,10 +13,17 @@ Options:
           Run every pass for every workspace
 
       --over-limit
-          Clean idle workspaces, oldest first, until the disposable directories of every workspace take no more than the config file's max_disposable
+          Clean idle workspaces, oldest first, down to the config file's max_disposable
+          
+          It stops once the disposable directories of every workspace take no more than that.
+
+      --expire
+          Delete each finished archive older than retain in the config file (30d by default), after one question; --all never deletes an archive
 
       --idle <AGE>
-          How long a checkout must go unmodified to count as idle, such as 7d, 36h or 0s; it defaults to the config file's clean_idle, or else 7d
+          How long an idle checkout has been unmodified
+          
+          It is an age such as 7d, 36h or 0s, and defaults to the config file's clean_idle, or else 7d.
 
       --disposable
           With --yes, also delete the paths that only mxv.toml declares disposable
@@ -53,17 +60,21 @@ Examples:
 
 Columns:
   name        The workspace's name.
-  state       `finished` when the run finished an archive that stopped partway, `cleaned` when it deleted the workspace's disposable directories, `archived` when it archived the workspace, `would_finish`, `would_clean` or `would_archive` on a dry run, or `kept`.
-  freed       The bytes that the run freed, measured before and after each deletion, or the bytes that the disposable directories take on a dry run, which is 0 for a workspace that the run kept. For an archived workspace it is the bytes that its directory took. A file with a hard link outside the deleted directory frees nothing.
+  state       `finished` when the run finished an archive that stopped partway, `cleaned` when it deleted the workspace's disposable directories, `archived` when it archived the workspace, `deleted` when it deleted an expired archive for good, `would_finish`, `would_clean`, `would_archive` or `would_delete` on a dry run, or `kept`.
+  freed       The bytes that the run freed, measured before and after each deletion, or the bytes that the disposable directories take on a dry run, which is 0 for a workspace that the run kept. For an archived workspace it is the bytes that its directory took, and for a deleted archive the bytes that its files and its service data took, without its docker volumes. A file with a hard link outside the deleted directory frees nothing.
   disposable  The bytes that the workspace's disposable directories took on disk before the run.
   modified    When a file or directory of the workspace's checkouts outside the disposable directories, or a commit or staged change, last changed, or null when none exists.
-  reason      Why the run kept the workspace's disposable directories, or some of them, or null.
+  reason      Why the run kept the workspace's disposable directories, or some of them, or why it archived the workspace or deleted or kept the archive, or null.
   warnings    Why a checkout's disposable set holds fewer globs than its `mxv.toml` declares, such as an invalid manifest, or null.
 
 Columns that --long adds:
   paths           Each disposable path that the run deleted, or would delete, with its checkout's name in front, such as `app: target/`.
   skipped         Each path that the disposable set matches and that the run kept, with the reason, such as a directory that holds a `.git` entry.
   manifest_paths  The paths of `paths` that only the repository's own `mxv.toml` declares disposable, which the prompt named.
+  volumes         The docker volumes that the run deleted with an expired archive, or would delete.
+  services        The directory of the workspace's service data, such as its local databases, that the run deleted with an expired archive, or would delete, or null when it has none.
+  secrets         How many Keychain items the run deleted with an expired archive, which is 0 on a dry run, because mxv reads no Keychain before it deletes.
+  ignored         The ignored files, such as `app/.env`, that the run deleted with an expired archive, or would delete.
 
 Effects: destructive, idempotent, closed-world.
 Writes: reports each item and exits 1 when any item fails.

@@ -3,8 +3,8 @@
 //! gave, and what the command deletes or allows.
 
 use super::consequences::{
-    FORWARD_ALLOWS, REPAIR_GOES, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes, grant_allows,
-    orphans_goes,
+    FORWARD_ALLOWS, REPAIR_GOES, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes, expiry_goes,
+    grant_allows, orphans_goes,
 };
 use super::{Caller, add_age, chosen};
 use crate::archive::failure::ARCHIVE_GOES;
@@ -67,6 +67,14 @@ impl Caller {
 
     /// Returns the caller of the clean that `args` name.
     pub(super) fn clean(args: &CleanArgs) -> Self {
+        if args.expire {
+            return Self::Deletes {
+                words: chosen(&[(true, "clean"), (true, "--expire")]),
+                goes: expiry_goes(),
+                loses: true,
+                always: None,
+            };
+        }
         if args.over_limit && !args.disposable {
             return Self::Safe;
         }

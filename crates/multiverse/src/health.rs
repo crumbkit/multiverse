@@ -27,7 +27,8 @@ mod orphans;
 mod repair;
 
 pub(crate) use archive_case::{
-    ArchiveCase, ArchiveReading, archive_case, count_as_there, pins_gone, rename_pair,
+    ArchiveCase, ArchiveReading, archive_case, could_be_half, count_as_there, pins_gone,
+    rename_pair,
 };
 pub use archive_case::{Rebuilt, rebuilt, same_workspace};
 pub use orphans::{Orphan, OrphanKind, RUN_RECORD_REMAINS, Swept, UNRECORDED};
@@ -311,7 +312,7 @@ fn unreadable(error: &Error, name: fn(&Path) -> Option<&OsStr>) -> Broken {
 }
 
 /// Returns the path of the record that `error` names.
-fn record_path(error: &Error) -> Option<&Path> {
+pub(crate) fn record_path(error: &Error) -> Option<&Path> {
     match error {
         Error::CorruptRecord { path, .. }
         | Error::NewerRecord { path, .. }
@@ -369,6 +370,6 @@ fn record_path(error: &Error) -> Option<&Path> {
 
 /// Returns the name of the archive whose record is at `path`, which is the
 /// name of the record's directory.
-fn archive_name(path: &Path) -> Option<&OsStr> {
+pub(crate) fn archive_name(path: &Path) -> Option<&OsStr> {
     path.parent().and_then(Path::file_name)
 }

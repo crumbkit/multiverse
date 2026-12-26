@@ -27,8 +27,12 @@ pub(crate) enum CleanState {
     Archived,
     /// A dry run would archive the workspace.
     WouldArchive,
-    /// The run keeps the workspace's disposable directories, for the
-    /// reason that the row gives.
+    /// The run deleted the archive for good, because it had expired.
+    Deleted,
+    /// A dry run would delete the archive for good.
+    WouldDelete,
+    /// The run keeps the workspace's disposable directories, or an archive
+    /// that is older than `retain`, for the reason that the row gives.
     Kept,
 }
 
@@ -41,15 +45,18 @@ pub(crate) struct CleanRow {
     pub(crate) name: String,
     /// `finished` when the run finished an archive that stopped partway,
     /// `cleaned` when it deleted the workspace's disposable directories,
-    /// `archived` when it archived the workspace, `would_finish`,
-    /// `would_clean` or `would_archive` on a dry run, or `kept`.
+    /// `archived` when it archived the workspace, `deleted` when it deleted an
+    /// expired archive for good, `would_finish`, `would_clean`,
+    /// `would_archive` or `would_delete` on a dry run, or `kept`.
     #[row(column)]
     pub(crate) state: CleanState,
     /// The bytes that the run freed, measured before and after each
     /// deletion, or the bytes that the disposable directories take on a dry
     /// run, which is 0 for a workspace that the run kept. For an archived
-    /// workspace it is the bytes that its directory took. A file with a
-    /// hard link outside the deleted directory frees nothing.
+    /// workspace it is the bytes that its directory took, and for a deleted
+    /// archive the bytes that its files and its service data took, without its
+    /// docker volumes. A file with a hard link outside the deleted directory
+    /// frees nothing.
     #[row(column)]
     pub(crate) freed: Size,
     /// The bytes that the workspace's disposable directories took on disk
@@ -62,7 +69,8 @@ pub(crate) struct CleanRow {
     #[row(column)]
     pub(crate) modified: Option<Age>,
     /// Why the run kept the workspace's disposable directories, or some of
-    /// them, or null.
+    /// them, or why it archived the workspace or deleted or kept the archive,
+    /// or null.
     #[row(column)]
     pub(crate) reason: Option<String>,
     /// Why a checkout's disposable set holds fewer globs than its
@@ -81,6 +89,46 @@ pub(crate) struct CleanRow {
     /// declares disposable, which the prompt named.
     #[row(long)]
     pub(super) manifest_paths: Vec<String>,
+    /// The docker volumes that the run deleted with an expired archive, or
+    /// would delete.
+    #[row(long)]
+    pub(super) volumes: Vec<String>,
+    /// The directory of the workspace's service data, such as its local
+    /// databases, that the run deleted with an expired archive, or would
+    /// delete, or null when it has none.
+    #[row(long)]
+    pub(super) services: Option<String>,
+    /// How many Keychain items the run deleted with an expired archive, which
+    /// is 0 on a dry run, because mxv reads no Keychain before it deletes.
+    #[row(long)]
+    pub(super) secrets: usize,
+    /// The ignored files, such as `app/.env`, that the run deleted with an
+    /// expired archive, or would delete.
+    #[row(long)]
+    pub(super) ignored: Vec<String>,
+}
+
+impl CleanRow {
+    /// Returns the row of the archive `name` in `state`, with `reason`, which
+    /// frees nothing.
+    pub(super) const fn of_archive(name: String, state: CleanState, reason: String) -> Self {
+        Self {
+            name,
+            state,
+            freed: Size(0),
+            disposable: Size(0),
+            modified: None,
+            reason: Some(reason),
+            warnings: None,
+            paths: Vec::new(),
+            skipped: Vec::new(),
+            manifest_paths: Vec::new(),
+            volumes: Vec::new(),
+            services: None,
+            secrets: 0,
+            ignored: Vec::new(),
+        }
+    }
 }
 
 /// The note that `mxv clean` prints after its rows: the bytes freed and

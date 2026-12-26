@@ -66,7 +66,7 @@ pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveHook, ArchiveId, ArchiveOptions,
     ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState,
     ArchivedCheckout, ArchivedOrigin, ArchivedRemoval, Archives, DeclaredPaths, EarlierArchive,
-    FileStatus, HOST_ARCHIVE_VERSION, HookError, HostFile, IgnoredEntry, IgnoredKind,
+    FileStatus, HOST_ARCHIVE_VERSION, Held, HookError, HostFile, IgnoredEntry, IgnoredKind,
     IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash, KeptWip, LostPin, MOST_HOST_FILE_BYTES,
     MOST_HOST_FILES, MirrorLoss, NO_HOST_ARCHIVE_VERSION, OLDER_ARCHIVE_VERSION, OtherFiles,
     PortChange, PutBack, RestoreMark, RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned,
@@ -75,9 +75,9 @@ pub use crate::archive::{
     path_is_free,
 };
 pub use crate::backend::{
-    Backend, Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, ListsCheckouts,
-    LocalNames, Operation, OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork,
-    WipCommits, WipTrees,
+    Backend, Changes, Concealed, Head, Hidden, INITIALIZING, KnowsOrigin, LargeFile, Listed,
+    ListsCheckouts, LocalNames, Operation, OriginHeads, Paused, RefHolder, Repository, StashEntry,
+    SubmoduleWork, WipCommits, WipTrees,
 };
 pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
 pub use crate::clone::{Cloned, UNSUPPORTED};
@@ -92,9 +92,9 @@ pub use crate::file_schema::file_schema;
 pub use crate::git::{CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES};
 pub use crate::host::{BadHost, Host, HostName, MOST_HOST_NAME_BYTES, MOST_MANIFEST_FILE_BYTES};
 pub use crate::lifecycle::{
-    ArchiveDeleted, Archived, Finish, FinishDone, Finished, Forget, InUse, Leftovers, Lifecycle,
-    RemovalDone, RemovalStep, RemoveAsked, Removed, RepairDone, Repairing, Restoration, RetireDone,
-    UnfinishedRemoval, VolumesAsked,
+    ArchiveDeleted, Archived, Expired, ExpiryRecords, Finish, FinishDone, Finished, Forget, InUse,
+    Leftovers, Lifecycle, RemovalDone, RemovalStep, RemoveAsked, Removed, RepairDone, Repairing,
+    Restoration, RetireDone, Unexpired, UnfinishedRemoval, VolumesAsked,
 };
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};

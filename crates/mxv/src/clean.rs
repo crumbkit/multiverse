@@ -8,7 +8,8 @@
 //! pass ([`archiving`]) archives each merged workspace as `mxv sweep`
 //! does, and then each workspace idle for longer than `archive_idle`.
 //! `mxv clean NAME...` runs the last two passes for the named workspaces,
-//! and `--over-limit` runs only the disposable pass.
+//! and `--over-limit` runs only the disposable pass. `--expire` runs none of
+//! them and only deletes old archives ([`expiry`]), which no other run does.
 //!
 //! A workspace is idle when none of its units run, no
 //! other process, such as a `cargo build`, a shell or an editor, has its
@@ -23,7 +24,7 @@
 use std::time::Duration;
 
 use crumbkit::{Batch, Document, Run};
-use multiverse::{Error, Git, Workspace, Workspaces, in_quotes};
+use multiverse::in_quotes;
 
 use crate::caller::Caller;
 use crate::cli::CleanArgs;
@@ -31,22 +32,25 @@ use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::proxy::Served;
 use crate::units::Size;
-use crate::verbs::parse_name;
 
 mod archiving;
 mod candidate;
 mod ending;
+mod expiry;
 mod passes;
 mod repair;
 mod row;
+mod selected;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use archiving::Archiving;
 use candidate::Candidate;
 pub(crate) use candidate::Holder;
+pub(crate) use expiry::{Expiry, WITH_EACH, unknown};
 pub(crate) use row::{CleanRow, CleanState};
 use row::{CleanSummary, from_manifest, workspaces_text};
+pub(crate) use selected::record_name;
 
 /// The idle age when neither `--idle` nor the config file's `clean_idle`
 /// sets one: seven days.
@@ -57,7 +61,7 @@ pub(crate) const CLEAN: Document<Batch<CleanRow, crumbkit::Error>> = Document::n
     "mxv",
     "clean",
     1,
-    "Each archive that the run finished, and each workspace that it considered, with the disposable directories it deleted, or whether it archived the workspace, or would on a dry run, and the bytes that this freed, or why it kept the workspace, and a failure for each archive, leftover or workspace that it could not finish, delete or clean.",
+    "Each archive that the run finished or deleted, and each workspace that it considered, with the disposable directories it deleted, or whether it archived the workspace, or would on a dry run, and the bytes that this freed, or why it kept the workspace, and a failure for each archive, leftover or workspace that it could not finish, delete or clean.",
 );
 
 /// Returns the question that `clean` asks before it deletes the paths of
@@ -83,101 +87,6 @@ fn question(picked: &[&Candidate]) -> String {
         ));
     }
     question
-}
-
-/// A workspace that `clean` selected, by its key, or the failure to find or
-/// read it.
-type Selected = (String, Result<Workspace, MxvFailure>);
-
-/// Returns the key of each workspace that `names` selects, with the
-/// workspace or the failure to find or read it: the named ones, in the
-/// order given, or every workspace and every record that mxv cannot read.
-fn selected(workspaces: &Workspaces<Git>, names: &[String]) -> Result<Vec<Selected>, MxvFailure> {
-    if names.is_empty() {
-        let records = workspaces.list()?;
-        let mut found: Vec<Selected> = records
-            .workspaces
-            .into_iter()
-            .map(|workspace| (workspace.name.to_string(), Ok(workspace)))
-            .collect();
-        found.extend(records.problems.into_iter().map(|problem| {
-            let key = record_name(&problem);
-            (key, Err(MxvFailure::from(problem)))
-        }));
-        return Ok(found);
-    }
-    Ok(names
-        .iter()
-        .map(|text| {
-            let found = parse_name(text).and_then(|name| {
-                workspaces.find(&name)?.ok_or(MxvFailure::NotFound {
-                    name: name.to_string(),
-                })
-            });
-            (text.clone(), found)
-        })
-        .collect())
-}
-
-/// Returns the name of the record that `problem` names, without `.json`.
-pub(crate) fn record_name(problem: &Error) -> String {
-    match problem {
-        Error::CorruptRecord { path, .. }
-        | Error::NewerRecord { path, .. }
-        | Error::MismatchedRecord { path, .. }
-        | Error::StateUnreadable { path, .. } => path
-            .file_stem()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        Error::RepositoryNotFound { .. }
-        | Error::NoOrigin { .. }
-        | Error::OriginRefused { .. }
-        | Error::EmptyOrigin { .. }
-        | Error::NoDefaultBranch { .. }
-        | Error::OriginNoBranch { .. }
-        | Error::ProgramMissing { .. }
-        | Error::CommandFailed { .. }
-        | Error::TimedOut { .. }
-        | Error::Unwritable { .. }
-        | Error::Inaccessible { .. }
-        | Error::RecordMissing { .. }
-        | Error::StateChanged { .. }
-        | Error::TransitionRefused { .. }
-        | Error::MismatchedCheckout { .. }
-        | Error::WrongLock { .. }
-        | Error::HostMismatch { .. }
-        | Error::OtherHost { .. }
-        | Error::HostDataTooLarge { .. }
-        | Error::HostHookFailed { .. }
-        | Error::HostFileUnkeepable { .. }
-        | Error::HostFilesTooMany { .. }
-        | Error::HostFileTooLarge { .. }
-        | Error::HostFilesTooLarge { .. }
-        | Error::ArchiveUnfinished { .. }
-        | Error::ProcessUnstartable { .. }
-        | Error::ProcessTable { .. }
-        | Error::UnsupportedOs { .. }
-        | Error::Busy { .. }
-        | Error::GrantsBusy { .. }
-        | Error::DatedNamesTaken { .. }
-        | Error::StoppedRestoreHoldsOtherFiles { .. }
-        | Error::MirrorBusy { .. }
-        | Error::MirrorFetchFailed { .. }
-        | Error::SshRefused { .. }
-        | Error::TemplateInvalid { .. }
-        | Error::TemplateAmbiguous { .. }
-        | Error::ManifestUntrusted { .. }
-        | Error::NoFreePort { .. }
-        | Error::DockerMissing { .. }
-        | Error::DockerComposeMissing { .. }
-        | Error::DockerNoAddressPool { .. }
-        | Error::DockerUnavailable { .. }
-        | Error::DockerFailed { .. }
-        | Error::DockerForeign { .. }
-        | Error::KeychainRefused { .. }
-        | Error::Phase { .. } => String::new(),
-        _ => String::new(),
-    }
 }
 
 /// How much of the disposable directories a run of [`run`] deletes.
@@ -244,6 +153,10 @@ pub(crate) fn clean(
     caller: &Caller,
     served: &mut Served,
 ) -> Result<Batch<CleanRow, crumbkit::Error>, crumbkit::Error> {
+    // No other pass can run with the expiry, and no other command runs it.
+    if args.expire {
+        return expiry::run(output, environment, args.yes, caller);
+    }
     let (limit, archive) = if args.over_limit {
         let config = environment.config()?;
         let limit = config.max_disposable.ok_or(MxvFailure::NoLimit {
@@ -275,7 +188,14 @@ pub(crate) fn clean(
     for result in cleaned.results {
         batch.push(caller.told(result));
     }
-    Ok(batch.note(crate::question::lines(&cleaned.summary)))
+    let mut summary = cleaned.summary;
+    if args.all
+        && let Some(line) = expiry::due_line(environment)
+    {
+        summary.push('\n');
+        summary.push_str(&line);
+    }
+    Ok(batch.note(crate::question::lines(&summary)))
 }
 
 /// Runs the passes that `plan` selects, or reports what they would do on a
@@ -346,6 +266,8 @@ fn rank(result: &Result<CleanRow, crumbkit::Error>) -> u8 {
             CleanState::Finished | CleanState::WouldFinish => 0,
             CleanState::Cleaned | CleanState::WouldClean => 1,
             CleanState::Archived | CleanState::WouldArchive => 2,
+            // Only the expiry, which ranks no row, deletes an archive.
+            CleanState::Deleted | CleanState::WouldDelete => 2,
             CleanState::Kept => 3,
         },
         Err(_) => 3,

@@ -45,6 +45,10 @@
       "description": "How long a workspace goes unmodified before `mxv clean --all` archives it, in the form of `clean_idle`. The default is \"14d\", and \"0\" turns it off.",
       "type": "string"
     },
+    "retain": {
+      "description": "The age from which `mxv clean --expire` deletes a finished archive for good, in the form of `clean_idle`. The default is \"30d\", and \"0\" turns expiry off.",
+      "type": "string"
+    },
     "stop_idle": {
       "description": "How long a running workspace goes unused before `mxv reclaim` may stop it, in the form of `clean_idle`. The default is \"2h\".",
       "type": "string"

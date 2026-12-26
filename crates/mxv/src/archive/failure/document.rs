@@ -64,7 +64,9 @@ impl Failure for ArchiveFailure {
             Self::RenameUnfinished { .. } => ARCHIVE_RENAME_UNFINISHED,
             Self::RecordTooLarge { .. } => ARCHIVE_RECORD_TOO_LARGE,
             Self::VolumesInUse { .. } => ARCHIVE_VOLUMES_IN_USE,
-            Self::Changed { .. } | Self::WorkspaceChanged { .. } => ARCHIVE_CHANGED,
+            Self::Changed { .. } | Self::ExpiryChanged { .. } | Self::WorkspaceChanged { .. } => {
+                ARCHIVE_CHANGED
+            }
             Self::RestoreNotFound { .. } => RESTORE_NOT_FOUND,
             Self::RestoreUnfinished { .. } => RESTORE_UNFINISHED,
             Self::RestoreNameTaken { .. } => RESTORE_NAME_TAKEN,
@@ -96,6 +98,7 @@ impl Failure for ArchiveFailure {
             | Self::PinsGone { name: of, .. }
             | Self::WorkspaceRemoved { name: of }
             | Self::Changed { name: of, .. }
+            | Self::ExpiryChanged { name: of }
             | Self::WorkspaceChanged { name: of, .. }
             | Self::RestoreNotFound { name: of }
             | Self::RestoreUnfinished { name: of, .. } => vec![name(of)],

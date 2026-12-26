@@ -274,7 +274,10 @@ fn disk(
                 CleanState::WouldFinish => ReclaimState::WouldFinish,
                 CleanState::Archived => ReclaimState::Archived,
                 CleanState::WouldArchive => ReclaimState::WouldArchive,
-                CleanState::Kept => ReclaimState::Kept,
+                // No run of a reclaim deletes an archive.
+                CleanState::Kept | CleanState::Deleted | CleanState::WouldDelete => {
+                    ReclaimState::Kept
+                }
             };
             if !matches!(
                 state,

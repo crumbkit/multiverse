@@ -175,6 +175,39 @@ fn the_spring_clean_skill_names_only_commands_mxv_accepts() {
 }
 
 #[test]
+fn the_spring_clean_skill_passes_expire_only_in_the_step_that_needs_the_persons_request() {
+    let text = include_str!("../skills/spring-clean/SKILL.md");
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (before, third) = joined.split_once(" 3. ").unwrap();
+    let (third, after) = third.split_once("## Report").unwrap();
+    assert!(!before.contains("--expire"), "{before}");
+    assert!(!after.contains("--expire"), "{after}");
+    assert!(
+        before.ends_with("`mxv clean --all` deletes no archive. Step 3 deals with archives older than retain, and asks the person first."),
+        "{before}"
+    );
+    for line in [
+        "Run `mxv clean --expire --dry-run` and show the person each archive it would delete, with its age, its size, its docker volumes, its ignored files and its service data, and each archive it keeps, with the reason.",
+        "Say that the secrets saved for the workspace of each archive go too.",
+        "Run `mxv clean --expire --yes` only when the person asked in this session to delete the archives the dry run showed.",
+        "Otherwise, tell the person to run `mxv clean --expire` in their own terminal, where mxv asks them before it deletes the archives.",
+        "Once the person has agreed, run `mxv clean --expire --dry-run` again. When it would delete only archives that the person agreed to, run `mxv clean --expire --yes` directly after it.",
+        "When it would also delete another archive, do not ask again and do not run that command. Run `mxv remove --archived NAME --delete-volumes --yes` for each archive that the person agreed to and that this dry run would delete. Leave the other archive, and name it in your report.",
+        "An archive that the person agreed to and that this dry run keeps stays. Report its reason, and never delete it with `mxv remove --archived`.",
+    ] {
+        assert!(third.contains(line), "{line}: {third}");
+    }
+    assert_eq!(joined.matches("--expire --yes").count(), 2, "{joined}");
+    assert!(!third.contains("ask again before"), "{third}");
+    assert!(
+        after.contains(
+            "name the archives older than retain that wait for the person's yes, and their size"
+        ),
+        "{after}"
+    );
+}
+
+#[test]
 fn the_skill_checks_the_grants_of_the_agents_workspace_and_passes_optional_secrets() {
     let home = home();
 

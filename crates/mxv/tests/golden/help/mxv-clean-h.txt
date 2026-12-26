@@ -1,14 +1,15 @@
 Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones
 
-Usage: mxv clean [OPTIONS] <NAME|--all|--over-limit>
+Usage: mxv clean [OPTIONS] <NAME|--all|--over-limit|--expire>
 
 Arguments:
   [NAME]...  The names of the workspaces to clean, separated by spaces
 
 Options:
       --all         Run every pass for every workspace
-      --over-limit  Clean idle workspaces, oldest first, until the disposable directories of every workspace take no more than the config file's max_disposable
-      --idle <AGE>  How long a checkout must go unmodified to count as idle, such as 7d, 36h or 0s; it defaults to the config file's clean_idle, or else 7d
+      --over-limit  Clean idle workspaces, oldest first, down to the config file's max_disposable
+      --expire      Delete each finished archive older than retain in the config file (30d by default), after one question; --all never deletes an archive
+      --idle <AGE>  How long an idle checkout has been unmodified
       --disposable  With --yes, also delete the paths that only mxv.toml declares disposable
       --dry-run     Report what the command would change, and change nothing
       --yes         Proceed without asking for confirmation

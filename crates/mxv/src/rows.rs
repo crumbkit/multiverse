@@ -13,6 +13,7 @@ use crate::calls;
 use crate::units::Size;
 
 mod archived;
+mod expires;
 mod new;
 mod placed;
 mod process;
@@ -24,6 +25,7 @@ mod status;
 pub(crate) mod tests;
 
 pub(crate) use archived::{deleted_branches, left_directory};
+pub(crate) use expires::Expires;
 pub(crate) use new::NewRow;
 use placed::{KindRow, ManifestRow, PlacedRow};
 pub(crate) use process::{LogLine, PortRow, ProcessRow};
@@ -100,6 +102,11 @@ pub(crate) struct WorkspaceRow {
     /// How long ago the workspace was archived, or null in a row of a
     /// workspace that is not archived.
     archived: Option<Age>,
+    /// The date from which `mxv clean --expire` deletes the archive, or never
+    /// with the reason, or null in a row of a workspace that is not archived
+    /// and of an archive that has not finished, and when mxv cannot read the
+    /// config file.
+    expires: Option<Expires>,
     /// The number of commits of an archived workspace that exist only on
     /// this machine, or null in a row of a workspace that is not archived.
     local_only: Option<u32>,
@@ -148,6 +155,7 @@ impl Row for WorkspaceRow {
         "size",
         "disposable",
         "archived",
+        "expires",
         "local_only",
         "ignored",
         "ignored_bytes",
@@ -174,7 +182,7 @@ fn problem_text(broken: &Broken) -> String {
 }
 
 /// Returns the text of `problem` in the record of `name`.
-fn text_of_problem(problem: &Problem, name: &str) -> String {
+pub(crate) fn text_of_problem(problem: &Problem, name: &str) -> String {
     match problem {
         Problem::Unreadable { reason } => reason.clone(),
         Problem::ArchiveUnfinished => "the archive stopped before it finished".to_owned(),
@@ -263,6 +271,7 @@ impl From<&Workspace> for WorkspaceRow {
             ports: workspace.ports.clone(),
             size: None,
             archived: None,
+            expires: None,
             local_only: None,
             ignored: None,
             ignored_bytes: None,
@@ -292,6 +301,7 @@ impl WorkspaceRow {
             ports: BTreeMap::new(),
             size: None,
             archived: None,
+            expires: None,
             local_only: None,
             ignored: None,
             ignored_bytes: None,
@@ -327,6 +337,12 @@ impl WorkspaceRow {
         self.local_only = Some(u32::try_from(local_only).unwrap_or(u32::MAX));
         self.ignored = Some(u32::try_from(ignored.len()).unwrap_or(u32::MAX));
         self.ignored_bytes = Some(Size(ignored.iter().map(|entry| entry.size).sum()));
+        self
+    }
+
+    /// Returns the row of an archive that expires as `expires` says.
+    pub(crate) fn expiring(mut self, expires: Expires) -> Self {
+        self.expires = Some(expires);
         self
     }
 

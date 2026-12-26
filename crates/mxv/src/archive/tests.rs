@@ -159,6 +159,7 @@ pub(crate) fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
             name: name(),
             given: removal,
         },
+        ArchiveFailure::ExpiryChanged { name: name() },
         ArchiveFailure::WorkspaceChanged {
             name: name(),
             given,
@@ -384,6 +385,10 @@ mxv::archive::volumes_in_use exits 1
 mxv::archive::changed exits 1
   recovery After { repair: "look at the archive that has the name now", then: Run(Call { target: Typed(["remove", "--archived", "triage", "--dry-run"]), slot: None, root: [] }) }
   alternative After { repair: "then check that you can do without what goes, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
+  field name = Text("triage")
+mxv::archive::changed exits 1
+  recovery After { repair: "look at the archives that have expired now", then: Run(Call { target: Typed(["clean", "--expire", "--dry-run"]), slot: None, root: [] }) }
+  alternative After { repair: "then check that you can do without what goes, because the command deletes each archive that its dry run names, with its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain", then: Terminal(Call { target: Typed(["clean", "--expire"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the workspace as it now stands", then: Retry }

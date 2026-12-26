@@ -15,7 +15,7 @@ use crate::repo_url::GitRemote;
 mod listing;
 mod state;
 
-pub use listing::ListsCheckouts;
+pub use listing::{KnowsOrigin, ListsCheckouts};
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames, Operation,
     OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,

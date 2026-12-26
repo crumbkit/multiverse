@@ -5,8 +5,26 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- `mxv clean --expire` deletes each archive older than the config file's new
+  `retain`, which is 30 days unless the file sets it, after one question. `mxv
+  restore` cannot bring such an archive back. `mxv clean --all` deletes no
+  archive and says how many are past `retain`. An archive that holds work found
+  nowhere else never expires. `mxv list --archived` shows when each archive
+  expires.
+  - `mxv clean --json` has the new states `deleted` and `would_delete` and the
+    new fields `volumes`, `ignored`, `services` and `secrets`, and `mxv list --json` the new field
+    `expires`.
+  - multiverse: `Lifecycle::expire_archive`, `unexpired`, `expiry_records` and
+    `archive_bytes`, `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,
+    `KnowsOrigin` and `ArchiveRecords::other_half` are new.
+
 ### Fixed
 
+- `mxv remove --archived` and `mxv restore` refuse while a record that cannot be
+  read could be the other half of a stopped move of the archive to its dated
+  name. Before, a removal deleted the pins and the files of both.
 - The recovery of `mxv::ssh::authentication_failed`, and the reason that a
   fetch gives for refused sign-in details, say to run `ssh -G` for the host to
   see which agent ssh uses, to check that this agent is unlocked and holds a

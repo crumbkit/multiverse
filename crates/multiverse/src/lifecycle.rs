@@ -13,12 +13,14 @@ use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 
 mod archive;
 mod earlier;
+mod expiry;
 mod outcome;
 mod repair;
 #[cfg(test)]
 mod tests;
 mod unfinished;
 
+pub use expiry::{Expired, ExpiryRecords, Unexpired};
 pub use outcome::{
     ArchiveDeleted, Archived, Finish, FinishDone, Finished, RemovalDone, RemoveAsked, Removed,
     RepairDone, Repairing, Restoration, RetireDone, VolumesAsked,

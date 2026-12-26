@@ -69,7 +69,7 @@ pub(super) fn question(archived: &[(&Candidate, &Why)], falls_back: bool) -> Str
 /// What the archive pass did with one workspace.
 pub(super) enum Outcome {
     /// It archived the workspace, or would on a dry run.
-    Archived(CleanRow),
+    Archived(Box<CleanRow>),
     /// It kept the workspace, for this reason, which names the command
     /// that saves it.
     Kept(String),
@@ -97,7 +97,7 @@ pub(super) fn archive(
     if planned {
         let mut row = candidate.row(CleanState::WouldArchive, Some(why.to_string()), now);
         row.freed = Size(candidate.bytes);
-        return Outcome::Archived(row);
+        return Outcome::Archived(Box::new(row));
     }
     if let Why::Idle { after, .. } = why {
         match recheck(environment, workspaces, candidate, *after) {
@@ -131,7 +131,7 @@ pub(super) fn archive(
                 SweepState::AlreadyArchived => Size(0),
                 SweepState::Archived | SweepState::WouldArchive | SweepState::Kept => swept.freed,
             };
-            Outcome::Archived(row)
+            Outcome::Archived(Box::new(row))
         }
         Err(error) => Outcome::Kept(refuses(why, candidate, &error.to_string())),
     }
@@ -191,6 +191,10 @@ pub(super) struct Tally {
     archived: usize,
     /// The bytes that they freed.
     archived_bytes: u64,
+    /// The deleted archives.
+    deleted: usize,
+    /// The bytes that they freed.
+    deleted_bytes: u64,
 }
 
 impl Tally {
@@ -203,6 +207,10 @@ impl Tally {
             CleanState::Archived | CleanState::WouldArchive => {
                 self.archived += 1;
                 self.archived_bytes = self.archived_bytes.saturating_add(row.freed.0);
+            }
+            CleanState::Deleted | CleanState::WouldDelete => {
+                self.deleted += 1;
+                self.deleted_bytes = self.deleted_bytes.saturating_add(row.freed.0);
             }
             CleanState::Finished | CleanState::WouldFinish | CleanState::Kept => {}
         }
@@ -223,6 +231,13 @@ impl Tally {
                 super::workspaces_text(self.archived)
             ));
         }
+        if self.deleted > 0 {
+            parts.push(format!(
+                "{} by deleting {}",
+                Size(self.deleted_bytes),
+                crate::archive::counted(self.deleted, "archive", "archives")
+            ));
+        }
         if derived > 0 {
             parts.push(format!(
                 "{} of run files and logs that no record names",
@@ -232,6 +247,7 @@ impl Tally {
         let total = self
             .cleaned
             .saturating_add(self.archived_bytes)
+            .saturating_add(self.deleted_bytes)
             .saturating_add(derived);
         let frees = if planned { "would free" } else { "freed" };
         let mut text = format!("mxv {frees} {}", Size(total));

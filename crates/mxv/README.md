@@ -242,6 +242,7 @@ clone_on_new = ["node_modules/"]    # the ignored directories that `mxv new` clo
 clean_idle = "7d"                   # the idle age that `mxv clean` waits for
 max_disposable = "50GiB"            # the limit that `mxv clean --over-limit` cleans down to
 archive_idle = "14d"                # the idle age after which `mxv clean --all` archives a workspace; "0" turns it off
+retain = "30d"                      # the age after which `mxv clean --expire` deletes an archive for good; "0" turns it off
 stop_idle = "2h"                    # the idle age that `mxv reclaim` waits for before it stops a workspace
 archive_max_file = "100MiB"         # the largest uncommitted file that `mxv archive` keeps
 ```
@@ -262,6 +263,7 @@ with `mxv::port::exhausted`; a wider range fixes it.
 
 [Disk space](#disk-space) describes `disposable`, `clone_on_new`,
 `clean_idle`, `max_disposable` and `archive_idle`,
+[The expiry of archives](#the-expiry-of-archives) describes `retain`,
 [Freeing memory](#freeing-memory) describes `stop_idle`, and
 [What refuses an archive](#what-refuses-an-archive) describes
 `archive_max_file`.
@@ -3688,10 +3690,13 @@ can be abandoned instead: `mxv repair NAME` deletes its record, pins and tar
 and moves the workspace back to `live`. An archive that refuses abandons
 itself in the same way, as [Lifecycle](#lifecycle) shows.
 
-Archives have no expiry. `mxv clean --all` finishes an archive that stopped
-partway, as `mxv archive -w NAME` does, and never deletes one. `mxv list
---archived` lists them with each one's age and the number of commits that
-exist only on this machine. `mxv remove --archived NAME` deletes an archive,
+An archive stays until you delete it. `mxv clean --all` finishes an archive that
+stopped partway, as `mxv archive -w NAME` does, and never deletes one. Only
+`mxv clean --expire` deletes archives by their age, as
+[The expiry of archives](#the-expiry-of-archives) describes. `mxv list
+--archived` lists them with each one's age, the date from which it expires and
+the number of commits that exist only on this machine. `mxv remove --archived
+NAME` deletes an archive,
 its ignored-files tar and its references. `--delete-volumes` on that command
 deletes its docker volumes first, and its question names them. It fails and
 keeps the archive when docker does not answer, and refuses with
@@ -4141,7 +4146,10 @@ why in `warnings`.
 named workspaces, and `mxv clean --over-limit` runs only the disposable
 pass. The run plans every pass and asks one question before it changes
 anything, and `--yes` answers it; archiving is reversible with
-`mxv restore NAME`, so `--yes` allows it. A dry run prints every pass's rows,
+`mxv restore NAME`, so `--yes` allows it. None of these commands deletes an
+archive. When archives are older than the config file's `retain`,
+`mxv clean --all` prints a last line that counts those that
+`mxv clean --expire` would delete. A dry run prints every pass's rows,
 `would_finish`, `would_clean` and `would_archive`, and deletes and archives
 nothing. Its merged check still runs `git fetch` of origin, which updates each
 checkout's remote-tracking branches. The rows come in the order of the passes,
@@ -4162,6 +4170,88 @@ A script that ran `mxv clean --all --yes` before this pass existed now
 archives idle and merged workspaces too. `archive_idle = "0"` keeps idle
 workspaces, `mxv pin -w NAME` keeps one workspace, and `mxv clean
 --over-limit --yes` deletes only disposable paths.
+
+### The expiry of archives
+
+`mxv clean --expire` deletes each finished archive older than the config file's
+`retain`, for good. `retain` is 30 days unless the file sets it, and
+`retain = "0"` turns the expiry off. The command runs no other pass and takes no
+other selection, and no other command deletes an archive by its age.
+
+An archive goes as `mxv remove --archived NAME --delete-volumes` deletes it: its
+record, its pins, its private tar of ignored files, the workspace's docker
+volumes and service data, and the secrets that mxv saved for it. `mxv restore`
+cannot bring it back. One question names every archive with its age, and below it
+each docker volume, the service data when there is some, and each ignored file
+that goes; of more than ten ignored files of an archive it names five and counts
+the others:
+
+```
+Archived more than 30 days ago, to be deleted for good:
+
+  spike, archived 34 days ago
+    docker volume "phase-2b91.data"
+    service data, such as its local databases
+    ignored file "app/.env"
+
+Secrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.
+
+Delete 1 archive? [y/N]
+```
+
+mxv reads no Keychain before it deletes, so it cannot say beforehand whether an
+archive has saved secrets; afterwards the result counts those that it deleted.
+`--yes` answers the question. With it, and with `--dry-run`, which deletes
+nothing, mxv prints a line for each archive and the same things below it. The
+rows are `deleted` or `would_delete`, with the bytes that the archive's files and
+service data take, and `kept` with the reason. The size of a docker volume is not
+counted.
+
+An archive never expires while it holds work found nowhere else:
+
+- a commit that no branch or tag of origin reaches: of `HEAD`, of another
+  branch, of a tag, of a `refs/worktree/` reference, or one that only a reflog or
+  another reference held;
+- a commit that origin did not hold when the workspace was archived;
+- a tag that names something other than a commit, such as an annotated tag, and
+  that origin does not have;
+- uncommitted work or a stash;
+- loose files that lay in the workspace's folder beside the checkouts;
+- the workspace's own `mxv.toml`, because a person may have edited it.
+
+An archive also stays when a live workspace or another archive has its stable
+id, and so uses its docker volumes and service data; when a restore or a move of
+it stopped, which `mxv repair` finishes; and when mxv cannot read a record or a
+mirror that it needs to decide. Its row says why. mxv checks all of this again
+under the archive's lock just before it deletes anything, and an archive that
+changed after the question stays.
+
+mxv contacts no remote for the decision. It asks the repository's mirror, which
+holds origin's branches and tags as of its last fetch; `mxv new` fetches it. An
+archive of a branch that merged therefore stays until the mirror has fetched the
+merge. A branch that was squashed into another commit and then deleted on origin
+leaves its commits only in the archive, which then never expires. In the other
+direction, commits that origin lost after the mirror's last fetch still count as
+held by origin, so their last copy can go with the archive. Origin loses them
+when somebody deletes a branch without a merge, and when somebody force-pushes
+one, such as after a rebase.
+
+An archive of worktrees is compared with the remote-tracking branches of `origin`
+in your repository. A `git fetch` without `--prune` never removes a deleted branch
+from them, so such a branch counts as held until something prunes it. They can
+also name commits that origin never had: when `remote.origin.pushurl` sends your
+pushes to another repository, or when `origin` was pointed at another URL later.
+
+The name of a local branch, or of a tag that names a commit directly, goes with
+the archive when origin holds the commit.
+
+The age comes from the machine's clock. An archive whose time lies ahead of the
+clock does not expire, and a clock that is set ahead makes archives expire
+early, so read the ages in the question.
+
+`mxv list --archived` shows the date in UTC from which an archive expires in
+`EXPIRES`, or `never` and the reason. When mxv cannot read the config file, it
+lists the archives without that date and a note names the failure.
 
 ### Cleaning idle workspaces
 

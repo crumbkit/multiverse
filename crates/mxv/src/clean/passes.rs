@@ -12,7 +12,8 @@ use super::archiving::{self, Why};
 use super::candidate::{Candidate, Holder, clean_one, measure, picked, within_limit_reason};
 use super::repair::{self, Repairs};
 use super::row::{CleanRow, CleanState, from_manifest, skipped_reason};
-use super::{DEFAULT_IDLE, Limit, Selection, selected};
+use super::selected::selected;
+use super::{DEFAULT_IDLE, Limit, Selection};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -284,7 +285,7 @@ impl Passes {
                 served,
             );
             let row = match outcome {
-                archiving::Outcome::Archived(row) => Ok(row),
+                archiving::Outcome::Archived(row) => Ok(*row),
                 archiving::Outcome::Kept(reason) => {
                     if let Some(holder) = self.unnamed
                         && let Some(Ok(candidate)) = self.entries.get_mut(*index)
