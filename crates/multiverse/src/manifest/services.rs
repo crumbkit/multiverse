@@ -13,8 +13,8 @@ use crate::name::{is_unit_name, quoted};
 use crate::phase_plan::PHASE_SETS;
 use crate::service::native::postgres::PG_PREFIX;
 use crate::service::{
-    AWS_PREFIX, Extension, Service, ServiceKind, ServiceValue, check_resources, is_bucket_name,
-    is_key_name,
+    AWS_PREFIX, Collation, Extension, Service, ServiceKind, ServiceValue, check_resources,
+    is_bucket_name, is_key_name,
 };
 
 mod needs;
@@ -24,7 +24,7 @@ mod resources;
 mod tests;
 
 pub(super) use needs::check_needs;
-use postgres::{check_createdb, check_extensions, check_name};
+use postgres::{check_collation, check_createdb, check_extensions, check_name};
 use resources::{RawQueue, RawTable, check_queue, check_table, names};
 
 /// One service as TOML holds it.
@@ -61,6 +61,12 @@ pub(super) struct RawService {
     /// postgres.
     #[schemars(with = "Option<Vec<Extension>>")]
     extensions: Option<Spanned<Vec<Spanned<String>>>>,
+    /// The order in which the service's database sorts text, as a server with
+    /// the locale of this name sorts it. The default is the order of the
+    /// bytes. It applies when mxv creates the database, and a database that
+    /// exists keeps its order. Only for postgres.
+    #[schemars(with = "Option<String>", extend("enum" = Collation::ALL.map(Collation::as_str)))]
+    collation: Option<Spanned<String>>,
     /// Variables that each process or task that needs the service receives.
     /// A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs,
     /// kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres
@@ -165,6 +171,7 @@ fn check_service(
     let mut checked = Service::new(kind);
     checked.createdb = check_createdb(errors, service, kind, raw.createdb.as_ref())?;
     checked.extensions = check_extensions(errors, service, kind, raw.extensions.as_ref())?;
+    checked.collation = check_collation(errors, service, kind, raw.collation.as_ref())?;
     if let Some(tables) = &raw.tables {
         for (table, raw_table) in tables.get_ref() {
             checked.tables.insert(

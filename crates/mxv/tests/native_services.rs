@@ -3550,3 +3550,183 @@ fn an_up_that_fails_after_it_reached_the_service_warns_of_an_old_pgvector_on_sta
     assert_eq!(document["code"], "mxv::process::exited", "{document}");
     assert_eq!(errors.matches(PGVECTOR_FAULT).count(), 1, "{errors}");
 }
+
+/// Returns the postgres service `db`, whose table also holds `keys`, with
+/// the process `web`, which needs it.
+fn sorted_manifest(keys: &str) -> String {
+    format!(
+        "[service.db]\nkind = \"postgres\"\n{keys}env = {{ DB_URL = \"{{url}}\" }}\n\n{}",
+        saving_process("web", &["db"])
+    )
+}
+
+/// The key that gives a database the order of an `en_US.UTF-8` server.
+const EN_US: &str = "collation = \"en_US.UTF-8\"\n";
+
+/// The query of four names in the order of the database.
+const NAMES: &str = "SELECT string_agg(name, ', ' ORDER BY name) FROM (VALUES ('Beta'), ('(copy of) Alpha'), ('Alpine'), ('Alpha')) names (name)";
+
+/// The answer to [`NAMES`] of a server with the locale `en_US.UTF-8`.
+const AS_EN_US: &str = "Alpha, Alpine, Beta, (copy of) Alpha";
+
+/// The answer to [`NAMES`] in the order of the bytes.
+const BY_BYTES: &str = "(copy of) Alpha, Alpha, Alpine, Beta";
+
+/// How the warning about a database in another order starts.
+const OLD_ORDER: &str = "the database `db` was made before its service named `collation";
+
+#[test]
+fn a_service_with_a_collation_sorts_text_as_an_en_us_server() {
+    let Some(postgres) = postgres_directory("a_service_with_a_collation") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-sorted";
+    setup.workspace(name, &sorted_manifest(EN_US));
+
+    let (exit, document, warned) = up_warning(&setup, name);
+
+    assert_eq!(exit, 0, "{document}");
+    assert!(!warned.contains(OLD_ORDER), "{warned}");
+    let web = as_web(&setup, &postgres, name);
+    assert_eq!(web(NAMES).as_deref(), Ok(AS_EN_US));
+    assert_eq!(
+        web("SELECT lower('\u{c9}T\u{c9}')").as_deref(),
+        Ok("\u{e9}t\u{e9}")
+    );
+    // mxv tells two errors of PostgreSQL apart by their English text.
+    assert_eq!(web("SHOW lc_messages").as_deref(), Ok("C"));
+}
+
+#[test]
+fn naming_a_collation_for_an_existing_database_keeps_its_rows_and_warns_at_each_up() {
+    let Some(postgres) = postgres_directory("naming_a_collation_for_an_existing_database") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-sorted-later";
+    setup.workspace(name, &sorted_manifest(""));
+    let (exit, document, warned) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!warned.contains(OLD_ORDER), "{warned}");
+    let web = as_web(&setup, &postgres, name);
+    web("CREATE TABLE notes (id int); INSERT INTO notes VALUES (7)").unwrap();
+
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        sorted_manifest(EN_US),
+    )
+    .unwrap();
+    let cluster = service_data(&setup, name).join("postgres");
+    for _ in 0..2 {
+        let (exit, document, warned) = up_warning(&setup, name);
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(warned.matches(OLD_ORDER).count(), 1, "{warned}");
+        assert!(warned.contains(&cluster.display().to_string()), "{warned}");
+        assert_eq!(web("SELECT id FROM notes").as_deref(), Ok("7"));
+        assert_eq!(web(NAMES).as_deref(), Ok(BY_BYTES));
+    }
+
+    // The steps that the warning names give the new order.
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    fs::rename(&cluster, setup.root().join("moved")).unwrap();
+    let (exit, document, warned) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!warned.contains(OLD_ORDER), "{warned}");
+    assert_eq!(
+        as_web(&setup, &postgres, name)(NAMES).as_deref(),
+        Ok(AS_EN_US)
+    );
+}
+
+#[test]
+fn removing_a_collation_keeps_the_order_and_the_rows_and_warns_of_nothing() {
+    let Some(postgres) = postgres_directory("removing_a_collation_keeps_the_order") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-sorted-removed";
+    setup.workspace(name, &sorted_manifest(EN_US));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let web = as_web(&setup, &postgres, name);
+    web("CREATE TABLE notes (id int); INSERT INTO notes VALUES (7)").unwrap();
+
+    fs::write(setup.checkout(name).join("mxv.toml"), sorted_manifest("")).unwrap();
+    let (exit, document, warned) = up_warning(&setup, name);
+
+    assert_eq!(exit, 0, "{document}");
+    assert!(!warned.contains("order"), "{warned}");
+    assert_eq!(web(NAMES).as_deref(), Ok(AS_EN_US));
+    assert_eq!(web("SELECT id FROM notes").as_deref(), Ok("7"));
+}
+
+#[test]
+fn a_database_that_the_app_creates_sorts_by_bytes_unless_it_copies_the_services() {
+    let Some(postgres) = postgres_directory("a_database_that_the_app_creates_sorts") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-sorted-suite";
+    setup.workspace(name, &sorted_manifest(&format!("{EN_US}createdb = true\n")));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, password) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let web = as_web(&setup, &postgres, name);
+    // The README gives the last two statements.
+    for (database, end, order) in [
+        ("db_plain", "", BY_BYTES),
+        ("db_copy", " TEMPLATE db", AS_EN_US),
+        (
+            "db_test",
+            " LOCALE_PROVIDER icu ICU_LOCALE 'en-US-u-ka-shifted-kv-symbol' TEMPLATE template0",
+            AS_EN_US,
+        ),
+    ] {
+        web(&format!("CREATE DATABASE {database}{end}")).unwrap();
+        let sorted = run_as(&postgres, &port, "web", database, &password, NAMES);
+        assert_eq!(sorted.as_deref(), Ok(order), "{database}");
+    }
+}
+
+#[test]
+fn a_provisioning_that_ends_before_the_database_creates_it_with_its_order_at_the_next_up() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let Some(postgres) = postgres_directory("a_provisioning_that_ends_before_the_database") else {
+        return;
+    };
+    // A PostgreSQL whose psql, while the file `dies` exists, runs the lines
+    // before the first `CREATE DATABASE` and then fails.
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    for program in ["postgres", "initdb"] {
+        symlink(postgres.join(program), bin.path().join(program)).unwrap();
+    }
+    let dies = bin.path().join("dies");
+    let psql = bin.path().join("psql");
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{dies}' ]; then /usr/bin/sed '/CREATE DATABASE/,$d' | '{real}' \"$@\" || exit; exit 9; fi\nexec '{real}' \"$@\"\n",
+        dies = dies.display(),
+        real = postgres.join("psql").display()
+    );
+    fs::write(&psql, script).unwrap();
+    fs::set_permissions(&psql, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&dies, "").unwrap();
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-pg-sorted-dies";
+    setup.workspace(name, &sorted_manifest(EN_US));
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_exited_naming_the_log(&document, "mxv-provision");
+    assert!(!setup.checkout(name).join("web.env").exists());
+    fs::remove_file(&dies).unwrap();
+    let (exit, document, warned) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!warned.contains(OLD_ORDER), "{warned}");
+    assert_eq!(
+        as_web(&setup, &postgres, name)(NAMES).as_deref(),
+        Ok(AS_EN_US)
+    );
+}

@@ -366,6 +366,13 @@
               ]
             }
           },
+          "collation": {
+            "description": "The order in which the service's database sorts text, as a server with the locale of this name sorts it. The default is the order of the bytes. It applies when mxv creates the database, and a database that exists keeps its order. Only for postgres.",
+            "type": "string",
+            "enum": [
+              "en_US.UTF-8"
+            ]
+          },
           "env": {
             "description": "Variables that each process or task that needs the service receives. A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs, kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres and mysql `{database}`; for smtp `{inbox_url}`; and for a declared resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`, `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written twice. No variable starts with AWS_ or PG, or is PATH or HOME.",
             "type": "object",

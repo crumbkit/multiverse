@@ -21,8 +21,10 @@
 //! takes it from every other owner role. It never drops a role or a
 //! database. Before it creates any database, it renames each database
 //! that a checkout's postgres service had under its former name, as the
-//! `rename` module describes, and it creates the extensions that a service
-//! names last, as the `extensions` module describes. The SQL
+//! `rename` module describes. It creates a database whose service names a
+//! collation with that order of text, as the `collation` module describes,
+//! and it creates the extensions that a service names last, as the
+//! `extensions` module describes. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, sets psql's errors to terse, which print no statement
@@ -39,8 +41,9 @@ use serde::{Deserialize, Serialize};
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::service::native::postgres::{TASK_ROLE, group, identifier, literal};
-use crate::service::{Extension, ServiceKind};
+use crate::service::{Collation, Extension, ServiceKind};
 
+mod collation;
 mod extensions;
 mod rename;
 mod revoke;
@@ -48,6 +51,7 @@ mod run;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use collation::{collations, in_another_order, order_warnings};
 pub(crate) use rename::{existing_databases, warnings as database_warnings};
 pub(crate) use run::provision;
 
@@ -82,6 +86,7 @@ const LOCK_WAIT: &str = "500ms";
 /// the cluster's `lc_messages` is `C`, and because `mxv-provision` runs
 /// with only the variables of the phase plan, which name no `PGOPTIONS`,
 /// so nothing sets another `lc_messages` for the provisioning's session.
+/// The ICU locale of a database with a collation sets no `lc_messages`.
 /// A change that lets the server translate its messages makes such a
 /// commit fail the run in place of retrying it, so that change must also
 /// check `lc_messages` at the start of the run or tell the errors apart
@@ -120,6 +125,11 @@ pub struct PostgresSpec {
     /// workspace that names no extension keeps the plan it had.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, BTreeSet<Extension>>,
+    /// The collation of each database whose postgres service names one. It
+    /// is left out of the argument of `mxv-provision` when empty, so a
+    /// workspace that names no collation keeps the plan it had.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub collations: BTreeMap<String, Collation>,
 }
 
 impl PostgresSpec {
@@ -181,6 +191,7 @@ impl PostgresSpec {
             renamed,
             createdb,
             extensions,
+            collations: collations(manifest),
         })
     }
 
@@ -192,6 +203,7 @@ impl PostgresSpec {
     pub(crate) fn sql(&self, secret: &ServiceSecret) -> String {
         let mut sql = String::new();
         session_settings(&mut sql);
+        collation::try_icu(&self.collations, &mut sql);
         self.revoke_stale(&mut sql);
         rename::rename(&self.renamed, &mut sql);
         let create = |sql: &mut String, statement: String, exists: String| {
@@ -219,8 +231,9 @@ impl PostgresSpec {
             create(
                 &mut sql,
                 format!(
-                    "CREATE DATABASE {name} OWNER {} ALLOW_CONNECTIONS false",
-                    identifier(&owner)
+                    "CREATE DATABASE {name} OWNER {} ALLOW_CONNECTIONS false{}",
+                    identifier(&owner),
+                    collation::order(self.collations.get(database).copied())
                 ),
                 format!(
                     "SELECT FROM pg_database WHERE datname = {}",
