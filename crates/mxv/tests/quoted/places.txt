@@ -263,31 +263,33 @@ multiverse/src/host_binary.rs | value | 1 | program.name
 multiverse/src/host_binary.rs | words | 1 | program.on_error
 multiverse/src/host_binary.rs | words | 4 | run_as
 multiverse/src/host_binary.rs | words | 1 | title
-multiverse/src/lookup.rs | name | 1 | clash.first
-multiverse/src/lookup.rs | name | 1 | clash.name
-multiverse/src/lookup.rs | name | 1 | clash.second
-multiverse/src/lookup.rs | words | 2 | clash.what
-multiverse/src/lookup.rs | words | 1 | crate::manifest::reserved_message(&name, prefix)
-multiverse/src/lookup.rs | name | 3 | name
+multiverse/src/lookup.rs | name | 1 | name
 multiverse/src/lookup.rs | value | 1 | prefix
+multiverse/src/lookup/joined.rs | name | 1 | clash.first
+multiverse/src/lookup/joined.rs | name | 1 | clash.name
+multiverse/src/lookup/joined.rs | name | 1 | clash.second
+multiverse/src/lookup/joined.rs | words | 2 | clash.what
+multiverse/src/lookup/joined.rs | words | 1 | crate::manifest::reserved_message(&name, prefix)
+multiverse/src/lookup/joined.rs | name | 1 | name
+multiverse/src/lookup/secrets.rs | name | 1 | name
 multiverse/src/manifest/check_task.rs | words | 1 | problem
 multiverse/src/manifest/command.rs | words | 1 | article
 multiverse/src/manifest/command.rs | words | 2 | holder
 multiverse/src/manifest/command.rs | words | 2 | key
 multiverse/src/manifest/deployed.rs | words | 1 | &self.text
-multiverse/src/manifest/deployed.rs | value | 1 | crate::lookup::checkout_prefix(folder)
-multiverse/src/manifest/deployed.rs | number | 1 | deployed.line
 multiverse/src/manifest/deployed.rs | number | 1 | first.line
-multiverse/src/manifest/deployed.rs | value | 3 | folder
-multiverse/src/manifest/deployed.rs | words | 1 | hint
-multiverse/src/manifest/deployed.rs | value | 1 | key
-multiverse/src/manifest/deployed.rs | name | 1 | name
-multiverse/src/manifest/deployed.rs | value | 1 | name.strip_prefix(&format!("{}-", crate::lookup::checkout_prefix(folder))) .unwrap_or(name)
 multiverse/src/manifest/deployed.rs | name | 1 | names.join(", ")
-multiverse/src/manifest/deployed.rs | words | 4 | reason
-multiverse/src/manifest/deployed.rs | words | 3 | table_name(&deployed.folder)
-multiverse/src/manifest/deployed.rs | words | 1 | table_name(&other)
-multiverse/src/manifest/deployed.rs | words | 5 | table_name(name)
+multiverse/src/manifest/deployed/check.rs | value | 1 | crate::lookup::checkout_prefix(folder)
+multiverse/src/manifest/deployed/check.rs | number | 1 | deployed.line
+multiverse/src/manifest/deployed/check.rs | value | 3 | folder
+multiverse/src/manifest/deployed/check.rs | words | 1 | hint
+multiverse/src/manifest/deployed/check.rs | value | 1 | key
+multiverse/src/manifest/deployed/check.rs | name | 1 | name
+multiverse/src/manifest/deployed/check.rs | value | 1 | name.strip_prefix(&format!("{}-", crate::lookup::checkout_prefix(folder))) .unwrap_or(name)
+multiverse/src/manifest/deployed/check.rs | words | 4 | reason
+multiverse/src/manifest/deployed/check.rs | words | 3 | table_name(&deployed.folder)
+multiverse/src/manifest/deployed/check.rs | words | 1 | table_name(&other)
+multiverse/src/manifest/deployed/check.rs | words | 5 | table_name(name)
 multiverse/src/manifest/env_value.rs | number | 1 | &number.to_string()
 multiverse/src/manifest/env_value.rs | name | 1 | port
 multiverse/src/manifest/env_value.rs | words | 1 | problem
@@ -388,18 +390,18 @@ multiverse/src/mirror.rs | value | 1 | short
 multiverse/src/mirror.rs | value | 1 | stem
 multiverse/src/name.rs | name | 1 | self.0
 multiverse/src/name.rs | value | 1 | self.0.display()
-multiverse/src/needs.rs | words | 2 | holds
-multiverse/src/needs.rs | words | 2 | key
-multiverse/src/needs.rs | name | 1 | key_name
-multiverse/src/needs.rs | number | 1 | reader.line(&key.span())
-multiverse/src/needs.rs | name | 4 | top.0
-multiverse/src/needs.rs | words | 2 | what
 multiverse/src/needs/check.rs | name | 2 | self.check
 multiverse/src/needs/check.rs | words | 1 | self.name()
 multiverse/src/needs/check.rs | words | 2 | self.reason
 multiverse/src/needs/check.rs | name | 2 | self.unit
 multiverse/src/needs/check.rs | words | 1 | sentences.join("; ")
 multiverse/src/needs/check.rs | name | 1 | variable
+multiverse/src/needs/read.rs | words | 2 | holds
+multiverse/src/needs/read.rs | words | 2 | key
+multiverse/src/needs/read.rs | name | 1 | key_name
+multiverse/src/needs/read.rs | number | 1 | reader.line(&key.span())
+multiverse/src/needs/read.rs | name | 4 | top.0
+multiverse/src/needs/read.rs | words | 2 | what
 multiverse/src/phase_plan.rs | system | 1 | error
 multiverse/src/phase_plan.rs | name | 2 | name
 multiverse/src/phase_plan.rs | name | 1 | unit
@@ -560,19 +562,12 @@ multiverse/src/process.rs | words | 1 | call
 multiverse/src/process.rs | number | 1 | expected
 multiverse/src/process.rs | number | 1 | pid
 multiverse/src/process.rs | number | 1 | written
-multiverse/src/provision.rs | name | 1 | alias
-multiverse/src/provision.rs | words | 1 | attribute
-multiverse/src/provision.rs | system | 2 | error
+multiverse/src/provision.rs | system | 1 | error
 multiverse/src/provision.rs | words | 1 | if *one { "it" } else { "them" }
 multiverse/src/provision.rs | words | 4 | message
-multiverse/src/provision.rs | name | 7 | name
-multiverse/src/provision.rs | words | 14 | resource
-multiverse/src/provision.rs | system | 1 | response.status
-multiverse/src/provision.rs | value | 1 | self.method
-multiverse/src/provision.rs | value | 1 | self.path
-multiverse/src/provision.rs | number | 1 | self.port
+multiverse/src/provision.rs | name | 4 | name
+multiverse/src/provision.rs | words | 4 | resource
 multiverse/src/provision.rs | system | 1 | status
-multiverse/src/provision.rs | words | 1 | value
 multiverse/src/provision.rs | words | 1 | what
 multiverse/src/provision/mysql.rs | value | 2 | host
 multiverse/src/provision/mysql.rs | value | 1 | id
@@ -664,6 +659,17 @@ multiverse/src/provision/postgres/revoke.rs | value | 1 | statements
 multiverse/src/provision/postgres/revoke.rs | value | 1 | then
 multiverse/src/provision/postgres/run.rs | value | 1 | failed
 multiverse/src/provision/postgres/run.rs | value | 1 | spec.databases .iter() .cloned() .collect::<Vec<_>>() .join(", ")
+multiverse/src/provision/request.rs | system | 1 | error
+multiverse/src/provision/request.rs | name | 1 | name
+multiverse/src/provision/request.rs | system | 1 | response.status
+multiverse/src/provision/request.rs | value | 1 | self.method
+multiverse/src/provision/request.rs | value | 1 | self.path
+multiverse/src/provision/request.rs | number | 1 | self.port
+multiverse/src/provision/request.rs | words | 1 | value
+multiverse/src/provision/resources.rs | name | 1 | alias
+multiverse/src/provision/resources.rs | words | 1 | attribute
+multiverse/src/provision/resources.rs | name | 2 | name
+multiverse/src/provision/resources.rs | words | 10 | resource
 multiverse/src/proxy/admin.rs | value | 1 | method
 multiverse/src/proxy/admin.rs | value | 1 | path
 multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTPS_SOCKET).display()
@@ -1894,13 +1900,13 @@ phase/src/select.rs | name | 1 | process
 phase/src/select.rs | name | 2 | self.app
 phase/src/source.rs | name | 1 | &self.0
 phase/src/source.rs | name | 1 | character:?
-phase/src/test_docker.rs | test | 1 | String::from_utf8_lossy(&output.stderr).trim()
 phase/src/test_docker.rs | test | 2 | answer
 phase/src/test_docker.rs | test | 3 | command
-phase/src/test_docker.rs | test | 1 | label
 phase/src/test_docker.rs | test | 3 | name
-phase/src/test_docker.rs | test | 1 | output.status
 phase/src/test_docker.rs | test | 1 | root.display()
+phase/src/test_docker/objects.rs | test | 1 | String::from_utf8_lossy(&output.stderr).trim()
+phase/src/test_docker/objects.rs | test | 1 | label
+phase/src/test_docker/objects.rs | test | 1 | output.status
 services/src/lib.rs | system | 2 | error
 services/src/lib.rs | words | 3 | kind
 services/src/lib.rs | words | 1 | kinds.join(", ")
