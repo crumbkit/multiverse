@@ -808,3 +808,38 @@ fn sweep_and_new_archive_a_workspace_with_test_output_and_delete_it() {
         );
     }
 }
+
+#[test]
+fn sweep_and_new_archive_a_reused_name_and_say_what_the_earlier_archive_is_called_now() {
+    for args in [
+        &["sweep", "--yes"][..],
+        &["new", "fresh", "--repo", "app"][..],
+    ] {
+        let setup = Setup::new();
+        setup.workspace("merged", false, &[]);
+        let (exit, _, stderr) = setup.text(&["archive", "-w", "merged", "--yes"]);
+        assert_eq!(exit, 0, "{stderr}");
+        let (exit, _, stderr) = setup.text(&["new", "merged", "--repo", "app", "--no-sweep"]);
+        assert_eq!(exit, 0, "{stderr}");
+        let checkout = setup.checkout("merged");
+        commit(&checkout, "later.md");
+        git(
+            &checkout,
+            &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+        );
+
+        let (exit, _, stderr) = setup.text(args);
+
+        assert_eq!(exit, 0, "{stderr}");
+        assert!(!checkout.exists(), "{args:?}: {stderr}");
+        let (_, rest) = stderr
+            .split_once("the earlier archive of merged is now merged-")
+            .unwrap_or_else(|| panic!("{args:?}: {stderr}"));
+        let earlier = format!("merged-{}", &rest[.."2026-12-23".len()]);
+        for (name, file) in [("merged", "later.md"), (earlier.as_str(), "merged.md")] {
+            let (exit, _, stderr) = setup.text(&["restore", name, "--yes"]);
+            assert_eq!(exit, 0, "{stderr}");
+            assert!(setup.checkout(name).join(file).exists(), "{name}: {file}");
+        }
+    }
+}

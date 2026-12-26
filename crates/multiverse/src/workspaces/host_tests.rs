@@ -538,7 +538,10 @@ fn a_workspace_created_with_host_data_reads_it_back_after_its_archive_is_renamed
     let archive = example.archive();
     assert_eq!(archive.host.as_ref(), Some(&data));
     let renamed: WorkspaceName = "triage-2".parse().unwrap();
-    example.archives.rename(&archive, &renamed).unwrap();
+    example
+        .archives
+        .rename(&archive, &renamed, crate::archive::no_checkpoint)
+        .unwrap();
 
     let read = example.archives.read(&renamed).unwrap().unwrap();
     assert_eq!(read.host.as_ref(), Some(&data));

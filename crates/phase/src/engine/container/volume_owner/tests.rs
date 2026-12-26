@@ -5,7 +5,8 @@
 
 use std::path::PathBuf;
 
-use super::{HELPER_IMAGE, RunAs, Wanted, chown_args, helper_of, id_args, parse_id, wanted};
+use super::helper::{HELPER_IMAGE, chown_args, helper_of, id_args};
+use super::{RunAs, Wanted, parse_id, wanted};
 use crate::engine::container::names::{Identity, Scope, VolumeKey};
 use crate::error::VolumeOwnerProblem;
 use crate::name::AppName;

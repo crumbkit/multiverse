@@ -46,8 +46,10 @@ multiverse/src/archive/record/kept.rs | value | 1 | place
 multiverse/src/archive/record/read.rs | name | 1 | start
 multiverse/src/archive/restore.rs | name | 1 | archive.name
 multiverse/src/archive/restore.rs | system | 1 | error
+multiverse/src/archive/restore/delete.rs | name | 1 | archive.name
 multiverse/src/archive/restore/delete.rs | value | 1 | dir
 multiverse/src/archive/restore/delete.rs | system | 2 | error
+multiverse/src/archive/restore/delete.rs | name | 1 | other.name
 multiverse/src/archive/restore/delete.rs | value | 1 | rest
 multiverse/src/archive/restore/mirror.rs | words | 1 | archived
 multiverse/src/archive/restore/mirror.rs | value | 1 | branch
@@ -195,6 +197,7 @@ multiverse/src/git/branches.rs | value | 3 | base
 multiverse/src/git/branches.rs | value | 3 | branch
 multiverse/src/git/branches.rs | value | 1 | candidate
 multiverse/src/git/branches.rs | value | 1 | revision
+multiverse/src/git/checkouts.rs | value | 1 | branch
 multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed.rs | value | 1 | email
 multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()
@@ -265,31 +268,33 @@ multiverse/src/host_binary/pinned.rs | number | 1 | floor
 multiverse/src/host_binary/pinned.rs | words | 2 | install
 multiverse/src/host_binary/pinned.rs | words | 1 | platforms.join(", ")
 multiverse/src/host_binary/pinned.rs | words | 1 | title
-multiverse/src/lookup.rs | name | 1 | clash.first
-multiverse/src/lookup.rs | name | 1 | clash.name
-multiverse/src/lookup.rs | name | 1 | clash.second
-multiverse/src/lookup.rs | words | 2 | clash.what
-multiverse/src/lookup.rs | words | 1 | crate::manifest::reserved_message(&name, prefix)
-multiverse/src/lookup.rs | name | 3 | name
+multiverse/src/lookup.rs | name | 1 | name
 multiverse/src/lookup.rs | value | 1 | prefix
+multiverse/src/lookup/joined.rs | name | 1 | clash.first
+multiverse/src/lookup/joined.rs | name | 1 | clash.name
+multiverse/src/lookup/joined.rs | name | 1 | clash.second
+multiverse/src/lookup/joined.rs | words | 2 | clash.what
+multiverse/src/lookup/joined.rs | words | 1 | crate::manifest::reserved_message(&name, prefix)
+multiverse/src/lookup/joined.rs | name | 1 | name
+multiverse/src/lookup/secrets.rs | name | 1 | name
 multiverse/src/manifest/check_task.rs | words | 1 | problem
 multiverse/src/manifest/command.rs | words | 1 | article
 multiverse/src/manifest/command.rs | words | 2 | holder
 multiverse/src/manifest/command.rs | words | 2 | key
 multiverse/src/manifest/deployed.rs | words | 1 | &self.text
-multiverse/src/manifest/deployed.rs | value | 1 | crate::lookup::checkout_prefix(folder)
-multiverse/src/manifest/deployed.rs | number | 1 | deployed.line
 multiverse/src/manifest/deployed.rs | number | 1 | first.line
-multiverse/src/manifest/deployed.rs | value | 3 | folder
-multiverse/src/manifest/deployed.rs | words | 1 | hint
-multiverse/src/manifest/deployed.rs | value | 1 | key
-multiverse/src/manifest/deployed.rs | name | 1 | name
-multiverse/src/manifest/deployed.rs | value | 1 | name.strip_prefix(&format!("{}-", crate::lookup::checkout_prefix(folder))) .unwrap_or(name)
 multiverse/src/manifest/deployed.rs | name | 1 | names.join(", ")
-multiverse/src/manifest/deployed.rs | words | 4 | reason
-multiverse/src/manifest/deployed.rs | words | 3 | table_name(&deployed.folder)
-multiverse/src/manifest/deployed.rs | words | 1 | table_name(&other)
-multiverse/src/manifest/deployed.rs | words | 5 | table_name(name)
+multiverse/src/manifest/deployed/check.rs | value | 1 | crate::lookup::checkout_prefix(folder)
+multiverse/src/manifest/deployed/check.rs | number | 1 | deployed.line
+multiverse/src/manifest/deployed/check.rs | value | 3 | folder
+multiverse/src/manifest/deployed/check.rs | words | 1 | hint
+multiverse/src/manifest/deployed/check.rs | value | 1 | key
+multiverse/src/manifest/deployed/check.rs | name | 1 | name
+multiverse/src/manifest/deployed/check.rs | value | 1 | name.strip_prefix(&format!("{}-", crate::lookup::checkout_prefix(folder))) .unwrap_or(name)
+multiverse/src/manifest/deployed/check.rs | words | 4 | reason
+multiverse/src/manifest/deployed/check.rs | words | 3 | table_name(&deployed.folder)
+multiverse/src/manifest/deployed/check.rs | words | 1 | table_name(&other)
+multiverse/src/manifest/deployed/check.rs | words | 5 | table_name(name)
 multiverse/src/manifest/env_value.rs | number | 1 | &number.to_string()
 multiverse/src/manifest/env_value.rs | name | 1 | port
 multiverse/src/manifest/env_value.rs | words | 1 | problem
@@ -390,18 +395,18 @@ multiverse/src/mirror.rs | value | 1 | short
 multiverse/src/mirror.rs | value | 1 | stem
 multiverse/src/name.rs | name | 1 | self.0
 multiverse/src/name.rs | value | 1 | self.0.display()
-multiverse/src/needs.rs | words | 2 | holds
-multiverse/src/needs.rs | words | 2 | key
-multiverse/src/needs.rs | name | 1 | key_name
-multiverse/src/needs.rs | number | 1 | reader.line(&key.span())
-multiverse/src/needs.rs | name | 4 | top.0
-multiverse/src/needs.rs | words | 2 | what
 multiverse/src/needs/check.rs | name | 2 | self.check
 multiverse/src/needs/check.rs | words | 1 | self.name()
 multiverse/src/needs/check.rs | words | 2 | self.reason
 multiverse/src/needs/check.rs | name | 2 | self.unit
 multiverse/src/needs/check.rs | words | 1 | sentences.join("; ")
 multiverse/src/needs/check.rs | name | 1 | variable
+multiverse/src/needs/read.rs | words | 2 | holds
+multiverse/src/needs/read.rs | words | 2 | key
+multiverse/src/needs/read.rs | name | 1 | key_name
+multiverse/src/needs/read.rs | number | 1 | reader.line(&key.span())
+multiverse/src/needs/read.rs | name | 4 | top.0
+multiverse/src/needs/read.rs | words | 2 | what
 multiverse/src/phase_plan.rs | system | 1 | error
 multiverse/src/phase_plan.rs | name | 2 | name
 multiverse/src/phase_plan.rs | name | 1 | unit
@@ -412,6 +417,7 @@ multiverse/src/phase_plan/host_app.rs | name | 2 | name
 multiverse/src/phase_plan/host_app.rs | name | 2 | variable
 multiverse/src/phase_plan/left_out.rs | name | 1 | self.backend.app()
 multiverse/src/phase_plan/left_out.rs | words | 1 | self.why.message
+multiverse/src/phase_plan/left_out/processes.rs | name | 1 | app
 multiverse/src/phase_plan/names.rs | words | 2 | error
 multiverse/src/phase_plan/names.rs | name | 1 | unit
 multiverse/src/phase_plan/native.rs | name | 1 | port
@@ -564,19 +570,12 @@ multiverse/src/process.rs | words | 1 | call
 multiverse/src/process.rs | number | 1 | expected
 multiverse/src/process.rs | number | 1 | pid
 multiverse/src/process.rs | number | 1 | written
-multiverse/src/provision.rs | name | 1 | alias
-multiverse/src/provision.rs | words | 1 | attribute
-multiverse/src/provision.rs | system | 2 | error
+multiverse/src/provision.rs | system | 1 | error
 multiverse/src/provision.rs | words | 1 | if *one { "it" } else { "them" }
 multiverse/src/provision.rs | words | 4 | message
-multiverse/src/provision.rs | name | 7 | name
-multiverse/src/provision.rs | words | 14 | resource
-multiverse/src/provision.rs | system | 1 | response.status
-multiverse/src/provision.rs | value | 1 | self.method
-multiverse/src/provision.rs | value | 1 | self.path
-multiverse/src/provision.rs | number | 1 | self.port
+multiverse/src/provision.rs | name | 4 | name
+multiverse/src/provision.rs | words | 4 | resource
 multiverse/src/provision.rs | system | 1 | status
-multiverse/src/provision.rs | words | 1 | value
 multiverse/src/provision.rs | words | 1 | what
 multiverse/src/provision/mysql.rs | value | 2 | host
 multiverse/src/provision/mysql.rs | value | 1 | id
@@ -668,6 +667,17 @@ multiverse/src/provision/postgres/revoke.rs | value | 1 | statements
 multiverse/src/provision/postgres/revoke.rs | value | 1 | then
 multiverse/src/provision/postgres/run.rs | value | 1 | failed
 multiverse/src/provision/postgres/run.rs | value | 1 | spec.databases .iter() .cloned() .collect::<Vec<_>>() .join(", ")
+multiverse/src/provision/request.rs | system | 1 | error
+multiverse/src/provision/request.rs | name | 1 | name
+multiverse/src/provision/request.rs | system | 1 | response.status
+multiverse/src/provision/request.rs | value | 1 | self.method
+multiverse/src/provision/request.rs | value | 1 | self.path
+multiverse/src/provision/request.rs | number | 1 | self.port
+multiverse/src/provision/request.rs | words | 1 | value
+multiverse/src/provision/resources.rs | name | 1 | alias
+multiverse/src/provision/resources.rs | words | 1 | attribute
+multiverse/src/provision/resources.rs | name | 2 | name
+multiverse/src/provision/resources.rs | words | 10 | resource
 multiverse/src/proxy/admin.rs | value | 1 | method
 multiverse/src/proxy/admin.rs | value | 1 | path
 multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTPS_SOCKET).display()
@@ -850,6 +860,8 @@ mxv/src/archive.rs | number | 1 | count
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
 mxv/src/archive.rs | words | 1 | rest.join(", ")
+mxv/src/archive/earlier.rs | name | 1 | name
+mxv/src/archive/earlier.rs | name | 1 | to
 mxv/src/archive/failure/asked.rs | words | 12 | at
 mxv/src/archive/failure/asked.rs | words | 1 | git_in( source, &[&"worktree", &"unlock", &path], "", "worktree unlock" )
 mxv/src/archive/failure/asked.rs | words | 1 | git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
@@ -911,19 +923,22 @@ mxv/src/archive/remove.rs | words | 1 | failure
 mxv/src/archive/remove.rs | name | 1 | name
 mxv/src/archive/restore.rs | name | 1 | name
 mxv/src/archive/restore_result.rs | name | 1 | commit
-mxv/src/archive/result.rs | item | 1 | checkout.folder
-mxv/src/archive/result.rs | name | 1 | commit
 mxv/src/archive/result.rs | item | 1 | self.folder
 mxv/src/archive/result.rs | item | 1 | self.path
+mxv/src/archive/result/pins.rs | item | 1 | checkout.folder
+mxv/src/archive/result/pins.rs | item | 1 | commit
 mxv/src/archive/run.rs | words | 1 | &volumes_clause(volumes)
+mxv/src/archive/run.rs | words | 1 | a_yes(&[does], "Archive it?")
 mxv/src/archive/run.rs | words | 1 | and_list(&folders)
 mxv/src/archive/run.rs | number | 1 | counted(count, "ignored file", "ignored files")
 mxv/src/archive/run.rs | name | 1 | name
+mxv/src/archive/run.rs | words | 2 | paths
 mxv/src/archive/run.rs | words | 1 | printable(warning)
 mxv/src/archive/run.rs | name | 1 | running.join(", ")
+mxv/src/archive/run.rs | words | 1 | text
 mxv/src/archive/run.rs | words | 1 | uncommitted.join(", ")
 mxv/src/archive/run.rs | words | 1 | volumes_clause(volumes)
-mxv/src/archive/run.rs | name | 1 | workspace.name
+mxv/src/archive/run.rs | name | 2 | workspace.name
 mxv/src/archive/stopped.rs | words | 1 | &first_deleted(stopped, "that directory")
 mxv/src/archive/stopped.rs | name | 1 | archive.name
 mxv/src/archive/stopped.rs | words | 1 | branch
@@ -950,7 +965,7 @@ mxv/src/archive/text.rs | words | 1 | entry
 mxv/src/archive/text.rs | words | 1 | is
 mxv/src/archive/text.rs | words | 10 | keeps
 mxv/src/archive/text.rs | words | 1 | loses
-mxv/src/archive/text.rs | name | 1 | name
+mxv/src/archive/text.rs | name | 3 | name
 mxv/src/archive/text.rs | words | 1 | noun
 mxv/src/archive/text.rs | words | 1 | orphans.join(", ")
 mxv/src/archive/text.rs | words | 3 | path
@@ -961,6 +976,7 @@ mxv/src/archive/text.rs | value | 1 | self.folder
 mxv/src/archive/text.rs | words | 1 | shown(&self.paths).join(", ")
 mxv/src/archive/text.rs | words | 1 | stops
 mxv/src/archive/text.rs | words | 1 | tag
+mxv/src/archive/text.rs | name | 2 | to
 mxv/src/archive/text.rs | name | 1 | volume
 mxv/src/archive/text.rs | words | 1 | warning
 mxv/src/archive/text.rs | words | 1 | what
@@ -992,14 +1008,15 @@ mxv/src/archive/text/restored.rs | words | 1 | submodule
 mxv/src/archive/text/restored.rs | words | 2 | warning
 mxv/src/archive/text/restored.rs | words | 1 | what.join("; ")
 mxv/src/caller.rs | words | 1 | allows
-mxv/src/caller.rs | value | 1 | archived
-mxv/src/caller.rs | words | 1 | aside
-mxv/src/caller.rs | value | 1 | bytes
 mxv/src/caller.rs | words | 1 | check(goes)
-mxv/src/caller.rs | words | 1 | declared
-mxv/src/caller.rs | words | 2 | disposable_goes(args.disposable)
 mxv/src/caller.rs | words | 2 | goes
-mxv/src/caller.rs | words | 2 | volumes
+mxv/src/caller/consequences.rs | words | 1 | aside
+mxv/src/caller/consequences.rs | words | 1 | declared
+mxv/src/caller/consequences.rs | words | 1 | volumes
+mxv/src/caller/verbs.rs | value | 1 | archived
+mxv/src/caller/verbs.rs | value | 1 | bytes
+mxv/src/caller/verbs.rs | words | 2 | disposable_goes(args.disposable)
+mxv/src/caller/verbs.rs | words | 1 | volumes
 mxv/src/calls.rs | words | 1 | goes
 mxv/src/calls.rs | value | 1 | path.join(" ")
 mxv/src/calls.rs | value | 1 | words.first().map_or("", String::as_str)
@@ -1035,10 +1052,14 @@ mxv/src/clean/candidate.rs | words | 1 | failed.error
 mxv/src/clean/candidate.rs | words | 1 | reason
 mxv/src/clean/candidate.rs | words | 1 | repair
 mxv/src/clean/candidate.rs | name | 1 | running.join(", ")
+mxv/src/clean/ending.rs | name | 1 | name
+mxv/src/clean/ending.rs | words | 2 | paths
+mxv/src/clean/ending.rs | words | 2 | whose
 mxv/src/clean/repair.rs | number | 1 | Size(bytes)
-mxv/src/clean/repair.rs | number | 1 | Size(self.derived_bytes())
+mxv/src/clean/repair.rs | number | 2 | Size(self.derived_bytes())
 mxv/src/clean/repair.rs | words | 1 | archive::and_list(&parts)
 mxv/src/clean/repair.rs | words | 1 | archive::counted(self.broken.len(), "broken record", "broken records")
+mxv/src/clean/repair.rs | name | 1 | name
 mxv/src/clean/repair.rs | name | 1 | self.finish.join(", ")
 mxv/src/clean/row.rs | number | 1 | count
 mxv/src/clean/row.rs | words | 1 | deletes
@@ -1057,19 +1078,19 @@ mxv/src/command.rs | number | 3 | line
 mxv/src/command.rs | name | 1 | placeholder
 mxv/src/command.rs | words | 1 | what
 mxv/src/config.rs | name | 1 | address
-mxv/src/config.rs | number | 2 | first
-mxv/src/config.rs | words | 7 | key
-mxv/src/config.rs | words | 2 | last
 mxv/src/config.rs | words | 2 | name
-mxv/src/config.rs | words | 2 | reason
 mxv/src/config.rs | words | 1 | settings().join(", ")
+mxv/src/config/values.rs | number | 2 | first
+mxv/src/config/values.rs | words | 7 | key
+mxv/src/config/values.rs | words | 2 | last
+mxv/src/config/values.rs | words | 2 | reason
 mxv/src/definition.rs | value | 1 | repo
 mxv/src/definition/build.rs | name | 1 | key.name
 mxv/src/definition/build.rs | words | 1 | kind
 mxv/src/definition/build.rs | value | 1 | kind.as_str()
 mxv/src/definition/build.rs | value | 1 | kind_name(kind)
-mxv/src/definition/build.rs | name | 1 | name
-mxv/src/definition/build.rs | name | 1 | origin
+mxv/src/definition/build/units.rs | name | 1 | name
+mxv/src/definition/build/units.rs | name | 1 | origin
 mxv/src/definition/failure.rs | number | 1 | count
 mxv/src/definition/failure.rs | number | 2 | counted(binds, "bind")
 mxv/src/definition/failure.rs | number | 2 | counted(tables, "table")
@@ -1252,16 +1273,6 @@ mxv/src/grants/waiting.rs | name | 1 | workspace
 mxv/src/grants/waits.rs | name | 1 | asked.variable
 mxv/src/grants/waits.rs | words | 1 | reads(asked, outside)
 mxv/src/grants/waits.rs | words | 1 | words
-mxv/src/lib.rs | name | 1 | app
-mxv/src/lib.rs | system | 2 | error
-mxv/src/lib.rs | name | 2 | failure.code
-mxv/src/lib.rs | words | 2 | failure.message
-mxv/src/lib.rs | number | 3 | line
-mxv/src/lib.rs | number | 1 | listener.address
-mxv/src/lib.rs | number | 1 | listener.kind
-mxv/src/lib.rs | words | 1 | multiverse::printable(warning)
-mxv/src/lib.rs | name | 1 | process
-mxv/src/lib.rs | value | 1 | warning_line(warning)
 mxv/src/mysql.rs | words | 1 | multiverse::serve_mysql(&server)
 mxv/src/mysql.rs | words | 1 | what
 mxv/src/needed.rs | value | 1 | self.origin
@@ -1269,22 +1280,30 @@ mxv/src/needed/row.rs | value | 1 | needed.consumer
 mxv/src/needed/row.rs | value | 2 | other:?
 mxv/src/needed/row.rs | value | 1 | row.consumer
 mxv/src/needed/row.rs | name | 1 | row.need.name
-mxv/src/needs.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"add", &"origin"], EXAMPLE_URL, "remote add origin" )
-mxv/src/needs.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"set-url", &"origin"], EXAMPLE_URL, "remote set-url origin" )
-mxv/src/needs.rs | value | 1 | line
 mxv/src/needs.rs | name | 2 | need.name
-mxv/src/needs.rs | words | 1 | place
-mxv/src/needs.rs | words | 1 | refusal
-mxv/src/needs.rs | name | 1 | self.code
-mxv/src/needs.rs | words | 1 | self.message
-mxv/src/needs.rs | words | 1 | warning.line_text()
+mxv/src/needs/failure.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"add", &"origin"], EXAMPLE_URL, "remote add origin" )
+mxv/src/needs/failure.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"set-url", &"origin"], EXAMPLE_URL, "remote set-url origin" )
+mxv/src/needs/failure.rs | words | 1 | refusal
 mxv/src/needs/met.rs | value | 1 | deployed.folder
+mxv/src/needs/row.rs | value | 1 | line
+mxv/src/needs/row.rs | words | 1 | place
+mxv/src/needs/row.rs | name | 1 | self.code
+mxv/src/needs/row.rs | words | 1 | self.message
+mxv/src/needs/row.rs | words | 1 | warning.line_text()
 mxv/src/next.rs | words | 1 | RemoveFlags::default().goes()
 mxv/src/next.rs | words | 5 | about
 mxv/src/next.rs | words | 1 | first
 mxv/src/next.rs | name | 14 | name
 mxv/src/next.rs | words | 2 | repair
 mxv/src/next.rs | words | 1 | text
+mxv/src/own_apps.rs | name | 1 | app
+mxv/src/own_apps.rs | system | 2 | error
+mxv/src/own_apps.rs | name | 2 | failure.code
+mxv/src/own_apps.rs | words | 2 | failure.message
+mxv/src/own_apps.rs | number | 1 | line
+mxv/src/own_apps.rs | number | 1 | listener.address
+mxv/src/own_apps.rs | number | 1 | listener.kind
+mxv/src/own_apps.rs | name | 1 | process
 mxv/src/postgres.rs | words | 1 | multiverse::serve_postgres(&cluster)
 mxv/src/postgres.rs | words | 1 | what
 mxv/src/preflight.rs | words | 1 | fix
@@ -1393,12 +1412,17 @@ mxv/src/proxy/status.rs | name | 2 | shadowed.by
 mxv/src/proxy/status.rs | name | 1 | shadowed.label
 mxv/src/proxy/status.rs | name | 1 | shadowed.route.workspace
 mxv/src/proxy/status.rs | name | 2 | url
+mxv/src/question/ending.rs | words | 1 | asks
+mxv/src/question/ending.rs | number | 1 | count
+mxv/src/question/ending.rs | words | 1 | does
 mxv/src/question/ending.rs | words | 1 | entry
-mxv/src/question/ending.rs | words | 2 | last
+mxv/src/question/ending.rs | words | 3 | last
 mxv/src/question/ending.rs | number | 2 | left
 mxv/src/question/ending.rs | words | 1 | lines
 mxv/src/question/ending.rs | number | 1 | more
+mxv/src/question/ending.rs | words | 1 | paths
 mxv/src/question/ending.rs | words | 1 | rest(entries.len().saturating_sub(shown))
+mxv/src/question/ending.rs | words | 1 | rest.join(", ")
 mxv/src/reclaim/idle.rs | number | 2 | Age::compact(changed)
 mxv/src/reclaim/idle.rs | number | 2 | Age::compact(named)
 mxv/src/reclaim/idle.rs | number | 2 | idle_age
@@ -1415,34 +1439,35 @@ mxv/src/reclaim/row.rs | number | 1 | self.count
 mxv/src/reclaim/row.rs | words | 1 | verb
 mxv/src/reclaim/row.rs | words | 1 | what
 mxv/src/reclaim/row.rs | name | 1 | workspaces
-mxv/src/repair.rs | words | 1 | and_list(&counts)
-mxv/src/repair.rs | words | 1 | another(repair)
 mxv/src/repair.rs | name | 1 | archive.name
-mxv/src/repair.rs | words | 1 | aside_deletion()
-mxv/src/repair.rs | words | 1 | brings
-mxv/src/repair.rs | words | 4 | clause
-mxv/src/repair.rs | words | 2 | comma
-mxv/src/repair.rs | words | 2 | data
-mxv/src/repair.rs | name | 2 | dated
-mxv/src/repair.rs | words | 1 | deleted
-mxv/src/repair.rs | words | 5 | end
 mxv/src/repair.rs | name | 1 | from
-mxv/src/repair.rs | name | 3 | id
-mxv/src/repair.rs | words | 3 | item
-mxv/src/repair.rs | value | 1 | lines.collect::<String>()
-mxv/src/repair.rs | value | 1 | lines.join("\n")
-mxv/src/repair.rs | words | 1 | made
-mxv/src/repair.rs | words | 1 | moved
-mxv/src/repair.rs | name | 18 | name
-mxv/src/repair.rs | words | 1 | printable(warning)
-mxv/src/repair.rs | words | 3 | reasons
-mxv/src/repair.rs | name | 1 | self.name.as_deref().unwrap_or_default()
-mxv/src/repair.rs | words | 1 | servers
-mxv/src/repair.rs | number | 3 | size
-mxv/src/repair.rs | words | 1 | tar
-mxv/src/repair.rs | words | 1 | undid
-mxv/src/repair.rs | words | 2 | volumes
-mxv/src/repair.rs | words | 5 | what
+mxv/src/repair.rs | name | 6 | name
+mxv/src/repair/orphans.rs | words | 1 | and_list(&counts)
+mxv/src/repair/orphans.rs | words | 4 | clause
+mxv/src/repair/orphans.rs | words | 2 | comma
+mxv/src/repair/orphans.rs | words | 2 | data
+mxv/src/repair/orphans.rs | words | 5 | end
+mxv/src/repair/orphans.rs | name | 3 | id
+mxv/src/repair/orphans.rs | words | 3 | item
+mxv/src/repair/orphans.rs | value | 1 | lines.collect::<String>()
+mxv/src/repair/orphans.rs | words | 3 | reasons
+mxv/src/repair/orphans.rs | name | 1 | self.name.as_deref().unwrap_or_default()
+mxv/src/repair/orphans.rs | words | 1 | servers
+mxv/src/repair/orphans.rs | number | 3 | size
+mxv/src/repair/orphans.rs | words | 2 | volumes
+mxv/src/repair/orphans.rs | words | 5 | what
+mxv/src/repair/result.rs | words | 1 | another(repair)
+mxv/src/repair/result.rs | words | 1 | aside_deletion()
+mxv/src/repair/result.rs | words | 1 | brings
+mxv/src/repair/result.rs | name | 2 | dated
+mxv/src/repair/result.rs | words | 1 | deleted
+mxv/src/repair/result.rs | value | 1 | lines.join("\n")
+mxv/src/repair/result.rs | words | 1 | made
+mxv/src/repair/result.rs | words | 1 | moved
+mxv/src/repair/result.rs | name | 12 | name
+mxv/src/repair/result.rs | words | 1 | printable(warning)
+mxv/src/repair/result.rs | words | 1 | tar
+mxv/src/repair/result.rs | words | 1 | undid
 mxv/src/rows.rs | name | 1 | name
 mxv/src/rows/archived.rs | words | 1 | branch
 mxv/src/rows/archived.rs | words | 8 | deletes
@@ -1615,6 +1640,9 @@ mxv/src/sweep/row.rs | words | 1 | them
 mxv/src/sweep/row.rs | words | 1 | those
 mxv/src/sweep/row.rs | words | 1 | verb
 mxv/src/sweep/row.rs | words | 1 | why
+mxv/src/terminal.rs | number | 2 | line
+mxv/src/terminal.rs | words | 1 | multiverse::printable(warning)
+mxv/src/terminal.rs | value | 1 | warning_line(warning)
 mxv/src/units.rs | name | 1 | name
 mxv/src/units.rs | name | 2 | self.0
 mxv/src/units.rs | number | 1 | tenths % 10
@@ -1622,28 +1650,31 @@ mxv/src/units.rs | number | 1 | tenths / 10
 mxv/src/verbs/ignored.rs | system | 2 | error
 mxv/src/verbs/list.rs | system | 2 | error
 mxv/src/verbs/remove.rs | words | 1 | &crate::archive::volumes_clause(&names)
+mxv/src/verbs/remove.rs | words | 1 | &last_line(&name, &removal)
 mxv/src/verbs/remove.rs | words | 1 | &outside_clause(outside.as_deref().map(printable))
 mxv/src/verbs/remove.rs | words | 1 | &services_clause(services.as_deref())
 mxv/src/verbs/remove.rs | words | 1 | &stash_clause(removal)
+mxv/src/verbs/remove.rs | words | 1 | a_yes(&[does], "Remove it?")
 mxv/src/verbs/remove.rs | words | 1 | crate::rows::stashes(u32::try_from(stashes).unwrap_or(u32::MAX))
-mxv/src/verbs/remove.rs | name | 2 | name
+mxv/src/verbs/remove.rs | name | 3 | name
 mxv/src/verbs/remove.rs | words | 2 | parts
+mxv/src/verbs/remove.rs | words | 2 | paths
 mxv/src/verbs/remove.rs | words | 1 | reason
 mxv/src/verbs/services.rs | words | 1 | multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
 mxv/src/verbs/stopped.rs | name | 3 | name
 phase/src/engine/container/app.rs | value | 1 | byte
-phase/src/engine/container/app.rs | name | 1 | host
-phase/src/engine/container/app.rs | value | 1 | inside
-phase/src/engine/container/app.rs | value | 1 | max
-phase/src/engine/container/app.rs | value | 1 | stop_seconds(grace)
 phase/src/engine/container/app.rs | words | 1 | text
-phase/src/engine/container/app.rs | value | 1 | variable_of(index, variable)
+phase/src/engine/container/app/compose_file.rs | name | 1 | host
+phase/src/engine/container/app/compose_file.rs | value | 1 | inside
+phase/src/engine/container/app/compose_file.rs | value | 1 | max
+phase/src/engine/container/app/compose_file.rs | value | 1 | stop_seconds(grace)
+phase/src/engine/container/app/compose_file.rs | value | 1 | variable_of(index, variable)
 phase/src/engine/container/cli.rs | value | 1 | format(DockerKind::Container)
 phase/src/engine/container/cli.rs | value | 1 | id
 phase/src/engine/container/cli.rs | value | 1 | labels
 phase/src/engine/container/cli.rs | value | 1 | restarts_format(object.identity)
 phase/src/engine/container/cli.rs | value | 1 | secrets:?
-phase/src/engine/container/command.rs | system | 1 | run_cause(&error)
+phase/src/engine/container/command/secret_input.rs | system | 1 | run_cause(&error)
 phase/src/engine/container/compose.rs | value | 1 | &rest[..start]
 phase/src/engine/container/compose.rs | value | 1 | rest
 phase/src/engine/container/compose.rs | value | 1 | service
@@ -1692,26 +1723,27 @@ phase/src/engine/container/runner/volumes.rs | name | 1 | scope.volume_name(key)
 phase/src/engine/container/secrets.rs | value | 4 | dir
 phase/src/engine/container/secrets.rs | value | 1 | seconds
 phase/src/engine/container/secrets.rs | value | 1 | tenths
-phase/src/engine/container/volume_owner.rs | number | 1 | code
-phase/src/engine/container/volume_owner.rs | value | 1 | identity.id
-phase/src/engine/container/volume_owner.rs | value | 1 | identity.labels.key(Label::Role)
-phase/src/engine/container/volume_owner.rs | value | 1 | identity.labels.key(Label::WorkspaceId)
-phase/src/engine/container/volume_owner.rs | value | 1 | label
-phase/src/engine/container/volume_owner.rs | name | 1 | owner
-phase/src/engine/container/volume_owner.rs | system | 1 | ran.status
-phase/src/engine/container/volume_owner.rs | name | 2 | scope.volume_name(key)
-phase/src/engine/container/volume_owner.rs | system | 1 | status
-phase/src/engine/container/volume_owner.rs | value | 1 | value
+phase/src/engine/container/volume_owner/helper.rs | number | 1 | code
+phase/src/engine/container/volume_owner/helper.rs | value | 1 | identity.id
+phase/src/engine/container/volume_owner/helper.rs | value | 1 | identity.labels.key(Label::Role)
+phase/src/engine/container/volume_owner/helper.rs | value | 1 | identity.labels.key(Label::WorkspaceId)
+phase/src/engine/container/volume_owner/helper.rs | value | 1 | label
+phase/src/engine/container/volume_owner/helper.rs | name | 1 | owner
+phase/src/engine/container/volume_owner/helper.rs | system | 1 | ran.status
+phase/src/engine/container/volume_owner/helper.rs | name | 2 | scope.volume_name(key)
+phase/src/engine/container/volume_owner/helper.rs | system | 1 | status
+phase/src/engine/container/volume_owner/helper.rs | value | 1 | value
 phase/src/engine/container/volumes.rs | value | 1 | error
 phase/src/engine/container/volumes.rs | value | 1 | id
 phase/src/engine/container/volumes.rs | value | 1 | labels.key(Label::RunRecord)
 phase/src/engine/container/volumes.rs | value | 2 | labels.key(Label::Volume)
 phase/src/engine/container/volumes.rs | value | 2 | labels.key(Label::WorkspaceId)
 phase/src/engine/exec.rs | name | 1 | app
-phase/src/engine/exec.rs | system | 2 | error
+phase/src/engine/exec.rs | system | 1 | error
 phase/src/engine/exec.rs | name | 1 | process
 phase/src/engine/exec.rs | words | 1 | reason
 phase/src/engine/exec.rs | system | 1 | source
+phase/src/engine/exec/sandbox.rs | system | 1 | error
 phase/src/engine/host.rs | system | 2 | error
 phase/src/engine/host.rs | name | 1 | port
 phase/src/engine/host/listen.rs | system | 1 | error
@@ -1736,16 +1768,17 @@ phase/src/engine/keeper/spec.rs | value | 2 | json
 phase/src/engine/keeper/spec.rs | name | 1 | name
 phase/src/engine/keeper/spec.rs | name | 1 | self.0
 phase/src/engine/keeper/supervise.rs | number | 1 | app.host.pid
-phase/src/engine/keeper/supervise.rs | name | 1 | args.app()
-phase/src/engine/keeper/supervise.rs | name | 1 | args.process()
-phase/src/engine/keeper/supervise.rs | system | 7 | error
-phase/src/engine/keeper/supervise.rs | system | 1 | exit.code()
-phase/src/engine/keeper/supervise.rs | system | 1 | exit:?
-phase/src/engine/keeper/supervise.rs | number | 1 | keeper_group()
+phase/src/engine/keeper/supervise.rs | system | 3 | error
 phase/src/engine/keeper/supervise.rs | number | 1 | pid
 phase/src/engine/keeper/supervise.rs | number | 1 | runs.restarts
 phase/src/engine/keeper/supervise.rs | system | 1 | status
-phase/src/engine/keeper/supervise.rs | number | 1 | std::process::id()
+phase/src/engine/keeper/supervise/start.rs | name | 1 | args.app()
+phase/src/engine/keeper/supervise/start.rs | name | 1 | args.process()
+phase/src/engine/keeper/supervise/start.rs | system | 4 | error
+phase/src/engine/keeper/supervise/start.rs | system | 1 | exit.code()
+phase/src/engine/keeper/supervise/start.rs | system | 1 | exit:?
+phase/src/engine/keeper/supervise/start.rs | number | 1 | keeper_group()
+phase/src/engine/keeper/supervise/start.rs | number | 1 | std::process::id()
 phase/src/engine/probe.rs | number | 1 | code
 phase/src/engine/probe.rs | number | 1 | expected
 phase/src/engine/probe.rs | number | 1 | got
@@ -1766,20 +1799,20 @@ phase/src/env/digest.rs | value | 1 | mode
 phase/src/env/digest.rs | value | 1 | name
 phase/src/env/digest.rs | number | 1 | std::process::id()
 phase/src/env/digest.rs | value | 1 | uid
-phase/src/error.rs | name | 10 | app
-phase/src/error.rs | words | 1 | match self { Self::Release => "phase does not download and verify a release yet", Self::CheckoutBuild => "phase does not build a checkout's program yet", Self::ContainerWorkingDirectory => { "phase does not set a container's working directory yet" } Self::ContainerWithoutImage => "the container app does not run from an image", Self::Oneshot => "phase does not run a oneshot process in a container yet", }
-phase/src/error.rs | words | 1 | match self { Self::Up => "up", Self::Down => "down", Self::Status => "status", Self::Logs => "logs", Self::Sweep => "sweep", Self::Exec => "exec", Self::Restart => "restart", }
-phase/src/error.rs | words | 1 | message
-phase/src/error.rs | name | 1 | object
-phase/src/error.rs | words | 1 | operation
-phase/src/error.rs | name | 6 | process
-phase/src/error.rs | words | 6 | reason
-phase/src/error.rs | words | 1 | said
-phase/src/error.rs | words | 1 | source.message()
-phase/src/error.rs | system | 1 | status
-phase/src/error.rs | words | 1 | target
-phase/src/error.rs | name | 4 | user
-phase/src/error.rs | name | 4 | workspace
+phase/src/error/message.rs | name | 10 | app
+phase/src/error/message.rs | words | 1 | match self { Self::Release => "phase does not download and verify a release yet", Self::CheckoutBuild => "phase does not build a checkout's program yet", Self::ContainerWorkingDirectory => { "phase does not set a container's working directory yet" } Self::ContainerWithoutImage => "the container app does not run from an image", Self::Oneshot => "phase does not run a oneshot process in a container yet", }
+phase/src/error/message.rs | words | 1 | match self { Self::Up => "up", Self::Down => "down", Self::Status => "status", Self::Logs => "logs", Self::Sweep => "sweep", Self::Exec => "exec", Self::Restart => "restart", }
+phase/src/error/message.rs | words | 1 | message
+phase/src/error/message.rs | name | 1 | object
+phase/src/error/message.rs | words | 1 | operation
+phase/src/error/message.rs | name | 6 | process
+phase/src/error/message.rs | words | 6 | reason
+phase/src/error/message.rs | words | 1 | said
+phase/src/error/message.rs | words | 1 | source.message()
+phase/src/error/message.rs | system | 1 | status
+phase/src/error/message.rs | words | 1 | target
+phase/src/error/message.rs | name | 4 | user
+phase/src/error/message.rs | name | 4 | workspace
 phase/src/grants.rs | value | 2 | scope.stem()
 phase/src/grants/file.rs | value | 2 | scope.stem()
 phase/src/grants/growth.rs | name | 2 | app
@@ -1800,21 +1833,24 @@ phase/src/grants/secrets.rs | value | 2 | scope.stem()
 phase/src/grants/secrets.rs | value | 1 | year
 phase/src/logs.rs | name | 2 | app
 phase/src/logs.rs | name | 2 | process
-phase/src/logs.rs | words | 1 | self.message()
+phase/src/logs/line.rs | words | 1 | self.message()
 phase/src/name.rs | name | 2 | &self.0
 phase/src/name.rs | name | 2 | character:?
-phase/src/plan/check.rs | name | 13 | app
+phase/src/plan/check.rs | name | 12 | app
 phase/src/plan/check.rs | name | 1 | depends
 phase/src/plan/check.rs | name | 2 | name
-phase/src/plan/check.rs | name | 1 | other
-phase/src/plan/check.rs | name | 2 | port
+phase/src/plan/check.rs | name | 1 | port
 phase/src/plan/check.rs | words | 4 | problem
-phase/src/plan/check.rs | name | 3 | process
+phase/src/plan/check.rs | name | 2 | process
 phase/src/plan/check.rs | words | 1 | runner
+phase/src/plan/check/permissions.rs | name | 1 | app
+phase/src/plan/check/permissions.rs | name | 1 | other
+phase/src/plan/check/permissions.rs | name | 1 | port
+phase/src/plan/check/permissions.rs | name | 1 | process
 phase/src/plan/check/process_problem.rs | name | 2 | port
 phase/src/plan/check/process_problem.rs | name | 1 | process
 phase/src/plan/check/process_problem.rs | system | 1 | status
-phase/src/plan/probe.rs | text | 1 | &self.0
+phase/src/plan/probe/expectation.rs | text | 1 | &self.0
 phase/src/random.rs | value | 1 | byte
 phase/src/record.rs | name | 1 | &self.0
 phase/src/record/docker/error.rs | value | 1 | line.get(..end).unwrap_or_default()
@@ -1872,13 +1908,13 @@ phase/src/select.rs | name | 1 | process
 phase/src/select.rs | name | 2 | self.app
 phase/src/source.rs | name | 1 | &self.0
 phase/src/source.rs | name | 1 | character:?
-phase/src/test_docker.rs | test | 1 | String::from_utf8_lossy(&output.stderr).trim()
 phase/src/test_docker.rs | test | 2 | answer
 phase/src/test_docker.rs | test | 3 | command
-phase/src/test_docker.rs | test | 1 | label
 phase/src/test_docker.rs | test | 3 | name
-phase/src/test_docker.rs | test | 1 | output.status
 phase/src/test_docker.rs | test | 1 | root.display()
+phase/src/test_docker/objects.rs | test | 1 | String::from_utf8_lossy(&output.stderr).trim()
+phase/src/test_docker/objects.rs | test | 1 | label
+phase/src/test_docker/objects.rs | test | 1 | output.status
 services/src/lib.rs | system | 2 | error
 services/src/lib.rs | words | 3 | kind
 services/src/lib.rs | words | 1 | kinds.join(", ")

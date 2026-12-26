@@ -113,6 +113,14 @@ pub enum ProcessNote {
         /// mxv's sentence, which names the backend's app and why.
         message: String,
     },
+    /// The plan of a task or of a command with no unit left out the host
+    /// process, because its starmap file or a bind in it is refused. A plan
+    /// that starts processes refuses it instead.
+    ProcessLeftOut {
+        /// mxv's sentence, which names the command that prints the refusal and
+        /// holds nothing of the starmap file.
+        message: String,
+    },
     /// The host's PostgreSQL has an extension that a postgres service names in
     /// a version with a known fault. `up` puts it on the server's status each
     /// time it covers the service, also when the server runs already.
@@ -128,8 +136,9 @@ pub enum ProcessNote {
 impl ProcessNote {
     /// Returns the note's sentence, which phase writes for each note but
     /// [`ProcessNote::ProvidedSkipped`], [`ProcessNote::DeployedUnreachable`],
-    /// [`ProcessNote::Unconnected`], [`ProcessNote::ServiceLeftOut`] and
-    /// [`ProcessNote::ExtensionOutdated`], whose sentences mxv writes.
+    /// [`ProcessNote::Unconnected`], [`ProcessNote::ServiceLeftOut`],
+    /// [`ProcessNote::ProcessLeftOut`] and [`ProcessNote::ExtensionOutdated`],
+    /// whose sentences mxv writes.
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
@@ -145,6 +154,7 @@ impl ProcessNote {
             | Self::NotStopped { message, .. }
             | Self::CredentialsKept { message, .. }
             | Self::ServiceLeftOut { message }
+            | Self::ProcessLeftOut { message }
             | Self::ExtensionOutdated { message, .. } => message,
         }
     }

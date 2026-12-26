@@ -396,7 +396,7 @@ pins of the archive were there and it is gone.
 | the archive stopped before it finished, and its workspace was removed | `mxv repair NAME` | Moves the archive aside to `.NAME.<ID>`, because nothing says that every checkout was retired. `mxv repair --orphans --delete-aside` deletes it later. |
 | the archive stopped before it finished, and its pins are gone | `mxv repair NAME` | Moves the archive aside, because a restore could not bring back the commits. |
 | an older archive beside a newer workspace NAME | `mxv repair NAME` | Moves the older archive to the name `NAME-YYYY-MM-DD` and finishes it, or moves it aside when it had not retired every checkout or its pins are gone. |
-| a repair stopped while it moved the archive to its dated name | `mxv repair NAME` of the older name | Finishes the move to the dated name. |
+| mxv stopped while it moved the archive to its dated name | `mxv repair NAME` of the older name | Finishes the move to the dated name. Until then `mxv restore` and `mxv remove --archived` refuse both records, which name the same pins. When the archive had finished, `mxv archive -w NAME` of a newer workspace of the older name finishes the move too. |
 | the restore stopped before it deleted the archive | `mxv repair NAME` | Deletes the archive and its pins, because the workspace holds every commit again. |
 | the restore stopped before it finished, and left what it made | `mxv repair NAME` | Deletes what the `restoring` mark lists and keeps the archive whole, so `mxv restore NAME` can run again. |
 
@@ -890,7 +890,9 @@ service without `postgres` on PATH, mxv leaves it out, starts the rest and
 prints one warning. A task that receives the service fails with
 `mxv::service::binary_missing`. A mise task receives every service, so use
 `--no-services` for one that uses none. `mxv run --no-services` and
-`mxv exec -- COMMAND` need no program: they run and warn.
+`mxv exec -- COMMAND` need no program: they run and warn. A process whose
+starmap file or binds mxv refuses stops no task either: mxv leaves it out and
+prints one line that names it.
 
 `mxv run --no-services TASK` starts and restarts no service and waits for
 none. The task still receives the services' variables. When one of them is
@@ -1278,8 +1280,10 @@ manifest does not have, a port the unit does not have, or no port of a unit
 that listens on none, a need that cannot be used, and a bind with a
 qualifier other than `process`, `app`, `port` and `need` or with both
 `process` and `app`, fails with `mxv::manifest::provided_unknown` before any build runs
-and before any unit starts. mxv checks the starmap file of every selected
-host process first, and one failure lists every such bind, so a person who
+and before any unit starts. `mxv up`, `mxv restart` and `mxv exec UNIT` give
+that failure. `mxv run TASK` and `mxv exec -- COMMAND` start no process, so
+they leave the process out and run, as described below. mxv checks the starmap
+file of every selected host process first, and one failure lists every such bind, so a person who
 lacks three checkouts learns of all three from one `up`. The field `binds`
 holds one object per bind, in the order of the process and then the
 variable, each with `unit`, the process whose file holds the bind,
@@ -1341,6 +1345,16 @@ and its variable's name are never printed. The recovery asks the reader to
 open the file at each line that the message names, and names no command,
 because `starmap check` quotes the value of each problem it reports. That
 failure is reported alone, and lists no bind.
+
+`mxv run TASK` and `mxv exec -- COMMAND` receive nothing from a process, so a
+refused bind or starmap file stops neither. They leave the process out and
+print one line on standard error:
+``info: server: left out of this command, because its variables cannot be
+resolved; `mxv up server` says why``. The workspace keeps the process's ports,
+the command still receives them, and a process that already runs keeps running.
+A command that calls the process finds nothing listening unless it runs. A task
+that lists `secrets` still fails with `mxv::manifest::starmap_invalid` when the
+starmap file that declares them does not parse.
 
 A provided bind adds no start ordering: the process can start before the
 unit it names listens. A process that needs that unit up first still names
@@ -1607,6 +1621,8 @@ workspace that has never run a container.
   readiness port. Docker's port proxy accepts a connection before anything
   in the container listens, so phase counts the port as answering only
   when a connection stays open for 0.3 seconds or the container sends data.
+  The container is ready once docker, asked after that answer, says that it
+  still runs.
   When the container stops first, `up` fails with `mxv::process::exited`
   and its exit code; when it misses its timeout, `up` fails with
   `mxv::process::not_ready`. Either way, and after any other failure, `up`
@@ -3664,6 +3680,20 @@ makes a directory such as a 0700 `secrets/` with the default mode, usually
 0755, though each file inside it gets its own kept mode back. Set the
 directory's mode again after a restore if it matters.
 
+You can use the name of an archived workspace again. When `mxv archive` then
+archives the newer workspace, the earlier archive takes the name
+`NAME-YYYY-MM-DD`, from the day it was archived, in UTC, or that name with `-2`
+and on when a workspace, an archive or a directory has it. mxv never overwrites
+an archive. The result says "The earlier archive of NAME is now
+NAME-2026-12-23.", and `earlier_archive` holds the name in its JSON. A dry run
+names the move and makes none. `mxv restore NAME` brings the newest workspace
+back, and `mxv restore NAME-2026-12-23` the earlier one, under that name. Two
+worktree archives of one repository on the same branch cannot stand side by
+side: rename the branch before you restore the second one.
+`mxv sweep`, `mxv new`, `mxv clean` and `mxv reclaim` move an earlier archive
+in the same way and say so on standard error. The move comes before mxv stops
+any unit, so an archive that then fails can have made it, and says so too.
+
 An archive keeps three things in git. Each checkout's git state stays reachable
 through references below `refs/mxv/archives/<archive id>/<folder>/`, called
 pins, in the worktree's repository or the clone's mirror:
@@ -3696,11 +3726,19 @@ them instead. With `--delete-volumes`, the question of an archive names the
 docker volumes that it deletes, whether the archive is new or an unfinished
 one that a second run finishes.
 
+The question of an archive ends with what a yes does, such as "A yes archives
+the workspace triage and deletes 14 paths that only a mxv.toml declares
+disposable. Archive it?", so a long list never moves the name off the screen.
+The questions of `mxv remove NAME` and `mxv clean` end in the same way. That of
+`mxv clean` gives the number of workspaces when there are several, and does
+not count a path that the archive of a workspace keeps.
+
 `mxv archive` holds the workspace's lock only while it plans. It releases the
 lock before it asks, then takes it again, plans again and compares what it
 finds with what the question named. When a unit runs that the question did
-not name, when docker holds a volume that it did not name, or when the
-archive that it would finish is another one, it changes nothing and fails with
+not name, when docker holds a volume that it did not name, when the dated
+name for an earlier archive was taken meanwhile, or when the archive that it
+would finish is another one, it changes nothing and fails with
 `mxv::archive::changed`; run `mxv archive` again to be asked about the
 workspace as it now stands. An archive that stopped before it finished is
 finished by running `mxv archive -w NAME` again, and a finished archive
@@ -3775,10 +3813,14 @@ no commit. The next step is the repair of what mxv found, such as the
 of a locked one. mxv names a git command only where it has read that the
 command works and loses nothing, and otherwise says what to put back.
 
-An archive whose name another archive holds refuses with
-`mxv::archive::name_taken`. The next step depends on that archive. For a
-finished archive of an older workspace, a person looks at it with `mxv remove
---archived NAME --dry-run` and deletes it without `--dry-run`. For an archive
+A finished archive of an earlier workspace does not keep a workspace of its
+name from being archived: it takes a dated name first, as [Archiving a
+workspace](#archiving-a-workspace) says. Any other archive that holds the name
+refuses with `mxv::archive::name_taken`, and so does one that an older mxv
+wrote without the workspace's stable id, or whose 99 dated names are all taken.
+The next step depends on that archive. For a finished one, a person looks at it
+with `mxv remove --archived NAME --dry-run` and deletes it without
+`--dry-run`. For an archive
 that a stopped restore left, a person runs `mxv restore NAME`, which deletes
 the archive, after its dry run. For one that has not finished, the step is
 `mxv repair NAME`.
@@ -4436,8 +4478,8 @@ folder.
 
 ## Environment
 
-mxv depends on these variables, and `VARIABLES` in `src/environment.rs`
-holds the same catalog. mxv finds the base directories with etcetera's base
+mxv depends on these variables, and `VARIABLES` in
+`src/environment/variables.rs` holds the same catalog. mxv finds the base directories with etcetera's base
 strategy, as crumbkit does, so an `XDG_*_HOME` variable that is unset, empty
 or relative falls back to its default below the home directory.
 

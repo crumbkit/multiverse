@@ -1,7 +1,9 @@
 //! `mxv remove --archived`, which deletes an archive with its pins.
 
 use crumbkit::{Prose, Run};
-use multiverse::{Archive, ArchiveDeleted, ArchiveState, Lifecycle, Volumes, VolumesAsked};
+use multiverse::{
+    Archive, ArchiveDeleted, ArchiveState, Lifecycle, Volumes, VolumesAsked, WorkspaceName,
+};
 
 use super::failure::{Asked, Given};
 use super::{ArchiveFailure, archives, stopped, volumes_clause};
@@ -38,6 +40,10 @@ pub(crate) fn remove(
             lost: asked.lost(),
         }
         .into());
+    }
+    // The other record of a move that stopped names the same pins and tar.
+    if let Some(other) = records.other_half(&archive).map_err(MxvFailure::from)? {
+        return Err(half_moved(&name, &other).into());
     }
     let runs = environment.runs()?;
     // The archive's record holds the last copy of the workspace's stable
@@ -108,6 +114,7 @@ pub(crate) fn remove(
                 &name, &path, true, false,
             )))
         }
+        ArchiveDeleted::HalfMoved(other) => Err(half_moved(&name, &other).into()),
         ArchiveDeleted::VolumesInUse(workspace) => Err(ArchiveFailure::VolumesInUse {
             name: name.to_string(),
             workspace: workspace.to_string(),
@@ -119,6 +126,15 @@ pub(crate) fn remove(
             name: name.to_string(),
         }
         .into()),
+    }
+}
+
+/// Returns the failure of the removal of the archive `name`, whose move to a
+/// dated name stopped and left the record `other` of the same archive.
+fn half_moved(name: &WorkspaceName, other: &Archive) -> ArchiveFailure {
+    ArchiveFailure::RenameUnfinished {
+        name: name.to_string(),
+        other: other.name.to_string(),
     }
 }
 

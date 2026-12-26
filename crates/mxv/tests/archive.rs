@@ -10,6 +10,8 @@
 
 #[path = "support/grants.rs"]
 mod grants;
+#[path = "archive/reused_name.rs"]
+mod reused_name;
 #[path = "support/ssh.rs"]
 mod ssh;
 #[path = "support/git.rs"]
@@ -907,20 +909,6 @@ fn a_dry_run_of_a_restore_rerun_syncs_nothing() {
 }
 
 #[test]
-fn an_archive_refuses_while_a_name_is_taken_by_another_archive() {
-    let setup = Setup::new();
-    setup.archive();
-    let (exit, document) = setup.run(&["new", "triage", "--repo", "app"]);
-    assert_eq!(exit, 0, "{document}");
-    let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::archive::name_taken");
-    let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::restore::name_taken");
-}
-
-#[test]
 fn a_shell_that_stands_in_the_workspace_does_not_refuse_its_own_archive() {
     let setup = Setup::new();
     let (exit, out) = setup.sh("mxv archive --yes; echo done");
@@ -1242,7 +1230,7 @@ fn a_stopped_rename_with_no_workspace_left_is_finished_by_mxv_repair_of_either_n
             assert_eq!(document["total"], 2, "{args:?}: {document}");
             for row in document["data"].as_array().unwrap() {
                 assert_eq!(
-                    row["problem"], "a repair stopped while it moved the archive to its dated name",
+                    row["problem"], "mxv stopped while it moved the archive to its dated name",
                     "{document}"
                 );
                 assert_eq!(row["repair"], "mxv repair triage", "{document}");

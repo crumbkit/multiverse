@@ -13,6 +13,7 @@ use crate::environment::Environment;
 use crate::failures::unfinished::RemoveUnfinished;
 use crate::failures::{MxvFailure, RemoveFlags};
 use crate::processes;
+use crate::question::ending::{a_yes, declared_paths};
 use crate::rows::RemovalResult;
 use crate::run_failures::RunFailure;
 
@@ -76,6 +77,16 @@ fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool
     };
     question.push_str(&stash_clause(removal));
     question
+}
+
+/// Returns the last line of the question of `removal` of the workspace
+/// `name`, after a line feed. It counts the paths that only a repository's
+/// mxv.toml declares disposable, which a yes deletes with `--force` too.
+fn last_line(name: &WorkspaceName, removal: &Removal) -> String {
+    let paths = declared_paths(removal.manifest.len())
+        .map_or_else(String::new, |paths| format!(" and {paths}"));
+    let does = format!("deletes the workspace {name}{paths}");
+    format!("\n{}", a_yes(&[does], "Remove it?"))
 }
 
 /// Returns the sentence of a removal's question that names the process
@@ -184,6 +195,7 @@ pub(crate) fn remove(
     if args.delete_volumes {
         question.push_str(&crate::archive::volumes_clause(&names));
     }
+    question.push_str(&last_line(&name, &removal));
     crate::question::confirm(output, args.yes, &question)?;
     let runs = environment.runs()?;
     let archives = crate::archive::archives(environment)?;

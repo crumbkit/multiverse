@@ -101,7 +101,8 @@ impl<B: Backend> Workspaces<B> {
     /// made it and something is at its path, and when the mark was written
     /// before the restore made the directory and an empty one is there. A
     /// branch is listed when the mark says that the restore created it and
-    /// it still points at the archived commit. Both are empty without a
+    /// it still points at the archived commit and nothing else uses it: no
+    /// other checkout is on it, and no other workspace names it. Both are empty without a
     /// mark, and while a workspace has the archive's name, because nothing
     /// is undone then.
     ///
@@ -120,10 +121,14 @@ impl<B: Backend> Workspaces<B> {
         }
         refuse_other_files(archive, &self.host)?;
         let mut branches = Vec::new();
-        for (checkout, start) in archive.checkouts.iter().zip(&made.branches) {
+        let checkouts = archive.workspace_checkouts();
+        for (checkout, start) in checkouts.iter().zip(&made.branches) {
             let Some(start) = start else {
                 continue;
             };
+            if self.branch_in_use(&archive.name, checkout)? {
+                continue;
+            }
             let (repository, branch) = (&checkout.source, &checkout.branch);
             if self.backend.branch_tip(repository, branch)?.as_ref() == Some(start) {
                 branches.push(StoppedBranch {
@@ -212,6 +217,16 @@ impl<B: Backend> Workspaces<B> {
                 *start = None;
             }
         }
+        // A restore counts on a kept reference that it finds and records
+        // nothing about it, so one stays while another live workspace has a
+        // worktree of the repository.
+        let mut refs = Vec::new();
+        for (repository, reference) in std::mem::take(&mut made.refs) {
+            if self.sharing(&archive.name, &repository)?.is_empty() {
+                refs.push((repository, reference));
+            }
+        }
+        made.refs = refs;
         made.record_not_ours = true;
         let workspace = archive.workspace().finished().with_host(&self.host);
         let mut clean = self.unmake(archive, &workspace, &made);

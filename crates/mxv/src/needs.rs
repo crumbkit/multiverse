@@ -18,35 +18,31 @@
 //! for the program of a process that phase's "could not start" message
 //! names when `mxv up` cannot find it.
 
-use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
-use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row, Run};
-use multiverse::in_quotes;
+use crumbkit::{Batch, Document, Run};
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{
     Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
 };
-use schemars::JsonSchema;
-use serde::Serialize;
 
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::failures::origin::repository_origin_recovery;
-use crate::failures::steps::retry_after;
 use crate::run_failures::RunFailure;
 
+mod failure;
 pub(crate) mod met;
+mod row;
 #[cfg(test)]
 mod tests;
 
-/// The code of a directory that is missing or outside any git checkout.
-pub const NEEDS_NOT_A_CHECKOUT: Code = Code::from_spelling("mxv::needs::not_a_checkout");
-/// The code of a checkout whose `origin` remote is missing or names no
-/// hosted repository.
-pub const NEEDS_NO_ORIGIN: Code = Code::from_spelling("mxv::needs::no_origin");
+pub use self::failure::{NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT};
+pub(crate) use self::failure::{NeedsFailure, origin_missing, origin_not_hosted};
+pub(crate) use self::row::{NeedRow, NeedsRow, WarningRow};
+use self::row::{ProvideKind, ProvideRow, VariableRow};
+
 /// The code of the warning of a top-level table that mxv ignores although
 /// its name is close to one of mxv's own, such as `[need.x]`.
 const IGNORED_TABLE: &str = "mxv::manifest::ignored_table";
@@ -78,252 +74,6 @@ pub(crate) const NEEDS: Document<Batch<NeedsRow, crumbkit::Error>> = Document::n
     1,
     "Each checkout's origin key, its needs with the starmap variables that bind each one, what a need's from can name in it, and each table that the parser refused, and a failure for each directory that mxv cannot read.",
 );
-
-/// A failure of `mxv needs` for one directory.
-#[derive(Debug, Failure)]
-pub(crate) enum NeedsFailure {
-    /// The directory is missing or outside any git checkout.
-    #[failure(
-        code = NEEDS_NOT_A_CHECKOUT,
-        hint = "pass --repo a directory inside a git checkout",
-        field(dir = dir)
-    )]
-    NotACheckout {
-        /// The directory, made absolute.
-        dir: String,
-    },
-    /// The checkout has no `origin` remote, or its URL names no hosted
-    /// repository, such as a path on this machine.
-    #[failure(
-        code = NEEDS_NO_ORIGIN,
-        recovery = origin_missing(dir),
-        field(dir = dir)
-    )]
-    NoOrigin {
-        /// The checkout's top directory.
-        dir: String,
-    },
-    /// The checkout's `origin` remote exists, but mxv refuses its URL, such
-    /// as one with a query, or it names no hosted repository, such as a
-    /// path on this machine.
-    #[failure(
-        code = NEEDS_NO_ORIGIN,
-        recovery = origin_not_hosted(dir, *refusal),
-        field(dir = dir)
-    )]
-    OriginNotHosted {
-        /// The checkout's top directory.
-        dir: String,
-        /// Why mxv refuses the URL, or `None` for a URL that mxv reads but
-        /// that names no hosted repository. It holds no part of the URL.
-        refusal: Option<RepoUrlError>,
-    },
-}
-
-/// Returns what to do about the checkout `dir`, which has no `origin`.
-pub(crate) fn origin_missing(dir: &str) -> Recovery {
-    retry_after(format!(
-        "give the checkout an origin remote with a hosted URL, such as {}",
-        crate::command::git_in(
-            Path::new(dir),
-            &[&"remote", &"add", &"origin"],
-            EXAMPLE_URL,
-            "remote add origin"
-        )
-    ))
-}
-
-/// Returns what to do about the `origin` of the checkout `dir`, which
-/// exists, so the step changes it with `git remote set-url`.
-pub(crate) fn origin_not_hosted(dir: &str, refusal: Option<RepoUrlError>) -> Recovery {
-    match refusal {
-        Some(refusal) => repository_origin_recovery(Path::new(dir), refusal),
-        None => retry_after(format!(
-            "set the checkout's origin to a hosted URL, such as with {}",
-            crate::command::git_in(
-                Path::new(dir),
-                &[&"remote", &"set-url", &"origin"],
-                EXAMPLE_URL,
-                "remote set-url origin"
-            )
-        )),
-    }
-}
-
-/// The hosted URL that the hints of [`origin_missing`] and
-/// [`origin_not_hosted`] give as an example, after the command.
-const EXAMPLE_URL: &str = "https://github.com/<owner>/<repository>";
-
-impl fmt::Display for NeedsFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotACheckout { dir } => write!(
-                formatter,
-                "{} is missing or is outside any git checkout, so mxv reads no needs from it",
-                in_quotes(dir)
-            ),
-            Self::OriginNotHosted {
-                dir,
-                refusal: Some(refusal),
-            } => write!(
-                formatter,
-                "the origin of the checkout {} is a URL {refusal}, so mxv cannot give its origin key",
-                in_quotes(dir)
-            ),
-            Self::NoOrigin { dir } | Self::OriginNotHosted { dir, refusal: None } => write!(
-                formatter,
-                "the checkout {} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot give its origin key",
-                in_quotes(dir)
-            ),
-        }
-    }
-}
-
-impl std::error::Error for NeedsFailure {}
-
-/// One checkout, as `needs` prints it.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct NeedsRow {
-    /// The directory as --repo gave it, made absolute.
-    dir: String,
-    /// The checkout's origin key, such as `github.com/acme/harness`: the
-    /// host and path of its `origin` remote, with no scheme, user name,
-    /// password or `.git`.
-    origin: String,
-    /// Each `[needs.<name>]` table of the checkout's `mxv.toml`, in name
-    /// order.
-    needs: Vec<NeedRow>,
-    /// Each port, route, unit and socket that a need's `from` can name in
-    /// this checkout.
-    provides: Vec<ProvideRow>,
-    /// Each `[needs.*]` or `[provides.*]` table that the parser refused,
-    /// each top-level table that mxv ignores although its name is close to
-    /// one of mxv's own, and the checkout's own `[deployed.*]` tables,
-    /// which mxv ignores, in the order of their lines.
-    warnings: Vec<WarningRow>,
-}
-
-/// One need of a checkout.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct NeedRow {
-    /// The need's table name.
-    pub(crate) name: String,
-    /// The origin key of the repository that provides the need, or absent
-    /// when a contract names the provider.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) repo: Option<String>,
-    /// The contract that names the provider, or absent when a repository
-    /// does.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) contract: Option<String>,
-    /// The port, route, unit or socket of the provider that the need uses.
-    pub(crate) from: String,
-    /// The file of the table, relative to the checkout.
-    file: String,
-    /// The line, counted from 1, of the table's name.
-    line: usize,
-    /// Each provided variable of the starmap files of the checkout's
-    /// processes whose bind names the need.
-    variables: Vec<VariableRow>,
-}
-
-/// A provided variable whose bind names a need.
-#[derive(Debug, Serialize, JsonSchema)]
-struct VariableRow {
-    /// The variable.
-    name: String,
-    /// The process whose starmap file declares the variable.
-    unit: String,
-    /// The starmap file, relative to the checkout.
-    file: String,
-    /// Whether the starmap file requires the variable in local mode.
-    required: bool,
-}
-
-/// What a need's `from` can name.
-#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum ProvideKind {
-    /// A named port of the manifest.
-    Port,
-    /// A port that the proxy serves at a stable host name.
-    Route,
-    /// A process or container.
-    Unit,
-    /// A socket of a `[provides.<name>]` table.
-    Socket,
-}
-
-/// One thing that a need's `from` can name in a checkout.
-#[derive(Debug, Serialize, JsonSchema)]
-struct ProvideRow {
-    /// The port's, route's, unit's or socket's name.
-    name: String,
-    /// What it is.
-    kind: ProvideKind,
-    /// The unit that listens on the port or route, is the unit, or serves
-    /// the socket, or absent for a port that no unit listens on.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unit: Option<String>,
-    /// For a socket only: its path, relative to the checkout.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    path: Option<String>,
-    /// For a socket only: the file of its table, relative to the checkout.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file: Option<String>,
-    /// For a socket only: the line, counted from 1, of its table's name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    line: Option<usize>,
-}
-
-/// A table that the parser refused or that mxv ignores.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub(crate) struct WarningRow {
-    /// Why it was refused or ignored, such as `mxv::needs::service_keys`
-    /// or `mxv::manifest::ignored_table`.
-    pub(crate) code: String,
-    /// The file of the table, relative to the checkout.
-    pub(crate) file: String,
-    /// The line, counted from 1, of the table's name, or null when the
-    /// refusal has none.
-    pub(crate) line: Option<usize>,
-    /// What is wrong and how to fix it, in a sentence.
-    pub(crate) message: String,
-}
-
-impl WarningRow {
-    /// Returns the warning as one line that names its file, line and
-    /// code, such as `mxv.toml:30: mxv::needs::moved: ...`.
-    pub(crate) fn line_text(&self) -> String {
-        let place = self.line.map_or_else(
-            || in_quotes(&self.file),
-            |line| format!("{}:{line}", in_quotes(&self.file)),
-        );
-        format!("{place}: {}: {}", self.code, self.message)
-    }
-}
-
-impl NeedsRow {
-    /// Returns one line for each warning, which starts with `warning:`
-    /// and names the file and line.
-    fn child_lines(&self) -> Vec<String> {
-        self.warnings
-            .iter()
-            .map(|warning| format!("warning: {}", warning.line_text()))
-            .collect()
-    }
-}
-
-impl Row for NeedsRow {
-    const COLUMNS: &'static [&'static str] = &["dir", "origin", "needs", "provides"];
-    const CHILDREN: Option<Children<Self>> = Some(
-        Children::field("warnings").lines(Self::child_lines).help(
-            "one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.",
-        ),
-    );
-    // A person copies the directory into the next command.
-    const UNCUT_COLUMNS: &'static [&'static str] = &["dir"];
-}
 
 /// Prints the needs and provides of each directory of `args` in the format
 /// that `output` chooses, or with `-w` what meets each need of a

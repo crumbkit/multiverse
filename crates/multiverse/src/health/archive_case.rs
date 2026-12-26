@@ -44,7 +44,7 @@ pub(crate) enum ArchiveCase<'a> {
     RestoreStopped,
     /// The archive is archived, and a workspace that is another one, or
     /// that a restore rebuilt and is partly gone, has its name.
-    ArchivedBesideWorkspace,
+    ArchivedBesideWorkspace(&'a Workspace),
     /// The archive is archived, and no workspace has its name.
     Archived,
 }
@@ -88,7 +88,7 @@ impl ArchiveReading<'_> {
             ArchiveCase::BesideNewerWorkspace => Problem::ArchiveBesideNewerWorkspace,
             ArchiveCase::RestoreUnfinished => Problem::RestoreUnfinished,
             ArchiveCase::RestoreStopped => Problem::RestoreStopped,
-            ArchiveCase::ArchivedBesideWorkspace | ArchiveCase::Archived => return None,
+            ArchiveCase::ArchivedBesideWorkspace(_) | ArchiveCase::Archived => return None,
         };
         let repair = repair_of(&problem, name);
         Some((problem, repair))
@@ -155,7 +155,9 @@ pub(crate) fn archive_case<'a, E>(
         {
             ArchiveCase::RestoreUnfinished
         }
-        (ArchiveState::Archived, Some(_)) => ArchiveCase::ArchivedBesideWorkspace,
+        (ArchiveState::Archived, Some(workspace)) => {
+            ArchiveCase::ArchivedBesideWorkspace(workspace)
+        }
         (ArchiveState::Archived, None) if archive.restoring.is_some() => {
             ArchiveCase::RestoreStopped
         }

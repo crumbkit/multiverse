@@ -1504,7 +1504,7 @@ fn an_output_function_that_panics_makes_the_command_unstartable_and_is_not_calle
 fn the_scope_of_a_command_follows_its_session_its_streams_and_the_callers_terminal() {
     use crumbkit_process::Scope;
 
-    use super::{Terminals, scope};
+    use super::child::{Terminals, scope};
 
     let none = Terminals {
         stream: false,

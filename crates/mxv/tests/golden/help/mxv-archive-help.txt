@@ -4,6 +4,8 @@ Archive is how to finish with a workspace. It stops the units and services, dele
 
 Run it again to finish an archive that stopped partway. An archive that finished reports unchanged. When the workspace changes while the question is open, mxv changes nothing and fails with mxv::archive::changed. With --delete-volumes, every question names the docker volumes that the archive deletes.
 
+When a finished archive of an earlier workspace has the name, that archive takes the name NAME-YYYY-MM-DD, from the day it was archived, or that name with -2 and on when it is taken. The result says the name, and `mxv restore` of it brings the earlier workspace back.
+
 Usage: mxv archive [OPTIONS]
 
 Options:

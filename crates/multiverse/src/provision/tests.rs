@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::manifest::Manifest;
-use crate::provision::{ProvisionError, Spec, create_table_body, provision};
+use crate::provision::resources::create_table_body;
+use crate::provision::{ProvisionError, Spec, provision};
 
 /// One request that the fake backend received: the method and path, the
 /// `X-Amz-Target` header, whether it carried an `Authorization` header

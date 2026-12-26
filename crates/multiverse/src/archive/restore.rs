@@ -62,6 +62,13 @@ impl<B: Backend> Workspaces<B> {
         if archive.state != ArchiveState::Archived {
             return refused(RestoreRefusal::Unfinished(Box::new(archive)));
         }
+        // A move to a dated name that stopped split the archive's files
+        // between two records, which a repair finishes. A restore of one
+        // would delete the pins of both.
+        let own = |workspace| health::rebuilt(&archive, workspace) == Rebuilt::Whole;
+        if workspace.as_ref().is_none_or(own) && archives.other_half(&archive)?.is_some() {
+            return refused(RestoreRefusal::Unfinished(Box::new(archive)));
+        }
         // A workspace of the archive's id whose directories are partly
         // gone refuses below, because the archive may hold the only copies
         // of its files.

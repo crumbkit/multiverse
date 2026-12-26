@@ -14,6 +14,7 @@ use crate::store::MOST_RECORD_BYTES;
 use crate::workspaces::{Allow, Fate, Mode, Removal, RemovalPlan, Workspaces};
 
 mod checkout;
+mod earlier;
 mod ignored_files;
 mod largest;
 mod plan;
@@ -21,6 +22,8 @@ mod refusal;
 mod settle;
 mod submodules;
 
+pub use earlier::EarlierArchive;
+use earlier::{Beside, half_moved};
 #[cfg(test)]
 pub(super) use plan::RecordStart;
 pub(super) use plan::record_start;
@@ -31,8 +34,8 @@ pub(super) use submodules::submodule_items;
 
 /// What the records say about an archive of one name.
 enum Subject {
-    /// The workspace to archive, with the record of an earlier run.
-    Found(Box<Workspace>, Option<Box<Archive>>),
+    /// The workspace to archive, and the archive that has its name.
+    Found(Box<Workspace>, Beside),
     /// The answer that needs no look at the workspace.
     Done(ArchivePlanned),
 }
@@ -122,8 +125,11 @@ impl<B: Backend> Workspaces<B> {
         id: Option<ArchiveId>,
         refresh: bool,
     ) -> Result<ArchivePlanned, Error> {
-        let (workspace, resuming) = match self.subject(archives, name)? {
-            Subject::Found(workspace, resuming) => (*workspace, resuming.map(|kept| *kept)),
+        let (workspace, resuming, earlier) = match self.subject(archives, name)? {
+            Subject::Found(workspace, beside) => {
+                let (resuming, earlier) = beside.parts();
+                (*workspace, resuming, earlier)
+            }
             Subject::Done(planned) => return Ok(planned),
         };
         self.check_owner(&workspace)?;
@@ -249,6 +255,7 @@ impl<B: Backend> Workspaces<B> {
             options,
             id,
             resuming,
+            earlier,
             checkouts,
             lost,
             uncommitted,
@@ -294,7 +301,7 @@ impl<B: Backend> Workspaces<B> {
         let Some(archive) = existing else {
             return match live {
                 None => refused(ArchiveRefusal::NotFound),
-                Some(workspace) => Ok(Subject::Found(Box::new(workspace), None)),
+                Some(workspace) => Ok(Subject::Found(Box::new(workspace), Beside::Nothing)),
             };
         };
         let all = archives.list()?;
@@ -302,6 +309,9 @@ impl<B: Backend> Workspaces<B> {
             pins_gone(&self.backend, archive)
         })?;
         let boxed = || Box::new(archive.clone());
+        if let Some(refusal) = half_moved(&archive, live.as_ref(), &reading) {
+            return refused(refusal);
+        }
         match reading.case {
             ArchiveCase::Finishable => Ok(Subject::Done(ArchivePlanned::Finish(boxed()))),
             ArchiveCase::WorkspaceRemoved => refused(ArchiveRefusal::WorkspaceRemoved(boxed())),
@@ -311,11 +321,21 @@ impl<B: Backend> Workspaces<B> {
                 refused(ArchiveRefusal::RenameUnfinished(Box::new(other.clone())))
             }
             ArchiveCase::Resumable(workspace) => {
-                Ok(Subject::Found(Box::new(workspace.clone()), Some(boxed())))
+                let beside = Beside::Resumed(boxed());
+                Ok(Subject::Found(Box::new(workspace.clone()), beside))
             }
-            ArchiveCase::BesideNewerWorkspace
-            | ArchiveCase::RestoreUnfinished
-            | ArchiveCase::ArchivedBesideWorkspace => refused(ArchiveRefusal::NameTaken(boxed())),
+            ArchiveCase::ArchivedBesideWorkspace(workspace) => {
+                match self.earlier(archives, &archive, workspace, reading.rename)? {
+                    Some(earlier) => Ok(Subject::Found(
+                        Box::new(workspace.clone()),
+                        Beside::Earlier(Box::new(earlier)),
+                    )),
+                    None => refused(ArchiveRefusal::NameTaken(boxed())),
+                }
+            }
+            ArchiveCase::BesideNewerWorkspace | ArchiveCase::RestoreUnfinished => {
+                refused(ArchiveRefusal::NameTaken(boxed()))
+            }
             ArchiveCase::Archived | ArchiveCase::RestoreStopped => {
                 Ok(Subject::Done(ArchivePlanned::Unchanged(boxed())))
             }

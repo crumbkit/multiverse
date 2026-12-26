@@ -169,7 +169,7 @@ fn unwrapped(shown: &str) -> String {
 }
 
 #[test]
-fn the_question_is_word_for_word_the_same_with_browser_test_folders() {
+fn the_question_names_and_counts_a_declared_test_folder_and_keeps_another() {
     let setup = Setup::new();
     ignoring(
         &setup,
@@ -181,7 +181,7 @@ fn the_question_is_word_for_word_the_same_with_browser_test_folders() {
     let prompted = Prompted::start(&setup, &[]);
     let question = unwrapped(&prompted.question);
     let expected = format!(
-        "Archive the workspace triage? It keeps each checkout's commit in a pin and deletes \"{}\". It deletes \"app: test-results/\", which only the repository's mxv.toml declares disposable. It keeps 1 ignored file of \"app\" in a private file that only you can read, and restore writes them back. [y/N]",
+        "Archive the workspace triage? It keeps each checkout's commit in a pin and deletes \"{}\". It deletes \"app: test-results/\", which only the repository's mxv.toml declares disposable. It keeps 1 ignored file of \"app\" in a private file that only you can read, and restore writes them back.A yes archives the workspace triage and deletes 1 path that only a mxv.toml declares disposable. Archive it? [y/N]",
         setup.workspace().display()
     );
     assert!(question.contains(&expected), "{question}\n{expected}");

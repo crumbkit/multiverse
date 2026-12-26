@@ -1,6 +1,7 @@
 use multiverse::health::Repair;
 
-use super::{OrphanRow, OrphanRowKind, OrphanState, RepairResult, RepairState};
+use super::orphans::{OrphanRow, OrphanRowKind, OrphanState};
+use super::result::{RepairResult, RepairState};
 use crate::question::results_tests::check_text;
 use crate::units::Size;
 

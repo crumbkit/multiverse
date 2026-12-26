@@ -205,7 +205,7 @@ impl<B: Backend> Workspaces<B> {
             ArchiveCase::Finishable | ArchiveCase::Resumable(_) | ArchiveCase::Renaming(..) => {
                 Ok(Repaired::Unchanged { repair })
             }
-            ArchiveCase::ArchivedBesideWorkspace | ArchiveCase::Archived => {
+            ArchiveCase::ArchivedBesideWorkspace(_) | ArchiveCase::Archived => {
                 self.repair_workspace(name)
             }
         }
@@ -266,7 +266,7 @@ impl<B: Backend> Workspaces<B> {
         mode: Mode,
     ) -> Result<Repaired, Error> {
         let renamed = match mode {
-            Mode::Change => archives.rename(old, to)?,
+            Mode::Change => archives.rename(old, to, self.checkpoint)?,
             Mode::DryRun => old.renamed(to),
         };
         if pins_gone(&self.backend, &renamed)? {
@@ -283,7 +283,11 @@ impl<B: Backend> Workspaces<B> {
     /// workspace, no archive and no directory of the workspace root holds
     /// it, or when an archive of the same id holds it, which an earlier run
     /// of this repair that stopped partway left.
-    fn dated_name(&self, archives: &Archives, archive: &Archive) -> Result<WorkspaceName, Error> {
+    pub(crate) fn dated_name(
+        &self,
+        archives: &Archives,
+        archive: &Archive,
+    ) -> Result<WorkspaceName, Error> {
         let parent = archive.path.parent();
         let mut last = String::new();
         for candidate in dated_candidates(archive) {

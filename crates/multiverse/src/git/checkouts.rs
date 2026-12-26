@@ -79,6 +79,26 @@ pub(super) fn listed_checkout(repository: &Path, checkout: &Path) -> Result<Opti
     Ok(find_listed(&listed, checkout))
 }
 
+pub(super) fn checkouts_on(repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
+    let listed = run_ok(
+        repository,
+        ["worktree", "list", "--porcelain"],
+        "worktree list",
+        LOCAL_DEADLINE,
+    )?;
+    let on = format!("branch refs/heads/{branch}");
+    let holds = |block: &&str| {
+        block.lines().any(|line| line == on)
+            && !block.lines().any(|line| line.starts_with("prunable"))
+    };
+    Ok(listed
+        .split("\n\n")
+        .filter(holds)
+        .filter_map(|block| block.lines().next()?.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .collect())
+}
+
 pub(super) fn unlock_checkout(repository: &Path, checkout: &Path) -> Result<(), Error> {
     run_ok(
         repository,

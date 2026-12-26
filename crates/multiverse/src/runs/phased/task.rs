@@ -221,8 +221,8 @@ impl std::fmt::Debug for PreparedTask<'_> {
 
 impl PreparedTask<'_> {
     /// Returns what the plan found about each unit of the workspace, by
-    /// unit name, such as the provided variables it left unset. The caller
-    /// shows them before it runs the task.
+    /// unit name, such as the provided variables it left unset or that it
+    /// left the unit out. The caller shows them before it runs the task.
     #[must_use]
     pub const fn notes(&self) -> &BTreeMap<String, Vec<ProcessNote>> {
         &self.notes
@@ -315,8 +315,10 @@ impl Runs {
     ///
     /// The plan leaves out a backend that this machine cannot start, such as
     /// one whose program is not on `PATH`, unless `task` receives one of its
-    /// services and the caller starts them. The ports and the task's
-    /// variables are those of the whole manifest.
+    /// services and the caller starts them. It also leaves out each host
+    /// process whose starmap file or binds are refused, which
+    /// [`PreparedTask::notes`] names. The ports and the task's variables are
+    /// those of the whole manifest.
     ///
     /// # Errors
     ///

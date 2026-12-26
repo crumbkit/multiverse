@@ -4,7 +4,14 @@
 //! - A `tcp` probe counts the published port as answering only when a
 //!   connection stays open for 300 ms or the container sends data, because
 //!   Docker's port proxy accepts a connection before anything in the
-//!   container listens.
+//!   container listens. The proxy can also hold a connection open after
+//!   the container behind it has exited, so an answer makes the container
+//!   ready only once a read of its state that began after the answer found
+//!   it running. That read follows the answer at once. When it finds that
+//!   the container has ended, the start fails as exited. A read that fails
+//!   proves nothing, and the wait goes on until its deadline. The other
+//!   probes need no such read, because an HTTP response, the exit status
+//!   of a command and a log line come from inside the container.
 //! - A `command` probe runs inside the container through `docker exec`.
 //! - A `log` probe reads the container's output through `docker logs
 //!   --timestamps`, at most once each [`LOG_INTERVAL`](crate::engine::container::runner::logs::LOG_INTERVAL), and each read asks
@@ -35,10 +42,10 @@ use crate::engine::container::command::DockerExec;
 use crate::engine::container::objects::Inspected;
 use crate::engine::container::runner::ComposeRunner;
 use crate::engine::container::runner::logs::DockerLogs;
-use crate::engine::container::runner::watch::Watcher;
+use crate::engine::container::runner::watch::{Watcher, read_state};
 use crate::engine::containers::ContainerStart;
 use crate::engine::probe::{self, Check, Goal, LogWatch, Outcome};
-use crate::plan::probe::{HttpStatus, LogPattern, ProbeCheck};
+use crate::plan::probe::{HttpStatus, LogPattern, Probe, ProbeCheck};
 use crate::plan::{AppPlan, ProcessPlan};
 use crate::report::StartProblem;
 
@@ -69,8 +76,8 @@ impl ComposeRunner {
         let own_deadline = began + process.ready_timeout;
         let deadline = own_deadline.min(start.deadline);
         let id = inspected.container.id().clone();
-        let watcher = Watcher::new(inspected);
-        let mut ended = || watcher.ended();
+        let read = || read_state(&inspected.container);
+        let watcher = Watcher::new(&read);
         let outcome = match &process.ready {
             // A wait that no read after the grace ends before the deadline
             // is not ready, and the match below makes it uncertain when the
@@ -78,7 +85,7 @@ impl ComposeRunner {
             None => watch_grace(
                 began + self.start_grace,
                 deadline,
-                &mut ended,
+                &mut || watcher.ended(),
                 &|| watcher.running_since(),
                 start.cancel,
             ),
@@ -114,14 +121,7 @@ impl ComposeRunner {
                         }
                     },
                 };
-                probe::wait(
-                    probe,
-                    &mut check,
-                    Goal::Ready,
-                    deadline,
-                    &mut ended,
-                    start.cancel,
-                )
+                wait_for(probe, &mut check, deadline, &watcher, start.cancel)
             }
         };
         match outcome {
@@ -137,6 +137,36 @@ impl ComposeRunner {
             Outcome::Failing { .. } => Readiness::Failed(StartProblem::not_ready(now() - began)),
         }
     }
+}
+
+/// Waits until `check` passes under `probe`'s thresholds, as
+/// [`probe::wait`] does. Docker's port proxy can hold a connection open
+/// after the container behind it has exited, so a pass of
+/// [`Check::Published`] makes the container ready only once a read of its
+/// state that began after the pass found it running, as [`watch_grace`]
+/// decides with the pass as the end of the grace. The first such read
+/// follows the pass at once.
+pub(super) fn wait_for(
+    probe: &Probe,
+    check: &mut Check<'_>,
+    deadline: Instant,
+    watcher: &Watcher<'_>,
+    cancel: &Cancel,
+) -> Outcome {
+    let began = now();
+    let mut ended = || watcher.ended();
+    let outcome = probe::wait(probe, check, Goal::Ready, deadline, &mut ended, cancel);
+    if outcome != Outcome::Ready || !matches!(check, Check::Published { .. }) {
+        return outcome;
+    }
+    watcher.read_next();
+    let running_since = || watcher.running_since();
+    let mut settled = watch_grace(now(), deadline, &mut ended, &running_since, cancel);
+    // The time waited counts from the start of the whole wait.
+    if let Outcome::NotReady { waited, .. } = &mut settled {
+        *waited = now() - began;
+    }
+    settled
 }
 
 /// Watches a container without a probe through its start grace, which

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use crate::backend::{Backend, Changes, Head, Listed, RefHolder, Repository};
+use crate::backend::{Backend, Changes, Head, Listed, ListsCheckouts, RefHolder, Repository};
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::Git;
@@ -837,6 +837,16 @@ impl std::fmt::Debug for Scripted {
     }
 }
 
+impl ListsCheckouts for Scripted {
+    fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
+        Git.listed_checkout(repository, checkout)
+    }
+
+    fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
+        Git.checkouts_on(repository, branch)
+    }
+}
+
 impl Backend for Scripted {
     fn repository(&self, path: &Path) -> Result<Repository, Error> {
         Git.repository(path)
@@ -870,9 +880,6 @@ impl Backend for Scripted {
             Some(error) => Err(error),
             None => Ok(commit),
         }
-    }
-    fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
-        Git.listed_checkout(repository, checkout)
     }
     fn unlock_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error> {
         Git.unlock_checkout(repository, checkout)

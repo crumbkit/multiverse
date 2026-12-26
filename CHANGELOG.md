@@ -12,6 +12,9 @@ workspace may need to act on.
   `Template`, whose field `text` is now `manifest`, hold a manifest to copy as
   a `ManifestCopy`, which carries the permission bits of its file.
   `ManifestCopy::from` takes text alone. `AddOutcome` gains `AddedUnlisted`.
+- multiverse: `RetireDone` gains the field `earlier`, `ArchiveDeleted` gains
+  `HalfMoved`, and `Backend` needs the new trait `ListsCheckouts`, which takes
+  `listed_checkout` from it and adds `checkouts_on`.
 
 ### Added
 
@@ -34,9 +37,30 @@ workspace may need to act on.
   - The README says how to install Floci and how a domain sends mail on it.
   - multiverse: `HostServer::Floci`, `ServiceData::aws` and
     `ServiceData::ensure_aws` are new.
+- multiverse: `EarlierArchive`, `ArchivePlan::earlier` and
+  `Archives::other_half` are new.
+
+### Changed
+
+- `mxv archive` of a workspace whose name an earlier archive has no longer
+  refuses with `mxv::archive::name_taken`. The earlier archive takes the name
+  `NAME-YYYY-MM-DD`, which the result says and `earlier_archive` holds, and
+  both can be restored; two worktree archives of one branch need the branch
+  renamed first. `mxv sweep`, `mxv new`, `mxv clean` and `mxv reclaim`
+  do the same. `mxv list` says "mxv stopped while it moved the
+  archive to its dated name" in place of "a repair stopped ...".
+- The questions of `mxv remove`, `mxv archive` and `mxv clean` end with the
+  name of the workspace, or the number of workspaces, and the number of paths
+  that only a `mxv.toml` declares disposable and that a yes deletes.
 
 ### Fixed
 
+- `mxv run TASK` and `mxv exec -- COMMAND` run when a process that they do not
+  start has a refused bind or starmap file, such as a bind to a repository that
+  the workspace has no checkout of. One `info:` line names each such process.
+  Before, both failed with `mxv::manifest::provided_unknown` or
+  `starmap_invalid`, as `mxv up` still does.
+  - multiverse: `ProcessNote::ProcessLeftOut` is new.
 - `mxv add` keeps what you wrote in the workspace's `AGENTS.md`, before and
   after mxv's own text, and an `add` that fails puts the file back. Before,
   both replaced the whole file. When `add` cannot find its own text there, it
@@ -47,6 +71,9 @@ workspace may need to act on.
   bits of the file that they copy, so a manifest that only you can read stays
   so. Before, the copy got the bits of your umask, usually 0644. A failed
   `add` puts back the earlier manifest with its bits.
+- `mxv up` no longer calls a container ready that exited while docker held the
+  connection of its readiness check open. It fails with `mxv::process::exited`
+  and the container's exit code.
 
 ## [0.19.0] - 2026-12-26
 

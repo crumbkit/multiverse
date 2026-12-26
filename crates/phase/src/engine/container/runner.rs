@@ -63,11 +63,11 @@ pub(crate) use logs::recorded_logs;
 #[cfg(test)]
 use logs::{CUT_LINE, DockerLogs, just_after};
 #[cfg(test)]
-use ready::watch_grace;
+use ready::{wait_for, watch_grace};
 #[cfg(test)]
 use rewrite::lost_secrets;
 #[cfg(test)]
-use watch::{Seen, seen};
+use watch::{Seen, Watcher, seen};
 
 /// The container runner that runs the `docker` program found on `PATH`.
 #[derive(Clone, Debug)]

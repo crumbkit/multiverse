@@ -50,7 +50,7 @@ sha2 = { workspace = true }
 hmac = { workspace = true }
 # crumbkit-process runs phase's one-shot `docker` commands, its secret
 # writes, its command probes, and the commands of `mxv exec`, `mxv run` and
-# each build (engine/exec.rs), each with a deadline (BASE-34) and phase's
+# each build (engine/exec/child.rs), each with a deadline (BASE-34) and phase's
 # cancel.
 crumbkit-process = { workspace = true }
 # secrecy holds the bytes of a secret's value that phase writes into a

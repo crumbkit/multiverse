@@ -13,6 +13,7 @@ use multiverse::{Archives, Host, in_quotes};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 
+mod earlier;
 pub(crate) mod failure;
 mod listing;
 mod options;
@@ -27,6 +28,7 @@ mod stopped;
 pub(crate) mod tests;
 mod text;
 
+pub(crate) use earlier::moved;
 pub(crate) use failure::ArchiveFailure;
 pub use failure::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
