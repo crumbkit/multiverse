@@ -570,6 +570,24 @@
         },
         "additionalProperties": false
       }
+    },
+    "workspace": {
+      "description": "The repositories that `mxv new --from` checks out beside this one. It reads the table of this file as the origin's default branch holds it, and every other command goes on without the table. The table gives the repositories no trust.",
+      "type": "object",
+      "properties": {
+        "repos": {
+          "description": "The origins of the repositories, such as \"github.com/acme/auth\", in the order to check them out. None is a path or a `file://` URL, none stands twice, and none is the repository of this file.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repos"
+      ]
     }
   },
   "additionalProperties": {
