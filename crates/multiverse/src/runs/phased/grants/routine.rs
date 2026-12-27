@@ -59,7 +59,8 @@ pub enum WriteReason {
     /// git does not ignore the build folder or the path, or it tracks a file in
     /// the build folder beside the path.
     NotIgnored,
-    /// The path is a folder in which git tracks a file, in any letter case.
+    /// The path is a folder in which git tracks a file, in any letter case, or a
+    /// submodule that is not initialised.
     HoldsTracked,
     /// The path is a link or lies behind one, lies in another repository, or git
     /// gave no answer.
@@ -291,7 +292,8 @@ impl<'a> BuildPath<'a> {
         let reason = self.rule_in(checkout, environment)?;
         // git calls a folder with a tracked file not ignored, whatever its rules
         // say. This only chooses the words: the write asks either way. The `/`
-        // at the end finds files below the path and not a file at it.
+        // at the end finds files below the path and a submodule at it, and not a
+        // file at it.
         let below = [format!("{}/", self.parts.join("/"))];
         if reason == WriteReason::NotIgnored
             && matches!(tracks_in_any_case(checkout, environment, &below), Ok(true))
