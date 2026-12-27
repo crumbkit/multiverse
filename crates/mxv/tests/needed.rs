@@ -558,33 +558,23 @@ fn a_stopped_add_of_an_origin_is_resumed_by_the_step_that_the_next_refusal_print
 }
 
 #[test]
-fn a_stopped_add_whose_mirror_names_no_origin_leaves_the_caller_the_repository() {
+fn a_stopped_add_whose_mirror_records_another_origin_leaves_the_caller_the_repository() {
     let setup = stopped_add_of_an_origin();
     let mirror = setup
         .root()
         .join("data/mxv/mirrors/github.com/acme/auth.git");
-    let listed = git(&mirror, &["config", "--local", "--list"]);
-    let line = listed
-        .lines()
-        .find(|line| line.ends_with("=ssh://git@github.com/acme/auth"))
-        .unwrap();
-    let key = line.split_once('=').unwrap().0;
     for origin in [
-        None,
-        Some("/srv/auth"),
-        Some("https://a:b@github.com/acme/auth"),
-        Some("https://github.com/other/auth"),
+        "/srv/auth",
+        "https://a:b@github.com/acme/auth",
+        "https://github.com/other/auth",
     ] {
-        match origin {
-            Some(origin) => git(&mirror, &["config", key, origin]),
-            None => git(&mirror, &["config", "--unset", key]),
-        };
+        git(&mirror, &["config", "mxv.origin", origin]);
         let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
         assert_eq!(exit, 1, "{document}{stderr}");
         assert_eq!(
             document["recovery"]["call"],
             "mxv add --workspace triage --repo <PATH|ORIGIN> --as auth",
-            "{origin:?}: {document}"
+            "{origin}: {document}"
         );
         assert!(!document.to_string().contains("a:b"), "{document}");
     }

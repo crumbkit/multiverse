@@ -224,13 +224,24 @@ pub(crate) fn unfinished(workspace: &Workspace, mirrors: Option<&Path>) -> Optio
     })
 }
 
-/// Returns the URL that `mirror`, a mirror below `mirrors`, records from its
-/// last fetch, which holds no password. mxv takes no mirror's directory as
-/// `--repo`, because a mirror has no working tree. It returns `None` when
-/// the mirror records no URL, one that `--repo` refuses, or one whose own
+/// Returns the origin of `mirror`, a mirror below `mirrors`, as a `--repo`
+/// names it: the URL that the mirror records, which holds no password, or the
+/// short form that the mirror's path gives when it records none. mxv takes no
+/// mirror's directory as `--repo`, because a mirror has no working tree. It
+/// returns `None` for a URL or a path that `--repo` refuses, or whose own
 /// mirror is another.
 fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
-    let recorded = Git.mirror_origin(mirror).ok()??;
-    let origin = RepoOrigin::parse(&recorded).ok()?;
+    let named = match Git.mirror_origin(mirror).ok()? {
+        Some(recorded) => recorded,
+        None => short_form(mirror, mirrors)?,
+    };
+    let origin = RepoOrigin::parse(&named).ok()?;
     (origin.mirror_in(mirrors) == mirror).then(|| PathBuf::from(origin.to_string()))
+}
+
+/// Returns the path of `mirror` below `mirrors` without its last `.git`, such
+/// as `github.com/acme/app`, which is the short form of a hosted origin.
+fn short_form(mirror: &Path, mirrors: &Path) -> Option<String> {
+    let key = mirror.strip_prefix(mirrors).ok()?.to_str()?;
+    key.strip_suffix(".git").map(str::to_owned)
 }
