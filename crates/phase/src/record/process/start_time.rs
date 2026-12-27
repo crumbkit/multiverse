@@ -2,9 +2,10 @@
 //! the start comes from.
 //!
 //! [`raw_start`] reads `/proc/<pid>/stat` on Linux and calls
-//! `proc_pidinfo` on macOS. It is the one place in phase and mxv that reads
-//! a process's start: [`start_time`] gives it to `sweep` in microseconds,
-//! and mxv keeps it in the form that its run records hold.
+//! `proc_pidinfo` on macOS. This module is the one place in phase and mxv
+//! that reads a process's start: [`start_time`] gives it to `sweep` in
+//! microseconds, [`child_start_time`] gives it to a caller whose own child
+//! may have ended, and mxv keeps it in the form that its run records hold.
 //!
 //! The `table` module beside this one lists every process with its parent,
 //! group, directory and memory, and no start. The calls into libproc are in
