@@ -184,6 +184,7 @@ impl<B: Backend> Workspaces<B> {
                 found: repository,
                 folder,
                 start: repo.start.clone(),
+                listed: repo.listed,
             });
         }
         if Entry::at(&path)? != Entry::Absent {

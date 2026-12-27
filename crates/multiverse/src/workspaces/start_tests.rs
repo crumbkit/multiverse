@@ -489,6 +489,7 @@ fn a_branch_that_another_fetch_drops_after_the_check_fails_the_clone() {
         found: setup.workspaces.found(&on_login(&setup)).unwrap(),
         folder: "api".to_owned(),
         start: Some(on("login")),
+        listed: false,
     };
     let (mut checkout, fetch) = setup
         .workspaces

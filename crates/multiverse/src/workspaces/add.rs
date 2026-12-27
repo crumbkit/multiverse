@@ -160,6 +160,7 @@ impl<B: Backend> Workspaces<B> {
             found: repository,
             folder,
             start: repo.start.clone(),
+            listed: repo.listed,
         };
         let planned = self.planned_clone((name, &workspace.path), (0, &placed), mirrors, mode)?;
         let (checkout, fetch) = match planned {

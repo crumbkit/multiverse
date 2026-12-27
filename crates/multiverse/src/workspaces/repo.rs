@@ -23,6 +23,10 @@ pub struct Repo {
     /// The branch of the origin that the checkout starts on and tracks, or
     /// `None` for a new branch named after the workspace.
     pub start: Option<Start>,
+    /// Whether the table of a committed file lists the origin, and the person
+    /// did not name it. A dry run asks such an origin for nothing, so its
+    /// checkout has an empty base.
+    pub listed: bool,
 }
 
 impl Repo {
@@ -52,6 +56,19 @@ impl Repo {
             source,
             folder: None,
             start: None,
+            listed: false,
+        }
+    }
+
+    /// Returns the repository of `origin`, which the table of a committed
+    /// file lists, checked out in a folder named after it.
+    #[must_use]
+    pub const fn listed(origin: RepoOrigin) -> Self {
+        Self {
+            source: RepoSource::Origin(origin),
+            folder: None,
+            start: None,
+            listed: true,
         }
     }
 
@@ -128,6 +145,8 @@ pub(super) struct Placed {
     /// The branch of the origin that the checkout starts on, when the caller
     /// names one.
     pub(super) start: Option<Start>,
+    /// Whether a committed file lists it, as [`Repo::listed`] says.
+    pub(super) listed: bool,
 }
 
 /// The names in a workspace's directory that mxv writes itself, which no
