@@ -1,5 +1,5 @@
 //! Checks the resources that a service declares: its tables with their
-//! indexes, its queues, and the names of its buckets and keys.
+//! indexes, its queues, its roles, and the names of its buckets and keys.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,8 @@ use toml::Spanned;
 use crate::manifest::{Errors, ManifestError};
 use crate::name::quoted;
 use crate::service::{
-    Index, KeyAttribute, MOST_VISIBILITY_SECONDS, Queue, Table, is_queue_name, is_table_name,
+    Index, KeyAttribute, MOST_VISIBILITY_SECONDS, Queue, Table, is_queue_name, is_role_name,
+    is_table_name,
 };
 
 /// One table as TOML holds it.
@@ -56,6 +57,11 @@ pub(super) struct RawQueue {
     #[schemars(with = "Option<u64>", range(min = 0, max = MOST_VISIBILITY_SECONDS))]
     visibility_timeout_seconds: Option<Spanned<u64>>,
 }
+
+/// One role as TOML holds it, which has no key.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RawRole {}
 
 /// Checks the names of a service's buckets or keys, which `valid` accepts
 /// and `rule` describes, and returns them.
@@ -229,4 +235,22 @@ pub(super) fn check_queue(
     Ok(Queue {
         visibility_timeout_seconds,
     })
+}
+
+/// Checks the name of one role of the service `service` and returns it.
+pub(super) fn check_role(
+    errors: &Errors<'_>,
+    service: &str,
+    name: &Spanned<String>,
+) -> Result<String, ManifestError> {
+    if !is_role_name(name.get_ref()) {
+        return Err(errors.invalid(
+            &name.span(),
+            format!(
+                "the role {} of the service {service_q} is not a role name, which holds 1 to 64 letters, digits, '-' and '_'",
+                quoted(name.get_ref()), service_q = quoted(service)
+            ),
+        ));
+    }
+    Ok(name.get_ref().clone())
 }

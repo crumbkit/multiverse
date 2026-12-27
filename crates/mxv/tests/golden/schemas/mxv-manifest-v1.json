@@ -353,6 +353,14 @@
               "type": "string"
             }
           },
+          "roles": {
+            "description": "The IAM roles that the app assumes, by name: 1 to 64 letters, digits, '-' and '_'. An empty table declares a role. No local server checks what a role may do. Only for sts.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false
+            }
+          },
           "createdb": {
             "description": "Whether the service's role may create databases. The default is false. Only for postgres.",
             "type": "boolean"
@@ -375,7 +383,7 @@
             ]
           },
           "env": {
-            "description": "Variables that each process or task that needs the service receives. A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs, kms, ses and sts `{endpoint}`; for the other kinds `{url}`; for postgres and mysql `{database}`; for smtp `{inbox_url}`; and for a declared resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`, `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written twice. No variable starts with AWS_ or PG, or is PATH or HOME.",
+            "description": "Variables that each process or task that needs the service receives. A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs, kms, ses and sts `{endpoint}`; for the other kinds `{url}`; for postgres and mysql `{database}`; for smtp `{inbox_url}`; and for a declared resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`, `{queue_url.<name>}`, `{key.<name>}` or `{role_arn.<name>}`. A literal brace is written twice. No variable starts with AWS_ or PG, or is PATH or HOME.",
             "type": "object",
             "additionalProperties": {
               "type": "string"

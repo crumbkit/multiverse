@@ -62,7 +62,7 @@ mod value;
 
 pub(crate) use clash::{check_bindings, check_resources};
 pub use kind::{Backend, Family, ServiceKind};
-pub(crate) use kind::{is_bucket_name, is_key_name, is_queue_name, is_table_name};
+pub(crate) use kind::{is_bucket_name, is_key_name, is_queue_name, is_role_name, is_table_name};
 pub(crate) use native::Login;
 pub use native::Urls;
 pub use native::mysql::MYSQL_APP;
@@ -96,7 +96,8 @@ pub const SERVICES_READY: &str = "mxv-services ready";
 /// The region that every process that needs a service receives.
 pub const REGION: &str = "us-east-1";
 
-/// The account id that Rustack gives every resource.
+/// The account id that Rustack gives every resource, and that the ARN of a
+/// declared role holds.
 pub const ACCOUNT: &str = "000000000000";
 
 /// The address that every endpoint uses. The AWS SDKs choose S3's path
@@ -219,6 +220,9 @@ pub struct Service {
     /// The keys of a kms service, each a symmetric key with the alias
     /// `alias/<name>`.
     pub keys: BTreeSet<String>,
+    /// The IAM roles of an sts service, by name, which the app assumes. No
+    /// role is created in a backend.
+    pub roles: BTreeSet<String>,
     /// Whether the owner role of a postgres service may create databases
     /// in the workspace's cluster. It is `false` for every other kind.
     pub createdb: bool,
@@ -244,6 +248,7 @@ impl Service {
             buckets: BTreeSet::new(),
             queues: BTreeMap::new(),
             keys: BTreeSet::new(),
+            roles: BTreeSet::new(),
             createdb: false,
             extensions: BTreeSet::new(),
             collation: None,
@@ -272,6 +277,7 @@ impl Service {
                 self.queues.contains_key(name)
             }
             Placeholder::Key(name) => self.keys.contains(name),
+            Placeholder::RoleArn(name) => self.roles.contains(name),
         }
     }
 

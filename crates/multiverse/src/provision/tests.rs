@@ -218,6 +218,18 @@ fn the_spec_holds_every_services_resources_and_the_backends_ports_and_reads_back
 }
 
 #[test]
+fn the_argument_of_mxv_provision_is_the_same_with_and_without_a_declared_role() {
+    let argument = |roles: &str| {
+        let text = format!("[service.identity]\nkind = \"sts\"\n{roles}");
+        let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+        let ports = BTreeMap::from([("mxv-aws".to_owned(), 41_001)]);
+        let programs = (Path::new("/bin/mysql"), None);
+        Spec::of(&manifest, &ports, Path::new("/bin/psql"), programs).to_argument()
+    };
+    assert_eq!(argument("roles.orders-account = {}\n"), argument(""));
+}
+
+#[test]
 fn an_argument_that_is_not_a_spec_fails_as_a_bad_spec() {
     assert!(matches!(
         Spec::parse(r#"{"tables": 1}"#),

@@ -668,6 +668,14 @@ fn no_service_name_kind_resource_or_needed_service_that_is_not_plain_reaches_nee
                 "FAKESECRET97",
             ),
             Case::new(
+                "role name",
+                &single(
+                    "[service.identity]\nkind = \"sts\"\n[service.identity.roles.\"op://V/FAKESECRET163\"]\n",
+                ),
+                "is not a role name",
+                "FAKESECRET163",
+            ),
+            Case::new(
                 "needed service of a process",
                 &single("").replace(
                     "[processes.web]\n",

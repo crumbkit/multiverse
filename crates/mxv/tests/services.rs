@@ -686,6 +686,41 @@ fn a_process_that_needs_sts_assumes_a_role_with_a_session_tag_at_the_sts_endpoin
     }
 }
 
+/// The script of a process that asks STS for a session of the role whose ARN
+/// its variable `ORDERS_ROLE_ARN` holds.
+const ASSUME_DECLARED: &str = r#"set -e
+env | sort > env.txt
+curl -sSf -X POST "$AWS_ENDPOINT_URL_STS" -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/sts/aws4_request, SignedHeaders=host, Signature=0' -d 'Action=AssumeRole&Version=2011-06-15&RoleSessionName=mxv-test' --data-urlencode "RoleArn=$ORDERS_ROLE_ARN" > sts.xml
+echo ready
+trap 'exit 0' TERM
+sleep 600 & wait"#;
+
+#[test]
+fn a_process_assumes_its_declared_role_through_the_arn_that_its_variable_holds() {
+    let Some(rustack) = rustack_directory("a_process_assumes_its_declared_role") else {
+        return;
+    };
+    let manifest = format!(
+        "[service.identity]\nkind = \"sts\"\nroles.orders-account = {{}}\nenv = {{ ORDERS_ROLE_ARN = \"{{role_arn.orders-account}}\" }}\n\n[processes.server]\nargv = [\"sh\", \"-c\", {}]\nneeds = [\"identity\"]\nready = {{ log = \"^ready$\", timeout_seconds = 120 }}\n",
+        toml_string(ASSUME_DECLARED)
+    );
+    let setup = Setup::new("mxvtest-services-role", &manifest, Some(&rustack));
+
+    setup.up();
+
+    let arn = (
+        "ORDERS_ROLE_ARN".to_owned(),
+        "arn:aws:iam::000000000000:role/orders-account".to_owned(),
+    );
+    let environment = saved_environment(&setup);
+    assert!(environment.contains(&arn), "{environment:?}");
+    let session = fs::read_to_string(setup.checkout().join("sts.xml")).unwrap();
+    assert!(
+        session.contains("assumed-role/orders-account/mxv-test"),
+        "{session}"
+    );
+}
+
 /// A Rustack built without STS exits at once when `SERVICES` names sts. The
 /// stand-in does what Rustack 0.12.2 built with `--no-default-features
 /// --features s3,sqs,kms,ses` does.
