@@ -37,6 +37,22 @@ workspace may need to act on.
   - multiverse: `Error::AddressUnknown`, `Fetched::AddressUnknown`,
     `Needed::address_unknown`, `RepoOrigin::names_another_user` and
     `RepoOrigin::without_another_user` are new.
+- `mxv up` restarts a running host process when a value that mxv sets for it
+  changed, such as a manifest `env` value, a port or a service's address, and
+  says so in an `info:` line. It never compares a secret, a password in a
+  service's variable, or a variable passed through from your shell. Before, a
+  changed value took `mxv restart`.
+- The first `mxv up` after this upgrade restarts, once, each running host
+  process that receives such a value. A server that mxv runs for a service
+  keeps running.
+- The run record moves to `phase/run/v8`. An older mxv refuses it as written by
+  a newer version. A process that an older mxv started and that this upgrade
+  does not restart keeps running, and `mxv status` shows no restart or end of it
+  that happens after the upgrade until it is started again.
+  - mxv-phase: `ProcessPlan::compared`, `EnvironmentSource::resolve_compared`,
+    `ProcessProblem::UndeclaredCompared` and `ProcessProblem::SecretCompared`
+    are new. `Phase::left_alone` and `Phase::pending` take the environment
+    source.
 
 ### Fixed
 

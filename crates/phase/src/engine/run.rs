@@ -61,6 +61,7 @@ mod stop;
 #[cfg(test)]
 mod tests;
 mod up;
+mod values;
 mod watch;
 
 pub(crate) use launch::process_dir;

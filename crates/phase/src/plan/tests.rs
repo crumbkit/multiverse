@@ -1143,6 +1143,63 @@ fn a_plan_refuses_an_optional_variable_that_the_process_does_not_receive() {
 }
 
 #[test]
+fn a_plan_refuses_a_compared_variable_that_the_process_does_not_receive() {
+    let mut api = host_app("api");
+    api.processes[0].compared.insert("PORT".into());
+
+    assert_eq!(
+        process_problem(api),
+        ProcessProblem::UndeclaredCompared("PORT".into())
+    );
+}
+
+#[test]
+fn a_plan_refuses_a_compared_variable_that_the_permissions_name_as_a_secret() {
+    let mut api = host_app("api");
+    api.processes[0].env.insert("API_TOKEN".into());
+    api.processes[0].compared.insert("API_TOKEN".into());
+    api.permissions = Some(super::Permissions {
+        secrets: ["API_TOKEN".to_owned()].into(),
+        ..super::Permissions::default()
+    });
+
+    assert_eq!(
+        process_problem(api),
+        ProcessProblem::SecretCompared("API_TOKEN".into())
+    );
+}
+
+#[test]
+fn the_compared_names_leave_the_part_hash_and_a_oneshots_completion_unchanged() {
+    let mut server = host_app("api");
+    server.processes[0].env.insert("PORT".into());
+    let mut migrate = host_app("migrate");
+    migrate.processes = vec![ProcessPlan::new(
+        "migrate".parse().unwrap(),
+        vec!["{program}".into()],
+    )];
+    migrate.processes[0].kind = ProcessKind::oneshot(true);
+    migrate.processes[0].env.insert("PORT".into());
+
+    for app in [server, migrate] {
+        let mut comparing = app.clone();
+        comparing.processes[0].compared.insert("PORT".into());
+        // A process's recorded part and a oneshot's completion are both
+        // this digest.
+        assert_eq!(
+            app.process_digest(&app.processes[0]),
+            comparing.process_digest(&comparing.processes[0])
+        );
+        let (app, comparing) = (plan(vec![app]).unwrap(), plan(vec![comparing]).unwrap());
+        assert_eq!(app.digest(), comparing.digest());
+        assert_eq!(
+            serde_json::to_string(&app).unwrap(),
+            serde_json::to_string(&comparing).unwrap()
+        );
+    }
+}
+
+#[test]
 fn the_plan_digest_covers_the_optional_flag_and_holds_no_value() {
     let mut required = host_app("api");
     required.processes[0].env.insert("LANG".into());

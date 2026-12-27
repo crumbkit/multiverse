@@ -1,4 +1,4 @@
-//! The run record `phase/run/v7`: what one workspace's run planned and
+//! The run record `phase/run/v8`: what one workspace's run planned and
 //! started, and the state of each object. It names processes by pid, start
 //! time and process group, and Docker objects by id or name. It holds no
 //! environment value. This file holds the record, how a plan adds objects to
@@ -17,6 +17,7 @@ mod container_entry;
 mod host_entry;
 mod object_key;
 mod schema;
+mod values_digest;
 
 pub(crate) use changes::{Launching, Started, Unplanned};
 pub(crate) use container_entry::{
@@ -27,6 +28,7 @@ pub(crate) use host_entry::{
 };
 pub(crate) use object_key::ObjectKey;
 pub(crate) use schema::{RUN_VERSION, RunSchema};
+pub(crate) use values_digest::ValuesDigest;
 
 /// The run record of one workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +155,7 @@ impl RunRecord {
             listen,
             plan_hash: None,
             part_hash: None,
+            values: None,
             ended: None,
             restart: None,
             ready: None,

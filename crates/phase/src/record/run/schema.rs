@@ -37,14 +37,19 @@ pub(crate) enum RunSchema {
     #[serde(rename = "phase/run/v6")]
     V6,
     /// `phase/run/v7`, which adds `log_start` to host process entries. A
-    /// phase that reads only v6 refuses it as written by a newer phase.
+    /// phase that reads only v6 refuses it as written by a newer phase. It
+    /// reads as v8 with no values recorded.
     #[serde(rename = "phase/run/v7")]
     V7,
+    /// `phase/run/v8`, which adds `values` to host process entries. A phase
+    /// that reads only v7 refuses it as written by a newer phase.
+    #[serde(rename = "phase/run/v8")]
+    V8,
 }
 
 impl RunSchema {
     /// The version that phase writes.
-    pub(crate) const CURRENT: Self = Self::V7;
+    pub(crate) const CURRENT: Self = Self::V8;
 }
 
 /// The newest version of the run record that this phase reads, and the one
@@ -55,4 +60,4 @@ impl RunSchema {
 /// keeper refuses it as written by a newer phase, notes each refused write
 /// in its diagnostic log, and records nothing more, until phase starts its
 /// process again with a keeper of its own.
-pub(crate) const RUN_VERSION: u32 = 7;
+pub(crate) const RUN_VERSION: u32 = 8;

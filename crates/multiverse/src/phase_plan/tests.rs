@@ -1744,3 +1744,58 @@ fn a_oneshot_process_runs_as_phases_oneshot_that_runs_again_on_each_up_that_need
     assert_eq!(api.processes[0].kind, phase::ProcessKind::LongRunning);
     assert_eq!(api.depends, [app("seed")]);
 }
+
+/// Returns the values that phase compares for the app `name` of `built`, by
+/// variable name, after it checked that the plan names exactly these.
+fn compared(built: &Built, name: &str) -> BTreeMap<String, String> {
+    let app = AppName::try_from(name.to_owned()).unwrap();
+    let applied = built
+        .environment
+        .resolve_compared(
+            &app,
+            &ProcessName::try_from(MAIN.to_owned()).unwrap(),
+            Instant::now(),
+        )
+        .unwrap();
+    let values: BTreeMap<String, String> = applied
+        .names()
+        .into_iter()
+        .map(|name| {
+            let mut value = Vec::new();
+            applied.write_value(&name, &mut value).unwrap();
+            (name, String::from_utf8(value).unwrap())
+        })
+        .collect();
+    let process = &built.plan.app(&app).unwrap().processes[0];
+    assert!(process.compared.iter().eq(values.keys()), "{process:?}");
+    values
+}
+
+#[test]
+fn a_host_unit_compares_its_env_and_port_values_and_no_variable_of_the_callers_shell() {
+    let caller = CallerEnvironment::from_vars(vars(&[
+        ("TERM", "xterm"),
+        ("TMPDIR", "/tmp/one"),
+        ("RUST_LOG", "trace"),
+    ]));
+
+    let built = plan_of(&manifest(APP), &caller);
+
+    // RUST_LOG is a variable that mxv passes through, and the manifest sets
+    // it here.
+    assert_eq!(
+        compared(&built, "api"),
+        BTreeMap::from(
+            [
+                ("DATABASE_URL", "postgres://127.0.0.1:41001/app"),
+                ("PORT", "41000"),
+                ("RUST_LOG", "info"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        )
+    );
+    let received = resolved(&built, "api");
+    assert_eq!(received["TERM"], "xterm");
+    // phase compares a container's values by a rule of its own.
+    assert!(compared(&built, "db").is_empty());
+}
