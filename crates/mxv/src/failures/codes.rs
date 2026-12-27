@@ -3,7 +3,7 @@
 
 use crumbkit::Code;
 
-use super::unfinished;
+use super::{committed, unfinished};
 
 /// The code of a name that no workspace has.
 pub const WORKSPACE_NOT_FOUND: Code = Code::from_spelling("mxv::workspace::not_found");
@@ -241,8 +241,9 @@ pub const CONFIG_UNREADABLE: Code = Code::from_spelling("mxv::config::unreadable
 pub const CONFIG_NO_LIMIT: Code = Code::from_spelling("mxv::config::no_limit");
 
 /// Every code that an [`MxvFailure`](super::MxvFailure), an
-/// [`unfinished::RemoveUnfinished`] or a
-/// [`StartFailure`](super::start::StartFailure) returns.
+/// [`unfinished::RemoveUnfinished`], a
+/// [`StartFailure`](super::start::StartFailure) or a
+/// [`NoTable`](super::committed::NoTable) returns.
 pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_NOT_FOUND,
     WORKSPACE_EXISTS,
@@ -267,6 +268,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     PULL_REQUEST_NOT_FOUND,
     PULL_REQUEST_NO_BRANCH,
     PULL_REQUEST_SEVERAL_BRANCHES,
+    committed::NEW_NO_WORKSPACE_TABLE,
     CHECKOUT_NAME_TAKEN,
     CHECKOUT_INVALID_NAME,
     CHECKOUT_NOT_FOUND,

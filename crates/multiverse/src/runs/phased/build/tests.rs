@@ -23,7 +23,7 @@ use crate::name::WorkspaceName;
 use crate::record::{Checkout, Workspace};
 use crate::runs::{Granting, Runs};
 use crate::store::{Created, Store};
-use crate::testing::{unmade_clone, write};
+use crate::testing::{git, unmade_clone, write};
 
 /// What a [`Recording`] admission saw.
 #[derive(Default)]
@@ -294,6 +294,30 @@ fn a_selection_without_build_steps_is_still_checked_against_the_grant() {
     );
 
     assert_eq!(ended, BuildEnded::NotGranted);
+}
+
+#[test]
+fn routine_access_is_judged_again_under_the_lock() {
+    let mut world = World::new();
+    world.ungranted = true;
+    let runs = world.runs();
+    let checkout = world.checkout();
+    fs::create_dir_all(&checkout).unwrap();
+    git(&checkout, &["init", "--quiet"]);
+    write(checkout.join(".gitignore"), "target/\n");
+    let manifest = "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"target\"] }\n";
+
+    let first = world.build(&runs, manifest, &mut Recording::default());
+    let grants = world.dir.path().join("phase/grants");
+    let written = grants.exists();
+    // The question before the lock found nothing to ask, and the checkout
+    // changes before the next command holds the lock.
+    write(checkout.join(".gitignore"), "\n");
+    let second = world.build(&runs, manifest, &mut Recording::default());
+
+    assert_eq!(first, BuildEnded::Passed);
+    assert!(!written);
+    assert_eq!(second, BuildEnded::NotGranted);
 }
 
 #[test]

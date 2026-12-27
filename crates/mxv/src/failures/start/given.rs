@@ -22,13 +22,50 @@ pub(crate) enum Given {
     Add(Box<add::Given>),
 }
 
+/// One `--repo` of a step.
+#[derive(Clone, Debug)]
+pub(crate) struct GivenRepo {
+    /// The value, or `None` when the step leaves it to the caller.
+    path: Option<PathBuf>,
+    /// The value of the `--as` after it.
+    folder: Option<String>,
+    /// The `--branch` or `--pr` after it.
+    start: Option<StartArg>,
+}
+
+impl From<RepoArg> for GivenRepo {
+    /// Returns the repository that the caller gave. `--repo` splits its value
+    /// at each comma, so a step leaves out a value that holds one, which only
+    /// a path given to `--from` can be.
+    fn from(repo: RepoArg) -> Self {
+        let whole = !repo.path.to_string_lossy().contains(',');
+        Self {
+            path: whole.then_some(repo.path),
+            folder: repo.folder,
+            start: repo.start,
+        }
+    }
+}
+
+impl From<Option<String>> for GivenRepo {
+    /// Returns the origin with this short form, or, without one, a repository
+    /// that the step leaves to the caller.
+    fn from(short: Option<String>) -> Self {
+        Self {
+            path: short.map(PathBuf::from),
+            folder: None,
+            start: None,
+        }
+    }
+}
+
 /// What the caller gave to `mxv new`.
 #[derive(Clone, Debug)]
 pub(crate) struct GivenNew {
     /// The workspace's name.
     name: String,
     /// The repositories, each with its folder and its branch.
-    repos: Vec<RepoArg>,
+    repos: Vec<GivenRepo>,
     /// The value of `--manifest`.
     manifest: Option<PathBuf>,
     /// The values of `--board-mount`.
@@ -43,12 +80,42 @@ pub(crate) struct GivenNew {
 }
 
 impl GivenNew {
+    /// Returns what `args` gave to `mxv new` with `repos` as its
+    /// repositories, in a run that is a dry run when `dry_run` is true. A
+    /// `--from` names no repository by a `--repo`, so its caller gives them.
+    pub(crate) fn of(args: &NewArgs, repos: Vec<GivenRepo>, dry_run: bool) -> Self {
+        Self {
+            name: args.name.clone(),
+            repos,
+            manifest: args.manifest.clone(),
+            board_mount: args.board_mount.clone(),
+            no_clone: args.no_clone,
+            no_sweep: args.no_sweep || !dry_run,
+            dry_run,
+        }
+    }
+
+    /// Returns the call as it was given.
+    pub(crate) fn again(&self) -> Call {
+        // No repository has the place after the last, so none changes.
+        self.call(self.repos.len(), |call| call)
+    }
+
+    /// Returns the call with an `--as` for the repository at `index` whose
+    /// value the caller chooses.
+    pub(crate) fn in_another_folder(&self, index: usize) -> Call {
+        self.call(index, |call| call.arg("as"))
+    }
+
     /// Returns the call with `branch` on the call in place of the start of
     /// the repository at `index`.
     fn call(&self, index: usize, branch: impl Fn(Call) -> Call) -> Call {
         let mut call = Call::new(&["new"]).value("name", &self.name);
         for (at, repo) in self.repos.iter().enumerate() {
-            call = path_value(call, "repo", &repo.path);
+            call = match &repo.path {
+                Some(path) => path_value(call, "repo", path),
+                None => call.arg("repo"),
+            };
             if let Some(folder) = &repo.folder {
                 call = call.value("as", folder);
             }
@@ -84,15 +151,8 @@ impl Given {
     /// Returns what `args` gave to `mxv new`, in a run that is a dry run when
     /// `dry_run` is true.
     pub(crate) fn new(args: &NewArgs, dry_run: bool) -> Self {
-        Self::New(Box::new(GivenNew {
-            name: args.name.clone(),
-            repos: args.repos.repos.clone(),
-            manifest: args.manifest.clone(),
-            board_mount: args.board_mount.clone(),
-            no_clone: args.no_clone,
-            no_sweep: args.no_sweep || !dry_run,
-            dry_run,
-        }))
+        let repos = args.repos.repos.iter().cloned().map(GivenRepo::from);
+        Self::New(Box::new(GivenNew::of(args, repos.collect(), dry_run)))
     }
 
     /// Returns the call with `start` for the repository at `index`, or with

@@ -1,11 +1,11 @@
 //! Which commit and branch the checkout of a new clone starts from, and
 //! which mirror and origin it is made from.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::repo::{Found, Placed};
 use super::{Mode, StartRefusal, Workspaces};
-use crate::address::Address;
+use crate::address::{Address, ChosenBy};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::mirror::Origin;
@@ -60,7 +60,9 @@ impl<B: Backend> Workspaces<B> {
     /// change fetches its mirror first and reads the base from the mirror's
     /// `HEAD`, as [`Workspaces::origin_base`] does. The base stays the
     /// default branch when the checkout starts on another branch, because
-    /// the fetch of a mirror points the mirror's `HEAD` at it.
+    /// the fetch of a mirror points the mirror's `HEAD` at it. A dry run has
+    /// no base for an origin that a committed file names and that starts on a
+    /// new branch, because it asks that origin for nothing.
     pub(super) fn planned_clone(
         &self,
         (name, path): (&WorkspaceName, &Path),
@@ -68,26 +70,7 @@ impl<B: Backend> Workspaces<B> {
         mirrors: &Path,
         mode: Mode,
     ) -> Result<Planned, Error> {
-        let (mirror, address, base) = match &placed.found {
-            Found::Repository(repository) => {
-                let url = self.backend.origin_url(&repository.root)?;
-                let origin = Origin::of(url, &repository.root).ok_or_else(|| Error::NoOrigin {
-                    repository: repository.root.clone(),
-                })?;
-                let base = self.backend.base(&repository.root)?;
-                let mirror = mirrors.join(&origin.key);
-                let address = self.address_in(
-                    (&repository.root, placed.chosen_by),
-                    origin.url,
-                    &mirror,
-                    mirrors,
-                )?;
-                (mirror, address, Some(base))
-            }
-            Found::Origin {
-                address, mirror, ..
-            } => (mirror.clone(), (**address).clone(), None),
-        };
+        let (mirror, address, base) = self.origin_of((&placed.found, placed.chosen_by), mirrors)?;
         let (base, branch, done) = match (&placed.start, base) {
             (Some(start), base) => match self.existing(&mirror, &address, base, start, mode)? {
                 Ok(existing) => (
@@ -98,6 +81,9 @@ impl<B: Backend> Workspaces<B> {
                 Err(reason) => return Ok(Err(StartRefusal::of(index, &address.url, reason))),
             },
             (None, Some(base)) => (base, name.to_string(), false),
+            (None, None) if placed.chosen_by == ChosenBy::Committed && mode == Mode::DryRun => {
+                (String::new(), name.to_string(), false)
+            }
             (None, None) => (
                 self.origin_base(&mirror, &address, mode)?,
                 name.to_string(),
@@ -118,6 +104,38 @@ impl<B: Backend> Workspaces<B> {
             tracks: placed.start.is_some(),
         };
         Ok(Ok((checkout, fetch)))
+    }
+
+    /// Returns the mirror below `mirrors` that a clone of `found` is made
+    /// from, the address that the mirror is fetched from, and the base that the
+    /// person's repository names, or `None` for an origin. `named_by` says who
+    /// named `found`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoOrigin`] for a repository whose origin names no
+    /// repository, and the failures of reading its origin and its base.
+    pub(super) fn origin_of(
+        &self,
+        (found, named_by): (&Found, ChosenBy),
+        mirrors: &Path,
+    ) -> Result<(PathBuf, Address, Option<String>), Error> {
+        Ok(match found {
+            Found::Repository(repository) => {
+                let url = self.backend.origin_url(&repository.root)?;
+                let origin = Origin::of(url, &repository.root).ok_or_else(|| Error::NoOrigin {
+                    repository: repository.root.clone(),
+                })?;
+                let base = self.backend.base(&repository.root)?;
+                let mirror = mirrors.join(&origin.key);
+                let named = (repository.root.as_path(), named_by);
+                let address = self.address_in(named, origin.url, &mirror, mirrors)?;
+                (mirror, address, Some(base))
+            }
+            Found::Origin {
+                address, mirror, ..
+            } => (mirror.clone(), (**address).clone(), None),
+        })
     }
 
     /// Returns the base of a checkout of the origin at `address`, such as

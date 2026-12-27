@@ -6,9 +6,9 @@
 
 use std::collections::BTreeSet;
 
-use phase::GrantPlace;
+use phase::{Asked, Grant, GrantPlace};
 
-use super::{GrantRepository, PermissionAsk, place_of};
+use super::{AskedWrite, GrantRepository, PermissionAsk, WriteReason, place_of};
 use crate::manifest::Manifest;
 use crate::record::Workspace;
 use crate::runs::Runs;
@@ -41,19 +41,54 @@ pub struct AskedUnit {
     pub unit: String,
     /// The file that its grant entry names.
     pub from: Option<GrantPlace>,
+    /// Whether it has no grant yet.
+    pub new: bool,
     /// Whether a yes lets it run outside the sandbox.
     pub outside: bool,
+    /// The paths that a yes lets it write, in order, none of them routine.
+    pub writes: Vec<AskedWrite>,
+    /// The names of the secrets that a yes lets it receive, in order. Where a
+    /// secret comes from is what [`SecretAsk`](crate::SecretAsk) names.
+    pub receives: Vec<String>,
 }
 
 impl PermissionAsk {
-    /// Returns each unit that asks for a permission, in name order.
+    /// Returns the repositories whose grant a yes widens.
+    #[must_use]
+    pub fn grant_repository(&self) -> GrantRepository {
+        GrantRepository::named((self.scope.clone(), self.repository.clone()))
+    }
+
+    /// Returns each unit that asks for a permission, in name order, with
+    /// everything that a yes lets it do.
     #[must_use]
     pub fn units(&self) -> Vec<AskedUnit> {
         let outside: BTreeSet<_> = self.growth.unsandboxed_apps().collect();
-        let units = self.growth.apps().map(|(app, _)| AskedUnit {
-            unit: app.to_string(),
-            from: self.scope.entry_place(self.growth.place(app).cloned()),
-            outside: outside.contains(app),
+        let units = self.growth.apps().map(|(app, asked)| {
+            let more = match asked {
+                Asked::New(Grant::Sandboxed(more)) | Asked::More(more) => Some(more),
+                Asked::New(_) | Asked::Unsandboxed | _ => None,
+            };
+            let writes = more.into_iter().flat_map(|more| &more.write);
+            let writes = writes.map(|path| AskedWrite {
+                path: path.clone(),
+                // Each path has a reason. One without would be a path that
+                // nothing checked.
+                reason: self
+                    .reasons
+                    .get(&(app.clone(), path.clone()))
+                    .copied()
+                    .unwrap_or(WriteReason::Unchecked),
+            });
+            let receives = more.into_iter().flat_map(|more| &more.secrets);
+            AskedUnit {
+                unit: app.to_string(),
+                from: self.scope.entry_place(self.growth.place(app).cloned()),
+                new: matches!(asked, Asked::New(_)),
+                outside: outside.contains(app),
+                writes: writes.collect(),
+                receives: receives.cloned().collect(),
+            }
         });
         units.collect()
     }

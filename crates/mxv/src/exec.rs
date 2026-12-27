@@ -24,6 +24,7 @@ use multiverse::{
 use crate::cli::ExecArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::grants::Waits;
 use crate::processes;
 use crate::run::{Ready, narrowed};
 use crate::run_failures::{RunFailure, Start};
@@ -236,7 +237,8 @@ fn run_in_process(
                 units: &[process.to_owned()],
                 restart: false,
             };
-            return Err(RunFailure::not_granted(&workspace, &ask, None, false, start).into());
+            let waits = Waits::refused(&context.runs, &context.workspace, &manifest, ask, None);
+            return Err(RunFailure::not_granted(&workspace, &waits, false, start).into());
         }
     };
     // A person who runs a command in a workspace is using it, so mxv

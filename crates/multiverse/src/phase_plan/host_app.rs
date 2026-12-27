@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use phase::{AppName, AppPlan, Probe, ProbeCheck, ProcessKind, ProcessPlan, RunnerKind, Source};
 
+use super::compared::compared;
 use super::environment::name_variables;
 use super::names::{port_name, texts};
 use super::permissions::app_permissions;
@@ -25,6 +26,8 @@ pub(super) struct HostApp {
     pub(super) plan: AppPlan,
     /// The values of its variables.
     pub(super) vars: Vec<(String, Redacted)>,
+    /// The values that phase compares, which the plan names.
+    pub(super) compared: Vec<(String, Redacted)>,
     /// One note for each provided variable that the plan leaves unset.
     pub(super) notes: Vec<ProcessNote>,
     /// What the dependency plan records of the process.
@@ -71,11 +74,8 @@ pub(super) fn host_app(
     // The provided variables of the process's starmap file replace the
     // passed-through and proxy variables, and the manifest's own variables
     // below replace them.
-    let provided::Provided {
-        values: provided,
-        skipped,
-        met,
-    } = provided::values(inputs, name, process)?;
+    let provision = provided::values(inputs, name, process)?;
+    let provided = &provision.values;
     if let Some(variable) = provided
         .keys()
         .find(|variable| PHASE_SETS.contains(&variable.as_str()))
@@ -88,7 +88,7 @@ pub(super) fn host_app(
             ),
         });
     }
-    for (variable, value) in &provided {
+    for (variable, value) in provided {
         vars.insert(variable.clone(), Redacted::new(value.clone()));
     }
     for (variable, value) in &process.env {
@@ -111,6 +111,7 @@ pub(super) fn host_app(
     let serviced = inputs
         .manifest
         .service_variables(process, inputs.ports, &login);
+    let compared = compared(inputs, process, &provision, &login, &secret_names);
     let mut set: BTreeSet<&str> = process
         .env
         .keys()
@@ -147,6 +148,7 @@ pub(super) fn host_app(
     main.cwd = cwd;
     main.inputs = service_inputs(inputs, process);
     name_variables(&mut main, &vars, &set, &secret_names);
+    main.compared = compared.keys().cloned().collect();
     main.port = process
         .listen
         .as_deref()
@@ -175,16 +177,25 @@ pub(super) fn host_app(
             .extend(service_connects(inputs.manifest, process));
         granted.secrets.extend(secret_names);
     }
-    let mut notes: Vec<ProcessNote> = skipped.iter().map(provided::Skipped::note).collect();
+    let mut notes: Vec<ProcessNote> = provision
+        .skipped
+        .iter()
+        .map(provided::Skipped::note)
+        .collect();
     if let Some(permissions) = &process.permissions {
-        notes.extend(provided::unreachable(name, &met, &permissions.connect));
+        notes.extend(provided::unreachable(
+            name,
+            &provision.met,
+            &permissions.connect,
+        ));
     }
     Ok(HostApp {
         plan,
         vars: vars.into_iter().collect(),
+        compared: compared.into_iter().collect(),
         notes,
         needs: needs::UnitPlan {
-            provided: met,
+            provided: provision.met,
             secrets: planned.received,
             declared_secrets: planned.declared,
             after: texts(&process.depends_on),

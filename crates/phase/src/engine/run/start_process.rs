@@ -77,11 +77,14 @@ impl Op<'_, '_> {
                 return Ok(Step::Left);
             }
             Ok(Recorded::Ours) => match self.drift(app, process) {
-                Some(note) => match self.stop_for_change(app, process, &mut environment, notes)? {
-                    Some(step) => return Ok(step),
-                    None => replaces = Some(note),
-                },
-                None => {
+                Err(error) => return Ok(Step::Errored(error)),
+                Ok(Some(note)) => {
+                    match self.stop_for_change(app, process, &mut environment, notes)? {
+                        Some(step) => return Ok(step),
+                        None => replaces = Some(note),
+                    }
+                }
+                Ok(None) => {
                     if let Some(step) = self.finish_start(app, process, notes)? {
                         return Ok(step);
                     }
@@ -119,12 +122,17 @@ impl Op<'_, '_> {
             app: app.name.clone(),
             source,
         })?;
+        let values = match self.launch_values(app, process) {
+            Ok(values) => values,
+            Err(error) => return Ok(Step::Errored(error)),
+        };
         self.journal.launching(
             &app.name,
             &process.name,
             &Launching {
                 plan_hash: self.plan_hash.clone(),
                 part_hash: self.launch_part(app, process),
+                values,
                 stop: process.stop,
                 listen: listen.clone(),
                 restart: process.restart.clone(),
@@ -205,13 +213,14 @@ impl Op<'_, '_> {
         Ok(step)
     }
 
-    /// Stops the running `process` of `app`, whose part of the plan changed,
-    /// and leaves its new environment in `environment`. It returns the step
+    /// Stops the running `process` of `app`, whose part of the plan or whose
+    /// values changed, and leaves its new environment in `environment`. It returns the step
     /// that ends the start, or `None` once nothing of the process is left.
     ///
-    /// The environment is resolved before the stop, so a resolver that fails
-    /// leaves the running process alone, as it leaves a container that `up`
-    /// would replace.
+    /// The environment is resolved and its compared values are digested
+    /// before the stop, so a resolver or a digest that fails leaves the
+    /// running process alone, as it leaves a container that `up` would
+    /// replace.
     ///
     /// # Errors
     ///
@@ -232,6 +241,9 @@ impl Op<'_, '_> {
                         source,
                     })?,
             );
+        }
+        if let Err(error) = self.launch_values(app, process) {
+            return Ok(Some(Step::Errored(error)));
         }
         if let Some(step) = self.refused_before_stop(app, process) {
             return Ok(Some(step));

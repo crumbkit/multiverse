@@ -43,10 +43,10 @@ mod up_outcome;
 pub(crate) use phased::{AI_AGENT, Forgotten};
 
 pub use phased::{
-    Admission, AgentMarker, Asked, AskedUnit, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed,
-    CommandEnd, Exec, ExecEnd, ExecTarget, GrantRepository, Granting, LogOutput, MiseListing,
-    MiseTaskName, Outside, PermissionAsk, Place, PreparedTask, SecretAsk, Starting, TaskEnd,
-    TaskServices, TaskStart, Unapproved, Volumes,
+    Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, BuildEnd,
+    BuildStop, BuildsPassed, CommandEnd, Exec, ExecEnd, ExecTarget, GrantRepository, Granting,
+    LogOutput, MiseListing, MiseTaskName, Outside, PermissionAsk, Place, PreparedTask, Routine,
+    SecretAsk, Starting, TaskEnd, TaskServices, TaskStart, Unapproved, Volumes, WriteReason,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.

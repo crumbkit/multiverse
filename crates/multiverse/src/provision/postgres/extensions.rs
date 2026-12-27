@@ -1,17 +1,13 @@
 //! The extensions that the provisioning creates in a service's database.
 //!
 //! The provisioning creates them last, after every database and role
-//! stands, in a session of its own in each database. The app owns that
-//! database, so it can set any default of a session there, such as `role`
-//! or `default_transaction_read_only`, and those apply to the superuser's
-//! session too. The session therefore takes its own role back before its
-//! first setting.
+//! stands, in a session of its own in each database, which `enter` opens.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::service::Extension;
-use crate::service::native::postgres::{identifier, literal};
+use crate::service::native::postgres::identifier;
 
 /// Appends, for each database of `extensions`, a session that creates the
 /// extensions that it lacks in the schema `public`, where an app's search
@@ -24,9 +20,7 @@ pub(super) fn create(extensions: &BTreeMap<String, BTreeSet<Extension>>, sql: &m
         if names.is_empty() {
             continue;
         }
-        let _ = writeln!(sql, "\\connect {}", literal(database));
-        sql.push_str("SET ROLE NONE;\nSET default_transaction_read_only = off;\n");
-        super::session_settings(sql);
+        super::enter(database, sql);
         for name in names {
             let _ = writeln!(
                 sql,

@@ -25,7 +25,8 @@ const START_MARGIN: Duration = Duration::from_secs(600);
 
 /// Returns the notes of `report` that mxv shows, by unit: the secret files
 /// that `up` rewrote or kept for each app, and the host processes that
-/// `up` restarted because their part of the plan changed.
+/// `up` restarted because their part of the plan or a value they use
+/// changed.
 pub(super) fn notes_of(report: &Report) -> BTreeMap<String, Vec<ProcessNote>> {
     let mut notes: BTreeMap<String, Vec<ProcessNote>> = BTreeMap::new();
     for app in &report.apps {
@@ -77,6 +78,9 @@ impl Runs {
     /// go when `up` returns. Before phase starts anything, `up` compares them
     /// with each unit's starmap file and approvals, and leaves out a unit that
     /// lost an approval or whose file changed.
+    ///
+    /// When an app dropped the database of its own service with `createdb`
+    /// and created it again, `up` provisions once more, which repairs it.
     ///
     /// phase starts each unit after the units it depends on are ready, and
     /// leaves one that already runs alone. A host process with a readiness
@@ -217,6 +221,7 @@ impl Runs {
                 + phase_plan::BACKEND_READY_TIMEOUT * backends
                 + phase_plan::PROVISION_TIMEOUT
         };
+        self.provision_recreated(workspace, manifest, &manifest.backends())?;
         let now = clock::now();
         let deadlines = UpDeadlines::new(now + BUILD_WAIT, now + ready_wait + START_MARGIN);
         let report = self

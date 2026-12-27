@@ -18,7 +18,7 @@ use super::codes::{
 use super::recovery::ls_remote;
 use super::steps::Steps;
 use crate::cli::StartArg;
-pub(crate) use given::Given;
+pub(crate) use given::{Given, GivenNew, GivenRepo};
 
 mod given;
 #[cfg(test)]

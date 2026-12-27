@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "mxv/grant-list/v1",
-  "description": "Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.",
+  "description": "Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, the routine access that needs no grant, each workspace left out and why, and whether the run granted them.",
   "type": "object",
   "properties": {
     "schema": {
@@ -632,7 +632,7 @@
   ],
   "$defs": {
     "GrantList": {
-      "description": "What `mxv grant` printed: the repositories that wait, or that it\ngranted, and the workspaces it left out.",
+      "description": "What `mxv grant` printed: the repositories that wait, or that it\ngranted, the routine access that needs no yes, and the workspaces it left out.",
       "type": "object",
       "properties": {
         "granted": {
@@ -652,12 +652,20 @@
           "items": {
             "$ref": "#/$defs/Skipped"
           }
+        },
+        "routine": {
+          "description": "Each repository whose units have routine access, which needs no person's\nyes, once, in name order. A repository can stand here and in\n`repositories`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoutineRow"
+          }
         }
       },
       "required": [
         "granted",
         "repositories",
-        "skipped"
+        "skipped",
+        "routine"
       ]
     },
     "RepositoryRow": {
@@ -787,6 +795,64 @@
       "required": [
         "workspace",
         "reason"
+      ]
+    },
+    "RoutineRow": {
+      "description": "The routine access of the units of one repository.",
+      "type": "object",
+      "properties": {
+        "repository": {
+          "description": "The repository's name, such as its folder.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "The repository's source directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workspaces": {
+          "description": "The workspaces whose units have the access.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "units": {
+          "description": "Each unit with its routine access.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoutineUnit"
+          }
+        }
+      },
+      "required": [
+        "repository",
+        "paths",
+        "workspaces",
+        "units"
+      ]
+    },
+    "RoutineUnit": {
+      "description": "The routine access of one unit.",
+      "type": "object",
+      "properties": {
+        "unit": {
+          "description": "The unit.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "Each permission in plain words, such as `connect to db`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "unit",
+        "permissions"
       ]
     }
   }

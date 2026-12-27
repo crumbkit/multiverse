@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{EntryState, PlanHash};
+use super::{EntryState, PlanHash, ValuesDigest};
 use crate::name::{AppName, PortName, ProcessName};
 use crate::plan::restart::{Restart, Stop};
 use crate::record::ContainerId;
@@ -62,6 +62,15 @@ pub(crate) struct HostEntry {
     /// which a later `up` reads as a change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) part_hash: Option<PlanHash>,
+    /// The keyed digest of the values that phase last launched the process
+    /// with, of the variables that its plan names as compared, under the
+    /// key in phase's state directory. A later `up` restarts a running
+    /// process whose digest changed. It covers no secret. It is `None` for
+    /// a keeper, for a oneshot, for a process that phase has not started
+    /// yet or that compares no value, for one whose environment cannot
+    /// write a value, and in a record before `phase/run/v8`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) values: Option<ValuesDigest>,
     /// How the process last ended, or `None` when it has not ended since
     /// phase last started it. A keeper's restart keeps it, so `status`
     /// shows the last crash of a process that restarts, and phase's own

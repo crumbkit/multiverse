@@ -13,6 +13,7 @@ use multiverse::phase::GrantPlace;
 use multiverse::{AskedSecret, Error};
 
 use super::agreement_tests::{JOB, JOBS, a_secret_in_two_asks, one_name_from_two_files_in};
+use super::list::RoutineAs;
 use super::secret_tests::{SANDBOXED, URL, spec};
 use super::tests::{Place, UNSANDBOXED};
 use super::waits::{Approval, Waits};
@@ -157,25 +158,31 @@ fn one_approval_of_a_set_with_one_checkout_is_printed_and_written_once_and_keeps
         runs.grant(earlier).unwrap();
 
         let waiting = place.waiting();
-        let prompt = batch_question(Screen::TESTED, &waiting);
+        let prompt = batch_question(Screen::TESTED, &waiting).text;
         let list = place.listed();
 
         for text in [&prompt, &list.to_string()] {
             assert_eq!(text.matches(ONE).count(), 1, "{text}");
             assert!(
-                text.contains("    api, outside the sandbox, reads API_KEY from "),
+                text.contains("  api, outside the sandbox, reads API_KEY from "),
                 "{text}"
             );
-            assert!(!text.contains("starts without it"), "{text}");
         }
-        assert!(
-            prompt.contains("In short:\n  api of \"shop\", outside the sandbox, reads 1 secret\n1 of 1 unit runs outside the sandbox, and a yes lets mxv read 1 secret.\n"),
-            "{prompt}"
-        );
+        // The yes does not let the unit out, because an earlier one did.
+        assert!(!prompt.contains("would run"), "{prompt}");
         let row = &serde_json::to_value(&list).unwrap()["repositories"][0]["secrets"];
         assert_eq!(row.as_array().unwrap().len(), 1, "{row}");
         assert_eq!(row[0]["outside_sandbox"], true);
         assert_eq!(row[0]["required"], true);
+        // One of the two units needs the secret, so the details do not say that
+        // it starts without it.
+        let details = list.showing(RoutineAs::Details).to_string();
+        assert_eq!(
+            details.matches("    read API_KEY from ").count(),
+            1,
+            "{details}"
+        );
+        assert!(!details.contains("starts without it"), "{details}");
         // One write holds it, so no second one can fail.
         assert!(stopped(&place, &waiting.repositories[0], 2).is_none());
         assert!(place.waiting().repositories.is_empty());
@@ -209,7 +216,7 @@ fn with_several_checkouts_the_two_units_keep_an_approval_each() {
             place.secrets(name, "shop", &[("API_KEY", ONE, true)]);
         }
 
-        let prompt = batch_question(Screen::TESTED, &place.waiting());
+        let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
 
         assert_eq!(prompt.matches(ONE).count(), 2, "{prompt}");
     }

@@ -28,7 +28,8 @@
 //!   index under the archive's directory, so the checkout's own index
 //!   stays as it is, and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE`, the
 //!   time of the archive's record, so the same work gives the same
-//!   commits.
+//!   commits. [`run_sealed`] passes on nothing of the caller's environment but
+//!   `PATH` and `HOME`.
 //! - Streams and deadline: standard input is empty, except for a command
 //!   that reads a list of commits from it, which could be longer than a
 //!   command line may be. The module keeps the
@@ -48,19 +49,43 @@
 //!   checkout that `worktree add` leaves half made is reported by git's
 //!   own error.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::process::ExitStatus;
+use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope, Zeroizing};
 
 use super::modules::is_module_git_dir;
-use super::{GIT, MOST_OUTPUT_BYTES, explanation, ssh};
+use super::{GIT, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, explanation, ssh};
 use crate::backend::RefHolder;
 use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::process::ran_to_its_end;
+
+/// The options of [`run_sealed`]. git reads them after every config file, so the
+/// repository's config changes none of them:
+///
+/// - The checkout's own `.git` is the git directory and the checkout is the work
+///   tree. Without a `.git` git fails, and never answers for a repository around
+///   the checkout.
+/// - No global excludes file counts. `core.hooksPath` and `core.fsmonitor` name
+///   the programs that git could run, and there are none.
+/// - Letter case counts, whatever the config says.
+const SEALED: &[&str] = &[
+    "--git-dir=.git",
+    "--work-tree=.",
+    "--no-pager",
+    "-c",
+    "core.excludesFile=/dev/null",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.ignoreCase=false",
+];
 
 /// What a finished git command printed and how it exited.
 pub(super) struct Finished {
@@ -245,6 +270,39 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    let mut command = command_in(dir);
+    command.args(args).envs(env.iter().copied());
+    finish(command, dir, input, operation, deadline, kept_bytes)
+}
+
+/// Runs `args` in the checkout at `dir` with `input` on its standard input and
+/// an environment and options that no one but the caller of this function
+/// chooses, as [`ssh::sealed_command`] and [`SEALED`] say. A grant depends on the
+/// answer, so neither the environment of mxv nor the config of the repository
+/// may change it or make git run a program. `env` holds the `PATH` that finds
+/// git, and `HOME`.
+pub(super) fn run_sealed(
+    dir: &Path,
+    env: &BTreeMap<String, String>,
+    args: &[&str],
+    input: Vec<u8>,
+    operation: &'static str,
+) -> Result<Finished, Error> {
+    let mut command = ssh::sealed_command(dir, env);
+    command.args(SEALED).args(args);
+    finish(
+        command,
+        dir,
+        Some(input),
+        operation,
+        LOCAL_DEADLINE,
+        MOST_OUTPUT_BYTES,
+    )
+}
+
+/// Returns the command `git -C <dir>`, for a submodule's git directory with a
+/// work tree that exists.
+fn command_in(dir: &Path) -> Command {
     let mut command = ssh::git_command(dir);
     if is_module_git_dir(dir) {
         // A submodule's git directory names its work tree in
@@ -254,7 +312,19 @@ where
         // submodule's git directory read only its references and objects.
         command.arg("--work-tree=.");
     }
-    command.args(args).envs(env.iter().copied());
+    command
+}
+
+/// Runs `command`, a git command in `dir`, with `input`, when given, on its
+/// standard input, to its end.
+fn finish(
+    command: Command,
+    dir: &Path,
+    input: Option<Vec<u8>>,
+    operation: &'static str,
+    deadline: Duration,
+    kept_bytes: u64,
+) -> Result<Finished, Error> {
     // Each stream keeps its first bytes and reads the rest into nothing, so
     // git never blocks on a full pipe. The input is written on a thread of
     // crumbkit-process, so a child that fills its output pipe before it

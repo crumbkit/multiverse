@@ -78,6 +78,47 @@ fn width(text: &str) -> usize {
     text.chars().map(columns).sum()
 }
 
+/// The most columns of a line that mxv breaks itself, so that a wide terminal
+/// shows a question as a narrow one does.
+const BROAD: usize = 80;
+
+/// Returns the columns that a line which mxv breaks at `screen` may take.
+fn room(screen: Screen) -> usize {
+    screen.columns.min(BROAD).saturating_sub(1).max(1)
+}
+
+/// Reports whether the question `text` and the ` [y/N] ` after it fit `screen`,
+/// so a person reads all of it without going back.
+pub(crate) fn fits(screen: Screen, text: &str) -> bool {
+    screen.rows_of(&format!("{text} [y/N] ")) <= screen.rows
+}
+
+/// Reports whether `text` fits one line at `screen`.
+pub(crate) fn on_one_row(screen: Screen, text: &str) -> bool {
+    width(text) <= room(screen)
+}
+
+/// Returns `text` broken between its words so that each line fits `screen` where
+/// its words allow it, with `indent` before each line.
+pub(crate) fn wrapped(screen: Screen, text: &str, indent: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        if line.is_empty() {
+            line = format!("{indent}{word}");
+            continue;
+        }
+        let longer = format!("{line} {word}");
+        if on_one_row(screen, &longer) {
+            line = longer;
+        } else {
+            lines.push(std::mem::replace(&mut line, format!("{indent}{word}")));
+        }
+    }
+    lines.push(line);
+    lines.join("\n")
+}
+
 /// Returns `text` in quotation marks, or its start and its end when it is
 /// long, because the list above holds it whole.
 pub(crate) fn brief(text: &str) -> String {

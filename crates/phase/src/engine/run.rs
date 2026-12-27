@@ -61,6 +61,7 @@ mod stop;
 #[cfg(test)]
 mod tests;
 mod up;
+mod values;
 mod watch;
 
 pub(crate) use launch::process_dir;
@@ -195,6 +196,21 @@ impl Engine<'_> {
         deadline: Instant,
     ) -> Result<Report, PhaseError> {
         stop::down(self, workspace, select, deadline)
+    }
+
+    /// Forgets the completion of each oneshot of `app` in `workspace`, as
+    /// the `stop` module says.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of taking the lock and of reading and writing the
+    /// record.
+    pub(crate) fn forget_completion(
+        &self,
+        workspace: &WorkspaceId,
+        app: &AppName,
+    ) -> Result<bool, PhaseError> {
+        stop::forget_completion(self, workspace, app)
     }
 
     /// Returns the log file of `process` of `app` in `workspace`.

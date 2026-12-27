@@ -4,7 +4,7 @@
 //!
 //! Each question passes every such text through [`printable`], which also
 //! escapes a line feed, and shows a name or a path of a repository or a build
-//! through [`in_quotes`], as the messages and the steps of mxv do. [`confirm`] and [`crate::terminal::ask_to`] then give crumbkit
+//! through [`in_quotes`], as the messages and the steps of mxv do. [`confirm`] and `ask_to` in crates/mxv/src/terminal.rs then give crumbkit
 //! each line of the whole question as one item of [`Lines`], which escapes
 //! it again, so a text that a question forgot to escape still cannot hide,
 //! erase or reorder what the person reads. Such a text could only add a
@@ -16,6 +16,7 @@ use crumbkit::{Lines, Run, Yes};
 use multiverse::{in_quotes, printable};
 
 pub(crate) mod ending;
+pub(crate) mod heard;
 #[cfg(test)]
 mod refusals_tests;
 #[cfg(test)]
@@ -26,6 +27,32 @@ mod safe_tests;
 mod steps_tests;
 #[cfg(test)]
 mod tests;
+
+/// A question that no flag answers, and what a person who types `d` reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Question {
+    /// The question, to which crumbkit adds ` [y/N] `.
+    pub(crate) text: String,
+    /// Every detail and then the question again, or `None` when `d` is an answer
+    /// like any other, which is a no.
+    pub(crate) detailed: Option<String>,
+}
+
+impl From<&str> for Question {
+    /// Returns the question `text`, which has no details.
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            detailed: None,
+        }
+    }
+}
+
+impl From<&Self> for Question {
+    fn from(question: &Self) -> Self {
+        question.clone()
+    }
+}
 
 /// Asks `question` with crumbkit's `Run::confirm`, with each line of it as
 /// [`lines`] returns it.
