@@ -1382,3 +1382,112 @@ fn a_process_that_needs_only_native_services_receives_its_own_aws_region_and_no_
         assert_eq!(resolved(&built, name)["AWS_REGION"], "us-east-1", "{name}");
     }
 }
+
+/// Returns the values that phase compares for the app `name` of `built`, by
+/// variable name, after it checked that the plan names exactly these.
+fn compared(built: &Built, name: &str) -> BTreeMap<String, String> {
+    let app = AppName::try_from(name.to_owned()).unwrap();
+    let applied = built
+        .environment
+        .resolve_compared(
+            &app,
+            &ProcessName::try_from(MAIN.to_owned()).unwrap(),
+            Instant::now(),
+        )
+        .unwrap();
+    let values: BTreeMap<String, String> = applied
+        .names()
+        .into_iter()
+        .map(|name| {
+            let mut value = Vec::new();
+            applied.write_value(&name, &mut value).unwrap();
+            (name, String::from_utf8(value).unwrap())
+        })
+        .collect();
+    let process = &built.plan.app(&app).unwrap().processes[0];
+    assert!(process.compared.iter().eq(values.keys()), "{process:?}");
+    values
+}
+
+/// A manifest with a process for each way in which a database's password
+/// reaches a process: libpq's `PGPASSWORD`, a postgres URL and a mysql URL.
+const PASSWORDS: &str = r#"
+[service.db]
+kind = "postgres"
+env = { DATABASE_URL = "{url}" }
+
+[service.shop]
+kind = "mysql"
+env = { SHOP_URL = "{url}" }
+
+[processes.web]
+argv = ["web"]
+needs = ["db"]
+
+[processes.till]
+argv = ["till"]
+needs = ["shop"]
+
+[processes.both]
+argv = ["both"]
+needs = ["db", "shop"]
+"#;
+
+/// Returns what a plan needs of a host that was not looked at, with the
+/// workspace secret whose 32 bytes are each `byte` in hexadecimal.
+fn with_secret(byte: &str) -> Native {
+    let secret = ServiceSecret::from_hex(&byte.repeat(32));
+    assert!(secret.is_some());
+    Native {
+        secret,
+        ..Native::default()
+    }
+}
+
+#[test]
+fn a_postgres_or_mysql_password_never_reaches_the_compared_values() {
+    let built = ["11", "22"].map(|byte| plan_of(PASSWORDS, with_secret(byte)).unwrap());
+    let [first, second] = &built;
+
+    for (name, variables) in [
+        ("web", vec!["PGPASSWORD", "DATABASE_URL"]),
+        ("till", vec!["SHOP_URL"]),
+        ("both", vec!["PGPASSWORD", "DATABASE_URL", "SHOP_URL"]),
+    ] {
+        for variable in variables {
+            // The process receives another password with each secret.
+            assert_ne!(
+                resolved(first, name)[variable],
+                resolved(second, name)[variable],
+                "{name} {variable}"
+            );
+            let value = &compared(first, name)[variable];
+            assert!(value.contains("<password>"), "{name} {variable}: {value}");
+        }
+        assert_eq!(compared(first, name), compared(second, name), "{name}");
+        // A new secret still restarts the process, through its plan.
+        assert_ne!(main_of(first, name), main_of(second, name), "{name}");
+    }
+}
+
+#[test]
+fn a_services_address_and_the_aws_variables_that_mxv_sets_are_compared() {
+    let built = plan_of(NEEDS, Native::default()).unwrap();
+
+    let web = compared(&built, "web");
+    assert_eq!(web["CACHE_URL"], resolved(&built, "web")["CACHE_URL"]);
+    assert_eq!(web["PGPORT"], "41002");
+    let worker = compared(&built, "worker");
+    assert_eq!(worker, resolved(&built, "worker"));
+    assert_eq!(worker["AWS_REGION"], "us-east-1");
+}
+
+#[test]
+fn no_app_of_mxvs_own_compares_a_value() {
+    let built = plan_of(PASSWORDS, with_secret("11")).unwrap();
+    for app in built.plan.apps() {
+        if app.name.as_str().starts_with("mxv-") {
+            assert!(compared(&built, app.name.as_str()).is_empty(), "{app:?}");
+        }
+    }
+}

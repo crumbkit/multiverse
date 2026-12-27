@@ -25,7 +25,8 @@ const START_MARGIN: Duration = Duration::from_secs(600);
 
 /// Returns the notes of `report` that mxv shows, by unit: the secret files
 /// that `up` rewrote or kept for each app, and the host processes that
-/// `up` restarted because their part of the plan changed.
+/// `up` restarted because their part of the plan or a value they use
+/// changed.
 pub(super) fn notes_of(report: &Report) -> BTreeMap<String, Vec<ProcessNote>> {
     let mut notes: BTreeMap<String, Vec<ProcessNote>> = BTreeMap::new();
     for app in &report.apps {

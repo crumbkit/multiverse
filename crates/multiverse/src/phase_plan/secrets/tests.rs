@@ -935,3 +935,113 @@ fn a_keychain_refusal_to_forget_holds_only_words_of_mxv_own() {
         }
     }
 }
+
+/// Returns the values that phase compares for the app `name` of `built`, by
+/// variable name, after it checked that the plan names exactly these.
+fn compared(built: &Built, name: &str) -> BTreeMap<String, String> {
+    let app = AppName::try_from(name.to_owned()).unwrap();
+    let applied = built
+        .environment
+        .resolve_compared(
+            &app,
+            &ProcessName::try_from(MAIN.to_owned()).unwrap(),
+            Instant::now(),
+        )
+        .unwrap();
+    let values: BTreeMap<String, String> = applied
+        .names()
+        .into_iter()
+        .map(|name| {
+            let mut value = Vec::new();
+            applied.write_value(&name, &mut value).unwrap();
+            (name, String::from_utf8(value).unwrap())
+        })
+        .collect();
+    let process = &built.plan.app(&app).unwrap().processes[0];
+    assert!(process.compared.iter().eq(values.keys()), "{process:?}");
+    values
+}
+
+/// Returns the plan of [`MANIFEST`] whose dispatcher runs without a sandbox
+/// and sets `NOTE`, when its starmap file holds `spec`.
+fn unsandboxed(spec: &str) -> Built {
+    let dir = checkout_with(spec);
+    let text = MANIFEST.replace(
+        "permissions = { write = [\"$STATE\"] }",
+        "env = { NOTE = \"set by the manifest\" }",
+    );
+    let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
+    let id = id();
+    let ports = BTreeMap::new();
+    let caller = CallerEnvironment::default();
+    let built = build(&inputs(
+        &manifest,
+        dir.path(),
+        &workspace,
+        &id,
+        &ports,
+        &caller,
+    ))
+    .unwrap();
+    let app = AppName::try_from("dispatcher".to_owned()).unwrap();
+    // phase cannot tell which of its variables are secrets.
+    assert!(built.plan.app(&app).unwrap().permissions.is_none());
+    built
+}
+
+#[test]
+fn a_secret_of_an_unsandboxed_host_unit_never_enters_compared() {
+    let built = unsandboxed(&dispatcher_spec());
+
+    let compared = compared(&built, "dispatcher");
+
+    assert!(compared.keys().eq(["NOTE"]), "{compared:?}");
+}
+
+#[test]
+fn a_generated_variable_of_an_unsandboxed_host_unit_never_enters_compared() {
+    let built = unsandboxed(&variable(
+        "SIGNING_KEY",
+        "source = \"generated\"",
+        "\"required\"",
+    ));
+
+    let compared = compared(&built, "dispatcher");
+
+    assert!(compared.keys().eq(["NOTE"]), "{compared:?}");
+}
+
+#[test]
+fn the_compared_values_of_up_hold_no_secret_and_need_none_to_be_read() {
+    let built = unsandboxed(&dispatcher_spec());
+    let app = AppName::try_from("dispatcher".to_owned()).unwrap();
+    let process = ProcessName::try_from(MAIN.to_owned()).unwrap();
+    let mut read = SecretValues::default();
+    read.insert(
+        app.clone(),
+        vec![(
+            "CLIENT_SECRET".to_owned(),
+            Secret::new("fake-0042".to_owned()),
+        )],
+    );
+    let nothing = SecretValues::default();
+    let unread = BTreeMap::from([(app.clone(), "CLIENT_SECRET".to_owned())]);
+    let none = BTreeMap::new();
+
+    for (secrets, unread) in [(&read, &none), (&nothing, &unread)] {
+        let environment = WithSecrets {
+            manifest: &built.environment,
+            secrets,
+            unread,
+        };
+        let compared = environment
+            .resolve_compared(&app, &process, Instant::now())
+            .unwrap();
+        assert!(
+            compared.names().iter().eq(["NOTE"]),
+            "{:?}",
+            compared.names()
+        );
+    }
+}

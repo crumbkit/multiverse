@@ -4051,3 +4051,69 @@ fn remove_refuses_a_volume_that_the_question_did_not_name() {
     assert!(state.join("workspaces/triage.json").exists());
     assert!(setup.root().join("workspaces/triage/app").is_dir());
 }
+
+/// Returns a manifest whose `web` receives `GREETING` with the value
+/// `greeting`.
+fn greeting(greeting: &str) -> String {
+    format!(
+        "[processes.web]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nenv = {{ GREETING = \"{greeting}\" }}\nready = {{ log = \"^ready$\" }}\n"
+    )
+}
+
+#[test]
+fn a_changed_manifest_env_value_restarts_the_unit_on_up() {
+    let setup = Setup::new();
+    setup.workspace("triage", &greeting("hello"));
+    let (exit, first) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{first}");
+    setup.workspace_manifest("triage", &greeting("goodbye"));
+
+    let (exit, changed) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{changed}");
+    let (exit, again) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{again}");
+
+    let web = row(&changed, "web");
+    assert_ne!(web["pid"], row(&first, "web")["pid"], "{changed}");
+    assert_eq!(web["notes"][0]["level"], "info", "{changed}");
+    assert_eq!(
+        web["notes"][0]["message"],
+        "restarted web/main because the value of a variable it uses changed",
+        "{changed}"
+    );
+    assert!(
+        !changed["data"].to_string().contains("goodbye"),
+        "{changed}"
+    );
+    // One change restarts the unit once.
+    assert_eq!(row(&again, "web")["pid"], web["pid"], "{again}");
+    assert_eq!(
+        row(&again, "web")["notes"],
+        serde_json::json!([]),
+        "{again}"
+    );
+}
+
+#[test]
+fn up_from_a_shell_with_another_term_restarts_nothing() {
+    let setup = Setup::new();
+    setup.workspace("triage", &greeting("hello"));
+    let up = |term: &str| -> Value {
+        let output = setup
+            .command_in(&setup.root(), &["up", "-w", "triage", "--json"])
+            .env("TERM", term)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    let first = up("xterm-256color");
+    let second = up("dumb");
+
+    assert_eq!(row(&first, "web")["pid"], row(&second, "web")["pid"]);
+}
