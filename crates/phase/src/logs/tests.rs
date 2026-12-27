@@ -2,12 +2,14 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::process::Signal;
+
 use super::{
     LineSink, LogLine, LogNote, LogRequest, LogStream, MOST_TAIL_BYTES, log_path, logs, tail,
 };
 use crate::error::{Operation, PhaseError};
-use crate::record::process::{Processes, System};
-use crate::record::run::{EntryState, RunRecord};
+use crate::record::process::{Processes, Start, System};
+use crate::record::run::{EntryState, HostProcess, RunRecord};
 use crate::record::store::RunStore;
 use crate::record::testing::{
     FakeProcesses, Spawned, app, empty_record, host_at, process, workspace, write_file,
@@ -311,6 +313,53 @@ fn a_followed_log_of_a_process_that_the_table_shows_as_gone_ends_at_once() {
     .unwrap();
 
     assert_eq!(sink.texts(), ["only"]);
+}
+
+/// A process table whose process writes its last lines to `log` and ends just
+/// before each look at it.
+struct EndsWriting {
+    /// The log that the process writes.
+    log: PathBuf,
+}
+
+impl Processes for EndsWriting {
+    fn start_time(&self, _pid: u32) -> Result<Start, PhaseError> {
+        write_file(&self.log, "one\nabcd\nlast\n");
+        Ok(Start::Absent)
+    }
+
+    fn boot_id(&self) -> Result<Option<String>, PhaseError> {
+        Ok(None)
+    }
+
+    fn group_exists(&self, _group: u32) -> bool {
+        false
+    }
+
+    fn reap(&self, _pid: u32) {}
+
+    fn signal(&self, _host: &HostProcess, _signal: Signal) -> Result<(), PhaseError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_followed_log_holds_the_lines_that_a_process_writes_just_before_it_ends() {
+    let state = tempfile::tempdir().unwrap();
+    let ends = EndsWriting {
+        log: server_log(state.path()),
+    };
+    write_record(state.path(), &running(host_at(4242, 2)));
+    for lines in [None, Some(5)] {
+        write_log(state.path(), "one\nab");
+        let mut sink = Kept::new(100);
+        let mut followed = request(true);
+        followed.lines = lines;
+
+        read(state.path(), &followed, &mut sink, &ends).unwrap();
+
+        assert_eq!(sink.texts(), ["one", "abcd", "last"], "{lines:?}");
+    }
 }
 
 #[test]

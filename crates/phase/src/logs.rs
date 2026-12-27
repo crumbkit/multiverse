@@ -213,6 +213,7 @@ pub(crate) fn logs(
             return Ok(());
         }
     }
+    let mut ended = false;
     loop {
         if request.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
             return Ok(());
@@ -225,12 +226,16 @@ pub(crate) fn logs(
             }
         }
         if quiet {
-            // A read that returned lines is followed by another, so the
-            // last lines before the process ended still reach the sink.
-            if !request.follow || !writing(store, workspace, app, process, processes)? {
+            if !request.follow || ended {
                 return Ok(());
             }
-            pause(FOLLOW_INTERVAL);
+            // The process can write its last lines after the read above and
+            // end before this look at it, so one more read follows its end.
+            if writing(store, workspace, app, process, processes)? {
+                pause(FOLLOW_INTERVAL);
+            } else {
+                ended = true;
+            }
         }
     }
 }

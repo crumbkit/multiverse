@@ -11,6 +11,11 @@ workspace may need to act on.
   role itself.
   - multiverse: `ProvisionSpec::roles` is new.
 
+### Fixed
+
+- mxv: `mxv logs --follow` prints the lines that a process writes just before it
+  ends. It could leave them out.
+
 ## [0.23.0] - 2026-12-27
 
 ### Breaking
