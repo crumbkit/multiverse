@@ -37,8 +37,8 @@ impl<B: Backend> Workspaces<B> {
                 let url = self.backend.origin_url(&repository.root)?;
                 crate::template::find(templates, url.url(), &repository.root, root)
             }
-            Found::Origin { url, .. } => {
-                crate::template::find(templates, url.url(), Path::new("/"), root)
+            Found::Origin { address, .. } => {
+                crate::template::find(templates, address.url.url(), Path::new("/"), root)
             }
         }
     }

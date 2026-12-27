@@ -845,6 +845,10 @@ impl ListsCheckouts for Scripted {
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
         Git.checkouts_on(repository, branch)
     }
+
+    fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
+        Git.superproject(repository)
+    }
 }
 
 impl Backend for Scripted {
@@ -930,10 +934,10 @@ impl Backend for Scripted {
     fn fetch_mirror(
         &self,
         mirror: &Path,
-        url: &crate::GitRemote,
+        from: &crate::Address,
         default: &str,
     ) -> Result<(), Error> {
-        Git.fetch_mirror(mirror, url, default)
+        Git.fetch_mirror(mirror, from, default)
     }
     fn origin_heads(
         &self,

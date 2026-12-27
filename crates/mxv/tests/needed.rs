@@ -108,9 +108,9 @@ impl Setup {
     }
 
     /// Returns the command `mxv` with `args`, with base directories of its
-    /// own, and with git sending `ssh://git@github.com/acme/` to the
-    /// directory of the origins and `ssh://git@github.com/other/` to its
-    /// `other` folder.
+    /// own, and with git sending `ssh://git@github.com/acme/`, and the same
+    /// host with `http` or as the SSH user `deploy`, also with `git+ssh`, to the
+    /// directory of the origins and `ssh://git@github.com/other/` to its `other` folder.
     fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
         grants::before(&root.join("state/mxv"), args);
@@ -120,7 +120,7 @@ impl Setup {
             .env_clear()
             .env("PATH", PATH)
             .envs(GIT_ENV.iter().copied())
-            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_COUNT", "5")
             .env(
                 "GIT_CONFIG_KEY_0",
                 format!("url.file://{}/origins/.insteadOf", root.display()),
@@ -131,6 +131,21 @@ impl Setup {
                 format!("url.file://{}/origins/other/.insteadOf", root.display()),
             )
             .env("GIT_CONFIG_VALUE_1", "ssh://git@github.com/other/")
+            .env(
+                "GIT_CONFIG_KEY_2",
+                format!("url.file://{}/origins/.insteadOf", root.display()),
+            )
+            .env("GIT_CONFIG_VALUE_2", "http://github.com/acme/")
+            .env(
+                "GIT_CONFIG_KEY_3",
+                format!("url.file://{}/origins/.insteadOf", root.display()),
+            )
+            .env("GIT_CONFIG_VALUE_3", "ssh://deploy@github.com/acme/")
+            .env(
+                "GIT_CONFIG_KEY_4",
+                format!("url.file://{}/origins/.insteadOf", root.display()),
+            )
+            .env("GIT_CONFIG_VALUE_4", "git+ssh://deploy@github.com/acme/")
             .env("HOME", root.join("home"))
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_DATA_HOME", root.join("data"))
@@ -535,7 +550,7 @@ fn stopped_add_of_an_origin() -> Setup {
 #[test]
 fn a_stopped_add_of_an_origin_is_resumed_by_the_step_that_the_next_refusal_prints() {
     let setup = stopped_add_of_an_origin();
-    let step = "mxv add --workspace triage --repo ssh://git@github.com/acme/auth --as auth";
+    let step = "mxv add --workspace triage --repo github.com/acme/auth --as auth";
     for args in [
         &["up", "-w", "triage"][..],
         &["add", "-w", "triage", "--repo", "github.com/other/docs"],
@@ -558,33 +573,23 @@ fn a_stopped_add_of_an_origin_is_resumed_by_the_step_that_the_next_refusal_print
 }
 
 #[test]
-fn a_stopped_add_whose_mirror_names_no_origin_leaves_the_caller_the_repository() {
+fn a_stopped_add_whose_mirror_records_another_origin_leaves_the_caller_the_repository() {
     let setup = stopped_add_of_an_origin();
     let mirror = setup
         .root()
         .join("data/mxv/mirrors/github.com/acme/auth.git");
-    let listed = git(&mirror, &["config", "--local", "--list"]);
-    let line = listed
-        .lines()
-        .find(|line| line.ends_with("=ssh://git@github.com/acme/auth"))
-        .unwrap();
-    let key = line.split_once('=').unwrap().0;
     for origin in [
-        None,
-        Some("/srv/auth"),
-        Some("https://a:b@github.com/acme/auth"),
-        Some("https://github.com/other/auth"),
+        "/srv/auth",
+        "https://a:b@github.com/acme/auth",
+        "https://github.com/other/auth",
     ] {
-        match origin {
-            Some(origin) => git(&mirror, &["config", key, origin]),
-            None => git(&mirror, &["config", "--unset", key]),
-        };
+        git(&mirror, &["config", "mxv.origin", origin]);
         let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
         assert_eq!(exit, 1, "{document}{stderr}");
         assert_eq!(
             document["recovery"]["call"],
             "mxv add --workspace triage --repo <PATH|ORIGIN> --as auth",
-            "{origin:?}: {document}"
+            "{origin}: {document}"
         );
         assert!(!document.to_string().contains("a:b"), "{document}");
     }
@@ -1419,5 +1424,291 @@ fn needed_lists_the_needs_of_a_workspace_of_worktrees_that_lacks_no_provider() {
         let (exit, document, stderr) = setup.json(&args);
         assert_eq!(exit, 0, "{args:?}: {document}{stderr}");
         assert_eq!(rows(&document), [row("inbox", "billing", "optional", None)]);
+    }
+}
+
+/// The address of `github.com/acme/auth` that the person gives as `--repo`,
+/// which differs from the one that a short form gets by itself.
+const CHOSEN: &str = "ssh://git@github.com/acme/auth.git";
+
+/// Addresses of `github.com/acme/auth` with another scheme and with another
+/// SSH user.
+const SPELLED: [&str; 2] = [
+    "http://github.com/acme/auth",
+    "ssh://deploy@github.com/acme/auth",
+];
+
+/// Runs `mxv` with `args`, which must succeed.
+fn done(setup: &Setup, args: &[&str]) {
+    let (exit, document, stderr) = setup.json(args);
+    assert_eq!(exit, 0, "{args:?}: {document}{stderr}");
+}
+
+/// Makes the origin of `auth` with `files`, and the workspace `triage` of an
+/// `inbox` whose need of `auth` spells its repository as `provider`.
+fn inbox_whose_need_spells(setup: &Setup, provider: &str, files: &[(&str, &str)]) {
+    let needs = format!("[needs.auth]\nrepo = \"{provider}\"\nfrom = \"api\"\n\n");
+    setup.origin("inbox", &[("mxv.toml", &app("web", "http", &needs))]);
+    setup.origin("auth", files);
+    done(setup, &["new", "triage", "--repo", "github.com/acme/inbox"]);
+}
+
+/// Returns the address that the mirror of `github.com/acme/auth` records, or
+/// an empty text when it records none.
+fn recorded(setup: &Setup) -> String {
+    recorded_of(setup, "auth.git")
+}
+
+/// Returns the address that the mirror `github.com/acme/<mirror>` records, or
+/// an empty text when it records none.
+fn recorded_of(setup: &Setup, mirror: &str) -> String {
+    let mirrors = setup.root().join("data/mxv/mirrors/github.com/acme");
+    let mirror = mirrors.join(mirror);
+    let args = ["config", "--default", "", "--get", "mxv.origin"];
+    git(&mirror, &args).trim().to_owned()
+}
+
+/// Returns the origin of the checkout `auth` of the workspace `name`.
+fn auth_origin(setup: &Setup, name: &str) -> String {
+    let checkout = setup.root().join("workspaces").join(name).join("auth");
+    git(&checkout, &["config", "--local", "remote.origin.url"])
+        .trim()
+        .to_owned()
+}
+
+/// Makes the workspace `name` of `repo`, an origin of `auth`, and returns the
+/// origin of its checkout.
+fn new_auth(setup: &Setup, name: &str, repo: &str) -> String {
+    done(setup, &["new", name, "--repo", repo, "--no-sweep"]);
+    auth_origin(setup, name)
+}
+
+#[test]
+fn a_need_is_fetched_from_the_address_that_the_person_gave_and_leaves_it_recorded() {
+    for provider in SPELLED {
+        let setup = Setup::new();
+        inbox_whose_need_spells(&setup, provider, &[]);
+        assert_eq!(new_auth(&setup, "first", CHOSEN), CHOSEN);
+
+        done(&setup, &["add", "-w", "triage", "--needed", "--dry-run"]);
+        assert_eq!(recorded(&setup), CHOSEN, "{provider}");
+        let later = new_auth(&setup, "second", "github.com/acme/auth");
+        assert_eq!(later, CHOSEN, "{provider}");
+
+        done(&setup, &["add", "-w", "triage", "--needed"]);
+        assert_eq!(auth_origin(&setup, "triage"), CHOSEN, "{provider}");
+        assert_eq!(recorded(&setup), CHOSEN, "{provider}");
+        let later = new_auth(&setup, "third", "github.com/acme/auth");
+        assert_eq!(later, CHOSEN, "{provider}");
+    }
+}
+
+#[test]
+fn a_need_whose_mirror_records_no_address_is_fetched_as_spelled_and_records_none() {
+    for provider in SPELLED {
+        let setup = Setup::new();
+        inbox_whose_need_spells(&setup, provider, &[]);
+
+        done(&setup, &["add", "-w", "triage", "--needed", "--dry-run"]);
+        assert_eq!(recorded(&setup), "", "{provider}");
+
+        done(&setup, &["add", "-w", "triage", "--needed"]);
+        assert_eq!(auth_origin(&setup, "triage"), provider);
+        assert_eq!(recorded(&setup), "", "{provider}");
+
+        let short = new_auth(&setup, "first", "github.com/acme/auth");
+        assert_eq!(short, "ssh://git@github.com/acme/auth", "{provider}");
+        assert_eq!(new_auth(&setup, "second", CHOSEN), CHOSEN);
+        assert_eq!(recorded(&setup), CHOSEN, "{provider}");
+    }
+}
+
+#[test]
+fn an_add_of_a_need_that_fails_leaves_the_recorded_address() {
+    for provider in SPELLED {
+        for chosen in ["", CHOSEN] {
+            let setup = Setup::new();
+            inbox_whose_need_spells(&setup, provider, &[("mxv.toml", &unmergeable())]);
+            if !chosen.is_empty() {
+                new_auth(&setup, "first", chosen);
+            }
+            let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+            assert_eq!(exit, 1, "{provider}: {document}{stderr}");
+            assert!(!setup.workspace().join("auth").exists(), "{provider}");
+            assert_eq!(recorded(&setup), chosen, "{provider}");
+        }
+    }
+}
+
+/// Runs `call`, a step that mxv printed, with `folder` in place of the
+/// placeholder of `--as`, which must succeed.
+fn follow(setup: &Setup, call: &str, folder: &str) {
+    let words: Vec<&str> = call
+        .split(' ')
+        .skip(1)
+        .map(|word| if word == "<FOLDER>" { folder } else { word })
+        .collect();
+    done(setup, &words);
+}
+
+#[test]
+fn the_step_of_a_taken_folder_gives_the_short_form_and_leaves_the_recorded_address() {
+    // The need, the short form, the person's address, the origin's directory
+    // and its mirror.
+    let cases = [
+        (
+            "http://github.com/acme/x%20y/auth",
+            "github.com/acme/x%20y/auth",
+            "ssh://git@github.com/acme/x%20y/auth.git",
+            "x y/auth",
+            "x%2520y/auth.git",
+        ),
+        (
+            "git+ssh://deploy@github.com/acme/auth",
+            "github.com/acme/auth",
+            CHOSEN,
+            "auth",
+            "auth.git",
+        ),
+    ];
+    for (provider, short, chosen, origin, mirror) in cases {
+        for shared in [true, false] {
+            let setup = Setup::new();
+            let first = if shared {
+                "[needs.a-first]\nrepo = \"github.com/other/auth\"\nfrom = \"api\"\n\n"
+            } else {
+                ""
+            };
+            let needs =
+                format!("{first}[needs.b-second]\nrepo = \"{provider}\"\nfrom = \"api\"\n\n");
+            setup.origin("inbox", &[("mxv.toml", &app("web", "http", &needs))]);
+            setup.origin("other/auth", &[]);
+            setup.origin(origin, &[]);
+            done(
+                &setup,
+                &["new", "triage", "--repo", "github.com/acme/inbox"],
+            );
+            assert_eq!(new_auth(&setup, "first", chosen), chosen);
+            if !shared {
+                fs::create_dir(setup.workspace().join("auth")).unwrap();
+            }
+
+            let needed = ["add", "-w", "triage", "--needed"];
+            let (exit, document, stderr) = setup.json(&needed);
+
+            assert_eq!(exit, 1, "{document}{stderr}");
+            assert_eq!(document["code"], NAME_TAKEN, "{document}");
+            let step = format!("mxv add --workspace triage --repo {short} --as <FOLDER>");
+            assert_eq!(document["recovery"]["call"], step, "{document}");
+            follow(&setup, &step, "sign-in");
+            assert_eq!(recorded_of(&setup, mirror), chosen, "{provider}");
+            let made = setup.workspace().join("sign-in");
+            let made = git(&made, &["config", "--local", "remote.origin.url"]);
+            assert_eq!(made.trim(), chosen, "{provider}");
+        }
+    }
+}
+
+#[test]
+fn the_step_of_a_taken_folder_leaves_an_origin_without_a_short_form_to_the_caller() {
+    let setup = Setup::new();
+    let provider = format!("file://{}/origins/auth.git", setup.root().display());
+    inbox_whose_need_spells(&setup, &provider, &[]);
+    fs::create_dir(setup.workspace().join("auth")).unwrap();
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(
+        document["recovery"]["call"],
+        "mxv add --workspace triage --repo <PATH|ORIGIN> --as <FOLDER>",
+        "{document}"
+    );
+}
+
+#[test]
+fn a_url_need_of_a_workspace_manifest_is_added_by_the_first_step_of_mxv_up() {
+    let setup = Setup::new();
+    let provider = "http://github.com/acme/auth";
+    setup.origin(
+        "inbox",
+        &[
+            ("mxv.toml", &app("web", "http", "")),
+            ("starmap.toml", &bound("AUTH_URL", "auth", false)),
+        ],
+    );
+    setup.origin("auth", &[("mxv.toml", &app("server", "api", ""))]);
+    let needs = format!("[needs.auth]\nrepo = \"{provider}\"\nfrom = \"api\"\n\n");
+    let root = setup.root();
+    write_text(&root.join("first.toml"), &app("web", "http", &needs));
+    write_text(&root.join("next.toml"), "disposable = [\"inbox/cache/\"]\n");
+    let inbox = "github.com/acme/inbox";
+    done(
+        &setup,
+        &["new", "triage", "--repo", inbox, "--manifest", "first.toml"],
+    );
+
+    let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let code = "mxv::manifest::provided_unknown";
+    assert_eq!(document["code"], code, "{document}");
+    let step = "mxv add --workspace triage --repo github.com/acme/auth";
+    assert_eq!(document["recovery"]["call"], step, "{document}");
+    assert_eq!(
+        document["alternatives"][0]["call"], "mxv add --workspace triage --needed",
+        "{document}"
+    );
+    // The second checkout needs a workspace manifest of two, which the
+    // refusal of the step asks for.
+    let words: Vec<&str> = step.split(' ').skip(1).collect();
+    let (exit, document, stderr) = setup.json(&words);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let step = format!("{step} --manifest <FILE>");
+    assert_eq!(document["recovery"]["then"]["call"], step, "{document}");
+    done(&setup, &[&words[..], &["--manifest", "next.toml"]].concat());
+    assert!(setup.workspace().join("auth/.git").is_dir());
+    assert_eq!(recorded(&setup), "ssh://git@github.com/acme/auth");
+}
+
+#[test]
+fn a_folder_with_the_layout_of_a_git_directory_is_no_repository_of_a_step() {
+    let setup = Setup::new();
+    let folder = "github.com/acme/auth";
+    let config = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n[remote \"origin\"]\n\turl = ssh://deploy@github.com/acme/auth\n";
+    setup.origin(
+        "inbox",
+        &[
+            (
+                "mxv.toml",
+                &app("web", "http", &need("auth", "auth", "api")),
+            ),
+            (&format!("{folder}/HEAD"), "ref: refs/heads/main\n"),
+            (&format!("{folder}/config"), config),
+            (&format!("{folder}/objects/.keep"), ""),
+            (&format!("{folder}/refs/.keep"), ""),
+        ],
+    );
+    setup.origin("auth", &[("mxv.toml", &app("server", "api", ""))]);
+    done(
+        &setup,
+        &["new", "triage", "--repo", "github.com/acme/inbox"],
+    );
+    assert_eq!(new_auth(&setup, "first", CHOSEN), CHOSEN);
+
+    for args in [
+        &["add", "-w", "triage", "--repo", folder, "--as", "auth"][..],
+        &["add", "-w", "triage", "--needed"],
+        &["new", "other", "--repo", folder],
+    ] {
+        let output = setup
+            .command(&[args, &["--json"]].concat())
+            .current_dir(setup.workspace().join("inbox"))
+            .output()
+            .unwrap();
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {document}");
+        let code = "mxv::repository::not_found";
+        assert!(document.to_string().contains(code), "{args:?}: {document}");
+        assert_eq!(recorded(&setup), CHOSEN, "{args:?}");
+        assert!(!setup.workspace().join("auth").exists(), "{args:?}");
     }
 }

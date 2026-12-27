@@ -12,6 +12,7 @@ use std::path::Path;
 use super::repo::{Found, Placed};
 use super::start::{default_branch, no_branch};
 use super::{Mode, Workspaces};
+use crate::address::Address;
 use crate::backend::{Backend, OriginHeads, RefHolder};
 use crate::branch_name::{BadBranchName, BranchName};
 use crate::error::Error;
@@ -156,7 +157,7 @@ fn check_name(held: &[(String, String)], branch: &BranchName) -> Result<(), Star
 }
 
 impl<B: Backend> Workspaces<B> {
-    /// Returns the branch that `start` names on the origin at `url`, or why
+    /// Returns the branch that `start` names on the origin at `address`, or why
     /// mxv refuses it. `base` is the default branch as the person's
     /// repository names it, or `None` for an origin.
     ///
@@ -167,11 +168,12 @@ impl<B: Backend> Workspaces<B> {
     pub(super) fn existing(
         &self,
         mirror: &Path,
-        url: &GitRemote,
+        address: &Address,
         base: Option<String>,
         start: &Start,
         mode: Mode,
     ) -> Result<Result<Existing, StartRefused>, Error> {
+        let url = &address.url;
         let number = match start {
             Start::Branch(_) => None,
             Start::PullRequest(number) => Some(*number),
@@ -192,7 +194,7 @@ impl<B: Backend> Workspaces<B> {
                     .ok_or_else(|| no_branch(mirror, url))?;
                 format!("refs/remotes/origin/{default}")
             }
-            (None, None) => self.origin_base(mirror, url, mode)?,
+            (None, None) => self.origin_base(mirror, address, mode)?,
         };
         let default = default_branch(&base);
         let branch = match (start, &heads) {
@@ -219,7 +221,7 @@ impl<B: Backend> Workspaces<B> {
             let _lock = self.lock_mirror(mirror)?;
             if !fetched {
                 self.backend.prepare_mirror(mirror)?;
-                self.backend.fetch_mirror(mirror, url, &default)?;
+                self.backend.fetch_mirror(mirror, address, &default)?;
             }
             let held = self
                 .backend
