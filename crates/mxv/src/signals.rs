@@ -16,8 +16,11 @@
 //!
 //! A [`Cancelling`] opens work of a [`Kind`]. While it is open, a signal
 //! that [`cancels`] says cancels that kind records its number and then sets
-//! the work's [`Cancel`], and phase stops what the work started. A second
-//! such signal ends mxv at once and leaves the rest running. Any other
+//! the work's [`Cancel`], and phase stops what the work started. When phase
+//! still waits for a container's `docker compose`, the `waiting` module says
+//! so on standard error. A second
+//! such signal ends a `docker compose` that phase still waits for, and then
+//! mxv, and leaves the rest running. Any other
 //! signal is noted and leaves mxv waiting for the work, because the work
 //! shares mxv's process group, so a signal that the terminal or a
 //! supervisor sends to that group reaches the work's processes as well.
@@ -37,6 +40,7 @@ use signal_hook::iterator::Signals;
 
 #[cfg(test)]
 mod tests;
+mod waiting;
 
 /// The signals that this module takes, unless mxv started out ignoring
 /// them.
@@ -158,6 +162,9 @@ enum Act {
     /// Set the work's cancel flag, which takes a lock and so happens
     /// outside [`OPEN`]'s lock.
     Cancel(Cancel),
+    /// End the children that the cancelled work still waits for, which lead
+    /// process groups of their own, and then mxv as [`Act::End`] does.
+    Insist(Cancel),
     /// Wait for the work, which the terminal signalled too.
     Wait,
     /// Write the usage line and end mxv as the signal ends a process.
@@ -180,7 +187,7 @@ fn act(open: &mut Option<Open>, held: bool, signal: i32) -> Act {
         return Act::Wait;
     }
     if open.cancelled_by.is_some() {
-        return Act::End;
+        return Act::Insist(open.cancel.clone());
     }
     open.cancelled_by = Some(signal);
     Act::Cancel(open.cancel.clone())
@@ -255,7 +262,14 @@ fn listen(taken: Vec<i32>) {
             for signal in signals.forever() {
                 let decided = act(&mut open(), HELD.load(Ordering::SeqCst), signal);
                 match decided {
-                    Act::Cancel(cancel) => cancel.cancel(),
+                    Act::Cancel(cancel) => {
+                        cancel.cancel();
+                        waiting::tell(&cancel, signal);
+                    }
+                    Act::Insist(cancel) => {
+                        cancel.insist();
+                        end(signal);
+                    }
                     Act::Wait => {}
                     Act::End => end(signal),
                 }

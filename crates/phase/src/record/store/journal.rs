@@ -1,13 +1,18 @@
 //! The journal of a run, which writes each step of a start to the record. The
 //! `ending` module beside it writes each step of a stop.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::Unreplaced;
 use super::runs::{LifecycleLock, RunStore};
+use crate::clock::wall_now;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
-use crate::record::run::{HostProcess, Launching, ObjectKey, Ready, RunRecord, Started, Unplanned};
+use crate::record::open::may_be_creating;
+use crate::record::run::{
+    ContainerEntry, HostProcess, Launching, ObjectKey, PlanHash, Ready, RunRecord, Started,
+    Unplanned,
+};
 
 /// The write-ahead journal of one workspace's run, which the engine keeps
 /// while it starts or stops objects. It holds the workspace's lifecycle
@@ -29,6 +34,11 @@ pub(crate) struct Journal<'s> {
     pub(super) workspace: WorkspaceId,
     /// The record as it is on disk, or `None` when there is none.
     pub(super) record: Option<RunRecord>,
+    /// When the record that the journal opened was last written, or `None`
+    /// when there was none. The journal's own writes leave it unchanged, so
+    /// a long stop does not renew the wait for a container that Docker may
+    /// still be creating.
+    pub(super) opened: Option<SystemTime>,
     /// The workspace's lifecycle lock.
     pub(super) lock: LifecycleLock,
 }
@@ -77,11 +87,15 @@ impl<'s> Journal<'s> {
         workspace: &WorkspaceId,
         lock: LifecycleLock,
     ) -> Result<Self, PhaseError> {
-        let record = store.read(workspace)?;
+        let (record, opened) = store
+            .read_written(workspace)?
+            .map(|written| (written.record, written.at))
+            .unzip();
         Ok(Self {
             store,
             workspace: workspace.clone(),
             record,
+            opened,
             lock,
         })
     }
@@ -89,6 +103,13 @@ impl<'s> Journal<'s> {
     /// Returns the record, or `None` when the workspace has none.
     pub(crate) const fn record(&self) -> Option<&RunRecord> {
         self.record.as_ref()
+    }
+
+    /// Reports whether Docker may still be creating the container of
+    /// `entry`, an entry of the record as this operation found it, when
+    /// Docker does not list the container.
+    pub(crate) fn may_be_creating(&self, entry: &ContainerEntry) -> bool {
+        may_be_creating(entry, self.opened, wall_now())
     }
 
     /// Records the objects of `planned`, each in the planned state, before
@@ -177,27 +198,74 @@ impl<'s> Journal<'s> {
         self.commit(record)
     }
 
-    /// Writes the container entries of `processes` of `app` back to
-    /// planned with no id, as [`RunRecord::mark_container_launching`]
-    /// says, before phase starts their containers again.
+    /// Writes the container entry of `process` of `app` back to planned
+    /// with no id, before phase removes or replaces the container, and
+    /// reports whether Docker may still be creating the container of an
+    /// earlier `up`. An entry for which it may keeps its hash, so it stays
+    /// open, and any other entry loses it.
     ///
     /// # Errors
     ///
     /// Returns the errors of [`Journal::started`].
-    pub(crate) fn containers_launching(
+    pub(crate) fn container_launching(
         &mut self,
         app: &AppName,
-        processes: &[ProcessName],
+        process: &ProcessName,
+    ) -> Result<bool, PhaseError> {
+        let creating = self.record.as_ref().is_some_and(|record| {
+            record.containers.iter().any(|entry| {
+                &entry.app == app && &entry.process == process && self.may_be_creating(entry)
+            })
+        });
+        self.change_container(app, process, |entry| entry.launching(creating))?;
+        Ok(creating)
+    }
+
+    /// Records that phase is about to ask Docker for the container of
+    /// `process` of `app`, whose part of the plan has the hash `hash`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn container_asked(
+        &mut self,
+        app: &AppName,
+        process: &ProcessName,
+        hash: &PlanHash,
     ) -> Result<(), PhaseError> {
-        let Some(first) = processes.first() else {
-            return Ok(());
-        };
-        let mut record = self.current(&ObjectKey::Container(app.clone(), first.clone()))?;
-        for process in processes {
-            record
-                .mark_container_launching(app, process)
-                .map_err(|unplanned| self.unplanned(&unplanned))?;
-        }
+        self.change_container(app, process, |entry| entry.plan_hash = Some(hash.clone()))
+    }
+
+    /// Records that Docker made no container for `process` of `app` and
+    /// makes none any more.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn container_not_made(
+        &mut self,
+        app: &AppName,
+        process: &ProcessName,
+    ) -> Result<(), PhaseError> {
+        self.change_container(app, process, |entry| entry.plan_hash = None)
+    }
+
+    /// Changes the container entry of `process` of `app` as `change` says,
+    /// and writes the record when that changed it.
+    fn change_container(
+        &mut self,
+        app: &AppName,
+        process: &ProcessName,
+        change: impl FnOnce(&mut ContainerEntry),
+    ) -> Result<(), PhaseError> {
+        let key = ObjectKey::Container(app.clone(), process.clone());
+        let mut record = self.current(&key)?;
+        let entry = record
+            .containers
+            .iter_mut()
+            .find(|entry| &entry.app == app && &entry.process == process)
+            .ok_or_else(|| self.unplanned(&Unplanned(key)))?;
+        change(entry);
         if self.record.as_ref() == Some(&record) {
             return Ok(());
         }

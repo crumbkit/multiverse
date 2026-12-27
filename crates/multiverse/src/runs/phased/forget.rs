@@ -20,6 +20,10 @@ pub(crate) enum Forgotten {
     /// phase kept its run record, for the reason that each sentence gives,
     /// and the volumes and the logs stay.
     Held(Vec<String>),
+    /// phase kept its run record, because docker may still be creating the
+    /// container of the unit with this name, and the volumes and the logs
+    /// stay.
+    Creating(String),
     /// The run record and the logs are gone, with the docker volumes that
     /// these names name.
     Done {
@@ -81,7 +85,9 @@ impl Runs {
     /// # Errors
     ///
     /// Returns the docker errors, [`Error::Unwritable`] when the directory
-    /// cannot be deleted, and [`Error::Phase`] for a failure of phase.
+    /// cannot be deleted, and [`Error::Phase`] for a failure of phase and
+    /// while docker may still be creating a container of the workspace. The
+    /// run files stay then.
     pub fn forget(
         &self,
         name: &WorkspaceName,
@@ -90,6 +96,7 @@ impl Runs {
         let held = match id {
             Some(id) => match self.forget_id(id, None)? {
                 Forgotten::Held(held) => held,
+                Forgotten::Creating(unit) => return Err(Error::still_creating(&unit)),
                 Forgotten::Done { .. } => Vec::new(),
             },
             None => Vec::new(),
@@ -109,7 +116,8 @@ impl Runs {
     /// for the id, and no other. It deletes the id's logs last, so a failure
     /// before that leaves them, and a later listing finds the id again.
     /// When phase keeps the record, because it cannot stop an item, such
-    /// as a process whose start time it may not read, the volumes and the
+    /// as a process whose start time it may not read, or because docker may
+    /// still be creating a container that it names, the volumes and the
     /// logs stay too.
     ///
     /// # Errors
@@ -125,6 +133,15 @@ impl Runs {
             .phase
             .sweep(id, false)
             .map_err(|error| self.phase_error(id, error))?;
+        // This comes before every other check, so no volume goes while docker
+        // may still be creating a container that mounts it.
+        if let Some(item) = swept
+            .items
+            .iter()
+            .find(|item| item.outcome == phase::SweepOutcome::Creating)
+        {
+            return Ok(Forgotten::Creating(item.app.to_string()));
+        }
         if self.phase.run_record(id).exists() {
             let mut held: Vec<String> = swept
                 .items
@@ -142,7 +159,8 @@ impl Runs {
                         | phase::SweepOutcome::WouldStop
                         | phase::SweepOutcome::Gone
                         | phase::SweepOutcome::PidReused
-                        | phase::SweepOutcome::Kept => None,
+                        | phase::SweepOutcome::Kept
+                        | phase::SweepOutcome::Creating => None,
                         _ => None,
                     }
                 })

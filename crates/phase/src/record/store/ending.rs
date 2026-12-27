@@ -2,20 +2,29 @@
 //! everything in it is stopped.
 
 use super::journal::Journal;
+use crate::clock::wall_now;
 use crate::error::PhaseError;
+use crate::record::open::Creation;
 use crate::record::run::{Ended, EntryState, ObjectKey, RunRecord};
 
 impl Journal<'_> {
     /// Records that phase is about to stop or remove the object `key`.
     /// A stop request causes the end of a host process that phase stops,
     /// so its entry records the end as requested, as
-    /// [`RunRecord::mark_stop_requested`] says.
+    /// [`RunRecord::mark_stop_requested`] says. A container that Docker may
+    /// still be creating and that is already recorded as stopping is not
+    /// written again, because the time of the record's last write says how
+    /// long phase has waited for it. A record written in the future is
+    /// written once more, so the wait starts now.
     ///
     /// # Errors
     ///
     /// Returns the errors of [`Journal::started`].
     pub(crate) fn stopping(&mut self, key: &ObjectKey) -> Result<(), PhaseError> {
         let mut record = self.current(key)?;
+        if self.waits_for_creation(key, &record) {
+            return Ok(());
+        }
         if matches!(key, ObjectKey::Process(..)) {
             record
                 .mark_stop_requested(key)
@@ -25,6 +34,22 @@ impl Journal<'_> {
             .set_state(key, EntryState::Stopping)
             .map_err(|unplanned| self.unplanned(&unplanned))?;
         self.commit(record)
+    }
+
+    /// Reports whether `record` names the container `key` as stopping while
+    /// Docker may still be creating it, since a time that is not in the
+    /// future.
+    fn waits_for_creation(&self, key: &ObjectKey, record: &RunRecord) -> bool {
+        let ObjectKey::Container(app, process) = key else {
+            return false;
+        };
+        self.opened.is_some_and(|opened| opened <= wall_now())
+            && record.containers.iter().any(|entry| {
+                &entry.app == app
+                    && &entry.process == process
+                    && entry.state == EntryState::Stopping
+                    && entry.creation() == Creation::Asked
+            })
     }
 
     /// Records that the host process `key` ended as `ended`, and that its

@@ -3,7 +3,9 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::time::SystemTime;
 
+use crate::clock::wall_now;
 use crate::engine::container::{ContainerState, Identity as WorkspaceIdentity};
 use crate::error::PhaseError;
 use crate::logs::log_path;
@@ -11,9 +13,10 @@ use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
 use crate::record::Handle;
 use crate::record::docker::{Docker, DockerId, DockerKind, DockerObject, SeenContainer};
+use crate::record::open::may_be_creating;
 use crate::record::process::{self, Processes};
-use crate::record::run::{ContainerEntry, EntryState, Exit, HostEntry, RunRecord};
-use crate::record::store::RunStore;
+use crate::record::run::{ContainerEntry, EntryState, Exit, HostEntry};
+use crate::record::store::{RunStore, Written};
 use crate::sandbox;
 use crate::status::{
     LastExit, ProcessState, SourceSummary, Status, StatusRow, UnknownReason, WorkspaceState,
@@ -58,7 +61,7 @@ pub(crate) fn status(
     sources: Sources<'_>,
 ) -> Result<Status, PhaseError> {
     let plan = plan.filter(|plan| plan.id() == workspace);
-    let record = store.read(workspace)?;
+    let written = store.read_written(workspace)?;
     let identity = WorkspaceIdentity {
         id: workspace.clone(),
         run_record: store.path(workspace),
@@ -70,7 +73,7 @@ pub(crate) fn status(
             for planned in &app.processes {
                 rows.push(planned_row(
                     &identity,
-                    record.as_ref(),
+                    written.as_ref(),
                     app,
                     planned,
                     sources,
@@ -78,7 +81,7 @@ pub(crate) fn status(
             }
         }
     }
-    if let Some(record) = &record {
+    if let Some(Written { record, at }) = &written {
         let planned = |app: &AppName, process: &ProcessName| {
             plan.is_some_and(|plan| {
                 plan.apps().iter().any(|found| {
@@ -114,7 +117,7 @@ pub(crate) fn status(
         }
         for entry in &record.containers {
             if entry.state != EntryState::Stopped && !planned(&entry.app, &entry.process) {
-                let mut row = container_row(&identity, entry, sources);
+                let mut row = container_row(&identity, entry, *at, sources);
                 enrich(
                     &mut row,
                     plan.and_then(|plan| app_of(plan, &entry.app)),
@@ -139,19 +142,21 @@ fn app_of<'p>(plan: &'p Plan, name: &AppName) -> Option<&'p AppPlan> {
 /// record entries when `record` names it.
 fn planned_row(
     identity: &WorkspaceIdentity,
-    record: Option<&RunRecord>,
+    written: Option<&Written>,
     app: &AppPlan,
     planned: &ProcessPlan,
     sources: Sources<'_>,
 ) -> Result<StatusRow, PhaseError> {
-    let container = record.and_then(|record| {
+    let record = written.map(|written| &written.record);
+    let container = written.and_then(|Written { record, at }| {
         record
             .containers
             .iter()
             .find(|entry| entry.app == app.name && entry.process == planned.name)
+            .map(|entry| (entry, *at))
     });
     let mut row = match (app.runner, container) {
-        (RunnerKind::Container, Some(entry)) => container_row(identity, entry, sources),
+        (RunnerKind::Container, Some((entry, at))) => container_row(identity, entry, at, sources),
         (RunnerKind::Container, None) => StatusRow::new(
             app.name.clone(),
             planned.name.clone(),
@@ -256,6 +261,7 @@ fn host_row(
 fn container_row(
     identity: &WorkspaceIdentity,
     entry: &ContainerEntry,
+    written: SystemTime,
     sources: Sources<'_>,
 ) -> StatusRow {
     let seen = if entry.state == EntryState::Stopped {
@@ -274,6 +280,10 @@ fn container_row(
             ProcessState::Ready
         }
         Ok(Some(seen)) => container_state(seen.state, planned),
+        // Docker lists a container only once it has created it.
+        Ok(None) if !planned && may_be_creating(entry, Some(written), wall_now()) => {
+            ProcessState::Stopping
+        }
         Ok(None) => container_state(ContainerState::Created, planned),
         Err(_) => ProcessState::unknown(UnknownReason::DockerUnavailable),
     };
