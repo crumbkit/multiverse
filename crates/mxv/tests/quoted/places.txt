@@ -219,7 +219,8 @@ multiverse/src/git/detached.rs | value | 1 | oldest.saturating_sub(COPY_MARGIN).
 multiverse/src/git/heads.rs | number | 1 | most
 multiverse/src/git/heads.rs | number | 1 | number
 multiverse/src/git/mirror_file.rs | value | 1 | branch
-multiverse/src/git/mirror_file.rs | value | 1 | path
+multiverse/src/git/mirror_file.rs | value | 1 | commit
+multiverse/src/git/mirror_file.rs | value | 2 | path
 multiverse/src/git/mirrors.rs | value | 1 | default
 multiverse/src/git/origin_copies.rs | value | 2 | copy.name
 multiverse/src/git/origin_copies.rs | value | 3 | name
@@ -378,6 +379,9 @@ multiverse/src/manifest/top_level.rs | number | 1 | errors.line(&key.span())
 multiverse/src/manifest/top_level.rs | value | 1 | lower
 multiverse/src/manifest/top_level.rs | words | 1 | message
 multiverse/src/manifest/top_level.rs | name | 1 | own
+multiverse/src/manifest/workspace_table.rs | words | 1 | entry
+multiverse/src/manifest/workspace_table.rs | words | 1 | refusal
+multiverse/src/manifest/workspace_table.rs | words | 1 | refused
 multiverse/src/merged.rs | value | 1 | branch
 multiverse/src/merged.rs | words | 1 | cause
 multiverse/src/merged.rs | system | 1 | error
@@ -862,6 +866,10 @@ multiverse/src/workspaces/add.rs | words | 1 | work
 multiverse/src/workspaces/clone.rs | value | 3 | checkout.branch
 multiverse/src/workspaces/clone_removal.rs | item | 1 | checkout.name
 multiverse/src/workspaces/clone_removal.rs | words | 1 | reason
+multiverse/src/workspaces/committed.rs | value | 1 | branch
+multiverse/src/workspaces/committed.rs | value | 1 | self.commit
+multiverse/src/workspaces/committed.rs | value | 1 | self.file
+multiverse/src/workspaces/committed.rs | value | 1 | self.origin
 multiverse/src/workspaces/disposable_set.rs | system | 4 | error
 multiverse/src/workspaces/existing.rs | value | 1 | default
 multiverse/src/workspaces/plan_removal.rs | item | 1 | checkout.name
@@ -1141,6 +1149,8 @@ mxv/src/exec/left_out.rs | words | 1 | line
 mxv/src/exec/left_out.rs | name | 1 | listed.join("\", \"")
 mxv/src/exec/left_out.rs | name | 1 | unit
 mxv/src/exec/left_out.rs | words | 1 | what
+mxv/src/failures/committed.rs | words | 1 | lacks
+mxv/src/failures/committed.rs | name | 1 | self.commit
 mxv/src/failures/message.rs | words | 1 | &add_message(self)
 mxv/src/failures/message.rs | number | 1 | commits
 mxv/src/failures/message.rs | name | 1 | id

@@ -35,6 +35,15 @@ pub(crate) struct NewRow {
     /// `--manifest` file, or the template whose `[template]` table lists
     /// the repository's origin, or null when it copied none.
     manifest_from: Option<String>,
+    /// The committed file whose `[workspace]` table lists the repositories
+    /// after the first, as `<origin>@<commit>:mxv.toml` with the commit that
+    /// mxv read, or null without the `--from` of `new`.
+    listed_by: Option<String>,
+    /// The origin of each repository that the table lists, on a dry run of
+    /// `new --from`. mxv asked none of them for anything, so it has not
+    /// checked that one exists or that it can be fetched, and `base` is
+    /// empty in its entry of `checkouts`. Null on any other run.
+    unchecked: Option<Vec<String>>,
     /// The sentences, joined with `; `, for each template that `new`
     /// skipped because it cannot use it, and for each table of the copied
     /// manifest that mxv ignores although its name is close to one of
@@ -62,6 +71,8 @@ impl Row for NewRow {
         "clone_warning",
         "manifest",
         "manifest_from",
+        "listed_by",
+        "unchecked",
         "warnings",
     ];
     const LONG_COLUMNS: &'static [&'static str] = &["id", "kind", "manifest_path", "repositories"];
@@ -144,9 +155,24 @@ impl NewRow {
             cloned: cloned.paths,
             clone_warning: cloned.warning,
             manifest_from: copied.map(|path| path.display().to_string()),
+            listed_by: None,
+            unchecked: None,
             warnings: None,
             notes: None,
         }
+    }
+
+    /// Returns the row with `file`, the committed file whose table lists
+    /// repositories, and with `unchecked`, the origins that a dry run did not
+    /// ask.
+    pub(crate) fn with_listing(
+        mut self,
+        file: Option<String>,
+        unchecked: Option<Vec<String>>,
+    ) -> Self {
+        self.listed_by = file;
+        self.unchecked = unchecked;
+        self
     }
 
     /// Returns the row with `warnings`.

@@ -1,5 +1,6 @@
 //! Reads each `--repo` of `mxv new` with the `--as` that names its folder and
-//! the `--branch` or `--pr` that names the branch it starts on.
+//! the `--branch` or `--pr` that names the branch it starts on, or the `--from`
+//! whose repository lists the others.
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -59,7 +60,19 @@ pub(crate) struct RepoArg {
     pub(crate) start: Option<StartArg>,
 }
 
-/// The `--repo`, `--as`, `--branch` and `--pr` arguments of `mxv new`. Each
+impl RepoArg {
+    /// Returns the `--repo` of `path` with no other flag after it.
+    pub(crate) const fn of(path: PathBuf) -> Self {
+        Self {
+            path,
+            folder: None,
+            start: None,
+        }
+    }
+}
+
+/// The `--repo`, `--as`, `--branch` and `--pr` arguments of `mxv new`, or the
+/// `--from` that stands in their place. Each
 /// `--as` names the folder of the `--repo` right before it, and each
 /// `--branch` or `--pr` the branch that it starts on. In
 /// `--repo api,web --as w` that is `web`, because clap gives each value of a
@@ -67,8 +80,10 @@ pub(crate) struct RepoArg {
 /// its own, cannot pair them, and this type reads their positions instead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Repos {
-    /// The repositories, in the order given.
+    /// The repositories, in the order given. It is empty with a `--from`.
     pub(crate) repos: Vec<RepoArg>,
+    /// The repository of `--from`, whose committed table lists the others.
+    pub(crate) from: Option<PathBuf>,
 }
 
 /// Returns each value of the argument `id`, as `read` takes it, with its
@@ -92,11 +107,7 @@ impl clap::FromArgMatches for Repos {
     }
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
-        let mut repos: Vec<(usize, RepoArg)> = placed(matches, "repo", |path| RepoArg {
-            path,
-            folder: None,
-            start: None,
-        });
+        let mut repos: Vec<(usize, RepoArg)> = placed(matches, "repo", RepoArg::of);
         let folders: Vec<(usize, String)> = placed(matches, "as", |folder| folder);
         let mut starts = placed(matches, "branch", StartArg::Branch);
         starts.extend(placed(matches, "pr", StartArg::PullRequest));
@@ -137,6 +148,7 @@ impl clap::FromArgMatches for Repos {
             repo.start = Some(start);
         }
         self.repos = repos.into_iter().map(|(_, repo)| repo).collect();
+        self.from = matches.get_one::<PathBuf>("from").cloned();
         Ok(())
     }
 }
@@ -151,7 +163,7 @@ impl clap::Args for Repos {
                     .value_parser(clap::value_parser!(PathBuf))
                     .action(clap::ArgAction::Append)
                     .value_delimiter(',')
-                    .required(true)
+                    .required_unless_present("from")
                     .help("A git repository, a directory in it, or an origin URL; repeat it or use commas"),
             )
             .arg(
@@ -169,7 +181,8 @@ impl clap::Args for Repos {
                     .value_name("BRANCH")
                     .action(clap::ArgAction::Append)
                     .requires("repo")
-                    .help("Start on this branch of the origin of the --repo before it, instead of on a new branch"),
+                    .help("Start on this existing branch of the --repo before it")
+                    .long_help("Start on this branch of the origin of the --repo before it, instead of on a new branch"),
             )
             .arg(
                 clap::Arg::new("pr")
@@ -178,8 +191,17 @@ impl clap::Args for Repos {
                     .value_parser(clap::value_parser!(NonZeroU64))
                     .action(clap::ArgAction::Append)
                     .requires("repo")
-                    .help("Start on the branch of the origin at the head of this pull request of the --repo before it")
+                    .help("Start on this pull request's branch of the --repo before it")
                     .long_help("Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it"),
+            )
+            .arg(
+                clap::Arg::new("from")
+                    .long("from")
+                    .value_name("PATH|ORIGIN")
+                    .value_parser(clap::value_parser!(PathBuf))
+                    .conflicts_with_all(["repo", "as", "branch", "pr"])
+                    .help("Check out a repository and those that its mxv.toml lists")
+                    .long_help("Check out the repository, then each repository that the `[workspace]` table of its `mxv.toml` lists, in the order listed"),
             )
     }
 
