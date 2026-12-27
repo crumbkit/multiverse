@@ -8,9 +8,10 @@ use super::{SandboxError, SandboxSpec, canonical, program};
 use crate::printable::in_quotes;
 
 /// Checks that no read or write path of `spec` reaches a protected path,
-/// and that no write path reaches a path the app may only read. The
-/// engine checks a spec when it builds it, and the launcher checks it
-/// again before it applies it.
+/// and that no write path reaches a path the app may only read, neither
+/// its own name nor the place that it resolves to. The engine checks a
+/// spec when it builds it, and the launcher checks it again before it
+/// applies it.
 ///
 /// # Errors
 ///
@@ -26,11 +27,10 @@ pub(crate) fn check(spec: &SandboxSpec) -> Result<(), SandboxError> {
         }
     }
     for path in &spec.write {
-        if let Some(found) = spec
-            .read_only
-            .iter()
-            .find(|read_only| Protected::path(read_only).reached_by(path))
-        {
+        if let Some(found) = spec.read_only.iter().find(|read_only| {
+            Protected::named(read_only).reached_by(path)
+                || Protected::path(read_only).reached_by(path)
+        }) {
             return Err(SandboxError::ReadOnly {
                 allowed: path.clone(),
                 read_only: found.clone(),

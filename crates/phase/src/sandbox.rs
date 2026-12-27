@@ -34,7 +34,9 @@
 //! app's checkout. It also refuses a spec whose write paths reach a path
 //! the app may only read: the launcher program and its directory, the
 //! `PATH` directories, the toolchain directories and the checkout's
-//! `.git`. On macOS the profile also denies those paths explicitly.
+//! `.git`, or whose write paths a symbolic link below the checkout leads to
+//! another place than their own names say. On macOS the profile also denies
+//! the protected and read-only paths explicitly.
 //!
 //! The network is loopback only until phase runs its allowlist proxy: the
 //! app may listen on the ports its permissions name and connect to the
@@ -64,6 +66,7 @@ mod build;
 mod capabilities;
 mod error;
 mod launch;
+mod linked;
 mod platform;
 mod program;
 mod protected;
@@ -77,6 +80,8 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use build::AppDirs;
+#[cfg(test)]
+use build::unmade;
 pub(crate) use build::{Context, WorkspacePaths, spec};
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 pub(crate) use capabilities::capabilities;
@@ -272,7 +277,8 @@ pub(crate) struct SandboxSpec {
     pub(crate) protected: Vec<Protected>,
     /// The paths that the process may read but never write: the launcher
     /// program and its directory, the `PATH` directories, the toolchain
-    /// directories and the checkout's `.git`.
+    /// directories and the checkout's `.git`. A `.git` that is a symbolic
+    /// link stands here by its name and by its target.
     pub(crate) read_only: BTreeSet<PathBuf>,
     /// The paths whose own metadata the process may read, and nothing
     /// more: the symbolic links it follows to a path that `read` grants,

@@ -1910,9 +1910,8 @@ phase/src/sandbox/launch.rs | words | 1 | reason
 phase/src/sandbox/platform.rs | number | 1 | abi.version_string()
 phase/src/sandbox/platform.rs | system | 1 | error
 phase/src/sandbox/protected.rs | number | 1 | rustix::process::getuid().as_raw()
-phase/src/sandbox/seatbelt.rs | value | 1 | canonical(path).display()
 phase/src/sandbox/seatbelt.rs | value | 1 | link
-phase/src/sandbox/seatbelt.rs | value | 1 | path.display()
+phase/src/sandbox/seatbelt.rs | value | 2 | path.display()
 phase/src/sandbox/seatbelt.rs | value | 3 | port
 phase/src/sandbox/seatbelt.rs | value | 1 | service
 phase/src/select.rs | name | 1 | process
