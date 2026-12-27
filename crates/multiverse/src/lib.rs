@@ -87,7 +87,7 @@ pub use crate::disposable::{
     BadGlob, CLONE_NEVER, DEFAULT_CLONE_ON_NEW, DisposableSet, DisposableSource, PathGlob,
     TEST_OUTPUT,
 };
-pub use crate::error::{Error, SshRefusal};
+pub use crate::error::{Error, STOP_CREATING, SshRefusal};
 pub use crate::file_schema::file_schema;
 pub use crate::git::{CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES};
 pub use crate::host::{BadHost, Host, HostName, MOST_HOST_NAME_BYTES, MOST_MANIFEST_FILE_BYTES};

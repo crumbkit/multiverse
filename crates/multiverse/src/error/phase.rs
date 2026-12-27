@@ -6,6 +6,11 @@ use std::io;
 use std::path::PathBuf;
 
 use super::Error;
+use crate::printable::printable;
+
+/// phase's code of a stop that found no container of a unit while docker may
+/// still be creating it for an `up` that was interrupted.
+pub const STOP_CREATING: &str = "phase::stop::creating";
 
 /// A failure of phase's container engine is the docker failure of the same
 /// kind, so mxv's codes and messages stay those of its docker backend.
@@ -84,6 +89,7 @@ impl Error {
                 process: app.to_string(),
                 source: io::Error::other(reason),
             },
+            P::Creating { app, .. } => Self::still_creating(app.as_str()),
             P::NotBuilt { .. }
             | P::Environment { .. }
             | P::NewerRecord { .. }
@@ -109,7 +115,38 @@ impl Error {
     }
 }
 
+/// Writes the failure of phase with the code `code`, which `message`
+/// describes. The message of a container that docker may still be creating is
+/// mxv's own, so it stands alone.
+pub(super) fn describe(
+    formatter: &mut fmt::Formatter<'_>,
+    code: &str,
+    message: &str,
+) -> fmt::Result {
+    if code == STOP_CREATING {
+        write!(formatter, "{}", printable(message))
+    } else {
+        write!(
+            formatter,
+            "phase failed with {code}: {}",
+            printable(message)
+        )
+    }
+}
+
 impl Error {
+    /// Returns the failure to stop `unit`, whose container docker may still
+    /// be creating for an `mxv up` that was interrupted.
+    pub(crate) fn still_creating(unit: &str) -> Self {
+        let minutes = phase::CREATION_WAIT.as_secs() / 60;
+        Self::Phase {
+            code: STOP_CREATING,
+            message: format!(
+                "docker may still be creating the container of {unit} for an interrupted `mxv up`, so mxv cannot tell yet whether {unit} has stopped. If the container exists in {minutes} minutes, mxv removes it. If not, mxv counts {unit} as stopped. Until then mxv keeps the workspace and its volumes."
+            ),
+        }
+    }
+
     /// Returns the docker failure `source`, which phase reported with the
     /// code `code`, as the docker failure that mxv reported before phase
     /// ran its apps.

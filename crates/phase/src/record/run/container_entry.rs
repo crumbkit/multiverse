@@ -24,9 +24,11 @@ pub(crate) struct ContainerEntry {
     /// The container's id, once it has started.
     pub(crate) id: Option<ContainerId>,
     /// The hash of the container's part of the plan that phase started it
-    /// from, so a later `up` replaces a container whose part changed. It
-    /// is `None` before the container starts, and a record that lacks it
-    /// reads as `None`, which no plan matches.
+    /// from, so a later `up` replaces a container whose part changed. phase
+    /// writes it just before it asks Docker for the container, so an entry
+    /// with a hash and no id is one that Docker may still be creating, as
+    /// [`ContainerEntry::creation`] tells. It is `None` before that, and a
+    /// record that lacks it reads as `None`, which no plan matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plan_hash: Option<PlanHash>,
     /// When phase last observed the container ready since it started it,
@@ -34,6 +36,23 @@ pub(crate) struct ContainerEntry {
     /// `phase/run/v2` record, reads as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ready: Option<Ready>,
+}
+
+impl ContainerEntry {
+    /// Writes the entry back to planned with no id, before phase starts its
+    /// container again, so a record that names a stopped or replaced
+    /// container never stands for the new one, and `sweep` finds the new
+    /// one by its name. With `creating`, Docker may still be creating the
+    /// container of an earlier start, and the entry keeps its hash, which
+    /// says so.
+    pub(crate) fn launching(&mut self, creating: bool) {
+        self.state = EntryState::Planned;
+        self.id = None;
+        self.ready = None;
+        if !creating {
+            self.plan_hash = None;
+        }
+    }
 }
 
 /// A Docker network.

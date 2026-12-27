@@ -14,19 +14,24 @@
 //! recorded without a boot id on a system whose start times count from the
 //! boot, such as Linux. A Docker object
 //! is removed through [`Docker`], and when Docker does not answer, `sweep`
-//! fails and keeps the record.
+//! fails and keeps the record. A container that Docker may still be creating
+//! for an interrupted `up`, as the [`open`](super::open) module says, is
+//! kept, and with it the record and every network and volume of the run.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use crate::clock::deadline_in;
+use crate::clock::{deadline_in, wall_now};
 use crate::engine::container::Identity as WorkspaceIdentity;
 use crate::engine::host::{HostRunner, HostStop, HostStopped};
 use crate::error::PhaseError;
 use crate::name::WorkspaceId;
 use crate::record::docker::{Docker, DockerFailure, DockerId, DockerKind, DockerObject};
+use crate::record::open::may_be_creating;
 use crate::record::process::{Identity, Processes};
-use crate::record::run::{EntryState, HostEntry, ObjectKey, RunRecord, VolumeLifetime};
-use crate::record::store::{Journal, RunStore};
+use crate::record::run::{
+    ContainerEntry, EntryState, HostEntry, ObjectKey, RunRecord, VolumeLifetime,
+};
+use crate::record::store::{Journal, RunStore, Written};
 use crate::record::{Handle, ObjectKind, Role, SweepOutcome, Swept, SweptItem, SweptObject};
 
 mod look;
@@ -76,7 +81,7 @@ pub(crate) fn sweep(
     reach: Reach<'_>,
     waits: Waits,
 ) -> Result<Swept, PhaseError> {
-    let Some(record) = store.read(workspace)? else {
+    let Some(Written { record, at }) = store.read_written(workspace)? else {
         return Ok(Swept::default());
     };
     let identity = WorkspaceIdentity {
@@ -88,6 +93,7 @@ pub(crate) fn sweep(
         let mut sweeper = Sweeper {
             identity: &identity,
             journal: None,
+            written: at,
             reach,
             waits,
         };
@@ -100,6 +106,7 @@ pub(crate) fn sweep(
     let mut sweeper = Sweeper {
         identity: &identity,
         journal: Some(&mut journal),
+        written: at,
         reach,
         waits,
     };
@@ -115,6 +122,9 @@ struct Sweeper<'j, 's, 'a> {
     identity: &'a WorkspaceIdentity,
     /// The journal that records each step, or `None` for a dry run.
     journal: Option<&'j mut Journal<'s>>,
+    /// When the record of a dry run was last written. The journal knows it
+    /// for any other sweep.
+    written: SystemTime,
     /// The Docker calls and the process table.
     reach: Reach<'a>,
     /// The waits.
@@ -143,7 +153,12 @@ impl Sweeper<'_, '_, '_> {
                 name: &entry.name,
                 id: id.as_ref(),
             };
-            let (outcome, found) = self.docker_object(&key, entry.state, object)?;
+            let (outcome, found) = if self.still_creating(entry, object)? {
+                self.journal_step(|journal| journal.stopping(&key))?;
+                (SweepOutcome::Creating, None)
+            } else {
+                self.docker_object(&key, entry.state, object)?
+            };
             let handle = entry
                 .id
                 .clone()
@@ -179,7 +194,21 @@ impl Sweeper<'_, '_, '_> {
                 Err(source) => return Err(PhaseError::Docker { source }),
             }
         }
+        // A container that Docker is still creating may use each network
+        // and volume of the run.
+        let creating = swept
+            .items
+            .iter()
+            .any(|item| item.outcome == SweepOutcome::Creating);
         for entry in &record.networks {
+            if creating {
+                swept.objects.push(SweptObject::new(
+                    ObjectKind::Network,
+                    entry.name.clone(),
+                    SweepOutcome::Kept,
+                ));
+                continue;
+            }
             let key = ObjectKey::Network(entry.name.clone());
             let id = entry.id.clone().map(DockerId::Network);
             let object = DockerObject {
@@ -196,7 +225,7 @@ impl Sweeper<'_, '_, '_> {
             ));
         }
         for entry in &record.volumes {
-            let outcome = if entry.lifetime == VolumeLifetime::Workspace {
+            let outcome = if creating || entry.lifetime == VolumeLifetime::Workspace {
                 SweepOutcome::Kept
             } else {
                 let key = ObjectKey::Volume(entry.name.clone());
@@ -260,6 +289,29 @@ impl Sweeper<'_, '_, '_> {
         let keeper = keeper.map(|look| self.conclude(look)).transpose()?;
         let process = process.map(|look| self.conclude(look)).transpose()?;
         Ok((keeper, process))
+    }
+
+    /// Reports whether Docker may still be creating the container `object`
+    /// of `entry`. It asks Docker only for an entry that is still open, and
+    /// Docker creates nothing when it lists the container or when another
+    /// program's container has the name.
+    fn still_creating(
+        &self,
+        entry: &ContainerEntry,
+        object: DockerObject<'_>,
+    ) -> Result<bool, PhaseError> {
+        let open = match self.journal.as_deref() {
+            Some(journal) => journal.may_be_creating(entry),
+            None => may_be_creating(entry, Some(self.written), wall_now()),
+        };
+        if !open {
+            return Ok(false);
+        }
+        self.reach
+            .docker
+            .name_taken(&object)
+            .map(|taken| !taken)
+            .map_err(|source| PhaseError::Docker { source })
     }
 
     /// Sweeps the Docker object `object`, whose record entry is `key` in

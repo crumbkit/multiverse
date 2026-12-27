@@ -132,6 +132,7 @@ impl AppOutcome {
             | crate::PhaseError::NotRunnable { .. }
             | crate::PhaseError::UnknownTarget { .. }
             | crate::PhaseError::NotRunning { .. }
+            | crate::PhaseError::Creating { .. }
             | crate::PhaseError::ExecUnstartable { .. }
             | crate::PhaseError::ExecNeedsTerminal { .. }
             | crate::PhaseError::Unplanned { .. } => (None, None),
