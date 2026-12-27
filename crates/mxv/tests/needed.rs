@@ -1597,7 +1597,13 @@ fn a_need_that_names_another_ssh_user_waits_for_the_persons_address() {
                 "{provider}"
             );
             let auth = &document["data"][0];
-            assert_eq!(auth["provider"], "github.com/acme/auth", "{document}");
+            // A `git+ssh` URL has no origin key, so it prints as a URL.
+            let printed = if provider.starts_with("git+ssh:") {
+                "git+ssh://github.com/acme/auth"
+            } else {
+                "github.com/acme/auth"
+            };
+            assert_eq!(auth["provider"], printed, "{document}");
             assert_eq!(auth["reason"], NO_ADDRESS, "{document}");
             let failures = document["failures"].as_array().unwrap();
             assert_eq!(failures.len(), 1, "{document}");
