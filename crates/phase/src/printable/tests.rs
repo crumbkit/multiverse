@@ -92,7 +92,10 @@ fn a_value_shows_a_dollar_sign_a_repeated_space_and_each_unseen_character_as_its
         assert_eq!(printable(&character.to_string()), escape);
     }
     // A sentence keeps the spaces that lay it out.
-    assert_eq!(printable("  api, a new unit:"), "  api, a new unit:");
+    assert_eq!(
+        printable("  api, nothing granted before:"),
+        "  api, nothing granted before:"
+    );
     assert_eq!(each_in_quotes(["a", "b c"], ", "), "\"a\", \"b c\"");
 }
 

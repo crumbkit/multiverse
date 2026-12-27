@@ -41,7 +41,7 @@ pub(super) fn ask_first(
     let Some(waits) = Waits::new(workspace, &id, Outside::default(), None, asks) else {
         return Ok(());
     };
-    if crate::ask(output, &question(crate::screen(), &waits)) {
+    if crate::ask(output, question(crate::screen(), &waits)) {
         waits.grant(runs).map_err(|unwritten| Unfinished {
             error: MxvFailure::from(unwritten.error),
             granted: Vec::new(),

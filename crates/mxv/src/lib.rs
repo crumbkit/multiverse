@@ -154,7 +154,7 @@ pub use crate::run_failures::{
 #[doc(hidden)]
 pub use crate::signals::start_usage_log;
 #[cfg(test)]
-pub(crate) use crate::terminal::ask_to;
+pub(crate) use crate::terminal::answered;
 pub(crate) use crate::terminal::{
     ask, mirror_wait_notice, notice, person_can_answer, say, screen, stderr_writer,
     stdin_is_terminal, stdout_is_terminal, warn,

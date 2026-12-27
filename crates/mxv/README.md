@@ -1143,46 +1143,53 @@ A change to a process's `permissions` takes effect at the next `mxv up`.
 describes for any change to a host
 process's part of the plan.
 
-A change that widens a process's permissions needs a person's yes first.
-mxv keeps, for each repository, what a person has granted to each host
-process, in `$XDG_STATE_HOME/mxv/phase/grants/`. The grant of a workspace
-with several checkouts names each checkout's folder beside its repository,
-so a workspace of the same repositories under other folders has its own
-grant. Before `mxv up` or
-`mxv restart` builds, stops or starts anything, it compares the selected
-host processes and their dependencies with that grant. A process that is
-new, that adds a `write`, `listen` or `connect` entry, or that loses its
-`permissions` table asks for more. When a person runs the command at a
-terminal, mxv lists what each host process asks for and asks
-`Grant them? [y/N]`,
-and a yes widens the grant for every workspace of the repository, which the
-question says. The same question names each secret that no person approved, as
-[Secret variables](#secret-variables) describes. When a unit would run outside
-the sandbox or reads a secret, the question repeats
-the units in short before `Grant them?`, those outside the sandbox first, and
-then their number and that of the secrets. After `mxv reclaim`, `mxv up` without
-names asks only about the processes that it starts again. A grant that
-waits more than 5 seconds for another mxv command's grant of the same
-repository fails with `mxv::grants::busy` and starts nothing. Without a
-terminal, with `--no-input`, or when a coding agent runs it, the command
-fails with `mxv::permissions::not_granted`, whose message and `secrets` field name
-the missing secrets too, and changes nothing, and `mxv exec` refuses the same way. No flag or variable
-approves a grant. A change that keeps or narrows permissions asks nothing,
-and the grant keeps its wider value.
+mxv asks a person before a unit gets access that leaves its workspace: before
+it runs outside the sandbox, reads a secret, or writes to anything but a build
+folder. Everything else is routine and needs no yes: running in the sandbox,
+`$STATE`, the unit's own `listen` ports, the units and services in `connect`,
+and writes to build folders.
+
+A build folder is a folder named `target`, `node_modules`, `dist`, `build` or
+`.cache`, or a path inside one, that the repository's own ignore rules cover. A
+folder that holds a tracked file, a path through a symbolic link, a path in a
+submodule and a path with a `.git` part are not build folders. The
+`disposable` globs of a manifest add none.
+
+Routine is not harmless. A sandboxed process can leave a program in `target`
+or `node_modules`, and a `cargo build` or a script that you run outside the
+sandbox then runs it with your rights. Code that you do not trust at all needs
+more than this sandbox.
+
+At a terminal, `mxv up` and `mxv restart` name what leaves the workspace and
+ask once. `d` prints every detail and asks again. A yes covers every workspace
+of the repository, and mxv records only what the question named, in
+`$XDG_STATE_HOME/mxv/phase/grants/`. Without a terminal, with `--no-input` or
+for a coding agent, they fail with `mxv::permissions::not_granted` and start
+nothing. No flag approves a grant. `mxv grant --list --verbose` shows the
+routine access too.
+
+`mxv exec` asks no question, and refuses with the same code when the access of
+its unit needs a yes that nobody gave. A workspace of several checkouts has the
+grant of its repositories under its folder names, so one that holds the same
+repositories under other names needs its own. When another mxv command holds the
+grant for more than 5 seconds after a yes, the command fails with
+`mxv::grants::busy` and starts nothing.
 
 `mxv grant --list` prints every repository that a live workspace's units
-wait on, once, with its workspaces, the permissions and secrets that each
-unit asks for and the secrets that each task lists, and writes nothing. A JSON row
+wait on, once, with its workspaces, the access that each unit needs a yes for and
+the secrets that each task lists, and writes nothing. It gives the number of the
+routine permissions, and `--verbose` prints every detail of each repository, also
+of one that waits for nothing. In JSON, `routine` holds the routine permissions. A JSON row
 of a secret has the field `unit`, or `task` with the folder of its `checkout`,
 which is null for the workspace manifest of several checkouts. It names each workspace that it could not
 check, such as one whose manifest or grant file it cannot read, and then does
 not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
-each repository's grants with exactly what the question printed. A secret that
+each repository's grants with exactly what the question named. A question that
+does not fit the terminal prints every detail first and ends with numbers. A secret that
 several sets of repositories share, read by one unit of one repository, is
 printed once, unless the unit starts without it in one set and not in the
-other. The last lines name each unit once for its set, or twice when two files
-of a set of several checkouts declare a unit of that name. A secret is marked
+other. A secret is marked
 `outside the sandbox` when any unit that its approval covers runs there: in a
 manifest that the command read, by the permissions of the question, or by an
 earlier grant. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
@@ -1198,7 +1205,8 @@ agent runs it, it fails with `mxv::permissions::not_granted`, or with
 repositories and writes nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
 grant of the workspace's current set of checkouts after a question that
 `--yes` answers, and asks nothing when there is no grant to remove; units
-that run keep running, and the next `mxv up` asks again.
+that run keep running, and the next `mxv up` asks again, except for routine
+access, which needs no yes.
 
 This manifest runs four sandboxed processes beside two containers:
 
@@ -1541,17 +1549,12 @@ bind and a generated variable are unavailable.
 
 mxv reads a 1Password reference or a source table's credential for a unit
 only after a person granted it. When a person runs `up` or `restart` at a
-terminal, its one question about permissions and secrets names each unit,
-variable, store, reference and
-the file that chose the reference, which is the starmap file or, for a
+terminal, its one question names each unit, variable, store and reference, and
+says when the unit runs outside the sandbox. `d` also prints the file that chose
+the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
-table, the manifest that holds it. The line of a secret says when its unit runs
-outside the sandbox, and when the unit starts without the secret. After that list, the question repeats each
-unit in short with the number of secrets that it reads, and ends with the
-number of the lines that name a secret and
-`Grant them? [y/N]`. With more than ten units, or when they do not fit the
-terminal, it
-names the first few and says how many more the list holds. A no grants neither
+table, the manifest that holds it, and says when the unit starts without the
+secret. A no grants neither
 the permissions nor the secrets. When only secrets wait, a no leaves out the
 units that need them, and the others start. `mxv grant` asks about the secrets
 of many workspaces at once, and `mxv grant --list` lists them. A
@@ -3495,6 +3498,9 @@ records no URL, https or ssh. Read the list with `--dry-run` first, because the 
   declares, without asking you, as after `--repo`: it runs `gh auth status` for
   the host, or `aws sts get-caller-identity` for the profile, that the repository
   names. It prints no credential.
+
+As after `--repo`, the next `mxv up` starts a listed repository's units without a
+question when they ask only for routine access, also when a coding agent runs it.
 
 mxv checks the rest itself:
 

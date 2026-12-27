@@ -276,14 +276,14 @@ fn the_lines_name_each_unit_in_plain_words_and_hold_no_hash() {
     assert_eq!(
         growth.lines(),
         [
-            "  api, a new unit:",
+            "  api, nothing granted before:",
             "    write to \"target\" in its checkout",
             "    listen on the port api",
             "    connect to store",
             "    receive the secret STRIPE_KEY",
             "  web, more than it was granted:",
             "    write to \"/tmp/cache\"",
-            "  worker, a new unit:",
+            "  worker, nothing granted before:",
             "    run outside the sandbox, with everything your account can reach",
         ]
     );
@@ -311,7 +311,7 @@ fn a_path_with_a_quotation_mark_a_backtick_and_a_backslash_stands_escaped() {
     assert_eq!(
         growth.sentences(),
         [format!(
-            "api, a new unit, asks to write to \"/{shown}\" and write to \"{shown}\" in its checkout"
+            "api, nothing granted before, asks to write to \"/{shown}\" and write to \"{shown}\" in its checkout"
         )]
     );
 }

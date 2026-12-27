@@ -3,6 +3,7 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+use crate::question::Question;
 use crate::question::ending::Screen;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,17 +21,17 @@ use super::up::selection;
 use crate::failures::WORKSPACE_NOT_FOUND;
 use crate::testing::{Answers, write};
 
-/// Returns what a person's reply `reply` to `Grant them?` reports, and
+/// Returns what a person's reply `reply` to `Grant this?` reports, and
 /// what the question showed.
 fn answered(reply: &str) -> (bool, String) {
     let mut person = Answers::new(reply);
-    let granted = person.ask("Grant them?");
+    let granted = person.ask("Grant this?");
     (granted, person.shown())
 }
 
 #[test]
 fn yes_in_any_case_grants_and_writes_the_question() {
-    assert_eq!(answered("y\n"), (true, "Grant them? [y/N] ".to_owned()));
+    assert_eq!(answered("y\n"), (true, "Grant this? [y/N] ".to_owned()));
     assert!(answered("  YES \n").0);
 }
 
@@ -219,7 +220,7 @@ fn a_question_whose_workspace_stayed_while_it_waited_for_the_lock_saves_the_id_a
     let (code, prompt) = ask_after_wait(&place, context, || {});
 
     assert_eq!(code.as_deref(), Some("mxv::permissions::not_granted"));
-    assert!(prompt.ends_with("Grant them? [y/N] "), "{prompt}");
+    assert!(prompt.ends_with("Grant this? [y/N] "), "{prompt}");
     let saved = place.store().read(&Place::name()).unwrap().unwrap();
     assert!(saved.id.is_some());
 }
@@ -379,27 +380,20 @@ fn grant_permissions(context: &Context) {
 
 #[test]
 fn up_asks_one_question_for_both_kinds() {
-    let (place, context) = with_secret();
-    let file = place.dir.path().join("triage/starmap.toml");
+    let (_place, context) = with_secret();
 
     let (code, prompt) = asked(&context, "y\n");
 
     assert_eq!(code, None, "{prompt}");
     let (_, rest) = prompt
-        .split_once(" asks for these permissions and secrets, which a yes grants in every workspace of the repository, later ones included:\n")
-        .unwrap_or_else(|| panic!("no question for both: {prompt}"));
+        .split_once("asks for access that leaves its workspace:\n\n")
+        .unwrap_or_else(|| panic!("no question: {prompt}"));
     assert_eq!(
         rest,
-        format!(
-            "  api, a new unit:\n\
-             \x20   run outside the sandbox, with everything your account can reach\n\
-             \x20 api, outside the sandbox, reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password, as \"{}\" says\n\
-             In short:\n\
-             \x20 api, outside the sandbox, reads 1 secret\n\
-             1 of 1 unit would run outside the sandbox, and a yes lets mxv read 1 secret.\n\
-             Grant them? [y/N] ",
-            file.display()
-        )
+        "  api would run outside the sandbox, with everything your account can reach\n\
+         \x20 api, outside the sandbox, reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password\n\n\
+         A yes covers every workspace of \"triage\", later ones too. Type d for details.\n\
+         Grant this? [y/N] "
     );
     assert!(!permissions_ask(&context));
     assert!(!secret_asks(&context));
@@ -414,13 +408,10 @@ fn a_question_about_secrets_alone_names_them_and_the_unit_outside_the_sandbox() 
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.contains(" asks for these secrets, which a yes grants in every workspace of the repository, later ones included:\n  api, outside the sandbox, reads CLIENT_SECRET from "),
+        prompt.contains(" asks for access that leaves its workspace:\n\n  api, outside the sandbox, reads CLIENT_SECRET from "),
         "{prompt}"
     );
-    assert!(
-        prompt.ends_with("In short:\n  api, outside the sandbox, reads 1 secret\n1 of 1 unit runs outside the sandbox, and a yes lets mxv read 1 secret.\nGrant them? [y/N] "),
-        "{prompt}"
-    );
+    assert!(!prompt.contains("would run"), "{prompt}");
     assert!(!secret_asks(&context));
 }
 
@@ -432,7 +423,7 @@ fn a_no_to_secrets_alone_fails_nothing_here() {
     let (code, prompt) = asked(&context, "n\n");
 
     assert_eq!(code, None, "{prompt}");
-    assert!(prompt.contains("these secrets"), "{prompt}");
+    assert!(prompt.contains("reads CLIENT_SECRET from "), "{prompt}");
     assert!(secret_asks(&context));
 }
 
@@ -443,7 +434,8 @@ fn a_no_to_both_kinds_grants_nothing_and_is_permissions_not_granted() {
     let (code, prompt) = asked(&context, "n\n");
 
     assert_eq!(code.as_deref(), Some("mxv::permissions::not_granted"));
-    assert!(prompt.contains("these permissions and secrets"), "{prompt}");
+    assert!(prompt.contains("api would run outside"), "{prompt}");
+    assert!(prompt.contains("reads CLIENT_SECRET from "), "{prompt}");
     assert!(permissions_ask(&context));
     assert!(secret_asks(&context));
 }
@@ -465,7 +457,8 @@ fn a_secret_grant_file_that_cannot_be_read_leaves_the_question_about_permissions
     let (code, prompt) = asked(&context, "y\n");
 
     assert_eq!(code, None, "{prompt}");
-    assert!(prompt.contains(" asks for these permissions, "), "{prompt}");
+    assert!(prompt.contains("api would run outside"), "{prompt}");
+    assert!(!prompt.contains(" reads "), "{prompt}");
     assert!(!permissions_ask(&context));
 }
 
@@ -501,23 +494,30 @@ fn the_question_names_each_source_by_what_it_reads_and_the_file_that_names_it() 
     let context = place.context();
     grant_permissions(&context);
 
-    let (code, prompt) = asked(&context, "y\n");
+    let (code, prompt) = asked(&context, "d\ny\n");
 
     assert_eq!(code, None, "{prompt}");
     let file = dir.join("mxv.toml").display().to_string();
-    let (_, secrets) = prompt.split_once("later ones included:\n").unwrap();
-    assert_eq!(
-        secrets,
-        format!(
-            "  api, outside the sandbox, reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as \"{file}\" says\n\
-             \x20 api, outside the sandbox, reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as \"{file}\" says\n\
-             \x20 api, outside the sandbox, reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as \"{file}\" says\n\
-             In short:\n\
-             \x20 api, outside the sandbox, reads 3 secrets\n\
-             1 of 1 unit runs outside the sandbox, and a yes lets mxv read 3 secrets.\n\
-             Grant them? [y/N] "
-        )
-    );
+    let sources = [
+        (
+            "GH_TOKEN",
+            "your GitHub login for github.com, through `gh auth token`",
+        ),
+        (
+            "AWS_ACCESS_KEY_ID",
+            "the access key id of the AWS profile deploy, through `aws configure export-credentials`",
+        ),
+        (
+            "NPM_TOKEN",
+            "the variable NPM_TOKEN of the environment mxv runs in",
+        ),
+    ];
+    for (variable, source) in sources {
+        let short = format!("\n  api, outside the sandbox, reads {variable} from {source}\n");
+        let whole = format!("\n    read {variable} from {source}, as\n      \"{file}\" says\n");
+        assert_eq!(prompt.matches(&short).count(), 2, "{short}: {prompt}");
+        assert_eq!(prompt.matches(&whole).count(), 1, "{whole}: {prompt}");
+    }
     assert!(!secret_asks(&context));
 }
 
@@ -533,7 +533,7 @@ fn the_question_shows_an_escape_sequence_in_a_checkout_path_as_its_unicode_escap
     write(dir.join("mxv.toml"), SOURCES_MANIFEST);
     write(dir.join("starmap.toml"), SOURCES_SPEC);
 
-    let (code, prompt) = asked(&place.context(), "y\n");
+    let (code, prompt) = asked(&place.context(), "d\ny\n");
 
     assert_eq!(code, None, "{prompt}");
     assert!(prompt.contains("GH_TOKEN"), "{prompt:?}");
@@ -630,8 +630,8 @@ pub(crate) fn question_of_up(runs: Runs, store: Store, workspace: Workspace) -> 
         approvals: multiverse::Approvals::none(),
     };
     let mut asked = Vec::new();
-    let answer = &mut |text: &str| {
-        asked.push(text.to_owned());
+    let answer = &mut |question: &Question| {
+        asked.push(question.text.clone());
         false
     };
     let _ = ask_person(answer, Screen::TESTED, &context, |_| Vec::new());

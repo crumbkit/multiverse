@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 use phase::WorkspaceId;
 
-use super::{GrantRepository, Granting, PermissionAsk};
+use super::{Access, GrantRepository, Granting, PermissionAsk, WriteReason};
 use crate::manifest::Manifest;
 use crate::needs::Holder;
 use crate::record::{Checkout, Workspace};
 use crate::runs::{Runs, SecretAsk};
-use crate::testing::unmade_clone;
+use crate::testing::{git, unmade_clone, write};
 
 /// A unit that runs outside the sandbox.
 const UNSANDBOXED: &str = "[processes.api]\nargv = [\"true\"]\n";
@@ -364,4 +364,156 @@ fn revoke_of_a_workspace_of_several_checkouts_removes_the_grant_written_before_f
             .unwrap()
             .is_none()
     );
+}
+
+/// The unit `api`, which writes `target`, connects to `worker` and runs in the
+/// sandbox, and the unit `worker`, which asks for nothing.
+const ROUTINE: &str = "[processes.api]\nargv = [\"true\"]\ndepends_on = [\"worker\"]\npermissions = { write = [\"target\"], connect = [\"worker\"] }\n\n[processes.worker]\nargv = [\"true\"]\npermissions = {}\n";
+
+/// Makes the first checkout of `workspace` a repository that ignores `rules`.
+fn ignoring(workspace: &Workspace, rules: &str) {
+    let checkout = &workspace.checkouts[0].path;
+    git(checkout, &["init", "--quiet"]);
+    write(checkout.join(".gitignore"), rules);
+}
+
+/// Returns what `workspace`'s `manifest` needs a yes for, and its routine access.
+fn access(runs: &Runs, workspace: &Workspace, manifest: &str) -> Access {
+    let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
+    let id = WorkspaceId::mint().unwrap();
+    runs.access(&id, workspace, &manifest, &[]).unwrap()
+}
+
+#[test]
+fn a_workspace_with_only_routine_access_is_covered_without_a_grant_and_lists_it() {
+    let place = Place::new();
+    let runs = place.runs();
+    let shop = place.workspace("shop", "web");
+    ignoring(&shop, "target/\n");
+
+    let access = access(&runs, &shop, ROUTINE);
+
+    assert!(matches!(access.granting, Granting::Covered));
+    let units: Vec<_> = access.routine.units().collect();
+    assert_eq!(
+        units,
+        [
+            (
+                "api",
+                vec![
+                    "write to \"target\" in its checkout".to_owned(),
+                    "connect to worker".to_owned()
+                ]
+            ),
+            (
+                "worker",
+                vec![
+                    "run in the sandbox, writing only its own state and temporary directories"
+                        .to_owned()
+                ]
+            ),
+        ]
+    );
+    assert_eq!(access.routine.count(), 3);
+    assert!(!runs.holds(&GrantRepository::of(&shop).unwrap()));
+}
+
+#[test]
+fn of_two_checkouts_only_the_one_that_does_not_ignore_target_asks() {
+    let place = Place::new();
+    let runs = place.runs();
+    let ignores = place.workspace("shop", "web");
+    ignoring(&ignores, "target/\n");
+    let other = place.workspace("shop-2", "web");
+    ignoring(&other, "\n");
+
+    assert_eq!(ask(&runs, &ignores, ROUTINE), None);
+    let asked = access(&runs, &other, ROUTINE);
+
+    let Granting::Asks(ask) = asked.granting else {
+        panic!("{asked:?}");
+    };
+    let units = ask.units();
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].unit, "api");
+    assert_eq!(units[0].writes[0].path, "target");
+    assert_eq!(units[0].writes[0].reason, WriteReason::NotIgnored);
+    // The routine access of both leaves out what the question names.
+    let mut routine = access(&runs, &ignores, ROUTINE).routine;
+    routine.merge(asked.routine);
+    assert_eq!(routine.count(), 3);
+    assert_eq!(routine.without(&ask).count(), 2);
+}
+
+#[test]
+fn a_grant_holds_only_what_the_question_named_and_a_revoke_leaves_routine_units_free() {
+    let place = Place::new();
+    let runs = place.runs();
+    let shop = place.workspace("shop", "web");
+    ignoring(&shop, "target/\n");
+    let both = ROUTINE.replace("[\"target\"]", "[\"target\", \"data\"]");
+
+    runs.grant(&ask(&runs, &shop, &both).unwrap()).unwrap();
+
+    let scope = super::checkouts_scope(&shop).unwrap().0;
+    let phase = phase::Phase::new(place.dir.path().join("phase"));
+    let granted = phase.granted(&scope).unwrap().unwrap();
+    let phase::Grant::Sandboxed(api) = granted.get(&"api".parse().unwrap()).unwrap() else {
+        panic!("{granted:?}");
+    };
+    assert_eq!(api.write.iter().collect::<Vec<_>>(), ["data"]);
+    assert!(api.connect.is_empty() && api.listen.is_empty() && api.secrets.is_empty());
+    assert_eq!(granted.get(&"worker".parse().unwrap()), None);
+    assert_eq!(ask(&runs, &shop, &both), None);
+
+    runs.revoke(&GrantRepository::of(&shop).unwrap()).unwrap();
+
+    assert_eq!(ask(&runs, &shop, ROUTINE), None);
+    assert!(ask(&runs, &shop, &both).is_some());
+}
+
+#[test]
+fn a_grant_that_an_earlier_mxv_wrote_with_routine_access_still_covers_its_units() {
+    let place = Place::new();
+    let runs = place.runs();
+    let shop = place.workspace("shop", "web");
+    ignoring(&shop, "\n");
+    let mut permissions = phase::Permissions::default();
+    permissions.write.insert("target".to_owned());
+    permissions.connect.insert("worker".to_owned());
+    let growth = phase::Grants::default().growth(&std::collections::BTreeMap::from([(
+        "api".parse().unwrap(),
+        phase::GrantRequest::from(phase::Grant::of(Some(&permissions))),
+    )]));
+    let scope = super::checkouts_scope(&shop).unwrap().0;
+    phase::Phase::new(place.dir.path().join("phase"))
+        .grant(&scope, &growth)
+        .unwrap();
+
+    // git does not ignore `target` here, so only the grant covers it.
+    assert_eq!(ask(&runs, &shop, ROUTINE), None);
+}
+
+#[test]
+fn a_folder_that_turns_into_a_link_or_gains_a_tracked_file_after_the_question_asks() {
+    let place = Place::new();
+    let runs = place.runs();
+    let shop = place.workspace("shop", "web");
+    ignoring(&shop, "target/\n");
+    let checkout = shop.checkouts[0].path.clone();
+    fs::create_dir(checkout.join("target")).unwrap();
+    write(checkout.join("target/tool"), "made\n");
+    assert_eq!(ask(&runs, &shop, ROUTINE), None);
+
+    git(&checkout, &["add", "--force", "target/tool"]);
+    let reason = |ask: PermissionAsk| ask.units()[0].writes[0].reason;
+    let tracked = ask(&runs, &shop, ROUTINE).unwrap();
+    assert_eq!(reason(tracked), WriteReason::NotIgnored);
+
+    git(&checkout, &["rm", "--quiet", "--cached", "target/tool"]);
+    fs::remove_dir_all(checkout.join("target")).unwrap();
+    fs::create_dir(checkout.join(".claude")).unwrap();
+    std::os::unix::fs::symlink(".claude", checkout.join("target")).unwrap();
+    let linked = ask(&runs, &shop, ROUTINE).unwrap();
+    assert_eq!(reason(linked), WriteReason::Unchecked);
 }
