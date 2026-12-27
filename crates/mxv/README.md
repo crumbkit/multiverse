@@ -2328,8 +2328,8 @@ fails; run it again. `mxv run --no-services` repairs nothing.
   database empty, run `mxv up`, and then load the tables.
 - A setting that the app stores on its database can end every connection to it,
   for example `ALTER DATABASE db SET local_preload_libraries` with a library that
-  does not exist. The repair cannot connect then, so `mxv up` fails for the whole
-  workspace. `mxv down` does not remove the setting, and it stops the server that
+  does not exist. The repair, and the step that creates the extensions, cannot
+  connect then, so `mxv up` fails for the whole workspace. `mxv down` does not remove the setting, and it stops the server that
   the way back needs. While the server runs, remove the setting over `postgres`
   with a task that needs the service, and then run `mxv up`. `RESET ALL` removes
   every setting that the app stored on that database:
