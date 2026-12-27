@@ -2,9 +2,11 @@
 //!
 //! Each launch records the hash of the process's own part of the plan. A
 //! later `up` that finds the process's keeper running leaves it alone when
-//! the recorded hash is the current one. Otherwise, and when the entry
-//! records no hash, `up` resolves the process's environment, stops it as
-//! `down` does, and launches it again, with a note that says why. The
+//! the recorded hash is the current one and the values that the process's
+//! plan compares are the recorded ones, as the `values` module says.
+//! Otherwise, and when the entry records no hash, `up` resolves the
+//! process's environment, stops it as `down` does, and launches it again,
+//! with a note that says why. The
 //! processes that depend on it keep running, as the apps that depend on a
 //! replaced container do, unless their own hash changed. The hash of a
 //! sandboxed process covers the ports of the apps it depends on.
@@ -38,15 +40,29 @@ pub(super) enum Recorded {
 impl Op<'_, '_> {
     /// Returns the note that `up` restarts the running `process` of `app`,
     /// or `None` when its entry records the hash of its current part of
-    /// the plan, so `up` leaves it alone. An entry that records another
-    /// hash, or none, as an entry that an older phase wrote, restarts it.
-    pub(super) fn drift(&self, app: &AppPlan, process: &ProcessPlan) -> Option<Note> {
-        let record = self.journal.record()?;
+    /// the plan and the digest of its compared values, so `up` leaves it
+    /// alone. An entry that records another hash, or none, as an entry that
+    /// an older phase wrote, restarts it before phase looks at a value.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Op::value_drift`]. The process then runs on.
+    pub(super) fn drift(
+        &self,
+        app: &AppPlan,
+        process: &ProcessPlan,
+    ) -> Result<Option<Note>, PhaseError> {
+        let Some(record) = self.journal.record() else {
+            return Ok(None);
+        };
         let (_, entry) = record.host_pair(&app.name, &process.name);
         match entry.and_then(|entry| entry.part_hash.as_ref()) {
-            Some(recorded) if *recorded == self.launch_part(app, process) => None,
-            Some(_) => Some(Note::plan_changed(&app.name, process.name.clone())),
-            None => Some(Note::plan_unrecorded(&app.name, process.name.clone())),
+            Some(recorded) if *recorded == self.launch_part(app, process) => {
+                let values = entry.and_then(|entry| entry.values.as_ref());
+                self.value_drift(app, process, values)
+            }
+            Some(_) => Ok(Some(Note::plan_changed(&app.name, process.name.clone()))),
+            None => Ok(Some(Note::plan_unrecorded(&app.name, process.name.clone()))),
         }
     }
 

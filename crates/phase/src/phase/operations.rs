@@ -90,35 +90,53 @@ impl Phase {
 
     /// Returns the host apps of `plan` that [`Phase::up`] would leave
     /// alone, because each of their processes runs as phase's own from the
-    /// current part of the plan. `up` resolves no environment for them, so
-    /// a host program can skip reading their secrets. A process that ends
-    /// between this call and `up` makes `up` start it, and resolve its
-    /// environment then. It takes the lifecycle lock while it reads and
-    /// writes nothing.
+    /// current part of the plan and with the current values of the variables
+    /// that its plan names in
+    /// [`ProcessPlan::compared`](crate::ProcessPlan::compared). phase asks
+    /// `env` for those values through
+    /// [`EnvironmentSource::resolve_compared`] alone, and `up` asks for no
+    /// others of these apps, so a host program can skip reading their
+    /// secrets. An app whose values phase fails to compare is left out, and
+    /// `up` reports why. A process that ends between this call and `up`
+    /// makes `up` start it, and resolve its environment then. It takes the
+    /// lifecycle lock while it reads. It writes nothing but the key of the
+    /// digests, when a run record holds a digest and the key file is
+    /// missing.
     ///
     /// # Errors
     ///
     /// Returns [`PhaseError::Busy`] when another operation holds the lock,
     /// the errors of reading the run record, and
     /// [`PhaseError::ProcessTable`] when phase cannot read processes.
-    pub fn left_alone(&self, plan: &Plan) -> Result<BTreeSet<AppName>, PhaseError> {
-        self.engine(&self.containers()).left_alone(plan)
+    pub fn left_alone(
+        &self,
+        plan: &Plan,
+        env: &dyn EnvironmentSource,
+    ) -> Result<BTreeSet<AppName>, PhaseError> {
+        self.engine(&self.containers()).left_alone(plan, env)
     }
 
     /// Returns each of `apps` that an [`Phase::up`] of `plan` would start or
     /// restart, in the order in which `up` starts them, so a host program
     /// can say what will start, or start nothing when `up` would change
-    /// nothing. It reads the run record and the process table, takes the
-    /// lifecycle lock while it reads, and writes and starts nothing. A
+    /// nothing. It reads the run record and the process table, compares
+    /// values as [`Phase::left_alone`] does, takes the lifecycle lock while
+    /// it reads, and starts nothing. A
     /// container app is always named, because only Docker knows whether its
     /// containers run as planned.
     ///
     /// # Errors
     ///
     /// Returns [`PhaseError::UnknownTarget`] when `apps` names an app that
-    /// `plan` lacks, and the errors of [`Phase::left_alone`].
-    pub fn pending(&self, plan: &Plan, apps: &[AppName]) -> Result<Vec<Pending>, PhaseError> {
-        self.engine(&self.containers()).pending(plan, apps)
+    /// `plan` lacks, the errors of [`Phase::left_alone`], and the error of
+    /// a comparison that failed, which [`Phase::up`] would report.
+    pub fn pending(
+        &self,
+        plan: &Plan,
+        apps: &[AppName],
+        env: &dyn EnvironmentSource,
+    ) -> Result<Vec<Pending>, PhaseError> {
+        self.engine(&self.containers()).pending(plan, apps, env)
     }
 
     /// Resolves the environment of the selected processes of `plan` that
