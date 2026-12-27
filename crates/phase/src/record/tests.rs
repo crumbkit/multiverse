@@ -211,6 +211,37 @@ fn the_start_time_of_this_process_is_readable_and_a_free_pid_has_none() {
 }
 
 #[test]
+fn the_start_time_of_a_child_that_ended_is_readable_until_it_is_reaped() {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+    use super::process::{Start, child_start_time, start_time};
+
+    let mut child = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let running = start_time(pid).unwrap();
+    assert!(matches!(running, Start::At(_)), "{running:?}");
+    assert_eq!(child_start_time(pid).unwrap(), running);
+
+    // `cat` ends with its input. NOWAIT waits for the end and reaps nothing.
+    drop(child.stdin.take());
+    waitid(
+        WaitId::Pid(Pid::from_child(&child)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    )
+    .unwrap();
+
+    assert_eq!(child_start_time(pid).unwrap(), running);
+    if cfg!(target_os = "macos") {
+        assert_eq!(start_time(pid).unwrap(), Start::Absent);
+    }
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn the_uptime_is_the_first_field_of_proc_uptime() {
     assert_eq!(
         super::process::uptime("12345.67 54321.00\n"),

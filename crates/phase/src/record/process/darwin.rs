@@ -68,8 +68,22 @@ impl Failure {
 }
 
 /// Returns `struct proc_bsdinfo` of `pid` as bytes, from
-/// `proc_pidinfo(PROC_PIDTBSDINFO)`.
+/// `proc_pidinfo(PROC_PIDTBSDINFO)`. A process that has ended gives ESRCH,
+/// also while its parent has not reaped it.
 pub(crate) fn bsd_info(pid: i32) -> Result<[u8; BSDINFO_BYTES], Failure> {
+    bsd_info_with(pid, 0)
+}
+
+/// Returns `struct proc_bsdinfo` of `pid` as [`bsd_info`] does, and also of
+/// a process that has ended and that its parent has not reaped, which the
+/// kernel looks up when the call's argument is 1.
+pub(crate) fn bsd_info_until_reaped(pid: i32) -> Result<[u8; BSDINFO_BYTES], Failure> {
+    bsd_info_with(pid, 1)
+}
+
+/// Returns `struct proc_bsdinfo` of `pid` as bytes, from
+/// `proc_pidinfo(PROC_PIDTBSDINFO)` with the argument `arg`.
+fn bsd_info_with(pid: i32, arg: u64) -> Result<[u8; BSDINFO_BYTES], Failure> {
     let mut info = [0_u8; BSDINFO_BYTES];
     clear_errno();
     // SAFETY: `info` is a live, writable buffer of `BSDINFO_BYTES` bytes,
@@ -78,7 +92,7 @@ pub(crate) fn bsd_info(pid: i32) -> Result<[u8; BSDINFO_BYTES], Failure> {
         libc::proc_pidinfo(
             pid,
             libc::PROC_PIDTBSDINFO,
-            0,
+            arg,
             info.as_mut_ptr().cast::<c_void>(),
             c_int(BSDINFO_BYTES),
         )

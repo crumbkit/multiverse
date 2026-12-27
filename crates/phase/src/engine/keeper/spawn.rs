@@ -23,7 +23,7 @@ use crate::engine::keeper::spec::{GO, HANDSHAKE_PREFIX, Handshake, KeeperSpec};
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
 use crate::printable::in_quotes;
-use crate::record::process::{Processes, Start, System};
+use crate::record::process::{Processes, Start, System, child_start_time};
 use crate::record::run::HostProcess;
 
 mod kept;
@@ -137,7 +137,7 @@ pub(crate) fn spawn(launch: &Launch<'_>, before_go: BeforeGo<'_>) -> Result<Kept
     let mut child =
         spawned.map_err(|error| keeper_failed(format!("the keeper cannot start: {error}")))?;
     let pid = child.id();
-    let started = System.start_time(pid);
+    let started = child_start_time(pid);
     let boot_id = System.boot_id();
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         kill(&mut child);

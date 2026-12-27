@@ -59,7 +59,7 @@ pub enum RawStart {
 pub fn raw_start(pid: u32) -> Result<RawStart, ProcessError> {
     #[cfg(target_os = "macos")]
     {
-        macos_raw_start(pid)
+        macos_raw_start(pid, darwin::bsd_info)
     }
     #[cfg(target_os = "linux")]
     {
@@ -98,8 +98,30 @@ pub(crate) enum Start {
 /// Returns [`PhaseError::ProcessTable`] when the process table cannot be
 /// read.
 pub(crate) fn start_time(pid: u32) -> Result<Start, PhaseError> {
+    in_micros(pid, raw_start(pid)?)
+}
+
+/// Returns the start time of `pid`, a child that the caller has not reaped,
+/// as [`start_time`] gives it, also when the child has already ended. On
+/// macOS [`start_time`] finds no process at the pid of such a child.
+///
+/// # Errors
+///
+/// Returns [`PhaseError::ProcessTable`] when the process table cannot be
+/// read.
+pub(crate) fn child_start_time(pid: u32) -> Result<Start, PhaseError> {
+    #[cfg(target_os = "macos")]
+    let start = macos_raw_start(pid, darwin::bsd_info_until_reaped)?;
+    #[cfg(not(target_os = "macos"))]
+    let start = raw_start(pid)?;
+    in_micros(pid, start)
+}
+
+/// Returns `start`, the start of the process `pid`, in the unit that
+/// [`start_time`] gives.
+fn in_micros(pid: u32, start: RawStart) -> Result<Start, PhaseError> {
     let overflow = || ProcessError::table(format!("the start time of the process {pid} overflows"));
-    Ok(match raw_start(pid)? {
+    Ok(match start {
         RawStart::Absent => Start::Absent,
         RawStart::Unreadable => Start::Unreadable,
         RawStart::Ticks(ticks) => {
@@ -131,13 +153,16 @@ const fn clock_ticks_per_second() -> u64 {
 }
 
 /// Returns the start that `proc_pidinfo(PROC_PIDTBSDINFO)` reports for
-/// `pid`.
+/// `pid`, whose struct `bsd_info` reads.
 #[cfg(target_os = "macos")]
-fn macos_raw_start(pid: u32) -> Result<RawStart, ProcessError> {
+fn macos_raw_start(
+    pid: u32,
+    bsd_info: fn(i32) -> Result<[u8; darwin::BSDINFO_BYTES], darwin::Failure>,
+) -> Result<RawStart, ProcessError> {
     let Ok(id) = i32::try_from(pid) else {
         return Ok(RawStart::Absent);
     };
-    match darwin::bsd_info(id) {
+    match bsd_info(id) {
         Ok(info) => bsd_info_since(&info).ok_or_else(|| {
             ProcessError::table(format!("libproc gave no start time for the process {pid}"))
         }),

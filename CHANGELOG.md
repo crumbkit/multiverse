@@ -13,6 +13,10 @@ workspace may need to act on.
   A path beside such a file, as `build/out` beside a tracked `build/run.sh`,
   keeps the old words.
   - multiverse: `WriteReason::HoldsTracked` is new.
+- On macOS, `mxv up` reports the exit status and the log of a program that ends
+  within milliseconds of its start. Before, it could fail with
+  `mxv::process::unstartable` and "the start time of the process N is
+  unreadable".
 
 ## [0.22.0] - 2026-12-27
 
