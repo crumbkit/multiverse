@@ -185,7 +185,7 @@ impl<B: Backend> Workspaces<B> {
         };
         let origin = Address {
             url: GitRemote::from(origin),
-            chosen_by: ChosenBy::Person,
+            chosen_by: ChosenBy::Committed,
         };
         self.make_clone_at(checkout, &origin, start, false, &mut made.clones)?;
         if archived.origin.is_none() {

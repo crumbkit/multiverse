@@ -19,7 +19,8 @@ impl<B: Backend> Workspaces<B> {
     /// fetch deletes the empty mirror that the run made. A mirror that
     /// still holds the archive's pins is fetched when the origin answers,
     /// because its branches are what the clone starts with, and the pin
-    /// keeps the commit when it does not.
+    /// keeps the commit when it does not. An archived origin can come from a
+    /// committed file, so the mirror's record of its address stays as it is.
     pub(super) fn ensure_mirror(
         &self,
         checkout: &ArchivedCheckout,
@@ -39,7 +40,7 @@ impl<B: Backend> Workspaces<B> {
         self.backend.prepare_mirror(mirror)?;
         let origin = Address {
             url: GitRemote::from(origin.clone()),
-            chosen_by: ChosenBy::Person,
+            chosen_by: ChosenBy::Committed,
         };
         let fetched = self
             .backend
