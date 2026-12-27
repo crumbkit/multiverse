@@ -59,8 +59,8 @@ impl PermissionAsk {
         self.scope.paths()
     }
 
-    /// Returns what each unit asks for, whose [`Growth::lines`] a question
-    /// and a refusal print.
+    /// Returns what each unit asks for, whose [`Growth::sentences`] the JSON
+    /// documents of a list and of a refusal hold.
     #[must_use]
     pub const fn growth(&self) -> &Growth {
         &self.growth

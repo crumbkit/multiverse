@@ -1080,6 +1080,13 @@ for a coding agent, they fail with `mxv::permissions::not_granted` and start
 nothing. No flag approves a grant. `mxv grant --list --verbose` shows the
 routine access too.
 
+`mxv exec` asks no question, and refuses with the same code when the access of
+its unit needs a yes that nobody gave. A workspace of several checkouts has the
+grant of its repositories under its folder names, so one that holds the same
+repositories under other names needs its own. When another mxv command holds the
+grant for more than 5 seconds after a yes, the command fails with
+`mxv::grants::busy` and starts nothing.
+
 `mxv grant --list` prints every repository that a live workspace's units
 wait on, once, with its workspaces, the access that each unit needs a yes for and
 the secrets that each task lists, and writes nothing. It gives the number of the

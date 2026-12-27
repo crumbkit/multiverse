@@ -225,7 +225,8 @@ impl Growth {
         }
     }
 
-    /// Returns the plain words that a question and a refusal print: for
+    /// Returns the growth in plain words, for a host that prints them as they
+    /// are. mxv's question and refusal have shorter lines of their own. For
     /// each app, a line that names it and says whether it is new, then a
     /// line for each thing it asks for. The lines show no hash.
     ///
