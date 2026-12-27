@@ -2074,9 +2074,8 @@ AWS. The real role can have another name and is in another account, so read
 the ARN from the variable and do not build it from the name.
 
 A local role shows that the app asks for the right role. It does not show that
-the role is allowed to do its work: neither Floci nor Rustack, as mxv runs
-them, checks permissions. A permission that is missing on AWS does not fail
-here.
+the role is allowed to do its work: Rustack, as mxv runs it, does not check
+permissions. A permission that is missing on AWS does not fail here.
 
 Each process or task that needs an AWS service receives these variables,
 and one that needs any service receives its services' `env`.
