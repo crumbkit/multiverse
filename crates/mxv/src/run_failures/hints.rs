@@ -1,8 +1,10 @@
 //! The next steps of refused binds and of renamed docker volumes, which name
 //! the commands that repair them.
 
+use std::path::{Path, PathBuf};
+
 use crumbkit::{Call, Recovery, Then};
-use multiverse::RenamedVolume;
+use multiverse::{RenamedVolume, RepoOrigin};
 
 use crate::command;
 use crate::failures::add::Given;
@@ -110,31 +112,65 @@ pub(crate) fn volume_copy(volume: &RenamedVolume) -> Option<String> {
     Some(format!("`{create}` and `{copy}`"))
 }
 
-/// A refused bind as its recovery sees it: the variable, and the origin of
-/// the repository that its need names when the workspace has no checkout
-/// of it.
-pub(super) type BindRepo<'a> = (&'a str, Option<String>);
+/// A refused bind as its recovery sees it: the variable, and the repository
+/// that its need names when the workspace has no checkout of it.
+pub(super) type BindRepo<'a> = (&'a str, Option<Missing>);
+
+/// The origin of a repository that a need names and the workspace lacks.
+#[derive(Clone, Debug)]
+pub(super) struct Missing {
+    /// The origin as the need gives it.
+    pub(super) given: String,
+    /// Its short form, or `None` when it has none.
+    pub(super) short: Option<String>,
+    /// The path of its mirror below the mirror directory, which is the same
+    /// for each spelling of the repository.
+    pub(super) key: PathBuf,
+}
+
+impl Missing {
+    /// Returns the repository of the need whose `repo` is `origin`.
+    pub(super) fn of(origin: &RepoOrigin) -> Self {
+        Self {
+            given: origin.to_string(),
+            short: origin.short_form(),
+            key: origin.mirror_in(Path::new("")),
+        }
+    }
+}
 
 /// Returns the steps of refused binds of `workspace`. With no origin they
 /// change the binds. Otherwise they add the repositories, after a repair of
-/// the binds that name no missing one: `mxv add --repo` adds one origin that
-/// a command line prints, and `mxv add --needed` adds the repository of every
-/// need that a variable requires, which each refused need is. No origin
-/// holds a password, because a need whose repo holds one is refused.
+/// the binds that name no missing one. `mxv add --repo` adds one repository by
+/// the short form that a command line prints. When its need gives a URL,
+/// `mxv add --needed` is the second step, for a host that only that URL
+/// reaches. `mxv add --needed` alone adds several repositories, or one without
+/// a short form: the repository of every need that a variable requires, which
+/// each refused need of a checkout's own file is.
 pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
-    let mut origins: Vec<&str> = binds
+    let mut missing: Vec<&Missing> = binds.iter().filter_map(|(_, repo)| repo.as_ref()).collect();
+    missing.sort_unstable_by_key(|repo| (&repo.key, &repo.given));
+    let spelled = missing
         .iter()
-        .filter_map(|(_, repo)| repo.as_deref())
-        .collect();
-    origins.sort_unstable();
-    origins.dedup();
+        .any(|repo| repo.short.as_deref() != Some(repo.given.as_str()));
+    missing.dedup_by_key(|repo| &repo.key);
     let others: Vec<&str> = binds
         .iter()
         .filter(|(_, repo)| repo.is_none())
         .map(|(variable, _)| *variable)
         .collect();
-    let add = Call::new(&["add"]).value("workspace", workspace);
-    let add = match origins[..] {
+    let add = || Call::new(&["add"]).value("workspace", workspace);
+    let step = |add: Call| {
+        if others.is_empty() {
+            return Recovery::Run(add);
+        }
+        Recovery::after(
+            format!("{}, as each cause names", change_binds(&others)),
+            Then::Run(add),
+        )
+    };
+    let needed = || step(add().flag("needed"));
+    let one = match missing[..] {
         [] => {
             return Steps::from(retry_after(format!(
                 "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on",
@@ -145,15 +181,15 @@ pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
             ))
             .or(Recovery::Run(Call::new(&["show"]).value("names", workspace)));
         }
-        [origin] if command::line("mxv", &[&origin]).is_some() => add.value("repo", origin),
-        _ => add.flag("needed"),
+        [repo] => repo
+            .short
+            .as_deref()
+            .filter(|short| command::line("mxv", &[short]).is_some()),
+        _ => None,
     };
-    if others.is_empty() {
-        return Recovery::Run(add).into();
-    }
-    Recovery::after(
-        format!("{}, as each cause names", change_binds(&others)),
-        Then::Run(add),
-    )
-    .into()
+    let Some(short) = one else {
+        return needed().into();
+    };
+    let steps = Steps::from(step(add().value("repo", short)));
+    if spelled { steps.or(needed()) } else { steps }
 }

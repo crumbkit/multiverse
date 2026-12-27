@@ -27,6 +27,7 @@ use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::add::Given;
 use crate::run_failures::RunFailure;
+use crate::verbs::NamedBy;
 use crate::{processes, verbs};
 
 pub(crate) mod failures;
@@ -181,7 +182,7 @@ fn add_each(
     for (index, (origin, folder)) in adds.iter().enumerate() {
         let add = AddArgs {
             workspace: Some(workspace.name.to_string()),
-            repo: Some(origin.to_string().into()),
+            repo: None,
             folder: None,
             branch: None,
             pr: None,
@@ -190,19 +191,20 @@ fn add_each(
             // its second, so only the first add takes it.
             manifest: args.manifest.clone().filter(|_| index == 0),
             dry_run: args.dry_run,
-            // `verbs::add` reads the flag only for the next step of a
+            // `mxv add` reads the flag only for the next step of a
             // refusal, which repeats the caller's `--needed`.
             needed: true,
         };
-        let mut warnings = match verbs::add_with_warnings(output, environment, &add) {
-            Ok((_, warnings)) => warnings,
-            Err(failure) => {
-                let provider = key_of(origin);
-                walk.not_added(folder, &stopped_reason(&provider));
-                let stopped = Some(Stopped { provider, failure });
-                return Adds { warned, stopped };
-            }
-        };
+        let mut warnings =
+            match verbs::add_with_warnings(output, environment, &add, NamedBy::Need(origin)) {
+                Ok((_, warnings)) => warnings,
+                Err(failure) => {
+                    let provider = key_of(origin);
+                    walk.not_added(folder, &stopped_reason(&provider));
+                    let stopped = Some(Stopped { provider, failure });
+                    return Adds { warned, stopped };
+                }
+            };
         warnings.retain(|warning| !warned.values().flatten().any(|earlier| earlier == warning));
         crate::warn(&warnings);
         warned.insert(folder.clone(), warnings);

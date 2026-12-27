@@ -5,6 +5,9 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
+use crate::address::{Address, ChosenBy};
+use crate::repo_url::GitRemote;
+
 /// A temporary directory that holds a bare repository `origin.git` with one
 /// commit on `main`, and a clone of it, `app`, whose `origin` is that
 /// bare repository.
@@ -121,6 +124,14 @@ pub(crate) fn push_branch(fixture: &Fixture, branch: &str) -> String {
 pub(crate) fn open_pull_request(fixture: &Fixture, number: u64, commit: &str) {
     let reference = format!("refs/pull/{number}/head");
     git(&fixture.origin, &["update-ref", &reference, commit]);
+}
+
+/// Returns `url` as an address that the person chose.
+pub(crate) fn by_person(url: &GitRemote) -> Address {
+    Address {
+        url: url.clone(),
+        chosen_by: ChosenBy::Person,
+    }
 }
 
 /// Writes `text` to the file at `path`, as a person editing a checkout or a

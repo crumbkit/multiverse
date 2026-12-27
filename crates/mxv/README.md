@@ -162,13 +162,34 @@ for the lock.
 this machine yet. A git URL, such as `https://github.com/acme/dispatcher` or
 `git@github.com:acme/dispatcher.git`, is fetched as it is written. The short
 form `github.com/acme/dispatcher` is fetched from the URL that the mirror of
-`github.com/acme/dispatcher.git` last fetched from, which the mirror's
+`github.com/acme/dispatcher.git` records, which the mirror's
 config keeps as `mxv.origin` with the user name of an SSH URL and without a
 password, or else from `ssh://git@github.com/acme/dispatcher`, because ssh
 with the person's key reaches a private repository without a prompt. Give
-the full `https` URL to fetch over `https`. A value that names an existing
-directory is always read as a path, so a directory named like a short form
-keeps working. mxv asks the origin for its default branch with
+the full `https` URL to fetch over `https`.
+
+Only you set the recorded URL: with a `--repo` that is a URL, or with the
+origin of your own repository that `--repo` names by its path. A `--repo` in
+the short form sets it too: when the mirror records none, a fetch that succeeds
+records the SSH URL that it used. An origin that a committed file names, such as the `repo` of a need, is fetched from the
+recorded URL, whatever URL the file gives, and the clone gets the recorded URL
+as its `origin`. When the mirror records none, mxv fetches it from the URL in
+the file and records nothing. The origin of a workspace's checkout or of a
+submodule that `--repo` names by its path counts as one from a committed file,
+and `mxv restore --from-origin` records nothing. A plain `git clone` of a
+workspace's checkout counts as a checkout too, also after you give it another
+origin, because it borrows the same mirror. To change the recorded URL, run
+`mxv new` or `mxv add` once with `--repo` and the full URL.
+
+A step that mxv prints gives an origin from a committed file in the short form.
+For an origin without one, such as one with a port of its own, `mxv up` prints
+`mxv add --needed`, and any other step leaves the repository to you. Without a
+recorded URL, the short form goes over SSH. If you reach the host only over
+`https`, give the full `https` URL in its place.
+
+A value that names an existing directory is always read as a path, so a
+directory named like a short form keeps working. mxv asks the origin for its
+default branch with
 `git ls-remote --symref`, fetches the mirror under its lock, and starts the
 clone from the branch that the mirror's `HEAD` then names, before it writes
 the workspace's record. The checkout's folder is the last part of the
@@ -707,7 +728,8 @@ lists and never follows an optional need, a need that a `[deployed.*]`
 table meets and a need that a contract names. `--dry-run` fetches the
 mirrors it reads and adds nothing. Each provider is added as
 `mxv add --repo <origin>` adds it, in the order found, so the units must be
-stopped. With `--json` the result is the document `mxv/needed/v1`, one row
+stopped, but the URL that a mirror records stays as it is, as [Clones and
+mirrors](#clones-and-mirrors) describes. With `--json` the result is the document `mxv/needed/v1`, one row
 for each need with `consumer`, `need`, `provider` and `state`, which is
 `present`, `added`, `would add`, `not added`, `optional`, `deployed`,
 `contract` or `unreachable`, and `contract`, `file`, `line`, `folder`,
@@ -1318,16 +1340,18 @@ the failure lists one bind its message names the unit and the port; when it
 lists several, its message says how many, and the text output prints one
 `cause:` line for each bind. When some binds name needs whose
 repositories the workspace has no checkout of, the recovery runs
-`mxv add --workspace <workspace> --repo <origin>` for one origin, and
-`mxv add --workspace <workspace> --needed` for several, which adds the
-repository of each need that a variable requires. The step before it says
+`mxv add --workspace <workspace> --repo <origin>` for one origin, in the
+short form. When the need gives a URL, `mxv add --workspace <workspace>
+--needed` is the second step, for a host that only that URL reaches. For
+several origins, or for one without a short form, it is the only step. It adds
+the repository of each need that a variable requires, and it can add other
+required repositories; with `--dry-run` it lists them. The step before it says
 to change the binds that are wrong for another reason. With no such origin
 the recovery says how to change the binds. No origin in the
 `repo` field, the reason, the note or the recovery holds a password,
-because a need whose `repo` holds one is refused. An SSH URL keeps its
-user name, such as `git@`, which selects the account on the host and is no
-secret, so the recovery's `mxv add` fetches the same mirror as the same
-user. A bind to `<checkout>/<unit>` for a missing checkout names
+because a need whose `repo` holds one is refused. An SSH URL in them keeps
+its user name, such as `git@`, which selects the account on the host and is no
+secret. A bind to `<checkout>/<unit>` for a missing checkout names
 no need, but when a need of the process's file names a repository whose
 last name is `<checkout>`, the reason names that repository: as the
 likely one to add, or as the checkout that already holds it under

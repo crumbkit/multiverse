@@ -565,3 +565,59 @@ fn a_url_with_a_password_keeps_the_mirror_key_of_the_url_without_it() {
         );
     }
 }
+
+#[test]
+fn the_short_form_of_an_origin_names_the_same_mirror_and_no_scheme_or_user() {
+    for (given, short) in [
+        ("github.com/acme/app", Some("github.com/acme/app")),
+        ("GitHub.com/acme/app.git", Some("GitHub.com/acme/app.git")),
+        (
+            "https://github.com/acme/app.git",
+            Some("github.com/acme/app"),
+        ),
+        ("git@github.com:acme/app", Some("github.com/acme/app")),
+        (
+            "ssh://deploy@GitHub.com:22/acme/app",
+            Some("github.com/acme/app"),
+        ),
+        (
+            "git+ssh://deploy@github.com/acme/app",
+            Some("github.com/acme/app"),
+        ),
+        (
+            "ssh+git://deploy@github.com/acme/app",
+            Some("github.com/acme/app"),
+        ),
+        (
+            "http://github.com/acme/x%20y/app",
+            Some("github.com/acme/x%20y/app"),
+        ),
+        (
+            "http://github.com/acme/x;y/app",
+            Some("github.com/acme/x;y/app"),
+        ),
+        (
+            "http://github.com/acme/x:y/app",
+            Some("github.com/acme/x:y/app"),
+        ),
+        ("http://github.com/a.git/app", Some("github.com/a.git/app")),
+        ("https://github.com:8443/acme/app", None),
+        ("https://code/acme/app", None),
+        ("https://github.com/app", None),
+        ("file:///srv/acme.d/app.git", None),
+    ] {
+        let origin = RepoOrigin::parse(given).unwrap();
+        assert_eq!(origin.short_form().as_deref(), short, "{given}");
+        let mirrors = Path::new("/mirrors");
+        let mirror = origin.mirror_in(mirrors);
+        let of_mirror = RepoOrigin::short_form_of_mirror(&mirror, mirrors);
+        assert_eq!(of_mirror.is_some(), short.is_some(), "{given}");
+        for text in [short, of_mirror.as_deref()].into_iter().flatten() {
+            let named = RepoOrigin::parse(text).unwrap();
+            assert_eq!(named.mirror_in(mirrors), mirror, "{given}: {text}");
+        }
+    }
+    let elsewhere = Path::new("/elsewhere/github.com/acme/app.git");
+    let short = RepoOrigin::short_form_of_mirror(elsewhere, Path::new("/mirrors"));
+    assert_eq!(short, None);
+}

@@ -3,7 +3,7 @@ use crate::backend::Backend as _;
 use crate::error::{Error, SshRefusal};
 use crate::git::{Git, ssh};
 use crate::repo_url::{GitRemote, RepoUrl};
-use crate::testing::{FakeSsh, fake_ssh, fixture, git, write};
+use crate::testing::{FakeSsh, by_person, fake_ssh, fixture, git, write};
 
 /// Returns what mxv says when a fetch from `url` fails and git, ssh and the
 /// server together wrote `stderr`.
@@ -252,7 +252,8 @@ fn the_host_that_mxv_shows_is_the_host_that_git_gives_to_ssh() {
             &mirror,
             &["--git-dir=.", "config", "core.sshCommand", &command],
         );
-        Git.fetch_mirror(&mirror, &remote, "main").unwrap_err();
+        Git.fetch_mirror(&mirror, &by_person(&remote), "main")
+            .unwrap_err();
         let shown = host.trim_matches(['[', ']']).to_owned();
         assert_eq!(
             given_to_ssh(&ssh),
@@ -302,7 +303,8 @@ fn the_host_that_mxv_shows_is_the_host_that_git_gives_to_a_git_proxy() {
                     panic!("{text} is read as a path");
                 };
                 write(&log, "");
-                Git.fetch_mirror(&mirror, &remote, "main").unwrap_err();
+                Git.fetch_mirror(&mirror, &by_person(&remote), "main")
+                    .unwrap_err();
                 let given = crate::store::read_to_string(&log).unwrap();
                 let given = given.trim_end();
                 let given = given.rsplit_once('@').map_or(given, |(_, host)| host);
