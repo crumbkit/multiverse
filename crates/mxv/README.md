@@ -2337,8 +2337,9 @@ exited 5 seconds later, the log of `mxv-provision` says how many, and
 the next provisioning run ends them again. A
 process that needs no postgres service any more loses its login until it
 needs one again.
-The provisioning runs again only when the databases or roles change, so
-a grant that a process makes between two such runs lasts until the next
+The provisioning runs again only when the databases or roles change, or
+when an app created its service's own database again, as described below.
+A grant that a process makes between two such runs lasts until the next
 one.
 
 An app whose test suite creates its own databases sets `createdb = true`.
@@ -2374,12 +2375,53 @@ database for another service, connect to that service's own database, or run
 
 Use this for databases that the app creates, and keep the service's own
 database. An app can drop that one over `postgres` and create it again, and
-some Rails tasks do so when `config/database.yml` names it. The new database
-has no extension or collation from the manifest, and its new tables belong to
-the login that made them, which the service's other processes cannot use.
-After such a drop, create the database empty, run `mxv down` and `mxv up`,
-and then load the tables. `up` does not add the collation to a database that
-exists.
+some Rails tasks do so when `config/database.yml` names it. Until the next
+`mxv up` or `mxv run`, the new database has no extension from the manifest, and
+its new tables belong to the login that made them, which the service's other
+processes cannot use. That `up` or `run` finds the new database and provisions
+again. It creates the extensions and gives every object that the service's
+logins own there to `mxv-db-<service>`, so every process of the service can use
+them. It ends the connections that these logins have open to the database, so a
+running app sees one lost connection. A task that is still loading the new
+database when another `mxv up` or `mxv run` starts loses its connection too, and
+fails; run it again. `mxv run --no-services` repairs nothing.
+
+- A schema that needs an extension from the manifest loads only after that
+  repair. A task that drops the database, creates it and loads such a schema in
+  one go fails at the first table that needs the extension. Create the database
+  empty in one `mxv run`, and load the schema in the next.
+- The repair does not bring the collation back, because PostgreSQL cannot
+  change the order of an existing database. `mxv up` warns. To keep the order,
+  create the database with the `LOCALE_PROVIDER icu` statement in the section
+  about collations.
+- A database that you drop and do not create again stays away until the
+  provisioning runs for another reason, such as after `mxv down`.
+- The repair takes a lock for each object that it moves. When the server has too
+  few, `up` fails and the log of `mxv-provision` says `out of shared memory`.
+  PostgreSQL 15 failed so with 2,000 tables of three indexes each. Create the
+  database empty, run `mxv up`, and then load the tables.
+- A setting that the app stores on its database can end every connection to it,
+  for example `ALTER DATABASE db SET local_preload_libraries` with a library that
+  does not exist. The repair, and the step that creates the extensions, cannot
+  connect then, so `mxv up` fails for the whole workspace. `mxv down` does not remove the setting, and it stops the server that
+  the way back needs. While the server runs, remove the setting over `postgres`
+  with a task that needs the service, and then run `mxv up`. `RESET ALL` removes
+  every setting that the app stored on that database:
+
+  ```toml
+  [tasks.reset-db]
+  argv = ["psql", "-d", "postgres", "-c", "SET ROLE \"mxv-db-db\"", "-c", "ALTER DATABASE db RESET ALL"]
+  needs = ["db"]
+  ```
+
+  ```sh
+  mxv run --no-services reset-db
+  ```
+
+  When the server is already stopped, set `createdb = false` and take
+  `extensions` out of the service, and run `mxv up mxv-postgres`. Then put both
+  back and run `mxv up` again. It fails, but it leaves the server running, and
+  the task can connect.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
@@ -2511,7 +2553,9 @@ change the order of an existing one:
   warns on standard error. To get the new order, save what you need with
   `pg_dump`, run `mxv down`, move the `postgres/` directory that the warning
   names away and run `mxv up`, which makes an empty cluster. That directory
-  holds every postgres database of the workspace.
+  holds every postgres database of the workspace. With `createdb = true`, the
+  app can also drop its database over `postgres` and create it with the
+  `LOCALE_PROVIDER icu` statement below, and the `mxv up` after that repairs it.
 - When you remove the key, the database keeps its order.
 
 The PostgreSQL on PATH must be built with ICU. Without it, `up` fails before
