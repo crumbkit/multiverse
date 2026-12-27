@@ -4,20 +4,19 @@
 
 use std::collections::BTreeMap;
 
-use phase::{AppName, AppPlan, Plan};
+use phase::{AppPlan, Plan};
 
 use super::{Built, Inputs, ManifestEnvironment, Unrunnable, UnrunnableKind};
 use crate::needs;
-use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
 
-/// Returns the plan of `apps`, whose variables' values `values` holds,
+/// Returns the plan of `apps`, whose variables' values `environment` holds,
 /// with the notes `notes`, the dependency plan `dependencies` and the
 /// warnings about the extensions of the host's PostgreSQL.
 pub(super) fn finish(
     inputs: &Inputs<'_>,
     apps: Vec<AppPlan>,
-    values: BTreeMap<AppName, Vec<(String, Redacted)>>,
+    environment: ManifestEnvironment,
     notes: BTreeMap<String, Vec<ProcessNote>>,
     dependencies: needs::Plan,
 ) -> Result<Built, Unrunnable> {
@@ -43,7 +42,7 @@ pub(super) fn finish(
     }
     Ok(Built {
         plan,
-        environment: ManifestEnvironment { values },
+        environment,
         notes,
         extension_notes: inputs.native.extension_notes(),
         needs: Box::new(dependencies),

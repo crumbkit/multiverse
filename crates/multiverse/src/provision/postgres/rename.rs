@@ -39,7 +39,7 @@ use crate::service::HOST;
 use crate::service::native::postgres::{SUPERUSER, group, identifier, literal};
 
 /// How long a query of the cluster's databases for a warning may take.
-const QUERY_WAIT: Duration = Duration::from_secs(10);
+pub(super) const QUERY_WAIT: Duration = Duration::from_secs(10);
 
 /// Appends the statement that renames each former database of `renamed`,
 /// by new name, to its new name while the former exists and the new does
@@ -74,8 +74,7 @@ pub(super) fn reassign(renamed: &BTreeMap<String, String>, sql: &mut String) {
             literal(former)
         );
         sql.push_str("\\if :mxv_moved\n");
-        let _ = writeln!(sql, "\\connect {}", literal(new));
-        super::session_settings(sql);
+        super::enter(new, sql);
         let _ = writeln!(
             sql,
             "REASSIGN OWNED BY {} TO {};",
@@ -123,19 +122,20 @@ pub(crate) fn existing_databases(
         "SELECT datname FROM pg_database WHERE datname IN ({})",
         listed.join(", ")
     );
-    listed_databases(psql, port, secret, &query, names)
+    listed_databases(psql, port, secret, &query, names, QUERY_WAIT)
 }
 
 /// Returns the databases of `names` that `query` lists, one on each line,
 /// when the host's `psql` at `psql` asks the cluster on `port` as the
 /// superuser, whose password derives from `secret`. A query that fails or
-/// takes longer than [`QUERY_WAIT`] returns none.
+/// takes longer than `wait` returns none.
 pub(super) fn listed_databases(
     psql: &Path,
     port: u16,
     secret: &ServiceSecret,
     query: &str,
     names: &BTreeSet<String>,
+    wait: Duration,
 ) -> BTreeSet<String> {
     let words: Vec<String> = [
         psql.display().to_string().as_str(),
@@ -162,7 +162,7 @@ pub(super) fn listed_databases(
     ]
     .map(|(variable, value)| (variable.to_owned(), value))
     .to_vec();
-    match process::run_command_in(&words, Path::new("/"), Some(&env), QUERY_WAIT, true) {
+    match process::run_command_in(&words, Path::new("/"), Some(&env), wait, true) {
         Ran::Exited {
             success: true,
             stdout,

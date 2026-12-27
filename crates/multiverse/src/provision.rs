@@ -37,7 +37,7 @@ mod resources;
 mod tests;
 
 pub use mysql::MysqlSpec;
-pub(crate) use mysql::kept_accounts;
+pub(crate) use mysql::{kept_accounts, remove_left_dirs};
 pub use postgres::PostgresSpec;
 use resources::{create_bucket, create_key, create_queue, create_table};
 

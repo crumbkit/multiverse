@@ -1,7 +1,7 @@
 //! Resolves the provided variables of a process, once its binds passed the
 //! check.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use starmap::{Bindings, Bound, Mode, Name, ProvidedRef, Spec, Unset};
@@ -27,6 +27,9 @@ const RESOLVE_WAIT: Duration = Duration::from_secs(5);
 pub(in crate::phase_plan) struct Provided {
     /// The value of each variable that resolved, by variable name.
     pub(in crate::phase_plan) values: BTreeMap<String, String>,
+    /// The names in `values` whose value starmap holds as a secret, such as
+    /// one that the starmap file does not let mxv show.
+    pub(in crate::phase_plan) secret: BTreeSet<String>,
     /// The variables that the plan leaves unset, because each is optional
     /// and its bind names a checkout that the workspace does not have.
     pub(in crate::phase_plan) skipped: Vec<Skipped>,
@@ -138,6 +141,13 @@ pub(in crate::phase_plan) fn values(
             Some((variable.as_str().to_owned(), value))
         })
         .collect();
+    let secret = resolution
+        .bindings
+        .iter()
+        .filter(|(_, bound)| matches!(bound, Bound::Secret(_)))
+        .map(|(variable, _)| variable.as_str().to_owned())
+        .filter(|variable| values.contains_key(variable))
+        .collect();
     let met = wanted
         .iter()
         .map(|(variable, reference)| {
@@ -168,6 +178,7 @@ pub(in crate::phase_plan) fn values(
         .collect();
     Ok(Provided {
         values,
+        secret,
         skipped,
         met,
     })

@@ -15,6 +15,8 @@ session may run too. A task that only reads needs none.
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
 repository. Each is a folder in the workspace.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
+`mxv new NAME --from PATH` also checks out each repository that the
+`[workspace]` table of its committed `mxv.toml` lists.
 
 To fix or review work already on origin, run
 `mxv new NAME --repo PATH --branch BRANCH`, or `--pr NUMBER` for a pull request.
@@ -66,11 +68,6 @@ after they sign in. Only a person approves checks, at a terminal.
 app and services, deletes build and browser-test output, keeps all other work,
 and `mxv restore NAME` brings that back. If it stops partway, run it again.
 Use `mxv remove NAME` only for work to throw away.
-
-## Complete commands in a shell
-
-`mxv completion install` writes the completion where your shell loads it;
-`--shell bash|zsh|fish` names a shell that `SHELL` does not.
 
 ## Run heavy jobs through deadband
 

@@ -82,7 +82,11 @@ impl PreparedTask<'_> {
         }
         self.runs
             .phase
-            .pending(&self.built.plan, &self.services.apps)
+            .pending(
+                &self.built.plan,
+                &self.services.apps,
+                &self.built.environment,
+            )
             .map_err(|error| self.runs.phase_error(&self.id, error))
     }
 

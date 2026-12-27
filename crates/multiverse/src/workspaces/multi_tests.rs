@@ -107,10 +107,15 @@ fn two_repositories_with_the_same_name_are_refused_unless_one_gets_another_folde
         .workspaces
         .create_repos(&setup.root, &name("triage"), &repos, Mode::Change, None)
         .unwrap();
-    let NewOutcome::FolderTaken { folder, repository } = outcome else {
+    let NewOutcome::FolderTaken {
+        index,
+        folder,
+        repository,
+    } = outcome
+    else {
         panic!("{outcome:?}");
     };
-    assert_eq!(folder, "api");
+    assert_eq!((index, folder.as_str()), (1, "api"));
     assert_eq!(repository, other.clone);
     assert!(!setup.root.join("triage").exists());
     let renamed = [
@@ -511,7 +516,7 @@ fn new_refuses_a_default_folder_that_is_not_a_folder_name_only_for_several_repos
         .create_repos(&setup.root, &name("triage"), &repos, Mode::Change, None)
         .unwrap();
     assert!(
-        matches!(outcome, NewOutcome::BadFolder { ref folder, .. } if folder == "_infra"),
+        matches!(outcome, NewOutcome::BadFolder { index: 1, ref folder, .. } if folder == "_infra"),
         "{outcome:?}"
     );
     created(&setup, "solo", &[Repo::new(&infra.clone)]);

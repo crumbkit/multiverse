@@ -17,7 +17,9 @@ use super::routes::{Hosted, check_hosts, check_ports, check_routes};
 use super::runnable::check_runnable;
 use super::secret_source::check_secrets;
 use super::top_level::{check_reserved_names, check_top_level, check_version_and_reserved};
-use super::{Errors, Joined, Manifest, ManifestError, deployed, other_units, services};
+use super::{
+    Errors, Joined, Manifest, ManifestError, deployed, other_units, services, workspace_table,
+};
 use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
 use crate::name::{quoted, quoted_path};
@@ -108,6 +110,7 @@ impl Manifest {
     ) -> Result<Self, ManifestError> {
         let errors = Errors { path, text, names };
         let mut warnings = check_top_level(&errors, text)?;
+        warnings.extend(workspace_table::warning(&errors));
         let raw: RawManifest =
             toml::from_str(text).map_err(|error| errors.of_toml(Stage::Schema, &error))?;
         check_version_and_reserved(&errors, &raw)?;

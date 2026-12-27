@@ -140,7 +140,7 @@ impl PostgresSpec {
     /// are still running. A session that exits between the listing and its
     /// end makes PostgreSQL warn that its process is not a backend, which
     /// reads like a fault, so warnings are off meanwhile.
-    fn terminate(sql: &mut String, sessions: &str, then: &str) {
+    pub(super) fn terminate(sql: &mut String, sessions: &str, then: &str) {
         let _ = writeln!(
             sql,
             "DO $mxv$ DECLARE pids integer[]; remaining bigint; started timestamptz := clock_timestamp(); BEGIN PERFORM set_config('client_min_messages', 'error', true); pids := ARRAY({sessions}); PERFORM pg_terminate_backend(pid) FROM unnest(pids) pid; PERFORM set_config('client_min_messages', 'warning', true); LOOP PERFORM pg_stat_clear_snapshot(); remaining := (SELECT count(*) FROM unnest(pids) pid WHERE pid IN (SELECT a.pid FROM pg_stat_activity a UNION SELECT l.pid FROM pg_locks l)); EXIT WHEN remaining = 0 OR clock_timestamp() >= started + interval '{TERMINATE_MILLISECONDS} milliseconds'; PERFORM pg_sleep(0.01); END LOOP;{then} END $mxv$;"

@@ -179,9 +179,9 @@ pub use crate::template::{
     Found as FoundTemplate, TEMPLATE_TABLE, Template, find as find_template,
 };
 pub use crate::workspaces::{
-    AddOutcome, Allow, BranchFate, CheckoutRemoval, CreateOptions, DISPOSABLE, Fate, MIRROR_WAIT,
-    Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Repo, RepoSource, Start,
-    StartRefusal, StartRefused, Workspaces, folder_name,
+    AddOutcome, Allow, BranchFate, CheckoutRemoval, CommittedFile, CommittedRepos, CreateOptions,
+    DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome,
+    RemovalPlan, Repo, RepoSource, Start, StartRefusal, StartRefused, Workspaces, folder_name,
 };
 pub use phase;
 #[cfg(test)]

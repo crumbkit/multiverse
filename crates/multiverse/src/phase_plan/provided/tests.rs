@@ -2107,3 +2107,70 @@ fn a_refused_unit_bind_names_the_unit_port_and_checkout_and_no_need() {
         }
     );
 }
+
+/// Returns the values that phase compares for the app `name` of `built`, by
+/// variable name, after it checked that the plan names exactly these.
+fn compared(built: &Built, name: &str) -> BTreeMap<String, String> {
+    let app = AppName::try_from(name.to_owned()).unwrap();
+    let applied = built
+        .environment
+        .resolve_compared(
+            &app,
+            &ProcessName::try_from(MAIN.to_owned()).unwrap(),
+            Instant::now(),
+        )
+        .unwrap();
+    let values: BTreeMap<String, String> = applied
+        .names()
+        .into_iter()
+        .map(|name| {
+            let mut value = Vec::new();
+            applied.write_value(&name, &mut value).unwrap();
+            (name, String::from_utf8(value).unwrap())
+        })
+        .collect();
+    let process = &built.plan.app(&app).unwrap().processes[0];
+    assert!(process.compared.iter().eq(values.keys()), "{process:?}");
+    values
+}
+
+#[test]
+fn a_provided_port_and_url_are_compared_and_one_that_the_file_withholds_is_not() {
+    let bind = r#"{ provided = "multiverse/url", process = "catalogue/api" }"#;
+    let withheld = variable("CATALOGUE_KEY", bind, false).replace("\"shown\"", "\"withheld\"");
+    let port = r#"{ provided = "multiverse/port", process = "catalogue/api" }"#;
+    let spec = variable("CATALOGUE_URL", bind, false)
+        + &variable("CATALOGUE_PORT", port, false)
+        + &withheld;
+    let dir = workspace_with(&spec);
+
+    let built = plan_in(dir.path(), &ports(), routed()).unwrap();
+
+    let received = resolved(&built, "shelf-web");
+    assert!(received.contains_key("CATALOGUE_KEY"), "{received:?}");
+    let compared = compared(&built, "shelf-web");
+    assert_eq!(compared["CATALOGUE_PORT"], "41000");
+    assert_eq!(compared["CATALOGUE_URL"], received["CATALOGUE_URL"]);
+    assert!(compared["CATALOGUE_URL"].starts_with("https://"));
+    assert!(!compared.contains_key("CATALOGUE_KEY"), "{compared:?}");
+    // The proxy's own variables are not compared.
+    assert!(received.contains_key("MXV_DOMAIN"), "{received:?}");
+    assert!(!compared.contains_key("MXV_DOMAIN"), "{compared:?}");
+}
+
+#[test]
+fn the_url_of_a_deployed_provider_is_compared_and_can_hold_no_credential() {
+    let spec = variable(
+        "LEDGER_URL",
+        r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+        false,
+    );
+    let (built, _) = with_deployed(&spec, LEDGER);
+
+    assert_eq!(
+        compared(&built.unwrap(), "shelf-web")["LEDGER_URL"],
+        "https://ledger.staging.acme.example"
+    );
+    let credential = LEDGER.replace("https://", "https://someone:token@");
+    assert!(Manifest::parse(&credential, Path::new("/work/triage/mxv.toml")).is_err());
+}

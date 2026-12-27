@@ -60,6 +60,7 @@ pub(crate) use names::app_name;
 use names::{port_name, texts};
 
 mod caller;
+mod compared;
 mod container_app;
 mod digest;
 mod environment;
@@ -259,6 +260,7 @@ fn assemble(
 ) -> Result<Built, Unrunnable> {
     let mut apps = Vec::new();
     let mut values = BTreeMap::new();
+    let mut compared = BTreeMap::new();
     let mut notes: BTreeMap<String, Vec<ProcessNote>> = BTreeMap::new();
     let mut left = Vec::new();
     let mut dependencies = needs::Plan {
@@ -285,6 +287,7 @@ fn assemble(
                     notes.insert(name.clone(), host.notes);
                 }
                 dependencies.units.insert(name, host.needs);
+                compared.insert(app.clone(), host.compared);
                 (host.plan, host.vars)
             }
             Some(Unit::Container(container)) => {
@@ -314,7 +317,8 @@ fn assemble(
         values.insert(plan.name.clone(), vars);
         apps.push(plan);
     }
-    finish(inputs, apps, values, notes, dependencies)
+    let environment = ManifestEnvironment { values, compared };
+    finish(inputs, apps, environment, notes, dependencies)
 }
 
 /// Returns the process name [`MAIN`].

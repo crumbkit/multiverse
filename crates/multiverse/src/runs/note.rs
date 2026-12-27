@@ -22,9 +22,10 @@ pub enum ProcessNote {
         message: String,
     },
     /// `up` restarted a running host process because its part of the plan
-    /// changed since phase started it, such as its `permissions` table, or
-    /// because its run record does not say which part of the plan it
-    /// started from.
+    /// changed since phase started it, such as its `permissions` table,
+    /// because the value of a variable that mxv sets for it changed, such as
+    /// one of the manifest's `env`, or because its run record does not say
+    /// which part of the plan or which values it started with.
     PlanChanged {
         /// phase's sentence, which names the app, the process and why, such
         /// as `restarted api/main because its part of the plan changed`.

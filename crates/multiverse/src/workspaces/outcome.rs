@@ -28,6 +28,9 @@ pub enum NewOutcome {
     /// A checkout's folder in a workspace of several repositories is not a
     /// folder name, as [`AddOutcome::BadFolder`] describes.
     BadFolder {
+        /// The place of the refused repository in the repositories that the
+        /// caller gave, counted from 0.
+        index: usize,
         /// The folder's name.
         folder: String,
         /// The repository whose checkout would take it.
@@ -53,6 +56,9 @@ pub enum NewOutcome {
     /// without case, or a checkout's folder would take the name of a file
     /// that mxv writes in the workspace's directory.
     FolderTaken {
+        /// The place of the refused repository in the repositories that the
+        /// caller gave, counted from 0.
+        index: usize,
         /// The folder's name.
         folder: String,
         /// The repository whose checkout would take it.

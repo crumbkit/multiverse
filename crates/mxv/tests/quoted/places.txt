@@ -221,7 +221,8 @@ multiverse/src/git/heads.rs | number | 1 | number
 multiverse/src/git/ignored.rs | value | 1 | folder
 multiverse/src/git/ignored.rs | value | 1 | path
 multiverse/src/git/mirror_file.rs | value | 1 | branch
-multiverse/src/git/mirror_file.rs | value | 1 | path
+multiverse/src/git/mirror_file.rs | value | 1 | commit
+multiverse/src/git/mirror_file.rs | value | 2 | path
 multiverse/src/git/mirrors.rs | value | 1 | default
 multiverse/src/git/origin_copies.rs | value | 2 | copy.name
 multiverse/src/git/origin_copies.rs | value | 3 | name
@@ -380,6 +381,9 @@ multiverse/src/manifest/top_level.rs | number | 1 | errors.line(&key.span())
 multiverse/src/manifest/top_level.rs | value | 1 | lower
 multiverse/src/manifest/top_level.rs | words | 1 | message
 multiverse/src/manifest/top_level.rs | name | 1 | own
+multiverse/src/manifest/workspace_table.rs | words | 1 | entry
+multiverse/src/manifest/workspace_table.rs | words | 1 | refusal
+multiverse/src/manifest/workspace_table.rs | words | 1 | refused
 multiverse/src/merged.rs | value | 1 | branch
 multiverse/src/merged.rs | words | 1 | cause
 multiverse/src/merged.rs | system | 1 | error
@@ -615,18 +619,20 @@ multiverse/src/provision/postgres.rs | value | 4 | identifier(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | identifier(database)
 multiverse/src/provision/postgres.rs | value | 2 | literal(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | literal(&statement)
-multiverse/src/provision/postgres.rs | value | 1 | literal(database)
+multiverse/src/provision/postgres.rs | value | 2 | literal(database)
 multiverse/src/provision/postgres.rs | value | 1 | literal(role)
 multiverse/src/provision/postgres.rs | value | 9 | name
 multiverse/src/provision/postgres.rs | value | 2 | owner
 multiverse/src/provision/postgres.rs | value | 1 | password
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
+multiverse/src/provision/postgres/collation.rs | words | 1 | again
 multiverse/src/provision/postgres/collation.rs | words | 1 | collation.as_str()
+multiverse/src/provision/postgres/collation.rs | value | 1 | identifier(name)
 multiverse/src/provision/postgres/collation.rs | value | 1 | listed.join(", ")
 multiverse/src/provision/postgres/collation.rs | value | 3 | literal(collation.icu_locale())
 multiverse/src/provision/postgres/collation.rs | name | 2 | name
+multiverse/src/provision/postgres/collation.rs | value | 1 | order(Some(*collation))
 multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
-multiverse/src/provision/postgres/extensions.rs | value | 1 | literal(database)
 multiverse/src/provision/postgres/maintenance.rs | value | 2 | identifier(MAINTENANCE)
 multiverse/src/provision/postgres/maintenance.rs | value | 1 | identifier(role)
 multiverse/src/provision/postgres/maintenance.rs | value | 1 | literal(&group(database))
@@ -648,12 +654,21 @@ multiverse/src/provision/postgres/rename.rs | value | 1 | listed.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | literal(&format!( "ALTER DATABASE {} RENAME TO {}", identifier(former), identifier(new) ))
 multiverse/src/provision/postgres/rename.rs | value | 1 | literal(&group(former))
 multiverse/src/provision/postgres/rename.rs | value | 2 | literal(former)
-multiverse/src/provision/postgres/rename.rs | value | 2 | literal(new)
+multiverse/src/provision/postgres/rename.rs | value | 1 | literal(new)
 multiverse/src/provision/postgres/rename.rs | value | 5 | name
 multiverse/src/provision/postgres/rename.rs | value | 6 | new
 multiverse/src/provision/postgres/rename.rs | value | 2 | removed
 multiverse/src/provision/postgres/rename.rs | value | 1 | rest.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | workspace
+multiverse/src/provision/postgres/repair.rs | number | 2 | at
+multiverse/src/provision/postgres/repair.rs | value | 1 | group(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | identifier(&group(database))
+multiverse/src/provision/postgres/repair.rs | value | 2 | literal(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | literal(role)
+multiverse/src/provision/postgres/repair.rs | value | 2 | logins.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 1 | setting
+multiverse/src/provision/postgres/repair.rs | value | 1 | settings.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 2 | unset
 multiverse/src/provision/postgres/revoke.rs | value | 1 | and
 multiverse/src/provision/postgres/revoke.rs | value | 2 | databases
 multiverse/src/provision/postgres/revoke.rs | value | 2 | direct
@@ -853,6 +868,10 @@ multiverse/src/workspaces/add.rs | words | 1 | work
 multiverse/src/workspaces/clone.rs | value | 3 | checkout.branch
 multiverse/src/workspaces/clone_removal.rs | item | 1 | checkout.name
 multiverse/src/workspaces/clone_removal.rs | words | 1 | reason
+multiverse/src/workspaces/committed.rs | value | 1 | branch
+multiverse/src/workspaces/committed.rs | value | 1 | self.commit
+multiverse/src/workspaces/committed.rs | value | 1 | self.file
+multiverse/src/workspaces/committed.rs | value | 1 | self.origin
 multiverse/src/workspaces/disposable_set.rs | system | 4 | error
 multiverse/src/workspaces/existing.rs | value | 1 | default
 multiverse/src/workspaces/plan_removal.rs | item | 1 | checkout.name
@@ -1132,6 +1151,8 @@ mxv/src/exec/left_out.rs | words | 1 | line
 mxv/src/exec/left_out.rs | name | 1 | listed.join("\", \"")
 mxv/src/exec/left_out.rs | name | 1 | unit
 mxv/src/exec/left_out.rs | words | 1 | what
+mxv/src/failures/committed.rs | words | 1 | lacks
+mxv/src/failures/committed.rs | name | 1 | self.commit
 mxv/src/failures/message.rs | words | 1 | &add_message(self)
 mxv/src/failures/message.rs | number | 1 | commits
 mxv/src/failures/message.rs | name | 1 | id
@@ -1923,13 +1944,14 @@ phase/src/record/run/container_entry.rs | name | 1 | self.uid
 phase/src/record/run/object_key.rs | name | 3 | app
 phase/src/record/run/object_key.rs | name | 2 | name
 phase/src/record/run/object_key.rs | name | 3 | process
+phase/src/record/run/values_digest.rs | value | 1 | byte
 phase/src/record/store/runs.rs | name | 2 | workspace
 phase/src/record/testing/fakes.rs | test | 1 | text
-phase/src/report.rs | name | 5 | app
+phase/src/report.rs | name | 7 | app
 phase/src/report.rs | number | 1 | files
 phase/src/report.rs | number | 1 | plural(files)
 phase/src/report.rs | number | 1 | plural(removed)
-phase/src/report.rs | name | 4 | process
+phase/src/report.rs | name | 6 | process
 phase/src/report.rs | words | 2 | reason
 phase/src/report.rs | words | 1 | removed
 phase/src/report/start_problem.rs | number | 1 | code

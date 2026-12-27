@@ -76,6 +76,9 @@ impl Op<'_, '_> {
                     app: choice.app.name.clone(),
                     source,
                 })?;
+                // The start digests the compared values again. A digest that
+                // fails here stops nothing.
+                self.launch_values(choice.app, process)?;
                 fresh
                     .entry(target.app.clone())
                     .or_default()
