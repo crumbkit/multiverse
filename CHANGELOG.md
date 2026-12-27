@@ -93,6 +93,7 @@ workspace may need to act on.
   - A yes records only what the question named. Grants that you gave before stay
     valid. mxv 0.21.0 can read the new ones, and asks about the other permissions
     again.
+- mxv's sandbox uses nono 0.84 in place of 0.83.
 
 ### Fixed
 
