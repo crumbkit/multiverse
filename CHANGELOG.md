@@ -17,6 +17,12 @@ workspace may need to act on.
 - `mxv grant --list --verbose` prints the same details for each repository, also
   for one that waits for nothing. The JSON of `mxv grant` has a new list,
   `routine`.
+- A process or task that uses a `postgres` service with `createdb = true` can
+  connect to the database `postgres`, and create and drop its own databases
+  there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
+  create nothing else there. An existing workspace gets this at the next
+  `mxv up`.
+  - multiverse: `PostgresSpec::maintenance` is new.
 
 ### Changed
 

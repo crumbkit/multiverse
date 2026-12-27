@@ -522,6 +522,29 @@ fn turning_createdb_on_changes_the_plan_part_of_mxv_provision() {
     }
 }
 
+#[test]
+fn a_workspace_that_an_older_mxv_provisioned_with_createdb_is_provisioned_again_and_one_without_it_is_not()
+ {
+    let host = Host::new();
+    host.postgres("18.6");
+    host.data().ensure_secret().unwrap();
+    let on = APP.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\ncreatedb = true\n",
+    );
+    let argument = |text: &str| -> serde_json::Value {
+        let built = plan_of(text, host.native_of(text)).unwrap();
+        serde_json::from_str(main_of(&built, "mxv-provision").run.last().unwrap()).unwrap()
+    };
+    // An older mxv wrote every part of this argument but `maintenance`, so
+    // the argument, and with it the plan of `mxv-provision`, differs.
+    assert_eq!(
+        argument(&on)["postgres"]["maintenance"],
+        serde_json::json!({ "mxv-task": "db", "web": "db" })
+    );
+    assert!(argument(APP)["postgres"].get("maintenance").is_none());
+}
+
 /// A manifest with the redis services `cache` and `sessions`, the smtp
 /// service `mail`, and the process `web`, which needs them.
 const CACHE_AND_MAIL: &str = r#"

@@ -627,6 +627,12 @@ multiverse/src/provision/postgres/collation.rs | value | 3 | literal(collation.i
 multiverse/src/provision/postgres/collation.rs | name | 2 | name
 multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
 multiverse/src/provision/postgres/extensions.rs | value | 1 | literal(database)
+multiverse/src/provision/postgres/maintenance.rs | value | 2 | identifier(MAINTENANCE)
+multiverse/src/provision/postgres/maintenance.rs | value | 1 | identifier(role)
+multiverse/src/provision/postgres/maintenance.rs | value | 1 | literal(&group(database))
+multiverse/src/provision/postgres/maintenance.rs | value | 1 | literal(MAINTENANCE)
+multiverse/src/provision/postgres/maintenance.rs | value | 1 | logins.join(", ")
+multiverse/src/provision/postgres/maintenance.rs | value | 1 | roles.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | database
 multiverse/src/provision/postgres/rename.rs | value | 2 | former
 multiverse/src/provision/postgres/rename.rs | value | 2 | identifier(&group(former))
@@ -656,7 +662,8 @@ multiverse/src/provision/postgres/revoke.rs | value | 1 | groups
 multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(&name(database))
 multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(GROUP_PREFIX)
 multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(RESERVED_ROLE_PREFIX)
-multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(role)
+multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(MAINTENANCE)
+multiverse/src/provision/postgres/revoke.rs | value | 2 | literal(role)
 multiverse/src/provision/postgres/revoke.rs | value | 2 | logins
 multiverse/src/provision/postgres/revoke.rs | value | 1 | logins.join(", ")
 multiverse/src/provision/postgres/revoke.rs | value | 2 | memberships

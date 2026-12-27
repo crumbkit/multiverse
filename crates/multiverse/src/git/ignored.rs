@@ -7,6 +7,11 @@
 //! because the checkout's `.git` is read-only to it. The global excludes file of
 //! the person does not count, because `HOME`, `XDG_CONFIG_HOME` and git's config
 //! variables name it, and whoever starts mxv, such as a coding agent, sets those.
+//!
+//! git fetches nothing here. In a partial clone whose sparse checkout leaves out a
+//! `.gitignore` and whose object of that file is missing, git skips its rules
+//! without an error. A folder that they exclude from an outer rule, as `!build/`
+//! does, then counts as ignored. A folder with a tracked file still does not.
 
 use std::collections::BTreeMap;
 use std::path::Path;
