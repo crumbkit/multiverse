@@ -1283,9 +1283,11 @@ mxv/src/grants/waits.rs | words | 1 | reads(asked, outside)
 mxv/src/grants/waits.rs | words | 1 | words
 mxv/src/mysql.rs | words | 1 | multiverse::serve_mysql(&server)
 mxv/src/mysql.rs | words | 1 | what
-mxv/src/needed.rs | value | 1 | self.origin
+mxv/src/needed.rs | words | 1 | printable(reason)
+mxv/src/needed/failures.rs | words | 2 | refused
+mxv/src/needed/failures.rs | value | 1 | self.origin
 mxv/src/needed/row.rs | value | 1 | needed.consumer
-mxv/src/needed/row.rs | value | 2 | other:?
+mxv/src/needed/row.rs | value | 1 | other:?
 mxv/src/needed/row.rs | value | 1 | row.consumer
 mxv/src/needed/row.rs | name | 1 | row.need.name
 mxv/src/needs.rs | name | 2 | need.name
