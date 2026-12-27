@@ -52,6 +52,10 @@ pub(super) fn name_variables<Name: Borrow<str> + Ord>(
 pub(crate) struct ManifestEnvironment {
     /// The variables of each app's process, in name order.
     pub(super) values: BTreeMap<AppName, Vec<(String, Redacted)>>,
+    /// The values that phase compares for each host process, in name order,
+    /// as the `compared` module returns them. An app that this map lacks
+    /// compares none.
+    pub(super) compared: BTreeMap<AppName, Vec<(String, Redacted)>>,
 }
 
 impl EnvironmentSource for ManifestEnvironment {
@@ -63,6 +67,19 @@ impl EnvironmentSource for ManifestEnvironment {
     ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
         Ok(Box::new(Applied {
             vars: self.values.get(app).cloned().unwrap_or_default(),
+        }))
+    }
+
+    /// Returns the values that phase compares, which hold no secret, not
+    /// even the workspace's own.
+    fn resolve_compared(
+        &self,
+        app: &AppName,
+        _process: &ProcessName,
+        _deadline: Instant,
+    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
+        Ok(Box::new(Applied {
+            vars: self.compared.get(app).cloned().unwrap_or_default(),
         }))
     }
 }

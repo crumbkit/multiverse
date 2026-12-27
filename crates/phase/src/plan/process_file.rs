@@ -26,7 +26,8 @@ enum KindName {
 }
 
 /// The JSON form of a [`ProcessPlan`]. Each field but `kind` and `once` is
-/// the field of the same name, documented there.
+/// the field of the same name, documented there. It leaves out
+/// [`ProcessPlan::compared`], which is not part of a plan's digests.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProcessFile {
@@ -120,6 +121,7 @@ impl TryFrom<ProcessFile> for ProcessPlan {
             cwd: file.cwd,
             env: file.env,
             optional_env: file.optional_env,
+            compared: BTreeSet::new(),
             inputs: file.inputs,
             port: file.port,
             publish: file.publish,

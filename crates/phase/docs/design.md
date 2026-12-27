@@ -533,8 +533,8 @@ replaces the container. Each of these points follows from that digest:
   the upgrade replaces every running container once, and later `up`s keep
   each container.
 
-The host-process side has no digest yet: a changed value alone does not
-restart a host process, as [Plan changes of a running host
+A host process has a digest of its own, which covers only the values that
+its plan names in `compared`, as [Plan changes of a running host
 process](#plan-changes-of-a-running-host-process) says.
 
 `up` pulls the app's image before it removes any container, within the
@@ -1127,10 +1127,11 @@ their own owner when they start, and the last start wins.
 
 ### Run record and sweep
 
-phase writes a run record (`phase/run/v7`) for each workspace. It names every
+phase writes a run record (`phase/run/v8`) for each workspace. It names every
 keeper and app process by pid, process start time and process group, every
 container by id, and the hash of the plan that started them. It holds no
-environment values.
+environment values, and for a host process a keyed digest of the values
+that phase compares.
 
 `phase sweep` reads the record and stops whatever is still running from a
 run that phase no longer supervises. It matches a process by pid and start
@@ -1186,14 +1187,16 @@ with it those ends, unless the `down` did not select a process that holds
 such an end. mxv's `down` of the apps that a failed `up` started is such a
 `down`, so `status` still shows the process that failed.
 
-The record is `phase/run/v7`. Version 2 added `ended` and `restart` to
+The record is `phase/run/v8`. Version 2 added `ended` and `restart` to
 host entries, version 3 added `ready` to host process and container
 entries, as the next section says, version 4 added `sandbox` to host
 process entries, which records how phase launched the process, as [The
 sandbox as built](#the-sandbox-as-built) says, version 5 added `oneshot`
 and `completed` to host process entries, version 6 added `part_hash`
-to host process entries, and version 7 adds `log_start` to them, the
-bytes that the process's log held when the process last started.
+to host process entries, version 7 added `log_start` to them, the
+bytes that the process's log held when the process last started, and
+version 8 adds `values` to them, the keyed digest of the values that phase
+last launched the process with.
 `oneshot` records what phase launched a oneshot
 from: the hash of its part of the plan and, for a `once = false`
 oneshot, the run of each process and container that it depends on.
@@ -1201,16 +1204,17 @@ oneshot, the run of each process and container that it depends on.
 processes](#oneshot-processes) says how phase uses both. `part_hash`
 records the hash of what phase last launched the process from, as [Plan
 changes of a running host
-process](#plan-changes-of-a-running-host-process) says. A volume entry
+process](#plan-changes-of-a-running-host-process) says, and `values` the
+digest that the same section describes. A volume entry
 may also hold `owner`, the owner that phase gave the volume's root
 directory, as [Volume owners](#volume-owners) says. phase added the field
 during version 5 without a new version, because it reads as no owner when
 it is missing, and phase writes it only for a volume that has one. A phase
 built before the field reads a record that holds one as unreadable, and
 not as written by a newer phase. phase reads a
-`phase/run/v1` to `phase/run/v6` record with the fields it lacks at
-their defaults, and writes it back as v7. None of them holds a start of
-the log, and besides that a v1 record reads with no
+`phase/run/v1` to `phase/run/v7` record with the fields it lacks at
+their defaults, and writes it back as v8. None of them holds a digest of
+values, none before v7 holds a start of the log, and besides that a v1 record reads with no
 ends, no restart policies, no readiness, no sandbox, no oneshot launches
 or completions and no part hashes, a v2 record reads with no readiness,
 no sandbox, no oneshot launches or completions and no part hashes, a v3
@@ -1219,7 +1223,7 @@ part hashes, a v4 record reads with no oneshot launches or completions
 and no part hashes, and a v5 record reads with no part hashes. A phase
 that reads only an older version refuses a newer record as written by a
 newer phase and asks for an upgrade. Each version only adds fields that
-read as their defaults when they are missing, so the next version, v8,
+read as their defaults when they are missing, so the next version, v9,
 which records P15's watcher, adds a schema name and needs no other read
 path.
 
@@ -2336,8 +2340,9 @@ and redesigns are the evidence for each one.
   record written by a newer phase asks you to upgrade. `sweep --unreadable
   [--dry-run]` removes the rest. A phase upgrade leaves running workspaces
   running, and the next `up` adopts them. It restarts once each host
-  process whose entry records no part of the plan, as [Plan changes of a
-  running host process](#plan-changes-of-a-running-host-process) says.
+  process whose entry records no part of the plan, or no values while its
+  plan compares some, as [Plan changes of a running host
+  process](#plan-changes-of-a-running-host-process) says.
 
 ### Starting and stopping
 
@@ -2349,10 +2354,10 @@ and redesigns are the evidence for each one.
   inputs changed and leaves the rest alone without probing them again.
   Built so far: a container's plan hash, folded with a keyed digest of
   the values that are not secrets, as [Containers](#containers) says, and
-  a host process's part of the plan, as [Plan changes of a running host
+  a host process's part of the plan and a keyed digest of the values that
+  its plan compares, as [Plan changes of a running host
   process](#plan-changes-of-a-running-host-process) says. No program
-  digest is recorded yet, because phase runs no release or build yet, and
-  no keyed hash of a host process's environment values is recorded yet.
+  digest is recorded yet, because phase runs no release or build yet.
 - `up` has separate deadlines for building and for readiness. When a
   deadline cuts off a start or stop, phase reports the outcome as
   uncertain and does not retry it.
@@ -2403,14 +2408,37 @@ Built 5 November 2026.
 - A oneshot's completion keeps the hash of its part alone, whether or not
   it runs sandboxed.
 - The hash holds no environment value. `restart` records it too.
+- The plan names the variables whose values phase compares, as `compared`.
+  When phase launches a long-running host process, it also records, as
+  `values`, an HMAC-SHA-256 digest of those names and values under the key
+  file `env-digest.key` in its state directory. phase asks the environment
+  source for them through `resolve_compared`, which reads no secret, and
+  never digests the environment that the process receives. The host program
+  leaves out every secret and every value that depends on the shell that
+  runs `up`. phase refuses a plan that compares a variable that the app's
+  permissions name as a secret, but an app without permissions names none,
+  so there only the host program can tell.
+- The names in `compared` are not part of the plan's JSON form or of its
+  digests, so a host program that starts to compare a variable changes no
+  hash and runs no oneshot again.
 - A later `up` that finds the process's keeper running compares the
   recorded hash with the hash of the process's part of the new plan. When
-  they are equal, `up` leaves the process alone and reports it as already
-  running, as before.
-- When they differ, or the entry records no hash, as an entry that an
-  earlier phase wrote does not, `up` restarts the process. It resolves
-  the process's environment first, so a resolver that fails leaves the
-  running process alone, as it leaves a container that `up` would
+  they are equal, it compares the recorded digest of the values with the
+  digest of the current ones. When those are equal too, `up` leaves the
+  process alone and reports it as already running, as before.
+- An entry that records no digest, as one that an earlier phase wrote,
+  restarts the process once when its plan compares a value. A process whose
+  plan compares none is left alone, and so is one whose environment cannot
+  write a value, whatever its entry records.
+- A comparison that fails, because the source cannot resolve a value or
+  phase refuses the key file, leaves the process running, and `up` reports
+  the app as errored. `left_alone` leaves such an app out, and `pending`
+  returns the error.
+- When a hash or a digest differs, or the entry records no hash, as an
+  entry that an earlier phase wrote does not, `up` restarts the process. It resolves
+  the process's environment and digests its compared values first, so a
+  resolver or a digest that fails leaves the running process alone, as it
+  leaves a container that `up` would
   replace. It then builds the new sandbox and checks that nothing but the
   running process holds the new port, so a sandbox that cannot be built
   or a port that another process holds also leaves it running. It then
@@ -2426,8 +2454,11 @@ Built 5 November 2026.
   same way.
 - Once the new process is ready, the app's report reads `restarted`, as
   for a replaced container, and carries a `plan-changed` note, such as `restarted api/server because
-  its part of the plan changed`, or `restarted api/server because the run
-  record does not say which part of the plan it started from`. A stop
+  its part of the plan changed`, `restarted api/server because the run
+  record does not say which part of the plan it started from`, `restarted
+  api/server because the value of a variable it uses changed`, or
+  `restarted api/server because the run record does not say which values it
+  started with`. A stop
   that leaves something behind reports the app as `left`, or as
   uncertain once the deadline has passed, and starts nothing in its
   place.
@@ -2440,11 +2471,9 @@ Built 5 November 2026.
 - A oneshot that still runs is left, as before, and a completed oneshot
   is compared by its completion, as [Oneshot
   processes](#oneshot-processes) says.
-- The hash covers no environment value, so a changed value alone does
-  not restart a host process. `AppliedEnvironment::digest_of` gives a
-  keyed digest of the values, which `up` compares for containers. A later
-  change does the same for host processes, and it will resolve every
-  running host process's environment on each `up` to compare it. A dependency's port that a process receives is part of
+- A changed value of a variable that `compared` leaves out, such as a
+  secret or a variable of the caller's shell, does not restart a host
+  process. A dependency's port that a process receives is part of
   the process's own part of the plan, because the host program lists it
   in the app's `ports`, so a process that receives a port that moved
   restarts whether or not it runs sandboxed.

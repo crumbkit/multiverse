@@ -95,6 +95,22 @@ pub struct ProcessPlan {
     /// way. Each name is also in `env`, and the plan holds no value. In
     /// JSON it is `"optional_env"`, left out when it is empty.
     pub optional_env: BTreeSet<String>,
+    /// The names in `env` whose values phase compares for a long-running
+    /// host process: when one changed since phase started the process, the
+    /// next `up` restarts it. phase records a keyed digest of the values
+    /// and no value. The host program names only variables that hold no
+    /// secret, and none whose value depends on the shell that runs `up`,
+    /// because every variable that it leaves out can change without a
+    /// restart. A name that the app's permissions name as a secret is
+    /// refused. phase asks
+    /// [`EnvironmentSource::resolve_compared`](crate::EnvironmentSource::resolve_compared)
+    /// for the values. It ignores the names of a oneshot and of a container
+    /// process, whose values it compares by a rule of its own.
+    ///
+    /// The plan's JSON form and its digests leave the names out, so naming
+    /// a variable here restarts no process by itself and runs no oneshot
+    /// again. A plan read back from JSON therefore compares no value.
+    pub compared: BTreeSet<String>,
     /// Values that a run of the process depends on and that neither its
     /// command nor its other fields hold, such as the version of the server
     /// it runs or the database index that a variable of it names, by a name
@@ -186,7 +202,7 @@ impl ProcessPlan {
 
     /// Returns a long-running process named `name` that runs `run` in its
     /// app's directory, with no dependencies, variables, ports, volumes or
-    /// probe, no optional variables, and a ready timeout of
+    /// probe, no optional or compared variables, and a ready timeout of
     /// [`DEFAULT_READY_TIMEOUT`], which is
     /// never restarted and stops with the default [`Stop`].
     #[must_use]
@@ -199,6 +215,7 @@ impl ProcessPlan {
             cwd: None,
             env: BTreeSet::new(),
             optional_env: BTreeSet::new(),
+            compared: BTreeSet::new(),
             inputs: BTreeMap::new(),
             port: None,
             publish: BTreeMap::new(),

@@ -58,6 +58,13 @@ const PRESENT: u8 = 1;
 pub struct DigestKey([u8; BYTES]);
 
 impl DigestKey {
+    /// Returns a key of zeros, for a digest that phase drops at once: it
+    /// tells whether an environment can write its values, without the key
+    /// file.
+    pub(crate) const fn unkept() -> Self {
+        Self([0; BYTES])
+    }
+
     /// Returns the key whose bytes are `bytes`, for a test.
     #[cfg(test)]
     pub(crate) const fn from_bytes(bytes: [u8; BYTES]) -> Self {

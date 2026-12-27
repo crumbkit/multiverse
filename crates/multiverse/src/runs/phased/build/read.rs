@@ -219,11 +219,15 @@ impl Runs {
     }
 
     /// Returns the units that phase leaves running while it starts `built` for
-    /// `starting`: those that run and did not change, without the ones that a
+    /// `starting`: those that run and whose plan and compared values did not
+    /// change, which phase finds out without a secret, without the ones that a
     /// restart stops first. When phase cannot say, it returns none, and every
     /// unit's secrets are read.
     pub(super) fn left_alone(&self, built: &Built, starting: &Starting<'_>) -> BTreeSet<AppName> {
-        let mut left = self.phase.left_alone(&built.plan).unwrap_or_default();
+        let mut left = self
+            .phase
+            .left_alone(&built.plan, &built.environment)
+            .unwrap_or_default();
         if starting.restart {
             left.retain(|app| {
                 !starting.names.is_empty()
