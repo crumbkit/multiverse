@@ -30,7 +30,8 @@ workspace may need to act on.
   another shape.
   - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
     `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
-    origin that is `ChosenBy::Committed` an empty base and asks it for nothing.
+    origin that is `ChosenBy::Committed` and starts on a new branch an empty base
+    and asks it for nothing.
 - A process or task that uses a `postgres` service with `createdb = true` can
   connect to the database `postgres`, and create and drop its own databases
   there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can

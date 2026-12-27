@@ -101,6 +101,9 @@ fn an_entry_that_is_no_hosted_origin_is_refused_with_its_line_and_none_of_its_te
         "http://github.com/acme/hidden",
         "HTTP://github.com/acme/hidden",
         "git://github.com/acme/hidden",
+        "hidden@github.com:acme/app",
+        "ssh://hidden@github.com/acme/app",
+        "ssh://hidden@github.com:2222/acme/app",
     ] {
         let error = read(&listing(&["github.com/acme/web", entry])).unwrap_err();
         let shown = format!("{error} {error:?}");
@@ -132,6 +135,30 @@ fn a_url_that_git_fetches_without_encryption_says_what_to_write_in_its_place() {
         assert_eq!(
             refused(&listing(&[entry])).1,
             "`[workspace]` lists an `http://` or `git://` URL, which git fetches without encryption; write the origin with `https://` or `ssh://`, or in the short form, such as `github.com/acme/app`"
+        );
+    }
+}
+
+#[test]
+fn an_ssh_origin_names_the_user_git_or_none() {
+    for entry in [
+        "git@github.com:acme/app",
+        "ssh://git@github.com/acme/app",
+        "ssh://git@github.com:2222/acme/app",
+        "ssh://github.com/acme/app",
+    ] {
+        let taken = read(&listing(&[entry])).unwrap().unwrap();
+        assert_eq!(taken.len(), 1, "{entry}");
+    }
+    for entry in [
+        "deploy@github.com:acme/app",
+        "ssh://Git@github.com/acme/app",
+        "ssh://%67it@github.com/acme/app",
+    ] {
+        assert_eq!(
+            refused(&listing(&[entry])).1,
+            "`[workspace]` lists an SSH origin with a user name other than `git`; write the origin with `git@` or in the short form, such as `github.com/acme/app`; if you reach that host as another user, record your own URL once with `mxv new --repo`",
+            "{entry}"
         );
     }
 }

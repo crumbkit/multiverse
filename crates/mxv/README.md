@@ -74,8 +74,8 @@ repos = ["github.com/acme/auth", "github.com/acme/billing"]
 ```
 
 `mxv new triage --from github.com/acme/dev` checks out `dev` and then each
-listed repository, in the order listed, as a `--repo` of each would. Each one
-gets a folder named after the origin's last part. `--from` also takes a path,
+listed repository, in the order listed, each in a folder named after the
+origin's last part. `--from` also takes a path,
 and stands in place of `--repo`, `--as`, `--branch` and `--pr`. The table grants
 the listed repositories nothing: each is read as its own `mxv.toml`, as after
 `--repo`.
@@ -88,8 +88,8 @@ the listed repositories nothing: each is read as its own `mxv.toml`, as after
   fetches again, so it can start from a later commit when someone pushes in
   between.
 - `repos` takes at most 32 entries. An entry is an origin in the short form, or
-  an `https://` or ssh URL. A path, a `file://`, `http://` or `git://` URL, a URL
-  with a password, an entry with a comma or a `..` in its path, a repository
+  an `https://` or ssh URL. A path, a `file://`, `http://` or `git://` URL, sign-in
+  details other than the SSH user name `git`, an entry with a comma or a `..` in its path, a repository
   listed twice and the file's own repository fail with
   `mxv::manifest::invalid`, which names the commit and the line. It never quotes
   an entry that is no origin. The limit
@@ -3416,7 +3416,7 @@ delete any ignored directory of the checkout without asking.
 The `[workspace]` table that `mxv new` reads for `--from` is not trusted, and mxv
 writes no workspace manifest from it. Whoever can commit to that repository
 chooses which origins mxv fetches as you, and, for an origin whose mirror
-records no URL, https or ssh and the SSH user name. Read the list with `--dry-run` first, because the run then:
+records no URL, https or ssh. Read the list with `--dry-run` first, because the run then:
 
 - contacts each listed host, which can be this Mac or a host of your private
   network. An https host can also redirect git to a host that the list does not
