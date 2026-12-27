@@ -188,14 +188,12 @@ fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
         "{text}"
     );
     assert!(
-        text.contains(&format!(". Its service data at \"{SERVICES}\", which")),
+        text.contains(&format!(
+            ". Its service data at \"{SERVICES}\" remains until a repair deletes it. "
+        )),
         "{text}"
     );
     assert!(!text.contains("docker volumes"), "{text}");
-    assert!(
-        text.contains(", remains until a repair deletes it. "),
-        "{text}"
-    );
 }
 
 #[test]

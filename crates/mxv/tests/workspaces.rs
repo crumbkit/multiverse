@@ -513,7 +513,7 @@ esac
         fs::create_dir_all(&dir).unwrap();
         set_mode(&dir, 0o700);
         write_text(&dir.join("secret"), "secret\n");
-        fs::create_dir(dir.join("postgres")).unwrap();
+        fs::create_dir_all(dir.join("postgres")).unwrap();
         write_text(&dir.join("postgres/PG_VERSION"), "18\n");
     }
 

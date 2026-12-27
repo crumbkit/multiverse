@@ -512,9 +512,22 @@ fn only_a_workspace_that_finds_a_floci_gets_the_folder_of_floci_in_its_service_d
             &crate::runs::Starting::up(&[]),
             &mut NoBuild,
         );
+        let Ok(crate::runs::BuildEnd::Passed(passed)) = built else {
+            panic!("expected passed builds, got {built:?}");
+        };
+        // Neither script is a server that mxv runs, so `up` makes what the
+        // workspace needs and then starts nothing.
+        let outcome = runs.up(
+            passed,
+            &setup.store(),
+            &mut workspace,
+            &manifest,
+            &[],
+            &mut Vec::new(),
+        );
         assert!(
-            matches!(built, Ok(crate::runs::BuildEnd::Passed(_))),
-            "{built:?}"
+            matches!(outcome, Ok(crate::runs::UpOutcome::Unrunnable(_))),
+            "{outcome:?}"
         );
         let id = workspace.id.clone().unwrap();
         let data = services.join(id.as_str());
