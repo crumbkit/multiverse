@@ -17,12 +17,6 @@ workspace may need to act on.
 - `mxv grant --list --verbose` prints the same details for each repository, also
   for one that waits for nothing. The JSON of `mxv grant` has a new list,
   `routine`.
-- A process or task that uses a `postgres` service with `createdb = true` can
-  connect to the database `postgres`, and create and drop its own databases
-  there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
-  create nothing else there. An existing workspace gets this at the next
-  `mxv up`.
-  - multiverse: `PostgresSpec::maintenance` is new.
 
 ### Changed
 
@@ -41,13 +35,70 @@ workspace may need to act on.
     does not count. A folder with a tracked file, a link, a path in another
     repository and a path with a `.git` part ask as before.
   - A yes records only what the question named. Grants that you gave before stay
-    valid. mxv 0.20.0 can read the new ones, and asks about the other permissions
+    valid. mxv 0.21.0 can read the new ones, and asks about the other permissions
     again.
+
+## [0.21.0] - 2026-12-27
+
+### Breaking
+
+- multiverse: `Walk::clash` takes a function that says why the workspace
+  refuses a folder, such as the new `Workspaces::provider_folder`, in place of
+  the checkouts' folders.
+- multiverse: `Backend::fetch_mirror` takes an `Address`, a URL with who chose
+  it, in place of the URL. `Repo` has the new field `chosen_by`, and `Repo::of`
+  takes it. `Address` and `ChosenBy` are new.
+- multiverse: `ListsCheckouts` needs the new method `superproject`, and
+  `Workspaces::repo_of_mirror` returns a path in place of an origin.
+  `RepoOrigin::short_form` and `short_form_of_mirror` are new.
+
+### Added
+
+- A process or task that uses a `postgres` service with `createdb = true` can
+  connect to the database `postgres`, and create and drop its own databases
+  there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
+  create nothing else there. An existing workspace gets this at the next
+  `mxv up`.
+  - multiverse: `PostgresSpec::maintenance` is new.
+
+### Changed
+
+- Only you set the address that mxv records for a repository, which the short
+  form, such as `--repo github.com/acme/app`, is fetched from: with the URL of a
+  `--repo`, or with the origin of your own repository that `--repo` names by its
+  path. When none is recorded, your `--repo` in the short form records the SSH
+  address that it used. To set it again, run `mxv new` or `mxv add` once with the full URL.
+  - An origin that a committed file names, such as the `repo` of a need, is
+    fetched from the recorded address, which its clone gets as `origin`. Without
+    one, mxv uses the address in the file and records nothing.
+  - `mxv restore --from-origin`, and a `--repo` that names a workspace's
+    checkout or a submodule by its path, record nothing.
+  - The steps that mxv prints give a need's origin in the short form. When it
+    has none, `mxv up` names `mxv add --needed`, and the other steps leave the
+    repository to you. When a need gives a URL, `mxv up` names both.
+  - `--repo` takes only a directory of a repository that has a `.git`, a git
+    worktree or a submodule. mxv refuses a directory whose files only have the
+    layout of a git directory, with `mxv::repository::not_found`, and also a
+    repository whose `core.worktree` names a folder without a `.git`.
+  - When a clone's mirror is gone and no repository of yours has it, `mxv
+    archive` names the clone's path in its `mxv new` step.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
   symbolic link below its checkout leads one of its `write` paths to another
   place. The failure names both paths. Remove the link, or name the real path
   in `write`, which needs a person's yes. `$STATE` and a checkout that itself
   lies behind a link work as before.
+- `mxv add --needed` refuses before it adds anything when a provider's folder is
+  taken by a file or directory of the workspace, is a name that mxv writes, or
+  is not a folder name. The refusal's next step adds that provider with `--as`.
+- When an add of `mxv add --needed` fails, the command prints the rows of the
+  providers that it added, gives the others the new state `not added`, and
+  exits 1. The failure is in `failures`, also when the first add fails, so a
+  script reads `failures[0].code` where it read `code`.
+- `mxv add --needed --dry-run` refuses in a workspace of git worktrees when a
+  provider is missing, as the run does. It said `would add`.
+- `mxv add --needed` says when a provider's `mxv.toml` does not parse.
+  - multiverse: `Fetched`, `Holder` and `NeededState` have new variants, and
+    `Walk::unparsed` and `Walk::not_added` are new.
 
 ### Fixed
 
@@ -75,6 +126,12 @@ workspace may need to act on.
   at once.
   - mxv-phase: `Cancel::insist`, `Cancel::waits_for` and `COMPOSE_PATIENCE` are
     new.
+- A `PATH` entry that leads through a symbolic link inside a `write` path of any
+  sandboxed app of the workspace adds nothing to what an app may read. It can no
+  longer run programs through that link; name the link's target on `PATH`
+  instead. The same holds for a unit's or an `exec`'s program that is named
+  through such a link. Real folders on `PATH`, such as `.venv/bin`, work as
+  before.
 
 ## [0.20.0] - 2026-12-26
 

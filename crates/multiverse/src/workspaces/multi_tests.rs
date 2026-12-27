@@ -13,6 +13,7 @@ use tempfile::TempDir;
 use crate::archive::ArchiveId;
 use crate::git::Git;
 use crate::name::WorkspaceName;
+use crate::needs::follow::Holder;
 use crate::record::{MULTI_CHECKOUT_RECORD_VERSION, Made, Workspace, WorkspaceState};
 use crate::store::Store;
 use crate::testing::{Fixture, fixture_named, git, write};
@@ -236,6 +237,30 @@ fn add_refuses_a_folder_that_a_checkout_holds() {
 }
 
 #[test]
+fn provider_folder_says_why_add_would_refuse_a_folder() {
+    let setup = setup();
+    // The one checkout of a workspace keeps the capital of its repository.
+    let api = fixture_named("Api");
+    let workspace = created(&setup, "triage", &[Repo::new(&api.clone)]);
+    let holder = |folder: &str| {
+        setup
+            .workspaces
+            .provider_folder(&workspace, folder)
+            .unwrap()
+    };
+    assert_eq!(holder("api"), Some(Holder::Checkout));
+    assert_eq!(holder("web"), None);
+    fs::create_dir(setup.root.join("triage/web")).unwrap();
+    assert_eq!(holder("web"), Some(Holder::Path));
+    for folder in ["mxv.toml", "Web", ".git"] {
+        assert!(
+            matches!(holder(folder), Some(Holder::Invalid(_))),
+            "{folder}"
+        );
+    }
+}
+
+#[test]
 fn add_refuses_a_repository_with_a_branch_named_after_the_workspace() {
     let setup = setup();
     created(&setup, "triage", &[Repo::new(&setup.api.clone)]);
@@ -414,6 +439,7 @@ fn a_checkout_folder_named_deadband_workspace_is_refused() {
             &Repo {
                 start: None,
                 source: crate::workspaces::RepoSource::Path(setup.web.clone.clone()),
+                chosen_by: crate::ChosenBy::Person,
                 folder: Some(".deadband-workspace".to_owned()),
             },
             Mode::Change,

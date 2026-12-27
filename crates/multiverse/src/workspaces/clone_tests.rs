@@ -1049,7 +1049,7 @@ fn origin_repo(setup: &Setup) -> crate::workspaces::Repo {
         matches!(source, crate::workspaces::RepoSource::Origin(_)),
         "{source:?}"
     );
-    crate::workspaces::Repo::of(source)
+    crate::workspaces::Repo::of(source, crate::ChosenBy::Person)
 }
 
 fn created_from_origin(setup: &Setup, text: &str, mode: Mode) -> Workspace {
@@ -1146,8 +1146,10 @@ fn an_origin_without_a_default_branch_fails_naming_the_origin_and_leaves_no_reco
         &["init", "--quiet", "--bare", "empty.git"],
     );
     let url = format!("file://{}", empty.display());
-    let repo =
-        crate::workspaces::Repo::of(crate::workspaces::RepoSource::from_argument(&url).unwrap());
+    let repo = crate::workspaces::Repo::of(
+        crate::workspaces::RepoSource::from_argument(&url).unwrap(),
+        crate::ChosenBy::Person,
+    );
     for mode in [Mode::DryRun, Mode::Change] {
         let error = setup
             .workspaces
@@ -1201,10 +1203,12 @@ fn adding_an_origin_to_a_workspace_clones_it_beside_the_first_checkout() {
     created(&setup, "reading-list");
     let other = crate::testing::fixture_named("dispatcher");
     let url = format!("file://{}", other.origin.display());
-    let repo =
-        crate::workspaces::Repo::of(crate::workspaces::RepoSource::from_argument(&url).unwrap())
-            .with_folder("dispatcher")
-            .unwrap();
+    let repo = crate::workspaces::Repo::of(
+        crate::workspaces::RepoSource::from_argument(&url).unwrap(),
+        crate::ChosenBy::Person,
+    )
+    .with_folder("dispatcher")
+    .unwrap();
     let outcome = setup
         .workspaces
         .add(&name("reading-list"), &repo, Mode::Change, None)

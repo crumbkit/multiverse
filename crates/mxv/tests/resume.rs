@@ -294,8 +294,10 @@ const WITH_FIRST: &[&str] = &["--manifest", "first.toml"];
 
 #[test]
 fn a_stopped_add_to_one_checkout_with_a_workspace_manifest_asks_for_the_next_manifest() {
-    let line = format!("mxv add --workspace triage --repo {AUTH} --as auth --manifest <FILE>");
-    for gave in [&["--repo", "github.com/acme/auth"][..], &["--needed"]] {
+    // The mirror records an address only for the `--repo` of the caller.
+    let short = "github.com/acme/auth";
+    for (gave, repo) in [(&["--repo", short][..], AUTH), (&["--needed"], short)] {
+        let line = format!("mxv add --workspace triage --repo {repo} --as auth --manifest <FILE>");
         let setup = Setup::new();
         setup.created(&[INBOX, WITH_FIRST].concat());
         setup.stopped(&[gave, &["--manifest", "next.toml"]].concat());

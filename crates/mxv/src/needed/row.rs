@@ -1,7 +1,5 @@
 //! The rows of the document that `mxv add --needed` prints, and its failures.
 
-use std::collections::BTreeMap;
-
 use crumbkit::{Batch, Row};
 use multiverse::MANIFEST_FILE;
 use multiverse::needs::Provider;
@@ -9,30 +7,43 @@ use multiverse::needs::follow::{self, NeededState, Walk};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::{Unreachable, key_of};
+use super::failures::Unreachable;
+use super::{Adds, key_of};
 use crate::failures::add::Given;
 use crate::rows::joined;
 
 /// Returns the rows of `walk`, with a failure after them for each provider
-/// that mxv could not fetch. `warned` holds the warnings of each add under
-/// the provider's folder, which the first row that names the added provider
-/// gets. `given` is what the caller gave.
-pub(super) fn batch(
-    walk: &Walk,
-    mut warned: BTreeMap<String, Vec<String>>,
-    given: &Given,
-) -> Batch<NeededRow, crumbkit::Error> {
+/// that mxv could not fetch, and then the failure of the add that stopped the
+/// run, under the key of the first row that needs its provider. The first row
+/// that names an added provider gets the warnings of its add. `given` is what
+/// the caller gave.
+pub(super) fn batch(walk: &Walk, adds: Adds, given: &Given) -> Batch<NeededRow, crumbkit::Error> {
+    let Adds {
+        mut warned,
+        stopped,
+    } = adds;
     let unreachable: Vec<&follow::Needed> = walk
         .rows
         .iter()
         .filter(|row| row.state == NeededState::Unreachable)
         .collect();
-    let keys: Vec<String> = walk
+    let key = |row: &follow::Needed| format!("{}/{}", row.consumer, row.need.name);
+    let mut keys: Vec<String> = walk
         .rows
         .iter()
         .chain(unreachable.iter().copied())
-        .map(|row| format!("{}/{}", row.consumer, row.need.name))
+        .map(key)
         .collect();
+    if let Some(stopped) = &stopped {
+        let mut left = walk
+            .rows
+            .iter()
+            .filter(|row| row.state == NeededState::NotAdded);
+        keys.push(
+            left.find(|row| provider_of(row) == stopped.provider)
+                .map_or_else(|| stopped.provider.clone(), key),
+        );
+    }
     let mut batch = Batch::new(&["add"], "needed", &keys);
     for row in &walk.rows {
         let warnings = row
@@ -44,13 +55,8 @@ pub(super) fn batch(
         batch.push(Ok(NeededRow::of(row, &warnings)));
     }
     for row in unreachable {
-        let origin = match &row.need.provider {
-            Provider::Repo(origin) => key_of(origin),
-            Provider::Contract(contract) => contract.clone(),
-            other => format!("{other:?}"),
-        };
         batch.push(Err(Unreachable {
-            origin,
+            origin: provider_of(row),
             consumer: row.consumer.clone(),
             need: row.need.name.clone(),
             reason: row.reason.clone().unwrap_or_default(),
@@ -58,7 +64,20 @@ pub(super) fn batch(
         }
         .into()));
     }
+    if let Some(stopped) = stopped {
+        batch.push(Err(stopped.failure));
+    }
     batch
+}
+
+/// Returns the origin key of the repository that provides the need of
+/// `needed`, or the contract that names its provider.
+fn provider_of(needed: &follow::Needed) -> String {
+    match &needed.need.provider {
+        Provider::Repo(origin) => key_of(origin),
+        Provider::Contract(contract) => contract.clone(),
+        other => format!("{other:?}"),
+    }
 }
 
 /// One need that the walk visited, as `mxv add --needed` prints it.
@@ -73,7 +92,8 @@ pub(crate) struct NeededRow {
     /// `github.com/acme/auth`, or the contract that names its provider.
     provider: String,
     /// `present` when a checkout of the workspace provides it, `added`,
-    /// `would add` on a dry run, `optional` when no variable requires it
+    /// `would add` on a dry run, `not added` when its add failed or the run
+    /// stopped before it, `optional` when no variable requires it
     /// in local mode, `deployed` when a `[deployed.*]` table meets it,
     /// `contract` when a contract names its provider, or `unreachable`
     /// when mxv could not fetch its provider.
@@ -88,7 +108,9 @@ pub(crate) struct NeededRow {
     /// The folder of the checkout that provides the need, or the folder
     /// of its `[deployed.*]` table, or null.
     folder: Option<String>,
-    /// Why mxv could not fetch the provider, or null.
+    /// Why mxv could not fetch the provider, or why the run stopped before it
+    /// added the provider, or null. The provider whose add failed has null,
+    /// and its failure in the same document says why.
     reason: Option<String>,
     /// The sentences, joined with `; `, that `mxv add` of the provider warns
     /// with, such as the one that `AGENTS.md` does not list the new checkout,
@@ -100,15 +122,14 @@ pub(crate) struct NeededRow {
 impl NeededRow {
     /// Returns the row of `needed`, with the `warnings` of its add.
     fn of(needed: &follow::Needed, warnings: &[String]) -> Self {
-        let (provider, contract) = match &needed.need.provider {
-            Provider::Repo(origin) => (key_of(origin), None),
-            Provider::Contract(contract) => (contract.clone(), Some(contract.clone())),
-            other => (format!("{other:?}"), None),
+        let contract = match &needed.need.provider {
+            Provider::Contract(contract) => Some(contract.clone()),
+            Provider::Repo(_) | _ => None,
         };
         Self {
             consumer: needed.consumer.clone(),
             need: needed.need.name.clone(),
-            provider,
+            provider: provider_of(needed),
             state: needed.state.as_str(),
             contract,
             file: format!("{}/{MANIFEST_FILE}", needed.consumer),

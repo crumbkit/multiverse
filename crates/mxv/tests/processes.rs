@@ -3407,8 +3407,8 @@ fn the_first_up_of_a_repository_without_a_terminal_lists_every_host_unit_and_sta
     assert_eq!(
         asks(&document),
         [
-            "server, a new unit, asks to run outside the sandbox, with everything your account can reach",
-            "worker, a new unit, asks to run outside the sandbox, with everything your account can reach",
+            "server, nothing granted before, asks to run outside the sandbox, with everything your account can reach",
+            "worker, nothing granted before, asks to run outside the sandbox, with everything your account can reach",
         ]
     );
     assert_eq!(
@@ -3475,7 +3475,7 @@ fn a_unit_new_to_the_manifest_asks_alone_and_the_running_units_keep_their_pids()
     assert_eq!(
         asks(&document),
         [
-            "third, a new unit, asks to run outside the sandbox, with everything your account can reach"
+            "third, nothing granted before, asks to run outside the sandbox, with everything your account can reach"
         ]
     );
     assert!(!setup.started("third"));

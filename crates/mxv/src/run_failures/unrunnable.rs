@@ -5,7 +5,7 @@ use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::{BindTarget, Unrunnable, UnrunnableKind};
 
 use super::RunFailure;
-use super::hints::binds_steps;
+use super::hints::{Missing, binds_steps};
 use crate::caller::CONTAINER_GOES;
 use crate::failures::RemoveFlags;
 use crate::failures::steps::{Steps, retry_after};
@@ -155,7 +155,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
                     };
                     (
                         bind.variable.as_str(),
-                        missing.map(|repo| repo.origin.to_string()),
+                        missing.map(|repo| Missing::of(&repo.origin)),
                     )
                 })
                 .collect::<Vec<_>>(),

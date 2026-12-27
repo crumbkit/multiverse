@@ -532,9 +532,9 @@ fn the_question_names_the_repository_and_each_unit_in_plain_words_and_holds_no_h
         format!(
             "Repository \"shop\" (\"/nowhere/shop\"), workspace cart\n\n\
              Needs your yes:\n\
-             \x20 worker, a new unit:\n\
+             \x20 worker, nothing granted before:\n\
              \x20   run outside the sandbox, with everything your account can reach\n\
-             \x20 api, a new unit:\n\
+             \x20 api, nothing granted before:\n\
              \x20   write to \"target\" in its checkout\n\n\
              {short}"
         )

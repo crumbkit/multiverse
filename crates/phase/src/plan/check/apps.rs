@@ -90,7 +90,7 @@ fn check_shared_writes(apps: &[AppPlan]) -> Result<(), PlanError> {
 /// the path it names: a relative entry joined to the app's checkout, with
 /// its symbolic links resolved, so two names of one directory compare
 /// equal.
-pub(super) fn write_paths(app: &AppPlan) -> Vec<(&String, PathBuf)> {
+pub(crate) fn write_paths(app: &AppPlan) -> Vec<(&String, PathBuf)> {
     let checkout = match &app.source {
         Source::Checkout { dir, .. } => dir.clone(),
         Source::Release { .. } | Source::Image { .. } => PathBuf::new(),

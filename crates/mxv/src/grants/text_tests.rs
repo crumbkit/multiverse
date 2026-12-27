@@ -130,9 +130,9 @@ fn a_d_prints_every_detail_with_the_routine_access_and_the_question_again() {
         r#"Repository "shop" ("/nowhere/shop"), workspaces cart and cart-2
 
 Needs your yes:
-  jobs, a new unit:
+  jobs, nothing granted before:
     run outside the sandbox, with everything your account can reach
-  api, a new unit:
+  api, nothing granted before:
     write to "vendor/lib/.git/hooks" in its checkout
     read STRIPE_KEY from "op://shop/stripe/key" in 1password, as
       "{}" says; it starts without it
@@ -278,7 +278,7 @@ fn a_question_longer_than_the_screen_prints_every_detail_first_and_ends_with_num
     );
     for index in 1..=12 {
         let unit = format!(
-            "\n  job-{index:02}, a new unit:\n    run outside the sandbox, with everything your account can reach\n"
+            "\n  job-{index:02}, nothing granted before:\n    run outside the sandbox, with everything your account can reach\n"
         );
         assert!(above.contains(&unit), "{unit}: {above}");
     }
@@ -319,7 +319,7 @@ fn the_end_of_a_long_question_fits_the_screen_at_every_size() {
             .sum();
         assert!(shown <= usize::from(rows), "{columns}x{rows}: {end}");
         assert!(end.contains("30 of 30 units would run outside"), "{end}");
-        assert!(text.contains("a-unit-with-a-rather-long-name-29, a new unit:"));
+        assert!(text.contains("a-unit-with-a-rather-long-name-29, nothing granted before:"));
     }
 }
 
@@ -382,7 +382,7 @@ fn a_write_that_one_workspace_asks_about_is_not_counted_as_routine_in_another() 
 
     assert_eq!(
         list,
-        "1 repository waits for a person's grant (1 workspace):\n\n  \"shop\", workspace find\n    api writes \"target\", which git does not ignore\n\n1 routine permission needs no yes; add --verbose to list it.\nA person grants these at a terminal with: mxv grant --all"
+        "1 repository waits for a person's grant (1 workspace):\n\n  \"shop\", workspace find\n    api writes \"target\", which the repository does not ignore\n\n1 routine permission needs no yes; add --verbose to list it.\nA person grants these at a terminal with: mxv grant --all"
     );
 }
 

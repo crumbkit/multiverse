@@ -70,7 +70,7 @@ impl WriteReason {
         match self {
             Self::GitFolder => "in a .git folder, whose hooks git runs",
             Self::NotBuildFolder => "which is not a build folder",
-            Self::NotIgnored => "which git does not ignore",
+            Self::NotIgnored => "which the repository does not ignore",
             Self::Unchecked => "which git could not check",
         }
     }

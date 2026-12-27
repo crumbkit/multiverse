@@ -16,6 +16,7 @@ use crate::record::{HostData, Workspace};
 use crate::store::{Records, Store};
 
 mod add;
+mod address;
 #[cfg(test)]
 mod agents_tests;
 mod clone;

@@ -19,6 +19,7 @@
 //! The library reads no environment variable. Its caller passes the root
 //! directory of the workspaces and the directory of the store.
 
+mod address;
 mod archive;
 mod backend;
 mod braces;
@@ -62,6 +63,7 @@ mod template;
 pub mod unit_variables;
 mod workspaces;
 
+pub use crate::address::{Address, ChosenBy};
 pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveHook, ArchiveId, ArchiveOptions,
     ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState,

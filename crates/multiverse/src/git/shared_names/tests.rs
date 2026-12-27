@@ -10,7 +10,7 @@ use crate::backend::Backend as _;
 use crate::error::Error;
 use crate::git::Git;
 use crate::repo_url::{GitRemote, RepoUrl};
-use crate::testing::{Fixture, fixture, git, push_branch, write};
+use crate::testing::{Fixture, by_person, fixture, git, push_branch, write};
 
 #[test]
 fn names_that_differ_only_in_letter_case_share_a_file() {
@@ -83,7 +83,7 @@ impl Setup {
             .join("mirror.git");
         let url = RepoUrl::from_remote(&fixture.origin.display().to_string()).unwrap();
         Git.prepare_mirror(&mirror).unwrap();
-        Git.fetch_mirror(&mirror, &url, "main").unwrap();
+        Git.fetch_mirror(&mirror, &by_person(&url), "main").unwrap();
         Self {
             fixture,
             mirror,
@@ -118,7 +118,7 @@ impl Setup {
     }
 
     fn fetch(&self) -> Result<(), Error> {
-        Git.fetch_mirror(&self.mirror, &self.url, "main")
+        Git.fetch_mirror(&self.mirror, &by_person(&self.url), "main")
     }
 
     /// Returns the sentence of a fetch that fails.

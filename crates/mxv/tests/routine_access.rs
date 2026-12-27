@@ -234,7 +234,7 @@ fn a_build_folder_swapped_for_a_link_between_two_starts_is_refused() {
 
     assert_eq!(
         asks,
-        ["api, a new unit, asks to write to \"target\" in its checkout"]
+        ["api, nothing granted before, asks to write to \"target\" in its checkout"]
     );
     assert!(!setup.checkout().join(".claude/made").exists());
 }
@@ -255,7 +255,7 @@ fn an_agent_is_refused_only_for_what_leaves_the_workspace() {
     assert_eq!(
         asks,
         [
-            "jobs, a new unit, asks to run outside the sandbox, with everything your account can reach"
+            "jobs, nothing granted before, asks to run outside the sandbox, with everything your account can reach"
         ]
     );
     assert_eq!(
@@ -299,7 +299,7 @@ fn the_callers_environment_cannot_make_a_write_routine() {
     ] {
         assert_eq!(
             setup.refused(&variables),
-            ["api, a new unit, asks to write to \"target\" in its checkout"],
+            ["api, nothing granted before, asks to write to \"target\" in its checkout"],
             "{variables:?}"
         );
     }

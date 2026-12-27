@@ -169,11 +169,11 @@ impl Asked {
         }
     }
 
-    /// Returns how the app's heading describes it: `a new unit`, or `more
+    /// Returns how the app's heading describes it: `nothing granted before`, or `more
     /// than it was granted`.
     const fn heading(&self) -> &'static str {
         match self {
-            Self::New(_) => "a new unit",
+            Self::New(_) => "nothing granted before",
             Self::Unsandboxed | Self::More(_) => "more than it was granted",
         }
     }
@@ -231,7 +231,7 @@ impl Growth {
     /// line for each thing it asks for. The lines show no hash.
     ///
     /// ```text
-    ///   api, a new unit:
+    ///   api, nothing granted before:
     ///     write to "target" in its checkout
     ///     listen on the port api
     ///   web, more than it was granted:
@@ -247,7 +247,7 @@ impl Growth {
         lines
     }
 
-    /// Returns one sentence for each app, such as `api, a new unit, asks
+    /// Returns one sentence for each app, such as `api, nothing granted before, asks
     /// to write to "target" in its checkout and listen on the port api`, for
     /// a refusal that prints on one line.
     #[must_use]

@@ -109,7 +109,7 @@ fn names_below<'a>(checkout: &Path, entry: &'a Path) -> Option<Vec<&'a OsStr>> {
 
 /// Reports whether `one` and `other` are the same entry of the disk, without
 /// following a link at either.
-fn same_entry(one: &Path, other: &Path) -> bool {
+pub(super) fn same_entry(one: &Path, other: &Path) -> bool {
     std::fs::symlink_metadata(one)
         .ok()
         .zip(std::fs::symlink_metadata(other).ok())

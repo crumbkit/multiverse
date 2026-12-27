@@ -7,6 +7,7 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::address::Address;
 use crate::backend::{
     Backend, Changes, Concealed, Head, LargeFile, Listed, ListsCheckouts, LocalNames, OriginHeads,
     RefHolder, Repository, StashEntry, WipCommits, WipTrees,
@@ -71,7 +72,7 @@ const MOST_LISTING_BYTES: u64 = 256 * 1024 * 1024;
 /// The program that this backend runs.
 const GIT: &str = "git";
 
-/// The key of a mirror's config that holds the URL it last fetched from,
+/// The key of a mirror's config that holds the URL the person chose for it,
 /// with the user name of an SSH URL and without a password.
 const MIRROR_ORIGIN_KEY: &str = "mxv.origin";
 
@@ -86,6 +87,10 @@ impl ListsCheckouts for Git {
 
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
         checkouts::checkouts_on(repository, branch)
+    }
+
+    fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
+        checkouts::superproject(repository)
     }
 }
 
@@ -178,8 +183,8 @@ impl Backend for Git {
         mirrors::prepare_mirror(mirror)
     }
 
-    fn fetch_mirror(&self, mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error> {
-        mirrors::fetch_mirror(mirror, url, default)
+    fn fetch_mirror(&self, mirror: &Path, from: &Address, default: &str) -> Result<(), Error> {
+        mirrors::fetch_mirror(mirror, from, default)
     }
 
     fn mirror_origin(&self, mirror: &Path) -> Result<Option<String>, Error> {

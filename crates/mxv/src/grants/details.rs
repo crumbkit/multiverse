@@ -82,7 +82,7 @@ fn asked(waits: &Waits, entry: &Entry) -> Vec<String> {
     };
     let state = match &unit {
         _ if entry.consumer.task().is_some() => "",
-        Some(unit) if unit.new => ", a new unit",
+        Some(unit) if unit.new => ", nothing granted before",
         _ => ", more than it was granted",
     };
     let mut lines = vec![format!("  {}{mark}{state}:", entry.consumer)];
