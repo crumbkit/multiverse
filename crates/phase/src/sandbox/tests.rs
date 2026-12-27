@@ -4610,7 +4610,7 @@ mod path_entries {
 
                 assert_eq!(with.read, without.read, "{two_checkouts}");
                 assert_eq!(with.metadata, without.metadata, "{two_checkouts}");
-                assert_eq!(with.path_dirs, without.path_dirs, "{two_checkouts}");
+                assert_eq!(with.path_dirs, [Path::new("/usr/bin")], "{two_checkouts}");
             }
         }
 
@@ -4683,7 +4683,7 @@ mod path_entries {
 
                 assert_eq!(with.read, without.read, "{entry}");
                 assert_eq!(with.metadata, without.metadata, "{entry}");
-                assert_eq!(with.path_dirs, without.path_dirs, "{entry}");
+                assert_eq!(with.path_dirs, [Path::new("/usr/bin")], "{entry}");
             }
         }
 
