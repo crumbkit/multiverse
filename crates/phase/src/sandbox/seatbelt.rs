@@ -64,10 +64,11 @@ pub(crate) const TERMINAL_DEVICES: &str = "^/dev/(ttys[0-9]+|pty[a-z][0-9a-f]+|t
 /// events. The network rules allow the loopback ports, and each starts
 /// with [`NETWORK_RULE`].
 ///
-/// Each rule names a path as the spec holds it. The spec's paths are
-/// resolved when phase builds it, and [`super::verify()`] checks the ones
-/// that it grants, so the profile names the checked paths. This function
-/// resolves no path.
+/// Each rule names a path as the spec holds it. phase resolves the paths
+/// when it builds the spec, which holds a denied or read-only path that is a
+/// symbolic link by its name and by its target. [`super::verify()`] checks
+/// the paths that the spec grants, so the profile names the checked paths.
+/// This function resolves no path.
 pub(crate) fn rules(spec: &SandboxSpec) -> Vec<String> {
     let quoted = |path: &Path| format!("(subpath \"{}\")", path.display());
     let deny_rule = |path: &Path| {

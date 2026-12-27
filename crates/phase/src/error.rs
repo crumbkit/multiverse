@@ -221,6 +221,18 @@ pub enum PhaseError {
         /// The process whose context the command would run in.
         process: ProcessName,
     },
+    /// A stop found no container of a process, and Docker may still be
+    /// creating it for an `up` that was interrupted. The run record keeps
+    /// the container, and a stop or a sweep after
+    /// [`CREATION_WAIT`](crate::CREATION_WAIT) removes it or counts it as
+    /// gone.
+    #[non_exhaustive]
+    Creating {
+        /// The app.
+        app: AppName,
+        /// The process.
+        process: ProcessName,
+    },
     /// phase tried to record a change to an object that the run record does
     /// not name, which is a fault in phase.
     #[non_exhaustive]
@@ -266,6 +278,7 @@ impl PhaseError {
             Self::NotRunning { .. } => "phase::exec::not_running",
             Self::ExecUnstartable { .. } => "phase::exec::unstartable",
             Self::ExecNeedsTerminal { .. } => "phase::exec::sandboxed_terminal",
+            Self::Creating { .. } => "phase::stop::creating",
             Self::Unplanned { .. } => "phase::record::unplanned",
         }
     }
@@ -365,6 +378,7 @@ impl std::error::Error for PhaseError {
             | Self::NotRunning { .. }
             | Self::ExecUnstartable { .. }
             | Self::ExecNeedsTerminal { .. }
+            | Self::Creating { .. }
             | Self::Unplanned { .. } => None,
         }
     }

@@ -124,6 +124,14 @@ pub(crate) fn spec(
     Ok(spec)
 }
 
+/// Returns `path` and the path that it resolves to, which differ when a
+/// symbolic link lies on it. The sandbox then covers the link's own name as
+/// well as its target.
+fn name_and_target(path: PathBuf) -> [PathBuf; 2] {
+    let target = canonical(&path);
+    [path, target]
+}
+
 /// Returns the sandbox as [`spec`] does, with the app's own directories,
 /// which it does not create.
 ///
@@ -204,7 +212,7 @@ pub(super) fn unmade(
         }
         read_only.insert(canonical(&program));
     }
-    read_only.insert(canonical(&checkout.join(".git")));
+    read_only.extend(name_and_target(checkout.join(".git")));
     let mut path_dirs = Vec::new();
     let mut metadata: BTreeSet<PathBuf> = BTreeSet::new();
     if let Some(home) = context.home {
@@ -237,7 +245,11 @@ pub(super) fn unmade(
         );
     }
     deny.extend(protected.iter().map(|found| found.path.clone()));
-    deny.extend(SYSTEM_DENY.iter().map(|path| canonical(Path::new(path))));
+    deny.extend(
+        SYSTEM_DENY
+            .iter()
+            .flat_map(|path| name_and_target(PathBuf::from(path))),
+    );
     let listen = permissions
         .listen
         .iter()

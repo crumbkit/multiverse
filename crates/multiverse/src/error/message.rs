@@ -256,13 +256,7 @@ impl fmt::Display for Error {
             | Self::DockerUnavailable { .. }
             | Self::DockerFailed { .. }
             | Self::DockerForeign { .. } => self.fmt_docker(formatter),
-            Self::Phase { code, message } => {
-                write!(
-                    formatter,
-                    "phase failed with {code}: {}",
-                    printable(message)
-                )
-            }
+            Self::Phase { code, message } => super::phase::describe(formatter, code, message),
         }
     }
 }

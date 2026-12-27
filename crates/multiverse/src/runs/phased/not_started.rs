@@ -99,7 +99,7 @@ impl Runs {
                             source: io::Error::other(message.clone()),
                         }
                     } else {
-                        errored(code, message, *cause, context.as_ref()).naming(unit)
+                        errored(unit, code, message, *cause, context.as_ref())
                     });
                 }
                 AppOutcome::StartUncertain => {

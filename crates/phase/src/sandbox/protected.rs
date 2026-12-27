@@ -30,6 +30,15 @@ impl Protected {
         }
     }
 
+    /// Returns the protection of the name `path` itself, not resolved, so it
+    /// covers a symbolic link there and not the link's target.
+    pub(super) fn named(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            except: Vec::new(),
+        }
+    }
+
     /// Returns the protection of `path` apart from each of `except`, which
     /// the caller has resolved as far as they may be. They are held as they
     /// stand, so a link in place of one is no exception for its target.

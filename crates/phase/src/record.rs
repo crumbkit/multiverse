@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::name::{AppName, ProcessName};
 
 pub(crate) mod docker;
+pub(crate) mod open;
 pub(crate) mod process;
 pub(crate) mod run;
 pub(crate) mod store;
@@ -27,6 +28,7 @@ pub use crate::record::docker::{
     DockerCause, DockerContext, DockerError, DockerFailure, DockerKind, ForeignObject,
     MOST_DOCKER_MESSAGE_BYTES,
 };
+pub use crate::record::open::CREATION_WAIT;
 
 #[cfg(test)]
 mod tests;
@@ -344,6 +346,12 @@ pub enum SweepOutcome {
     /// removed it, so the run record keeps it and `sweep` can try again.
     Unstoppable,
     /// It is a volume that holds the workspace's data, which `sweep`
-    /// leaves. Only `reset` removes it.
+    /// leaves. Only `reset` removes it. It can also be a network or a
+    /// volume of the run that `sweep` leaves because a container of the
+    /// record is [`SweepOutcome::Creating`].
     Kept,
+    /// Docker may still be creating the container for an `up` that was
+    /// interrupted, so the run record keeps it. A `sweep` after
+    /// [`CREATION_WAIT`] removes the container or counts it as gone.
+    Creating,
 }

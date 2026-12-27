@@ -23,6 +23,16 @@ const NOT_MXVS: &str = "docker holds no volume of it that mxv made";
 /// Why [`Workspaces::sweep_orphan`] keeps service data of a recorded id.
 pub const RUN_RECORD_REMAINS: &str = "phase still keeps a run record of its workspace id, which may name a server that has the data open, so `mxv repair --orphans` deletes it after it sweeps that run record";
 
+/// Returns the reason that [`Workspaces::sweep_orphan`] gives for a run
+/// record that names a container of `unit` which docker may still be
+/// creating.
+fn still_creating(unit: &str) -> String {
+    format!(
+        "docker may still be creating the container of {unit} for an interrupted `mxv up`; run `mxv repair --orphans` again in {} minutes",
+        phase::CREATION_WAIT.as_secs() / 60
+    )
+}
+
 /// The reason that [`Workspaces::sweep_orphan`] gives for a directory of
 /// the archives without its own record, which it never deletes.
 pub const UNRECORDED: &str = "mxv did not move it aside, or an archive that is running has not written its record yet, so mxv never deletes it";
@@ -123,6 +133,9 @@ impl<B: Backend> Workspaces<B> {
             OrphanKind::RunFiles { name } => runs.forget(name, None).map(|_| Vec::new()),
             OrphanKind::RunRecord { id, .. } => match runs.forget_id(id, volumes) {
                 Ok(Forgotten::Held(held)) => return Ok(Swept::Kept(held)),
+                Ok(Forgotten::Creating(unit)) => {
+                    return Ok(Swept::Kept(vec![still_creating(&unit)]));
+                }
                 Ok(Forgotten::Done { volumes }) => Ok(volumes),
                 Err(error) => Err(error),
             },
