@@ -41,7 +41,8 @@ pub(super) const MOST_REPOS: usize = 32;
 pub(super) struct RawWorkspace {
     /// The origins of the repositories, such as "github.com/acme/auth", in
     /// the order to check them out. An entry is the short form, or a URL that
-    /// git fetches over https or ssh. None is a path, holds a comma or
+    /// git fetches over https or ssh, and mxv uses the address that it
+    /// already records for the repository first. None is a path, holds a comma or
     /// stands twice, and none is the repository of this file.
     #[schemars(with = "Vec<String>", length(max = MOST_REPOS))]
     repos: Spanned<Vec<Spanned<String>>>,

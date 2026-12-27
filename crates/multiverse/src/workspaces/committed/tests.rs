@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 use super::{CommittedFile, CommittedRepos};
 use crate::address::ChosenBy;
+use crate::backend::Backend as _;
 use crate::git::Git;
 use crate::manifest::ManifestProblem;
 use crate::mirror::RepoOrigin;
@@ -187,7 +188,11 @@ fn a_dry_run_plans_a_listed_origin_without_asking_it_and_asks_a_named_one() {
             None,
         )
     };
-    let outcome = plan(Repo::listed(origin.clone())).unwrap();
+    let outcome = plan(Repo::of(
+        RepoSource::Origin(origin.clone()),
+        ChosenBy::Committed,
+    ))
+    .unwrap();
     let NewOutcome::Planned(workspace) = outcome else {
         panic!("{outcome:?}");
     };
@@ -198,4 +203,28 @@ fn a_dry_run_plans_a_listed_origin_without_asking_it_and_asks_a_named_one() {
         .collect();
     assert_eq!(bases, [("app", "refs/remotes/origin/main"), ("auth", "")]);
     assert!(plan(Repo::of(RepoSource::Origin(origin), ChosenBy::Person)).is_err());
+}
+
+/// The origin of the person's repository is a path and the other spelling is
+/// its `file://` URL, and both share one mirror.
+#[test]
+fn reading_the_table_records_only_an_address_that_the_person_chose() {
+    let setup = setup();
+    setup.commit("main", &table(&[LISTED]));
+    let [(by_path, path), (by_url, url)] = setup.both();
+    let mirror = RepoOrigin::parse(&url)
+        .unwrap()
+        .mirror_in(&setup.base.join("mirrors"));
+    let recorded = || Git.mirror_origin(&mirror).unwrap();
+    let mut committed = by_url.clone();
+    committed.chosen_by = ChosenBy::Committed;
+
+    listed(setup.read(&committed));
+    assert_eq!(recorded(), None);
+    listed(setup.read(&by_url));
+    assert_eq!(recorded(), Some(url.clone()));
+    listed(setup.read(&by_path));
+    assert_eq!(recorded(), Some(path.clone()));
+    listed(setup.read(&committed));
+    assert_eq!(recorded(), Some(path));
 }

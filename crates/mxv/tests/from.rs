@@ -37,6 +37,13 @@ use crate::support::{GIT_ENV, PATH, git};
 /// The words that make the workspace of these tests.
 const NEW: [&str; 4] = ["new", "triage", "--from", "github.com/acme/dev"];
 
+/// The addresses of the host whose repositories the tests build.
+const ADDRESSES: [&str; 3] = [
+    "ssh://git@github.com/",
+    "ssh://deploy@github.com/",
+    "https://github.com/",
+];
+
 /// A URL of the origin `dev` that holds a password. No `insteadOf` setting of
 /// the tests rewrites it, so `git remote get-url` gives mxv the password.
 const SECRET_URL: &str = "ssh://someone:s3cret@github.com/acme/dev";
@@ -102,12 +109,6 @@ impl Setup {
             .current_dir(self.root())
             .env_clear()
             .env("PATH", PATH)
-            .env("GIT_CONFIG_COUNT", "1")
-            .env(
-                "GIT_CONFIG_KEY_0",
-                format!("url.file://{origins}/.insteadOf"),
-            )
-            .env("GIT_CONFIG_VALUE_0", "ssh://git@github.com/")
             .env("HOME", at("home"))
             .env("MXV_ROOT", at("mxv"))
             .env("XDG_CONFIG_HOME", at("config"))
@@ -116,7 +117,14 @@ impl Setup {
         for (name, value) in GIT_ENV {
             command = command.env(name, value);
         }
-        command
+        // git sends each address that the tests use to the origins below.
+        let key = format!("url.file://{origins}/.insteadOf");
+        for (index, address) in ADDRESSES.iter().enumerate() {
+            command = command
+                .env(format!("GIT_CONFIG_KEY_{index}"), &key)
+                .env(format!("GIT_CONFIG_VALUE_{index}"), address);
+        }
+        command.env("GIT_CONFIG_COUNT", ADDRESSES.len().to_string())
     }
 
     /// Runs `command` and reads its JSON document.
@@ -169,6 +177,27 @@ impl Setup {
 
     fn workspace(&self) -> PathBuf {
         self.root().join("mxv/triage")
+    }
+
+    /// Returns the address that the mirror of `github.com/<name>` records.
+    fn recorded(&self, name: &str) -> Option<String> {
+        let config = fs::read_to_string(self.mirror(name).join("config")).unwrap();
+        let line = config
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("origin = "));
+        line.map(str::to_owned)
+    }
+
+    /// Makes the workspace `name` of the `--repo` that the person gives.
+    fn named(&self, name: &str, repo: &str) {
+        self.done(&["new", name, "--repo", repo, "--no-sweep"]);
+    }
+
+    /// Returns the origin of the checkout `folder` of the workspace.
+    fn origin_of(&self, folder: &str) -> String {
+        let checkout = self.workspace().join(folder);
+        let words = ["config", "--local", "remote.origin.url"];
+        git(&checkout, &words).trim().to_owned()
     }
 }
 
@@ -400,6 +429,84 @@ fn a_refused_entry_names_the_file_and_the_line_and_none_of_the_entry() {
     assert!(
         !printed.contains("hidden") && !printed.contains("s3cret"),
         "{printed}"
+    );
+}
+
+#[test]
+fn a_listed_origin_is_fetched_from_the_recorded_address_and_leaves_it() {
+    let setup = Setup::listing(&["https://github.com/acme/auth"]);
+    setup.origin("acme/auth", &[]);
+    let chosen = "ssh://deploy@github.com/acme/auth";
+    setup.named("first", chosen);
+    assert_eq!(setup.recorded("acme/auth").as_deref(), Some(chosen));
+    setup.done(&NEW);
+    assert_eq!(setup.origin_of("auth"), chosen);
+    assert_eq!(setup.recorded("acme/auth").as_deref(), Some(chosen));
+}
+
+#[test]
+fn a_listed_origin_without_a_recorded_address_records_none_and_the_persons_short_form_does() {
+    let listed = "https://github.com/acme/auth";
+    let setup = Setup::listing(&[listed]);
+    setup.origin("acme/auth", &[]);
+    setup.done(&NEW);
+    assert_eq!(setup.origin_of("auth"), listed);
+    assert_eq!(setup.recorded("acme/auth"), None);
+    setup.named("later", "github.com/acme/auth");
+    assert_eq!(
+        setup.recorded("acme/auth").as_deref(),
+        Some("ssh://git@github.com/acme/auth")
+    );
+}
+
+#[test]
+fn the_url_of_from_is_recorded_as_the_url_of_repo_is() {
+    for flag in ["--repo", "--from"] {
+        let setup = Setup::listing(&["github.com/acme/auth"]);
+        setup.origin("acme/auth", &[]);
+        setup.named("first", "https://github.com/acme/dev");
+        let chosen = "ssh://deploy@github.com/acme/dev";
+        setup.done(&["new", "triage", flag, chosen]);
+        assert_eq!(
+            setup.recorded("acme/dev").as_deref(),
+            Some(chosen),
+            "{flag}"
+        );
+        assert_eq!(setup.origin_of("dev"), chosen, "{flag}");
+    }
+}
+
+/// The person runs the step, so it gives no URL of the table after `--repo`.
+#[test]
+fn the_step_for_a_folder_gives_listed_origins_in_the_short_form() {
+    let setup = Setup::listing(&[
+        "https://github.com/acme/auth",
+        "https://github.com/other/auth",
+    ]);
+    setup.origin("acme/auth", &[]);
+    setup.origin("other/auth", &[]);
+    let chosen = "ssh://deploy@github.com/other/auth";
+    setup.named("first", chosen);
+    let ran = setup.json(&[&NEW[..], &["--no-sweep"]].concat());
+    let step = "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo github.com/other/auth --as <FOLDER> --no-sweep";
+    assert_eq!(ran.document["recovery"]["call"], step, "{}", ran.document);
+    let followed = step.replace("<FOLDER>", "sso");
+    let words: Vec<&str> = followed.split(' ').skip(1).collect();
+    setup.done(&words);
+    assert_eq!(setup.origin_of("sso"), chosen);
+    assert_eq!(setup.recorded("other/auth").as_deref(), Some(chosen));
+}
+
+#[test]
+fn the_step_for_a_folder_leaves_an_origin_without_a_short_form_to_the_caller() {
+    let setup = Setup::listing(&[
+        "github.com/acme/auth",
+        "ssh://git@git.example.invalid:2222/acme/auth",
+    ]);
+    let refused = setup.refused(&NEW);
+    assert_eq!(
+        refused["recovery"]["call"],
+        "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo <PATH|ORIGIN> --as <FOLDER> --no-sweep"
     );
 }
 

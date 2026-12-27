@@ -187,7 +187,6 @@ impl<B: Backend> Workspaces<B> {
                 chosen_by: repo.chosen_by,
                 folder,
                 start: repo.start.clone(),
-                listed: repo.listed,
             });
         }
         if Entry::at(&path)? != Entry::Absent {

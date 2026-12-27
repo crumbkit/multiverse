@@ -1,15 +1,17 @@
 //! What `mxv new --from` checks out: the repository, and then each one that
 //! the `[workspace]` table of its committed `mxv.toml` lists.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use multiverse::{CommittedRepos, Git, Repo, RepoOrigin, Workspaces, each_in_quotes};
+use multiverse::{
+    ChosenBy, CommittedRepos, Git, Repo, RepoOrigin, RepoSource, Workspaces, each_in_quotes,
+};
 
 use super::repo_of;
 use crate::cli::{NewArgs, RepoArg};
 use crate::failures::MxvFailure;
 use crate::failures::committed::{ListedFolder, NoTable};
-use crate::failures::start::GivenNew;
+use crate::failures::start::{GivenNew, GivenRepo};
 use crate::run_failures::RunFailure;
 
 /// The repositories of a `mxv new --from`.
@@ -35,12 +37,13 @@ pub(super) fn listed(
     dry_run: bool,
 ) -> Result<Listed, crumbkit::Error> {
     let repo = repo_of(Some(from), None)?;
+    // The step gives a listed origin in the short form, because the person's
+    // `--repo` of its URL would set the address that its mirror records.
     let given = |origins: &[RepoOrigin]| {
-        let listed = origins
-            .iter()
-            .map(|origin| PathBuf::from(origin.to_string()));
-        let paths = std::iter::once(from.to_path_buf()).chain(listed);
-        GivenNew::of(args, paths.map(RepoArg::of).collect(), dry_run)
+        let listed = origins.iter().map(|origin| origin.short_form().into());
+        let from = GivenRepo::from(RepoArg::of(from.to_path_buf()));
+        let repos = std::iter::once(from).chain(listed).collect();
+        GivenNew::of(args, repos, dry_run)
     };
     match workspaces
         .committed_repos(&repo)
@@ -48,7 +51,7 @@ pub(super) fn listed(
     {
         CommittedRepos::Listed { file, origins } => Ok(Listed {
             repos: std::iter::once(repo)
-                .chain(origins.iter().cloned().map(Repo::listed))
+                .chain(origins.iter().cloned().map(named_by_the_table))
                 .collect(),
             file: file.to_string(),
             given: given(&origins),
@@ -58,6 +61,12 @@ pub(super) fn listed(
         CommittedRepos::Refused(error) => Err(RunFailure::manifest(*error).into()),
         CommittedRepos::NoTable(file) => Err(NoTable::new(file, false, given(&[])).into()),
     }
+}
+
+/// Returns the repository of `origin`, which a committed file names, so mxv
+/// fetches it from the address that its mirror records and records none.
+fn named_by_the_table(origin: RepoOrigin) -> Repo {
+    Repo::of(RepoSource::Origin(origin), ChosenBy::Committed)
 }
 
 impl Listed {

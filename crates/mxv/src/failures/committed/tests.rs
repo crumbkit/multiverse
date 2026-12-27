@@ -22,7 +22,7 @@ pub(crate) fn given_listed(repos: &[&str], words: &[&str]) -> GivenNew {
     };
     let repos = repos
         .iter()
-        .map(|repo| RepoArg::of(PathBuf::from(repo)))
+        .map(|repo| RepoArg::of(PathBuf::from(repo)).into())
         .collect();
     GivenNew::of(&args, repos, words.contains(&"--dry-run"))
 }

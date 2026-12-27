@@ -61,7 +61,7 @@ impl<B: Backend> Workspaces<B> {
     /// `HEAD`, as [`Workspaces::origin_base`] does. The base stays the
     /// default branch when the checkout starts on another branch, because
     /// the fetch of a mirror points the mirror's `HEAD` at it. A dry run has
-    /// no base for an origin that a committed file lists, because it asks
+    /// no base for an origin that a committed file names, because it asks
     /// that origin for nothing.
     pub(super) fn planned_clone(
         &self,
@@ -81,7 +81,7 @@ impl<B: Backend> Workspaces<B> {
                 Err(reason) => return Ok(Err(StartRefusal::of(index, &address.url, reason))),
             },
             (None, Some(base)) => (base, name.to_string(), false),
-            (None, None) if placed.listed && mode == Mode::DryRun => {
+            (None, None) if placed.chosen_by == ChosenBy::Committed && mode == Mode::DryRun => {
                 (String::new(), name.to_string(), false)
             }
             (None, None) => (

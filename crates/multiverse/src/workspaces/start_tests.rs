@@ -493,7 +493,6 @@ fn a_branch_that_another_fetch_drops_after_the_check_fails_the_clone() {
         chosen_by: crate::ChosenBy::Person,
         folder: "api".to_owned(),
         start: Some(on("login")),
-        listed: false,
     };
     let (mut checkout, fetch) = setup
         .workspaces
