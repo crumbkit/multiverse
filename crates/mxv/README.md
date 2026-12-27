@@ -64,6 +64,53 @@ covers only the origin, unless its head is the tip of a branch of the origin.
 Then mxv starts on that branch, and a push updates it. Two workspaces can be on one branch. Git then refuses
 the second push until that workspace pulls.
 
+A team can commit the list of repositories that it works on together. The
+`mxv.toml` of one repository holds it in a table with one key, `repos`, a list
+of origins:
+
+```toml
+[workspace]
+repos = ["github.com/acme/auth", "github.com/acme/billing"]
+```
+
+`mxv new triage --from github.com/acme/dev` checks out `dev` and then each
+listed repository, in the order listed, each in a folder named after the
+origin's last part. `--from` also takes a path,
+and stands in place of `--repo`, `--as`, `--branch` and `--pr`. The table grants
+the listed repositories nothing: each is read as its own `mxv.toml`, as after
+`--repo`.
+
+- mxv reads the table from the tip of the origin's default branch, never from
+  your working tree, so push an edit before you use it. For a path, that is the
+  default branch that your repository last recorded as `origin/HEAD`, which
+  `git remote set-head origin --auto` brings up to date. `listed_by` names the
+  file as `<origin>@<commit>:mxv.toml`. The clone of the first repository
+  fetches again, so it can start from a later commit when someone pushes in
+  between.
+- `repos` takes at most 32 entries. An entry is an origin in the short form, or
+  an `https://` or ssh URL. A path, a `file://`, `http://` or `git://` URL, sign-in
+  details other than the SSH user name `git`, an entry with a comma or a `..` in its path, a repository
+  listed twice and the file's own repository fail with
+  `mxv::manifest::invalid`, which names the commit and the line. It never quotes
+  an entry that is no origin. The limit
+  counts entries, and a listed repository can still be large.
+- A listed origin is fetched from the URL that its mirror records, and only
+  without one from the URL in the table, which mxv then does not record. A
+  listed short form without a recorded URL is fetched over SSH.
+  [Clones and mirrors](#clones-and-mirrors) says who sets the recorded URL.
+- mxv does not follow the `[workspace]` table of a listed repository. Every
+  other command goes on without the table. `mxv up`, `restart`, `status`, `show`
+  and `add` warn when its keys or the types of its values are wrong. They do not
+  check the entries.
+- `mxv::new::no_workspace_table` means that the commit has no table, or that its
+  `repos` is empty.
+- When one listed repository cannot be fetched, `new` creates nothing.
+- `--dry-run` fetches the `--from` repository into mxv's mirror, and asks the
+  listed ones for nothing. `unchecked` lists each of them, because mxv does not
+  know yet whether you can fetch it. Their checkouts have an empty `base`. The
+  sweep before it still contacts the origins of the workspaces that you have,
+  unless you give `--no-sweep`.
+
 mxv finds the branch before it writes the workspace's record, so a refusal
 leaves no workspace, also when it is about the second repository of two:
 
@@ -171,8 +218,9 @@ the full `https` URL to fetch over `https`.
 Only you set the recorded URL: with a `--repo` that is a URL, or with the
 origin of your own repository that `--repo` names by its path. A `--repo` in
 the short form sets it too: when the mirror records none, a fetch that succeeds
-records the SSH URL that it used. An origin that a committed file names, such as the `repo` of a need, is fetched from the
-recorded URL, whatever URL the file gives, and the clone gets the recorded URL
+records the SSH URL that it used. `--from` sets it as `--repo` does. An origin
+that a committed file names, such as the `repo` of a need or an entry of
+`[workspace]`, is fetched from the recorded URL, whatever URL the file gives, and the clone gets the recorded URL
 as its `origin`. When the mirror records none, mxv fetches it from the URL in
 the file and records nothing. The origin of a workspace's checkout or of a
 submodule that `--repo` names by its path counts as one from a committed file,
@@ -200,7 +248,9 @@ and `mxv new` prints a note when the manifest names `clone_on_new` globs. An
 origin without a default branch fails with `mxv::origin::no_default_branch`,
 which names the origin and leaves no workspace. A dry run fetches nothing into a
 mirror: it reads the default branch from an existing mirror, or asks the origin.
-With `--branch` or `--pr`, a dry run asks the origin for its branches.
+With `--branch` or `--pr`, a dry run asks the origin for its branches. With
+`--from`, a dry run fetches the mirror of that one repository and asks no
+listed origin for anything.
 
 `--repo` refuses a URL that can carry a credential, with
 `mxv::origin::refused`, before it prepares a mirror: a user name or a
@@ -596,7 +646,7 @@ with `mxv::manifest::invalid`.
 Another tool may keep its own tables in the same file. mxv checks that the
 whole file is valid TOML, reads only its own top-level keys (`version`,
 `ports`, `disposable`, `clone_on_new`, `processes`, `containers`,
-`service`, `needs` and `provides`), and leaves every other top-level table
+`service`, `needs`, `provides` and `workspace`), and leaves every other top-level table
 alone, such as `[app]`, `[release]` or `[[steps]]`. An unknown
 top-level key that is not a table, such as `port = ["api"]`, fails with
 `mxv::manifest::unknown_key`. A table named like one of mxv's own, such as
@@ -3362,6 +3412,21 @@ there. **A sandbox that runs agents in a checkout must not let them write
 the workspace's directory, `<root>/<name>/`.** That is a requirement on the
 sandbox. An agent that could write `<root>/<name>/mxv.toml` could make mxv
 delete any ignored directory of the checkout without asking.
+
+The `[workspace]` table that `mxv new` reads for `--from` is not trusted, and mxv
+writes no workspace manifest from it. Whoever can commit to that repository
+chooses which origins mxv fetches as you, and, for an origin whose mirror
+records no URL, https or ssh. Read the list with `--dry-run` first, because the run then:
+
+- contacts each listed host, which can be this Mac or a host of your private
+  network. An https host can also redirect git to a host that the list does not
+  show.
+- lets git ask your credential helper for each https host. A helper that you set
+  for no particular host can answer for all of them.
+- checks each `github-login` and `aws-profile` source that a listed repository
+  declares, without asking you, as after `--repo`: it runs `gh auth status` for
+  the host, or `aws sts get-caller-identity` for the profile, that the repository
+  names. It prints no credential.
 
 mxv checks the rest itself:
 

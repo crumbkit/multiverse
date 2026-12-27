@@ -12,6 +12,7 @@ use multiverse::{BadName, Error, RepoUrlError};
 
 pub(crate) mod add;
 mod codes;
+pub(crate) mod committed;
 mod fields;
 mod library_fields;
 mod message;

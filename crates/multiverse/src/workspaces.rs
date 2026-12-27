@@ -23,6 +23,7 @@ mod clone;
 mod clone_removal;
 #[cfg(test)]
 mod clone_tests;
+mod committed;
 mod create;
 mod disposable_set;
 mod existing;
@@ -50,6 +51,7 @@ pub(crate) mod tests;
 mod undo;
 
 pub(crate) use clone::CloneStart;
+pub use committed::{CommittedFile, CommittedRepos};
 pub use create::CreateOptions;
 pub use disposable_set::DISPOSABLE;
 pub use existing::{Start, StartRefusal, StartRefused};
