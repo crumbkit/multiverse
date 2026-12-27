@@ -1401,8 +1401,10 @@ never compares a secret or generated variable, a password in a service's
 variable, a variable that it passes through from your shell, or an `MXV_`
 variable of the proxy, and `mxv restart` applies a new value of those. The
 first `up` after an upgrade of mxv restarts each running host process whose
-run record does not say which part of the plan or which values it started
-with, and prints an `info:` line that says so.
+run record does not say which part of the plan it started with, or which
+values when it receives any that mxv compares, and prints an `info:` line
+that says so. A server that mxv runs for a service, such as `mxv-redis`,
+receives no such value.
 A failed `up` leaves every process that it restarted running and prints a
 `warning:` line for each.
 

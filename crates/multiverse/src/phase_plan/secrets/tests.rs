@@ -1013,6 +1013,39 @@ fn a_generated_variable_of_an_unsandboxed_host_unit_never_enters_compared() {
 }
 
 #[test]
+fn a_secret_that_a_needed_service_sets_too_never_enters_compared() {
+    let dir = checkout_with(&variable(
+        "PGPASSWORD",
+        &format!("source = \"secret\"\nbind = {{ one-password = \"{REFERENCE}\" }}"),
+        "\"required\"",
+    ));
+    let text = r#"
+[service.db]
+kind = "postgres"
+
+[processes.dispatcher]
+argv = ["dispatcher"]
+needs = ["db"]
+"#;
+    let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
+    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
+    let id = id();
+    let ports = BTreeMap::from([("mxv-postgres".to_owned(), 41_002)]);
+    let caller = CallerEnvironment::default();
+    let built = build(&Inputs {
+        own_command: Some(vec!["/bin/mxv".to_owned(), "phase".to_owned()]),
+        ..inputs(&manifest, dir.path(), &workspace, &id, &ports, &caller)
+    })
+    .unwrap();
+
+    let compared = compared(&built, "dispatcher");
+
+    // The service sets both variables, and only one is a secret's name.
+    assert_eq!(compared["PGPORT"], "41002");
+    assert!(!compared.contains_key("PGPASSWORD"), "{compared:?}");
+}
+
+#[test]
 fn the_compared_values_of_up_hold_no_secret_and_need_none_to_be_read() {
     let built = unsandboxed(&dispatcher_spec());
     let app = AppName::try_from("dispatcher".to_owned()).unwrap();

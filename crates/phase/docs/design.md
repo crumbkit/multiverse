@@ -533,8 +533,8 @@ replaces the container. Each of these points follows from that digest:
   the upgrade replaces every running container once, and later `up`s keep
   each container.
 
-The host-process side has no digest yet: a changed value alone does not
-restart a host process, as [Plan changes of a running host
+A host process has a digest of its own, which covers only the values that
+its plan names in `compared`, as [Plan changes of a running host
 process](#plan-changes-of-a-running-host-process) says.
 
 `up` pulls the app's image before it removes any container, within the
