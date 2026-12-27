@@ -1899,7 +1899,11 @@ fn a_url_need_of_a_workspace_manifest_is_added_by_the_first_step_of_mxv_up() {
 fn a_folder_with_the_layout_of_a_git_directory_is_no_repository_of_a_step() {
     let setup = Setup::new();
     let folder = "github.com/acme/auth";
-    let config = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n[remote \"origin\"]\n\turl = ssh://deploy@github.com/acme/auth\n";
+    let ran = setup.root().join("ran");
+    let config = format!(
+        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"touch {}\"\n[remote \"origin\"]\n\turl = ssh://deploy@github.com/acme/auth\n",
+        ran.display()
+    );
     setup.origin(
         "inbox",
         &[
@@ -1908,7 +1912,7 @@ fn a_folder_with_the_layout_of_a_git_directory_is_no_repository_of_a_step() {
                 &app("web", "http", &need("auth", "auth", "api")),
             ),
             (&format!("{folder}/HEAD"), "ref: refs/heads/main\n"),
-            (&format!("{folder}/config"), config),
+            (&format!("{folder}/config"), &config),
             (&format!("{folder}/objects/.keep"), ""),
             (&format!("{folder}/refs/.keep"), ""),
         ],
@@ -1936,5 +1940,12 @@ fn a_folder_with_the_layout_of_a_git_directory_is_no_repository_of_a_step() {
         assert!(document.to_string().contains(code), "{args:?}: {document}");
         assert_eq!(recorded(&setup), CHOSEN, "{args:?}");
         assert!(!setup.workspace().join("auth").exists(), "{args:?}");
+        assert!(!ran.exists(), "{args:?}: git read the folder's config");
     }
+    // git itself takes the folder for a repository and runs the command.
+    git(
+        &setup.workspace().join("inbox").join(folder),
+        &["status", "--porcelain"],
+    );
+    assert!(ran.exists());
 }
