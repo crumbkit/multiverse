@@ -617,18 +617,20 @@ multiverse/src/provision/postgres.rs | value | 4 | identifier(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | identifier(database)
 multiverse/src/provision/postgres.rs | value | 2 | literal(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | literal(&statement)
-multiverse/src/provision/postgres.rs | value | 1 | literal(database)
+multiverse/src/provision/postgres.rs | value | 2 | literal(database)
 multiverse/src/provision/postgres.rs | value | 1 | literal(role)
 multiverse/src/provision/postgres.rs | value | 9 | name
 multiverse/src/provision/postgres.rs | value | 2 | owner
 multiverse/src/provision/postgres.rs | value | 1 | password
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
+multiverse/src/provision/postgres/collation.rs | words | 1 | again
 multiverse/src/provision/postgres/collation.rs | words | 1 | collation.as_str()
+multiverse/src/provision/postgres/collation.rs | value | 1 | identifier(name)
 multiverse/src/provision/postgres/collation.rs | value | 1 | listed.join(", ")
 multiverse/src/provision/postgres/collation.rs | value | 3 | literal(collation.icu_locale())
 multiverse/src/provision/postgres/collation.rs | name | 2 | name
+multiverse/src/provision/postgres/collation.rs | value | 1 | order(Some(*collation))
 multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
-multiverse/src/provision/postgres/extensions.rs | value | 1 | literal(database)
 multiverse/src/provision/postgres/maintenance.rs | value | 2 | identifier(MAINTENANCE)
 multiverse/src/provision/postgres/maintenance.rs | value | 1 | identifier(role)
 multiverse/src/provision/postgres/maintenance.rs | value | 1 | literal(&group(database))
@@ -650,12 +652,21 @@ multiverse/src/provision/postgres/rename.rs | value | 1 | listed.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | literal(&format!( "ALTER DATABASE {} RENAME TO {}", identifier(former), identifier(new) ))
 multiverse/src/provision/postgres/rename.rs | value | 1 | literal(&group(former))
 multiverse/src/provision/postgres/rename.rs | value | 2 | literal(former)
-multiverse/src/provision/postgres/rename.rs | value | 2 | literal(new)
+multiverse/src/provision/postgres/rename.rs | value | 1 | literal(new)
 multiverse/src/provision/postgres/rename.rs | value | 5 | name
 multiverse/src/provision/postgres/rename.rs | value | 6 | new
 multiverse/src/provision/postgres/rename.rs | value | 2 | removed
 multiverse/src/provision/postgres/rename.rs | value | 1 | rest.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | workspace
+multiverse/src/provision/postgres/repair.rs | number | 2 | at
+multiverse/src/provision/postgres/repair.rs | value | 1 | group(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | identifier(&group(database))
+multiverse/src/provision/postgres/repair.rs | value | 2 | literal(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | literal(role)
+multiverse/src/provision/postgres/repair.rs | value | 2 | logins.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 1 | setting
+multiverse/src/provision/postgres/repair.rs | value | 1 | settings.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 2 | unset
 multiverse/src/provision/postgres/revoke.rs | value | 1 | and
 multiverse/src/provision/postgres/revoke.rs | value | 2 | databases
 multiverse/src/provision/postgres/revoke.rs | value | 2 | direct

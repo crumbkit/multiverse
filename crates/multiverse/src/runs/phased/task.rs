@@ -349,6 +349,7 @@ impl Runs {
         } else {
             BTreeSet::new()
         };
+        self.provision_recreated(workspace, manifest, &needed)?;
         let inputs = self.inputs(workspace, &settled.id, manifest);
         let secrets = match &task.secrets {
             Some(task) => match of_task(&inputs, task) {

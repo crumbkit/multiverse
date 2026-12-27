@@ -94,6 +94,45 @@ fn pending_is_empty_when_up_would_change_nothing() {
 }
 
 #[test]
+fn a_forgotten_completion_makes_pending_name_the_oneshot_and_up_run_it_once() {
+    let world = started();
+    let plan = served(host_app("db", None, &[]));
+    let forget = |app: &str| {
+        world
+            .engine()
+            .forget_completion(&workspace(), &name(app))
+            .unwrap()
+    };
+
+    // Only an app with a completion has one to forget.
+    assert!(!forget("db"));
+    assert!(!forget("web"));
+    assert!(pending(&world, &plan, &["db", "tables"]).is_empty());
+    assert!(forget("tables"));
+    assert!(!forget("tables"));
+
+    assert_eq!(
+        pending(&world, &plan, &["db", "tables"]),
+        [("tables".to_owned(), PendingWhy::Start)]
+    );
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
+    assert_eq!(outcome(&report, "tables"), &AppOutcome::Started);
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    assert_eq!(outcome(&report, "tables"), &AppOutcome::AlreadyRunning);
+}
+
+#[test]
+fn forgetting_a_completion_in_a_workspace_without_a_run_record_writes_none() {
+    let world = World::new();
+    let forgot = world
+        .engine()
+        .forget_completion(&workspace(), &name("tables"));
+    assert!(!forgot.unwrap());
+    assert!(world.record().is_none());
+}
+
+#[test]
 fn pending_names_a_stopped_app_and_the_oneshot_that_depends_on_it() {
     let world = started();
     world.host.state.borrow_mut().alive.clear();

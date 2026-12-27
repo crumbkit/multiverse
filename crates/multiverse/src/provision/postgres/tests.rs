@@ -625,6 +625,17 @@ fn a_psql_that_fails_fails_the_provisioning_and_names_it() {
     );
 }
 
+/// Returns the first four lines of the superuser's session in `database`,
+/// which undo what the app set there before any other statement runs.
+fn entered(database: &str) -> [String; 4] {
+    [
+        format!("\\connect '{database}'"),
+        "SET ROLE NONE;".to_owned(),
+        "SET default_transaction_read_only = off;".to_owned(),
+        "SET search_path = pg_catalog, pg_temp;".to_owned(),
+    ]
+}
+
 /// Returns the spec of a merged manifest whose postgres service `api-db`
 /// had the database `db` before the workspace gained its second checkout.
 fn moved_spec() -> PostgresSpec {
@@ -672,7 +683,7 @@ fn the_sql_gives_the_former_groups_objects_to_the_new_group_inside_the_renamed_d
         .position(|line| *line == check)
         .unwrap_or_else(|| panic!("no check in\n{sql}"));
     assert_eq!(lines[at + 1], "\\if :mxv_moved");
-    assert_eq!(lines[at + 2], "\\connect 'api-db'");
+    assert_eq!(lines[at + 2..at + 6], entered("api-db"));
     let reassign = lines[at..]
         .iter()
         .position(|line| *line == "REASSIGN OWNED BY \"mxv-db-db\" TO \"mxv-db-api-db\";")
@@ -841,6 +852,7 @@ fn the_sql_creates_each_extension_last_and_after_set_role_none() {
         "\\connect 'audit'",
         "SET ROLE NONE;",
         "SET default_transaction_read_only = off;",
+        "SET search_path = pg_catalog, pg_temp;",
         "SET log_min_error_statement = panic;",
         "\\set VERBOSITY terse",
         "SET client_min_messages = warning;",
@@ -1027,13 +1039,133 @@ fn a_database_in_another_order_than_its_service_names_is_named_in_a_warning() {
     let collations = sorted_spec().collations;
     let cluster = Path::new("/data/services/x/postgres");
     assert_eq!(
-        super::order_warnings(&collations, &BTreeSet::new(), cluster),
+        super::order_warnings(&collations, &BTreeSet::new(), &BTreeSet::new(), cluster),
         Vec::<String>::new()
     );
     assert_eq!(
-        super::order_warnings(&collations, &set(&["audit"]), cluster),
+        super::order_warnings(&collations, &set(&["audit"]), &set(&["db"]), cluster),
         [
-            "the database `audit` was made before its service named `collation = \"en_US.UTF-8\"`, and PostgreSQL cannot change the order of an existing database, so `audit` keeps its data and its old order. To get the new order, save what you need with `pg_dump`, run `mxv down`, move the directory \"/data/services/x/postgres\" away and run `mxv up`, which makes an empty cluster. That directory holds every postgres database of this workspace"
+            "the database `audit` was made without the order that its service names, `collation = \"en_US.UTF-8\"`, and PostgreSQL cannot change the order of an existing database, so `audit` keeps its data and its old order. To get the new order, save what you need with `pg_dump`, run `mxv down`, move the directory \"/data/services/x/postgres\" away and run `mxv up`, which makes an empty cluster. That directory holds every postgres database of this workspace"
         ]
     );
+}
+
+#[test]
+fn the_order_warning_of_a_createdb_service_also_names_the_statement_that_creates_the_database() {
+    let warnings = super::order_warnings(
+        &sorted_spec().collations,
+        &set(&["audit"]),
+        &set(&["audit"]),
+        Path::new("/data/services/x/postgres"),
+    );
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:?}");
+    };
+    let order = ORDER.replace("''", "'");
+    assert!(
+        warning.ends_with(&format!(
+            " holds every postgres database of this workspace. A process or task of the service can also drop the database over `postgres` and create it with `CREATE DATABASE \"audit\"{order};`, and the `mxv up` after that repairs it"
+        )),
+        "{warning}"
+    );
+}
+
+/// The clauses that select each login of `db` in [`MANIFEST`] that lacks its
+/// role setting there.
+const UNSET: &str = "FROM (VALUES ('mxv-task', 'db', 'role=mxv-db-db'), ('web', 'db', 'role=mxv-db-db'), ('worker', 'db', 'role=mxv-db-db')) n (login, database, setting) JOIN pg_database d ON d.datname = n.database JOIN pg_roles r ON r.rolname = n.login WHERE NOT EXISTS (SELECT FROM pg_db_role_setting s WHERE s.setdatabase = d.oid AND s.setrole = r.oid AND n.setting = ANY (s.setconfig))";
+
+#[test]
+fn the_sql_repairs_a_createdb_database_after_the_roles_are_set_and_before_the_extensions() {
+    let mut spec = createdb_spec(&["db"]);
+    spec.extensions = BTreeMap::from([("db".to_owned(), BTreeSet::from([Extension::Vector]))]);
+    let sql = spec.sql(&ServiceSecret::from_bytes([5; 32]));
+    let entered = format!("\\if :mxv_owned_0\n{}\n", entered("db").join("\n"));
+    let at = positions(
+        &sql,
+        &[
+            // The logins that lack a setting are noted before any is set.
+            &format!(
+                "CREATE TEMPORARY TABLE pg_temp.mxv_unset AS SELECT r.rolname, d.datname {UNSET};"
+            ),
+            "ALTER ROLE \"worker\" IN DATABASE \"db\" SET role = 'mxv-db-db';",
+            "ARRAY(SELECT a.pid FROM pg_stat_activity a JOIN pg_temp.mxv_unset u ON u.rolname = a.usename AND u.datname = a.datname WHERE a.backend_type = 'client backend')",
+            "SELECT EXISTS (SELECT FROM pg_shdepend s JOIN pg_database d ON d.oid = s.dbid JOIN pg_roles r ON r.oid = s.refobjid WHERE s.refclassid = 'pg_authid'::regclass AND s.deptype = 'o' AND d.datname = 'db' AND r.rolname IN ('mxv-task', 'web', 'worker')) AS mxv_owned_0 \\gset",
+            &entered,
+            "REASSIGN OWNED BY \"mxv-task\", \"web\", \"worker\" TO \"mxv-db-db\";\n\\endif\n",
+            "CREATE EXTENSION",
+        ],
+    );
+    assert!(at.is_sorted(), "{sql}");
+    assert_eq!(sql.matches("REASSIGN").count(), 1, "{sql}");
+}
+
+#[test]
+fn the_sql_repairs_each_createdb_database_for_its_own_logins_after_every_check() {
+    let sql = createdb_spec(&["db", "audit"]).sql(&ServiceSecret::from_bytes([5; 32]));
+    let at = positions(
+        &sql,
+        &[
+            "d.datname = 'audit' AND r.rolname IN ('mxv-task', 'web')) AS mxv_owned_0 \\gset",
+            "d.datname = 'db' AND r.rolname IN ('mxv-task', 'web', 'worker')) AS mxv_owned_1 \\gset",
+            "\\if :mxv_owned_0\n\\connect 'audit'\n",
+            "REASSIGN OWNED BY \"mxv-task\", \"web\" TO \"mxv-db-audit\";",
+            "\\if :mxv_owned_1\n\\connect 'db'\n",
+            "REASSIGN OWNED BY \"mxv-task\", \"web\", \"worker\" TO \"mxv-db-db\";",
+        ],
+    );
+    assert!(at.is_sorted(), "{sql}");
+}
+
+#[test]
+fn the_sql_without_createdb_notes_no_login_and_gives_no_table_away() {
+    let sql = spec(Path::new("/bin/psql")).sql(&ServiceSecret::from_bytes([5; 32]));
+    for word in ["mxv_unset", "mxv_owned", "REASSIGN", "\\connect"] {
+        assert!(!sql.contains(word), "{word} is in\n{sql}");
+    }
+}
+
+#[test]
+fn a_manifest_without_createdb_asks_the_cluster_for_no_recreated_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = spec(&psql(dir.path(), 0));
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    assert_eq!(super::recreated(&spec, &secret), BTreeSet::new());
+    assert!(!dir.path().join("args").exists());
+}
+
+/// Returns [`createdb_spec`] of `db` with a fake `psql` in `dir` that runs
+/// `script`.
+fn asked_by(dir: &Path, script: &str) -> PostgresSpec {
+    let path = dir.join("psql");
+    fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut spec = createdb_spec(&["db"]);
+    spec.psql = path;
+    spec
+}
+
+#[test]
+fn a_createdb_service_asks_the_cluster_once_which_databases_lack_a_role_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = dir.path().join("args");
+    let script = format!("echo \"$*\" >> '{}'\necho db", args.display());
+    let spec = asked_by(dir.path(), &script);
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    assert_eq!(super::recreated(&spec, &secret), set(&["db"]));
+    assert_eq!(
+        fs::read_to_string(args).unwrap().trim(),
+        format!("-X -q -tA -v ON_ERROR_STOP=1 -c SELECT DISTINCT d.datname {UNSET}")
+    );
+}
+
+#[test]
+fn a_server_that_refuses_or_does_not_answer_gives_no_sign_within_a_few_seconds() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    for script in ["echo db\nexit 2", "echo db\nexec sleep 60"] {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = asked_by(dir.path(), script);
+        let began = Instant::now();
+        assert_eq!(super::recreated(&spec, &secret), BTreeSet::new());
+        assert!(began.elapsed() < Duration::from_secs(8), "{script}");
+    }
 }

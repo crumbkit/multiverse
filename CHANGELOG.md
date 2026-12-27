@@ -38,6 +38,18 @@ workspace may need to act on.
     `Needed::address_unknown`, `RepoOrigin::names_another_user` and
     `RepoOrigin::without_another_user` are new.
 
+### Fixed
+
+- When an app whose `postgres` service sets `createdb = true` drops that
+  service's own database and creates it again, the next `mxv up` or `mxv run`
+  repairs it: every process of the service can use the new tables, and the
+  extensions of the manifest are there. The repair ends the app's open
+  connections to that database once. Before, only `mxv down` and `mxv up`
+  provisioned the database again, and its tables stayed with the login that made
+  them. The `collation` does not come back; `mxv up` warns, and the warning now
+  names the statement that creates the database with it.
+  - mxv-phase: `Phase::forget_completion` is new.
+
 ## [0.21.0] - 2026-12-27
 
 ### Breaking
