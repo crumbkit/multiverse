@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::repo::{Found, Placed};
 use super::{Mode, StartRefusal, Workspaces};
+use crate::address::Address;
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::mirror::Origin;
@@ -12,14 +13,14 @@ use crate::name::WorkspaceName;
 use crate::record::{self, Checkout};
 use crate::repo_url::GitRemote;
 
-/// The URL that a planned clone fetches its mirror from, and whether the
+/// The address that a planned clone fetches its mirror from, and whether the
 /// plan already fetched it, as it does for an origin, whose base it reads
 /// from the fetched mirror, and as it does for an existing branch.
 #[derive(Clone, Debug)]
 pub(super) struct Fetch {
-    /// The origin's URL.
-    pub(super) url: GitRemote,
-    /// Whether the mirror was fetched from `url` while the plan was made.
+    /// The origin's address and who chose it.
+    pub(super) address: Address,
+    /// Whether the mirror was fetched from `address` while the plan was made.
     pub(super) done: bool,
     /// Whether the checkout's branch is one of the origin's that the clone
     /// tracks, and not a new one.
@@ -51,7 +52,7 @@ impl<B: Backend> Workspaces<B> {
     /// Returns the checkout of `placed`, the repository at the place `index`
     /// of those that the caller gave, in the workspace `name` at `path`, as
     /// a clone of the mirror of its origin below `mirrors`, and the origin's
-    /// URL. It returns the refusal of the branch that `placed` starts on
+    /// address. It returns the refusal of the branch that `placed` starts on
     /// when [`Workspaces::existing`] refuses it.
     ///
     /// The base of a repository's checkout is the default branch that the
@@ -67,29 +68,33 @@ impl<B: Backend> Workspaces<B> {
         mirrors: &Path,
         mode: Mode,
     ) -> Result<Planned, Error> {
-        let (mirror, url, base) = match &placed.found {
+        let (mirror, address, base) = match &placed.found {
             Found::Repository(repository) => {
                 let url = self.backend.origin_url(&repository.root)?;
                 let origin = Origin::of(url, &repository.root).ok_or_else(|| Error::NoOrigin {
                     repository: repository.root.clone(),
                 })?;
                 let base = self.backend.base(&repository.root)?;
-                (mirrors.join(&origin.key), origin.url, Some(base))
+                let mirror = mirrors.join(&origin.key);
+                let address = self.address_in(placed.chosen_by, origin.url, &mirror)?;
+                (mirror, address, Some(base))
             }
-            Found::Origin { url, mirror, .. } => (mirror.clone(), (**url).clone(), None),
+            Found::Origin {
+                address, mirror, ..
+            } => (mirror.clone(), (**address).clone(), None),
         };
         let (base, branch, done) = match (&placed.start, base) {
-            (Some(start), base) => match self.existing(&mirror, &url, base, start, mode)? {
+            (Some(start), base) => match self.existing(&mirror, &address, base, start, mode)? {
                 Ok(existing) => (
                     existing.base,
                     existing.branch.to_string(),
                     mode == Mode::Change,
                 ),
-                Err(reason) => return Ok(Err(StartRefusal::of(index, &url, reason))),
+                Err(reason) => return Ok(Err(StartRefusal::of(index, &address.url, reason))),
             },
             (None, Some(base)) => (base, name.to_string(), false),
             (None, None) => (
-                self.origin_base(&mirror, &url, mode)?,
+                self.origin_base(&mirror, &address, mode)?,
                 name.to_string(),
                 mode == Mode::Change,
             ),
@@ -103,14 +108,14 @@ impl<B: Backend> Workspaces<B> {
             record::Made::clone_of(mirror),
         );
         let fetch = Fetch {
-            url,
+            address,
             done,
             tracks: placed.start.is_some(),
         };
         Ok(Ok((checkout, fetch)))
     }
 
-    /// Returns the base of a checkout of the origin at `url`, such as
+    /// Returns the base of a checkout of the origin at `address`, such as
     /// `refs/remotes/origin/main`, from its mirror at `mirror`. A change
     /// takes the mirror's lock, makes the mirror when it does not exist,
     /// reads the branch that the origin's `HEAD` names, fetches the mirror
@@ -125,9 +130,10 @@ impl<B: Backend> Workspaces<B> {
     pub(super) fn origin_base(
         &self,
         mirror: &Path,
-        url: &GitRemote,
+        address: &Address,
         mode: Mode,
     ) -> Result<String, Error> {
+        let url = &address.url;
         let no_branch = || no_branch(mirror, url);
         let default = if mode == Mode::DryRun {
             match self.backend.mirror_default(mirror)? {
@@ -146,7 +152,7 @@ impl<B: Backend> Workspaces<B> {
                 .origin_heads(mirror, url, None)?
                 .default
                 .ok_or_else(no_branch)?;
-            self.backend.fetch_mirror(mirror, url, &named)?;
+            self.backend.fetch_mirror(mirror, address, &named)?;
             self.backend.mirror_default(mirror)?.ok_or_else(no_branch)?
         };
         Ok(format!("refs/remotes/origin/{default}"))

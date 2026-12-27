@@ -1,0 +1,169 @@
+//! The tests of the address that each fetch of a mirror uses and records.
+//! An origin on this machine has two spellings with one mirror: its path and
+//! its `file://` URL.
+
+use std::path::PathBuf;
+
+use tempfile::TempDir;
+
+use crate::address::ChosenBy;
+use crate::backend::Backend as _;
+use crate::git::Git;
+use crate::mirror::RepoOrigin;
+use crate::name::WorkspaceName;
+use crate::needs::follow::Fetched;
+use crate::record::Workspace;
+use crate::store::Store;
+use crate::testing::{Fixture, fixture, git};
+use crate::workspaces::{Mode, NewOutcome, Repo, RepoSource, Workspaces};
+
+struct Setup {
+    fixture: Fixture,
+    root: PathBuf,
+    _state: TempDir,
+    workspaces: Workspaces<Git>,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let state = tempfile::tempdir().unwrap();
+        let base = state.path().canonicalize().unwrap();
+        Self {
+            fixture: fixture(),
+            root: base.join("mxv"),
+            workspaces: Workspaces::new(Store::new(base.join("state")), Git)
+                .with_mirrors(base.join("mirrors")),
+            _state: state,
+        }
+    }
+
+    /// Returns the origin by its path, as the person's repository spells it.
+    fn path(&self) -> String {
+        self.fixture.origin.display().to_string()
+    }
+
+    /// Returns the origin by its `file://` URL.
+    fn url(&self) -> String {
+        format!("file://{}", self.path())
+    }
+
+    fn origin(&self) -> RepoOrigin {
+        RepoOrigin::parse(&self.url()).unwrap()
+    }
+
+    fn create(&self, name: &str, source: RepoSource, chosen_by: ChosenBy) -> Workspace {
+        let name: WorkspaceName = name.parse().unwrap();
+        let outcome = self
+            .workspaces
+            .create_repos(
+                &self.root,
+                &name,
+                &[Repo::of(source, chosen_by)],
+                Mode::Change,
+                None,
+            )
+            .unwrap();
+        let NewOutcome::Created(workspace) = outcome else {
+            panic!("{outcome:?}");
+        };
+        workspace
+    }
+
+    /// Creates the workspace `name` of the person's own repository, whose
+    /// origin is [`Setup::path`].
+    fn create_of_the_persons(&self, name: &str) -> Workspace {
+        self.create(
+            name,
+            RepoSource::Path(self.fixture.clone.clone()),
+            ChosenBy::Person,
+        )
+    }
+
+    fn mirror(&self) -> PathBuf {
+        self.origin()
+            .mirror_in(&self.root.with_file_name("mirrors"))
+    }
+
+    fn recorded(&self) -> Option<String> {
+        Git.mirror_origin(&self.mirror()).unwrap()
+    }
+}
+
+/// Returns the origin of the first checkout of `workspace`.
+fn origin_of(workspace: &Workspace) -> String {
+    let checkout = &workspace.checkouts[0].path;
+    git(checkout, &["config", "--get", "remote.origin.url"])
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn a_url_and_a_repository_that_the_person_names_each_set_the_recorded_address() {
+    let setup = Setup::new();
+    setup.create_of_the_persons("one");
+    assert_eq!(setup.recorded(), Some(setup.path()));
+
+    let two = setup.create("two", RepoSource::Origin(setup.origin()), ChosenBy::Person);
+    assert_eq!(setup.recorded(), Some(setup.url()));
+    assert_eq!(origin_of(&two), setup.url());
+
+    let three = setup.create_of_the_persons("three");
+    assert_eq!(setup.recorded(), Some(setup.path()));
+    assert_eq!(origin_of(&three), setup.path());
+}
+
+#[test]
+fn an_origin_of_a_committed_file_is_fetched_from_the_recorded_address() {
+    let setup = Setup::new();
+    setup.create_of_the_persons("one");
+
+    let two = setup.create(
+        "two",
+        RepoSource::Origin(setup.origin()),
+        ChosenBy::Committed,
+    );
+
+    assert_eq!(origin_of(&two), setup.path());
+    assert_eq!(setup.recorded(), Some(setup.path()));
+}
+
+#[test]
+fn an_origin_of_a_committed_file_without_a_recorded_address_is_fetched_as_spelled() {
+    let setup = Setup::new();
+
+    let one = setup.create(
+        "one",
+        RepoSource::Origin(setup.origin()),
+        ChosenBy::Committed,
+    );
+
+    assert_eq!(origin_of(&one), setup.url());
+    assert_eq!(setup.recorded(), None);
+}
+
+#[test]
+fn a_repository_that_a_committed_file_names_leaves_the_recorded_address() {
+    let setup = Setup::new();
+    let source = || RepoSource::Path(setup.fixture.clone.clone());
+
+    setup.create("one", source(), ChosenBy::Committed);
+    assert_eq!(setup.recorded(), None);
+
+    setup.create("two", RepoSource::Origin(setup.origin()), ChosenBy::Person);
+    let three = setup.create("three", source(), ChosenBy::Committed);
+    assert_eq!(origin_of(&three), setup.url());
+    assert_eq!(setup.recorded(), Some(setup.url()));
+}
+
+#[test]
+fn reading_the_needs_of_a_provider_leaves_the_recorded_address() {
+    let setup = Setup::new();
+    let read = || setup.workspaces.provider_needs(&setup.origin()).unwrap();
+
+    assert_eq!(read(), Fetched::NoManifest);
+    assert_eq!(setup.recorded(), None);
+
+    setup.create_of_the_persons("one");
+    assert_eq!(read(), Fetched::NoManifest);
+    assert_eq!(setup.recorded(), Some(setup.path()));
+}

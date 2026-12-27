@@ -246,8 +246,8 @@ impl RepoOrigin {
     }
 
     /// Returns the URL to fetch: the URL that the person gave, or, for the
-    /// short form, `recorded`, the URL that the mirror's config records from
-    /// its last fetch, with its SSH user name, or else the SSH URL of the
+    /// short form, `recorded`, the URL that the mirror's config records as
+    /// the person's, with its SSH user name, or else the SSH URL of the
     /// host and path. A recorded URL that [`RepoUrl::parse`] refuses is
     /// passed over.
     pub(crate) fn url(&self, recorded: Option<String>) -> RepoUrl {

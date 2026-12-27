@@ -22,7 +22,7 @@ use crate::name::WorkspaceName;
 use crate::record::Workspace;
 use crate::runs::Runs;
 use crate::store::Store;
-use crate::testing::{Fixture, fixture, fixture_named, git, write};
+use crate::testing::{Fixture, by_person, fixture, fixture_named, git, write};
 use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces, beside};
 
 mod cases;
@@ -1686,7 +1686,8 @@ fn a_pin_keeps_a_commit_through_a_mirror_fetch_with_prune() {
     let archive = setup.archive();
     let mirror = archive.checkouts[0].mirror.clone().unwrap();
     let origin = crate::RepoUrl::from_remote(&setup.fixture.origin.to_string_lossy()).unwrap();
-    Git.fetch_mirror(&mirror, &origin, "main").unwrap();
+    Git.fetch_mirror(&mirror, &by_person(&origin), "main")
+        .unwrap();
     git(&mirror, &["reflog", "expire", "--expire=now", "--all"]);
     git(&mirror, &["gc", "--quiet", "--prune=now"]);
     assert_eq!(

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::address::{Address, ChosenBy};
 use crate::archive::ignored::{self, IgnoredRefusal};
 use crate::archive::{
     Archive, ArchivedCheckout, Archives, Kept, KeptRef, PortChange, PutBack, RECORD_FILE,
@@ -182,7 +183,10 @@ impl<B: Backend> Workspaces<B> {
         } else {
             CloneStart::Pinned(&archived.commit)
         };
-        let origin = GitRemote::from(origin);
+        let origin = Address {
+            url: GitRemote::from(origin),
+            chosen_by: ChosenBy::Person,
+        };
         self.make_clone_at(checkout, &origin, start, false, &mut made.clones)?;
         if archived.origin.is_none() {
             self.backend.remove_origin(&checkout.path)?;

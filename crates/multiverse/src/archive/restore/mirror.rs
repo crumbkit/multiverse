@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::address::{Address, ChosenBy};
 use crate::archive::{ArchivedCheckout, Kept, LostPin, RestoreRefusal};
 use crate::backend::{Backend, RefHolder};
 use crate::error::Error;
@@ -36,7 +37,10 @@ impl<B: Backend> Workspaces<B> {
             return Ok(false);
         };
         self.backend.prepare_mirror(mirror)?;
-        let origin = GitRemote::from(origin.clone());
+        let origin = Address {
+            url: GitRemote::from(origin.clone()),
+            chosen_by: ChosenBy::Person,
+        };
         let fetched = self
             .backend
             .fetch_mirror(mirror, &origin, &default_branch(&checkout.base));

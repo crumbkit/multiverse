@@ -930,10 +930,10 @@ impl Backend for Scripted {
     fn fetch_mirror(
         &self,
         mirror: &Path,
-        url: &crate::GitRemote,
+        from: &crate::Address,
         default: &str,
     ) -> Result<(), Error> {
-        Git.fetch_mirror(mirror, url, default)
+        Git.fetch_mirror(mirror, from, default)
     }
     fn origin_heads(
         &self,
