@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-/// The resources that a service declares. A kind without resources has
-/// none of the fields.
+/// The resources and roles that a service declares. A field is absent when
+/// the service declares none of its kind.
 #[derive(Debug, Default, Serialize, JsonSchema)]
 pub(crate) struct Params {
     /// The tables of a dynamodb service, by name.

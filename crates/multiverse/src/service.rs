@@ -33,8 +33,8 @@
 //! the host app `mxv-aws`, the backend [`Backend::Rustack`], which runs the
 //! host's Rustack on one port and needs no container. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
-//! names. The host app [`PROVISION_APP`] creates the declared resources
-//! once the backends are ready. Each kind's facts, such as its backend,
+//! names. The host app [`PROVISION_APP`] creates the declared tables,
+//! buckets, queues and keys once the backends are ready. Each kind's facts, such as its backend,
 //! port and family, are one row of the kind registry in `service/kind.rs`.
 //!
 //! A postgres service is one database of the workspace's cluster, which

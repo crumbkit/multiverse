@@ -812,7 +812,7 @@
       ]
     },
     "Params": {
-      "description": "The resources that a service declares. A kind without resources has\nnone of the fields.",
+      "description": "The resources and roles that a service declares. A field is absent when\nthe service declares none of its kind.",
       "type": "object",
       "properties": {
         "tables": {

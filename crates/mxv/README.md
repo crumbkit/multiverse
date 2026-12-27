@@ -831,9 +831,10 @@ the definition keeps it, and the two modes give two digests. With `--json` the r
 document `mxv/definition/v1`, which `mxv schemas show mxv/definition/v1`
 describes.
 
-An sts service lists its roles under `params.roles`, by name. Within
-`mxv/definition/v1`, that place and the names under it do not change. A role
-can gain fields, so a reader ignores a field that it does not know.
+An sts service lists its roles under `params.roles`, an object whose keys are
+the role names as mxv.toml writes them. A service that declares no role has no
+`roles`. Within `mxv/definition/v1`, that form does not change. A role can gain
+fields, so a reader ignores a field that it does not know.
 
 Every check runs before anything prints. A directory outside any checkout
 fails with `mxv::definition::not_a_checkout`, an origin with no origin key
@@ -2003,9 +2004,9 @@ this one do not wait for each other.
 
 A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS, SES
 and STS as `[service.<name>]` tables. A process that lists a service in `needs`
-starts once the service's backend answers and its resources exist, and it
-receives the variables that the AWS SDKs and CLI read, so it reaches the
-local backend with no change to its code.
+starts once the service's backend answers and its tables, buckets, queues and
+keys exist, and it receives the variables that the AWS SDKs and CLI read, so it
+reaches the local backend with no change to its code.
 
 ```toml
 [service.store]
@@ -2073,9 +2074,10 @@ role's local ARN, and a deployment reads the same declaration from
 AWS. The real role can have another name and is in another account, so read
 the ARN from the variable and do not build it from the name.
 
-A local role shows that the app asks for the right role. It does not show that
-the role is allowed to do its work: Rustack, as mxv runs it, does not check
-permissions. A permission that is missing on AWS does not fail here.
+mxv creates no local role, and Rustack accepts any role name. So a session that
+works here does not show that the app asks for the right role, or that the role
+is allowed to do its work. A wrong role or a missing permission fails only on
+AWS.
 
 Each process or task that needs an AWS service receives these variables,
 and one that needs any service receives its services' `env`.
@@ -2197,8 +2199,8 @@ attribute itself.
 `mxv-provision` sends plain HTTP requests to `127.0.0.1` with no
 signature. It creates nothing for an `ses` or `sts` service. It treats a resource that exists already as provisioned, and
 gives an existing queue the declared visibility timeout. It runs again on
-the next `up` after a backend restarts or the manifest's resources
-change, and it leaves resources that the manifest no longer declares in
+the next `up` after a backend restarts or the manifest's tables, buckets,
+queues or keys change, and it leaves resources that the manifest no longer declares in
 place until the backend stops. Its log lists each resource it created or
 found. Each request waits at most until the provisioning's deadline of
 110 seconds, after which the provisioning fails.
