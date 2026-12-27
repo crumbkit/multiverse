@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.22.0] - 2026-12-27
+
 ### Breaking
 
 - multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
