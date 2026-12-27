@@ -226,7 +226,14 @@ pub(crate) fn logs(
             }
         }
         if quiet {
-            if !request.follow || ended {
+            if !request.follow {
+                return Ok(());
+            }
+            if ended {
+                // Nothing can finish the last line any more.
+                if let Some(rest) = follower.take_partial() {
+                    let _ = sink.line(&LogLine::merged(&rest));
+                }
                 return Ok(());
             }
             // The process can write its last lines after the read above and

@@ -324,7 +324,7 @@ struct EndsWriting {
 
 impl Processes for EndsWriting {
     fn start_time(&self, _pid: u32) -> Result<Start, PhaseError> {
-        write_file(&self.log, "one\nabcd\nlast\n");
+        write_file(&self.log, "one\nabcd\nlast");
         Ok(Start::Absent)
     }
 
