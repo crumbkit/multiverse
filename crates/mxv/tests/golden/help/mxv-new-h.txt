@@ -14,7 +14,7 @@ Options:
       --no-clone             Clone no ignored directory, such as node_modules/
       --manifest <FILE>      Copy FILE in as the workspace manifest
       --board-mount <MOUNT>  Update board mount BOARD:PATH when swept
-      --no-sweep             Without it, mxv archives merged workspaces and deletes their docker volumes
+      --no-sweep             Without it, a real run archives merged workspaces and deletes docker volumes
       --dry-run              Report what the command would change, and change nothing
   -h, --help                 Print help (see more with '--help')
 

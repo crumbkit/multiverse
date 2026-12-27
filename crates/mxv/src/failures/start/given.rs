@@ -62,7 +62,9 @@ impl From<Option<String>> for GivenRepo {
 impl GivenRepo {
     /// Returns the repository with the value `path`, or with one that the step
     /// leaves to the caller, and the folder and branch that the caller gave.
+    /// The step leaves out a value with a comma, at which `--repo` splits.
     pub(crate) fn at(self, path: Option<PathBuf>) -> Self {
+        let path = path.filter(|path| !path.to_string_lossy().contains(','));
         Self { path, ..self }
     }
 }

@@ -675,7 +675,7 @@ fn fetched(mirrors: &Path, origin: &str, address: Option<&str>) {
 fn an_origin_is_found_by_the_whole_last_part_of_its_path_once_a_person_fetched_it() {
     let dir = tempfile::tempdir().unwrap();
     let mirrors = dir.path().join("mirrors");
-    let named = |name: &str| RepoOrigin::fetched_named(name, &mirrors, &crate::git::Git).unwrap();
+    let named = |name: &str| RepoOrigin::fetched_named(name, &mirrors).unwrap();
     assert!(named("app").is_empty(), "no mirror is there yet");
     for (origin, address) in [
         ("github.com/b/app", Some("https://github.com/b/app")),
@@ -693,12 +693,6 @@ fn an_origin_is_found_by_the_whole_last_part_of_its_path_once_a_person_fetched_i
         // The address is another repository's, or one that mxv refuses.
         ("github.com/d/app", Some("https://github.com/d/other")),
         ("github.com/e/app", Some("ext::sh -c id")),
-        // No short form names an origin with a port of its own.
-        (
-            "https://github.com:8443/a/app",
-            Some("https://github.com:8443/a/app"),
-        ),
-        ("file:///srv/app", Some("file:///srv/app")),
     ] {
         fetched(&mirrors, origin, address);
     }
@@ -720,12 +714,52 @@ fn an_origin_is_found_by_the_whole_last_part_of_its_path_once_a_person_fetched_i
 fn a_lookup_among_more_than_a_thousand_directories_gives_no_answer() {
     let dir = tempfile::tempdir().unwrap();
     let mirrors = dir.path();
-    let find = || RepoOrigin::fetched_named("app", mirrors, &crate::git::Git);
+    let find = || RepoOrigin::fetched_named("app", mirrors);
     // The mirror directory and the host's are the first two of them.
     for owner in 0..998 {
         std::fs::create_dir_all(mirrors.join(format!("github.com/o{owner}"))).unwrap();
     }
     assert_eq!(find(), Some(Vec::new()));
     std::fs::create_dir(mirrors.join("github.com/last")).unwrap();
+    assert_eq!(find(), None);
+}
+
+#[test]
+fn an_origin_of_the_name_that_no_short_form_names_gives_no_answer() {
+    for origin in [
+        "https://github.com:8443/a/app",
+        "https://code/a/app",
+        "file:///srv/app",
+        "file:///srv/app.git",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fetched(
+            dir.path(),
+            "github.com/a/app",
+            Some("https://github.com/a/app"),
+        );
+        fetched(
+            dir.path(),
+            "github.com/a/other",
+            Some("https://github.com/a/other"),
+        );
+        fetched(dir.path(), origin, None);
+        let find = |name: &str| RepoOrigin::fetched_named(name, dir.path());
+        assert_eq!(find("app").unwrap(), ["github.com/a/app"], "{origin}");
+        let mirror = RepoOrigin::parse(origin).unwrap().mirror_in(dir.path());
+        crate::testing::git(&mirror, &["config", "mxv.origin", origin]);
+        assert_eq!(find("app"), None, "{origin}");
+        assert_eq!(find("other").unwrap(), ["github.com/a/other"], "{origin}");
+    }
+}
+
+#[test]
+fn a_config_that_git_cannot_read_is_not_one_without_an_address() {
+    let dir = tempfile::tempdir().unwrap();
+    fetched(dir.path(), "github.com/a/app", None);
+    let find = || RepoOrigin::fetched_named("app", dir.path());
+    assert_eq!(find(), Some(Vec::new()));
+    let mirror = dir.path().join("github.com/a/app.git");
+    crate::testing::write(mirror.join("config"), "[broken");
     assert_eq!(find(), None);
 }

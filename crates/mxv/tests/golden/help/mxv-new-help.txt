@@ -44,7 +44,7 @@ Options:
           Update board mount BOARD:PATH when swept
 
       --no-sweep
-          Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes
+          Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them
 
       --dry-run
           Report what the command would change, and change nothing

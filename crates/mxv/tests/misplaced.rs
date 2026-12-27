@@ -138,9 +138,13 @@ impl Setup {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        self.prepared(Command::new(env!("CARGO_BIN_EXE_mxv")).args(args))
+    }
+
+    /// Returns `command` with the directory and the variables of each run.
+    fn prepared(&self, command: Command) -> Command {
         let at = |name: &str| self.root().join(name);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mxv"))
-            .args(args)
+        let mut command = command
             .current_dir(self.here())
             .env_clear()
             .env("PATH", PATH)
@@ -170,7 +174,11 @@ impl Setup {
     }
 
     fn ran(&self, args: &[&str]) -> Ran {
-        let output = self.command(args).output().unwrap();
+        Self::finished(self.command(args))
+    }
+
+    fn finished(command: Command) -> Ran {
+        let output = command.output().unwrap();
         Ran {
             exit: output.status.code().unwrap(),
             stdout: String::from_utf8(output.stdout).unwrap(),
@@ -213,10 +221,12 @@ impl Setup {
     /// Runs the command of the step `help` in a shell, as a caller who copies
     /// it does.
     fn follow(&self, help: &str) -> Ran {
-        let line = help.strip_prefix("run `mxv ").unwrap();
+        let line = help.strip_prefix("run `").unwrap();
         let line = line.strip_suffix('`').unwrap();
-        let words: Vec<&str> = line.split(' ').collect();
-        self.ran(&words)
+        let programs = Path::new(env!("CARGO_BIN_EXE_mxv")).parent().unwrap();
+        let path = format!("{}:{PATH}", programs.display());
+        let shell = Command::new("/bin/sh").args(["-c", line]);
+        Self::finished(self.prepared(shell).env("PATH", path))
     }
 }
 
@@ -624,7 +634,7 @@ fn a_repo_value_that_names_a_fetched_origin_is_refused_with_its_short_form() {
 fn a_repo_value_that_names_nothing_says_what_repo_takes() {
     let setup = Setup::fetched(&["acme/widget"]);
     let none = format!(
-        "{PASS_A_PATH}, or an origin such as github.com/<OWNER>/<NAME>; mxv has fetched no origin named \"nothing\""
+        "{PASS_A_PATH}, or an origin such as github.com/<OWNER>/<NAME>; mxv has fetched no origin named \"nothing\" whose address you gave it"
     );
     for args in [
         &["new", "fix-login", "--repo", "nothing", "--no-sweep"][..],
@@ -757,4 +767,98 @@ fn each_example_of_new_names_a_repository_that_every_directory_reaches() {
         }
         setup.done(&[&["new"], words.as_slice()].concat());
     }
+}
+
+#[test]
+fn a_step_with_a_quoted_path_runs_in_a_shell() {
+    let setup = Setup::fetched(&["acme/widget"]);
+    let origin = setup.root().join("origins/acme/widget.git");
+    let origin = origin.display().to_string();
+    for (name, folder) in [("one", "my repo"), ("two", "jane's"), ("three", "$(false)")] {
+        git(&setup.here(), &["clone", "--quiet", &origin, folder]);
+        let refused = setup.ran(&["new", name, folder, "--as", "app"]);
+        let followed = setup.follow(refused.helps()[0]);
+        assert_eq!(followed.exit, 0, "{folder}: {}", followed.stderr);
+    }
+}
+
+#[test]
+fn a_mirror_whose_address_cannot_be_read_leaves_the_refusal_as_it_was() {
+    let setup = Setup::fetched(&["acme/widget", "zed/widget"]);
+    fs::write(setup.mirror("acme/widget").join("config"), "[broken").unwrap();
+    setup.unchanged(&["new", "fix-login", "widget"]);
+    setup.helps(
+        &["new", "fix-login", "--repo", "widget", "--no-sweep"],
+        &[PASS_A_PATH],
+    );
+}
+
+#[test]
+fn an_origin_without_a_short_form_leaves_the_refusal_as_it_was() {
+    let setup = Setup::fetched(&["acme/widget"]);
+    let mirrors = setup.root().join("data/mxv/mirrors");
+    let ported = mirrors.join("git.example.com%3A8443/acme");
+    fs::create_dir_all(&ported).unwrap();
+    // The mirror of an origin with a port, as a fetch of it leaves it.
+    let copy = |name: &str| {
+        let to = ported.join(format!("{name}.git"));
+        let from = setup.mirror("acme/widget").display().to_string();
+        git(
+            &setup.root(),
+            &[
+                "clone",
+                "--quiet",
+                "--bare",
+                &from,
+                &to.display().to_string(),
+            ],
+        );
+        let address = format!("https://git.example.com:8443/acme/{name}");
+        git(&to, &["config", "mxv.origin", &address]);
+        fs::write(to.join("FETCH_HEAD"), "").unwrap();
+    };
+    copy("widget");
+    copy("ported");
+    for word in ["widget", "ported"] {
+        setup.unchanged(&["new", "fix-login", word]);
+        setup.helps(
+            &["new", "fix-login", "--repo", word, "--no-sweep"],
+            &[PASS_A_PATH],
+        );
+    }
+}
+
+#[test]
+fn a_value_with_a_comma_is_left_to_the_caller_because_repo_splits_it() {
+    let setup = Setup::fetched(&["acme/widget"]);
+    let owner = setup.mirror("a%2Cb/thing");
+    fs::create_dir_all(owner.parent().unwrap()).unwrap();
+    fs::rename(setup.mirror("acme/widget"), &owner).unwrap();
+    git(
+        &owner,
+        &["config", "mxv.origin", "https://github.com/a,b/thing"],
+    );
+    setup.first(
+        &["fix-login", "thing"],
+        "fix-login --repo <PATH|ORIGIN> --no-sweep",
+    );
+}
+
+#[test]
+fn a_branch_before_a_comma_list_gets_no_step_like_one_before_several_words() {
+    let setup = Setup::fetched(&["acme/widget", "acme/gadget"]);
+    for words in [&["widget,gadget"][..], &["widget", "gadget"]] {
+        let args = [&["new", "fix-login", "--branch", "topic"], words].concat();
+        setup.unchanged(&args);
+    }
+}
+
+#[test]
+fn the_help_of_no_sweep_is_true_for_a_dry_run() {
+    let setup = Setup::new();
+    let page = setup.ran(&["new", "-h"]).stdout;
+    let line = page.lines().find(|line| line.contains("--no-sweep"));
+    assert!(line.unwrap().contains("Without it, a real run "), "{page}");
+    let page = setup.ran(&["new", "--help"]).stdout;
+    assert!(page.contains("a dry run only names them"), "{page}");
 }

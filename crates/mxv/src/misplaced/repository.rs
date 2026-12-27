@@ -52,7 +52,7 @@ impl Named {
                 Err(_) => return None,
             }
         }
-        let mut origins = RepoOrigin::fetched_named(word, mirrors, &Git)?;
+        let mut origins = RepoOrigin::fetched_named(word, mirrors)?;
         origins.retain(|origin| plain(origin));
         Some(match origins.len() {
             0 => Self::Nothing,
@@ -86,15 +86,18 @@ pub(super) fn offer(
             String::new()
         };
         let offered = origins.iter().take(MOST_ORIGINS);
+        let mut calls: Vec<Call> = offered
+            .map(|origin| call(vec![Some(PathBuf::from(origin))]))
+            .collect();
+        // Two origins that no step can name leave the same step.
+        calls.dedup();
         return Offer {
             choose: Some(format!(
                 "choose the repository that you mean, because mxv has fetched {} origins named {}{more}",
                 origins.len(),
                 in_quotes(&word.display())
             )),
-            calls: offered
-                .map(|origin| call(vec![Some(PathBuf::from(origin))]))
-                .collect(),
+            calls,
         };
     }
     call(named.iter().map(Named::value).collect()).into()
@@ -125,12 +128,17 @@ pub(super) fn after_the_name(line: &Line<'_>, mirrors: &Path) -> Option<Offer> {
     parse_name(text(name)?).ok()?;
     let mut typed = vec!["mxv", "new", text(name)?];
     // A `--branch` applies to the `--repo` before it, so a lone word comes
-    // before each option, and each of several words stays in its place.
-    if let [word] = words {
-        typed.extend(["--repo", text(word)?]);
+    // before each option, and each of several words stays in its place. A
+    // comma list is several words.
+    let lone = match words {
+        [word] if !text(word)?.contains(',') => Some(*word),
+        _ => None,
+    };
+    if let Some(word) = lone {
+        typed.extend(["--repo", text(&word)?]);
     }
     for (at, word) in line.words.iter().enumerate() {
-        if at == *name || at == line.command || words == [at] {
+        if at == *name || at == line.command || lone == Some(at) {
             continue;
         }
         if words.contains(&at) {

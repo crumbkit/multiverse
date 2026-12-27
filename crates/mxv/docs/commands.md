@@ -77,7 +77,7 @@ New holds the workspace's lock from before it writes the record until it has cop
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
-- `--no-sweep`: Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes
+- `--no-sweep`: Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them
 - `--dry-run`: Report what the command would change, and change nothing
 
 ### Examples

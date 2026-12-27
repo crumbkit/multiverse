@@ -404,6 +404,8 @@ multiverse/src/mirror.rs | value | 1 | path
 multiverse/src/mirror.rs | value | 1 | self.url
 multiverse/src/mirror.rs | value | 1 | short
 multiverse/src/mirror.rs | value | 1 | stem
+multiverse/src/mirror/short_form.rs | value | 1 | encoded(name)
+multiverse/src/mirror/short_form.rs | value | 1 | wanted
 multiverse/src/name.rs | name | 1 | self.0
 multiverse/src/name.rs | value | 1 | self.0.display()
 multiverse/src/needs/check.rs | name | 2 | self.check
@@ -1344,6 +1346,7 @@ mxv/src/grants/waiting.rs | name | 1 | workspace
 mxv/src/grants/waits.rs | name | 1 | asked.variable
 mxv/src/grants/waits.rs | words | 1 | reads(asked, outside)
 mxv/src/grants/waits.rs | words | 1 | words
+mxv/src/misplaced/repository.rs | words | 1 | more
 mxv/src/mysql.rs | words | 1 | multiverse::serve_mysql(&server)
 mxv/src/mysql.rs | words | 1 | what
 mxv/src/needed.rs | words | 1 | printable(reason)

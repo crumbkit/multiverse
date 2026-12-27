@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{LOCAL, RepoOrigin, encoded, fetched_at};
-use crate::backend::Backend;
+use crate::git::chosen_address;
 use crate::repo_url::decoded;
 
 /// The most directories that [`RepoOrigin::fetched_named`] lists.
@@ -32,28 +32,25 @@ impl RepoOrigin {
     /// `name`, such as `github.com/acme/app` for `app`, in name order. It
     /// counts only an origin whose mirror below `mirrors` finished a fetch and
     /// records an address that a person chose for it. It takes no lock,
-    /// contacts no origin, and asks `backend` for the address of each mirror
-    /// of the name.
+    /// contacts no origin, and runs one `git config` for each mirror of the
+    /// name.
     ///
     /// It returns `None` when it cannot tell: a directory or an address cannot
-    /// be read, or the mirrors lie in more than 1,000 directories.
+    /// be read, the mirrors lie in more than 1,000 directories, or one of
+    /// the origins has no short form, as one with a port or a path on this
+    /// machine, so the others are not all of them.
     #[must_use]
-    pub fn fetched_named(
-        name: &str,
-        mirrors: &Path,
-        backend: &impl Backend,
-    ) -> Option<Vec<String>> {
+    pub fn fetched_named(name: &str, mirrors: &Path) -> Option<Vec<String>> {
         let mut named = Vec::new();
         for mirror in mirrors_named(name, mirrors)? {
             if fetched_at(&mirror).is_none() {
                 continue;
             }
-            let Some(short) = Self::short_form_of_mirror(&mirror, mirrors) else {
+            let Some(address) = chosen_address(&mirror).ok()? else {
                 continue;
             };
-            let chosen = backend.mirror_origin(&mirror).ok()?;
-            let origin = chosen.and_then(|address| Self::parse(&address).ok());
-            if origin.is_some_and(|origin| mirrors.join(origin.key()) == mirror) {
+            let short = Self::short_form_of_mirror(&mirror, mirrors)?;
+            if Self::parse(&address).is_ok_and(|origin| mirrors.join(origin.key()) == mirror) {
                 named.push(short);
             }
         }
@@ -62,13 +59,15 @@ impl RepoOrigin {
     }
 }
 
-/// Returns the mirrors below `mirrors` whose origin's path ends in `name`,
-/// without those of origins that are paths on this machine, or `None` when a
-/// directory cannot be read or there are more than [`MOST_DIRECTORIES`]. It
+/// Returns the mirrors below `mirrors` whose origin's path ends in `name`, or
+/// `None` when a directory cannot be read or there are more than [`MOST_DIRECTORIES`]. It
 /// follows no symbolic link, because mxv makes none there.
 fn mirrors_named(name: &str, mirrors: &Path) -> Option<Vec<PathBuf>> {
     // Only a mirror's directory ends in `.git`, as `directory` ensures.
     let wanted = format!("{}.git", encoded(name));
+    // The key of a path keeps the path's own `.git`.
+    let wanted_local = format!("{wanted}.git");
+    let local = mirrors.join(LOCAL);
     let mut found = Vec::new();
     if !mirrors.try_exists().ok()? {
         return Some(found);
@@ -86,11 +85,10 @@ fn mirrors_named(name: &str, mirrors: &Path) -> Option<Vec<PathBuf>> {
                 continue;
             }
             let (path, name) = (entry.path(), entry.file_name());
-            if name == wanted.as_str() {
-                found.push(path);
-            } else if !name.to_string_lossy().ends_with(".git")
-                && !(dir == mirrors && name == LOCAL)
+            if name == wanted.as_str() || name == wanted_local.as_str() && path.starts_with(&local)
             {
+                found.push(path);
+            } else if !name.to_string_lossy().ends_with(".git") {
                 left.push(path);
             }
         }

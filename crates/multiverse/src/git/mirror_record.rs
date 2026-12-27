@@ -26,6 +26,24 @@ pub(super) fn recorded(mirror: &Path) -> Result<Option<String>, Error> {
     Ok((found.status.success() && !url.is_empty()).then_some(url))
 }
 
+/// Returns the URL that the config of `mirror` records, or `None` when the
+/// config is readable and records none. Unlike [`recorded`], it fails when git
+/// cannot read the config, so the caller can tell the two apart.
+pub(crate) fn chosen_address(mirror: &Path) -> Result<Option<String>, Error> {
+    let found = run_in_mirror(
+        mirror,
+        ["config", "--get", MIRROR_ORIGIN_KEY],
+        "config",
+        LOCAL_DEADLINE,
+    )?;
+    // git exits with 1 for a key that the config lacks.
+    if found.status.code() == Some(1) {
+        return Ok(None);
+    }
+    let url = trimmed(&found.ok("config", mirror)?);
+    Ok((!url.is_empty()).then_some(url))
+}
+
 /// Records `url`, without a password, as the address that a later fetch of the
 /// short form uses. Only an address that the person chose comes here.
 pub(super) fn record(mirror: &Path, url: &GitRemote) -> Result<(), Error> {

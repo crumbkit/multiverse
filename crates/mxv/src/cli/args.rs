@@ -50,10 +50,10 @@ pub(crate) struct NewArgs {
     #[arg(long, value_name = "MOUNT", value_parser = board_mount, action = clap::ArgAction::Append, value_delimiter = ',')]
     pub(crate) board_mount: Vec<multiverse::BoardMount>,
 
-    /// Without it, mxv archives merged workspaces and deletes their docker volumes
+    /// Without it, a real run archives merged workspaces and deletes docker volumes
     #[arg(
         long,
-        long_help = "Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes"
+        long_help = "Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them"
     )]
     pub(crate) no_sweep: bool,
 

@@ -111,7 +111,7 @@ fn refused(error: &crumbkit::Error, words: &[&Path]) -> Option<usize> {
 /// knows.
 fn nothing_named(word: &Path) -> Recovery {
     Recovery::hint(format!(
-        "pass --repo the path of a git repository that has a working tree, or an origin such as github.com/<OWNER>/<NAME>; mxv has fetched no origin named {}",
+        "pass --repo the path of a git repository that has a working tree, or an origin such as github.com/<OWNER>/<NAME>; mxv has fetched no origin named {} whose address you gave it",
         in_quotes(&word.display())
     ))
 }
