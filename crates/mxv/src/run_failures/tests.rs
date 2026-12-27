@@ -617,10 +617,10 @@ fn a_repository_whose_need_names_another_ssh_user_is_added_by_its_need_alone() {
         "deploy@github.com:acme/auth.git",
         "ssh://%67it@github.com/acme/auth",
     ] {
-        let one = ("AUTH_URL", Some(needed(url)));
-        assert_eq!(only(binds_steps("drive", &[one.clone()])), by_need, "{url}");
+        let one = [("AUTH_URL", Some(needed(url)))];
+        assert_eq!(only(binds_steps("drive", &one)), by_need, "{url}");
         for other in [AUTH, "https://github.com/acme/auth"] {
-            let binds = [one.clone(), ("AUTH_PORT", Some(needed(other)))];
+            let binds = [one[0].clone(), ("AUTH_PORT", Some(needed(other)))];
             assert_eq!(only(binds_steps("drive", &binds)), by_need, "{url} {other}");
         }
     }
