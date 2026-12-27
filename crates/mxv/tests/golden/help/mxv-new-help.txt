@@ -16,14 +16,14 @@ Usage: mxv new [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
-          The workspace's name, which also names its directory and each new branch
+          The name of the workspace, its directory and each new branch
 
 Options:
       --repo <PATH|ORIGIN>
-          A git repository, a directory in it, or an origin URL; repeat it or use commas
+          A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it or --from. Repeat it or use commas
 
       --as <FOLDER>
-          The folder of the --repo before it, which defaults to the repository's name
+          The folder of the --repo before it, by default the repository's name
 
       --branch <BRANCH>
           Start on this branch of the origin of the --repo before it, instead of on a new branch
@@ -44,7 +44,7 @@ Options:
           Update board mount BOARD:PATH when swept
 
       --no-sweep
-          Archive no merged workspace first
+          Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them
 
       --dry-run
           Report what the command would change, and change nothing
@@ -68,11 +68,8 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
-  mxv new triage --repo app --dry-run
-          Print the workspace that a checkout of the repository app would get
-
-  mxv new triage --repo app --repo web --dry-run
-          Print the workspace that checkouts of the repositories app and web would get
+  mxv new triage --repo github.com/acme/app --dry-run
+          Print the workspace that a checkout of the origin github.com/acme/app would get
 
 Columns:
   name           The workspace's name, which is also the name of its directory.

@@ -11,12 +11,6 @@ workspace may need to act on.
   `--all`. `total` counts every finding, and `truncated` says whether any are
   left out. A script that reads every finding passes `--all`.
 
-### Added
-
-- On Floci, `mxv up` creates the declared roles, so an app no longer creates its
-  role itself.
-  - multiverse: `ProvisionSpec::roles` is new.
-
 ### Changed
 
 - The text of `mxv list`, `mxv schemas list`, `mxv commands list`,
@@ -28,6 +22,34 @@ workspace may need to act on.
   table. `mxv commands list` prints one row for each group of commands, and
   `--all` one row for each command.
 - `mxv self usage` takes `--limit` and `--all`.
+- mxv recognises more coding agents by their environment, so `mxv up`,
+  `restart`, `grant`, `preflight`, `proxy install` and `proxy trust` ask no
+  question in their shells.
+
+## [0.24.0] - 2026-12-27
+
+### Added
+
+- On Floci, `mxv up` creates the roles that an `sts` service declares, so an app
+  no longer creates its role itself.
+  - multiverse: `ProvisionSpec::roles` is new.
+- mxv: the refusal of a repository or a workspace's name in the wrong place
+  prints the command with the name in the right place, such as
+  `mxv new fix-login --repo github.com/acme/widget --no-sweep`. It covers an
+  extra word after `mxv new NAME`, `mxv status` and `mxv archive`, and a bare
+  name as the `--repo` of `mxv new` and `mxv add`.
+  - multiverse: `RepoOrigin::fetched_named` is new.
+
+### Changed
+
+- mxv: the examples of `mxv new` and `mxv add` name an origin, which works from
+  any directory, and `mxv new -h` says that it needs `--repo` or
+  `--from`, and what a run without `--no-sweep` does to merged workspaces.
+
+### Fixed
+
+- mxv: `mxv logs --follow` prints the lines that a process writes just before it
+  ends, also a last line without a line break. It could leave them out.
 
 ## [0.23.0] - 2026-12-27
 

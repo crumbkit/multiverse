@@ -16,6 +16,7 @@ use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::add::{Given, unfinished};
 use crate::failures::start::{Given as StartGiven, StartFailure};
+use crate::misplaced;
 use crate::processes;
 use crate::rows::NewRow;
 use crate::run_failures::RunFailure;
@@ -128,7 +129,9 @@ pub(crate) fn add_with_warnings(
     }
     let outcome = workspaces
         .add(&name, &repo, mode, manifest.as_ref())
-        .map_err(MxvFailure::from)?;
+        .map_err(|error| {
+            misplaced::value::of_add(MxvFailure::from(error).into(), environment, args, &given)
+        })?;
     let mut not_listed = None;
     let workspace = match outcome {
         AddOutcome::Added(workspace) | AddOutcome::Planned(workspace) => workspace,

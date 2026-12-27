@@ -39,6 +39,7 @@ mod tests;
 mod unpushed;
 
 pub(crate) use ignored::{ignores_folders, tracks_in_any_case};
+pub(crate) use mirror_record::chosen_address;
 use modules::module_dirs;
 use run::{
     Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_sealed,

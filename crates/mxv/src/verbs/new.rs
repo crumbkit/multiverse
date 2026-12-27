@@ -17,6 +17,7 @@ use crate::cli::NewArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::start::{Given, StartFailure};
+use crate::misplaced;
 use crate::processes;
 use crate::rows::NewRow;
 use crate::run_failures::RunFailure;
@@ -138,8 +139,20 @@ impl Copied {
     }
 }
 
-/// Creates the workspace that `args` names, or plans it on a dry run.
+/// Creates the workspace that `args` names, or plans it on a dry run. The
+/// refusal of a `--repo` that names no repository names the one that the
+/// caller means, when mxv can tell.
 pub(crate) fn new(
+    output: &Run,
+    environment: &Environment,
+    args: &NewArgs,
+) -> Result<NewRow, crumbkit::Error> {
+    create(output, environment, args)
+        .map_err(|error| misplaced::value::of_new(error, environment, args, output.is_dry_run()))
+}
+
+/// Creates or plans the workspace, as [`new`] does.
+fn create(
     output: &Run,
     environment: &Environment,
     args: &NewArgs,

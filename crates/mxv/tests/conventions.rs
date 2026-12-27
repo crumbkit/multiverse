@@ -26,7 +26,8 @@
 //! every machine. The default root under the temporary `XDG_DATA_HOME`
 //! would change the width of the table's columns, because crumbkit-test
 //! measures them before it replaces that path with its placeholder. `new`
-//! runs as a dry run, so the examples fetch nothing.
+//! runs as a dry run, which makes no workspace. It fetches the origins that its
+//! examples name, which git reads from `app` and `web`.
 //!
 //! The process verbs `up`, `restart` and `logs` need a live checkout with
 //! an `mxv.toml` and start real processes, so their examples do not run
@@ -107,7 +108,7 @@ use mxv::{
 };
 use tempfile::TempDir;
 
-use crate::fixture::{ENV, Repositories, repositories};
+use crate::fixture::{Repositories, repositories};
 use crate::support::{git, repository};
 
 /// The reason that a code of the container verbs is unprovoked here.
@@ -381,12 +382,12 @@ const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[
     ),
 ]);
 /// Returns the settings that run the built binary in a fresh copy of the
-/// repositories at `path`, with the XDG state of `tests/fixtures/xdg`.
-fn examples(path: &str) -> Examples<'_> {
+/// `repositories`, with the XDG state of `tests/fixtures/xdg`.
+fn examples(repositories: &Repositories) -> Examples<'_> {
     Examples::new(env!("CARGO_BIN_EXE_mxv"), "tests/golden/examples")
-        .env(ENV)
+        .env(repositories.env)
         .xdg("tests/fixtures/xdg")
-        .fresh_dir(path)
+        .fresh_dir(&repositories.path)
         .allow(ALLOW)
 }
 
@@ -1319,7 +1320,7 @@ fn fixtures() -> Fixtures {
 impl Fixtures {
     /// Returns the suite of the `mxv` command.
     fn suite(&self) -> Suite<'_> {
-        let examples = examples(&self.repositories.path);
+        let examples = examples(&self.repositories);
         let recoveries = Recoveries::lists(examples, ALL_CODES)
             .starts(&self.starts)
             .unprovoked(UNPROVOKED);

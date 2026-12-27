@@ -24,6 +24,7 @@ mod exec;
 mod failures;
 mod formats;
 mod grants;
+mod misplaced;
 mod mysql;
 mod needed;
 mod needs;
@@ -198,6 +199,7 @@ where
 {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     let word = command_word(&args).map(ToOwned::to_owned);
+    misplaced::remember(environment);
     let (cli, mut output) = match crumbkit::parse_from::<Cli>(&TOOL, args) {
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit_code(),

@@ -68,30 +68,24 @@ New holds the workspace's lock from before it writes the record until it has cop
 
 ### Arguments
 
-- `<NAME>`: The workspace's name, which also names its directory and each new branch. Required.
-- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin URL; repeat it or use commas. Takes more than one value.
-- `--as <FOLDER>`: The folder of the --repo before it, which defaults to the repository's name. Takes more than one value.
+- `<NAME>`: The name of the workspace, its directory and each new branch. Required.
+- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it or --from. Repeat it or use commas. Takes more than one value.
+- `--as <FOLDER>`: The folder of the --repo before it, by default the repository's name. Takes more than one value.
 - `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
 - `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
 - `--from <PATH|ORIGIN>`: Check out the repository, then each repository that the `[workspace]` table of its `mxv.toml` lists, in the order listed
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
-- `--no-sweep`: Archive no merged workspace first
+- `--no-sweep`: Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them
 - `--dry-run`: Report what the command would change, and change nothing
 
 ### Examples
 
-Print the workspace that a checkout of the repository app would get.
+Print the workspace that a checkout of the origin github.com/acme/app would get.
 
 ```sh
-mxv new triage --repo app --dry-run
-```
-
-Print the workspace that checkouts of the repositories app and web would get.
-
-```sh
-mxv new triage --repo app --repo web --dry-run
+mxv new triage --repo github.com/acme/app --dry-run
 ```
 
 ### Columns
@@ -130,7 +124,7 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `--repo <PATH|ORIGIN>`: The git repository to check out, any directory inside it, or an origin URL
+- `--repo <PATH|ORIGIN>`: A path in a git repository or an origin such as github.com/acme/web
 - `--as <FOLDER>`: The checkout's folder, which defaults to the repository's name
 - `--branch <BRANCH>`: Start on this branch of the origin of --repo, instead of on a new branch
 - `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of --repo
@@ -145,10 +139,10 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
 
 ### Examples
 
-Print the checkout that adding the repository web to the workspace triage would make.
+Print the checkout that adding the origin github.com/acme/web to the workspace triage would make.
 
 ```sh
-mxv add -w triage --repo web --dry-run
+mxv add -w triage --repo github.com/acme/web --dry-run
 ```
 
 ### Columns

@@ -12,9 +12,11 @@
 # branch runs `RELEASED_SHAPES=freeze cargo test -p mxv released` and commits
 # the files that it changes under crates/mxv/tests. The released shape check
 # of crates/mxv/tests/conventions.rs then compares each later schema with
-# the schemas of that release (crumbkit's KIT-4). A new required field, or a
-# new key of mxv.toml or config.toml, needs a dated entry in
-# crates/mxv/tests/released-breaks.json, which the failed test prints.
+# the schemas of that release (crumbkit's KIT-4). In
+# crates/mxv/tests/released-breaks.json, a removed, renamed or retyped field,
+# a new required field, or a new key of mxv.toml or config.toml needs a dated
+# entry, and the id of a new document stands under `unreleased` until a release
+# holds it. The failed test prints what to add.
 #
 # mxv has no Windows build, because phase supervises an app's processes with
 # Unix process groups and signals, and reads the process table only on macOS

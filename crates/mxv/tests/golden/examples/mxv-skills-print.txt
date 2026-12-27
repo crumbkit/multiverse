@@ -13,7 +13,8 @@ Create a workspace when a task changes code, or runs an app that another
 session may run too. A task that only reads needs none.
 
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
-repository. Each is a folder in the workspace.
+repository. Each is a folder in the workspace. PATH can be
+`github.com/acme/app` too.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
 `mxv new NAME --from PATH` also checks out each repository that the
 `[workspace]` table of its committed `mxv.toml` lists.
@@ -101,9 +102,9 @@ When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `
 
 ## Find everything else
 
-`mxv commands list --all` lists every command, and `mxv <command> --help`
-describes one. `--json` prints JSON, and `mxv schemas list` and
-`mxv schemas show <ID>` describe its documents. Before you write `mxv.toml`,
+`mxv commands list --all` lists every command; `mxv <command> --help`
+describes one. `--json` prints JSON, which `mxv schemas list --all` and
+`mxv schemas show <ID>` describe. Before you write `mxv.toml`,
 read `mxv schemas show mxv/manifest/v1`.
 
 ## Stable names for HTTP ports

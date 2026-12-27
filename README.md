@@ -19,7 +19,8 @@ The repository holds four crates:
 ## Quick start
 
 `mxv` builds with `cargo install --path crates/mxv`. A workspace starts
-from local clones that each have a remote named `origin`:
+from local clones that each have a remote named `origin`, or from origins such
+as `github.com/acme/app`:
 
 ```sh
 mxv new reading-list --repo ~/src/app   # fetch origin, branch reading-list from origin/main
@@ -45,19 +46,18 @@ mxv keeps its records, how mxv measures and frees disk space, and the
 variables it reads.
 
 multiverse is under construction. A workspace holds one or more
-repositories, and `mxv new --repo api --repo web` or `mxv add` gives it
-several. `mxv archive` puts a workspace away and `mxv restore` rebuilds it
-at the same commits, with the uncommitted work, the stashes, the other
-local branches, the tags that origin lacks and the commits that no branch
-reaches put back as they were. `mxv list` lists broken records first, each
-with the command that repairs it, and `mxv repair NAME` repairs the
-archives that a stopped archive or restore left behind. `mxv repair --orphans`
-lists what no record names. It deletes the run files and run records among
-it after phase stops what they name, and the service data, such as a
-PostgreSQL cluster, of a workspace that no record holds, deletes the archive
-leftovers only with
-`--delete-aside`, and deletes the docker volumes of an unknown workspace id
-only with `--delete-volumes`.
+repositories, and `mxv new triage --repo ~/src/api --repo ~/src/web` or `mxv
+add` gives it several. `mxv archive` puts a workspace away and `mxv restore`
+rebuilds it at the same commits, with the uncommitted work, the stashes, the
+other local branches, the tags that origin lacks and the commits that no
+branch reaches put back as they were. `mxv list` lists broken records first,
+each with the command that repairs it, and `mxv repair NAME` repairs the
+archives that a stopped archive or restore left behind. `mxv repair
+--orphans` lists what no record names. It deletes the run files and run
+records among it after phase stops what they name, and the service data,
+such as a PostgreSQL cluster, of a workspace that no record holds, deletes
+the archive leftovers only with `--delete-aside`, and deletes the docker
+volumes of an unknown workspace id only with `--delete-volumes`.
 
 ## Licence
 
