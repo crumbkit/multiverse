@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::question::Question;
+
 /// Writes `text` to the file at `path`, as a person editing a config file
 /// by hand would.
 pub(crate) fn write(path: impl AsRef<Path>, text: impl AsRef<[u8]>) {
@@ -46,11 +48,14 @@ impl Answers {
         }
     }
 
-    /// Asks `question` through [`crate::ask_to`] and reports the answer.
-    pub(crate) fn ask(&mut self, question: &str) -> bool {
-        let mut sink =
-            crumbkit::Sink::with_input(std::io::sink(), &mut self.shown, &mut self.replies, true);
-        crate::ask_to(&mut self.run, &mut sink, question)
+    /// Asks `question` through [`crate::answered`] and reports the answer.
+    pub(crate) fn ask(&mut self, question: impl Into<Question>) -> bool {
+        crate::answered(
+            &mut self.run,
+            &mut self.shown,
+            &mut self.replies,
+            &question.into(),
+        )
     }
 
     /// Returns what the questions showed on the terminal.

@@ -179,8 +179,8 @@ impl Runs {
         let id = super::saved_workspace_id(store, &workspace.name)?;
         workspace.id = Some(id.clone());
         match self.ask_of(workspace, &id, manifest, &selected.units)? {
-            Ok(None) => {}
-            Ok(Some(permissions)) => {
+            Ok((None, _)) => {}
+            Ok((Some(permissions), _)) => {
                 let secrets = self.secret_granting(&id, workspace, manifest, starting.names);
                 return Ok(BuildEnd::NotGranted {
                     permissions,

@@ -1,40 +1,50 @@
-//! The lines that the list and the questions print for what each set of
-//! repositories waits for.
+//! The short lines that the list, the questions and the refusal print for what
+//! each set of repositories waits for: one for each unit that would leave the
+//! sandbox, then one for each secret, then one for each write.
 
 use multiverse::phase::GrantPlace;
 use multiverse::{AskedSecret, in_quotes, printable};
 
 use super::waits::Waits;
 use crate::archive::counted;
-use crate::failures::shown;
 
 /// The line that says how far an approval of a task goes, because the approval
 /// names neither the program of the task nor its arguments.
-const EVERY_RUN: &str = "  an approval of a task covers every run of it, by anyone in the workspace and with any arguments";
+pub(super) const EVERY_RUN: &str = "an approval of a task covers every run of it, by anyone in the workspace and with any arguments";
 
 /// The lines of several sets of repositories.
 #[derive(Debug, Default)]
 pub(super) struct Entries {
-    /// The lines of each set, in order, each indented by two spaces at least.
+    /// The lines of each set, in order, without a space before them.
     pub(super) lines: Vec<Vec<String>>,
-    /// The number of secrets that have a line of their own.
+    /// The number of secrets that mxv would read, each counted once.
     pub(super) secrets: usize,
+    /// The number of secrets that units would receive without a line that says
+    /// where mxv reads them.
+    pub(super) receives: usize,
+    /// The number of writes.
+    pub(super) writes: usize,
 }
 
 impl Entries {
-    /// Returns the lines of `waits`: for each set of repositories what each
-    /// unit asks for beyond its permission grant, and then each secret in the
-    /// units' start order. A secret that an earlier set has too stands there
-    /// alone, and the later set gives the number of them for each unit. A set with a
-    /// task's secret ends with [`EVERY_RUN`].
+    /// Returns the lines of `waits`. A secret that an earlier set has too stands
+    /// there alone, and the later set gives the number of them for each unit. The
+    /// secrets of a set with a task's secret end with [`EVERY_RUN`].
     pub(super) fn of(waits: &[Waits]) -> Self {
         let mut entries = Self::default();
         // Each secret with a line, and the name of the set that has it.
         let mut listed: Vec<(&AskedSecret, &str)> = Vec::new();
         for waits in waits {
-            let growth = waits.growth().map(multiverse::phase::Growth::lines);
-            let growth = growth.unwrap_or_default();
-            let mut lines: Vec<String> = growth.iter().map(|line| printable(line)).collect();
+            let units = waits.asked_units();
+            let leaves = units.iter().filter(|unit| unit.outside);
+            let mut lines: Vec<String> = leaves
+                .map(|unit| {
+                    format!(
+                        "{} would run outside the sandbox, with everything your account can reach",
+                        unit.unit
+                    )
+                })
+                .collect();
             let mut above: Vec<(&str, Vec<(String, usize)>)> = Vec::new();
             let mut added = Vec::new();
             for asked in waits.secrets() {
@@ -60,6 +70,23 @@ impl Entries {
             if waits.secrets().any(|asked| asked.consumer.task().is_some()) {
                 lines.push(EVERY_RUN.to_owned());
             }
+            for unit in &units {
+                for name in waits.received(unit) {
+                    lines.push(format!("{} receives the secret {name}", unit.unit));
+                    entries.receives = entries.receives.saturating_add(1);
+                }
+            }
+            for unit in &units {
+                for write in &unit.writes {
+                    lines.push(format!(
+                        "{} writes {}, {}",
+                        unit.unit,
+                        in_quotes(&write.path),
+                        write.reason.words()
+                    ));
+                    entries.writes = entries.writes.saturating_add(1);
+                }
+            }
             listed.extend(added);
             entries.lines.push(lines);
         }
@@ -70,8 +97,8 @@ impl Entries {
 
 /// Reports whether `asked`, of one set of repositories, is the secret `listed`
 /// of another: the same unit of the same checkout reads the same reference
-/// into the same variable, and needs it or not as the line says. Units of two workspace manifests, and units whose
-/// checkout is not known, are different ones.
+/// into the same variable, and needs it or not. Units of two workspace manifests,
+/// and units whose checkout is not known, are different ones.
 fn shared(listed: &AskedSecret, asked: &AskedSecret) -> bool {
     matches!(asked.from, Some(GrantPlace::Checkout(_)))
         && listed.same_read(asked)
@@ -101,29 +128,21 @@ fn listed_above(name: &str, units: &[(String, usize)]) -> String {
         .map(|(unit, count)| format!("{count} for {unit}"))
         .collect();
     format!(
-        "  and the {} listed above for {}: {}",
+        "and the {} listed above for {}: {}",
         counted(count, "secret", "secrets"),
         in_quotes(name),
         units.join("; ")
     )
 }
 
-/// Returns the line of `asked`, which names no value: its unit or task, whether that
-/// runs `outside` the sandbox, its variable, where the value comes from and the file that says so. The unit, the
-/// task and the variable are validated names.
+/// Returns the line of `asked`, which names no value: its unit or task, whether
+/// that runs `outside` the sandbox, its variable and where the value comes from.
+/// The unit, the task and the variable are validated names.
 fn line(asked: &AskedSecret, outside: bool) -> String {
-    let without = if asked.required {
-        ""
-    } else if asked.consumer.task().is_some() {
-        "; it runs without it"
-    } else {
-        "; it starts without it"
-    };
     format!(
-        "  {} {} from {}, as {} says{without}",
+        "{} {} from {}",
         reads(asked, outside),
         asked.variable,
-        printable(&asked.source.granted_words()),
-        in_quotes(&shown(&asked.file))
+        printable(&asked.source.granted_words())
     )
 }

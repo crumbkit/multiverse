@@ -20,6 +20,7 @@ use super::{Context, Started};
 use crate::admission::Deadband;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::grants::Waits;
 use crate::run_failures::RunFailure;
 
 #[cfg(test)]
@@ -153,15 +154,15 @@ impl Building {
                 permissions,
                 secrets,
             } => {
-                let start = context.starting();
-                let refused = RunFailure::not_granted(
-                    &workspace,
-                    &permissions,
-                    secrets.as_ref(),
-                    false,
-                    start,
+                let waits = Waits::refused(
+                    &context.runs,
+                    &context.workspace,
+                    manifest,
+                    permissions,
+                    secrets,
                 );
-                return Err(refused.into());
+                let start = context.starting();
+                return Err(RunFailure::not_granted(&workspace, &waits, false, start).into());
             }
         };
         let interrupted = self.admission.interrupted();

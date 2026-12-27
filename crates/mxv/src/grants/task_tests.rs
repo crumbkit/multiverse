@@ -1,6 +1,7 @@
 //! Tests of the question and the list about the secrets of tasks, beside units.
 //! Every reference is made up, and nothing reads one.
 
+use super::list::RoutineAs;
 use super::secret_tests::{SANDBOXED, URL};
 use super::tests::{Place, UNSANDBOXED};
 use crate::testing::write;
@@ -34,13 +35,14 @@ fn shop() -> Place {
 #[test]
 fn one_question_names_units_and_tasks_and_one_yes_grants_both() {
     let place = shop();
+    let details = place.listed().showing(RoutineAs::Details).to_string();
 
     let (code, prompt) = place.grant_all(true, "y\n");
 
     assert_eq!(code, None, "{prompt}");
     let line = |name: &str, variable: &str, reference: &str| {
         format!(
-            "    the task {name}, outside the sandbox, reads {variable} from \"{reference}\" in 1password, as "
+            "\n  the task {name}, outside the sandbox, reads {variable} from \"{reference}\" in 1password\n"
         )
     };
     for line in [
@@ -50,12 +52,19 @@ fn one_question_names_units_and_tasks_and_one_yes_grants_both() {
     ] {
         assert_eq!(prompt.matches(&line).count(), 1, "{line}: {prompt}");
     }
-    assert!(prompt.contains(" says; it runs without it\n"), "{prompt}");
-    let every_run = "    an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n";
+    let every_run = "\n  an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n";
     assert_eq!(prompt.matches(every_run).count(), 1, "{prompt}");
     assert!(
-        prompt.ends_with("In short:\n  web of \"shop\", outside the sandbox, reads 2 secrets\n  the task Report of \"shop\", outside the sandbox, reads 1 secret\n  the task report of \"shop\", outside the sandbox, reads 2 secrets\n  api of \"shop\", in the sandbox, reads 2 secrets\n1 of 2 units would run outside the sandbox, 2 tasks run outside the sandbox, and a yes lets mxv read 7 secrets.\nGrant all of them? [y/N] "),
+        prompt.contains("\n  web would run outside the sandbox, "),
         "{prompt}"
+    );
+    let file = place.file("cart", "shop", "starmap.toml");
+    assert!(
+        details.contains(&format!(
+            "\n  the task report, outside the sandbox:\n    read DATABASE_URL from \"{URL}\" in 1password, as\n      \"{file}\" says\n    read SENTRY_DSN from \"{DSN}\" in 1password, as\n      \"{file}\" says; it runs without it\n    an approval of a task covers every run of it, ",
+            file = file.display()
+        )),
+        "{details}"
     );
     let rest = place.waiting();
     assert!(rest.repositories.is_empty(), "{rest:?}");
@@ -80,7 +89,7 @@ fn a_task_whose_secrets_cannot_be_planned_is_left_out_alone_with_its_reason() {
         text.starts_with("Skipped the task broken of cart: the task `broken` lists `ABSENT` in `secrets`, and the starmap file `starmap.toml` does not declare it\n1 repository waits"),
         "{text}"
     );
-    assert!(text.contains("    api, a new unit"), "{text}");
+    assert!(text.contains("    api writes \"target\", "), "{text}");
     assert!(text.contains("    api reads DATABASE_URL from "), "{text}");
     assert!(text.contains("    the task report, outside"), "{text}");
     let json = serde_json::to_value(&list).unwrap();

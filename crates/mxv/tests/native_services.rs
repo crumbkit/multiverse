@@ -3687,7 +3687,7 @@ source = "secret"
 /// The text of the one question about permissions and secrets, and its line
 /// for the secret of `web`.
 const QUESTION: [&str; 2] = [
-    "asks for these permissions and secrets",
+    "web would run outside the sandbox, with everything your account can reach",
     "web, outside the sandbox, reads WEB_TOKEN",
 ];
 

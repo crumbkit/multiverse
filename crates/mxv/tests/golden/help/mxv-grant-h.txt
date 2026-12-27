@@ -6,9 +6,10 @@ Arguments:
   [WORKSPACE]...  The workspaces whose repositories to grant, separated by spaces
 
 Options:
-      --all   Grant the repositories of every live workspace
-      --list  Print the repositories that wait for a grant, of the named workspaces or of every live workspace, and grant nothing
-  -h, --help  Print help (see more with '--help')
+      --all      Grant the repositories of every live workspace
+      --list     Print the repositories that wait for a grant, of the named workspaces or of every live workspace, and grant nothing
+      --verbose  With --list, print every detail of each repository, with its routine access too
+  -h, --help     Print help (see more with '--help')
 
 Examples:
   mxv grant --list

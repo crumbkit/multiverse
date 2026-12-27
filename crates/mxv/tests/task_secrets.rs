@@ -557,9 +557,9 @@ fn grant_list_names_the_secret_of_a_task() {
         }])
     );
     assert!(
-        text.contains(&format!(
-            "    the task report, outside the sandbox, reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password, as \"{file}\" says\n    an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n"
-        )),
+        text.contains(
+            "    the task report, outside the sandbox, reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password\n    an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n"
+        ),
         "{text}"
     );
     assert_eq!(setup.asked(), "", "op ran");
@@ -577,10 +577,15 @@ fn the_question_says_that_a_task_runs_outside_the_sandbox_and_what_a_yes_covers(
     for words in [
         "the task report, outside the sandbox, reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password",
         "an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n",
-        "In short:\n  the task report of \"app\", outside the sandbox, reads 1 secret\n1 task runs outside the sandbox, and a yes lets mxv read 1 secret.\nGrant all of them? [y/N] ",
     ] {
         assert!(question.contains(words), "{words}: {question}");
     }
+    // The terminal gives no size, so mxv breaks the line as for a narrow one.
+    let words: Vec<&str> = question.split_whitespace().collect();
+    assert!(
+        words.join(" ").contains("A yes covers every workspace of \"app\", later ones too. Type d for details. Grant this? [y/N]"),
+        "{question}"
+    );
     assert_eq!(setup.asked(), "", "op ran");
 }
 
@@ -759,7 +764,7 @@ fn an_optional_secret_without_a_grant_stays_unset_with_a_warning() {
     );
 
     let ran = setup.task("report");
-    let no = setup.at_terminal(&["run", "-w", NAME, "report"], &[], &["n"]);
+    let no = setup.at_terminal(&["run", "-w", NAME, "report"], &[], &["d", "n"]);
 
     for ran in [&ran, &no] {
         assert_eq!(ran.code, 0, "{}", ran.text);
