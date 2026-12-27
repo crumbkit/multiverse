@@ -1,13 +1,14 @@
 //! Builds the sandbox of one process from the plan and the caller's `PATH`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Op, Settings};
 use crate::name::{AppName, WorkspaceId};
-use crate::plan::{AppPlan, Plan, ProcessPlan};
-use crate::sandbox::{self, Context, Platform, SandboxError, SandboxSpec, WorkspacePaths};
+use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind, write_paths};
+use crate::sandbox::{self, AppDirs, Context, Platform, SandboxError, SandboxSpec, WorkspacePaths};
+use crate::source::Source;
 
 impl Op<'_, '_> {
     /// Returns the sandbox of `process` of `app`, whose keeper runs as
@@ -53,6 +54,7 @@ impl Op<'_, '_> {
             workspace: &self.workspace,
             workspace_paths: &self.workspace_paths,
             ports: &self.ports,
+            writes: &self.writes,
         }
     }
 }
@@ -81,6 +83,37 @@ pub(crate) fn app_ports(plan: &Plan) -> BTreeMap<AppName, BTreeSet<u16>> {
         .collect()
 }
 
+/// Returns the paths that the sandboxed apps of `plan` may write: each app's
+/// `write` entries, and its own directories under `state_dir`. An entry
+/// stands by the place that it resolves to and by its own name in its
+/// resolved directory, so the set names a link in the entry's place as well
+/// as the link's target.
+pub(crate) fn app_writes(plan: &Plan, state_dir: &Path) -> BTreeSet<PathBuf> {
+    plan.apps()
+        .iter()
+        .filter(|app| app.runner == RunnerKind::Host && app.permissions.is_some())
+        .flat_map(|app| {
+            let own = AppDirs::of(state_dir, plan.id(), &app.name);
+            write_paths(app)
+                .into_iter()
+                .flat_map(|(entry, path)| [write_name(app, entry), Some(path)])
+                .flatten()
+                .chain([own.state, own.tmp])
+        })
+        .collect()
+}
+
+/// Returns the name of `entry`, an entry of the `write` of `app`: its
+/// directory resolved, and its last name as it stands. Returns `None` for an
+/// app without a checkout.
+fn write_name(app: &AppPlan, entry: &str) -> Option<PathBuf> {
+    let Source::Checkout { dir, .. } = &app.source else {
+        return None;
+    };
+    let path: PathBuf = dir.join(entry).components().collect();
+    Some(sandbox::canonical(path.parent()?).join(path.file_name()?))
+}
+
 /// The workspace that a process's sandbox is built for.
 pub(crate) struct SandboxScope<'a> {
     /// The workspace's stable id.
@@ -89,6 +122,8 @@ pub(crate) struct SandboxScope<'a> {
     pub(crate) workspace_paths: &'a WorkspacePaths,
     /// The loopback ports that each app of the plan serves.
     pub(crate) ports: &'a BTreeMap<AppName, BTreeSet<u16>>,
+    /// The paths that the sandboxed apps of the plan may write.
+    pub(crate) writes: &'a BTreeSet<PathBuf>,
 }
 
 /// Returns the sandbox of `process` of `app` in `scope`, launched through
@@ -132,6 +167,7 @@ fn sandbox_with_path(
         path,
         home: settings.inherited.get("HOME").map(Path::new),
         protected: settings.protected,
+        writes: scope.writes,
         // The plan refuses a `connect` that names anything but an app the
         // app depends on, so each name here parses as such an app.
         connect: permissions

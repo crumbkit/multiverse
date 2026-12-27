@@ -1739,6 +1739,29 @@ The sandbox allows (decision P18):
   app read the metadata of the link itself, as it does for `/var`, so the
   app can follow it. The rest of `etc` stays unreadable. A `PATH` entry that
   would reach a protected path, such as the home directory, adds nothing.
+  Neither does an entry or a toolchain directory that leads through a
+  symbolic link inside a path that a sandboxed app of the plan may write:
+  phase adds it neither to the paths that the app may read, nor to the links
+  whose metadata it may read, nor to the directories it may look a program up
+  in. The writing app need not share the checkout, because the caller's
+  `PATH` can name any. Each time phase resolves a path for a grant,
+  `sandbox::path_entry::place` takes one walk, one name at a time, and judges
+  every link that the walk follows, in the middle of the path as well as at
+  its end. The writable paths stand by the name of each `write` entry, in its
+  resolved directory, and by its target. `sandbox::inside` compares a link with the writable paths by name,
+  without regard to letter case and on macOS without the
+  `/System/Volumes/Data` prefix, and never asks the disk whether to drop the
+  prefix. It then compares the directories above the link by device and
+  inode, which can only add a match. The place that a walk returns goes into
+  the read paths and the read-only paths alike, and `check` refuses a spec
+  whose read paths lie inside its write paths. An entry whose place does not
+  exist yet is not looked up in when it lies inside a writable path. A real
+  folder of the checkout, such as `.venv/bin` or `node_modules/.bin`, adds
+  itself, unless another app may write it: then the checkout's grant alone
+  covers its read, and its lookup too when the entry names it without a
+  link. A link that no app of the plan may write, such as a `.venv` that
+  leads to a shared environment, still adds its target. A relative entry adds
+  nothing.
   On macOS the system directories also include the developer directory
   that `/var/select/developer_dir` names, which `xcode-select --switch`
   sets and which `xcode-select`, `xcrun` and the developer tools' shims in
@@ -1792,8 +1815,9 @@ The sandbox allows (decision P18):
   links are resolved, so one app cannot plant a symbolic link in another's
   directory. Two apps may write the same path, such as two apps of one
   checkout that both write `target`: phase refuses the path when a link
-  leads it elsewhere, and a link planted inside it resolves outside the
-  other app's grant. The checkout and an
+  leads it elsewhere, and a link made inside it resolves outside the
+  other app's grant. A `PATH` entry or a program that leads through such a
+  link adds no read to any app of the plan. The checkout and an
   absolute entry are compared with their symbolic links resolved, so an
   entry spelled through the checkout's real path passes when the checkout
   is named through a link. phase refuses a write
@@ -1915,9 +1939,13 @@ sandbox may read, and phase sets no `SSL_CERT_FILE` there.
 The sandbox lets an app read, but never write, the launcher program, each
 link of its chain of symbolic links and each one's directory, the
 directories of `PATH`, the toolchain directories above and the checkout's
-`.git`. A `PATH` directory that reaches a protected path, such as the
-home directory, lets the app look nothing up in it. A sandboxed app therefore cannot replace a
-program that a later process runs, and git cannot commit or fetch in a
+`.git`. phase therefore refuses a `write` path that holds a real folder of
+`PATH`, such as `node_modules` when `PATH` names its `.bin`. A `PATH`
+directory that reaches a protected path, such as the home directory, or
+that leads through a symbolic link inside a path that an app of the plan may
+write, lets the app look nothing up in it. A sandboxed app therefore cannot
+replace a program in a real folder of the `PATH` that it was started with, and
+git cannot commit or fetch in a
 sandboxed checkout. git also cannot read objects that a clone borrows from
 mxv's mirrors, which are protected.
 
@@ -1942,14 +1970,17 @@ phase refuses the `exec` with `phase::exec::unstartable` before anything
 starts when the file or one of those links lies inside a protected path,
 outside its exceptions, or inside a denied path and outside every grant
 that the profile allows again inside it, and checks the spec again after
-the grant. When the file or one of those links lies inside a path the
-app may write, `exec` grants nothing, and the launcher execs the program
+the grant. When one of those links lies inside a path that a sandboxed app
+of the plan may write, or the file inside a path the app itself may write,
+`exec` grants nothing, and the launcher execs the program
 by its name under the app's own grants. The app could have pointed such
 a link at any file it wanted to read, and it could swap such a file for
 a link between the launcher's checks and the moment nono resolves the
 spec's paths, so that the grant would name the link's target. The grant
 of the path the app may write already lets it read and exec a file
-there, on macOS and on Linux, so such a program still runs. `exec` also
+there, on macOS and on Linux, so such a program still runs. A file that
+another app may write and that a grant of the spec already covers, such as
+the checkout's, is the spec's `program` without a read of its own. `exec` also
 grants nothing for a regular file that no user may execute, because it
 could not run, and its read would only let the app read it.
 
@@ -1972,24 +2003,31 @@ program gives makes the walk fail, so phase grants nothing. On macOS,
 denied and writable paths and Seatbelt's matching use the plain one.
 `sandbox::program::plain` therefore drops that prefix from the file and
 each link when the plain path names the same file, by device and inode,
-before phase judges or grants them, and the launcher compares the
-command's program with the granted file the same way.
+before phase grants them, and the launcher compares the command's program
+with the granted file the same way. `sandbox::inside` judges them, as it
+judges the links of a `PATH` entry: it drops the prefix whatever the disk
+holds, and also compares the directories above each path by device and
+inode. It ignores letter case only against the writable paths, where a
+match leaves out a grant. Against a protected or denied path, where a match
+refuses the program, it leaves another spelling to the device and inode.
 
 A keeper's own program, when it is an absolute path, goes through the
 same resolution and checks (`sandbox::program::grant_keeper_program`)
 once the rest of its spec is built: `up` refuses to start the unit, with
 `phase::keeper::unstartable`, when the file or a link on the way lies
 inside a protected or denied path, and the spec grants nothing for the
-program when the file or a link on the way lies inside a path the app
-may write, the path is not a regular file, or no user may execute the
+program when the file lies inside a path the app may write, a link on the
+way lies inside a path that a sandboxed app of the plan may write, the path
+is not a regular file, or no user may execute the
 file. Without the last check, a manifest whose command names an
 ordinary file outside the app's paths, such as a document, would grant
 the keeper read of it. The keeper's spec gets read of the file but no
 link metadata, so the launch digest of a keeper whose program passes is
 what it was before these checks. A keeper whose program lies inside a
-path the app may write, or reaches its file through a link there, or is
-a file no user may execute, loses the read of that file, and its digest
-changes. A program inside a path the app may write still starts, under
+path the app may write, or reaches its file through a link in a path that a
+sandboxed app of the plan may write, or is a file no user may execute, loses
+the read of that file, and its digest changes. So does that of a keeper
+whose program another app may write, when the checkout's grant covers it. A program inside a path the app may write still starts, under
 that path's grant.
 
 The spec also names the granted file as its `program`, for an `exec` and

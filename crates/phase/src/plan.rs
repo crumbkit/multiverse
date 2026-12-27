@@ -24,9 +24,9 @@ mod process;
 mod process_file;
 pub(crate) mod restart;
 
-pub(crate) use check::STATE;
 use check::check_apps;
 pub use check::{ContainerProblem, PermissionProblem, PlanError, ProcessProblem, SourceProblem};
+pub(crate) use check::{STATE, write_paths};
 use container::ContainerOptions;
 pub use process::{Permissions, ProcessKind, ProcessPlan, SecretDelivery};
 pub use process_file::OnceWithoutOneshot;
