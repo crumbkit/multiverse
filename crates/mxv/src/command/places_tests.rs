@@ -150,6 +150,7 @@ fn two_providers_of_one_folder_name_the_second_as_one_word_of_mxv_add() {
             folder: "app".to_owned(),
             first: "github.com/acme/app".to_owned(),
             second: value.to_owned(),
+            repo: Some(value.to_owned()),
             given: needed(),
         };
         let line = run_line(&shared.recovery());
@@ -248,6 +249,7 @@ fn the_steps_of_add_needed_keep_every_flag_that_the_caller_gave() {
         folder: "auth".to_owned(),
         first: "github.com/acme/auth".to_owned(),
         second: "github.com/other/auth".to_owned(),
+        repo: Some("github.com/other/auth".to_owned()),
         given: given(gave),
     };
     assert_eq!(
@@ -258,15 +260,18 @@ fn the_steps_of_add_needed_keep_every_flag_that_the_caller_gave() {
     for taken in [
         NeededFolder::Checkout {
             repository: repository.clone(),
+            repo: Some(repository.clone()),
             folder: folder.clone(),
             given: given(gave),
         },
         NeededFolder::Path {
             repository: repository.clone(),
+            repo: Some(repository.clone()),
             folder: folder.clone(),
             given: given(gave),
         },
         NeededFolder::Invalid {
+            repo: Some(repository.clone()),
             repository,
             folder,
             reason: String::new(),

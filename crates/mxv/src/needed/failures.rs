@@ -89,7 +89,7 @@ impl std::error::Error for Unreachable {}
 #[derive(Debug, Failure)]
 #[failure(
     code = CHECKOUT_NAME_TAKEN,
-    recovery = Recovery::Run(given.in_another_folder(second)),
+    recovery = Recovery::Run(given.in_another_folder(repo.as_deref())),
     field(folder = folder, first = first, second = second)
 )]
 pub(crate) struct SharedFolder {
@@ -99,6 +99,9 @@ pub(crate) struct SharedFolder {
     pub(crate) first: String,
     /// The origin key of the provider that the walk found second.
     pub(crate) second: String,
+    /// The short form of the second provider's origin, which the next step
+    /// adds, or `None` when it has none.
+    pub(crate) repo: Option<String>,
     /// The `mxv add --needed` that the caller ran, whose workspace and
     /// flags the next step keeps.
     pub(crate) given: Given,
@@ -126,12 +129,15 @@ pub(crate) enum NeededFolder {
     /// A checkout of the workspace is in the folder.
     #[failure(
         code = CHECKOUT_NAME_TAKEN,
-        recovery = Recovery::Run(given.in_another_folder(repository)),
+        recovery = Recovery::Run(given.in_another_folder(repo.as_deref())),
         field(repository = repository, folder = folder)
     )]
     Checkout {
         /// The provider's origin key.
         repository: String,
+        /// The short form of its origin, which the next step adds, or `None`
+        /// when it has none.
+        repo: Option<String>,
         /// The folder.
         folder: String,
         /// The `mxv add --needed` that the caller ran, whose workspace and
@@ -142,12 +148,15 @@ pub(crate) enum NeededFolder {
     /// has the folder's name.
     #[failure(
         code = CHECKOUT_NAME_TAKEN,
-        recovery = Recovery::Run(given.in_another_folder(repository)),
+        recovery = Recovery::Run(given.in_another_folder(repo.as_deref())),
         field(repository = repository, folder = folder)
     )]
     Path {
         /// The provider's origin key.
         repository: String,
+        /// The short form of its origin, which the next step adds, or `None`
+        /// when it has none.
+        repo: Option<String>,
         /// The folder.
         folder: String,
         /// The `mxv add --needed` that the caller ran.
@@ -156,12 +165,15 @@ pub(crate) enum NeededFolder {
     /// The repository's name is no folder name.
     #[failure(
         code = CHECKOUT_INVALID_NAME,
-        recovery = Recovery::Run(given.in_another_folder(repository)),
+        recovery = Recovery::Run(given.in_another_folder(repo.as_deref())),
         field(repository = repository, folder = folder, reason = reason)
     )]
     Invalid {
         /// The provider's origin key.
         repository: String,
+        /// The short form of its origin, which the next step adds, or `None`
+        /// when it has none.
+        repo: Option<String>,
         /// The repository's name.
         folder: String,
         /// The rule that it breaks.
@@ -211,23 +223,27 @@ impl std::error::Error for NeededFolder {}
 /// Returns the failure of `clash`. `given` is what the caller gave.
 pub(super) fn refused(clash: Clash, given: Given) -> crumbkit::Error {
     let repository = key_of(&clash.origin);
+    let repo = clash.origin.short_form();
     let folder = clash.folder;
     match clash.holder {
         Holder::Provider(first) => SharedFolder {
             folder,
             first: key_of(&first),
             second: repository,
+            repo,
             given,
         }
         .into(),
         Holder::Checkout => NeededFolder::Checkout {
             repository,
+            repo,
             folder,
             given,
         }
         .into(),
         Holder::Invalid(reason) => NeededFolder::Invalid {
             repository,
+            repo,
             folder,
             reason,
             given,
@@ -235,6 +251,7 @@ pub(super) fn refused(clash: Clash, given: Given) -> crumbkit::Error {
         .into(),
         Holder::Path | _ => NeededFolder::Path {
             repository,
+            repo,
             folder,
             given,
         }

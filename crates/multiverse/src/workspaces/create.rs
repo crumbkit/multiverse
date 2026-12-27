@@ -182,6 +182,7 @@ impl<B: Backend> Workspaces<B> {
             }
             placed.push(Placed {
                 found: repository,
+                chosen_by: repo.chosen_by,
                 folder,
                 start: repo.start.clone(),
             });
