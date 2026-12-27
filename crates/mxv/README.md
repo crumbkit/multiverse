@@ -1389,15 +1389,20 @@ not a regular file, or one that reaches outside the checkout fails with
 
 The variables are resolved again on each `up`, `restart` and `run`. A
 process that gains or loses a provided variable has a changed plan, so `up`
-restarts it. A changed value alone, such as another checkout's port, takes
-`mxv restart`, as for any other variable.
+restarts it. A changed value, such as another checkout's port, restarts it
+too, unless the starmap file withholds the variable.
 
 `mxv up` restarts a running host process whose part of the plan changed,
 such as its `argv`, its ports or its `permissions`, and prints an `info:`
-line under it that says so. A changed variable value alone does not
-restart it; `mxv restart` applies that. The first `up` after an upgrade of
-mxv restarts each running host process whose run record does not say which
-part of the plan it started from, and prints an `info:` line that says so.
+line under it that says so. It does the same when a value that mxv sets for
+the process changed: one of the manifest's `env`, a port variable, a
+variable of a service that the process needs, or a provided variable. mxv
+never compares a secret or generated variable, a password in a service's
+variable, a variable that it passes through from your shell, or an `MXV_`
+variable of the proxy, and `mxv restart` applies a new value of those. The
+first `up` after an upgrade of mxv restarts each running host process whose
+run record does not say which part of the plan or which values it started
+with, and prints an `info:` line that says so.
 A failed `up` leaves every process that it restarted running and prints a
 `warning:` line for each.
 
@@ -1778,7 +1783,7 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   files they found running: `info:` when `up` rewrote them, and `warning:`
   when it could not, so the container still runs with its earlier files.
   A manifest that declares no container secret files shows neither line. `mxv up` also prints an `info:` line under a running host process
-  that it restarted because its part of the plan changed, as [Sandboxed
+  that it restarted because its part of the plan or a value it uses changed, as [Sandboxed
   processes](#sandboxed-processes) describes. The JSON holds these lines
   in each row's `notes`.
 - `mxv status`, `mxv down` and `mxv logs` still work when `mxv.toml`

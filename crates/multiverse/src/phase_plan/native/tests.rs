@@ -928,7 +928,7 @@ fn mxv_aws_runs_the_hosts_rustack_for_all_five_aws_kinds_on_its_ledger_port() {
     ));
     assert_eq!(main.stop.signal, StopSignal::Term);
     assert_eq!(input(&built, "mxv-aws", "version"), "0.12.2");
-    // phase compares inputs and no environment value, so the input is what
+    // phase compares inputs and never a password, so the input is what
     // restarts a server that an older mxv started with fewer services.
     assert_eq!(input(&built, "mxv-aws", "services"), "s3,sqs,kms,ses,sts");
     assert_eq!(
