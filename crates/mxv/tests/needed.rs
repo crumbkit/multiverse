@@ -1623,3 +1623,48 @@ fn the_step_of_a_taken_folder_leaves_an_origin_without_a_short_form_to_the_calle
         "{document}"
     );
 }
+
+#[test]
+fn a_url_need_of_a_workspace_manifest_is_added_by_the_first_step_of_mxv_up() {
+    let setup = Setup::new();
+    let provider = "http://github.com/acme/auth";
+    setup.origin(
+        "inbox",
+        &[
+            ("mxv.toml", &app("web", "http", "")),
+            ("starmap.toml", &bound("AUTH_URL", "auth", false)),
+        ],
+    );
+    setup.origin("auth", &[("mxv.toml", &app("server", "api", ""))]);
+    let needs = format!("[needs.auth]\nrepo = \"{provider}\"\nfrom = \"api\"\n\n");
+    let root = setup.root();
+    write_text(&root.join("first.toml"), &app("web", "http", &needs));
+    write_text(&root.join("next.toml"), "disposable = [\"inbox/cache/\"]\n");
+    let inbox = "github.com/acme/inbox";
+    done(
+        &setup,
+        &["new", "triage", "--repo", inbox, "--manifest", "first.toml"],
+    );
+
+    let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let code = "mxv::manifest::provided_unknown";
+    assert_eq!(document["code"], code, "{document}");
+    let step = "mxv add --workspace triage --repo github.com/acme/auth";
+    assert_eq!(document["recovery"]["call"], step, "{document}");
+    assert_eq!(
+        document["alternatives"][0]["call"], "mxv add --workspace triage --needed",
+        "{document}"
+    );
+    // The second checkout needs a workspace manifest of two, which the
+    // refusal of the step asks for.
+    let words: Vec<&str> = step.split(' ').skip(1).collect();
+    let (exit, document, stderr) = setup.json(&words);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let step = format!("{step} --manifest <FILE>");
+    assert_eq!(document["recovery"]["then"]["call"], step, "{document}");
+    done(&setup, &[&words[..], &["--manifest", "next.toml"]].concat());
+    assert!(setup.workspace().join("auth/.git").is_dir());
+    assert_eq!(recorded(&setup), "ssh://git@github.com/acme/auth");
+}
