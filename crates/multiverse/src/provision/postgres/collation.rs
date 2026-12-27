@@ -14,11 +14,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::rename::listed_databases;
+use super::rename::{QUERY_WAIT, listed_databases};
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::printable::path_in_quotes;
-use crate::service::native::postgres::literal;
+use crate::service::native::postgres::{identifier, literal};
 use crate::service::{Collation, ServiceKind};
 
 /// Returns the collation of each database of `manifest` whose postgres
@@ -86,25 +86,39 @@ pub(crate) fn in_another_order(
             listed.join(", "),
             literal(collation.icu_locale())
         );
-        found.extend(listed_databases(psql, port, secret, &query, &names));
+        found.extend(listed_databases(
+            psql, port, secret, &query, &names, QUERY_WAIT,
+        ));
     }
     found
 }
 
 /// Returns the warning of `mxv up` for each database of `collations` that
 /// `others` holds, because it has another order than its service names.
-/// `cluster` is the directory of the workspace's cluster.
+/// `cluster` is the directory of the workspace's cluster. The warning about
+/// a database of `createdb` also gives the statement with which its app can
+/// create it again, since that app can drop it.
 pub(crate) fn order_warnings(
     collations: &BTreeMap<String, Collation>,
     others: &BTreeSet<String>,
+    createdb: &BTreeSet<String>,
     cluster: &Path,
 ) -> Vec<String> {
     collations
         .iter()
         .filter(|(name, _)| others.contains(*name))
         .map(|(name, collation)| {
+            let again = if createdb.contains(name) {
+                format!(
+                    ". A process or task of the service can also drop the database over `postgres` and create it with `CREATE DATABASE {}{};`, and the `mxv up` after that repairs it",
+                    identifier(name),
+                    order(Some(*collation))
+                )
+            } else {
+                String::new()
+            };
             format!(
-                "the database `{name}` was made before its service named `collation = \"{}\"`, and PostgreSQL cannot change the order of an existing database, so `{name}` keeps its data and its old order. To get the new order, save what you need with `pg_dump`, run `mxv down`, move the directory {} away and run `mxv up`, which makes an empty cluster. That directory holds every postgres database of this workspace",
+                "the database `{name}` was made without the order that its service names, `collation = \"{}\"`, and PostgreSQL cannot change the order of an existing database, so `{name}` keeps its data and its old order. To get the new order, save what you need with `pg_dump`, run `mxv down`, move the directory {} away and run `mxv up`, which makes an empty cluster. That directory holds every postgres database of this workspace{again}",
                 collation.as_str(),
                 path_in_quotes(cluster)
             )

@@ -51,6 +51,11 @@ multiverse/src/archive/restore/delete.rs | value | 1 | dir
 multiverse/src/archive/restore/delete.rs | system | 2 | error
 multiverse/src/archive/restore/delete.rs | name | 1 | other.name
 multiverse/src/archive/restore/delete.rs | value | 1 | rest
+multiverse/src/archive/restore/lost.rs | number | 1 | count
+multiverse/src/archive/restore/lost.rs | words | 1 | if count == 1 { one } else { many }
+multiverse/src/archive/restore/lost.rs | number | 1 | of
+multiverse/src/archive/restore/lost.rs | number | 1 | plural(checkout.local_only.len(), "commit", "commits")
+multiverse/src/archive/restore/lost.rs | number | 1 | plural(kept.orphans.len(), "commit", "commits")
 multiverse/src/archive/restore/mirror.rs | words | 1 | archived
 multiverse/src/archive/restore/mirror.rs | value | 1 | branch
 multiverse/src/archive/restore/mirror.rs | name | 1 | commit
@@ -60,11 +65,6 @@ multiverse/src/archive/restore/mirror.rs | name | 1 | tip
 multiverse/src/archive/restore/rebuild.rs | value | 1 | checkout.name
 multiverse/src/archive/restore/rebuild.rs | name | 1 | name
 multiverse/src/archive/restore/rebuild.rs | value | 1 | prefix
-multiverse/src/archive/restore/lost.rs | number | 1 | count
-multiverse/src/archive/restore/lost.rs | words | 1 | if count == 1 { one } else { many }
-multiverse/src/archive/restore/lost.rs | number | 1 | of
-multiverse/src/archive/restore/lost.rs | number | 1 | plural(checkout.local_only.len(), "commit", "commits")
-multiverse/src/archive/restore/lost.rs | number | 1 | plural(kept.orphans.len(), "commit", "commits")
 multiverse/src/archive/restore/stopped.rs | words | 1 | why
 multiverse/src/archive/restore/stopped/other_files.rs | words | 2 | kept
 multiverse/src/archive/restore/stopped/other_files.rs | name | 1 | name
@@ -218,8 +218,11 @@ multiverse/src/git/contact.rs | number | 1 | signal
 multiverse/src/git/detached.rs | value | 1 | oldest.saturating_sub(COPY_MARGIN).max(0)
 multiverse/src/git/heads.rs | number | 1 | most
 multiverse/src/git/heads.rs | number | 1 | number
+multiverse/src/git/ignored.rs | value | 1 | folder
+multiverse/src/git/ignored.rs | value | 1 | path
 multiverse/src/git/mirror_file.rs | value | 1 | branch
-multiverse/src/git/mirror_file.rs | value | 1 | path
+multiverse/src/git/mirror_file.rs | value | 1 | commit
+multiverse/src/git/mirror_file.rs | value | 2 | path
 multiverse/src/git/mirrors.rs | value | 1 | default
 multiverse/src/git/origin_copies.rs | value | 2 | copy.name
 multiverse/src/git/origin_copies.rs | value | 3 | name
@@ -378,6 +381,9 @@ multiverse/src/manifest/top_level.rs | number | 1 | errors.line(&key.span())
 multiverse/src/manifest/top_level.rs | value | 1 | lower
 multiverse/src/manifest/top_level.rs | words | 1 | message
 multiverse/src/manifest/top_level.rs | name | 1 | own
+multiverse/src/manifest/workspace_table.rs | words | 1 | entry
+multiverse/src/manifest/workspace_table.rs | words | 1 | refusal
+multiverse/src/manifest/workspace_table.rs | words | 1 | refused
 multiverse/src/merged.rs | value | 1 | branch
 multiverse/src/merged.rs | words | 1 | cause
 multiverse/src/merged.rs | system | 1 | error
@@ -613,18 +619,20 @@ multiverse/src/provision/postgres.rs | value | 4 | identifier(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | identifier(database)
 multiverse/src/provision/postgres.rs | value | 2 | literal(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | literal(&statement)
-multiverse/src/provision/postgres.rs | value | 1 | literal(database)
+multiverse/src/provision/postgres.rs | value | 2 | literal(database)
 multiverse/src/provision/postgres.rs | value | 1 | literal(role)
 multiverse/src/provision/postgres.rs | value | 9 | name
 multiverse/src/provision/postgres.rs | value | 2 | owner
 multiverse/src/provision/postgres.rs | value | 1 | password
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
+multiverse/src/provision/postgres/collation.rs | words | 1 | again
 multiverse/src/provision/postgres/collation.rs | words | 1 | collation.as_str()
+multiverse/src/provision/postgres/collation.rs | value | 1 | identifier(name)
 multiverse/src/provision/postgres/collation.rs | value | 1 | listed.join(", ")
 multiverse/src/provision/postgres/collation.rs | value | 3 | literal(collation.icu_locale())
 multiverse/src/provision/postgres/collation.rs | name | 2 | name
+multiverse/src/provision/postgres/collation.rs | value | 1 | order(Some(*collation))
 multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
-multiverse/src/provision/postgres/extensions.rs | value | 1 | literal(database)
 multiverse/src/provision/postgres/maintenance.rs | value | 2 | identifier(MAINTENANCE)
 multiverse/src/provision/postgres/maintenance.rs | value | 1 | identifier(role)
 multiverse/src/provision/postgres/maintenance.rs | value | 1 | literal(&group(database))
@@ -646,12 +654,21 @@ multiverse/src/provision/postgres/rename.rs | value | 1 | listed.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | literal(&format!( "ALTER DATABASE {} RENAME TO {}", identifier(former), identifier(new) ))
 multiverse/src/provision/postgres/rename.rs | value | 1 | literal(&group(former))
 multiverse/src/provision/postgres/rename.rs | value | 2 | literal(former)
-multiverse/src/provision/postgres/rename.rs | value | 2 | literal(new)
+multiverse/src/provision/postgres/rename.rs | value | 1 | literal(new)
 multiverse/src/provision/postgres/rename.rs | value | 5 | name
 multiverse/src/provision/postgres/rename.rs | value | 6 | new
 multiverse/src/provision/postgres/rename.rs | value | 2 | removed
 multiverse/src/provision/postgres/rename.rs | value | 1 | rest.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | workspace
+multiverse/src/provision/postgres/repair.rs | number | 2 | at
+multiverse/src/provision/postgres/repair.rs | value | 1 | group(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | identifier(&group(database))
+multiverse/src/provision/postgres/repair.rs | value | 2 | literal(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | literal(role)
+multiverse/src/provision/postgres/repair.rs | value | 2 | logins.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 1 | setting
+multiverse/src/provision/postgres/repair.rs | value | 1 | settings.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 2 | unset
 multiverse/src/provision/postgres/revoke.rs | value | 1 | and
 multiverse/src/provision/postgres/revoke.rs | value | 2 | databases
 multiverse/src/provision/postgres/revoke.rs | value | 2 | direct
@@ -774,10 +791,10 @@ multiverse/src/runs/phased/rollback.rs | words | 1 | stops
 multiverse/src/runs/phased/rollback.rs | words | 1 | printable(&reason)
 multiverse/src/runs/phased/rollback.rs | name | 2 | unit
 multiverse/src/runs/phased/rollback.rs | name | 1 | workspace
+multiverse/src/runs/phased/start_problem.rs | name | 1 | unit
 multiverse/src/runs/phased/task/listing.rs | text | 1 | &self.0
 multiverse/src/runs/phased/task/listing.rs | system | 1 | error
 multiverse/src/runs/phased/task/secrets.rs | words | 2 | error
-multiverse/src/runs/phased/start_problem.rs | name | 1 | unit
 multiverse/src/runs/port_assignment.rs | name | 1 | port
 multiverse/src/service/clash.rs | name | 1 | port
 multiverse/src/service/clash.rs | words | 1 | value.render_with(None, &urls)
@@ -851,6 +868,10 @@ multiverse/src/workspaces/add.rs | words | 1 | work
 multiverse/src/workspaces/clone.rs | value | 3 | checkout.branch
 multiverse/src/workspaces/clone_removal.rs | item | 1 | checkout.name
 multiverse/src/workspaces/clone_removal.rs | words | 1 | reason
+multiverse/src/workspaces/committed.rs | value | 1 | branch
+multiverse/src/workspaces/committed.rs | value | 1 | self.commit
+multiverse/src/workspaces/committed.rs | value | 1 | self.file
+multiverse/src/workspaces/committed.rs | value | 1 | self.origin
 multiverse/src/workspaces/disposable_set.rs | system | 4 | error
 multiverse/src/workspaces/existing.rs | value | 1 | default
 multiverse/src/workspaces/plan_removal.rs | item | 1 | checkout.name
@@ -1119,10 +1140,10 @@ mxv/src/definition/text.rs | value | 2 | title
 mxv/src/definition/text.rs | item | 1 | value
 mxv/src/definition/text.rs | value | 1 | warning.line_text()
 mxv/src/endpoints.rs | value | 7 | number
+mxv/src/exec/end.rs | words | 1 | what
 mxv/src/exec/failure.rs | words | 2 | printable(reason)
 mxv/src/exec/failure.rs | name | 1 | process
 mxv/src/exec/failure.rs | name | 2 | workspace
-mxv/src/exec/end.rs | words | 1 | what
 mxv/src/exec/left_out.rs | words | 1 | does
 mxv/src/exec/left_out.rs | name | 1 | joined(&listed)
 mxv/src/exec/left_out.rs | name | 1 | joined(&names)
@@ -1130,6 +1151,8 @@ mxv/src/exec/left_out.rs | words | 1 | line
 mxv/src/exec/left_out.rs | name | 1 | listed.join("\", \"")
 mxv/src/exec/left_out.rs | name | 1 | unit
 mxv/src/exec/left_out.rs | words | 1 | what
+mxv/src/failures/committed.rs | words | 1 | lacks
+mxv/src/failures/committed.rs | name | 1 | self.commit
 mxv/src/failures/message.rs | words | 1 | &add_message(self)
 mxv/src/failures/message.rs | number | 1 | commits
 mxv/src/failures/message.rs | name | 1 | id
@@ -1219,6 +1242,17 @@ mxv/src/failures/unfinished/steps.rs | words | 1 | when
 mxv/src/grants.rs | words | 1 | last
 mxv/src/grants.rs | name | 1 | names.join(" ")
 mxv/src/grants.rs | words | 1 | rest.join(", ")
+mxv/src/grants/details.rs | words | 1 | and_list(workspaces)
+mxv/src/grants/details.rs | name | 1 | asked.variable
+mxv/src/grants/details.rs | name | 1 | entry.consumer
+mxv/src/grants/details.rs | words | 1 | mark
+mxv/src/grants/details.rs | name | 1 | name
+mxv/src/grants/details.rs | words | 1 | printable(&asked.source.granted_words())
+mxv/src/grants/details.rs | words | 1 | state
+mxv/src/grants/details.rs | name | 1 | unit
+mxv/src/grants/details.rs | words | 1 | without
+mxv/src/grants/details.rs | words | 1 | words
+mxv/src/grants/details.rs | words | 1 | workspaces_noun(workspaces.len())
 mxv/src/grants/entries.rs | name | 1 | asked.variable
 mxv/src/grants/entries.rs | words | 1 | comma
 mxv/src/grants/entries.rs | number | 1 | count
@@ -1229,13 +1263,12 @@ mxv/src/grants/entries.rs | words | 1 | printable(&asked.source.granted_words())
 mxv/src/grants/entries.rs | words | 1 | reads(asked, outside)
 mxv/src/grants/entries.rs | words | 1 | unit
 mxv/src/grants/entries.rs | words | 1 | units.join("; ")
-mxv/src/grants/entries.rs | words | 1 | without
 mxv/src/grants/entries.rs | words | 1 | asked.consumer
-mxv/src/grants/list.rs | number | 2 | count
-mxv/src/grants/list.rs | words | 1 | head
-mxv/src/grants/list.rs | words | 2 | noun
-mxv/src/grants/list.rs | words | 1 | paths.join(", ")
-mxv/src/grants/list.rs | words | 1 | printable(line)
+mxv/src/grants/entries.rs | name | 1 | name
+mxv/src/grants/entries.rs | name | 3 | unit.unit
+mxv/src/grants/entries.rs | words | 1 | write.reason.words()
+mxv/src/grants/list.rs | number | 3 | count
+mxv/src/grants/list.rs | words | 1 | noun
 mxv/src/grants/list.rs | name | 1 | row.workspaces.join(", ")
 mxv/src/grants/list.rs | words | 1 | self.command
 mxv/src/grants/list.rs | words | 1 | spaces
@@ -1244,35 +1277,50 @@ mxv/src/grants/list.rs | name | 1 | workspaces
 mxv/src/grants/list.rs | words | 1 | if self.left_out().0 == 0 { "tasks and units" } else { "workspaces" }
 mxv/src/grants/list.rs | words | 1 | self.left_out().1
 mxv/src/grants/list.rs | words | 1 | skipped.line()
-mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, entries.secrets, "Grant all of them?")
-mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, entries.secrets, "Grant them?")
+mxv/src/grants/list.rs | words | 1 | line
+mxv/src/grants/list.rs | words | 1 | row.head
+mxv/src/grants/list.rs | words | 2 | self.details.join("\n\n")
+mxv/src/grants/list.rs | words | 2 | words
+mxv/src/grants/list.rs | words | 1 | workspaces_noun(row.workspaces.len())
 mxv/src/grants/questions.rs | words | 1 | and_list(&waits.workspaces)
-mxv/src/grants/questions.rs | words | 2 | asked
-mxv/src/grants/questions.rs | number | 1 | count
-mxv/src/grants/questions.rs | words | 2 | line
-mxv/src/grants/questions.rs | words | 1 | waits.asked().words()
+mxv/src/grants/questions.rs | number | 2 | count
+mxv/src/grants/questions.rs | words | 1 | line
 mxv/src/grants/questions.rs | words | 1 | skipped.line()
+mxv/src/grants/questions.rs | words | 1 | &last(screen, whole.as_deref(), routine, true)
+mxv/src/grants/questions.rs | words | 1 | covers
+mxv/src/grants/questions.rs | words | 2 | details
+mxv/src/grants/questions.rs | words | 2 | end
+mxv/src/grants/questions.rs | words | 1 | end(shown)
+mxv/src/grants/questions.rs | words | 1 | heading(screen, brief.as_deref(), repositories.len(), ". In short:")
+mxv/src/grants/questions.rs | words | 1 | heading(screen, whole.as_deref(), repositories.len(), ":")
+mxv/src/grants/questions.rs | words | 1 | indent
+mxv/src/grants/questions.rs | words | 2 | inside
+mxv/src/grants/questions.rs | words | 1 | last(screen, brief.as_deref(), routine, false)
+mxv/src/grants/questions.rs | words | 2 | name
+mxv/src/grants/questions.rs | words | 1 | named_apart(waits.grants(), repositories.iter().map(Waits::grants))
+mxv/src/grants/questions.rs | words | 1 | offer
+mxv/src/grants/questions.rs | words | 1 | short
+mxv/src/grants/questions.rs | words | 2 | skipped
+mxv/src/grants/questions.rs | words | 1 | units.summary(screen, &entries, shown)
 mxv/src/grants/revoke.rs | words | 2 | after
 mxv/src/grants/revoke.rs | words | 2 | and_list(workspaces)
 mxv/src/grants/revoke.rs | value | 1 | lines.join("\n")
 mxv/src/grants/revoke.rs | words | 1 | noun
 mxv/src/grants/revoke.rs | words | 1 | repository .paths() .iter() .map(|path| in_quotes(&shown(path))) .collect::<Vec<_>>() .join(", ")
-mxv/src/grants/units.rs | words | 1 | asks
-mxv/src/grants/units.rs | number | 1 | counted(count, "secret", "secrets")
-mxv/src/grants/units.rs | number | 1 | counted(secrets, "secret", "secrets")
-mxv/src/grants/units.rs | words | 1 | more
-mxv/src/grants/units.rs | words | 1 | numbers
-mxv/src/grants/units.rs | words | 3 | of
-mxv/src/grants/units.rs | words | 3 | out
+mxv/src/grants/units.rs | words | 1 | of
 mxv/src/grants/units.rs | number | 1 | outside
-mxv/src/grants/units.rs | words | 4 | read
-mxv/src/grants/units.rs | words | 3 | reads
-mxv/src/grants/units.rs | words | 3 | unit
-mxv/src/grants/units.rs | words | 1 | verb
-mxv/src/grants/units.rs | number | 1 | counted(units, "unit", "units")
+mxv/src/grants/units.rs | words | 2 | verb
 mxv/src/grants/units.rs | number | 1 | counted(tasks, "task", "tasks")
-mxv/src/grants/units.rs | words | 1 | run
-mxv/src/grants/units.rs | words | 2 | task
+mxv/src/grants/units.rs | words | 1 | and_list(names)
+mxv/src/grants/units.rs | number | 1 | counted(entries.receives, "secret", "secrets")
+mxv/src/grants/units.rs | number | 1 | counted(entries.secrets, "secret", "secrets")
+mxv/src/grants/units.rs | number | 1 | counted(entries.writes, "write", "writes")
+mxv/src/grants/units.rs | number | 1 | counted(total, "unit", "units")
+mxv/src/grants/units.rs | name | 1 | entry.consumer
+mxv/src/grants/units.rs | words | 1 | first.join(", ")
+mxv/src/grants/units.rs | number | 1 | left
+mxv/src/grants/units.rs | words | 1 | named(&self.outside, shown)
+mxv/src/grants/units.rs | words | 1 | named(&self.tasks, shown)
 mxv/src/grants/waiting.rs | name | 1 | unit
 mxv/src/grants/waiting.rs | words | 1 | printable(&self.reason)
 mxv/src/grants/waiting.rs | words | 1 | printable(&self.shown)
@@ -1433,6 +1481,10 @@ mxv/src/question/ending.rs | number | 1 | more
 mxv/src/question/ending.rs | words | 1 | paths
 mxv/src/question/ending.rs | words | 1 | rest(entries.len().saturating_sub(shown))
 mxv/src/question/ending.rs | words | 1 | rest.join(", ")
+mxv/src/question/ending.rs | words | 2 | indent
+mxv/src/question/ending.rs | words | 1 | line
+mxv/src/question/ending.rs | words | 1 | text
+mxv/src/question/ending.rs | words | 3 | word
 mxv/src/reclaim/idle.rs | number | 2 | Age::compact(changed)
 mxv/src/reclaim/idle.rs | number | 2 | Age::compact(named)
 mxv/src/reclaim/idle.rs | number | 2 | idle_age
@@ -1526,8 +1578,6 @@ mxv/src/run/secrets.rs | words | 1 | printable(note.message())
 mxv/src/run/secrets.rs | words | 1 | task.consumer()
 mxv/src/run_failures/grants.rs | words | 1 | asked.words()
 mxv/src/run_failures/grants.rs | number | 1 | count
-mxv/src/run_failures/grants.rs | words | 1 | crate::question::joined(asks, "; ")
-mxv/src/run_failures/grants.rs | words | 1 | crate::question::joined(secrets, "; ")
 mxv/src/run_failures/grants.rs | words | 1 | done
 mxv/src/run_failures/grants.rs | words | 1 | grant_allows(*call == GrantCall::All)
 mxv/src/run_failures/grants.rs | words | 1 | joined(left)
@@ -1538,6 +1588,7 @@ mxv/src/run_failures/grants.rs | words | 2 | paths.join(", ")
 mxv/src/run_failures/grants.rs | words | 1 | waits(repositories.len())
 mxv/src/run_failures/grants.rs | words | 1 | wanted(asked)
 mxv/src/run_failures/grants.rs | words | 1 | asked.consumer
+mxv/src/run_failures/grants.rs | words | 1 | crate::question::joined(&lacking.lines, "; ")
 mxv/src/run_failures/hints.rs | words | 2 | change_binds(&others)
 mxv/src/run_failures/hints.rs | words | 1 | copies.join("; ")
 mxv/src/run_failures/hints.rs | words | 1 | copy
@@ -1835,6 +1886,7 @@ phase/src/grants/growth.rs | words | 2 | asked.heading()
 phase/src/grants/growth.rs | name | 1 | name
 phase/src/grants/growth.rs | name | 1 | port
 phase/src/grants/growth.rs | words | 1 | target
+phase/src/grants/growth.rs | words | 1 | place
 phase/src/grants/scope.rs | value | 1 | byte
 phase/src/grants/scope.rs | value | 1 | self.label
 phase/src/grants/secrets.rs | value | 1 | day
@@ -1892,13 +1944,14 @@ phase/src/record/run/container_entry.rs | name | 1 | self.uid
 phase/src/record/run/object_key.rs | name | 3 | app
 phase/src/record/run/object_key.rs | name | 2 | name
 phase/src/record/run/object_key.rs | name | 3 | process
+phase/src/record/run/values_digest.rs | value | 1 | byte
 phase/src/record/store/runs.rs | name | 2 | workspace
 phase/src/record/testing/fakes.rs | test | 1 | text
-phase/src/report.rs | name | 5 | app
+phase/src/report.rs | name | 7 | app
 phase/src/report.rs | number | 1 | files
 phase/src/report.rs | number | 1 | plural(files)
 phase/src/report.rs | number | 1 | plural(removed)
-phase/src/report.rs | name | 4 | process
+phase/src/report.rs | name | 6 | process
 phase/src/report.rs | words | 2 | reason
 phase/src/report.rs | words | 1 | removed
 phase/src/report/start_problem.rs | number | 1 | code

@@ -154,7 +154,7 @@ impl<B: Backend> Workspaces<B> {
         }
         let path = root.join(name.as_str());
         let mut placed: Vec<Placed> = Vec::new();
-        for repo in repos {
+        for (index, repo) in repos.iter().enumerate() {
             let repository = self.found(repo)?;
             let folder = Self::folder_of(repo, &repository);
             // A workspace of one repository gives its checkout's names no
@@ -163,6 +163,7 @@ impl<B: Backend> Workspaces<B> {
                 && let Err(reason) = folder_name(&folder)
             {
                 return Ok(NewOutcome::BadFolder {
+                    index,
                     folder,
                     repository: repository.shown(),
                     reason,
@@ -176,6 +177,7 @@ impl<B: Backend> Workspaces<B> {
                     .chain([self.host.manifest_file()]),
             ) {
                 return Ok(NewOutcome::FolderTaken {
+                    index,
                     folder,
                     repository: repository.shown(),
                 });

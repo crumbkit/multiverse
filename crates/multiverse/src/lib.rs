@@ -149,12 +149,13 @@ pub use crate::record::{
 pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
-    Admission, AgentMarker, Asked, AskedUnit, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed,
-    CommandEnd, DownOutcome, DownResult, Exec, ExecEnd, ExecTarget, ExitReason, Footprint,
-    GrantRepository, Granting, Kind, LogOutput, MiseListing, MiseTaskName, Needed, Outside,
-    PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState, ProcessStatus, RenamedVolume,
-    Runs, STOP_GRACE, SecretAsk, Starting, StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher,
-    Unapproved, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
+    Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, BuildEnd,
+    BuildStop, BuildsPassed, CommandEnd, DownOutcome, DownResult, Exec, ExecEnd, ExecTarget,
+    ExitReason, Footprint, GrantRepository, Granting, Kind, LogOutput, MiseListing, MiseTaskName,
+    Needed, Outside, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState, ProcessStatus,
+    RenamedVolume, Routine, Runs, STOP_GRACE, SecretAsk, Starting, StillNeeded, TaskEnd,
+    TaskServices, TaskStart, Toucher, Unapproved, Unstoppable, UpOutcome, Volumes, Waited,
+    WorkspaceLock, WriteReason,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
 pub use crate::service::native::mysql::server::{
@@ -178,9 +179,9 @@ pub use crate::template::{
     Found as FoundTemplate, TEMPLATE_TABLE, Template, find as find_template,
 };
 pub use crate::workspaces::{
-    AddOutcome, Allow, BranchFate, CheckoutRemoval, CreateOptions, DISPOSABLE, Fate, MIRROR_WAIT,
-    Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Repo, RepoSource, Start,
-    StartRefusal, StartRefused, Workspaces, folder_name,
+    AddOutcome, Allow, BranchFate, CheckoutRemoval, CommittedFile, CommittedRepos, CreateOptions,
+    DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome,
+    RemovalPlan, Repo, RepoSource, Start, StartRefusal, StartRefused, Workspaces, folder_name,
 };
 pub use phase;
 #[cfg(test)]

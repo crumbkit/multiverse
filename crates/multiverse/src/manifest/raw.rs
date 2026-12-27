@@ -21,7 +21,7 @@ use toml::Spanned;
 
 use super::secret_source::RawSecret;
 use super::top_level::RENAMED_TABLES;
-use super::{MANIFEST_VERSION, MOST_READY_SECONDS, deployed, services};
+use super::{MANIFEST_VERSION, MOST_READY_SECONDS, deployed, services, workspace_table};
 use crate::file_schema::file_schema;
 use crate::needs::{NeedTable, ProvideTable};
 
@@ -191,6 +191,17 @@ pub(super) struct RawManifest {
     #[serde(default)]
     #[schemars(with = "BTreeMap<String, deployed::RawDeployed>")]
     pub(super) deployed: BTreeMap<Spanned<String>, deployed::RawDeployed>,
+    /// The repositories that `mxv new --from` checks out beside this one. It
+    /// reads the table of this file as the origin's default branch holds it,
+    /// and every other command goes on without the table. The table gives
+    /// the repositories no trust.
+    #[serde(default)]
+    #[schemars(with = "Option<workspace_table::RawWorkspace>")]
+    #[expect(
+        dead_code,
+        reason = "crate::manifest::workspace_table reads the table, and the field gives the schema its key"
+    )]
+    workspace: Option<IgnoredAny>,
 }
 
 /// One process as TOML holds it.
