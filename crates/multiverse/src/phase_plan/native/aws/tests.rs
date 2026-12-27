@@ -15,6 +15,7 @@ use super::super::tests::{
 use crate::host_binary::{BinaryRefusalCode, BinaryVersion, FoundBinary, HostServer};
 use crate::manifest::Manifest;
 use crate::phase_plan::{Built, CallerEnvironment, PHASE_SETS};
+use crate::provision::Spec;
 
 /// The services of Floci 2.7.0 that have an `enabled` setting, as the
 /// `floci.services` table of its `src/main/resources/application.yml` at
@@ -245,6 +246,29 @@ fn mxv_aws_runs_a_pinned_floci_on_its_port_with_mxvs_variables_and_its_state_in_
     assert!(!aws.join("docker.sock").exists());
     let web = resolved(&built, "web");
     assert_eq!(web["AWS_ENDPOINT_URL_S3"], "http://127.0.0.1:41006");
+}
+
+#[test]
+fn a_declared_role_reaches_mxv_provision_on_floci_alone_and_leaves_mxv_aws_as_it_was() {
+    let with_role = format!("{OBJECTS}\n[service.identity]\nkind = \"sts\"\nroles.orders = {{}}\n");
+    let without_role = with_role.replace("roles.orders = {}\n", "");
+    let argument = |built: &Built| main_of(built, "mxv-provision").run.last().unwrap().clone();
+
+    let host = Host::new();
+    let floci = plan_of(&with_role, with_floci(&host)).unwrap();
+    let floci_without = plan_of(&without_role, with_floci(&host)).unwrap();
+    let spec = Spec::parse(&argument(&floci)).unwrap();
+    assert_eq!(spec.roles.iter().collect::<Vec<_>>(), ["orders"]);
+    assert_eq!(
+        floci.plan.app(&app("mxv-aws")),
+        floci_without.plan.app(&app("mxv-aws"))
+    );
+
+    host.rustack("0.12.2");
+    let rustack = plan_of(&with_role, host.native_of(&with_role)).unwrap();
+    let rustack_without = plan_of(&without_role, host.native_of(&without_role)).unwrap();
+    assert_eq!(argument(&rustack), argument(&rustack_without));
+    assert!(!argument(&rustack).contains("orders"));
 }
 
 #[test]

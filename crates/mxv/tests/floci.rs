@@ -1,10 +1,10 @@
 //! End-to-end tests of `mxv-aws` on Floci 2.7.0: two workspaces side by
 //! side, the sockets on which it listens in the sandbox, KMS's keys, a
-//! domain's SES identity, the sent mail at `/_aws/ses`, and the sessions that
-//! STS gives for a role. Each test uses the `floci-aws` that the test runner's
-//! PATH holds, and skips with a line that says so when it holds none, unless
-//! `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it after it installs
-//! Floci.
+//! domain's SES identity, the sent mail at `/_aws/ses`, the sessions that STS
+//! gives for a role, and the roles that a manifest declares. Each test uses
+//! the `floci-aws` that the test runner's PATH holds, and skips with a line
+//! that says so when it holds none, unless `MXV_REQUIRE_HOST_BINARIES` is
+//! set, as CI sets it after it installs Floci.
 
 #![cfg(test)]
 #![expect(
@@ -24,6 +24,8 @@
 mod aws_workspace;
 #[path = "support/grants.rs"]
 mod grants;
+#[path = "floci/roles.rs"]
+mod roles;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/ports.rs"]
@@ -681,8 +683,14 @@ fn text_of(document: &str, element: &str) -> String {
 /// Calls STS `AssumeRole` at `aws` for the role `mxv-test` with the session
 /// tag `mxv-test-tag`, whose value is `tag`.
 fn assume_role(aws: &str, tag: &str) -> (String, String) {
+    assume_named_role(aws, "mxv-test", tag)
+}
+
+/// Calls STS `AssumeRole` at `aws` for the role `role` with the session tag
+/// `mxv-test-tag`, whose value is `tag`.
+fn assume_named_role(aws: &str, role: &str, tag: &str) -> (String, String) {
     let body = format!(
-        "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A000000000000%3Arole%2Fmxv-test&RoleSessionName=mxv-test&Tags.member.1.Key=mxv-test-tag&Tags.member.1.Value={tag}"
+        "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A000000000000%3Arole%2F{role}&RoleSessionName=mxv-test&Tags.member.1.Key=mxv-test-tag&Tags.member.1.Value={tag}"
     );
     Credentials::of_mxv().send("sts", &["-d", &body, aws])
 }

@@ -35,8 +35,9 @@
 //! container. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
 //! names. The host app [`PROVISION_APP`] creates the declared tables,
-//! buckets, queues and keys once the backends are ready. Each kind's facts, such as its backend,
-//! port and family, are one row of the kind registry in `service/kind.rs`.
+//! buckets, queues and keys, and on Floci the declared roles, once the
+//! backends are ready. Each kind's facts, such as its backend, port and
+//! family, are one row of the kind registry in `service/kind.rs`.
 //!
 //! A postgres service is one database of the workspace's cluster, which
 //! the host's PostgreSQL serves in the host app [`POSTGRES_APP`]. A redis
@@ -84,7 +85,7 @@ mod tests;
 pub const RESERVED_PREFIX: &str = "mxv-";
 
 /// The name of the host app that creates the declared tables, buckets, queues
-/// and keys.
+/// and keys, and on Floci the declared roles.
 pub const PROVISION_APP: &str = "mxv-provision";
 
 /// The name of the host app that serves the dynamodb services in memory,
@@ -222,8 +223,9 @@ pub struct Service {
     /// The keys of a kms service, each a symmetric key with the alias
     /// `alias/<name>`.
     pub keys: BTreeSet<String>,
-    /// The IAM roles of an sts service, by name, which the app assumes. No
-    /// role is created in a backend.
+    /// The IAM roles of an sts service, by name, which the app assumes. On
+    /// Floci `mxv-provision` creates each one. Rustack accepts any role, so
+    /// there it creates none.
     pub roles: BTreeSet<String>,
     /// Whether the owner role of a postgres service may create databases
     /// in the workspace's cluster. It is `false` for every other kind.

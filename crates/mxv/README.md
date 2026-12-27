@@ -2020,8 +2020,8 @@ this one do not wait for each other.
 A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS, SES
 and STS as `[service.<name>]` tables. A process that lists a service in `needs`
 starts once the service's backend answers and its tables, buckets, queues and
-keys exist, and it receives the variables that the AWS SDKs and CLI read, so it
-reaches the local backend with no change to its code.
+keys exist, and on Floci its roles. It receives the variables that the AWS SDKs
+and CLI read, so it reaches the local backend with no change to its code.
 
 ```toml
 [service.store]
@@ -2089,11 +2089,11 @@ role's local ARN, and a deployment reads the same declaration from
 AWS. The real role can have another name and is in another account, so read
 the ARN from the variable and do not build it from the name.
 
-mxv creates no local role. Rustack accepts any role name, and Floci accepts the
-name of a role that the program itself created there. So a session that works
-here does not show that the app asks for the right role, or that the role is
-allowed to do its work. A wrong role or a missing permission fails only on
-AWS.
+A local role on Floci shows that the app asks for the right role. It does not
+show that the role is allowed to do its work: neither Floci nor Rustack, as mxv
+runs them, checks permissions. A permission that is missing on AWS does not
+fail here. Rustack accepts any role name, so a wrong role does not fail there
+either.
 
 Each process or task that needs an AWS service receives these variables,
 and one that needs any service receives its services' `env`.
@@ -2147,7 +2147,7 @@ services, and starts them before any process that needs them.
 | --- | --- |
 | `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.9.1, which mxv embeds as dynoxide-rs 5.0.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
 | `mxv-aws` | A host process that runs the `floci-aws` on PATH, Floci 2.7.0, or without one the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms`, `ses` and `sts` services. It needs no Docker. It always serves all five, so a kind of the five added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
-| `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key. It runs once and exits. |
+| `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key, and on Floci each declared role. It runs once and exits. |
 
 A workspace runs one `mxv-services` and one `mxv-aws`, which every
 service of its kind shares. Each backend's host port is a port of the
@@ -2238,13 +2238,11 @@ after step 3 can still fail with `MessageRejected`.
 accepted. A raw message's `RawData` there is the whole MIME message in
 base64; under Rustack 0.12.2 it is plain text.
 
-Floci gives a session only for a role that exists, as on AWS, and `AssumeRole`
-for any other role fails with `AccessDenied`. So a program that uses an `sts`
-service first creates its role with IAM `CreateRole` on the same endpoint, in
-the account `000000000000`, such as
-`arn:aws:iam::000000000000:role/example`. mxv sets no variable for IAM, so
-give the IAM client the value of `AWS_ENDPOINT_URL_STS` as its endpoint. The
-role is gone after `mxv-aws` restarts, and the program creates it again. Each
+Floci gives a session only for a role that exists, as on AWS. mxv creates each
+role that an `sts` service declares, before any process that needs the service
+starts, and again at the next `mxv up` after `mxv-aws` stops. A role taken out
+of the manifest stays until `mxv-aws` stops. A role that the manifest does not
+declare does not exist, and `AssumeRole` for it fails with `AccessDenied`. Each
 `AssumeRole` returns its own access key and session token, and accepts session
 tags. mxv leaves Floci's enforcement of IAM policies off, as Floci ships it,
 so a test against it does not show that a session is limited to what its tags
@@ -2307,11 +2305,12 @@ query or scan returns them, so a program that relies on expiry checks the
 attribute itself.
 
 `mxv-provision` sends plain HTTP requests to `127.0.0.1` with no
-signature. It creates nothing for an `ses` or `sts` service. It treats a resource that exists already as provisioned, and
+signature. It creates nothing for an `ses` service, and nothing for an `sts`
+service on Rustack. It treats a resource that exists already as provisioned, and
 gives an existing queue the declared visibility timeout. It runs again on
 the next `up` after a backend restarts or the manifest's tables, buckets,
-queues or keys change, and it leaves resources that the manifest no longer declares in
-place until the backend stops. Its log lists each resource it created or
+queues or keys change, or on Floci its roles, and it leaves resources that the
+manifest no longer declares in place until the backend stops. Its log lists each resource it created or
 found. Each request waits at most until the provisioning's deadline of
 110 seconds, after which the provisioning fails.
 
