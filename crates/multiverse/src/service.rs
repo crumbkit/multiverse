@@ -82,7 +82,8 @@ mod tests;
 /// another host's is [`Host::unit_prefix`](crate::Host::unit_prefix).
 pub const RESERVED_PREFIX: &str = "mxv-";
 
-/// The name of the host app that creates the declared resources.
+/// The name of the host app that creates the declared tables, buckets, queues
+/// and keys.
 pub const PROVISION_APP: &str = "mxv-provision";
 
 /// The name of the host app that serves the dynamodb services in memory,

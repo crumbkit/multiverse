@@ -266,7 +266,7 @@ fn services_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
 /// provisioning command with the resources of every service and the
 /// backends' host ports as one JSON argument. It runs again whenever a
 /// backend restarted, which loses the resources of its memory, and
-/// whenever the resources change.
+/// whenever the tables, buckets, queues or keys change.
 fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     let client = super::native::mysql_client(inputs);
     let spec = Spec::of(
