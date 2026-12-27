@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::linked::check_links;
+use super::path_entry::place;
 use super::protected::{HOME_METADATA, Protected, always_protected};
 use super::system_paths::{
     DEVELOPER_BUNDLES, DEVELOPER_DIR_LINK, DEVELOPER_TOOLS, SYSTEM_DENY, add_toolchain,
@@ -237,6 +238,9 @@ pub(super) fn unmade(
         }
     }
     let mut deny: BTreeSet<PathBuf> = BTreeSet::new();
+    // The place that a path from `PATH` leads to, unless the app chose that
+    // place through a link that it may write, or it is protected.
+    let granted = |path: &Path| place(path, &write).filter(|place| !reaches(place));
     for entry in context.path.unwrap_or_default().split(':') {
         let entry = Path::new(entry);
         if !entry.is_absolute() {
@@ -247,8 +251,9 @@ pub(super) fn unmade(
         }
         read_only.insert(canonical(entry));
         // A `PATH` entry that reaches a protected path, such as the home
-        // directory, lets the app look nothing up in it and read nothing.
-        if !reaches(&canonical(entry)) {
+        // directory, or that leads through a link inside a path the app may
+        // write, lets the app look nothing up in it and read nothing.
+        if granted(entry).is_some() {
             path_dirs.push(entry.to_path_buf());
         }
         add_toolchain(
@@ -256,7 +261,7 @@ pub(super) fn unmade(
             &mut read_only,
             &mut metadata,
             &toolchain(entry, context.home),
-            &reaches,
+            &granted,
         );
     }
     deny.extend(protected.iter().map(|found| found.path.clone()));

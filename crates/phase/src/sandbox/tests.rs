@@ -954,7 +954,7 @@ fn a_spec_records_each_toolchain_path_that_is_a_link_so_the_app_can_follow_it() 
         &mut spec.read_only,
         &mut spec.metadata,
         &homebrew_read(&prefix),
-        &|_| false,
+        &|path| Some(super::canonical(path)),
     );
 
     let link = prefix.join("etc/openssl@3/cert.pem");
@@ -3429,7 +3429,7 @@ mod seatbelt {
                 &mut spec.read_only,
                 &mut spec.metadata,
                 &crate::sandbox::homebrew_read(&prefix),
-                &|_| false,
+                &|path| Some(crate::sandbox::canonical(path)),
             );
             let deny = crate::sandbox::homebrew_deny(&prefix);
             spec.deny
@@ -3943,7 +3943,7 @@ mod landlock {
             &mut spec.read_only,
             &mut spec.metadata,
             &crate::sandbox::homebrew_read(&prefix),
-            &|_| false,
+            &|path| Some(crate::sandbox::canonical(path)),
         );
         let mut command = launcher_command(&spec, &sh(&script)).unwrap();
         command
@@ -4193,5 +4193,329 @@ mod capability_paths {
             assert!(granted.contains(path.as_path()), "{path:?} {granted:?}");
         }
         assert!(granted.contains(tool.as_path()));
+    }
+}
+
+/// The `PATH` entries that pass through a path the app may write, and the
+/// ordinary ones that do not.
+mod path_entries {
+    use std::path::{Path, PathBuf};
+
+    use super::{Fixture, SandboxError, SandboxSpec, link_in_checkout, writing};
+
+    /// Returns a directory outside every path of the fixture's app, with a
+    /// directory `bin` inside it.
+    fn private(fixture: &Fixture) -> PathBuf {
+        let private = fixture.outside().join("private");
+        std::fs::create_dir_all(private.join("bin")).unwrap();
+        private
+    }
+
+    /// Returns the spec of the fixture's app, which may write
+    /// `node_modules`, with `entry` before `/usr/bin` on `PATH`.
+    fn with_entry(fixture: &Fixture, entry: &Path) -> Result<SandboxSpec, SandboxError> {
+        let path = format!("{}:/usr/bin", entry.display());
+        writing(fixture, &["node_modules".to_owned()], &path)
+    }
+
+    /// Asserts that `entry` adds nothing to the paths that the fixture's app
+    /// may read, stat or look a program up in.
+    fn assert_adds_nothing(fixture: &Fixture, entry: &Path) {
+        let without = writing(fixture, &["node_modules".to_owned()], "/usr/bin").unwrap();
+        let with = with_entry(fixture, entry).unwrap();
+
+        assert_eq!(with.read, without.read, "{}", entry.display());
+        assert_eq!(with.metadata, without.metadata, "{}", entry.display());
+        assert_eq!(with.path_dirs, without.path_dirs, "{}", entry.display());
+    }
+
+    #[test]
+    fn a_path_entry_that_a_link_inside_a_write_path_leads_elsewhere_adds_nothing() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        link_in_checkout(&fixture, "node_modules/.bin", &private);
+
+        assert_adds_nothing(&fixture, &fixture.checkout().join("node_modules/.bin"));
+    }
+
+    #[test]
+    fn a_path_entry_with_a_link_inside_a_write_path_in_its_middle_adds_nothing() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        link_in_checkout(&fixture, "node_modules/tool", &private);
+        let checkout = fixture.checkout();
+
+        for entry in [
+            "node_modules/tool/bin",
+            "node_modules/./tool/../private/bin",
+        ] {
+            assert_adds_nothing(&fixture, &checkout.join(entry));
+        }
+    }
+
+    #[test]
+    fn a_path_entry_outside_every_write_path_that_leads_through_a_link_inside_one_adds_nothing() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        link_in_checkout(&fixture, "node_modules/tool", &private);
+        link_in_checkout(&fixture, "tools", "./node_modules/tool");
+
+        assert_adds_nothing(&fixture, &fixture.checkout().join("tools/bin"));
+    }
+
+    #[test]
+    fn a_path_entry_that_a_link_in_the_apps_own_directory_leads_elsewhere_adds_nothing() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        let tmp = with_entry(&fixture, Path::new("/usr/bin")).unwrap().tmp;
+        std::os::unix::fs::symlink(&private, tmp.join("tool")).unwrap();
+
+        assert_adds_nothing(&fixture, &tmp.join("tool"));
+    }
+
+    #[test]
+    fn a_path_entry_in_another_case_that_a_link_inside_a_write_path_leads_elsewhere_adds_nothing() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        link_in_checkout(&fixture, "node_modules/.bin", &private);
+        if !fixture.checkout().join("NODE_MODULES").exists() {
+            return;
+        }
+
+        for entry in ["NODE_MODULES/.bin", "Node_Modules/.BIN"] {
+            assert_adds_nothing(&fixture, &fixture.checkout().join(entry));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_path_entry_through_the_data_volume_that_a_link_inside_a_write_path_leads_elsewhere_adds_nothing()
+     {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        link_in_checkout(&fixture, "node_modules/.bin", &private);
+        let entry = fixture.checkout().join("node_modules/.bin");
+
+        assert_adds_nothing(
+            &fixture,
+            &Path::new("/System/Volumes/Data").join(entry.strip_prefix("/").unwrap()),
+        );
+    }
+
+    #[test]
+    fn a_toolchain_directory_that_a_link_inside_a_write_path_leads_elsewhere_is_not_read() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        link_in_checkout(&fixture, "node_modules/registry", &private);
+        let cargo = fixture.home().join(".cargo");
+        std::fs::remove_dir(cargo.join("registry")).unwrap();
+        std::os::unix::fs::symlink(
+            fixture.checkout().join("node_modules/registry"),
+            cargo.join("registry"),
+        )
+        .unwrap();
+
+        let spec = with_entry(&fixture, &cargo.join("bin")).unwrap();
+
+        assert!(!spec.read.contains(&private), "{:?}", spec.read);
+        assert!(!spec.metadata.contains(&cargo.join("registry")));
+        assert!(spec.read.contains(&cargo.join("bin")));
+        assert!(spec.read.contains(&fixture.home().join(".rustup")));
+    }
+
+    /// The number of times that the test below builds the spec while the
+    /// entry changes.
+    const FLIPS: usize = 300;
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test swaps a link and a folder by renaming them"
+    )]
+    #[test]
+    fn a_path_entry_that_changes_between_a_link_and_a_folder_never_adds_the_links_target() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        let modules = fixture.checkout().join("node_modules");
+        let entry = modules.join(".bin");
+        let link = modules.join("link");
+        let folder = modules.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::os::unix::fs::symlink(&private, &link).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    for other in [&link, &folder] {
+                        std::fs::rename(other, &entry).unwrap();
+                        std::fs::rename(&entry, other).unwrap();
+                    }
+                }
+            });
+            let reads: Vec<bool> = (0..FLIPS)
+                .map(|_| {
+                    // A spec that is refused while the entry is a folder or
+                    // is missing grants nothing.
+                    with_entry(&fixture, &entry).is_ok_and(|spec| spec.read.contains(&private))
+                })
+                .collect();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(!reads.contains(&true));
+        });
+    }
+
+    #[test]
+    fn a_spec_refuses_a_write_path_that_holds_a_real_or_missing_folder_of_path() {
+        let fixture = Fixture::new();
+        let modules = fixture.checkout().join("node_modules");
+        let refused = Err(SandboxError::ReadOnly {
+            allowed: modules.clone(),
+            read_only: modules.join(".bin"),
+        });
+
+        assert_eq!(with_entry(&fixture, &modules.join(".bin")), refused);
+        std::fs::create_dir_all(modules.join(".bin")).unwrap();
+        assert_eq!(with_entry(&fixture, &modules.join(".bin")), refused);
+    }
+
+    #[test]
+    fn an_app_reads_and_looks_programs_up_in_the_folders_of_its_checkout_that_path_names() {
+        let fixture = Fixture::new();
+        let checkout = fixture.checkout();
+        for entry in [".venv/bin", "node_modules/.bin"] {
+            let entry = checkout.join(entry);
+            std::fs::create_dir_all(&entry).unwrap();
+            let path = format!("{}:/usr/bin", entry.display());
+
+            let spec = writing(&fixture, &["target".to_owned()], &path).unwrap();
+
+            assert!(spec.read.contains(&entry), "{:?}", spec.read);
+            assert!(spec.read_only.contains(&entry), "{:?}", spec.read_only);
+            assert_eq!(spec.path_dirs, [entry, PathBuf::from("/usr/bin")]);
+        }
+    }
+
+    #[test]
+    fn a_path_entry_through_a_link_that_the_app_may_not_write_adds_the_links_target() {
+        let fixture = Fixture::new();
+        let private = private(&fixture);
+        link_in_checkout(&fixture, ".venv", &private);
+        link_in_checkout(&fixture, "tools/bin", private.join("bin"));
+
+        for entry in [".venv/bin", "tools/bin"] {
+            let entry = fixture.checkout().join(entry);
+            let spec = with_entry(&fixture, &entry).unwrap();
+
+            assert!(spec.read.contains(&private.join("bin")), "{:?}", spec.read);
+            assert_eq!(spec.path_dirs, [entry, PathBuf::from("/usr/bin")]);
+        }
+        let entry = fixture.checkout().join("tools/bin");
+        let spec = with_entry(&fixture, &entry).unwrap();
+        assert!(spec.metadata.contains(&entry), "{:?}", spec.metadata);
+    }
+
+    #[test]
+    fn a_missing_path_entry_is_looked_up_but_not_read_and_a_relative_one_adds_nothing() {
+        let fixture = Fixture::new();
+        let missing = fixture.outside().join("missing/bin");
+
+        let spec = with_entry(&fixture, &missing).unwrap();
+
+        assert!(!spec.read.contains(&missing));
+        assert_eq!(spec.path_dirs, [missing, PathBuf::from("/usr/bin")]);
+        std::fs::create_dir_all(fixture.checkout().join("node_modules/.bin")).unwrap();
+        assert_adds_nothing(&fixture, Path::new("node_modules/.bin"));
+    }
+
+    /// The tests that start the launcher under the real sandbox.
+    #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the tests write the programs and files that the sandboxed app may or may not read, and start this test binary as the launcher"
+    )]
+    mod launched {
+        use std::collections::BTreeSet;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Stdio;
+
+        use super::super::sh;
+        use super::{Fixture, Path, link_in_checkout, private};
+        use crate::sandbox::{Platform, launcher_command, platform};
+
+        /// Writes the program `path`, which prints `says`.
+        fn program(path: &Path, says: &str) {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("#!/bin/sh\necho {says}\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        /// Runs `script` under the sandbox of the fixture's app, which may
+        /// write `write`, with `path` as the `PATH` of the caller and of the
+        /// app, and returns its standard output.
+        fn output(fixture: &Fixture, write: &str, path: &str, script: &str) -> String {
+            let mut api = fixture.app(sh(script), 41_000);
+            api.permissions.as_mut().unwrap().write = [write.to_owned()].into();
+            let spec = fixture.spec_of(&api, path, BTreeSet::new()).unwrap();
+            let mut command = launcher_command(&spec, &sh(script)).unwrap();
+            command
+                .env_clear()
+                .env("PATH", path)
+                .env("TMPDIR", &spec.tmp)
+                .current_dir(fixture.checkout())
+                .stdin(Stdio::null())
+                .stderr(Stdio::inherit());
+            String::from_utf8(command.output().unwrap().stdout).unwrap()
+        }
+
+        #[test]
+        fn a_sandboxed_app_runs_the_programs_of_its_checkouts_folders_on_path() {
+            if !matches!(platform(), Platform::Available(_)) {
+                return;
+            }
+            let fixture = Fixture::new();
+            let checkout = fixture.checkout();
+            program(&checkout.join(".venv/bin/venv-tool"), "ran-venv-tool");
+            program(
+                &checkout.join("node_modules/tool/cli.sh"),
+                "ran-modules-tool",
+            );
+            link_in_checkout(&fixture, "node_modules/.bin/modules-tool", "../tool/cli.sh");
+            let path = format!(
+                "{}:{}:/usr/bin:/bin",
+                checkout.join(".venv/bin").display(),
+                checkout.join("node_modules/.bin").display()
+            );
+
+            let output = output(&fixture, "target", &path, "echo; venv-tool; modules-tool");
+
+            for line in ["ran-venv-tool", "ran-modules-tool"] {
+                assert!(output.lines().any(|seen| seen == line), "{output}");
+            }
+        }
+
+        #[test]
+        fn a_sandboxed_app_reads_nothing_through_a_link_on_path_that_it_may_write() {
+            if !matches!(platform(), Platform::Available(_)) {
+                return;
+            }
+            let fixture = Fixture::new();
+            let private = private(&fixture);
+            std::fs::write(private.join("notes"), "private-notes\n").unwrap();
+            link_in_checkout(&fixture, "node_modules/.bin", &private);
+            let path = format!(
+                "{}:/usr/bin:/bin",
+                fixture.checkout().join("node_modules/.bin").display()
+            );
+            let script = format!(
+                "cat README; echo; cat '{}'; cat node_modules/.bin/notes; echo done",
+                private.join("notes").display()
+            );
+
+            let output = output(&fixture, "node_modules", &path, &script);
+
+            assert!(output.contains("readable"), "{output}");
+            assert!(output.lines().any(|line| line == "done"), "{output}");
+            assert!(!output.contains("private-notes"), "{output}");
+        }
     }
 }

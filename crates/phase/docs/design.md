@@ -1735,6 +1735,18 @@ The sandbox allows (decision P18):
   app read the metadata of the link itself, as it does for `/var`, so the
   app can follow it. The rest of `etc` stays unreadable. A `PATH` entry that
   would reach a protected path, such as the home directory, adds nothing.
+  Neither does an entry or a toolchain directory that leads through a
+  symbolic link inside a path the app may write: phase adds it neither to
+  the paths that the app may read, nor to the links whose metadata it may
+  read, nor to the directories it may look a program up in.
+  `sandbox::path_entry::place` resolves each path in one walk, one name at a
+  time, and judges every link that the walk follows, in the middle of the
+  path as well as at its end. It compares a link with the writable paths in
+  the letter case that the disk stores, and on macOS without the
+  `/System/Volumes/Data` prefix. A link that the app may not write, such as
+  a `.venv` that leads to a shared environment, still adds its target, and a
+  real folder of the checkout, such as `.venv/bin` or `node_modules/.bin`,
+  adds itself. A relative entry adds nothing.
   On macOS the system directories also include the developer directory
   that `/var/select/developer_dir` names, which `xcode-select --switch`
   sets and which `xcode-select`, `xcrun` and the developer tools' shims in
@@ -1911,8 +1923,11 @@ sandbox may read, and phase sets no `SSL_CERT_FILE` there.
 The sandbox lets an app read, but never write, the launcher program, each
 link of its chain of symbolic links and each one's directory, the
 directories of `PATH`, the toolchain directories above and the checkout's
-`.git`. A `PATH` directory that reaches a protected path, such as the
-home directory, lets the app look nothing up in it. A sandboxed app therefore cannot replace a
+`.git`. phase therefore refuses a `write` path that holds a real folder of
+`PATH`, such as `node_modules` when `PATH` names its `.bin`. A `PATH`
+directory that reaches a protected path, such as the home directory, or
+that leads through a symbolic link inside a path the app may write, lets
+the app look nothing up in it. A sandboxed app therefore cannot replace a
 program that a later process runs, and git cannot commit or fetch in a
 sandboxed checkout. git also cannot read objects that a clone borrows from
 mxv's mirrors, which are protected.

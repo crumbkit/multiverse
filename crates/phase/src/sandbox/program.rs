@@ -28,7 +28,7 @@ use super::{SandboxError, SandboxSpec, canonical, check, is_profile_path};
 
 /// The most symbolic links that resolving one path follows, as the
 /// kernel's limit.
-const MAX_LINKS: usize = 40;
+pub(super) const MAX_LINKS: usize = 40;
 
 /// Adds to `spec` read of the file that `program`, the first word of an
 /// `exec`'s command, resolves to, and the metadata of each symbolic link

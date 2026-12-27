@@ -39,6 +39,9 @@ workspace may need to act on.
   at once.
   - mxv-phase: `Cancel::insist`, `Cancel::waits_for` and `COMPOSE_PATIENCE` are
     new.
+- A `PATH` entry that leads through a symbolic link inside one of a sandboxed
+  app's `write` paths adds nothing to what the app may read. Real folders on
+  `PATH`, such as `.venv/bin`, work as before.
 
 ## [0.20.0] - 2026-12-26
 

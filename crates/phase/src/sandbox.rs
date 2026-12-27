@@ -23,7 +23,9 @@
 //!
 //! The spec allows reading the system's own directories, the toolchain
 //! directories that `PATH` names (Cargo, rustup, mise and the program
-//! directories of Homebrew) and the app's checkout. It allows writing the
+//! directories of Homebrew) and the app's checkout. A `PATH` entry that
+//! leads through a symbolic link inside a path the app may write adds
+//! nothing. It allows writing the
 //! app's own state directory, `<phase state>/apps/<workspace id>/<app>/state`,
 //! its temporary directory `.../tmp`, which becomes the app's `TMPDIR`, and
 //! the paths its permissions add. phase refuses to build a spec whose
@@ -67,6 +69,7 @@ mod capabilities;
 mod error;
 mod launch;
 mod linked;
+mod path_entry;
 mod platform;
 mod program;
 mod protected;

@@ -219,8 +219,9 @@ pub(super) fn toolchain(entry: &Path, home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// Adds the toolchain paths `paths` to a spec's sets. Each path goes into
-/// `read_only` resolved, and into `read` when it exists and `reaches`
-/// says it reaches no protected path. A path that is itself a symbolic
+/// `read_only` resolved. `granted` returns the place that a path leads to,
+/// or `None` when the app may not read it, and that place goes into `read`
+/// when it exists. A path that the app may read and that is a symbolic
 /// link, such as the `cert.pem` of a Homebrew OpenSSL directory, also goes
 /// into `metadata` with its directory resolved, so the macOS profile lets the
 /// app read the link's own metadata and follow it to the file that `read`
@@ -230,20 +231,19 @@ pub(super) fn add_toolchain(
     read_only: &mut BTreeSet<PathBuf>,
     metadata: &mut BTreeSet<PathBuf>,
     paths: &[PathBuf],
-    reaches: &dyn Fn(&Path) -> bool,
+    granted: &dyn Fn(&Path) -> Option<PathBuf>,
 ) {
     for path in paths {
-        let resolved = canonical(path);
-        read_only.insert(resolved.clone());
-        if !resolved.exists() || reaches(&resolved) {
+        read_only.insert(canonical(path));
+        let Some(place) = granted(path).filter(|place| place.exists()) else {
             continue;
-        }
+        };
         if path.is_symlink()
             && let (Some(parent), Some(name)) = (path.parent(), path.file_name())
         {
             metadata.insert(canonical(parent).join(name));
         }
-        read.insert(resolved);
+        read.insert(place);
     }
 }
 
