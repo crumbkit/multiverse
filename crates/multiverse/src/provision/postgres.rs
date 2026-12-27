@@ -309,6 +309,18 @@ fn retried(statements: &[String], sql: &mut String) {
     );
 }
 
+/// Appends the start of a session of the superuser in `database`, which the
+/// service's app owns. The app can set any default of a session there, such
+/// as `role`, `default_transaction_read_only` or `search_path`, and those
+/// apply to this session too. So it takes its own role back, may write and
+/// resolves names only in `pg_catalog` before any other statement.
+fn enter(database: &str, sql: &mut String) {
+    let _ = writeln!(sql, "\\connect {}", literal(database));
+    sql.push_str("SET ROLE NONE;\nSET default_transaction_read_only = off;\n");
+    sql.push_str(SEARCH_PATH);
+    session_settings(sql);
+}
+
 /// Appends the settings of each session of the provisioning: a statement
 /// that fails leaves its text out of the server's log, psql's errors are
 /// terse, notices stay quiet, names resolve only in `pg_catalog`, and the

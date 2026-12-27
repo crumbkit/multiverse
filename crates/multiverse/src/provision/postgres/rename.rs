@@ -74,8 +74,7 @@ pub(super) fn reassign(renamed: &BTreeMap<String, String>, sql: &mut String) {
             literal(former)
         );
         sql.push_str("\\if :mxv_moved\n");
-        let _ = writeln!(sql, "\\connect {}", literal(new));
-        super::session_settings(sql);
+        super::enter(new, sql);
         let _ = writeln!(
             sql,
             "REASSIGN OWNED BY {} TO {};",

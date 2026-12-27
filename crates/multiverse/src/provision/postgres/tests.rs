@@ -625,6 +625,17 @@ fn a_psql_that_fails_fails_the_provisioning_and_names_it() {
     );
 }
 
+/// Returns the first four lines of the superuser's session in `database`,
+/// which undo what the app set there before any other statement runs.
+fn entered(database: &str) -> [String; 4] {
+    [
+        format!("\\connect '{database}'"),
+        "SET ROLE NONE;".to_owned(),
+        "SET default_transaction_read_only = off;".to_owned(),
+        "SET search_path = pg_catalog, pg_temp;".to_owned(),
+    ]
+}
+
 /// Returns the spec of a merged manifest whose postgres service `api-db`
 /// had the database `db` before the workspace gained its second checkout.
 fn moved_spec() -> PostgresSpec {
@@ -672,7 +683,7 @@ fn the_sql_gives_the_former_groups_objects_to_the_new_group_inside_the_renamed_d
         .position(|line| *line == check)
         .unwrap_or_else(|| panic!("no check in\n{sql}"));
     assert_eq!(lines[at + 1], "\\if :mxv_moved");
-    assert_eq!(lines[at + 2], "\\connect 'api-db'");
+    assert_eq!(lines[at + 2..at + 6], entered("api-db"));
     let reassign = lines[at..]
         .iter()
         .position(|line| *line == "REASSIGN OWNED BY \"mxv-db-db\" TO \"mxv-db-api-db\";")
@@ -841,6 +852,7 @@ fn the_sql_creates_each_extension_last_and_after_set_role_none() {
         "\\connect 'audit'",
         "SET ROLE NONE;",
         "SET default_transaction_read_only = off;",
+        "SET search_path = pg_catalog, pg_temp;",
         "SET log_min_error_statement = panic;",
         "\\set VERBOSITY terse",
         "SET client_min_messages = warning;",
