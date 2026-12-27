@@ -7,13 +7,15 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use crate::address::ChosenBy;
+use crate::address::{Address, ChosenBy};
 use crate::backend::Backend as _;
+use crate::error::Error;
 use crate::git::Git;
 use crate::mirror::RepoOrigin;
 use crate::name::WorkspaceName;
 use crate::needs::follow::Fetched;
 use crate::record::Workspace;
+use crate::repo_url::{GitRemote, RepoUrl};
 use crate::store::Store;
 use crate::testing::{Fixture, fixture, git, open_pull_request, push_branch};
 use crate::workspaces::{Mode, NewOutcome, Repo, RepoSource, Start, Workspaces};
@@ -316,5 +318,99 @@ fn a_start_on_a_branch_or_a_pull_request_follows_the_recorded_address() {
             assert_eq!(origin_of(&made), setup.path(), "{index} {name}");
             assert_eq!(setup.recorded(), Some(setup.path()), "{index} {name}");
         }
+    }
+}
+
+/// An address with an SSH user other than `git`.
+const OTHER_USER: &str = "ssh://deploy@github.com/acme/app";
+
+#[test]
+fn an_origin_of_a_committed_file_that_names_another_ssh_user_needs_a_recorded_address() {
+    let setup = Setup::new();
+    let origin = RepoOrigin::parse(OTHER_USER).unwrap();
+    let mirror = origin.mirror_in(&setup.root.with_file_name("mirrors"));
+    let address = |chosen_by| setup.workspaces.address_of(&mirror, &origin, chosen_by);
+    let refused = || {
+        let error = address(ChosenBy::Committed).unwrap_err();
+        assert!(
+            matches!(&error, Error::AddressUnknown { origin } if origin == "github.com/acme/app"),
+            "{error:?}"
+        );
+        assert!(!error.to_string().contains("deploy"), "{error}");
+    };
+
+    refused();
+    let read = setup.workspaces.provider_needs(&origin).unwrap();
+    assert_eq!(read, Fetched::AddressUnknown);
+    assert!(!mirror.exists());
+    let named = address(ChosenBy::Person).unwrap();
+    assert_eq!(named.url.for_git(), OTHER_USER);
+
+    std::fs::create_dir_all(&mirror).unwrap();
+    git(&mirror, &["init", "--quiet", "--bare"]);
+    refused();
+    // mxv takes no recorded address that holds a password.
+    let password = "https://a:b@github.com/acme/app";
+    git(&mirror, &["config", "mxv.origin", password]);
+    refused();
+    let mine = "ssh://me@github.com/acme/app";
+    git(&mirror, &["config", "mxv.origin", mine]);
+    let recorded = address(ChosenBy::Committed).unwrap();
+    assert_eq!(recorded.url.for_git(), mine);
+}
+
+#[test]
+fn a_checkout_named_by_its_path_keeps_an_origin_with_another_ssh_user() {
+    let setup = Setup::new();
+    let one = setup.create_of_the_persons("one");
+    setup.forget_recorded();
+    let mirrors = setup.root.with_file_name("mirrors");
+    let url = GitRemote::from(RepoUrl::parse(OTHER_USER).unwrap());
+
+    let address = setup
+        .workspaces
+        .address_in(
+            (&one.checkouts[0].path, ChosenBy::Person),
+            url.clone(),
+            &setup.mirror(),
+            &mirrors,
+        )
+        .unwrap();
+
+    let chosen_by = ChosenBy::Committed;
+    assert_eq!(address, Address { url, chosen_by });
+}
+
+#[test]
+fn the_host_of_an_origin_of_a_committed_file_goes_to_git_in_lower_case() {
+    let setup = Setup::new();
+    let mirrors = setup.root.with_file_name("mirrors");
+    for (name, spelled, lower) in [
+        (
+            "url",
+            "ssh://GitHub.COM/Acme/App",
+            "ssh://github.com/Acme/App",
+        ),
+        ("scp", "git@GitHub.com:Acme/App", "git@github.com:Acme/App"),
+        (
+            "port",
+            "https://GitHub.com:8443/Acme/App",
+            "https://github.com:8443/Acme/App",
+        ),
+    ] {
+        let origin = RepoOrigin::parse(spelled).unwrap();
+        // The first two are one repository, which has one mirror.
+        let mirror = origin.mirror_in(&mirrors.join(name));
+        let address = |chosen_by| {
+            let address = setup.workspaces.address_of(&mirror, &origin, chosen_by);
+            address.unwrap().url.for_git().to_owned()
+        };
+        assert_eq!(address(ChosenBy::Committed), lower);
+        assert_eq!(address(ChosenBy::Person), spelled);
+
+        std::fs::create_dir_all(&mirror).unwrap();
+        git(&mirror, &["init", "--quiet", "--bare"]);
+        git(&mirror, &["config", "mxv.origin", spelled]);
+        assert_eq!(address(ChosenBy::Committed), spelled);
     }
 }

@@ -115,6 +115,7 @@ fn unreachable(origin: &str) -> Unreachable {
         consumer: "app".to_owned(),
         need: "auth".to_owned(),
         reason: String::new(),
+        address_unknown: false,
         given: needed(),
     }
 }
@@ -292,6 +293,16 @@ fn the_steps_of_add_needed_keep_every_flag_that_the_caller_gave() {
         run_line(&again),
         "`mxv add --workspace triage --needed --manifest next.toml --no-clone --dry-run`"
     );
+    // A dry run records no address, so this step is none.
+    let address_unknown = Unreachable {
+        address_unknown: true,
+        ..unreachable
+    };
+    assert_eq!(
+        run_line(&address_unknown.recovery()),
+        "`mxv add --workspace triage --repo <PATH|ORIGIN> --manifest next.toml --no-clone`"
+    );
+    assert!(address_unknown.alternatives().is_empty());
 }
 
 #[test]

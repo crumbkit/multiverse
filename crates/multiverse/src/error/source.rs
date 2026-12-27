@@ -20,6 +20,7 @@ impl std::error::Error for Error {
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
+            | Self::AddressUnknown { .. }
             | Self::CommandFailed { .. }
             | Self::TimedOut { .. }
             | Self::MismatchedRecord { .. }

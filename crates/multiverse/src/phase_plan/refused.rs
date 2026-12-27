@@ -75,6 +75,9 @@ pub struct MissingRepo {
     /// The origin of the repository, such as `github.com/acme/dispatcher`,
     /// which prints as the need gave it and holds no credential.
     pub origin: RepoOrigin,
+    /// Whether the workspace manifest declares the need, and not the
+    /// checkout's own file, whose needs alone `mxv add --needed` reads.
+    pub in_workspace_manifest: bool,
 }
 
 /// The binds that a check refused, at least one, in the order of their

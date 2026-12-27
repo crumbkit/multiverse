@@ -8,10 +8,12 @@
 //! origin, so the walk is the same for a dry run and for a change, and a
 //! test can give it providers that no network holds.
 //!
-//! The walk visits each origin key once, so a cycle of needs ends. A
-//! need that a contract names, a need that a deployed provider meets and a
-//! need that no variable requires in local mode are listed and never
-//! fetched.
+//! The walk visits each origin key once, so a cycle of needs ends. Only a
+//! need that names an SSH user other than `git` can be asked for again, as
+//! [`follow`] says, which fetches again only from an address that the person
+//! recorded. A need that a contract names, a need that a deployed provider
+//! meets and a need that no variable requires in local mode are listed and
+//! never fetched.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,6 +29,10 @@ mod clash;
 mod tests;
 
 pub use clash::{Clash, Holder};
+
+/// Why mxv does not fetch the provider of a need that names an SSH user
+/// other than `git`, when the provider's mirror records no address.
+pub(crate) const ADDRESS_UNKNOWN: &str = "the need names an SSH user other than `git`, mxv has no address of yours for this repository, and it takes that user only from you";
 
 /// One need of a consumer, with whether the consumer can start without it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +108,10 @@ pub enum Fetched {
     /// mxv could not fetch the provider, for this reason, which holds no
     /// password.
     Unreachable(String),
+    /// mxv did not fetch the provider, because the need names an SSH user
+    /// other than `git` and the provider's mirror records no address. It
+    /// says nothing about the same repository in another need.
+    AddressUnknown,
 }
 
 /// Reads the needs of a provider that the workspace has no checkout of.
@@ -131,7 +141,7 @@ pub enum NeededState {
     Deployed,
     /// A contract names its provider, which the walk does not follow.
     Contract,
-    /// mxv could not fetch its provider.
+    /// mxv could not fetch its provider, or has no address to fetch it from.
     Unreachable,
 }
 
@@ -171,6 +181,9 @@ pub struct Needed {
     /// Why the provider is unreachable, or why the run stopped before it
     /// added the provider, or `None`.
     pub reason: Option<String>,
+    /// Whether the provider is unreachable because only the person can give
+    /// the address to fetch it from: [`Fetched::AddressUnknown`].
+    pub address_unknown: bool,
 }
 
 /// What [`follow`] found.
@@ -203,19 +216,25 @@ pub struct Known<'a> {
     pub deployed: &'a BTreeMap<String, Deployed>,
 }
 
+/// The state, the folder and the reason that the walk gave each provider it
+/// visited, by origin key.
+type Visited = BTreeMap<String, (NeededState, Option<String>, Option<String>)>;
+
 /// Walks the required needs of `start` to the repositories that provide
 /// them, and reads each provider that `known` lacks through `fetch`, at
 /// most once for each origin key. A provider that `fetch` reads is walked
 /// in turn. A provider whose fetch fails is unreachable, and the walk goes
-/// on with the other needs.
+/// on with the other needs. A need that names an SSH user other than `git`
+/// is asked again after an answer that says that its address is unknown or
+/// that the provider is unreachable. A need whose address is unknown gets the
+/// answer of another need that names the same repository, when that one
+/// reaches it.
 pub fn follow(start: &[Consumer], known: &Known<'_>, fetch: &mut dyn Fetch) -> Walk {
     let mut walk = Walk::default();
     let mut queue: Vec<Consumer> = start.to_vec();
-    // The state and folder that the walk gave each provider it visited, by
-    // origin key, so a second need for one provider repeats the first
-    // answer and a cycle ends.
-    let mut visited: BTreeMap<String, (NeededState, Option<String>, Option<String>)> =
-        BTreeMap::new();
+    // A second need for one provider repeats the first answer, so a cycle
+    // ends.
+    let mut visited = Visited::new();
     let mut next = 0;
     while let Some(consumer) = queue.get(next).cloned() {
         next += 1;
@@ -226,6 +245,7 @@ pub fn follow(start: &[Consumer], known: &Known<'_>, fetch: &mut dyn Fetch) -> W
                 state,
                 folder,
                 reason,
+                address_unknown: false,
             };
             let origin = match &walk_need.need.provider {
                 Provider::Repo(origin) => origin,
@@ -256,13 +276,23 @@ pub fn follow(start: &[Consumer], known: &Known<'_>, fetch: &mut dyn Fetch) -> W
                 continue;
             }
             let key = origin.key().to_string_lossy().into_owned();
-            if let Some((state, folder, reason)) = visited.get(&key) {
+            if let Some((state, folder, reason)) = visited.get(&key)
+                && (*state != NeededState::Unreachable || !origin.names_another_user())
+            {
                 walk.rows.push(row(*state, folder.clone(), reason.clone()));
                 continue;
             }
             let folder = origin.folder().unwrap_or_else(|| "repository".to_owned());
             let (state, folder, reason) = match fetch.fetch(origin) {
                 Fetched::Unreachable(reason) => (NeededState::Unreachable, None, Some(reason)),
+                Fetched::AddressUnknown => {
+                    let reason = Some(ADDRESS_UNKNOWN.to_owned());
+                    walk.rows.push(Needed {
+                        address_unknown: true,
+                        ..row(NeededState::Unreachable, None, reason)
+                    });
+                    continue;
+                }
                 Fetched::Needs(needs) => {
                     walk.adds.push((origin.clone(), folder.clone()));
                     queue.push(Consumer::new(folder.clone(), needs));
@@ -284,10 +314,31 @@ pub fn follow(start: &[Consumer], known: &Known<'_>, fetch: &mut dyn Fetch) -> W
             walk.rows.push(row(state, folder, reason));
         }
     }
+    walk.answer(&visited);
     walk
 }
 
 impl Walk {
+    /// Gives each row whose address is unknown the answer in `visited` of
+    /// another need that names the same repository. An unreachable one leaves
+    /// the row its own reason and step.
+    fn answer(&mut self, visited: &Visited) {
+        for row in self.rows.iter_mut().filter(|row| row.address_unknown) {
+            let Provider::Repo(origin) = &row.need.provider else {
+                continue;
+            };
+            let key = origin.key().to_string_lossy();
+            if let Some((state, folder, reason)) = visited.get(&*key)
+                && *state != NeededState::Unreachable
+            {
+                row.state = *state;
+                row.folder.clone_from(folder);
+                row.reason.clone_from(reason);
+                row.address_unknown = false;
+            }
+        }
+    }
+
     /// Marks the provider in `folder` as added in each row that names it.
     pub fn added(&mut self, folder: &str) {
         for row in &mut self.rows {

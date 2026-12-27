@@ -222,7 +222,14 @@ records the SSH URL that it used. `--from` sets it as `--repo` does. An origin
 that a committed file names, such as the `repo` of a need or an entry of
 `[workspace]`, is fetched from the recorded URL, whatever URL the file gives, and the clone gets the recorded URL
 as its `origin`. When the mirror records none, mxv fetches it from the URL in
-the file and records nothing. The origin of a workspace's checkout or of a
+the file, with its host in lower case, and records nothing. mxv never uses an
+SSH user, other than `git`, that a need or an entry of `[workspace]` names: when
+the `repo` of a need names another user, mxv fetches it only from a
+recorded URL. When the URL in the file has no user, ssh takes it from your own
+settings. On a machine that has no recorded URL, run `mxv add` once with `--repo` and
+the URL that you use. If the user `git` reaches the repository, the need can
+give the short form, such as `github.com/acme/app`, and nobody runs that step.
+The origin of a workspace's checkout or of a
 submodule that `--repo` names by its path counts as one from a committed file,
 and `mxv restore --from-origin` records nothing. A plain `git clone` of a
 workspace's checkout counts as a checkout too, also after you give it another
@@ -231,12 +238,17 @@ origin, because it borrows the same mirror. To change the recorded URL, run
 
 A step that mxv prints gives an origin from a committed file in the short form.
 For an origin without one, such as one with a port of its own, `mxv up` prints
-`mxv add --needed`, and any other step leaves the repository to you. Without a
+`mxv add --needed`, and any other step leaves the repository to you. For a need
+that names an SSH user other than `git`, `mxv up` prints `mxv add --needed` too.
+`mxv add --needed` reads no need of the workspace manifest, so for such a need of
+that file `mxv up` prints `mxv add --repo` and leaves the URL to you. It prints
+that step after the short form when a need of that file gives a URL. Without a
 recorded URL, the short form goes over SSH. If you reach the host only over
 `https`, give the full `https` URL in its place.
 
-A value that names an existing directory is always read as a path, so a
-directory named like a short form keeps working. mxv asks the origin for its
+A `--repo` that names an existing directory is always read as a path, so a
+directory named like a short form keeps working. The `repo` of a need always
+names an origin, also when a directory has its name. mxv asks the origin for its
 default branch with
 `git ls-remote --symref`, fetches the mirror under its lock, and starts the
 clone from the branch that the mirror's `HEAD` then names, before it writes
@@ -798,7 +810,10 @@ exits 1. Once the cause is fixed, a rerun adds the rest.
 
 A provider that mxv cannot fetch is `unreachable` with git's reason, the walk
 goes on, and the command fails with `mxv::needs::unreachable` and exits 1;
-a rerun adds the rest. A provider whose default branch has no `mxv.toml`
+a rerun adds the rest. A provider whose need names an SSH user other than `git`
+is `unreachable` too while mxv records no URL for the repository. mxv then
+contacts no host for it, and the next step is `mxv add --repo` with the URL that
+you use. A provider whose default branch has no `mxv.toml`
 is added, and an `info:` line says that mxv follows no needs from it. When a
 provider's `mxv.toml` does not parse, an `info:` line gives the parse error, and
 mxv follows each need of the file as required. The add of that provider then

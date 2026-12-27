@@ -135,6 +135,7 @@ pub(crate) fn record_name(problem: &Error) -> String {
         | Error::EmptyOrigin { .. }
         | Error::NoDefaultBranch { .. }
         | Error::OriginNoBranch { .. }
+        | Error::AddressUnknown { .. }
         | Error::ProgramMissing { .. }
         | Error::CommandFailed { .. }
         | Error::TimedOut { .. }

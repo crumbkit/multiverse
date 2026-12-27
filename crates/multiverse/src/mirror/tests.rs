@@ -567,6 +567,42 @@ fn a_url_with_a_password_keeps_the_mirror_key_of_the_url_without_it() {
 }
 
 #[test]
+fn an_origin_says_whether_it_names_an_ssh_user_other_than_git_and_prints_without_it() {
+    for (given, without) in [
+        (
+            "ssh://deploy@github.com/acme/app",
+            "ssh://github.com/acme/app",
+        ),
+        ("deploy@github.com:acme/app.git", "github.com:acme/app.git"),
+        (
+            "git+ssh://deploy@github.com:2222/acme/app",
+            "git+ssh://github.com:2222/acme/app",
+        ),
+        ("ssh+git://Git@github.com/a/b", "ssh+git://github.com/a/b"),
+        (
+            "ssh://%67it@github.com/acme/app",
+            "ssh://github.com/acme/app",
+        ),
+    ] {
+        let origin = RepoOrigin::parse(given).unwrap();
+        assert!(origin.names_another_user(), "{given}");
+        assert_eq!(origin.without_another_user(), without, "{given}");
+    }
+    for given in [
+        "github.com/acme/app",
+        "git@github.com:acme/app",
+        "ssh://git@github.com/acme/app",
+        "ssh://github.com/acme/app",
+        "https://github.com/acme/app",
+        "file:///srv/app.git",
+    ] {
+        let origin = RepoOrigin::parse(given).unwrap();
+        assert!(!origin.names_another_user(), "{given}");
+        assert_eq!(origin.without_another_user(), given);
+    }
+}
+
+#[test]
 fn the_short_form_of_an_origin_names_the_same_mirror_and_no_scheme_or_user() {
     for (given, short) in [
         ("github.com/acme/app", Some("github.com/acme/app")),
