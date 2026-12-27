@@ -19,9 +19,17 @@ pub(super) fn repository(path: &Path) -> Result<Repository, Error> {
     if !path.is_dir() {
         return Err(not_found());
     }
+    // A repository is one with a `.git`, or a git worktree or a submodule of
+    // one. Tracked files can have the layout of a git directory, and git takes
+    // a directory of them for a repository unless this setting is `explicit`.
     let toplevel = run(
         path,
-        ["rev-parse", "--show-toplevel"],
+        [
+            "-c",
+            "safe.bareRepository=explicit",
+            "rev-parse",
+            "--show-toplevel",
+        ],
         "rev-parse",
         LOCAL_DEADLINE,
     )?;

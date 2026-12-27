@@ -85,6 +85,26 @@ fn a_directory_without_a_git_entry_that_imitates_a_git_directory_is_not_read_as_
 }
 
 #[test]
+fn a_directory_of_files_with_the_layout_of_a_git_directory_is_not_a_repository() {
+    let fixture = fixture();
+    let folder = fixture.clone.join("folder");
+    let origin = fixture.dir.path().join("origin.git");
+    let words = ["clone", "--quiet", "--bare", origin.to_str().unwrap()];
+    git(&fixture.clone, &[&words[..], &["folder"]].concat());
+    git(&folder, &["config", "core.bare", "false"]);
+    git(&folder, &["config", "core.worktree", "."]);
+    for path in [folder.clone(), folder.join("refs")] {
+        let error = Git.repository(&path).unwrap_err();
+        assert!(
+            matches!(error, Error::RepositoryNotFound { .. }),
+            "{error:?}"
+        );
+    }
+    let holder = Git.repository(&fixture.clone).unwrap();
+    assert_eq!(holder.root, fixture.clone.canonicalize().unwrap());
+}
+
+#[test]
 fn a_directory_outside_any_repository_is_not_a_repository() {
     let dir = tempfile::tempdir().unwrap();
     let error = Git.repository(dir.path()).unwrap_err();

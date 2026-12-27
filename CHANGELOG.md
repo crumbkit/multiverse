@@ -41,6 +41,9 @@ workspace may need to act on.
   - The steps that mxv prints give a need's origin in the short form, or leave
     the repository to you when it has none. When a need gives a URL, `mxv up`
     also names `mxv add --needed`.
+  - `--repo` takes only a directory of a repository that has a `.git`, a git
+    worktree or a submodule. mxv refuses a directory whose files only have the
+    layout of a git directory, with `mxv::repository::not_found`.
   - When a clone's mirror is gone and no repository of yours has it, `mxv
     archive` names the clone's path in its `mxv new` step.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a

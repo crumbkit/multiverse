@@ -1668,3 +1668,47 @@ fn a_url_need_of_a_workspace_manifest_is_added_by_the_first_step_of_mxv_up() {
     assert!(setup.workspace().join("auth/.git").is_dir());
     assert_eq!(recorded(&setup), "ssh://git@github.com/acme/auth");
 }
+
+#[test]
+fn a_folder_with_the_layout_of_a_git_directory_is_no_repository_of_a_step() {
+    let setup = Setup::new();
+    let folder = "github.com/acme/auth";
+    let config = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n[remote \"origin\"]\n\turl = ssh://deploy@github.com/acme/auth\n";
+    setup.origin(
+        "inbox",
+        &[
+            (
+                "mxv.toml",
+                &app("web", "http", &need("auth", "auth", "api")),
+            ),
+            (&format!("{folder}/HEAD"), "ref: refs/heads/main\n"),
+            (&format!("{folder}/config"), config),
+            (&format!("{folder}/objects/.keep"), ""),
+            (&format!("{folder}/refs/.keep"), ""),
+        ],
+    );
+    setup.origin("auth", &[("mxv.toml", &app("server", "api", ""))]);
+    done(
+        &setup,
+        &["new", "triage", "--repo", "github.com/acme/inbox"],
+    );
+    assert_eq!(new_auth(&setup, "first", CHOSEN), CHOSEN);
+
+    for args in [
+        &["add", "-w", "triage", "--repo", folder, "--as", "auth"][..],
+        &["add", "-w", "triage", "--needed"],
+        &["new", "other", "--repo", folder],
+    ] {
+        let output = setup
+            .command(&[args, &["--json"]].concat())
+            .current_dir(setup.workspace().join("inbox"))
+            .output()
+            .unwrap();
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {document}");
+        let code = "mxv::repository::not_found";
+        assert!(document.to_string().contains(code), "{args:?}: {document}");
+        assert_eq!(recorded(&setup), CHOSEN, "{args:?}");
+        assert!(!setup.workspace().join("auth").exists(), "{args:?}");
+    }
+}
