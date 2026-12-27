@@ -139,7 +139,9 @@ manifest, so the listed repositories get no disposable path, no deployed table
 and no secret reference from it, and each one's file is read as after `--repo`.
 `--manifest` still refuses a file inside a git work tree. mxv reads the table
 from the tip of the origin's default branch, takes only origins in the short
-form or as https or ssh URLs, and follows no table of a listed repository. A dry
+form or as https or ssh URLs, and follows no table of a listed repository. A
+listed origin is one that a committed file names, so mxv fetches it from the
+address that its mirror records and records none for it. A dry
 run asks no listed origin for anything, so a person sees the list before mxv
 contacts a host because of it. The sweep before the run is as for any `mxv new`:
 it contacts the origins of existing workspaces unless `--no-sweep` is given.

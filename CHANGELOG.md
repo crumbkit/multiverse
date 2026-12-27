@@ -16,8 +16,6 @@ workspace may need to act on.
 - multiverse: `ListsCheckouts` needs the new method `superproject`, and
   `Workspaces::repo_of_mirror` returns a path in place of an origin.
   `RepoOrigin::short_form` and `short_form_of_mirror` are new.
-- multiverse: `Repo` has the new field `listed`. `Repo::of` and `Repo::new` set it
-  to `false`.
 
 ### Added
 
@@ -31,7 +29,8 @@ workspace may need to act on.
   now `mxv up`, `restart`, `status`, `show` and `add` warn when the table has
   another shape.
   - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
-    `CommittedFile`, `Repo::listed` and `Git::mirror_file_at` are new.
+    `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
+    origin that is `ChosenBy::Committed` an empty base and asks it for nothing.
 - A process or task that uses a `postgres` service with `createdb = true` can
   connect to the database `postgres`, and create and drop its own databases
   there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
@@ -46,9 +45,9 @@ workspace may need to act on.
   `--repo`, or with the origin of your own repository that `--repo` names by its
   path. When none is recorded, your `--repo` in the short form records the SSH
   address that it used. To set it again, run `mxv new` or `mxv add` once with the full URL.
-  - An origin that a committed file names, such as the `repo` of a need, is
-    fetched from the recorded address, which its clone gets as `origin`. Without
-    one, mxv uses the address in the file and records nothing.
+  - An origin that a committed file names, such as the `repo` of a need or an
+    entry of `[workspace]`, is fetched from the recorded address, which its
+    clone gets as `origin`. Without one, mxv uses the address in the file and records nothing.
   - `mxv restore --from-origin`, and a `--repo` that names a workspace's
     checkout or a submodule by its path, record nothing.
   - The steps that mxv prints give a need's origin in the short form. When it

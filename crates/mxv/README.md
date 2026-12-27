@@ -94,6 +94,10 @@ the listed repositories nothing: each is read as its own `mxv.toml`, as after
   `mxv::manifest::invalid`, which names the commit and the line. It never quotes
   an entry that is no origin. The limit
   counts entries, and a listed repository can still be large.
+- A listed origin is fetched from the URL that its mirror records, and only
+  without one from the URL in the table, which mxv then does not record. A
+  listed short form without a recorded URL is fetched over SSH.
+  [Clones and mirrors](#clones-and-mirrors) says who sets the recorded URL.
 - mxv does not follow the `[workspace]` table of a listed repository. Every
   other command goes on without the table. `mxv up`, `restart`, `status`, `show`
   and `add` warn when its keys or the types of its values are wrong. They do not
@@ -214,8 +218,9 @@ the full `https` URL to fetch over `https`.
 Only you set the recorded URL: with a `--repo` that is a URL, or with the
 origin of your own repository that `--repo` names by its path. A `--repo` in
 the short form sets it too: when the mirror records none, a fetch that succeeds
-records the SSH URL that it used. An origin that a committed file names, such as the `repo` of a need, is fetched from the
-recorded URL, whatever URL the file gives, and the clone gets the recorded URL
+records the SSH URL that it used. `--from` sets it as `--repo` does. An origin
+that a committed file names, such as the `repo` of a need or an entry of
+`[workspace]`, is fetched from the recorded URL, whatever URL the file gives, and the clone gets the recorded URL
 as its `origin`. When the mirror records none, mxv fetches it from the URL in
 the file and records nothing. The origin of a workspace's checkout or of a
 submodule that `--repo` names by its path counts as one from a committed file,
@@ -3410,8 +3415,8 @@ delete any ignored directory of the checkout without asking.
 
 The `[workspace]` table that `mxv new` reads for `--from` is not trusted, and mxv
 writes no workspace manifest from it. Whoever can commit to that repository
-chooses which origins mxv fetches as you, over https or ssh, and the SSH user
-name. Read the list with `--dry-run` first, because the run then:
+chooses which origins mxv fetches as you, and, for an origin whose mirror
+records no URL, https or ssh and the SSH user name. Read the list with `--dry-run` first, because the run then:
 
 - contacts each listed host, which can be this Mac or a host of your private
   network. An https host can also redirect git to a host that the list does not
