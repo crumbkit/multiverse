@@ -277,7 +277,8 @@ pub(crate) struct SandboxSpec {
     pub(crate) protected: Vec<Protected>,
     /// The paths that the process may read but never write: the launcher
     /// program and its directory, the `PATH` directories, the toolchain
-    /// directories and the checkout's `.git`.
+    /// directories and the checkout's `.git`. A `.git` that is a symbolic
+    /// link stands here by its name and by its target.
     pub(crate) read_only: BTreeSet<PathBuf>,
     /// The paths whose own metadata the process may read, and nothing
     /// more: the symbolic links it follows to a path that `read` grants,

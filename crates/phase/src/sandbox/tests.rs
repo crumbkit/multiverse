@@ -1375,7 +1375,7 @@ fn a_spec_names_an_apps_own_directories_by_the_real_path_of_a_linked_state_direc
 }
 
 #[test]
-fn a_spec_holds_every_path_that_the_profile_denies_or_makes_read_only_resolved() {
+fn a_spec_holds_the_target_of_every_path_that_the_profile_denies_or_makes_read_only() {
     let fixture = Fixture::new();
     let git = fixture.checkout().join("repository");
     std::fs::create_dir(&git).unwrap();
@@ -1387,9 +1387,29 @@ fn a_spec_holds_every_path_that_the_profile_denies_or_makes_read_only_resolved()
         .unwrap();
 
     assert!(spec.read_only.contains(&git), "{:?}", spec.read_only);
-    for path in spec.deny.iter().chain(&spec.read_only) {
-        assert_eq!(&crate::sandbox::canonical(path), path);
+    assert!(spec.read_only.contains(&fixture.checkout().join(".git")));
+    for paths in [&spec.deny, &spec.read_only] {
+        for path in paths {
+            let target = crate::sandbox::canonical(path);
+            assert!(paths.contains(&target), "{} {paths:?}", path.display());
+        }
     }
+}
+
+#[test]
+fn a_spec_refuses_a_write_of_the_checkout_whose_git_directory_is_a_link_that_leads_outside_it() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.outside()).unwrap();
+    link_in_checkout(&fixture, ".git", fixture.outside());
+    let checkout = fixture.checkout();
+
+    assert_eq!(
+        writing(&fixture, &[checkout.display().to_string()], "/usr/bin"),
+        Err(SandboxError::ReadOnly {
+            allowed: checkout.clone(),
+            read_only: checkout.join(".git"),
+        })
+    );
 }
 
 #[test]

@@ -2024,7 +2024,10 @@ there can be mapped executable.
 
 phase refuses to start a sandboxed app whose read or write paths cover or
 lie inside a protected path, or whose write paths cover or lie inside a
-read-only path. That check is the only control that Landlock can express.
+read-only path. The check compares a write path with each read-only path's
+own name and with the place that the name resolves to, so it covers a
+`.git` that is a symbolic link as well as the link's target. That check is
+the only control that Landlock can express.
 The launcher repeats it on the paths as they resolve just before it
 applies the sandbox, and refuses to start the app when a path resolves
 somewhere else than when phase built the sandbox, such as a write
