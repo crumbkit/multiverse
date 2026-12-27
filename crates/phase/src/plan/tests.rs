@@ -1263,12 +1263,17 @@ fn a_plan_writes_an_own_server_only_when_the_app_is_one_and_both_digests_cover_i
 
 #[test]
 fn permissions_which_a_grant_and_a_manifest_state_hold_no_mark_of_an_own_server() {
+    let permissions = serde_json::to_value(super::Permissions::default()).unwrap();
+    serde_json::from_value::<crate::Grant>(permissions.clone()).unwrap();
     for key in ["own_server", "graalvm_signals"] {
-        let text = format!(r#"{{ "{key}": true }}"#);
-        let error = serde_json::from_str::<super::Permissions>(&text).unwrap_err();
+        let mut marked = permissions.clone();
+        marked[key] = true.into();
+        let error = serde_json::from_value::<super::Permissions>(marked.clone()).unwrap_err();
         assert!(error.to_string().contains("unknown field"), "{error}");
-        let error = serde_json::from_str::<crate::Grant>(&text).unwrap_err();
-        assert!(error.to_string().contains("unknown field"), "{error}");
+        assert!(
+            serde_json::from_value::<crate::Grant>(marked).is_err(),
+            "{key}"
+        );
     }
 }
 

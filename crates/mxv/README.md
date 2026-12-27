@@ -2189,7 +2189,7 @@ empties it once.
 
 mxv runs Floci in the sandbox that a process with `permissions` gets. Floci may
 read its own file and that folder, write its state and its temporary files,
-and listen for TCP connections on the `mxv-aws` port. It may connect to nothing.
+and listen for TCP connections on the `mxv-aws` port. It may open none itself.
 As for every sandboxed process, macOS limits the port and not the address, and
 mxv starts Floci on 127.0.0.1. On a machine that offers no sandbox, such as a
 Linux kernel whose Landlock cannot restrict TCP ports, `up` fails with
