@@ -16,6 +16,7 @@ mod process_problem;
 mod processes;
 
 pub(super) use apps::check_apps;
+pub(crate) use apps::write_paths;
 pub use permissions::PermissionProblem;
 pub(crate) use permissions::STATE;
 pub use process_problem::ProcessProblem;

@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::linked::check_links;
+use super::path_entry::PathJudge;
 use super::protected::{HOME_METADATA, Protected, always_protected};
 use super::system_paths::{
     DEVELOPER_BUNDLES, DEVELOPER_DIR_LINK, DEVELOPER_TOOLS, SYSTEM_DENY, add_toolchain,
@@ -50,6 +51,8 @@ pub(crate) struct Context<'a> {
     /// The paths that the host program protects, such as its own state and
     /// data directories.
     pub(crate) protected: &'a [PathBuf],
+    /// The paths that the sandboxed apps of the plan may write.
+    pub(crate) writes: &'a BTreeSet<PathBuf>,
     /// The loopback ports that the apps of the app's `connect` serve.
     pub(crate) connect: BTreeSet<u16>,
     /// The program that runs the launcher.
@@ -161,6 +164,23 @@ fn protected_paths(
     protected
 }
 
+/// Returns the paths that every app may read: the system's directories, and
+/// the developer directory unless it reaches one of `protected`.
+fn always_read(home: Option<&Path>, protected: &[Protected]) -> BTreeSet<PathBuf> {
+    let bundles: Vec<PathBuf> = std::iter::once(PathBuf::from(DEVELOPER_BUNDLES))
+        .chain(home.map(|home| home.join("Applications")))
+        .collect();
+    let tools = [PathBuf::from(DEVELOPER_TOOLS)];
+    let developer = developer_dir(Path::new(DEVELOPER_DIR_LINK), &bundles, &tools)
+        .filter(|dir| !protected.iter().any(|found| found.reached_by(dir)));
+    system_read()
+        .iter()
+        .filter(|path| path.exists())
+        .map(|path| canonical(path))
+        .chain(developer)
+        .collect()
+}
+
 /// Returns the sandbox as [`spec`] does, with the app's own directories,
 /// which it does not create.
 ///
@@ -194,7 +214,6 @@ pub(super) fn unmade(
     // `AppDirs::create` and the launcher refuse such a link.
     let own: [&Path; 2] = [&dirs.state, &dirs.tmp];
     let protected = protected_paths(context, &checkout, workspace_dir.as_deref(), &own);
-    let reaches = |path: &Path| protected.iter().any(|found| found.reached_by(path));
     let mut write: BTreeSet<PathBuf> = [dirs.state.clone(), dirs.tmp.clone()].into();
     // Each entry apart from `$STATE`, with the path that the spec grants for
     // it, which `check_links` judges below.
@@ -205,20 +224,7 @@ pub(super) fn unmade(
         .map(|entry| (entry, canonical(&checkout.join(entry))))
         .collect();
     write.extend(named.iter().map(|(_, path)| path.clone()));
-    let mut read: BTreeSet<PathBuf> = system_read()
-        .iter()
-        .filter(|path| path.exists())
-        .map(|path| canonical(path))
-        .collect();
-    let bundles: Vec<PathBuf> = std::iter::once(PathBuf::from(DEVELOPER_BUNDLES))
-        .chain(context.home.map(|home| home.join("Applications")))
-        .collect();
-    let tools = [PathBuf::from(DEVELOPER_TOOLS)];
-    if let Some(dir) =
-        developer_dir(Path::new(DEVELOPER_DIR_LINK), &bundles, &tools).filter(|dir| !reaches(dir))
-    {
-        read.insert(dir);
-    }
+    let mut read = always_read(context.home, &protected);
     read.insert(checkout.clone());
     let mut read_only: BTreeSet<PathBuf> = BTreeSet::new();
     for program in program::link_chain(&context.launcher.program) {
@@ -237,6 +243,12 @@ pub(super) fn unmade(
         }
     }
     let mut deny: BTreeSet<PathBuf> = BTreeSet::new();
+    let writes: BTreeSet<PathBuf> = write.union(context.writes).cloned().collect();
+    let judge = PathJudge {
+        writes: &writes,
+        checkout: &checkout,
+        protected: &protected,
+    };
     for entry in context.path.unwrap_or_default().split(':') {
         let entry = Path::new(entry);
         if !entry.is_absolute() {
@@ -247,16 +259,25 @@ pub(super) fn unmade(
         }
         read_only.insert(canonical(entry));
         // A `PATH` entry that reaches a protected path, such as the home
-        // directory, lets the app look nothing up in it and read nothing.
-        if !reaches(&canonical(entry)) {
-            path_dirs.push(entry.to_path_buf());
+        // directory, or that leads through a link inside a path that an app
+        // of the plan may write, lets the app look nothing up in it and read
+        // nothing.
+        if let Some(place) = judge.looked_up(entry) {
+            // The checkout's read already allows the lookup in a covered
+            // folder that the entry names without a link.
+            if entry != place || !judge.is_covered(&place) {
+                path_dirs.push(entry.to_path_buf());
+            }
+            if place.exists() {
+                read_only.insert(place);
+            }
         }
         add_toolchain(
             &mut read,
             &mut read_only,
             &mut metadata,
             &toolchain(entry, context.home),
-            &reaches,
+            &judge,
         );
     }
     deny.extend(protected.iter().map(|found| found.path.clone()));
@@ -287,7 +308,7 @@ pub(super) fn unmade(
     };
     // The keeper's own program is judged against the finished spec, as an
     // `exec`'s is, so a link the app may write cannot choose the file.
-    program::grant_keeper_program(&mut spec, &process.run)?;
+    program::grant_keeper_program(&mut spec, &process.run, &writes)?;
     check(&spec)?;
     for path in &spec.write {
         if let Some(dir) = shared_ancestor(path) {
