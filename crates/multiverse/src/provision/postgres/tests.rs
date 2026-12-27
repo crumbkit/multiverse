@@ -201,7 +201,7 @@ fn the_sql_closes_postgres_to_public_and_sets_each_role_there_before_it_grants_c
         &sql,
         &[
             "ALTER ROLE \"web\" IN DATABASE \"audit\" SET role = 'mxv-db-audit';",
-            "\nREVOKE CREATE ON SCHEMA public FROM PUBLIC;\n",
+            "\nSELECT 'REVOKE CREATE ON SCHEMA public FROM PUBLIC' WHERE EXISTS (SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a WHERE n.nspname = 'public' AND a.grantee = 0 AND a.privilege_type = 'CREATE') \\gexec\n",
             "\nREVOKE EXECUTE ON FUNCTION lo_create(oid), lo_creat(integer), lo_from_bytea(oid, bytea) FROM PUBLIC;\n",
             "\nALTER ROLE \"mxv-task\" IN DATABASE \"postgres\" SET role = 'mxv-db-audit';\n",
             "\nALTER ROLE \"web\" IN DATABASE \"postgres\" SET role = 'mxv-db-audit';\n",

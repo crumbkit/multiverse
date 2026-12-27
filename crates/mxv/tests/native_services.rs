@@ -850,6 +850,44 @@ fn a_cluster_provisioned_before_createdb_reached_postgres_gets_it_at_the_next_up
     assert_postgres_holds_nothing_of_web(&postgres, &port, &web);
 }
 
+/// Adds the service `extra`, which no process needs, to the workspace
+/// `name` of [`createdb_manifest`], so that `up` provisions again, and runs
+/// `up`.
+fn up_with_another_service(setup: &Setup, name: &str) -> (i32, Value) {
+    let manifest = createdb_manifest(true);
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        format!("{manifest}[service.extra]\nkind = \"postgres\"\n"),
+    )
+    .unwrap();
+    setup.json(&["up", "-w", name])
+}
+
+#[test]
+fn a_login_that_holds_the_row_of_the_public_schema_of_postgres_cannot_stop_a_later_provisioning() {
+    let Some(postgres) = postgres_directory("a_login_that_holds_the_row_of_the_public") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-held";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    // PostgreSQL warns that this grants nothing, and still writes the row,
+    // which the open transaction then holds.
+    let mut holder = Session::open(&postgres, &port, "web", "postgres", &web);
+    holder.send("BEGIN;\nGRANT USAGE ON SCHEMA public TO web;\n");
+    let held = "SELECT count(*) FROM pg_namespace WHERE nspname = 'public' AND xmin = pg_current_xact_id()::xid";
+    assert_eq!(holder.query(held), "1");
+
+    let (exit, document) = up_with_another_service(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(holder.query(held), "1");
+    let (ran, stderr) = holder.query_and_close("COMMIT");
+    assert!(ran, "the session in postgres ended: {stderr}");
+}
+
 #[test]
 fn a_session_in_postgres_outlives_a_provisioning_that_leaves_its_role_createdb() {
     let Some(postgres) = postgres_directory("a_session_in_postgres_outlives") else {
@@ -863,16 +901,7 @@ fn a_session_in_postgres_outlives_a_provisioning_that_leaves_its_role_createdb()
     let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
     let mut open = Session::open(&postgres, &port, "web", "postgres", &web);
 
-    // A service that `web` does not need makes `up` provision again.
-    fs::write(
-        setup.checkout(name).join("mxv.toml"),
-        format!(
-            "{}[service.extra]\nkind = \"postgres\"\n",
-            createdb_manifest(true)
-        ),
-    )
-    .unwrap();
-    let (exit, document) = setup.json(&["up", "-w", name]);
+    let (exit, document) = up_with_another_service(&setup, name);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(
         open.query("SELECT count(*) FROM pg_database WHERE datname = 'extra'"),

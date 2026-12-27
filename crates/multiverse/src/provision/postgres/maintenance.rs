@@ -55,7 +55,11 @@ pub(super) fn grant(owners: &BTreeMap<String, String>, sql: &mut String) {
     if owners.is_empty() {
         return;
     }
-    sql.push_str("REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n");
+    // A login may hold the row of this schema in an open transaction, with a
+    // GRANT that grants nothing, so the run changes the row only when it has
+    // to. No login can hold the rows of the functions below, since none has
+    // a privilege on them once PUBLIC lost its own.
+    sql.push_str("SELECT 'REVOKE CREATE ON SCHEMA public FROM PUBLIC' WHERE EXISTS (SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a WHERE n.nspname = 'public' AND a.grantee = 0 AND a.privilege_type = 'CREATE') \\gexec\n");
     sql.push_str("REVOKE EXECUTE ON FUNCTION lo_create(oid), lo_creat(integer), lo_from_bytea(oid, bytea) FROM PUBLIC;\n");
     for (role, database) in owners {
         let _ = writeln!(
