@@ -385,16 +385,22 @@ fn a_checkout_named_by_its_path_keeps_an_origin_with_another_ssh_user() {
 fn the_host_of_an_origin_of_a_committed_file_goes_to_git_in_lower_case() {
     let setup = Setup::new();
     let mirrors = setup.root.with_file_name("mirrors");
-    for (spelled, lower) in [
-        ("ssh://GitHub.COM/Acme/App", "ssh://github.com/Acme/App"),
-        ("git@GitHub.com:Acme/App", "git@github.com:Acme/App"),
+    for (name, spelled, lower) in [
         (
+            "url",
+            "ssh://GitHub.COM/Acme/App",
+            "ssh://github.com/Acme/App",
+        ),
+        ("scp", "git@GitHub.com:Acme/App", "git@github.com:Acme/App"),
+        (
+            "port",
             "https://GitHub.com:8443/Acme/App",
             "https://github.com:8443/Acme/App",
         ),
     ] {
         let origin = RepoOrigin::parse(spelled).unwrap();
-        let mirror = origin.mirror_in(&mirrors);
+        // The first two are one repository, which has one mirror.
+        let mirror = origin.mirror_in(&mirrors.join(name));
         let address = |chosen_by| {
             let address = setup.workspaces.address_of(&mirror, &origin, chosen_by);
             address.unwrap().url.for_git().to_owned()
