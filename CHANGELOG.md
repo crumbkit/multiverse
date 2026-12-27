@@ -10,6 +10,18 @@ workspace may need to act on.
 - On Floci, `mxv up` creates the declared roles, so an app no longer creates its
   role itself.
   - multiverse: `ProvisionSpec::roles` is new.
+- mxv: the refusal of a repository or a workspace's name in the wrong place
+  prints the command with the name in the right place, such as
+  `mxv new fix-login --repo github.com/acme/widget --no-sweep`. It covers an
+  extra word after `mxv new NAME`, `mxv status` and `mxv archive`, and a bare
+  name as the `--repo` of `mxv new` and `mxv add`.
+  - multiverse: `RepoOrigin::fetched_named` is new.
+
+### Changed
+
+- mxv: the examples of `mxv new` and `mxv add` name an origin, which works from
+  any directory, and `mxv new -h` says that it needs `--repo` or
+  `--from`, and what a run without `--no-sweep` does to merged workspaces.
 
 ## [0.23.0] - 2026-12-27
 

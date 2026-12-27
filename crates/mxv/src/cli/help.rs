@@ -12,6 +12,7 @@ use crate::archive::{ARCHIVE, RESTORE};
 use crate::clean::CLEAN;
 use crate::definition::DEFINITION;
 use crate::grants::{GRANT, REVOKE};
+use crate::misplaced;
 use crate::needs::NEEDS;
 use crate::preflight::PREFLIGHT;
 use crate::processes::{DOWN, LOGS, PORTS_RESET, RESTART, STATUS, UP};
@@ -65,20 +66,18 @@ pub(super) const HELP: Help = Help::new()
         Leaf::new(&["new"])
             .examples(&[
                 Example::new(
-                    &["triage", "--repo", "app", "--dry-run"],
-                    "Print the workspace that a checkout of the repository app would get",
-                ),
-                Example::new(
-                    &["triage", "--repo", "app", "--repo", "web", "--dry-run"],
-                    "Print the workspace that checkouts of the repositories app and web would get",
+                    &["triage", "--repo", "github.com/acme/app", "--dry-run"],
+                    "Print the workspace that a checkout of the origin github.com/acme/app would get",
                 ),
             ])
             .effects(Effects::additive().open_world())
+            .refusal_alternatives(misplaced::steps)
+            .refusal_hint(misplaced::hint)
             .document(NEW),
         Leaf::new(&["add"])
             .examples(&[Example::new(
-                &["-w", "triage", "--repo", "web", "--dry-run"],
-                "Print the checkout that adding the repository web to the workspace triage would make",
+                &["-w", "triage", "--repo", "github.com/acme/web", "--dry-run"],
+                "Print the checkout that adding the origin github.com/acme/web to the workspace triage would make",
             )])
             .effects(Effects::additive().open_world())
             .document(ADD),
@@ -139,6 +138,7 @@ pub(super) const HELP: Help = Help::new()
                 "Report the state of each unit of the workspace reading-list",
             )])
             .effects(Effects::read_only())
+            .refusal_alternatives(misplaced::steps)
             .document(STATUS),
         Leaf::new(&["logs"])
             .examples(&[Example::new(
@@ -232,6 +232,7 @@ pub(super) const HELP: Help = Help::new()
                 "Print what archiving the workspace reading-list would do",
             )])
             .effects(Effects::destructive().idempotent())
+            .refusal_alternatives(misplaced::steps)
             .document(ARCHIVE),
         Leaf::new(&["restore"])
             .examples(&[Example::new(

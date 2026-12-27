@@ -164,7 +164,8 @@ impl clap::Args for Repos {
                     .action(clap::ArgAction::Append)
                     .value_delimiter(',')
                     .required_unless_present("from")
-                    .help("A git repository, a directory in it, or an origin URL; repeat it or use commas"),
+                    .help("A path or origin such as github.com/acme/app; needed without --from; repeat it or use commas")
+                    .long_help("A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it or --from. Repeat it or use commas"),
             )
             .arg(
                 clap::Arg::new("as")
@@ -173,7 +174,7 @@ impl clap::Args for Repos {
                     .action(clap::ArgAction::Append)
                     .value_delimiter(',')
                     .requires("repo")
-                    .help("The folder of the --repo before it, which defaults to the repository's name"),
+                    .help("The folder of the --repo before it, by default the repository's name"),
             )
             .arg(
                 clap::Arg::new("branch")

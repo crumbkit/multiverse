@@ -657,3 +657,75 @@ fn the_short_form_of_an_origin_names_the_same_mirror_and_no_scheme_or_user() {
     let short = RepoOrigin::short_form_of_mirror(elsewhere, Path::new("/mirrors"));
     assert_eq!(short, None);
 }
+
+/// Makes the mirror of `origin` below `mirrors` as a finished fetch leaves it,
+/// with `address` as the one that a person chose.
+fn fetched(mirrors: &Path, origin: &str, address: Option<&str>) {
+    let mirror = RepoOrigin::parse(origin).unwrap().mirror_in(mirrors);
+    std::fs::create_dir_all(&mirror).unwrap();
+    let git = |args: &[&str]| crate::testing::git(&mirror, args);
+    git(&["init", "--quiet", "--bare"]);
+    if let Some(address) = address {
+        git(&["config", "mxv.origin", address]);
+    }
+    crate::store::replace_file(&mirror.join("FETCH_HEAD"), b"").unwrap();
+}
+
+#[test]
+fn an_origin_is_found_by_the_whole_last_part_of_its_path_once_a_person_fetched_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mirrors = dir.path().join("mirrors");
+    let named = |name: &str| RepoOrigin::fetched_named(name, &mirrors, &crate::git::Git).unwrap();
+    assert!(named("app").is_empty(), "no mirror is there yet");
+    for (origin, address) in [
+        ("github.com/b/app", Some("https://github.com/b/app")),
+        ("github.com/a/app", Some("ssh://deploy@github.com/a/app")),
+        (
+            "gitlab.example/team/sub/app",
+            Some("gitlab.example:team/sub/app"),
+        ),
+        (
+            "github.com/a.git/deep",
+            Some("https://github.com/a.git/deep"),
+        ),
+        // A committed file named it, so no person chose its address.
+        ("github.com/c/app", None),
+        // The address is another repository's, or one that mxv refuses.
+        ("github.com/d/app", Some("https://github.com/d/other")),
+        ("github.com/e/app", Some("ext::sh -c id")),
+        // No short form names an origin with a port of its own.
+        (
+            "https://github.com:8443/a/app",
+            Some("https://github.com:8443/a/app"),
+        ),
+        ("file:///srv/app", Some("file:///srv/app")),
+    ] {
+        fetched(&mirrors, origin, address);
+    }
+    assert_eq!(
+        named("app"),
+        [
+            "github.com/a/app",
+            "github.com/b/app",
+            "gitlab.example/team/sub/app"
+        ]
+    );
+    assert_eq!(named("deep"), ["github.com/a.git/deep"]);
+    for name in ["ap", "App", "app.git", "a/app", "a", "..", ""] {
+        assert!(named(name).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_lookup_among_more_than_a_thousand_directories_gives_no_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mirrors = dir.path();
+    let find = || RepoOrigin::fetched_named("app", mirrors, &crate::git::Git);
+    // The mirror directory and the host's are the first two of them.
+    for owner in 0..998 {
+        std::fs::create_dir_all(mirrors.join(format!("github.com/o{owner}"))).unwrap();
+    }
+    assert_eq!(find(), Some(Vec::new()));
+    std::fs::create_dir(mirrors.join("github.com/last")).unwrap();
+    assert_eq!(find(), None);
+}

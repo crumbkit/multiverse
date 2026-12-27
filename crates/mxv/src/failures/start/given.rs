@@ -59,6 +59,14 @@ impl From<Option<String>> for GivenRepo {
     }
 }
 
+impl GivenRepo {
+    /// Returns the repository with the value `path`, or with one that the step
+    /// leaves to the caller, and the folder and branch that the caller gave.
+    pub(crate) fn at(self, path: Option<PathBuf>) -> Self {
+        Self { path, ..self }
+    }
+}
+
 /// What the caller gave to `mxv new`.
 #[derive(Clone, Debug)]
 pub(crate) struct GivenNew {

@@ -399,6 +399,16 @@
       "reason": "Workspaces are mxv's everyday resource, and people type these verbs many times a day."
     },
     {
+      "declaration": "refusal-alternatives",
+      "applies_to": "mxv new",
+      "declares": "A refused command line for this command also offers the tool's own alternatives."
+    },
+    {
+      "declaration": "refusal-hint",
+      "applies_to": "mxv new",
+      "declares": "A refused command line for this command may recover with the tool's own hint."
+    },
+    {
       "declaration": "children",
       "applies_to": "mxv new",
       "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
@@ -427,6 +437,11 @@
       "declaration": "children",
       "applies_to": "mxv restart",
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`."
+    },
+    {
+      "declaration": "refusal-alternatives",
+      "applies_to": "mxv status",
+      "declares": "A refused command line for this command also offers the tool's own alternatives."
     },
     {
       "declaration": "children",
@@ -472,6 +487,11 @@
       "declaration": "children",
       "applies_to": "mxv proxy check",
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine."
+    },
+    {
+      "declaration": "refusal-alternatives",
+      "applies_to": "mxv archive",
+      "declares": "A refused command line for this command also offers the tool's own alternatives."
     },
     {
       "declaration": "text-line",
