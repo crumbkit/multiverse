@@ -9,8 +9,9 @@ use crate::printable::in_quotes;
 
 /// Checks that no read or write path of `spec` reaches a protected path,
 /// and that no write path reaches a path the app may only read, neither
-/// its own name nor the place that it resolves to. The engine checks a spec when it builds it, and the launcher checks it
-/// again before it applies it.
+/// its own name nor the place that it resolves to. The engine checks a
+/// spec when it builds it, and the launcher checks it again before it
+/// applies it.
 ///
 /// # Errors
 ///
