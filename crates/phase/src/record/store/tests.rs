@@ -16,7 +16,7 @@ use crate::plan::restart::{Restart, RestartLimits, Stop, StopSignal};
 use crate::record::ContainerId;
 use crate::record::run::{
     DependencyRun, Ended, EntryState, Exit, HostProcess, Launching, ObjectKey, OneshotLaunch,
-    PlanHash, Ready, RunRecord, Started, ValuesDigest, VolumeLifetime, VolumeOwner,
+    PlanHash, RUN_VERSION, Ready, RunRecord, Started, ValuesDigest, VolumeLifetime, VolumeOwner,
 };
 use crate::record::testing::{app, empty_record, process, workspace, write_file};
 
@@ -195,7 +195,10 @@ fn a_record_from_a_newer_phase_asks_for_an_upgrade() {
     fs::create_dir_all(state.path().join("runs")).unwrap();
     write_file(
         &store.path(&workspace()),
-        r#"{"schema":"phase/run/v8","something":"new"}"#,
+        &format!(
+            r#"{{"schema":"phase/run/v{}","something":"new"}}"#,
+            RUN_VERSION + 1
+        ),
     );
 
     let error = store.read(&workspace()).unwrap_err();
