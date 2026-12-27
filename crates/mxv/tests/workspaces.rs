@@ -921,9 +921,17 @@ fn an_unfinished_removal_without_an_archive_names_only_the_repair_that_deletes_e
 
         let message = failure["message"].as_str().unwrap();
         let services = failure["fields"]["services"].as_str().unwrap();
+        // A deletion that stopped inside the service data may have deleted
+        // the cluster already, in the order that the file system lists.
+        let held = if Path::new(services).join("postgres").exists() {
+            ", which holds the PostgreSQL cluster and its secret,"
+        } else {
+            assert_eq!(case, "ServiceData");
+            ""
+        };
         assert!(
             message.ends_with(&format!(
-                ". {remain} at \"{services}\", which holds the PostgreSQL cluster and its secret, {them}. That repair {lists} that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
+                ". {remain} at \"{services}\"{held} {them}. That repair {lists} that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
             )),
             "{case}: {message}"
         );
