@@ -130,6 +130,19 @@ wait for a confirmation or `--force`, as they do today. A workspace
 manifest that is a link counts as a checkout's file for its globs, as
 today.
 
+### A committed list of repositories
+
+A repository's own `mxv.toml` may hold a `[workspace]` table whose one key,
+`repos`, lists origins, and `mxv new --from` checks out that repository and each
+listed one. The table is a list and nothing more. It makes no workspace
+manifest, so the listed repositories get no disposable path, no deployed table
+and no secret reference from it, and each one's file is read as after `--repo`.
+`--manifest` still refuses a file inside a git work tree. mxv reads the table
+from the tip of the origin's default branch, takes only hosted origins, and
+follows no table of a listed repository. A dry run contacts the `--from`
+repository alone, so a person sees the list before mxv contacts a host that the
+list names.
+
 ### Templates
 
 `mxv new` with one `--repo` copies a template as it does today. `mxv new`

@@ -15,6 +15,8 @@ session may run too. A task that only reads needs none.
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
 repository. Each is a folder in the workspace.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
+When a repository's committed `mxv.toml` lists others in `[workspace]`,
+`mxv new NAME --from PATH` makes a workspace of it and all of them.
 
 To fix or review work already on origin, run
 `mxv new NAME --repo PATH --branch BRANCH`, or `--pr NUMBER` for a pull request.

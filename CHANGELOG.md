@@ -10,9 +10,20 @@ workspace may need to act on.
 - multiverse: `Walk::clash` takes a function that says why the workspace
   refuses a folder, such as the new `Workspaces::provider_folder`, in place of
   the checkouts' folders.
+- multiverse: `Repo` has the new field `listed`. `Repo::of` and `Repo::new` set it
+  to `false`.
 
 ### Added
 
+- `mxv new NAME --from REPO` checks out REPO and each repository that the
+  `[workspace]` table of its committed mxv.toml lists. The table holds one key,
+  `repos`, with at most 32 origins, and gives the listed repositories no trust.
+  `mxv new --dry-run --from REPO` fetches REPO into mxv's mirror and lists the
+  others in `unchecked`, without asking them for anything. `new` has the new
+  fields `listed_by` and `unchecked`. mxv ignored a `[workspace]` table before;
+  now it warns when the table has another shape.
+  - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
+    `CommittedFile`, `Repo::listed` and `Git::mirror_file_at` are new.
 - A process or task that uses a `postgres` service with `createdb = true` can
   connect to the database `postgres`, and create and drop its own databases
   there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
