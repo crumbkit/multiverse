@@ -105,6 +105,25 @@ fn a_directory_of_files_with_the_layout_of_a_git_directory_is_not_a_repository()
 }
 
 #[test]
+fn a_top_level_without_a_git_entry_is_not_a_repository_for_any_version_of_git() {
+    let fixture = fixture();
+    let folder = fixture.clone.join("folder");
+    git(&fixture.clone, &["init", "--quiet", "--bare", "folder"]);
+    // git takes a directory that `GIT_DIR` names without a look at
+    // `safe.bareRepository`, as a git that does not know the setting does.
+    let named = folder.to_str().unwrap();
+    let variables = [("GIT_DIR", named), ("GIT_WORK_TREE", named)];
+    let (head, repository) = with_env(&variables, || (Git.head(&folder), Git.repository(&folder)));
+    let toplevel = head.unwrap().toplevel.unwrap();
+    assert_eq!(toplevel, folder.canonicalize().unwrap());
+    let error = repository.unwrap_err();
+    assert!(
+        matches!(error, Error::RepositoryNotFound { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn a_directory_outside_any_repository_is_not_a_repository() {
     let dir = tempfile::tempdir().unwrap();
     let error = Git.repository(dir.path()).unwrap_err();
