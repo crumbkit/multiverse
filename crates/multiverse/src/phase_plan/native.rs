@@ -42,7 +42,7 @@ mod postgres;
 #[cfg(test)]
 mod tests;
 
-pub(super) use aws::aws_app;
+pub(super) use aws::{aws_app, aws_server};
 pub(super) use mysql::mysql_app;
 pub(crate) use mysql::mysql_client;
 pub(super) use postgres::postgres_app;

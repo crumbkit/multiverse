@@ -222,8 +222,9 @@ pub struct Service {
     /// The keys of a kms service, each a symmetric key with the alias
     /// `alias/<name>`.
     pub keys: BTreeSet<String>,
-    /// The IAM roles of an sts service, by name, which the app assumes. No
-    /// role is created in a backend.
+    /// The IAM roles of an sts service, by name, which the app assumes. On
+    /// Floci `mxv-provision` creates each one. Rustack accepts any role, so
+    /// there it creates none.
     pub roles: BTreeSet<String>,
     /// Whether the owner role of a postgres service may create databases
     /// in the workspace's cluster. It is `false` for every other kind.

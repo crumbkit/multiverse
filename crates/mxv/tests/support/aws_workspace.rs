@@ -240,3 +240,37 @@ pub(crate) fn row<'a>(document: &'a Value, name: &str) -> &'a Value {
         .find(|row| row["name"] == name)
         .unwrap_or_else(|| panic!("no row {name} in {document}"))
 }
+
+/// Returns `text` as a TOML basic string.
+pub(crate) fn toml_string(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The script of a process that saves its environment and asks STS for a
+/// session, with a session tag, of the role whose ARN its variable
+/// `ORDERS_ROLE_ARN` holds. It fails when STS refuses the session.
+const ASSUME_DECLARED: &str = r#"set -e
+env | sort > env.txt
+curl -sSf -X POST "$AWS_ENDPOINT_URL_STS" -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/sts/aws4_request, SignedHeaders=host, Signature=0' -d 'Action=AssumeRole&Version=2011-06-15&RoleSessionName=mxv-test&Tags.member.1.Key=mxv-test-tag&Tags.member.1.Value=one' --data-urlencode "RoleArn=$ORDERS_ROLE_ARN" > sts.xml
+echo ready
+trap 'exit 0' TERM
+sleep 600 & wait"#;
+
+/// Returns a manifest whose sts service declares the role `orders-account`
+/// and whose process `server` assumes it and is ready once it has a session.
+pub(crate) fn assumes_declared_role() -> String {
+    format!(
+        "[service.identity]\nkind = \"sts\"\nroles.orders-account = {{}}\nenv = {{ ORDERS_ROLE_ARN = \"{{role_arn.orders-account}}\" }}\n\n[processes.server]\nargv = [\"sh\", \"-c\", {}]\nneeds = [\"identity\"]\nready = {{ log = \"^ready$\", timeout_seconds = 120 }}\n",
+        toml_string(ASSUME_DECLARED)
+    )
+}

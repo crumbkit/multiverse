@@ -46,7 +46,7 @@ const TMPDIR: &str = "TMPDIR";
 /// The services of [`FLOCI_SERVICES`] that mxv turns on whichever kinds the
 /// manifest declares, so adding a kind leaves the plan unchanged: S3, SQS,
 /// KMS and SES; IAM, whose setting also turns on STS, which has none of its
-/// own, and where a program creates the role that it assumes; and Route 53,
+/// own, and where `mxv-provision` creates the declared roles; and Route 53,
 /// where a program puts the DKIM records that verify a domain for SES.
 const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "iam", "route53"];
 
@@ -80,10 +80,7 @@ const NO_LAMBDA_PORT: &str = "1";
 /// Returns [`Unrunnable`] when the server was refused, or the workspace
 /// holds no port for the app.
 pub(in crate::phase_plan) fn aws_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let server = match &inputs.native.aws {
-        Some(Ok(found)) => found.server,
-        Some(Err(_)) | None => HostServer::Rustack,
-    };
+    let server = aws_server(inputs);
     let app = Backend::Rustack.app();
     let (program, version) = binary(&inputs.native.aws, server, app)?;
     let ledger = ServiceKind::S3.port();
@@ -118,6 +115,15 @@ pub(in crate::phase_plan) fn aws_app(inputs: &Inputs<'_>) -> Result<Planned, Unr
         main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
     }
     Ok((plan, vars))
+}
+
+/// Returns the server that `mxv-aws` runs: the one that the plan found, or
+/// Rustack when the plan refused it or did not look.
+pub(in crate::phase_plan) fn aws_server(inputs: &Inputs<'_>) -> HostServer {
+    match &inputs.native.aws {
+        Some(Ok(found)) => found.server,
+        Some(Err(_)) | None => HostServer::Rustack,
+    }
 }
 
 /// Puts Floci's app `plan` in phase's sandbox. Floci may read its own folder

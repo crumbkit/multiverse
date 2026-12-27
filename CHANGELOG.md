@@ -5,6 +5,12 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- On Floci, `mxv up` creates the declared roles, so an app no longer creates its
+  role itself.
+  - multiverse: `ProvisionSpec::roles` is new.
+
 ## [0.23.0] - 2026-12-27
 
 ### Breaking
