@@ -83,10 +83,16 @@ impl Given {
         Self { start, ..self }
     }
 
-    /// Returns the call that adds the repository `origin` in a folder that
-    /// the caller chooses, with the other flags that the caller gave.
-    pub(crate) fn in_another_folder(&self, origin: &str) -> Call {
-        let call = add_to(&self.workspace).value("repo", origin).arg("folder");
+    /// Returns the call that adds a repository in a folder that the caller
+    /// chooses, with the other flags that the caller gave. `repo` is the
+    /// repository's short form, or `None` when the caller gives it.
+    pub(crate) fn in_another_folder(&self, repo: Option<&str>) -> Call {
+        let call = add_to(&self.workspace);
+        let call = match repo {
+            Some(repo) => call.value("repo", repo),
+            None => call.arg("repo"),
+        }
+        .arg("folder");
         self.flags(match &self.manifest {
             Some(file) => path_value(call, "manifest", file),
             None => call,
@@ -229,19 +235,14 @@ pub(crate) fn unfinished(workspace: &Workspace, mirrors: Option<&Path>) -> Optio
 /// short form that the mirror's path gives when it records none. mxv takes no
 /// mirror's directory as `--repo`, because a mirror has no working tree. It
 /// returns `None` for a URL or a path that `--repo` refuses, or whose own
-/// mirror is another.
+/// mirror is another, and for a mirror that is gone, because mxv then does not
+/// know how the person reaches the origin.
 fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
     let named = match Git.mirror_origin(mirror).ok()? {
         Some(recorded) => recorded,
-        None => short_form(mirror, mirrors)?,
+        None if mirror.join("HEAD").is_file() => RepoOrigin::short_form_of_mirror(mirror, mirrors)?,
+        None => return None,
     };
     let origin = RepoOrigin::parse(&named).ok()?;
     (origin.mirror_in(mirrors) == mirror).then(|| PathBuf::from(origin.to_string()))
-}
-
-/// Returns the path of `mirror` below `mirrors` without its last `.git`, such
-/// as `github.com/acme/app`, which is the short form of a hosted origin.
-fn short_form(mirror: &Path, mirrors: &Path) -> Option<String> {
-    let key = mirror.strip_prefix(mirrors).ok()?.to_str()?;
-    key.strip_suffix(".git").map(str::to_owned)
 }
