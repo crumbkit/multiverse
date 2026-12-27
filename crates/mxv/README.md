@@ -2020,8 +2020,8 @@ this one do not wait for each other.
 A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS, SES
 and STS as `[service.<name>]` tables. A process that lists a service in `needs`
 starts once the service's backend answers and its tables, buckets, queues and
-keys exist, and it receives the variables that the AWS SDKs and CLI read, so it
-reaches the local backend with no change to its code.
+keys exist, and on Floci its roles. It receives the variables that the AWS SDKs
+and CLI read, so it reaches the local backend with no change to its code.
 
 ```toml
 [service.store]

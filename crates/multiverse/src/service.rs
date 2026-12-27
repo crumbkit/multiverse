@@ -35,8 +35,9 @@
 //! container. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
 //! names. The host app [`PROVISION_APP`] creates the declared tables,
-//! buckets, queues and keys once the backends are ready. Each kind's facts, such as its backend,
-//! port and family, are one row of the kind registry in `service/kind.rs`.
+//! buckets, queues and keys, and on Floci the declared roles, once the
+//! backends are ready. Each kind's facts, such as its backend, port and
+//! family, are one row of the kind registry in `service/kind.rs`.
 //!
 //! A postgres service is one database of the workspace's cluster, which
 //! the host's PostgreSQL serves in the host app [`POSTGRES_APP`]. A redis
@@ -84,7 +85,7 @@ mod tests;
 pub const RESERVED_PREFIX: &str = "mxv-";
 
 /// The name of the host app that creates the declared tables, buckets, queues
-/// and keys.
+/// and keys, and on Floci the declared roles.
 pub const PROVISION_APP: &str = "mxv-provision";
 
 /// The name of the host app that serves the dynamodb services in memory,
