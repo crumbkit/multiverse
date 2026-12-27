@@ -7,8 +7,13 @@ use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Op, Settings};
 use crate::name::{AppName, WorkspaceId};
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind, write_paths};
-use crate::sandbox::{self, AppDirs, Context, Platform, SandboxError, SandboxSpec, WorkspacePaths};
+use crate::sandbox::{
+    self, AppDirs, Context, Platform, SandboxError, SandboxSpec, UNDECLARED, WorkspacePaths,
+};
 use crate::source::Source;
+
+#[cfg(test)]
+mod tests;
 
 impl Op<'_, '_> {
     /// Returns the sandbox of `process` of `app`, whose keeper runs as
@@ -142,6 +147,19 @@ pub(crate) fn process_sandbox(
     sandbox_with_path(settings, scope, app, process, command, path)
 }
 
+/// Returns no sandbox for `app`, which would run without one for `reason`.
+///
+/// # Errors
+///
+/// Returns [`SandboxError::Required`] for a server that the host program
+/// itself plans, which never runs unsandboxed.
+fn unsandboxed(app: &AppPlan, reason: &str) -> Result<Option<SandboxSpec>, SandboxError> {
+    if app.own_server.is_some() {
+        return Err(SandboxError::Required(reason.to_owned()));
+    }
+    Ok(None)
+}
+
 /// Returns the sandbox of `process` of `app`, as [`process_sandbox`]
 /// does, built with `path` as the inherited `PATH`. The hash of what a
 /// process is launched from builds it with no `PATH`, so it leaves out the
@@ -155,10 +173,10 @@ fn sandbox_with_path(
     path: Option<&str>,
 ) -> Result<Option<SandboxSpec>, SandboxError> {
     let Some(permissions) = &app.permissions else {
-        return Ok(None);
+        return unsandboxed(app, UNDECLARED);
     };
-    if !matches!(sandbox::platform(), Platform::Available(_)) {
-        return Ok(None);
+    if let Platform::Unavailable(reason) = sandbox::platform() {
+        return unsandboxed(app, &reason);
     }
     let context = Context {
         state_dir: settings.state_dir,

@@ -31,7 +31,8 @@
 //! which Dynoxide serves in the host app [`SERVICES_APP`], the backend
 //! [`Backend::Services`]. Every s3, sqs, kms, ses and sts service shares
 //! the host app `mxv-aws`, the backend [`Backend::Rustack`], which runs the
-//! host's Rustack on one port and needs no container. Each kind listens on
+//! host's Floci, or its Rustack without one, on one port and needs no
+//! container. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
 //! names. The host app [`PROVISION_APP`] creates the declared tables,
 //! buckets, queues and keys once the backends are ready. Each kind's facts, such as its backend,
@@ -97,7 +98,7 @@ pub const SERVICES_READY: &str = "mxv-services ready";
 /// The region that every process that needs a service receives.
 pub const REGION: &str = "us-east-1";
 
-/// The account id that Rustack gives every resource, and that the ARN of a
+/// The account id that Floci and Rustack give every resource, and that the ARN of a
 /// declared role holds.
 pub const ACCOUNT: &str = "000000000000";
 

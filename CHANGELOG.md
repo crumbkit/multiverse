@@ -5,8 +5,36 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- multiverse: `ServiceData::database_servers` and `ServiceData::servers_named`
+  return an `Option`, which is `None` when the service data holds no database.
+
+### Added
+
+- `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms`, `ses` and `sts`
+  services when a `floci-aws` is on PATH, and Rustack as before when none is.
+  - mxv admits only the published 2.7.0 builds, by their SHA-256 digests.
+  - mxv starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on S3,
+    SQS, KMS, SES, IAM with STS, and Route 53.
+  - mxv runs Floci in its sandbox, with its own folder and its own port. On a
+    machine that offers no sandbox, `up` fails with
+    `mxv::service::sandbox_unavailable`, and Rustack still runs.
+  - A program on Floci creates its role with IAM `CreateRole` before it calls
+    `AssumeRole`. On Rustack any role works.
+  - The README says how to install Floci and how a domain sends mail on it.
+  - multiverse: `HostServer::Floci`, `BinaryRefusalCode::NoSandbox`,
+    `ServiceData::aws` and `ServiceData::ensure_aws` are new.
+  - mxv-phase: `OwnServer`, `AppPlan::own_server` and `sandbox_unavailable`
+    are new.
+
 ### Fixed
 
+- The questions of `mxv remove`, `mxv remove --archived` and
+  `mxv repair --orphans`, and the message of a removal that stopped partway,
+  name databases only when the workspace's service data holds some. Before,
+  they named PostgreSQL databases of a workspace that has only a `redis`
+  service.
 - The question of `mxv up`, `restart`, `run` and `grant` says that a build folder
   "holds a file that git tracks" when that is why it asks. Before, it said that
   the repository does not ignore the folder, also when it does.

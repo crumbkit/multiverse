@@ -4,7 +4,7 @@
 use crate::environment::Environment;
 
 /// Returns the directory of the service data of the workspace whose stable
-/// id is `id`, which holds its database servers' data and secret, or `None`
+/// id is `id`, which holds its servers' data and secret, or `None`
 /// when the workspace has no id or no service data.
 pub(crate) fn service_dir(
     environment: &Environment,
@@ -18,13 +18,16 @@ pub(crate) fn service_dir(
 }
 
 /// Returns the sentence of a question that names the service data
-/// `services` that the command deletes, or nothing.
+/// `services` that the command deletes, and the servers whose databases it
+/// holds, or nothing.
 pub(crate) fn services_clause(services: Option<&std::path::Path>) -> String {
     services.map_or_else(String::new, |dir| {
-        format!(
-            " It deletes the service data {}, with the workspace's {} databases.",
-            crate::question::seen(dir),
-            multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
-        )
+        let shown = crate::question::seen(dir);
+        match multiverse::ServiceData::at(dir.to_path_buf()).database_servers() {
+            Some(servers) => format!(
+                " It deletes the service data {shown}, with the workspace's {servers} databases."
+            ),
+            None => format!(" It deletes the service data {shown}."),
+        }
     })
 }

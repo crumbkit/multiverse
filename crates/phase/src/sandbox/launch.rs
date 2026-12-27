@@ -48,9 +48,10 @@ use std::convert::Infallible;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::os::fd::{AsRawFd as _, BorrowedFd, RawFd};
+use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use super::SandboxSpec;
+use super::{Launcher, SandboxError, SandboxSpec};
 use crate::printable::in_quotes;
 
 /// The flag that starts the launcher.
@@ -321,4 +322,28 @@ fn apply(spec: &SandboxSpec) -> Result<(), String> {
 fn apply(spec: &SandboxSpec) -> Result<(), String> {
     let _ = spec;
     Err(super::UNBUILT.to_owned())
+}
+
+/// Returns the launcher of the keeper program `program`, whose hidden
+/// subcommand's words are `leading`.
+///
+/// # Errors
+///
+/// Returns [`SandboxError::Launcher`] when a word is not UTF-8.
+pub(crate) fn launcher(program: &Path, leading: &[OsString]) -> Result<Launcher, SandboxError> {
+    let words = leading
+        .iter()
+        .map(|word| {
+            word.to_str().map(str::to_owned).ok_or_else(|| {
+                SandboxError::Launcher(format!(
+                    "the word {word} is not UTF-8",
+                    word = in_quotes(&word.to_string_lossy())
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Launcher {
+        program: program.to_path_buf(),
+        words,
+    })
 }

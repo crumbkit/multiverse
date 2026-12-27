@@ -271,6 +271,11 @@ multiverse/src/host_binary.rs | value | 1 | program.name
 multiverse/src/host_binary.rs | words | 1 | program.on_error
 multiverse/src/host_binary.rs | words | 4 | run_as
 multiverse/src/host_binary.rs | words | 1 | title
+multiverse/src/host_binary/pinned.rs | value | 1 | digest
+multiverse/src/host_binary/pinned.rs | number | 1 | floor
+multiverse/src/host_binary/pinned.rs | words | 2 | install
+multiverse/src/host_binary/pinned.rs | words | 1 | platforms.join(", ")
+multiverse/src/host_binary/pinned.rs | words | 1 | title
 multiverse/src/lookup.rs | name | 1 | name
 multiverse/src/lookup.rs | value | 1 | prefix
 multiverse/src/lookup/joined.rs | name | 1 | clash.first
@@ -428,7 +433,12 @@ multiverse/src/phase_plan/names.rs | words | 2 | error
 multiverse/src/phase_plan/names.rs | name | 1 | unit
 multiverse/src/phase_plan/native.rs | name | 1 | port
 multiverse/src/phase_plan/native.rs | name | 1 | server.program()
+multiverse/src/phase_plan/native/aws.rs | value | 1 | dir.join(NO_DOCKER).display()
+multiverse/src/phase_plan/native/aws.rs | name | 2 | floci
+multiverse/src/phase_plan/native/aws.rs | value | 1 | floci_dir(inputs).join(AWS_TMP_DIR).display()
+multiverse/src/phase_plan/native/aws.rs | name | 1 | name
 multiverse/src/phase_plan/native/aws.rs | name | 1 | port
+multiverse/src/phase_plan/native/aws.rs | words | 1 | reason
 multiverse/src/phase_plan/native/extensions.rs | words | 2 | extension.as_str()
 multiverse/src/phase_plan/native/extensions.rs | words | 1 | extension.install()
 multiverse/src/phase_plan/native/extensions.rs | name | 1 | first.join(", ")
@@ -1679,7 +1689,7 @@ mxv/src/run_failures/unfinished.rs | words | 2 | stopped
 mxv/src/run_failures/unfinished.rs | words | 1 | words.join("; ")
 mxv/src/run_failures/unrunnable.rs | words | 1 | directory
 mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( || "(not quoted)".to_owned(), |file| multiverse::quoted_path(file).to_string() )
-mxv/src/run_failures/unrunnable.rs | words | 1 | program
+mxv/src/run_failures/unrunnable.rs | words | 2 | program
 mxv/src/run_failures/unrunnable.rs | words | 1 | server
 mxv/src/run_failures/unrunnable.rs | name | 1 | workspace
 mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( || "the starmap file".to_owned(), |file| multiverse::quoted_path(file).to_string() )
@@ -1727,7 +1737,7 @@ mxv/src/verbs/remove.rs | name | 3 | name
 mxv/src/verbs/remove.rs | words | 2 | parts
 mxv/src/verbs/remove.rs | words | 2 | paths
 mxv/src/verbs/remove.rs | words | 1 | reason
-mxv/src/verbs/services.rs | words | 1 | multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
+mxv/src/verbs/services.rs | words | 1 | servers
 mxv/src/verbs/stopped.rs | name | 3 | name
 phase/src/engine/container/app.rs | value | 1 | byte
 phase/src/engine/container/app.rs | words | 1 | text
@@ -1962,7 +1972,7 @@ phase/src/report/start_problem.rs | name | 2 | port
 phase/src/report/start_problem.rs | number | 1 | signal
 phase/src/sandbox.rs | words | 1 | partial
 phase/src/sandbox.rs | words | 1 | reason
-phase/src/sandbox/error.rs | words | 2 | reason
+phase/src/sandbox/error.rs | words | 3 | reason
 phase/src/sandbox/launch.rs | system | 5 | error
 phase/src/sandbox/launch.rs | words | 1 | reason
 phase/src/sandbox/platform.rs | number | 1 | abi.version_string()

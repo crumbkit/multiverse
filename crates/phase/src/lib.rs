@@ -85,8 +85,8 @@ pub use crate::plan::restart::{
 };
 pub use crate::plan::{
     AppPlan, ContainerProblem, DEFAULT_READY_TIMEOUT, MOST_READY_TIMEOUT, MOST_STOP_GRACE,
-    OnceWithoutOneshot, PermissionProblem, Permissions, Plan, PlanError, ProcessKind, ProcessPlan,
-    ProcessProblem, RunnerKind, SecretDelivery, SourceProblem,
+    OnceWithoutOneshot, OwnServer, PermissionProblem, Permissions, Plan, PlanError, ProcessKind,
+    ProcessPlan, ProcessProblem, RunnerKind, SecretDelivery, SourceProblem,
 };
 pub use crate::printable::{each_in_quotes, in_quotes, printable};
 pub use crate::record::{
@@ -96,7 +96,7 @@ pub use crate::record::{
     SweptItem, SweptObject,
 };
 pub use crate::report::{AppOutcome, AppReport, Note, Report, StartProblem, StartedBy};
-pub use crate::sandbox::{LANDLOCK_UNSANDBOXED, SEATBELT_PARTIAL, Sandboxing};
+pub use crate::sandbox::{LANDLOCK_UNSANDBOXED, SEATBELT_PARTIAL, Sandboxing, sandbox_unavailable};
 pub use crate::select::{BadTarget, Selection, Target};
 pub use crate::source::{
     AssetName, BadSourceText, BuildSpec, GithubRepository, ImageReference, MOST_IMAGE_BYTES,

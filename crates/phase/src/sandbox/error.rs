@@ -12,6 +12,9 @@ use crate::printable::in_quotes;
 pub(crate) enum SandboxError {
     /// The app runs from a release, which has no sandbox yet.
     Release,
+    /// The app is a server that the host program itself plans, which runs
+    /// only under the sandbox, and it would run without one for this reason.
+    Required(String),
     /// The app's checkout is the workspace's own directory, which holds
     /// the workspace manifest and every other checkout.
     WorkspaceRoot(PathBuf),
@@ -85,6 +88,10 @@ impl fmt::Display for SandboxError {
         match self {
             Self::Release => formatter.write_str(
                 "the app runs from a release, and phase sandboxes only an app that runs from its checkout",
+            ),
+            Self::Required(reason) => write!(
+                formatter,
+                "the app runs only under the sandbox, and it would run without one, because {reason}"
             ),
             Self::WorkspaceRoot(path) => write!(
                 formatter,

@@ -45,6 +45,10 @@ const ROOT_LINKS: &[&str] = &["/var", "/etc"];
 /// of the process's own, stay allowed.
 pub(crate) const TERMINAL_DEVICES: &str = "^/dev/(ttys[0-9]+|pty[a-z][0-9a-f]+|tty[p-w][0-9a-f])$";
 
+/// The names of the semaphores that a GraalVM native program opens for its
+/// signal handlers: `/cSunMiscSignal-` followed by its pid.
+pub(crate) const GRAALVM_SIGNALS: &str = "^/cSunMiscSignal-[0-9]+$";
+
 /// Returns phase's own Seatbelt rules for `spec`, in the order they apply.
 ///
 /// The filesystem rules deny the spec's protected paths, deny writes to
@@ -61,7 +65,8 @@ pub(crate) const TERMINAL_DEVICES: &str = "^/dev/(ttys[0-9]+|pty[a-z][0-9a-f]+|t
 /// denied after that allow, because Seatbelt applies the last rule that
 /// matches. The terminal devices of [`TERMINAL_DEVICES`] are denied
 /// after every filesystem allow. The Mach rules deny [`DENIED_SERVICES`] and sending Apple
-/// events. The network rules allow the loopback ports, and each starts
+/// events. A spec with `graalvm_signals` also allows the semaphores of
+/// [`GRAALVM_SIGNALS`]. The network rules allow the loopback ports, and each starts
 /// with [`NETWORK_RULE`].
 ///
 /// Each rule names a path as the spec holds it. phase resolves the paths
@@ -127,6 +132,11 @@ pub(crate) fn rules(spec: &SandboxSpec) -> Vec<String> {
     ));
     rules.push("(deny appleevent-send)".to_owned());
     rules.push("(deny lsopen)".to_owned());
+    if spec.graalvm_signals {
+        rules.push(format!(
+            "(allow ipc-posix-sem* (ipc-posix-name-regex #\"{GRAALVM_SIGNALS}\"))"
+        ));
+    }
     if !spec.listen.is_empty() || !spec.connect.is_empty() {
         rules
             .push("(allow system-socket (socket-domain AF_INET) (socket-type SOCK_STREAM))".into());

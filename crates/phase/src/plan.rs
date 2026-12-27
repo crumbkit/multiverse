@@ -19,6 +19,7 @@ use crate::source::Source;
 
 mod check;
 pub(crate) mod container;
+mod own_server;
 pub(crate) mod probe;
 mod process;
 mod process_file;
@@ -28,6 +29,7 @@ use check::check_apps;
 pub use check::{ContainerProblem, PermissionProblem, PlanError, ProcessProblem, SourceProblem};
 pub(crate) use check::{STATE, write_paths};
 use container::ContainerOptions;
+pub use own_server::OwnServer;
 pub use process::{Permissions, ProcessKind, ProcessPlan, SecretDelivery};
 pub use process_file::OnceWithoutOneshot;
 
@@ -255,6 +257,11 @@ pub struct AppPlan {
     /// off.
     #[serde(default)]
     pub permissions: Option<Permissions>,
+    /// What the sandbox allows a server that the host program itself plans,
+    /// or `None` for every other app. The JSON form and the digests leave it
+    /// out when it is `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_server: Option<OwnServer>,
     /// The names of the variables that `up --env KEY=VALUE` sets for this
     /// run. Such a value is not a secret, and it reaches the app through
     /// the [`EnvironmentSource`](crate::EnvironmentSource), so the plan
@@ -280,6 +287,7 @@ impl AppPlan {
             processes: Vec::new(),
             depends: Vec::new(),
             permissions: None,
+            own_server: None,
             overrides: BTreeSet::new(),
             container: ContainerOptions::default(),
         }
@@ -304,6 +312,9 @@ impl AppPlan {
             ports: &'a BTreeMap<PortName, NonZeroU16>,
             /// The app's permissions.
             permissions: Option<&'a Permissions>,
+            /// What the app has as the host program's own server.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            own_server: Option<OwnServer>,
             /// The names that `up --env` overrides.
             overrides: &'a BTreeSet<String>,
             /// The process.
@@ -314,6 +325,7 @@ impl AppPlan {
             source: &self.source,
             ports: &self.ports,
             permissions: self.permissions.as_ref(),
+            own_server: self.own_server,
             overrides: &self.overrides,
             process,
         };

@@ -27,6 +27,10 @@ pub const SERVICE_BINARY_TOO_OLD: Code = Code::from_spelling("mxv::service::bina
 /// of the same name, such as MariaDB's `mysqld`.
 pub const SERVICE_BINARY_WRONG_SERVER: Code =
     Code::from_spelling("mxv::service::binary_wrong_server");
+/// The code of a plan whose native service runs a server that mxv runs only
+/// in its sandbox, on a machine that offers none.
+pub const SERVICE_SANDBOX_UNAVAILABLE: Code =
+    Code::from_spelling("mxv::service::sandbox_unavailable");
 /// The code of a plan whose postgres service names an extension that the
 /// PostgreSQL on the PATH of host processes lacks.
 pub const SERVICE_EXTENSION_MISSING: Code = Code::from_spelling("mxv::service::extension_missing");
@@ -123,6 +127,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     SERVICE_BINARY_MISSING,
     SERVICE_BINARY_TOO_OLD,
     SERVICE_BINARY_WRONG_SERVER,
+    SERVICE_SANDBOX_UNAVAILABLE,
     SERVICE_EXTENSION_MISSING,
     POSTGRES_CLUSTER_VERSION,
     POSTGRES_CLUSTER_UNREADABLE,
