@@ -53,21 +53,11 @@ impl Setup {
     }
 
     fn create(&self, name: &str, source: RepoSource, chosen_by: ChosenBy) -> Workspace {
-        let name: WorkspaceName = name.parse().unwrap();
-        let outcome = self
-            .workspaces
-            .create_repos(
-                &self.root,
-                &name,
-                &[Repo::of(source, chosen_by)],
-                Mode::Change,
-                None,
-            )
-            .unwrap();
-        let NewOutcome::Created(workspace) = outcome else {
-            panic!("{outcome:?}");
-        };
-        workspace
+        self.create_of(name, Repo::of(source, chosen_by))
+    }
+
+    fn create_of(&self, name: &str, repo: Repo) -> Workspace {
+        created(&self.workspaces, &self.root, name, repo)
     }
 
     /// Creates the workspace `name` of the person's own repository, whose
@@ -93,6 +83,18 @@ impl Setup {
     fn forget_recorded(&self) {
         git(&self.mirror(), &["config", "--unset", "mxv.origin"]);
     }
+}
+
+/// Creates the workspace `name` of `repo` below `root`.
+fn created(workspaces: &Workspaces<Git>, root: &Path, name: &str, repo: Repo) -> Workspace {
+    let name: WorkspaceName = name.parse().unwrap();
+    let outcome = workspaces
+        .create_repos(root, &name, &[repo], Mode::Change, None)
+        .unwrap();
+    let NewOutcome::Created(workspace) = outcome else {
+        panic!("{outcome:?}");
+    };
+    workspace
 }
 
 /// Returns the origin of the first checkout of `workspace`.
@@ -196,6 +198,33 @@ fn a_checkout_of_a_workspace_named_by_its_path_leaves_the_recorded_address() {
     setup.forget_recorded();
     let four = setup.create("four", RepoSource::Path(checkout), ChosenBy::Person);
     assert_eq!(origin_of(&four), setup.url());
+    assert_eq!(setup.recorded(), None);
+}
+
+#[test]
+fn a_checkout_is_known_through_a_link_to_the_mirrors_and_after_they_are_gone() {
+    let setup = Setup::new();
+    let base = setup.root.parent().unwrap();
+    let link = base.join("link");
+    std::os::unix::fs::symlink(base, &link).unwrap();
+    let through_link =
+        Workspaces::new(Store::new(base.join("state")), Git).with_mirrors(link.join("mirrors"));
+    let one = setup.create_of_the_persons("one");
+    let checkout = one.checkouts[0].path.clone();
+    git(&checkout, &["remote", "set-url", "origin", &setup.url()]);
+    let repo = || Repo::new(&checkout);
+
+    created(&through_link, &setup.root, "two", repo());
+    assert_eq!(setup.recorded(), Some(setup.path()));
+
+    std::fs::remove_dir_all(base.join("mirrors")).unwrap();
+    created(&through_link, &setup.root, "three", repo());
+    assert_eq!(setup.recorded(), None);
+
+    // The link names the lender, and the mirrors are named without it.
+    let four = created(&through_link, &setup.root, "four", repo());
+    std::fs::remove_dir_all(base.join("mirrors")).unwrap();
+    setup.create_of("five", Repo::new(&four.checkouts[0].path));
     assert_eq!(setup.recorded(), None);
 }
 

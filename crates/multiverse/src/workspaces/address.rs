@@ -120,8 +120,13 @@ fn borrows_from(objects: &Path, mirrors: &Path) -> Result<bool, Error> {
     }))
 }
 
-/// Returns `path` with each symbolic link resolved, or as it is when it does
-/// not exist.
+/// Returns `path` with each symbolic link resolved in the longest part of it
+/// that exists. The mirrors can be gone while their checkouts stay.
 fn resolved(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    path.ancestors()
+        .find_map(|part| {
+            let rest = path.strip_prefix(part).ok()?;
+            Some(part.canonicalize().ok()?.join(rest))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
 }

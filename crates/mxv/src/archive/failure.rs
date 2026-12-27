@@ -70,8 +70,8 @@ pub(crate) enum ArchiveFailure {
         folder: String,
         /// The mirror.
         mirror: String,
-        /// The repository or origin whose `mxv new` makes the mirror again, or
-        /// `None` when mxv does not know it.
+        /// The path of the repository, or of the clone, whose `mxv new` makes
+        /// the mirror again, or `None` when mxv knows neither.
         repo: Option<PathBuf>,
         /// What the caller gave.
         given: Given,
