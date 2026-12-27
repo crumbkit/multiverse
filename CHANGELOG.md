@@ -10,6 +10,9 @@ workspace may need to act on.
 - multiverse: `Walk::clash` takes a function that says why the workspace
   refuses a folder, such as the new `Workspaces::provider_folder`, in place of
   the checkouts' folders.
+- multiverse: `Backend::fetch_mirror` takes an `Address`, a URL with who chose
+  it, in place of the URL. `Repo` has the new field `chosen_by`, and `Repo::of`
+  takes it. `Address` and `ChosenBy` are new.
 
 ### Added
 
@@ -22,6 +25,17 @@ workspace may need to act on.
 
 ### Changed
 
+- Only you set the address that mxv records for a repository, which the short
+  form, such as `--repo github.com/acme/app`, is fetched from: with the URL of a
+  `--repo`, or with the origin of your own repository that `--repo` names by its
+  path. To set it again, run `mxv new` or `mxv add` once with the full URL.
+  - An origin that a committed file names, such as the `repo` of a need, is
+    fetched from the recorded address, which its clone gets as `origin`. Without
+    one, mxv uses the address in the file and records nothing.
+  - `mxv restore --from-origin`, and a `--repo` that names a workspace's
+    checkout or a submodule by its path, record nothing.
+  - `mxv up` names `mxv add --needed` as the next step for a missing repository
+    that a need gives as a URL.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
   symbolic link below its checkout leads one of its `write` paths to another
   place. The failure names both paths. Remove the link, or name the real path
