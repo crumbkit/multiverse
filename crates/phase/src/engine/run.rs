@@ -197,6 +197,21 @@ impl Engine<'_> {
         stop::down(self, workspace, select, deadline)
     }
 
+    /// Forgets the completion of each oneshot of `app` in `workspace`, as
+    /// the `stop` module says.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of taking the lock and of reading and writing the
+    /// record.
+    pub(crate) fn forget_completion(
+        &self,
+        workspace: &WorkspaceId,
+        app: &AppName,
+    ) -> Result<bool, PhaseError> {
+        stop::forget_completion(self, workspace, app)
+    }
+
     /// Returns the log file of `process` of `app` in `workspace`.
     fn log_path(&self, workspace: &WorkspaceId, app: &AppName, process: &ProcessName) -> PathBuf {
         crate::logs::log_path(self.settings.state_dir, workspace, app, process)
