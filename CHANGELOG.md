@@ -5,6 +5,27 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- `mxv self usage --json` prints the first 25 findings unless you type
+  `--all`. `total` counts every finding, and `truncated` says whether any are
+  left out. A script that reads every finding passes `--all`.
+
+### Changed
+
+- The text of `mxv list`, `mxv schemas list`, `mxv commands list`,
+  `mxv self usage`, `mxv self figures list` and `mxv self runs list` prints at
+  most 20 rows unless you type `--limit` or `--all`. A line after the rows
+  names the command that prints the rest. Their `--json` is unchanged, except
+  that of `self usage`.
+- `mxv schemas list` prints one id on each line, and `--long` prints the
+  table. `mxv commands list` prints one row for each group of commands, and
+  `--all` one row for each command.
+- `mxv self usage` takes `--limit` and `--all`.
+- mxv recognises more coding agents by their environment, so `mxv up`,
+  `restart`, `run`, `grant`, `preflight`, `proxy install` and `proxy trust` ask
+  no question in their shells.
+
 ## [0.24.0] - 2026-12-27
 
 ### Added

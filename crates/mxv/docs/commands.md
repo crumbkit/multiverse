@@ -178,7 +178,7 @@ List the workspaces
 
 ### Arguments
 
-- `--limit <N>`: Print at most this many rows, up to 100. Default: `25`.
+- `--limit <N>`: Print at most this many rows, up to 100; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 - `--sizes`: Measure each workspace's size on disk and its disposable size, which reads every file of every workspace on the page
 - `--archived`: List the archived workspaces instead
@@ -1154,7 +1154,7 @@ List a branch of mxv's commands with their arguments, examples and columns
 ### Arguments
 
 - `<PATH>`: The names of the commands below the root that lead to the branch, such as `books list`. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -1187,7 +1187,7 @@ List the JSON documents that mxv prints, with a description of each
 
 ### Arguments
 
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -1210,6 +1210,8 @@ mxv schemas list
 - `commands`: The command lines that print the document. It is empty for the failure document, which every command prints when it fails with --json, and for a file format.
 
 Effects: read-only, closed-world.
+
+Text: one line per row, `<ID>`; --fields and --long print a table.
 
 ## `mxv schemas show`
 
@@ -1253,6 +1255,8 @@ Report the patterns in mxv's usage log where callers waste effort
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
+- `--all`: Print every row
 
 ### Examples
 
@@ -1289,7 +1293,7 @@ List the figures of each command in mxv's usage log
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -1341,7 +1345,7 @@ List each run in mxv's usage log, grouped by session
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples

@@ -6,7 +6,7 @@
 schema = "trew/index/v3"
 standard = "crumbkit"
 source = "crumbkit/crumbkit"
-commit = "5c121d5a11b5c73074773f4fd4a8b9b3c924a0fa"
+commit = "1c53251cd75284f4e2da3444e0b567f230724d30"
 groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 
 [groups]

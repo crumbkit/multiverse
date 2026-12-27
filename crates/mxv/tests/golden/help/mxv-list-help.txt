@@ -4,7 +4,7 @@ Usage: mxv list [OPTIONS]
 
 Options:
       --limit <N>
-          Print at most this many rows, up to 100
+          Print at most this many rows, up to 100; without it, text prints at most 20
           
           [default: 25]
 

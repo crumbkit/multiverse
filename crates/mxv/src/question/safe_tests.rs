@@ -120,7 +120,7 @@ const WORDS: &[Place] = &[Place::Words];
 /// Every command that an agent may run from a step, beside each command with
 /// `--dry-run`, which changes nothing.
 const SAFE: &[Safe] = &[
-    safe(BOTH, "mxv list [--archived]", "it only reads"),
+    safe(BOTH, "mxv list [--archived] [--all]", "it only reads"),
     safe(BOTH, "mxv show *", "it only reads"),
     safe(RETRY, "mxv cd *", "it only reads"),
     safe(RETRY, "mxv needs --repo *", "it only reads"),

@@ -51,10 +51,10 @@ after they sign in. Only a person approves checks, at a terminal.
 
 ## Resume a workspace and read its state
 
-- `mxv list` names the workspaces. `mxv cd NAME && cd "$(mxv cd NAME)"` resumes
-  one. A failed `mxv cd` leaves the shell where it was, so join with
+- `mxv list --all` names every workspace. `mxv cd NAME && cd "$(mxv cd NAME)"`
+  resumes one. A failed `mxv cd` leaves the shell where it was, so join with
   `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
-- `mxv list --json --fields name,id` lists each id.
+- `mxv list --all --json --fields name,id` lists each id.
 - When `mxv list` or `mxv status` finds a broken record, take the steps
   after `Next:`, or in `next` of `--json`. Leave a step that
   says `let a person at a terminal` to the person, and quote what it deletes.
@@ -102,9 +102,9 @@ When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `
 
 ## Find everything else
 
-`mxv commands list --all` lists every command, and `mxv <command> --help`
-describes one. `--json` prints JSON, and `mxv schemas list` and
-`mxv schemas show <ID>` describe its documents. Before you write `mxv.toml`,
+`mxv commands list --all` lists every command; `mxv <command> --help`
+describes one. `--json` prints JSON, which `mxv schemas list --all` and
+`mxv schemas show <ID>` describe. Before you write `mxv.toml`,
 read `mxv schemas show mxv/manifest/v1`.
 
 ## Stable names for HTTP ports

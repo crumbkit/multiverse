@@ -236,7 +236,7 @@ pub(super) fn steps(rows: &[SweepRow]) -> Vec<Next> {
     let more = all.len() > MOST_STEPS;
     let list = Next::new(
         "List every archive, those of this sweep that have no step here included",
-        Recovery::Run(Call::new(&["list"]).flag("archived")),
+        Recovery::Run(Call::new(&["list"]).flag("archived").flag("all")),
     );
     all.into_iter()
         .take(MOST_STEPS)

@@ -168,7 +168,7 @@ fn archive_unfinished(name: &str, readable: bool) -> Steps {
 /// can give the older archive is taken, up to `last`. Only a removal frees
 /// one, so a person decides which.
 fn names_taken(name: &str, last: &str) -> Steps {
-    Steps::from(Recovery::Run(Call::new(&["list"]).flag("archived"))).or(Recovery::after(
+    Steps::from(Recovery::Run(Call::new(&["list"]).flag("archived").flag("all"))).or(Recovery::after(
         format!(
             "remove a workspace or an archive that holds a dated name of {name}, such as {last}, once you need nothing in it, because the command finishes the older archive under that name"
         ),

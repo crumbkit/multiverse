@@ -13,12 +13,14 @@
 //! clone `queried` whose origin is a URL with a query, and a clone `hosted`
 //! whose origin is a hosted URL. Its
 //! XDG state starts as a copy of `tests/fixtures/xdg`, which holds the
-//! record of the workspace `reading-list`. That record names directories
-//! under `/home/agent`, which do not exist, so the examples of `show`, `cd`
-//! and `remove` read a record whose checkout is already gone. `mxv list`
-//! still shows the workspace without a problem, because `/home/agent/mxv`
-//! is gone too, and mxv does not name a workspace for removal when the
-//! directory that holds it is missing. `MXV_ROOT` is
+//! records of the workspaces `reading-list` and `wish-list`. Those records
+//! name directories under `/home/agent`, which do not exist, so the examples
+//! of `show`, `cd` and `remove` read a record whose checkout is already
+//! gone. `mxv list` still shows each workspace without a problem, because
+//! `/home/agent/mxv` is gone too, and mxv does not name a workspace for
+//! removal when the directory that holds it is missing. The screen check
+//! needs both records: it runs `mxv list --limit 1` and reads the line that
+//! counts the workspace left out. `MXV_ROOT` is
 //! unset, and the fixture's config file sets `root = "/home/agent/mxv"`, so
 //! the examples of `new` and `show` print a root whose length is the same on
 //! every machine. The default root under the temporary `XDG_DATA_HOME`
@@ -157,7 +159,7 @@ const ALLOW: &[Allow] = &[
     Allow::new(
         Rule::Examples,
         "add",
-        "The example adds a checkout to a workspace of clones, and the fixture's only workspace holds a git worktree under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
+        "The example adds a checkout to a workspace of clones, and the fixture's two workspaces hold git worktrees under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
     ),
     Allow::option(
         Rule::RepeatsAndCommas,
@@ -251,6 +253,46 @@ const ALLOW: &[Allow] = &[
         "new",
         "--pr",
         "Each --pr belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "status",
+        "The rows are the units of the one workspace that the caller names, so its manifest bounds them, and a unit that is left out could be the one that failed.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "run",
+        "Without a task it lists the tasks of the one workspace that the caller names, so its manifests and its mise tasks bound the rows.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "ports reset",
+        "The rows are the ports of the one workspace that the caller names, so its manifest bounds them.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy check",
+        "It prints one row for each thing that the proxy needs.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy status",
+        "The rows are the routes that live workspaces declare, and flightdeck reads every one from its JSON, which default paging would cut to 25.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy start",
+        "It reports the state of the proxy once it runs, in the rows of `proxy status`.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy stop",
+        "It reports the state of the proxy once it has stopped, in the rows of `proxy status`.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "sweep",
+        "It reports each workspace that it archives or keeps, and a person reads every row of the dry run before they say yes.",
     ),
     Allow::untwinned(
         NEWER_RECORD,
@@ -519,7 +561,7 @@ const ADD_TO_WORKTREES: Failing<'static> = Failing::new(
 
 /// `needs` of a path that does not exist.
 const NEEDS_MISSING: Failing<'static> =
-    Failing::new(NEEDS_NOT_A_CHECKOUT, &["needs", "--repo", "missing"]);
+    Failing::new(NEEDS_NOT_A_CHECKOUT, &["needs", "--repo", "nowhere"]);
 
 /// `needs` of a repository without an origin.
 const NEEDS_PLAIN: Failing<'static> = Failing::new(NEEDS_NO_ORIGIN, &["needs", "--repo", "plain"]);
@@ -527,7 +569,7 @@ const NEEDS_PLAIN: Failing<'static> = Failing::new(NEEDS_NO_ORIGIN, &["needs", "
 /// `definition` of a path that does not exist.
 const DEFINITION_MISSING: Failing<'static> = Failing::new(
     DEFINITION_NOT_A_CHECKOUT,
-    &["definition", "--repo", "missing"],
+    &["definition", "--repo", "nowhere"],
 );
 
 /// `definition` of a repository without an origin.

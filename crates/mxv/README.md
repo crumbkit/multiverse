@@ -4,7 +4,7 @@ mxv is the command of [multiverse](../multiverse). It creates task
 workspaces that span several git repositories, with one clone for each
 repository.
 
-`mxv commands list` lists every command, and `mxv <command> --help`
+`mxv commands list --all` lists every command, and `mxv <command> --help`
 describes each one. [docs/commands.md](docs/commands.md) is the reference.
 
 mxv embeds two agent skills. [skills/mxv/SKILL.md](skills/mxv/SKILL.md)
@@ -4312,7 +4312,7 @@ did:
   the archive.
 
 The sweep prints at most ten such steps, and when more archives failed, a last
-step gives `mxv list --archived`. `--json` holds the steps in `next`. A
+step gives `mxv list --archived --all`. `--json` holds the steps in `next`. A
 workspace that the sweep archived needs nothing more, so it has no step, and
 the line about it names the `mxv restore NAME` that brings it back.
 
