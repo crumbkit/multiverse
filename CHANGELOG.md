@@ -17,11 +17,13 @@ workspace may need to act on.
 
 - `mxv new NAME --from REPO` checks out REPO and each repository that the
   `[workspace]` table of its committed mxv.toml lists. The table holds one key,
-  `repos`, with at most 32 origins, and gives the listed repositories no trust.
+  `repos`, with at most 32 origins in the short form or as https or ssh URLs, and
+  gives the listed repositories no trust.
   `mxv new --dry-run --from REPO` fetches REPO into mxv's mirror and lists the
   others in `unchecked`, without asking them for anything. `new` has the new
   fields `listed_by` and `unchecked`. mxv ignored a `[workspace]` table before;
-  now it warns when the table has another shape.
+  now `mxv up`, `restart`, `status`, `show` and `add` warn when the table has
+  another shape.
   - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
     `CommittedFile`, `Repo::listed` and `Git::mirror_file_at` are new.
 - A process or task that uses a `postgres` service with `createdb = true` can

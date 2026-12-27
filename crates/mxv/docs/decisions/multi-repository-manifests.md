@@ -138,10 +138,11 @@ listed one. The table is a list and nothing more. It makes no workspace
 manifest, so the listed repositories get no disposable path, no deployed table
 and no secret reference from it, and each one's file is read as after `--repo`.
 `--manifest` still refuses a file inside a git work tree. mxv reads the table
-from the tip of the origin's default branch, takes only hosted origins, and
-follows no table of a listed repository. A dry run contacts the `--from`
-repository alone, so a person sees the list before mxv contacts a host that the
-list names.
+from the tip of the origin's default branch, takes only origins in the short
+form or as https or ssh URLs, and follows no table of a listed repository. A dry
+run asks no listed origin for anything, so a person sees the list before mxv
+contacts a host because of it. The sweep before the run is as for any `mxv new`:
+it contacts the origins of existing workspaces unless `--no-sweep` is given.
 
 ### Templates
 
