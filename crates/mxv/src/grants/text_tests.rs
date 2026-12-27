@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::list::RoutineAs;
-use super::secret_tests::spec;
+use super::secret_tests::{spec, two_sets};
 use super::tests::{Place, UNSANDBOXED};
 use super::{GrantList, Selected, batch_question, question, waiting};
 use crate::question::ending::Screen;
@@ -428,4 +428,47 @@ fn a_no_after_a_d_grants_nothing() {
     let list = GrantList::new(waiting, false, &Selected::All);
     assert!(!list.granted);
     assert!(place.grant_files().is_empty());
+}
+
+#[test]
+fn the_summary_of_a_small_screen_counts_a_task_and_a_secret_that_a_unit_receives() {
+    let place = Place::new();
+    place.workspace(
+        "find",
+        "search",
+        "[processes.api]\nargv = [\"true\"]\npermissions = {}\n\n[processes.web]\nargv = [\"true\"]\npermissions = { write = [\"data\"] }\nstarmap = \"none.toml\"\n\n[tasks.report]\nargv = [\"true\"]\nsecrets = [\"REPORT_KEY\"]\nstarmap = \"task.toml\"\n",
+    );
+    write(place.file("find", "search", "none.toml"), "");
+    write(
+        place.file("find", "search", "task.toml"),
+        spec(&[("REPORT_KEY", KEY, true)]),
+    );
+    write(
+        place.file("find", "search", "starmap.toml"),
+        "[variables.SESSION_KEY]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"generated\"\n",
+    );
+
+    let screen = Screen::of(Some((80, 8)));
+    let text = question(screen, &place.waiting().repositories[0]).text;
+
+    assert!(
+        text.ends_with("\n\n\"search\" asks for access that leaves its workspace. In short:\n  1 task runs outside the sandbox: the task report\n  a yes lets mxv read 1 secret\n  a yes lets units receive 1 secret\n  1 write outside the build folders\n\nA yes covers every workspace of \"search\", later ones too.\nGrant this?"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_summary_counts_a_secret_that_two_sets_of_repositories_share_once() {
+    let secrets = [("API_KEY", KEY, true)];
+    let place = two_sets(&secrets, &secrets);
+
+    let screen = Screen::of(Some((80, 10)));
+    let text = batch_question(screen, &place.waiting()).text;
+
+    let (_, end) = text.split_once(". In short:\n").unwrap();
+    assert!(
+        end.starts_with("  2 of 4 units would run outside the sandbox"),
+        "{end}"
+    );
+    assert!(end.contains("\n  a yes lets mxv read 1 secret\n"), "{end}");
 }
