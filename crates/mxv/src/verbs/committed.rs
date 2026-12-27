@@ -71,7 +71,7 @@ impl Listed {
     /// cell.
     pub(super) fn unchecked_line(&self) -> String {
         format!(
-            "info: a dry run of `--from` asks only the first repository for anything, so mxv has not checked these: {}",
+            "info: a dry run asks no listed origin for anything, so mxv has not checked these: {}",
             each_in_quotes(&self.origins, ", ")
         )
     }

@@ -181,7 +181,8 @@ impl clap::Args for Repos {
                     .value_name("BRANCH")
                     .action(clap::ArgAction::Append)
                     .requires("repo")
-                    .help("Start on this branch of the origin of the --repo before it, instead of on a new branch"),
+                    .help("Start on this existing branch of the --repo before it")
+                    .long_help("Start on this branch of the origin of the --repo before it, instead of on a new branch"),
             )
             .arg(
                 clap::Arg::new("pr")
@@ -190,7 +191,7 @@ impl clap::Args for Repos {
                     .value_parser(clap::value_parser!(NonZeroU64))
                     .action(clap::ArgAction::Append)
                     .requires("repo")
-                    .help("Start on the branch of the origin at the head of this pull request of the --repo before it")
+                    .help("Start on this pull request's branch of the --repo before it")
                     .long_help("Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it"),
             )
             .arg(
@@ -199,7 +200,8 @@ impl clap::Args for Repos {
                     .value_name("PATH|ORIGIN")
                     .value_parser(clap::value_parser!(PathBuf))
                     .conflicts_with_all(["repo", "as", "branch", "pr"])
-                    .help("Check out the repository, then each repository that the `[workspace]` table of its `mxv.toml` lists, in the order listed"),
+                    .help("Check out a repository and those that its mxv.toml lists")
+                    .long_help("Check out the repository, then each repository that the `[workspace]` table of its `mxv.toml` lists, in the order listed"),
             )
     }
 

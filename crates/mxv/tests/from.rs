@@ -11,6 +11,12 @@
     reason = "the tests write and read the files that a person and mxv write"
 )]
 
+#[path = "support/ssh.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests give an origin of their own, and the helper also names one"
+)]
+mod ssh;
 #[path = "support/git.rs"]
 #[expect(
     dead_code,
@@ -25,13 +31,15 @@ use serde_json::{Value, json};
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
+use crate::ssh::fake_ssh;
 use crate::support::{GIT_ENV, PATH, git};
 
 /// The words that make the workspace of these tests.
 const NEW: [&str; 4] = ["new", "triage", "--from", "github.com/acme/dev"];
 
-/// A URL of the origin `dev` that holds a password.
-const SECRET_URL: &str = "https://someone:s3cret@github.com/acme/dev";
+/// A URL of the origin `dev` that holds a password. No `insteadOf` setting of
+/// the tests rewrites it, so `git remote get-url` gives mxv the password.
+const SECRET_URL: &str = "ssh://someone:s3cret@github.com/acme/dev";
 
 struct Setup {
     dir: TempDir,
@@ -94,17 +102,12 @@ impl Setup {
             .current_dir(self.root())
             .env_clear()
             .env("PATH", PATH)
-            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_COUNT", "1")
             .env(
                 "GIT_CONFIG_KEY_0",
                 format!("url.file://{origins}/.insteadOf"),
             )
             .env("GIT_CONFIG_VALUE_0", "ssh://git@github.com/")
-            .env(
-                "GIT_CONFIG_KEY_1",
-                format!("url.file://{origins}/acme/dev.git.insteadOf"),
-            )
-            .env("GIT_CONFIG_VALUE_1", SECRET_URL)
             .env("HOME", at("home"))
             .env("MXV_ROOT", at("mxv"))
             .env("XDG_CONFIG_HOME", at("config"))
@@ -288,7 +291,7 @@ fn a_dry_run_of_from_lists_each_origin_and_asks_only_the_first_repository() {
     assert_eq!(checkouts(new, "base"), ["refs/remotes/origin/main", "", ""]);
     assert!(
         ran.stderr.contains(
-            "has not checked these: \"github.com/acme/auth\", \"https://listed.example.invalid/a/b\""
+            "mxv has not checked these: \"github.com/acme/auth\", \"https://listed.example.invalid/a/b\""
         ),
         "{}",
         ran.stderr
@@ -319,25 +322,33 @@ fn the_compact_result_of_a_dry_run_says_which_origins_are_unchecked() {
 fn from_reads_the_origins_table_and_not_an_edited_one_and_prints_no_password() {
     let setup = Setup::listing(&["github.com/acme/auth"]);
     setup.origin("acme/auth", &[]);
-    let bare = setup.bare("acme/dev").display().to_string();
-    git(&setup.root(), &["clone", "--quiet", &bare, "dev"]);
-    let dev = setup.root().join("dev");
+    let root = setup.root();
+    let bare = setup.bare("acme/dev");
+    let from = bare.display().to_string();
+    git(&root, &["clone", "--quiet", &from, "dev"]);
+    let dev = root.join("dev");
     git(&dev, &["remote", "set-url", "origin", SECRET_URL]);
     fs::write(dev.join("mxv.toml"), table(&["github.com/acme/edited"])).unwrap();
+    let ssh = fake_ssh(&root, &bare);
     let commit = setup.tip("acme/dev");
     for run in [&["--dry-run"][..], &[]] {
-        let args = [&["new", "triage", "--from", "dev", "--full"][..], run].concat();
-        let ran = setup.json(&args);
+        let args = ["new", "triage", "--from", "dev", "--full", "--json"];
+        let command = setup
+            .command(&[&args[..], run].concat())
+            .env("GIT_SSH_COMMAND", ssh.command("accept"));
+        let ran = Setup::ran(command);
         assert_eq!(ran.exit, 0, "{}{}", ran.document, ran.stderr);
         let new = &ran.document["data"];
         assert_eq!(checkouts(new, "name"), ["dev", "auth"]);
         assert_eq!(
             new["listed_by"],
-            format!("https://github.com/acme/dev@{commit}:mxv.toml")
+            format!("ssh://someone@github.com/acme/dev@{commit}:mxv.toml")
         );
         let printed = format!("{}{}", ran.document, ran.stderr);
         assert!(!printed.contains("s3cret"), "{printed}");
     }
+    // git gave the password to ssh, so mxv held it and left it out.
+    assert!(ssh.logged().contains("s3cret"), "{}", ssh.logged());
 }
 
 #[test]
