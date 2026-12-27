@@ -75,7 +75,13 @@ impl GivenNew {
     fn call(&self, index: usize, branch: impl Fn(Call) -> Call) -> Call {
         let mut call = Call::new(&["new"]).value("name", &self.name);
         for (at, repo) in self.repos.iter().enumerate() {
-            call = path_value(call, "repo", &repo.path);
+            // `--repo` splits its value at each comma, which only a path given
+            // to `--from` can hold here.
+            call = if repo.path.to_string_lossy().contains(',') {
+                call.arg("repo")
+            } else {
+                path_value(call, "repo", &repo.path)
+            };
             if let Some(folder) = &repo.folder {
                 call = call.value("as", folder);
             }

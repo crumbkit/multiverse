@@ -64,6 +64,16 @@ fn an_empty_list_says_that_the_table_is_there() {
     );
 }
 
+#[test]
+fn a_path_with_a_comma_stays_a_placeholder_because_repo_splits_it() {
+    let mut refused = no_table(false, &["--dry-run"]);
+    refused.given = given_listed(&["work,old/dev"], &["--dry-run"]);
+    assert_eq!(
+        run_line(&refused.recovery()),
+        "`mxv new triage --repo <PATH|ORIGIN> --dry-run`"
+    );
+}
+
 /// `--from` takes no `--as`, so the step of a taken folder names every
 /// repository.
 #[test]

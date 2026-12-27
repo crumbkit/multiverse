@@ -91,6 +91,16 @@ fn an_entry_that_is_no_hosted_origin_is_refused_with_its_line_and_none_of_its_te
         "github.com/acme/hidden\u{1b}[2J",
         "github.com/acme/hidden\u{202e}",
         "github.com/acme/hidden\n",
+        "github.com/acme/web,/srv/hidden",
+        "https://github.com/acme/web,/srv/hidden",
+        "git@github.com:acme/web,/srv/hidden",
+        "github.com/../hidden",
+        "github.com/acme/./hidden",
+        "https://github.com/../hidden/app",
+        "git@github.com:../hidden/app",
+        "http://github.com/acme/hidden",
+        "HTTP://github.com/acme/hidden",
+        "git://github.com/acme/hidden",
     ] {
         let error = read(&listing(&["github.com/acme/web", entry])).unwrap_err();
         let shown = format!("{error} {error:?}");
@@ -114,6 +124,16 @@ fn a_refused_entry_says_what_the_table_takes() {
         refused(&listing(&["https://a:b@github.com/acme/app"])).1,
         "`[workspace]` lists a URL that holds a user name or a password; a committed table may list only origins"
     );
+}
+
+#[test]
+fn a_url_that_git_fetches_without_encryption_says_what_to_write_in_its_place() {
+    for entry in ["http://github.com/acme/app", "Git://github.com/acme/app"] {
+        assert_eq!(
+            refused(&listing(&[entry])).1,
+            "`[workspace]` lists an `http://` or `git://` URL, which git fetches without encryption; write the origin with `https://` or `ssh://`, or in the short form, such as `github.com/acme/app`"
+        );
+    }
 }
 
 #[test]

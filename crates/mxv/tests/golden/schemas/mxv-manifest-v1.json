@@ -576,7 +576,7 @@
       "type": "object",
       "properties": {
         "repos": {
-          "description": "The origins of the repositories, such as \"github.com/acme/auth\", in the order to check them out. None is a path or a `file://` URL, none stands twice, and none is the repository of this file.",
+          "description": "The origins of the repositories, such as \"github.com/acme/auth\", in the order to check them out. An entry is the short form, or a URL that git fetches over https or ssh. None is a path, holds a comma or stands twice, and none is the repository of this file.",
           "type": "array",
           "items": {
             "type": "string"

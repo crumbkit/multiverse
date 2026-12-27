@@ -26,7 +26,7 @@ use super::{Errors, MOST_MANIFEST_BYTES, ManifestError, ManifestProblem};
 use crate::host::ManifestNames;
 use crate::mirror::RepoOrigin;
 use crate::printable::{in_quotes, printable};
-use crate::repo_url::RepoUrlError;
+use crate::repo_url::{RepoUrl, RepoUrlError};
 
 #[cfg(test)]
 mod tests;
@@ -40,7 +40,8 @@ pub(super) const MOST_REPOS: usize = 32;
 #[serde(deny_unknown_fields)]
 pub(super) struct RawWorkspace {
     /// The origins of the repositories, such as "github.com/acme/auth", in
-    /// the order to check them out. None is a path or a `file://` URL, none
+    /// the order to check them out. An entry is the short form, or a URL that
+    /// git fetches over https or ssh. None is a path, holds a comma or
     /// stands twice, and none is the repository of this file.
     #[schemars(with = "Vec<String>", length(max = MOST_REPOS))]
     repos: Spanned<Vec<Spanned<String>>>,
@@ -109,7 +110,7 @@ pub(crate) fn repos(
     let mut origins: Vec<RepoOrigin> = Vec::with_capacity(entries.len());
     for entry in entries {
         let refused = |message| errors.invalid(&entry.span(), message);
-        let origin = hosted(entry.get_ref()).map_err(|refusal| refused(not_hosted(refusal)))?;
+        let origin = hosted(entry.get_ref()).map_err(|why| refused(sentence(&why)))?;
         // Two spellings of one repository, such as its https and ssh URLs,
         // share a key.
         if origin.key() == own {
@@ -129,33 +130,64 @@ pub(crate) fn repos(
     Ok(Some(origins))
 }
 
-/// Returns the hosted repository that the entry `text` names, or why it names
-/// none. An origin without a key is one that no host holds, such as a
-/// `file://` URL.
-fn hosted(text: &str) -> Result<RepoOrigin, RepoUrlError> {
-    if printable(text) != text {
-        return Err(RepoUrlError::Character);
-    }
-    let origin = RepoOrigin::parse(text)?;
-    if origin.origin_key().is_none() {
-        return Err(RepoUrlError::Malformed);
-    }
-    Ok(origin)
+/// Why an entry of the table is refused. It holds no part of the entry.
+enum Refused {
+    /// The entry is not an origin that a host holds.
+    Origin(RepoUrlError),
+    /// The entry is a URL whose fetch is not encrypted.
+    Unencrypted,
 }
 
-/// Returns the sentence of an entry refused for `refusal`. It holds no part
-/// of the entry, and the error's line says where the entry is.
-fn not_hosted(refusal: RepoUrlError) -> String {
-    let entry = match refusal {
-        RepoUrlError::UserInfo | RepoUrlError::Query => format!("a URL {refusal}"),
-        RepoUrlError::Scheme
-        | RepoUrlError::Option
-        | RepoUrlError::Malformed
-        | RepoUrlError::Character
-        | RepoUrlError::Port
-        | RepoUrlError::Host => {
-            "an entry that is not an origin such as `github.com/acme/app`".to_owned()
+/// Returns the hosted repository that the entry `text` names, or why the
+/// table does not take it. An origin without a key is one that no host holds,
+/// such as a `file://` URL.
+///
+/// A next step can repeat an entry after `--repo`, which splits its value at
+/// each comma and reads the name of an existing directory as a path. So an
+/// entry with a comma, or with a `.` or `..` in its path, is refused.
+fn hosted(text: &str) -> Result<RepoOrigin, Refused> {
+    if printable(text) != text || text.contains(',') {
+        return Err(Refused::Origin(RepoUrlError::Character));
+    }
+    let origin = RepoOrigin::parse(text).map_err(Refused::Origin)?;
+    let dots = text
+        .split(['/', ':'])
+        .any(|part| matches!(part, "." | ".."));
+    if dots || origin.origin_key().is_none() {
+        return Err(Refused::Origin(RepoUrlError::Malformed));
+    }
+    match origin.url(None) {
+        RepoUrl::Remote {
+            scheme: Some(scheme),
+            ..
+        } if ["http", "git"]
+            .iter()
+            .any(|open| scheme.eq_ignore_ascii_case(open)) =>
+        {
+            Err(Refused::Unencrypted)
         }
+        RepoUrl::Remote { .. } | RepoUrl::Local { .. } => Ok(origin),
+    }
+}
+
+/// Returns the sentence of an entry refused for `refused`. It holds no part
+/// of the entry, and the error's line says where the entry is.
+fn sentence(refused: &Refused) -> String {
+    let entry = match refused {
+        Refused::Unencrypted => {
+            return "`[workspace]` lists an `http://` or `git://` URL, which git fetches without encryption; write the origin with `https://` or `ssh://`, or in the short form, such as `github.com/acme/app`".to_owned();
+        }
+        Refused::Origin(refusal @ (RepoUrlError::UserInfo | RepoUrlError::Query)) => {
+            format!("a URL {refusal}")
+        }
+        Refused::Origin(
+            RepoUrlError::Scheme
+            | RepoUrlError::Option
+            | RepoUrlError::Malformed
+            | RepoUrlError::Character
+            | RepoUrlError::Port
+            | RepoUrlError::Host,
+        ) => "an entry that is not an origin such as `github.com/acme/app`".to_owned(),
     };
     format!("`[workspace]` lists {entry}; a committed table may list only origins")
 }
