@@ -380,3 +380,31 @@ fn a_checkout_named_by_its_path_keeps_an_origin_with_another_ssh_user() {
     let chosen_by = ChosenBy::Committed;
     assert_eq!(address, Address { url, chosen_by });
 }
+
+#[test]
+fn the_host_of_an_origin_of_a_committed_file_goes_to_git_in_lower_case() {
+    let setup = Setup::new();
+    let mirrors = setup.root.with_file_name("mirrors");
+    for (spelled, lower) in [
+        ("ssh://GitHub.COM/Acme/App", "ssh://github.com/Acme/App"),
+        ("git@GitHub.com:Acme/App", "git@github.com:Acme/App"),
+        (
+            "https://GitHub.com:8443/Acme/App",
+            "https://github.com:8443/Acme/App",
+        ),
+    ] {
+        let origin = RepoOrigin::parse(spelled).unwrap();
+        let mirror = origin.mirror_in(&mirrors);
+        let address = |chosen_by| {
+            let address = setup.workspaces.address_of(&mirror, &origin, chosen_by);
+            address.unwrap().url.for_git().to_owned()
+        };
+        assert_eq!(address(ChosenBy::Committed), lower);
+        assert_eq!(address(ChosenBy::Person), spelled);
+
+        std::fs::create_dir_all(&mirror).unwrap();
+        git(&mirror, &["init", "--quiet", "--bare"]);
+        git(&mirror, &["config", "mxv.origin", spelled]);
+        assert_eq!(address(ChosenBy::Committed), spelled);
+    }
+}

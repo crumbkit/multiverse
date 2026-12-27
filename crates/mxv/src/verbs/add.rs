@@ -31,15 +31,16 @@ pub(crate) enum NamedBy<'a> {
 
 impl NamedBy<'_> {
     /// Returns the repository to add, where `args` hold the `--repo` and the
-    /// `--as` of the person. The `repo` of a need is read as a `--repo` is, so
-    /// a directory of that name comes before the origin.
+    /// `--as` of the person. The `repo` of a need always names an origin, also
+    /// when a directory has its name, so the add takes the repository whose
+    /// needs the walk read.
     fn repo(self, args: &AddArgs) -> Result<Repo, MxvFailure> {
         match self {
             Self::Argument => repo_of(args.repo.as_deref(), args.folder.as_deref()),
-            Self::Need(origin) => {
-                let source = RepoSource::from_argument(origin.to_string())?;
-                Ok(Repo::of(source, ChosenBy::Committed))
-            }
+            Self::Need(origin) => Ok(Repo::of(
+                RepoSource::Origin(origin.clone()),
+                ChosenBy::Committed,
+            )),
         }
     }
 }

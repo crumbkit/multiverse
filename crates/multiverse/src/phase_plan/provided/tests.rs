@@ -1863,6 +1863,32 @@ fn an_ssh_origin_keeps_its_user_name_and_a_need_whose_repo_holds_a_password_prin
     }
 }
 
+#[test]
+fn a_refused_bind_leaves_out_an_ssh_user_other_than_git() {
+    for (repo, shown) in [
+        (
+            "ssh://deploy@github.com/acme/ledger",
+            "\"ssh://github.com/acme/ledger\"",
+        ),
+        (
+            "deploy@github.com:acme/ledger",
+            "\"github.com:acme/ledger\"",
+        ),
+    ] {
+        let needs = format!("[needs.ledger-http]\nrepo = \"{repo}\"\nfrom = \"http\"\n");
+        for bind in [
+            r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+            r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+        ] {
+            let binds = need_refusals(&variable("LEDGER_URL", bind, false), &needs);
+            for text in [&binds[0].reason, &binds[0].message] {
+                assert!(text.contains(shown), "{text}");
+                assert!(!text.contains("deploy"), "{text}");
+            }
+        }
+    }
+}
+
 /// The shelf's needs: the ledger's `http` port, from
 /// `github.com/acme/ledger`, which the workspace has no checkout of.
 const LEDGER_NEED: &str =
@@ -2084,6 +2110,7 @@ fn a_refused_need_bind_names_the_need_and_the_missing_repository_and_no_unit() {
         need.missing_repo,
         Some(MissingRepo {
             origin: crate::RepoOrigin::parse("github.com/acme/ledger").unwrap(),
+            in_workspace_manifest: false,
         })
     );
 }

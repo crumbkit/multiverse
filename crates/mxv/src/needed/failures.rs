@@ -4,8 +4,8 @@
 use std::fmt;
 
 use crumbkit::{Code, Failure, Field, Recovery, Then};
-use multiverse::in_quotes;
 use multiverse::needs::follow::{Clash, Holder};
+use multiverse::{in_quotes, printable};
 
 use super::{NEEDS_UNREACHABLE, key_of};
 use crate::command::line;
@@ -78,13 +78,22 @@ impl Failure for Unreachable {
 
 impl fmt::Display for Unreachable {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tried = if self.address_unknown {
+            "did not"
+        } else {
+            "could not"
+        };
         write!(
             formatter,
-            "mxv could not fetch {}, which {} needs for {}",
+            "mxv {tried} fetch {}, which {} needs for {}",
             in_quotes(&self.origin),
             in_quotes(&self.consumer),
             in_quotes(&self.need)
-        )
+        )?;
+        if self.address_unknown {
+            write!(formatter, ": {}", printable(&self.reason))?;
+        }
+        Ok(())
     }
 }
 

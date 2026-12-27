@@ -40,10 +40,19 @@ workspace may need to act on.
 - `mxv add --needed` fetches a need whose `repo` names an SSH user other than
   `git` only from the address that mxv records for the repository. Without one
   the need is `unreachable`, and the step is one `mxv add --repo` with the URL
-  that you use.
+  that you use. `mxv up` leaves such a user out of its messages.
   - multiverse: `Error::AddressUnknown`, `Fetched::AddressUnknown`,
     `Needed::address_unknown`, `RepoOrigin::names_another_user` and
-    `RepoOrigin::without_another_user` are new.
+    `RepoOrigin::without_another_user` are new. `MissingRepo` has the new field
+    `in_workspace_manifest`.
+- `mxv add --needed` always adds a provider from its origin, also when a
+  directory below the current one has the name that the need's `repo` gives. To
+  add your own clone, run `mxv add --repo` with its path.
+- For a need of the workspace manifest without a short form, `mxv up` prints
+  `mxv add --repo` and leaves the URL to you, because `mxv add --needed` does not
+  read that file.
+- When mxv fetches an origin from the URL in a committed file, it gives git the
+  host in lower case, so your ssh settings for the host apply to each spelling.
 - `mxv up` restarts a running host process when a value that mxv sets for it
   changed, such as a manifest `env` value, a port or a service's address, and
   says so in an `info:` line. It never compares a secret, a password in a

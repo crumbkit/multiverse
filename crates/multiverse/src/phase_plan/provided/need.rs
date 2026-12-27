@@ -13,7 +13,6 @@ use super::texts::port_list;
 use super::{LISTEN, NEED, PORT_KIND, QUALIFIERS};
 use crate::manifest::deployed::table_name;
 use crate::manifest::{Manifest, Process, Unit};
-use crate::mirror::RepoOrigin;
 use crate::name::quoted;
 use crate::needs::Provider as NeedProvider;
 use crate::phase_plan::{BindTarget, MissingRepo, NeedTarget};
@@ -120,21 +119,19 @@ pub(super) fn deployed_target(
 }
 
 /// Returns the target of a bind that names the need `name` of the manifest
-/// file `file`, with `repo` when the workspace has no checkout of the
-/// need's repository, and with `deployed` when a deployed table gives its
-/// provider.
+/// file `file`, with `missing_repo` when the workspace has no checkout of
+/// the need's repository, and with `deployed` when a deployed table gives
+/// its provider.
 pub(super) fn need_named(
     name: &str,
     file: &Path,
-    repo: Option<&RepoOrigin>,
+    missing_repo: Option<MissingRepo>,
     deployed: Option<&str>,
 ) -> BindTarget {
     BindTarget::Need(Box::new(NeedTarget {
         name: name.to_owned(),
         file: file.to_path_buf(),
-        missing_repo: repo.map(|origin| MissingRepo {
-            origin: origin.clone(),
-        }),
+        missing_repo,
         deployed: deployed.map(str::to_owned),
     }))
 }
@@ -176,11 +173,15 @@ pub(super) fn need_target(
         }
     };
     let Some(checkout) = place.checkout_of(origin) else {
+        let missing = MissingRepo {
+            origin: origin.clone(),
+            in_workspace_manifest: place.needs_of_workspace,
+        };
         return Err(Unknown {
-            target: need_named(name, &place.needs_file, Some(origin), None),
+            target: need_named(name, &place.needs_file, Some(missing), None),
             ..unknown(format!(
                 "the workspace has no checkout of {}, which the need `{name}` of {file} names",
-                in_quotes(origin)
+                in_quotes(&origin.without_another_user())
             ))
         });
     };

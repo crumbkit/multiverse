@@ -20,9 +20,10 @@ impl<B: Backend> Workspaces<B> {
     /// from. An origin that the person names is fetched from its URL, or, for
     /// the short form, from the address that the mirror records. One that a
     /// committed file names is fetched from the recorded address, whatever
-    /// URL the file spells, and from the file's own URL when the mirror
-    /// records none. The file never chooses the SSH user, so without a
-    /// recorded address its URL names `git` or no user.
+    /// URL the file spells, and from the file's own URL, with its host in
+    /// lower case, when the mirror records none. mxv never uses an SSH user
+    /// that the file names, other than `git`. When the URL has no user, ssh
+    /// takes it from the person's own settings.
     ///
     /// # Errors
     ///
@@ -46,7 +47,7 @@ impl<B: Backend> Workspaces<B> {
                             .unwrap_or_else(|| origin.without_another_user()),
                     });
                 }
-                None => origin.url(None).into(),
+                None => origin.committed_url().into(),
             },
         };
         Ok(Address { url, chosen_by })

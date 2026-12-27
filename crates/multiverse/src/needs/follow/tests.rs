@@ -203,15 +203,22 @@ fn an_unreachable_provider_does_not_stop_the_walk() {
     assert_eq!(rows[1].2, NeededState::WouldAdd);
 }
 
-/// Providers that mxv fetches as `git` alone, with the origins it asked for.
+/// Providers that mxv fetches as `git` alone.
 #[derive(Default)]
-struct AsGit(Vec<String>);
+struct AsGit {
+    /// The origins it asked for.
+    asked: Vec<String>,
+    /// Whether each fetch as `git` fails.
+    fails: bool,
+}
 
 impl Fetch for AsGit {
     fn fetch(&mut self, origin: &RepoOrigin) -> Fetched {
-        self.0.push(origin.to_string());
+        self.asked.push(origin.to_string());
         if origin.names_another_user() {
             Fetched::AddressUnknown
+        } else if self.fails {
+            Fetched::Unreachable("git could not read from the origin".to_owned())
         } else {
             Fetched::NoManifest
         }
@@ -240,7 +247,7 @@ fn a_provider_whose_address_is_unknown_is_unreachable_and_the_walk_goes_on() {
     let mut providers = AsGit::default();
     let deploy = "ssh://deploy@github.com/acme/auth";
     let walk = walk_as_git(&[deploy, "github.com/acme/txn"], &mut providers);
-    assert_eq!(providers.0, [deploy, "github.com/acme/txn"]);
+    assert_eq!(providers.asked, [deploy, "github.com/acme/txn"]);
     let [auth, txn] = &walk.rows[..] else {
         panic!("{walk:?}");
     };
@@ -270,6 +277,31 @@ fn a_need_that_mxv_can_fetch_answers_another_spelling_of_its_repository_in_eithe
             .map(|(origin, _)| origin.to_string())
             .collect();
         assert_eq!(added, [short], "{repos:?}");
+    }
+}
+
+#[test]
+fn a_need_whose_address_is_unknown_keeps_its_reason_when_another_spelling_fails() {
+    let deploy = "ssh://deploy@github.com/acme/auth";
+    let short = "github.com/acme/auth";
+    for repos in [[deploy, short], [short, deploy]] {
+        let mut providers = AsGit {
+            fails: true,
+            ..AsGit::default()
+        };
+        let walk = walk_as_git(&repos, &mut providers);
+        assert_eq!(providers.asked, repos);
+        for (row, repo) in walk.rows.iter().zip(repos) {
+            let reason = if repo == deploy {
+                ADDRESS_UNKNOWN
+            } else {
+                "git could not read from the origin"
+            };
+            assert_eq!(row.state, NeededState::Unreachable, "{repos:?}");
+            assert_eq!(row.reason.as_deref(), Some(reason), "{repos:?}");
+            assert_eq!(row.address_unknown, repo == deploy, "{repos:?}");
+        }
+        assert!(walk.adds.is_empty(), "{repos:?}");
     }
 }
 

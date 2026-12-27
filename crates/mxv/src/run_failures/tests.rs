@@ -15,6 +15,7 @@ use super::hints::{Missing, binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
 use super::{Lacking, RunFailure, TaskCall};
+use crate::failures::add::OWN_ADDRESS;
 use crate::failures::steps::Steps;
 
 mod task_secrets;
@@ -122,6 +123,7 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
                 file: "/w/app/mxv.toml".into(),
                 missing_repo: Some(MissingRepo {
                     origin: RepoOrigin::parse(origin).unwrap(),
+                    in_workspace_manifest: false,
                 }),
                 deployed: None,
             }))
@@ -469,12 +471,25 @@ fn short(text: &str) -> Missing {
         given: owned(text),
         short: Some(owned(text)),
         key: text.into(),
+        in_workspace_manifest: false,
     }
 }
 
 /// Returns the repository of a need whose `repo` is `text`.
 fn needed(text: &str) -> Missing {
-    Missing::of(&RepoOrigin::parse(text).unwrap())
+    Missing::of(&MissingRepo {
+        origin: RepoOrigin::parse(text).unwrap(),
+        in_workspace_manifest: false,
+    })
+}
+
+/// Returns the repository of a need of the workspace manifest whose `repo` is
+/// `text`.
+fn of_workspace(text: &str) -> Missing {
+    Missing {
+        in_workspace_manifest: true,
+        ..needed(text)
+    }
 }
 
 #[test]
@@ -627,6 +642,59 @@ fn a_repository_whose_need_names_another_ssh_user_is_added_by_its_need_alone() {
             assert_eq!(only(binds_steps("drive", &binds)), by_need, "{url} {other}");
         }
     }
+}
+
+#[test]
+fn a_repository_that_only_the_workspace_manifest_names_is_added_by_mxv_add_with_repo() {
+    let address = || Then::Run(add().arg("repo"));
+    let own = || Recovery::after(OWN_ADDRESS, address());
+    let deploy = "ssh://deploy@github.com/acme/auth";
+    for url in [deploy, "https://github.com:8443/acme/auth"] {
+        let one = [("AUTH_URL", Some(of_workspace(url)))];
+        assert_eq!(only(binds_steps("drive", &one)), own(), "{url}");
+        let two = [("SHELF_URL", None), one[0].clone()];
+        let change = format!(
+            "change the bind of SHELF_URL in the starmap file, as each cause names, and {OWN_ADDRESS}"
+        );
+        assert_eq!(
+            only(binds_steps("drive", &two)),
+            Recovery::after(change, address()),
+            "{url}"
+        );
+    }
+
+    // `mxv add --needed` reads the need of a checkout's own file alone.
+    let by_need = || Recovery::Run(add().flag("needed"));
+    let by_short = || Recovery::Run(add().value("repo", LEDGER));
+    for (first, second, steps) in [
+        (of_workspace(deploy), needed(LEDGER), [by_need(), own()]),
+        (
+            needed(deploy),
+            of_workspace(LEDGER),
+            [by_need(), by_short()],
+        ),
+        (
+            of_workspace(deploy),
+            of_workspace(LEDGER),
+            [own(), by_short()],
+        ),
+    ] {
+        let binds = [("AUTH_URL", Some(first)), ("LEDGER_URL", Some(second))];
+        let found = binds_steps("drive", &binds);
+        assert_eq!([&[found.recovery][..], &found.alternatives].concat(), steps);
+    }
+    // One step for two addresses that only the person knows.
+    let binds = [
+        ("AUTH_URL", Some(of_workspace(deploy))),
+        ("TXN_URL", Some(of_workspace("deploy@github.com:acme/txn"))),
+    ];
+    assert_eq!(only(binds_steps("drive", &binds)), own());
+    // A need of a checkout's own file decides for its repository.
+    let binds = [
+        ("AUTH_URL", Some(of_workspace(deploy))),
+        ("AUTH_PORT", Some(needed(deploy))),
+    ];
+    assert_eq!(only(binds_steps("drive", &binds)), by_need());
 }
 
 #[test]

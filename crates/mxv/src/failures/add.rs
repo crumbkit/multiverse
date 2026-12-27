@@ -149,13 +149,15 @@ impl Given {
     }
 }
 
-/// Returns the step that runs `add`, an `mxv add` whose `--repo` the caller
-/// gives, so mxv records the address that the caller uses.
+/// What the caller does before an `mxv add` whose `--repo` they give, so mxv
+/// records the address that they use.
+pub(crate) const OWN_ADDRESS: &str =
+    "add it once with the URL that you use for it, and mxv remembers that address";
+
+/// Returns the step that runs `add` with the address that the caller uses, as
+/// [`OWN_ADDRESS`] says.
 pub(crate) fn own_address(add: Call) -> Recovery {
-    Recovery::after(
-        "add it once with the URL that you use for it, and mxv remembers that address",
-        Then::Run(add),
-    )
+    Recovery::after(OWN_ADDRESS, Then::Run(add))
 }
 
 /// Returns `mxv add --workspace` with the name `workspace`.
