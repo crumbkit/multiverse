@@ -4312,7 +4312,7 @@ did:
   the archive.
 
 The sweep prints at most ten such steps, and when more archives failed, a last
-step gives `mxv list --archived`. `--json` holds the steps in `next`. A
+step gives `mxv list --archived --all`. `--json` holds the steps in `next`. A
 workspace that the sweep archived needs nothing more, so it has no step, and
 the line about it names the `mxv restore NAME` that brings it back.
 

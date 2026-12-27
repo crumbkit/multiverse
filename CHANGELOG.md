@@ -23,8 +23,8 @@ workspace may need to act on.
   `--all` one row for each command.
 - `mxv self usage` takes `--limit` and `--all`.
 - mxv recognises more coding agents by their environment, so `mxv up`,
-  `restart`, `grant`, `preflight`, `proxy install` and `proxy trust` ask no
-  question in their shells.
+  `restart`, `run`, `grant`, `preflight`, `proxy install` and `proxy trust` ask
+  no question in their shells.
 
 ## [0.24.0] - 2026-12-27
 
