@@ -56,11 +56,13 @@ pub(crate) fn dry_run(call: Call) -> Call {
 fn printed(call: &Call) -> Option<String> {
     let rendered = TREE.with_borrow_mut(|tree| call.render(tree));
     debug_assert!(rendered.is_ok(), "{rendered:?}");
-    let line = rendered.ok()?;
-    let prints = crumbkit::escaped(&line) == line
-        && multiverse::printable(&line) == line
-        && !line.contains('`');
-    prints.then_some(line)
+    rendered.ok().filter(|line| plain(line))
+}
+
+/// Reports whether `text` holds no character that a command line between
+/// backticks cannot print.
+pub(crate) fn plain(text: &str) -> bool {
+    crumbkit::escaped(text) == text && multiverse::printable(text) == text && !text.contains('`')
 }
 
 /// Reports whether a command line can print every value of `call`.

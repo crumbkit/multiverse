@@ -1501,3 +1501,43 @@ fn a_state_that_changed_since_the_request_gives_a_person_the_command() {
         );
     }
 }
+
+#[test]
+fn an_agent_loses_nothing_by_a_step_of_a_refused_command_line() {
+    let records = tempfile::tempdir().unwrap();
+    let record = r#"{"version":1,"name":"own","path":"/w/own","checkouts":[]}"#;
+    crate::testing::write(records.path().join("own.json"), record);
+    for (line, step) in [
+        (
+            "mxv new fix github.com/acme/app",
+            "mxv new fix --repo github.com/acme/app --no-sweep",
+        ),
+        (
+            "mxv new fix github.com/acme/app --as web --branch topic",
+            "mxv new fix --repo github.com/acme/app --as web --branch topic --no-sweep",
+        ),
+        (
+            "mxv new fix nothing",
+            "mxv new fix --repo <PATH|ORIGIN> --no-sweep",
+        ),
+        (
+            "mxv new fix github.com/acme/app --dry-run",
+            "mxv new fix --repo github.com/acme/app --dry-run",
+        ),
+        ("mxv status own", "mxv status --workspace own"),
+        ("mxv archive own", "mxv archive --workspace own"),
+        ("mxv archive own --yes", "mxv archive --workspace own --yes"),
+    ] {
+        let calls = crate::misplaced::testing::calls(line, records.path());
+        let lines: Vec<String> = calls.iter().map(printed).collect();
+        assert_eq!(lines, [step], "{line}");
+        assert_eq!(unsafe_line(Place::Step, step, ""), None, "{line}");
+    }
+    for line in [
+        "mxv archive own --force",
+        "mxv archive own --delete-volumes --yes",
+    ] {
+        let calls = crate::misplaced::testing::calls(line, records.path());
+        assert!(calls.is_empty(), "{line}: {calls:?}");
+    }
+}

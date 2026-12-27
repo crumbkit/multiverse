@@ -31,6 +31,26 @@ pub(crate) struct Repositories {
     _dir: TempDir,
     /// The directory's canonical path.
     pub(crate) path: String,
+    /// The variables of [`ENV`], and those that make git read
+    /// `github.com/acme/app` and `github.com/acme/web`, the origins that the
+    /// examples of `mxv new` name, from `app` and `web` in the directory. So
+    /// no run reaches the network.
+    pub(crate) env: &'static [(&'static str, &'static str)],
+}
+
+/// Returns the variables of a run whose origins lie in the directory `path`.
+/// They stay in memory until the test's process ends, because the settings of
+/// crumbkit-test borrow them.
+fn env(path: &str) -> &'static [(&'static str, &'static str)] {
+    let key: &str = format!("url.file://{path}/.insteadOf").leak();
+    let mut env = ENV.to_vec();
+    env.extend([
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", key),
+        ("GIT_CONFIG_VALUE_0", "ssh://git@github.com/acme/"),
+        ("GIT_SSH_COMMAND", "false"),
+    ]);
+    env.leak()
 }
 
 /// Returns a new directory of repositories: a bare `origin.git`, its clones
@@ -91,7 +111,12 @@ pub(crate) fn repositories() -> Repositories {
     );
     declare_server(&hosted);
     let path = root.to_str().unwrap().to_owned();
-    Repositories { _dir: dir, path }
+    let env = env(&path);
+    Repositories {
+        _dir: dir,
+        path,
+        env,
+    }
 }
 
 /// Writes an `mxv.toml` that declares the unit `server` into the checkout

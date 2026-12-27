@@ -178,11 +178,17 @@ path-budget/command: mxv skills print
   Reason: An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.
   Cost: An agent that finds and runs the command can read 600 bytes more than the default, about 150 tokens.
 
-mxv has 17 declarations.
+mxv has 21 declarations.
 
 root-verbs: mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs, mxv definition
   Declares: Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.
   Reason: Workspaces are mxv's everyday resource, and people type these verbs many times a day.
+
+refusal-alternatives: mxv new
+  Declares: A refused command line for this command also offers the tool's own alternatives.
+
+refusal-hint: mxv new
+  Declares: A refused command line for this command may recover with the tool's own hint.
 
 children: mxv new
   Declares: The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error.
@@ -201,6 +207,9 @@ children: mxv down
 
 children: mxv restart
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`.
+
+refusal-alternatives: mxv status
+  Declares: A refused command line for this command also offers the tool's own alternatives.
 
 children: mxv status
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`.
@@ -228,6 +237,9 @@ children: mxv proxy stop
 
 children: mxv proxy check
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine.
+
+refusal-alternatives: mxv archive
+  Declares: A refused command line for this command also offers the tool's own alternatives.
 
 text-line: mxv self runs export
   Declares: The text prints each row as the line <RUN>  <COMMAND>  <EXIT>  [after a gap] in place of a table row.

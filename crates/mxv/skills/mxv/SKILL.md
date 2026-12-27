@@ -13,7 +13,8 @@ Create a workspace when a task changes code, or runs an app that another
 session may run too. A task that only reads needs none.
 
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
-repository. Each is a folder in the workspace.
+repository. Each is a folder in the workspace. PATH can be
+`github.com/acme/app` too.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
 `mxv new NAME --from PATH` also checks out each repository that the
 `[workspace]` table of its committed `mxv.toml` lists.

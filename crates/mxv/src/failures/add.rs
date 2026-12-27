@@ -83,6 +83,12 @@ impl Given {
         Self { start, ..self }
     }
 
+    /// Returns the call that the caller made with the repository `repo`, or
+    /// with one that the step leaves to the caller.
+    pub(crate) fn with_repo(self, repo: Option<PathBuf>) -> Self {
+        Self { repo, ..self }
+    }
+
     /// Returns the call that adds a repository in a folder that the caller
     /// chooses, with the other flags that the caller gave. `repo` is the
     /// repository's short form, or `None` when the caller gives it.
