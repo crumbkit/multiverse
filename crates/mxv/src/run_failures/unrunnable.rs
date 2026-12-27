@@ -159,7 +159,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
                     };
                     (
                         bind.variable.as_str(),
-                        missing.map(|repo| Missing::of(&repo.origin)),
+                        missing.map(Missing::of),
                     )
                 })
                 .collect::<Vec<_>>(),

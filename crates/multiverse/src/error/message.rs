@@ -6,6 +6,7 @@ use std::fmt;
 use super::ssh::ssh_host;
 use super::texts::{archive_unfinished, fmt_busy, fmt_keychain, fmt_timed_out, host_mismatch};
 use super::{Error, SshRefusal, origin, texts};
+use crate::needs::follow::ADDRESS_UNKNOWN;
 use crate::printable::{in_quotes, path_in_quotes, printable};
 
 impl Error {
@@ -16,6 +17,11 @@ impl Error {
                 formatter,
                 "the origin {} has no default branch, so a workspace has nothing to branch from",
                 in_quotes(&origin.to_string())
+            ),
+            Self::AddressUnknown { origin } => write!(
+                formatter,
+                "mxv did not fetch {}: {ADDRESS_UNKNOWN}",
+                in_quotes(origin)
             ),
             Self::MirrorBusy { mirror } => write!(
                 formatter,
@@ -243,7 +249,8 @@ impl fmt::Display for Error {
             Self::MirrorBusy { .. }
             | Self::MirrorFetchFailed { .. }
             | Self::SshRefused { .. }
-            | Self::OriginNoBranch { .. } => self.fmt_fetch(formatter),
+            | Self::OriginNoBranch { .. }
+            | Self::AddressUnknown { .. } => self.fmt_fetch(formatter),
             Self::TemplateInvalid { .. }
             | Self::TemplateAmbiguous { .. }
             | Self::ManifestUntrusted { .. } => self.fmt_template(formatter),

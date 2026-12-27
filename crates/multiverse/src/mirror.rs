@@ -18,6 +18,7 @@ use crate::paths::lexical;
 use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError, scp_like};
 
 mod short_form;
+mod ssh_user;
 #[cfg(test)]
 mod tests;
 
@@ -127,11 +128,10 @@ pub(crate) fn key(url: &str, repository: &Path) -> Option<PathBuf> {
 /// repository: see [`RepoOrigin::origin_key`].
 const HOSTED_SCHEMES: [&str; 4] = ["ssh", "git", "http", "https"];
 
-/// An origin that a person names in place of a repository on this
-/// machine, such as `--repo https://github.com/acme/dispatcher` or a
-/// need's `repo`, which mxv fetches into its mirror and clones from there.
-/// It prints as the person gave it, which [`RepoOrigin::parse`] has checked
-/// holds no credential.
+/// An origin that a person names in place of a repository on this machine, such
+/// as `--repo https://github.com/acme/dispatcher` or a need's `repo`, which mxv
+/// fetches into its mirror and clones from there. It prints as the person gave
+/// it, which [`RepoOrigin::parse`] has checked holds no credential.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoOrigin {
     /// The URL that the text names, or, for the short form, the SSH URL

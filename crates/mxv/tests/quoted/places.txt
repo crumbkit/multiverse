@@ -1343,6 +1343,8 @@ mxv/src/mysql.rs | words | 1 | multiverse::serve_mysql(&server)
 mxv/src/mysql.rs | words | 1 | what
 mxv/src/needed.rs | words | 1 | printable(reason)
 mxv/src/needed/failures.rs | words | 2 | refused
+mxv/src/needed/failures.rs | words | 1 | printable(&self.reason)
+mxv/src/needed/failures.rs | words | 1 | tried
 mxv/src/needed/failures.rs | value | 1 | self.origin
 mxv/src/needed/row.rs | value | 1 | needed.consumer
 mxv/src/needed/row.rs | value | 1 | other:?

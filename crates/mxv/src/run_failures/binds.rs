@@ -52,7 +52,7 @@ pub(super) fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
             "repo",
             FieldValue::from(
                 need.and_then(|need| need.missing_repo.as_ref())
-                    .map(|repo| repo.origin.to_string()),
+                    .map(|repo| repo.origin.without_another_user()),
             ),
         ),
         ("file", FieldValue::from(need.map(|need| shown(&need.file)))),

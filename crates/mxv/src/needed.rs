@@ -273,7 +273,10 @@ fn unparsed_line(key: &str, reason: &str) -> String {
 }
 
 /// Returns the origin key of `origin`, such as `github.com/acme/auth`, or
-/// the origin as the manifest gives it when it has no key.
+/// the origin as the manifest gives it, without an SSH user other than
+/// `git`, when it has no key.
 fn key_of(origin: &RepoOrigin) -> String {
-    origin.origin_key().unwrap_or_else(|| origin.to_string())
+    origin
+        .origin_key()
+        .unwrap_or_else(|| origin.without_another_user())
 }

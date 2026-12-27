@@ -208,14 +208,16 @@ impl<B: Backend> Workspaces<B> {
     /// An origin that the person names is fetched from the URL that names it,
     /// or, for the short form, from the URL that its mirror's config records,
     /// with its SSH user name, or else over SSH. One that a committed file
-    /// names is fetched from the recorded URL when there is one.
+    /// names is fetched from the recorded URL when there is one, as
+    /// [`Workspaces::address_of`] says.
     ///
     /// # Errors
     ///
     /// Returns [`Error::RepositoryNotFound`] or [`Error::NoOrigin`] for a
-    /// path that is not a repository with an `origin`, and
+    /// path that is not a repository with an `origin`,
     /// [`Error::RepositoryNotFound`] for an origin when the workspaces keep
-    /// no mirrors.
+    /// no mirrors, and [`Error::AddressUnknown`] for an origin of a committed
+    /// file whose address only the person can give.
     pub(super) fn found(&self, repo: &Repo) -> Result<Found, Error> {
         match &repo.source {
             // A path that names nothing is shown as the person gave it, which

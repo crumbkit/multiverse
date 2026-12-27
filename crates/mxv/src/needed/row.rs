@@ -60,6 +60,7 @@ pub(super) fn batch(walk: &Walk, adds: Adds, given: &Given) -> Batch<NeededRow, 
             consumer: row.consumer.clone(),
             need: row.need.name.clone(),
             reason: row.reason.clone().unwrap_or_default(),
+            address_unknown: row.address_unknown,
             given: given.clone(),
         }
         .into()));
@@ -96,7 +97,8 @@ pub(crate) struct NeededRow {
     /// stopped before it, `optional` when no variable requires it
     /// in local mode, `deployed` when a `[deployed.*]` table meets it,
     /// `contract` when a contract names its provider, or `unreachable`
-    /// when mxv could not fetch its provider.
+    /// when mxv could not fetch its provider or has no address of the
+    /// person's to fetch it from.
     state: &'static str,
     /// The contract that names the provider, or null when a repository
     /// does.

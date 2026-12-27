@@ -163,22 +163,18 @@ fn hosted(text: &str) -> Result<RepoOrigin, Refused> {
     if dots || origin.origin_key().is_none() {
         return Err(Refused::Origin(RepoUrlError::Malformed));
     }
-    match origin.url(None) {
-        RepoUrl::Remote {
-            scheme: Some(scheme),
-            ..
-        } if ["http", "git"]
-            .iter()
-            .any(|open| scheme.eq_ignore_ascii_case(open)) =>
-        {
-            Err(Refused::Unencrypted)
-        }
-        RepoUrl::Remote {
-            ssh_user: Some(user),
-            ..
-        } if user != "git" => Err(Refused::SshUser),
-        RepoUrl::Remote { .. } | RepoUrl::Local { .. } => Ok(origin),
+    let open = matches!(
+        origin.url(None),
+        RepoUrl::Remote { scheme: Some(scheme), .. }
+            if ["http", "git"].iter().any(|open| scheme.eq_ignore_ascii_case(open))
+    );
+    if open {
+        return Err(Refused::Unencrypted);
     }
+    if origin.names_another_user() {
+        return Err(Refused::SshUser);
+    }
+    Ok(origin)
 }
 
 /// Returns the sentence of an entry refused for `refused`. It holds no part

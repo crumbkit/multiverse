@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/multiverse", "crates/mxv", "crates/phase", "crates/services"]
 
 [workspace.package]
-version = "0.21.0"
+version = "0.22.0"
 edition = "2024"
 # nono, which applies phase's sandbox, needs Rust 1.95, so the workspace's
 # MSRV is 1.95.
@@ -60,8 +60,8 @@ serde = { version = "1.0.229", default-features = false, features = ["std", "der
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 
 # jsonschema checks a manifest and a config file against the JSON Schemas
-# that mxv serves, in the tests alone. nono's build links it already.
-jsonschema = { version = "0.61.2", default-features = false }
+# that mxv serves, in the tests alone.
+jsonschema = { version = "0.66.1", default-features = false }
 
 # schemars describes the JSON documents that mxv prints, which crumbkit's
 # `Row` and `Document` need, and the files `mxv.toml` and `config.toml`.
@@ -165,7 +165,7 @@ snapbox = { version = "1.2.2", default-features = false }
 tempfile = { version = "3.27.0", default-features = false }
 
 # nono applies the operating system's sandbox to a keeper's app: Seatbelt
-# on macOS and Landlock on Linux (decision P9). It is pinned to 0.83.0
+# on macOS and Landlock on Linux (decision P9). It is pinned to 0.84.0
 # exactly, because phase relies on the order in which nono's Seatbelt
 # profile emits phase's own network rules, and on its macOS profile,
 # unchanged since 0.82, which lets a process exec a program only inside a
@@ -173,7 +173,7 @@ tempfile = { version = "3.27.0", default-features = false }
 # lets it start. An upgrade is a change of its own that runs the macOS
 # sandbox tests. Its default feature reads the system keyring, which phase
 # never uses, so the workspace entry turns off its default features.
-nono = { version = "=0.83.0", default-features = false }
+nono = { version = "=0.84.0", default-features = false }
 
 # rustls-native-certs loads the system's trusted roots as the AWS SDK's
 # native-roots TLS does. Only a macOS sandbox test of phase uses it, to

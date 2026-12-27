@@ -135,7 +135,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
     let url = RepoUrlError::Query;
     refusals! {
         structs {
-            Unreachable { origin, consumer, need, reason = told(), given = given(&["--needed"]) }
+            Unreachable { origin, consumer, need, reason = told(), address_unknown = false, given = given(&["--needed"]) }
             SharedFolder { folder, first, second, repo = Some(unusual()), given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
             Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] } }
             StartFailure { index = 0, origin = none(), reason = named(UNUSUAL), given = given_new(&["--repo", UNUSUAL]) }

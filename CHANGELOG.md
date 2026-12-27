@@ -5,13 +5,6 @@ workspace may need to act on.
 
 ## Unreleased
 
-### Breaking
-
-- multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
-  field `index`, the place of the refused repository.
-- multiverse: `Granting` holds no routine access, and `Runs::access` returns it
-  beside a `Granting`. `AskedUnit` gains `new`, `writes` and `receives`.
-
 ### Added
 
 - `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms`, `ses` and `sts`
@@ -29,6 +22,19 @@ workspace may need to act on.
     `ServiceData::aws` and `ServiceData::ensure_aws` are new.
   - mxv-phase: `OwnServer`, `AppPlan::own_server` and `sandbox_unavailable`
     are new.
+
+## [0.22.0] - 2026-12-27
+
+### Breaking
+
+- multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
+  field `index`, the place of the refused repository.
+- multiverse: `Granting` holds no routine access, and `Runs::access` returns it
+  beside a `Granting`. `AskedUnit` gains `new`, `writes` and `receives`.
+- multiverse: `MissingRepo` gains the field `in_workspace_manifest`.
+
+### Added
+
 - `mxv new NAME --from REPO` checks out REPO and each repository that the
   `[workspace]` table of its committed mxv.toml lists. The table holds one key,
   `repos`, with at most 32 origins in the short form or as https or ssh URLs, and
@@ -58,6 +64,22 @@ workspace may need to act on.
 
 ### Changed
 
+- `mxv add --needed` fetches a need whose `repo` names an SSH user other than
+  `git` only from the address that mxv records for the repository. Without one
+  the need is `unreachable`, and the step is one `mxv add --repo` with the URL
+  that you use. `mxv up` leaves such a user out of its messages.
+  - multiverse: `Error::AddressUnknown`, `Fetched::AddressUnknown`,
+    `Needed::address_unknown`, `RepoOrigin::names_another_user` and
+    `RepoOrigin::without_another_user` are new.
+- `mxv add --needed` always adds a provider from its origin, also when a
+  directory below the current one has the name that the need's `repo` gives. To
+  add your own clone, run `mxv add --repo` with its path.
+- For a need of the workspace manifest, `mxv up` prints `mxv add --repo` with the
+  short form. When the need gives a URL, it also prints `mxv add --repo` and
+  leaves the URL to you, because `mxv add --needed` does not read that file.
+  Without a short form, that is the only step.
+- When mxv fetches an origin from the URL in a committed file, it gives git the
+  host in lower case, so your ssh settings for the host apply to each spelling.
 - `mxv up` restarts a running host process when a value that mxv sets for it
   changed, such as a manifest `env` value, a port or a service's address, and
   says so in an `info:` line. It never compares a secret, a password in a
@@ -91,6 +113,7 @@ workspace may need to act on.
   - A yes records only what the question named. Grants that you gave before stay
     valid. mxv 0.21.0 can read the new ones, and asks about the other permissions
     again.
+- mxv's sandbox uses nono 0.84 in place of 0.83.
 
 ### Fixed
 

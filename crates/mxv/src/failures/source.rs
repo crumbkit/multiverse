@@ -26,6 +26,7 @@ impl From<Error> for MxvFailure {
             | Error::EmptyOrigin { .. }
             | Error::NoDefaultBranch { .. }
             | Error::OriginNoBranch { .. }
+            | Error::AddressUnknown { .. }
             | Error::ProgramMissing { .. }
             | Error::CommandFailed { .. }
             | Error::TimedOut { .. }

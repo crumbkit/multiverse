@@ -50,8 +50,10 @@ impl Workspaces<Git> {
     /// `mxv.toml` does not parse, it returns each need as required, with the
     /// parse error. A fetch writes only the mirror, so a dry run of the walk
     /// may call it too. A committed file names the origin, so the mirror's
-    /// record of its address stays as it is. Without a mirror directory, the
-    /// origin is unreachable.
+    /// record of its address stays as it is. An origin that names an SSH user
+    /// other than `git`, and whose mirror records no address, is
+    /// [`Fetched::AddressUnknown`], and nothing is fetched or written for it.
+    /// Without a mirror directory, the origin is unreachable.
     ///
     /// # Errors
     ///
@@ -64,7 +66,10 @@ impl Workspaces<Git> {
             ));
         };
         let mirror = mirrors.join(origin.key());
-        let address = self.address_of(&mirror, origin, ChosenBy::Committed)?;
+        let address = match self.address_of(&mirror, origin, ChosenBy::Committed) {
+            Err(Error::AddressUnknown { .. }) => return Ok(Fetched::AddressUnknown),
+            address => address?,
+        };
         let base = match self.origin_base(&mirror, &address, Mode::Change) {
             Ok(base) => base,
             Err(error) => return Ok(Fetched::Unreachable(error.to_string())),

@@ -28,6 +28,7 @@ use super::codes::{
 use super::library_fields::library_fields;
 use super::steps::steps;
 use super::{MxvFailure, shown};
+use crate::needed::NEEDS_UNREACHABLE;
 
 impl Failure for MxvFailure {
     fn code(&self) -> Code<'_> {
@@ -70,6 +71,7 @@ impl Failure for MxvFailure {
                 Error::EmptyOrigin { .. } => REPOSITORY_EMPTY_ORIGIN,
                 Error::NoDefaultBranch { .. } => REPOSITORY_NO_DEFAULT_BRANCH,
                 Error::OriginNoBranch { .. } => ORIGIN_NO_DEFAULT_BRANCH,
+                Error::AddressUnknown { .. } => NEEDS_UNREACHABLE,
                 Error::ProgramMissing { .. } => GIT_NOT_FOUND,
                 Error::CommandFailed { .. } => GIT_FAILED,
                 Error::TimedOut { .. } => GIT_TIMED_OUT,
