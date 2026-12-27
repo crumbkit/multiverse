@@ -38,9 +38,9 @@ workspace may need to act on.
     one, mxv uses the address in the file and records nothing.
   - `mxv restore --from-origin`, and a `--repo` that names a workspace's
     checkout or a submodule by its path, record nothing.
-  - The steps that mxv prints give a need's origin in the short form, or leave
-    the repository to you when it has none. When a need gives a URL, `mxv up`
-    also names `mxv add --needed`.
+  - The steps that mxv prints give a need's origin in the short form. When it
+    has none, `mxv up` names `mxv add --needed`, and the other steps leave the
+    repository to you. When a need gives a URL, `mxv up` names both.
   - `--repo` takes only a directory of a repository that has a `.git`, a git
     worktree or a submodule. mxv refuses a directory whose files only have the
     layout of a git directory, with `mxv::repository::not_found`.

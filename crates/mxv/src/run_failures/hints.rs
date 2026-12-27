@@ -121,20 +121,19 @@ pub(super) struct Missing {
     pub(super) given: String,
     /// Its short form, or `None` when it has none.
     pub(super) short: Option<String>,
+    /// The text that is the same for each spelling of the repository.
+    pub(super) key: String,
 }
 
 impl Missing {
     /// Returns the repository of the need whose `repo` is `origin`.
     pub(super) fn of(origin: &RepoOrigin) -> Self {
+        let given = origin.to_string();
         Self {
-            given: origin.to_string(),
+            key: origin.origin_key().unwrap_or_else(|| given.clone()),
             short: origin.short_form(),
+            given,
         }
-    }
-
-    /// Returns the text that is the same for two needs of the repository.
-    fn name(&self) -> &str {
-        self.short.as_deref().unwrap_or(&self.given)
     }
 }
 
@@ -148,11 +147,11 @@ impl Missing {
 /// each refused need of a checkout's own file is.
 pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
     let mut missing: Vec<&Missing> = binds.iter().filter_map(|(_, repo)| repo.as_ref()).collect();
-    missing.sort_unstable_by(|left, right| left.name().cmp(right.name()));
+    missing.sort_unstable_by_key(|repo| (&repo.key, &repo.given));
     let spelled = missing
         .iter()
         .any(|repo| repo.short.as_deref() != Some(repo.given.as_str()));
-    missing.dedup_by(|left, right| left.name() == right.name());
+    missing.dedup_by_key(|repo| &repo.key);
     let others: Vec<&str> = binds
         .iter()
         .filter(|(_, repo)| repo.is_none())

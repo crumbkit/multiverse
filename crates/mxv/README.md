@@ -182,8 +182,10 @@ origin, because it borrows the same mirror. To change the recorded URL, run
 `mxv new` or `mxv add` once with `--repo` and the full URL.
 
 A step that mxv prints gives an origin from a committed file in the short form.
-Without a recorded URL, the short form goes over SSH. If you reach the host only
-over `https`, give the full `https` URL in its place.
+For an origin without one, such as one with a port of its own, `mxv up` prints
+`mxv add --needed`, and any other step leaves the repository to you. Without a
+recorded URL, the short form goes over SSH. If you reach the host only over
+`https`, give the full `https` URL in its place.
 
 A value that names an existing directory is always read as a path, so a
 directory named like a short form keeps working. mxv asks the origin for its
