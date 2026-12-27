@@ -4,7 +4,8 @@
 //! started the workspace, it names in warnings the databases that the
 //! postgres services no longer use, the ones that sort text in another order
 //! than their service names, and the MySQL accounts that the mysql services
-//! keep locked because they define objects.
+//! keep locked because they define objects. mxv asks only a server that
+//! phase saw ready.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -22,7 +23,10 @@ use crate::provision::postgres::{
 };
 use crate::provision::{MysqlSpec, kept_accounts};
 use crate::record::Workspace;
-use crate::service::{Backend, POSTGRES_APP, PROVISION_APP, ServiceKind};
+use crate::service::{Backend, MYSQL_APP, POSTGRES_APP, PROVISION_APP, ServiceKind};
+
+#[cfg(test)]
+mod tests;
 
 impl Runs {
     /// Makes the next start of the services run `mxv-provision` again when
@@ -36,8 +40,7 @@ impl Runs {
     /// The caller holds the workspace's lock, so no other command starts the
     /// provisioning meanwhile. One that an ended mxv left running records its
     /// completion by itself, so this asks nothing while it may run, and never
-    /// forgets a completion newer than the answer. It also asks only a server
-    /// that phase saw ready.
+    /// forgets a completion newer than the answer.
     ///
     /// # Errors
     ///
@@ -58,9 +61,9 @@ impl Runs {
             return Ok(());
         }
         let rows = self.phase_rows(workspace, None)?;
-        let state = |app: &str| rows.get(app).map(|row| row.state);
-        if state(POSTGRES_APP) != Some(ProcessState::Ready)
-            || state(PROVISION_APP).is_some_and(ProcessState::may_run)
+        if rows
+            .get(PROVISION_APP)
+            .is_some_and(|row| row.state.may_run())
         {
             return Ok(());
         }
@@ -101,7 +104,8 @@ impl Runs {
     /// `workspace` keeps locked because it defines objects, as
     /// `provision::mysql::kept` describes. It returns none for a manifest
     /// without a mysql service, a workspace without service data or a
-    /// secret, and a server that does not answer.
+    /// secret, and a server that phase did not see ready or that does not
+    /// answer.
     fn kept_mysql_accounts(&self, workspace: &Workspace, manifest: &Manifest) -> Vec<String> {
         let has_mysql = manifest
             .services
@@ -110,6 +114,9 @@ impl Runs {
         let Some(id) = workspace.id.as_ref().filter(|_| has_mysql) else {
             return Vec::new();
         };
+        if !self.saw_ready(workspace, MYSQL_APP) {
+            return Vec::new();
+        }
         let Some(data) = self.service_data(id) else {
             return Vec::new();
         };
@@ -175,10 +182,29 @@ impl Runs {
         order_warnings(&collations, &others, &createdb, &cluster.dir)
     }
 
-    /// Returns how to ask the cluster of `workspace`, or `None` for a
-    /// workspace without a port for it, without service data or without a
-    /// secret.
+    /// Reports whether phase saw the server `app` of `workspace` ready since
+    /// its last start, and it still runs.
+    fn saw_ready(&self, workspace: &Workspace, app: &str) -> bool {
+        self.phase_rows(workspace, None).is_ok_and(|rows| {
+            rows.get(app)
+                .is_some_and(|row| row.state == ProcessState::Ready)
+        })
+    }
+
+    /// Returns how to ask the running cluster of `workspace`, for every
+    /// question that mxv asks it, or `None` when phase did not see the server
+    /// ready and as [`Runs::recorded_cluster`] says.
     fn cluster(&self, workspace: &Workspace, manifest: &Manifest) -> Option<Cluster> {
+        if !self.saw_ready(workspace, POSTGRES_APP) {
+            return None;
+        }
+        self.recorded_cluster(workspace, manifest)
+    }
+
+    /// Returns the cluster of `workspace`, whether or not it runs, or `None`
+    /// for a workspace without a port for it, without service data or without
+    /// a secret.
+    fn recorded_cluster(&self, workspace: &Workspace, manifest: &Manifest) -> Option<Cluster> {
         let id = workspace.id.as_ref()?;
         let port = *workspace.ports.get(ServiceKind::Postgres.port())?;
         let data = self.service_data(id)?;

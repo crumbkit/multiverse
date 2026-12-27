@@ -1133,28 +1133,70 @@ fn up_repairs_a_database_on_which_the_app_set_a_role_and_read_only() {
     assert_eq!(web(OWNER_OF_BY_WEB).as_deref(), Ok("mxv-db-db"));
 }
 
+/// Fills `bin` with the PostgreSQL of `postgres`, whose `psql` runs the shell
+/// line `before` first.
+fn psql_after(postgres: &Path, bin: &Path, before: &str) {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    for program in ["postgres", "initdb"] {
+        symlink(postgres.join(program), bin.join(program)).unwrap();
+    }
+    let psql = bin.join("psql");
+    let real = postgres.join("psql");
+    let script = format!("#!/bin/sh\n{before}\nexec '{}' \"$@\"\n", real.display());
+    fs::write(&psql, script).unwrap();
+    fs::set_permissions(&psql, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn up_asks_a_running_server_for_a_recreated_database_and_asks_none_after_down() {
+    let Some(postgres) = postgres_directory("up_asks_a_running_server") else {
+        return;
+    };
+    // psql notes each question for a database whose logins lack a role
+    // setting.
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let asked = bin.path().join("asked");
+    let before = format!(
+        "case \"$*\" in *pg_db_role_setting*) echo asked >> '{}';; esac",
+        asked.display()
+    );
+    psql_after(&postgres, bin.path(), &before);
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-pg-again-asked";
+    setup.workspace(name, &createdb_manifest(true));
+    let up = || {
+        let (exit, document) = setup.json(&["up", "-w", name]);
+        assert_eq!(exit, 0, "{document}");
+    };
+    up();
+    assert!(!asked.exists(), "the first up asked before a server ran");
+    up();
+    assert!(asked.exists(), "up did not ask the running server");
+    fs::remove_file(&asked).unwrap();
+
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    up();
+
+    assert!(!asked.exists(), "up asked while no server ran");
+}
+
 #[test]
 fn a_repair_that_ends_before_the_tables_change_owner_is_finished_by_the_next_up() {
-    use std::os::unix::fs::{PermissionsExt as _, symlink};
     let Some(postgres) = postgres_directory("a_repair_that_ends_before_the_tables") else {
         return;
     };
-    // A PostgreSQL whose psql, while the file `dies` exists, runs the
-    // provisioning's lines before the first `REASSIGN` and then fails. It
-    // answers mxv's questions, which come with `-c`, as before.
+    // While the file `dies` exists, psql runs the provisioning's lines before
+    // the first `REASSIGN` and then fails. It answers mxv's questions, which
+    // come with `-c`, as before.
     let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    for program in ["postgres", "initdb"] {
-        symlink(postgres.join(program), bin.path().join(program)).unwrap();
-    }
     let dies = bin.path().join("dies");
-    let psql = bin.path().join("psql");
-    let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *' -f -') if [ -e '{dies}' ]; then /usr/bin/sed '/^REASSIGN/,$d' | '{real}' \"$@\"; exit 9; fi;; esac\nexec '{real}' \"$@\"\n",
+    let before = format!(
+        "case \"$*\" in *' -f -') if [ -e '{dies}' ]; then /usr/bin/sed '/^REASSIGN/,$d' | '{real}' \"$@\"; exit 9; fi;; esac",
         dies = dies.display(),
         real = postgres.join("psql").display()
     );
-    fs::write(&psql, script).unwrap();
-    fs::set_permissions(&psql, fs::Permissions::from_mode(0o755)).unwrap();
+    psql_after(&postgres, bin.path(), &before);
     let setup = Setup::new(bin.path());
     let name = "mxvtest-pg-again-dies";
     setup.workspace(name, &createdb_manifest(true));
