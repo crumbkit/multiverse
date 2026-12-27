@@ -3482,6 +3482,9 @@ records no URL, https or ssh. Read the list with `--dry-run` first, because the 
   the host, or `aws sts get-caller-identity` for the profile, that the repository
   names. It prints no credential.
 
+As after `--repo`, the next `mxv up` starts a listed repository's units without a
+question when they ask only for routine access, also when a coding agent runs it.
+
 mxv checks the rest itself:
 
 - A workspace manifest that is a symbolic link, or a hard link of another

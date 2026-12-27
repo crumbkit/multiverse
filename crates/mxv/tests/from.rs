@@ -632,7 +632,7 @@ fn a_path_that_only_a_listed_repository_declares_disposable_stays_after_remove_y
 }
 
 #[test]
-fn a_unit_of_a_listed_repository_waits_for_a_persons_grant() {
+fn a_unit_of_a_listed_repository_outside_the_sandbox_waits_for_a_persons_grant() {
     let setup = Setup::listing(&["github.com/acme/auth"]);
     let unit = "[processes.api]\nargv = [\"sleep\", \"60\"]\n";
     setup.origin("acme/auth", &[("mxv.toml", unit)]);
