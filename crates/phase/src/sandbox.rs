@@ -24,8 +24,8 @@
 //! The spec allows reading the system's own directories, the toolchain
 //! directories that `PATH` names (Cargo, rustup, mise and the program
 //! directories of Homebrew) and the app's checkout. A `PATH` entry that
-//! leads through a symbolic link inside a path the app may write adds
-//! nothing. It allows writing the
+//! leads through a symbolic link inside a path that an app of the plan may
+//! write adds nothing. It allows writing the
 //! app's own state directory, `<phase state>/apps/<workspace id>/<app>/state`,
 //! its temporary directory `.../tmp`, which becomes the app's `TMPDIR`, and
 //! the paths its permissions add. phase refuses to build a spec whose
@@ -67,6 +67,7 @@ mod build;
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 mod capabilities;
 mod error;
+mod inside;
 mod launch;
 mod linked;
 mod path_entry;
@@ -81,7 +82,6 @@ mod verify;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
 pub(crate) use build::AppDirs;
 #[cfg(test)]
 use build::unmade;
@@ -305,7 +305,8 @@ pub(crate) struct SandboxSpec {
     pub(crate) launcher: Launcher,
     /// The file that the launcher execs in place of the program its
     /// command names, canonical, with the name the command gave as its
-    /// first argument: the file that `read` grants for that program, so a
+    /// first argument: a file that `read` grants, by itself or by a directory
+    /// above it, so a
     /// symbolic link that changes after phase built the spec cannot make
     /// the launcher exec another file. `None` when phase granted nothing
     /// for the program, such as for a bare name that `PATH` looks up.
@@ -323,7 +324,7 @@ impl SandboxSpec {
     pub(crate) fn launch_digest(&self) -> [u8; 32] {
         let mut spec = self.clone();
         let Self {
-            read: _,
+            read,
             write: _,
             path_dirs,
             protected,
@@ -336,9 +337,11 @@ impl SandboxSpec {
             launcher: _,
             program,
         } = &mut spec;
-        // `read` already holds the program's file, so the digest leaves the
+        // When `read` already holds the program's file, the digest leaves the
         // field out and stays what it was before the launcher named it.
-        *program = None;
+        if program.as_ref().is_some_and(|file| read.contains(file)) {
+            *program = None;
+        }
         for found in protected.iter_mut() {
             found.except.sort();
         }

@@ -13,7 +13,7 @@ use crate::clock::now;
 use crate::engine::run::drift::Recorded;
 use crate::engine::run::oneshot::Rerun;
 use crate::engine::run::order::{Chosen, choose};
-use crate::engine::run::{Engine, Op, app_ports};
+use crate::engine::run::{Engine, Op, app_ports, app_writes};
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
@@ -150,6 +150,7 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            writes: app_writes(plan, self.settings.state_dir),
             ended: Vec::new(),
         };
         read(&op)

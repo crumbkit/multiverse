@@ -20,10 +20,12 @@
 //! path holds no link, and the launcher checks just before it execs that
 //! the path is still a regular file that the spec grants.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+use super::inside::{is_inside, may_be_inside};
+use super::linked::same_entry;
 use super::{SandboxError, SandboxSpec, canonical, check, is_profile_path};
 
 /// The most symbolic links that resolving one path follows, as the
@@ -40,7 +42,8 @@ pub(super) const MAX_LINKS: usize = 40;
 /// The spec's `program` is cleared first, because the spec came from the
 /// process's own, whose program is not the `exec`'s. A `program` without
 /// a slash is a `PATH` lookup, whose directories the spec already grants,
-/// so it adds nothing. [`resolve`] decides what else adds nothing.
+/// so it adds nothing. [`resolve`] decides what else adds nothing. `writes`
+/// holds the paths that the sandboxed apps of the plan may write.
 ///
 /// # Errors
 ///
@@ -53,13 +56,14 @@ pub(crate) fn grant_program(
     spec: &mut SandboxSpec,
     program: &str,
     dir: &Path,
+    writes: &BTreeSet<PathBuf>,
 ) -> Result<(), SandboxError> {
     spec.program = None;
     let named = dir.join(program);
     if !program.contains('/') || !named.is_absolute() {
         return Ok(());
     }
-    let Some(Resolved { file, links }) = resolve(spec, &named)? else {
+    let Some(Resolved { file, links }) = resolve(spec, &named, writes)? else {
         return Ok(());
     };
     for path in links.iter().chain([&file]) {
@@ -68,8 +72,7 @@ pub(crate) fn grant_program(
         }
     }
     spec.metadata.extend(links);
-    spec.read.insert(file.clone());
-    spec.program = Some(file);
+    add_file(spec, file, writes);
     check(spec)
 }
 
@@ -90,6 +93,7 @@ pub(crate) fn grant_program(
 pub(crate) fn grant_keeper_program(
     spec: &mut SandboxSpec,
     run: &[String],
+    writes: &BTreeSet<PathBuf>,
 ) -> Result<(), SandboxError> {
     let Some(program) = run.first().map(Path::new) else {
         return Ok(());
@@ -97,11 +101,27 @@ pub(crate) fn grant_keeper_program(
     if !program.is_absolute() {
         return Ok(());
     }
-    if let Some(Resolved { file, .. }) = resolve(spec, program)? {
-        spec.read.insert(file.clone());
-        spec.program = Some(file);
+    if let Some(Resolved { file, .. }) = resolve(spec, program, writes)? {
+        add_file(spec, file, writes);
     }
     Ok(())
+}
+
+/// Adds `file` to `spec` as its program, with read of it. A file inside one
+/// of `writes` that a grant of the spec already covers gets no read of its
+/// own, because another app may put a link in its place after the
+/// launcher's checks.
+fn add_file(spec: &mut SandboxSpec, file: PathBuf, writes: &BTreeSet<PathBuf>) {
+    if !(may_be_inside(&file, writes) && is_read(spec, &file)) {
+        spec.read.insert(file.clone());
+    }
+    spec.program = Some(file);
+}
+
+/// Reports whether `spec` grants read of `file`, by itself or by a directory
+/// above it.
+fn is_read(spec: &SandboxSpec, file: &Path) -> bool {
+    spec.read.iter().any(|read| file.starts_with(read))
 }
 
 /// The regular file that a program's path resolves to, and the symbolic
@@ -123,7 +143,8 @@ struct Resolved {
 /// Returns `None`, so the caller grants nothing, in four cases. The walk
 /// finds no regular file. The walk and the kernel's own resolution
 /// disagree, which means a name on the way changed while phase looked.
-/// The file or a link on the way lies inside a path the app may write:
+/// The file lies inside a path the app may write, or a link on the way lies
+/// inside a path that any app of `writes` may write:
 /// the app could point such a link at any file it wants to read, or swap
 /// such a file for a link after the launcher's checks, and the grant of
 /// the path it may write already lets it read and exec a file there. Or
@@ -136,7 +157,11 @@ struct Resolved {
 /// lies inside a protected path, outside its exceptions, or inside a path
 /// that the spec denies and outside every grant that the profile allows
 /// again inside it.
-fn resolve(spec: &SandboxSpec, named: &Path) -> Result<Option<Resolved>, SandboxError> {
+fn resolve(
+    spec: &SandboxSpec,
+    named: &Path,
+    writes: &BTreeSet<PathBuf>,
+) -> Result<Option<Resolved>, SandboxError> {
     let Some(walked) = walk(named) else {
         return Ok(None);
     };
@@ -161,7 +186,8 @@ fn resolve(spec: &SandboxSpec, named: &Path) -> Result<Option<Resolved>, Sandbox
         .links
         .iter()
         .chain([&walked.file])
-        .any(|path| spec.write.iter().any(|write| path.starts_with(write)))
+        .any(|path| may_be_inside(path, &spec.write))
+        || walked.links.iter().any(|link| may_be_inside(link, writes))
         || !is_executable(&walked.file)
     {
         return Ok(None);
@@ -191,20 +217,21 @@ const DATA_VOLUME: &str = "/System/Volumes/Data";
 /// and grants a program by it. A path that the prefix does not start, or
 /// whose plain spelling names another file or none, stays as it is.
 pub(super) fn plain(path: &Path) -> PathBuf {
+    let plain = without_data_volume(path);
+    if same_entry(path, &plain) {
+        return plain;
+    }
+    path.to_path_buf()
+}
+
+/// Returns `path` without macOS's data volume prefix, whatever the disk
+/// holds there, so it suits a comparison and no grant.
+pub(super) fn without_data_volume(path: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     if let Ok(rest) = path.strip_prefix(DATA_VOLUME)
         && !rest.as_os_str().is_empty()
     {
-        use std::os::unix::fs::MetadataExt as _;
-
-        let plain = Path::new("/").join(rest);
-        let same = std::fs::symlink_metadata(path)
-            .ok()
-            .zip(std::fs::symlink_metadata(&plain).ok())
-            .is_some_and(|(given, found)| given.dev() == found.dev() && given.ino() == found.ino());
-        if same {
-            return plain;
-        }
+        return Path::new("/").join(rest);
     }
     path.to_path_buf()
 }
@@ -236,7 +263,7 @@ pub(crate) fn check_launched(spec: &SandboxSpec) -> Result<(), SandboxError> {
     if !std::fs::symlink_metadata(program).is_ok_and(|metadata| metadata.is_file()) {
         return Err(unusable("it is not a regular file"));
     }
-    if !spec.read.contains(program) {
+    if !is_read(spec, program) {
         return Err(unusable("the sandbox does not grant read of it"));
     }
     Ok(())
@@ -336,8 +363,8 @@ fn protected_by(spec: &SandboxSpec, path: &Path) -> Option<PathBuf> {
     spec.protected
         .iter()
         .find(|found| {
-            path.starts_with(&found.path)
-                && !found.except.iter().any(|except| path.starts_with(except))
+            is_inside(path, &found.path)
+                && !found.except.iter().any(|except| is_inside(path, except))
         })
         .map(|found| found.path.clone())
 }
@@ -350,13 +377,13 @@ fn protected_by(spec: &SandboxSpec, path: &Path) -> Option<PathBuf> {
 fn denied_by(spec: &SandboxSpec, file: &Path) -> Option<PathBuf> {
     spec.deny
         .iter()
-        .filter(|deny| file.starts_with(deny))
+        .filter(|deny| is_inside(file, deny))
         .find(|deny| {
             !spec
                 .read
                 .iter()
                 .chain(&spec.write)
-                .any(|grant| grant.starts_with(deny) && file.starts_with(grant))
+                .any(|grant| grant.starts_with(deny) && is_inside(file, grant))
         })
         .cloned()
 }

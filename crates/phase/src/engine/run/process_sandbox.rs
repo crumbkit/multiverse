@@ -1,13 +1,13 @@
 //! Builds the sandbox of one process from the plan and the caller's `PATH`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Op, Settings};
 use crate::name::{AppName, WorkspaceId};
-use crate::plan::{AppPlan, Plan, ProcessPlan};
-use crate::sandbox::{self, Context, Platform, SandboxError, SandboxSpec, WorkspacePaths};
+use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind, write_paths};
+use crate::sandbox::{self, AppDirs, Context, Platform, SandboxError, SandboxSpec, WorkspacePaths};
 
 impl Op<'_, '_> {
     /// Returns the sandbox of `process` of `app`, whose keeper runs as
@@ -53,6 +53,7 @@ impl Op<'_, '_> {
             workspace: &self.workspace,
             workspace_paths: &self.workspace_paths,
             ports: &self.ports,
+            writes: &self.writes,
         }
     }
 }
@@ -81,6 +82,22 @@ pub(crate) fn app_ports(plan: &Plan) -> BTreeMap<AppName, BTreeSet<u16>> {
         .collect()
 }
 
+/// Returns the paths that the sandboxed apps of `plan` may write, resolved:
+/// each app's `write` entries, and its own directories under `state_dir`.
+pub(crate) fn app_writes(plan: &Plan, state_dir: &Path) -> BTreeSet<PathBuf> {
+    plan.apps()
+        .iter()
+        .filter(|app| app.runner == RunnerKind::Host && app.permissions.is_some())
+        .flat_map(|app| {
+            let own = AppDirs::of(state_dir, plan.id(), &app.name);
+            write_paths(app)
+                .into_iter()
+                .map(|(_, path)| path)
+                .chain([own.state, own.tmp])
+        })
+        .collect()
+}
+
 /// The workspace that a process's sandbox is built for.
 pub(crate) struct SandboxScope<'a> {
     /// The workspace's stable id.
@@ -89,6 +106,8 @@ pub(crate) struct SandboxScope<'a> {
     pub(crate) workspace_paths: &'a WorkspacePaths,
     /// The loopback ports that each app of the plan serves.
     pub(crate) ports: &'a BTreeMap<AppName, BTreeSet<u16>>,
+    /// The paths that the sandboxed apps of the plan may write.
+    pub(crate) writes: &'a BTreeSet<PathBuf>,
 }
 
 /// Returns the sandbox of `process` of `app` in `scope`, launched through
@@ -132,6 +151,7 @@ fn sandbox_with_path(
         path,
         home: settings.inherited.get("HOME").map(Path::new),
         protected: settings.protected,
+        writes: scope.writes,
         // The plan refuses a `connect` that names anything but an app the
         // app depends on, so each name here parses as such an app.
         connect: permissions

@@ -65,7 +65,7 @@ mod watch;
 
 pub(crate) use launch::process_dir;
 pub use pending::{Pending, PendingWhy};
-pub(crate) use process_sandbox::{SandboxScope, app_ports, process_sandbox};
+pub(crate) use process_sandbox::{SandboxScope, app_ports, app_writes, process_sandbox};
 
 use order::choose;
 use stop::{Stopped, Target};
@@ -133,6 +133,7 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            writes: app_writes(plan, self.settings.state_dir),
             ended: Vec::new(),
         };
         let report = op.up(plan, &chosen);
@@ -174,6 +175,7 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            writes: app_writes(plan, self.settings.state_dir),
             ended: Vec::new(),
         };
         op.restart(&chosen)
@@ -225,6 +227,8 @@ struct Op<'e, 's> {
     /// The workspace's own directory and protected paths, which the
     /// sandbox of each app keeps it out of.
     workspace_paths: WorkspacePaths,
+    /// The paths that the sandboxed apps of the plan may write.
+    writes: BTreeSet<PathBuf>,
     /// The processes that this operation waited for, did not start and saw
     /// end, whose keepers have yet to record how.
     ended: Vec<Target>,
