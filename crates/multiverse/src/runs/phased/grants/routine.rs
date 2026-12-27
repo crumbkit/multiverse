@@ -56,8 +56,12 @@ pub enum WriteReason {
     GitFolder,
     /// No folder on the path has the name of a build folder.
     NotBuildFolder,
-    /// git does not ignore the build folder or the path.
+    /// git does not ignore the build folder or the path, or it tracks a file in
+    /// the build folder beside the path.
     NotIgnored,
+    /// The path is a folder in which git tracks a file, in any letter case, or a
+    /// submodule that is not initialised.
+    HoldsTracked,
     /// The path is a link or lies behind one, lies in another repository, or git
     /// gave no answer.
     Unchecked,
@@ -71,6 +75,7 @@ impl WriteReason {
             Self::GitFolder => "in a .git folder, whose hooks git runs",
             Self::NotBuildFolder => "which is not a build folder",
             Self::NotIgnored => "which the repository does not ignore",
+            Self::HoldsTracked => "which holds a file that git tracks",
             Self::Unchecked => "which git could not check",
         }
     }
@@ -280,6 +285,27 @@ impl<'a> BuildPath<'a> {
     /// Returns why the path needs a yes in `checkout`, or `None` when it is
     /// routine there.
     fn reason_in(
+        &self,
+        checkout: &Path,
+        environment: &BTreeMap<String, String>,
+    ) -> Option<WriteReason> {
+        let reason = self.rule_in(checkout, environment)?;
+        // git calls a folder with a tracked file not ignored, whatever its rules
+        // say. This only chooses the words: the write asks either way. The `/`
+        // at the end finds files below the path and a submodule at it, and not a
+        // file at it.
+        let below = [format!("{}/", self.parts.join("/"))];
+        if reason == WriteReason::NotIgnored
+            && matches!(tracks_in_any_case(checkout, environment, &below), Ok(true))
+        {
+            return Some(WriteReason::HoldsTracked);
+        }
+        Some(reason)
+    }
+
+    /// Applies the rule to the path in `checkout`, as [`Self::reason_in`] does,
+    /// with [`WriteReason::NotIgnored`] also for a tracked file.
+    fn rule_in(
         &self,
         checkout: &Path,
         environment: &BTreeMap<String, String>,
