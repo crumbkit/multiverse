@@ -2,6 +2,7 @@
 //! An origin on this machine has two spellings with one mirror: its path and
 //! its `file://` URL.
 
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
@@ -14,8 +15,8 @@ use crate::name::WorkspaceName;
 use crate::needs::follow::Fetched;
 use crate::record::Workspace;
 use crate::store::Store;
-use crate::testing::{Fixture, fixture, git};
-use crate::workspaces::{Mode, NewOutcome, Repo, RepoSource, Workspaces};
+use crate::testing::{Fixture, fixture, git, open_pull_request, push_branch};
+use crate::workspaces::{Mode, NewOutcome, Repo, RepoSource, Start, Workspaces};
 
 struct Setup {
     fixture: Fixture,
@@ -285,4 +286,35 @@ fn a_checkout_is_known_through_a_link_to_the_mirrors_and_after_they_are_gone() {
     std::fs::remove_dir_all(base.join("mirrors")).unwrap();
     setup.create_of("five", Repo::new(&four.checkouts[0].path));
     assert_eq!(setup.recorded(), None);
+}
+
+#[test]
+fn a_start_on_a_branch_or_a_pull_request_follows_the_recorded_address() {
+    let starts = [
+        Start::Branch("login".parse().unwrap()),
+        Start::PullRequest(NonZeroU64::new(7).unwrap()),
+    ];
+    for (index, start) in starts.into_iter().enumerate() {
+        let setup = Setup::new();
+        let commit = push_branch(&setup.fixture, "login");
+        open_pull_request(&setup.fixture, 7, &commit);
+        let committed = Repo::of(RepoSource::Origin(setup.origin()), ChosenBy::Committed)
+            .starting_on(start.clone());
+
+        let one = setup.create_of("one", committed.clone());
+        assert_eq!(origin_of(&one), setup.url(), "{index}");
+        assert_eq!(setup.recorded(), None, "{index}");
+        let checkout = one.checkouts[0].path.clone();
+        let of_checkout = || Repo::new(&checkout).starting_on(start.clone());
+        setup.create_of("two", of_checkout());
+        assert_eq!(setup.recorded(), None, "{index}");
+
+        setup.create_of_the_persons("three");
+        for (name, repo) in [("four", committed), ("five", of_checkout())] {
+            let made = setup.create_of(name, repo);
+            assert_eq!(made.checkouts[0].branch, "login", "{index} {name}");
+            assert_eq!(origin_of(&made), setup.path(), "{index} {name}");
+            assert_eq!(setup.recorded(), Some(setup.path()), "{index} {name}");
+        }
+    }
 }
