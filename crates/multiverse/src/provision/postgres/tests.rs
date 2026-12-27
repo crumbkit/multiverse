@@ -146,6 +146,7 @@ fn a_provision_argument_without_createdb_gives_no_owner_role_createdb() {
     // argument of a workspace that sets none stays as it was.
     let value = serde_json::to_value(spec(Path::new("/bin/psql"))).unwrap();
     assert!(value.get("createdb").is_none(), "{value}");
+    assert!(value.get("maintenance").is_none(), "{value}");
     let spec: PostgresSpec = serde_json::from_value(value).unwrap();
     assert!(spec.createdb.is_empty());
     let sql = spec.sql(&ServiceSecret::from_bytes([5; 32]));
@@ -154,6 +155,101 @@ fn a_provision_argument_without_createdb_gives_no_owner_role_createdb() {
         let line = format!("ALTER ROLE \"mxv-db-{database}\" NOCREATEDB;");
         assert!(sql.lines().any(|got| got == line), "{line} in\n{sql}");
     }
+}
+
+/// Returns the spec of [`MANIFEST`] in which each service of `services`
+/// sets `createdb`.
+fn createdb_spec(services: &[&str]) -> PostgresSpec {
+    let mut text = MANIFEST.to_owned();
+    for service in services {
+        let kind = format!("[service.{service}]\nkind = \"postgres\"\n");
+        assert!(text.contains(&kind), "{text}");
+        text = text.replace(&kind, &format!("{kind}createdb = true\n"));
+    }
+    let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+    let ports = BTreeMap::from([("mxv-postgres".to_owned(), 41_002)]);
+    PostgresSpec::of(&manifest, &ports, Path::new("/bin/psql")).unwrap()
+}
+
+/// Returns `pairs` as a map.
+fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(role, database)| ((*role).to_owned(), (*database).to_owned()))
+        .collect()
+}
+
+#[test]
+fn each_login_that_needs_a_createdb_service_takes_the_owner_role_of_the_first_by_name_in_postgres()
+{
+    assert_eq!(spec(Path::new("/bin/psql")).maintenance, map(&[]));
+    // `worker` needs `db` alone, so `audit` gives it nothing.
+    assert_eq!(
+        createdb_spec(&["audit"]).maintenance,
+        map(&[("mxv-task", "audit"), ("web", "audit")])
+    );
+    assert_eq!(
+        createdb_spec(&["db", "audit"]).maintenance,
+        map(&[("mxv-task", "audit"), ("web", "audit"), ("worker", "db")])
+    );
+}
+
+#[test]
+fn the_sql_closes_postgres_to_public_and_sets_each_role_there_before_it_grants_connect() {
+    let sql = createdb_spec(&["audit"]).sql(&ServiceSecret::from_bytes([5; 32]));
+    let at = positions(
+        &sql,
+        &[
+            "ALTER ROLE \"web\" IN DATABASE \"audit\" SET role = 'mxv-db-audit';",
+            "\nSELECT 'REVOKE CREATE ON SCHEMA public FROM PUBLIC' WHERE EXISTS (SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a WHERE n.nspname = 'public' AND a.grantee = 0 AND a.privilege_type = 'CREATE') \\gexec\n",
+            "\nREVOKE EXECUTE ON FUNCTION lo_create(oid), lo_creat(integer), lo_from_bytea(oid, bytea) FROM PUBLIC;\n",
+            "\nALTER ROLE \"mxv-task\" IN DATABASE \"postgres\" SET role = 'mxv-db-audit';\n",
+            "\nALTER ROLE \"web\" IN DATABASE \"postgres\" SET role = 'mxv-db-audit';\n",
+            "ARRAY['GRANT CONNECT ON DATABASE \"postgres\" TO \"mxv-task\", \"web\"']",
+        ],
+    );
+    assert!(at.is_sorted(), "{sql}");
+    assert_eq!(sql.matches("CONNECT ON DATABASE \"postgres\"").count(), 1);
+    assert!(
+        !sql.contains("\"worker\" IN DATABASE \"postgres\""),
+        "{sql}"
+    );
+}
+
+#[test]
+fn the_sql_keeps_the_grant_and_sessions_in_postgres_of_a_login_that_still_needs_a_createdb_service()
+{
+    let sql = createdb_spec(&["audit"]).sql(&ServiceSecret::from_bytes([5; 32]));
+    let pairs = PAIRS.replace(
+        "('worker', 'db'))",
+        "('worker', 'db'), ('mxv-task', 'postgres'), ('web', 'postgres'))",
+    );
+    for clause in [
+        format!("(r.rolname, d.datname) NOT IN {pairs}"),
+        format!("(r.rolname, s.datname) NOT IN {pairs}"),
+    ] {
+        assert!(sql.contains(&clause), "{clause} is not in\n{sql}");
+    }
+    // Neither clause appears with other pairs, and no group role is named
+    // after `postgres`.
+    assert!(!sql.contains(PAIRS), "{sql}");
+    assert!(!sql.contains("mxv-db-postgres"), "{sql}");
+}
+
+#[test]
+fn the_sql_without_createdb_opens_postgres_to_no_login_and_resets_the_role_that_one_had_there() {
+    let reset = |kept: &str| {
+        format!(
+            "SELECT format('ALTER ROLE %I IN DATABASE %I RESET role', r.rolname, d.datname) FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase JOIN pg_roles r ON r.oid = s.setrole WHERE d.datname = 'postgres' AND NOT r.rolsuper AND r.rolname <> ALL (ARRAY[{kept}]::name[]) AND EXISTS (SELECT FROM unnest(s.setconfig) c WHERE starts_with(c, 'role=')) \\gexec"
+        )
+    };
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    assert!(sql.lines().any(|line| line == reset("")), "{sql}");
+    assert!(!sql.contains("DATABASE \"postgres\""), "{sql}");
+    let sql = createdb_spec(&["audit"]).sql(&secret);
+    let kept = reset("'mxv-task', 'web'");
+    assert!(sql.lines().any(|line| line == kept), "{sql}");
 }
 
 /// Returns the step that sets the owner of `database`, takes PUBLIC's
