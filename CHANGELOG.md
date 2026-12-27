@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.23.0] - 2026-12-27
+
 ### Breaking
 
 - multiverse: `ServiceData::database_servers` and `ServiceData::servers_named`
