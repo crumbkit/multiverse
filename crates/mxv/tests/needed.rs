@@ -91,6 +91,22 @@ impl Setup {
         fs::remove_dir_all(&seed).unwrap();
     }
 
+    /// Commits `files` to `main` of the bare origin `origins/<name>.git`,
+    /// which [`Setup::origin`] made.
+    fn commit(&self, name: &str, files: &[(&str, &str)]) {
+        let root = self.root();
+        let seed = root.join("commit-seed");
+        let bare = format!("origins/{name}.git");
+        git(&root, &["clone", "--quiet", &bare, "commit-seed"]);
+        for (path, text) in files {
+            write_text(&seed.join(path), text);
+            git(&seed, &["add", path]);
+        }
+        git(&seed, &["commit", "--quiet", "-m", "Change"]);
+        git(&seed, &["push", "--quiet", "origin", "HEAD:main"]);
+        fs::remove_dir_all(&seed).unwrap();
+    }
+
     /// Returns the command `mxv` with `args`, with base directories of its
     /// own, and with git sending `ssh://git@github.com/acme/` to the
     /// directory of the origins and `ssh://git@github.com/other/` to its
@@ -906,13 +922,371 @@ fn add_needed_warns_of_each_checkout_that_an_edited_agents_file_does_not_list() 
 fn add_needed_that_stops_at_a_later_provider_still_warns_of_the_ones_before_it() {
     let setup = Setup::new();
     let (agents, mine) = inbox_with_an_edited_agents_file(&setup);
-    // The directory is in the way of the second provider's checkout.
-    fs::create_dir(setup.workspace().join("docs")).unwrap();
+    setup.commit("docs", &[("mxv.toml", &unmergeable())]);
     let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
     assert_eq!(exit, 1, "{document}{stderr}");
-    assert_eq!(document["code"], "mxv::checkout::name_taken", "{document}");
     assert!(setup.workspace().join("auth/.git").is_dir());
     let warning = not_listed(&agents, "auth");
     assert_eq!(warned(&stderr, &warning), 1, "{document}{stderr}");
+    let warnings = document["data"][0]["warnings"].as_str().unwrap_or_default();
+    assert!(warnings.ends_with(&warning), "{document}");
     assert_eq!(read_text(&agents), mine);
+}
+
+/// Returns a manifest that parses alone and that no workspace of several
+/// checkouts can merge, because its port has a name of 64 letters, the most
+/// that a name holds, and the merge puts the checkout's folder before it.
+fn unmergeable() -> String {
+    app("server", &"p".repeat(64), "")
+}
+
+/// Makes the origin of `inbox`, which needs `github.com/acme/<repo>` for
+/// each `(need, repo)` of `needs`, and the workspace `triage` of `inbox`.
+fn inbox_needing(setup: &Setup, needs: &[(&str, &str)]) {
+    let needs: String = needs
+        .iter()
+        .map(|(name, repo)| need(name, repo, "api"))
+        .collect();
+    setup.origin("inbox", &[("mxv.toml", &app("web", "http", &needs))]);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+}
+
+/// Makes a workspace whose `inbox` needs `docs`, which mxv can add, and then
+/// `github.com/acme/<repo>`, which it cannot, and lets `prepare` change the
+/// workspace's directory. Checks that the dry run and the run of
+/// `mxv add --needed` both refuse with `code` before they add `docs`, and
+/// returns the refusal of the run.
+fn refused_before_any_add(repo: &str, code: &str, prepare: impl Fn(&Path)) -> (Setup, Value) {
+    let setup = Setup::new();
+    inbox_needing(&setup, &[("a-docs", "docs"), ("b-other", repo)]);
+    setup.origin("docs", &[]);
+    setup.origin(repo, &[]);
+    prepare(&setup.workspace());
+    let before = entries(&setup.workspace());
+    let mut refusal = Value::Null;
+    for last in [&["--dry-run"][..], &[]] {
+        let args = [&["add", "-w", "triage", "--needed"][..], last].concat();
+        let (exit, document, stderr) = setup.json(&args);
+        assert_eq!(exit, 1, "{args:?}: {document}{stderr}");
+        assert_eq!(document["code"], code, "{args:?}: {document}");
+        assert_eq!(entries(&setup.workspace()), before, "{args:?}");
+        refusal = document;
+    }
+    (setup, refusal)
+}
+
+/// Returns the names in the directory `dir`, sorted.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test lists a directory that mxv must leave as it is"
+)]
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+const NAME_TAKEN: &str = "mxv::checkout::name_taken";
+const INVALID_NAME: &str = "mxv::checkout::invalid_name";
+
+/// How each refusal of a provider's folder ends.
+const FOUND_BY_ORIGIN: &str =
+    "; once it is added under another folder, mxv finds that checkout by its origin";
+
+#[test]
+fn needed_dry_run_refuses_a_provider_whose_folder_exists_in_the_workspace_directory() {
+    let (_setup, refusal) = refused_before_any_add("auth", NAME_TAKEN, |workspace| {
+        fs::create_dir(workspace.join("auth")).unwrap();
+    });
+    assert_eq!(
+        refusal["message"],
+        format!(
+            "the provider \"github.com/acme/auth\" would take the folder \"auth\", which a file or directory in the workspace's directory already has{FOUND_BY_ORIGIN}"
+        ),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn needed_refuses_a_provider_whose_folder_is_a_name_mxv_writes_before_adding_any() {
+    let (_setup, refusal) = refused_before_any_add("mxv.toml", INVALID_NAME, |_| {});
+    let message = refusal["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("\"mxv.toml\" is not a folder name: ")
+            && message.contains("a file that mxv writes")
+            && message.ends_with(FOUND_BY_ORIGIN),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn needed_refuses_a_provider_whose_name_is_no_folder_name_before_adding_any() {
+    let (_setup, refusal) = refused_before_any_add("Auth", INVALID_NAME, |_| {});
+    let message = refusal["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("\"Auth\" is not a folder name: "),
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal["recovery"]["call"],
+        "mxv add --workspace triage --repo github.com/acme/Auth --as <FOLDER>",
+        "{refusal}"
+    );
+}
+
+#[test]
+fn add_and_needed_refuse_the_same_folders() {
+    type Prepare = fn(&Setup);
+    let cases: [(&str, &str, Prepare); 6] = [
+        ("auth", NAME_TAKEN, |setup| {
+            fs::create_dir(setup.workspace().join("auth")).unwrap();
+        }),
+        ("auth", NAME_TAKEN, |setup| {
+            write_text(&setup.workspace().join("auth"), "mine\n");
+        }),
+        // A link that leads nowhere still takes the name.
+        ("auth", NAME_TAKEN, |setup| {
+            std::os::unix::fs::symlink("nowhere", setup.workspace().join("auth")).unwrap();
+        }),
+        ("auth", NAME_TAKEN, |setup| {
+            setup.origin("other/auth", &[]);
+            let args = ["add", "-w", "triage", "--repo", "github.com/other/auth"];
+            let (exit, document, stderr) = setup.json(&args);
+            assert_eq!(exit, 0, "{document}{stderr}");
+        }),
+        ("mxv.toml", INVALID_NAME, |_| {}),
+        ("Auth", INVALID_NAME, |_| {}),
+    ];
+    for (index, (repo, code, prepare)) in cases.into_iter().enumerate() {
+        let setup = Setup::new();
+        inbox_needing(&setup, &[("auth", repo)]);
+        setup.origin(repo, &[]);
+        prepare(&setup);
+        let origin = format!("github.com/acme/{repo}");
+        for what in [&["--needed"][..], &["--repo", &origin]] {
+            for last in [&["--dry-run"][..], &[]] {
+                let args = [&["add", "-w", "triage"][..], what, last].concat();
+                let (exit, document, stderr) = setup.json(&args);
+                assert_eq!(exit, 1, "case {index}, {args:?}: {document}{stderr}");
+                assert_eq!(document["code"], code, "case {index}, {args:?}: {document}");
+            }
+        }
+    }
+}
+
+#[test]
+fn needed_hint_for_a_taken_folder_names_mxv_add_with_as() {
+    let setup = Setup::new();
+    inbox_needing(&setup, &[("auth", "auth")]);
+    setup.origin("auth", &[]);
+    setup.origin("other/auth", &[]);
+    let other = ["add", "-w", "triage", "--repo", "github.com/other/auth"];
+    let (exit, document, stderr) = setup.json(&other);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let needed = ["add", "-w", "triage", "--needed"];
+    let (exit, document, stderr) = setup.json(&needed);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(document["code"], NAME_TAKEN, "{document}");
+    assert_eq!(
+        document["message"],
+        format!(
+            "the checkout of \"github.com/acme/auth\" would take the folder \"auth\", which another checkout of the workspace or a file that mxv writes already has{FOUND_BY_ORIGIN}"
+        ),
+        "{document}"
+    );
+    let step = "mxv add --workspace triage --repo github.com/acme/auth --as <FOLDER>";
+    assert_eq!(
+        document["recovery"],
+        serde_json::json!({"kind": "run", "call": step}),
+        "{document}"
+    );
+    // The printed step runs from outside the workspace, and the walk then
+    // finds the provider in the folder that the person chose.
+    let words: Vec<&str> = step
+        .split(' ')
+        .skip(1)
+        .map(|word| if word == "<FOLDER>" { "sign-in" } else { word })
+        .collect();
+    let (exit, document, stderr) = setup.json(&words);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&needed);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [row("inbox", "auth", "present", Some("sign-in"))]
+    );
+}
+
+/// The reason of each row whose provider the run did not reach, because the
+/// add of `github.com/acme/billing` failed before it.
+const STOPPED: &str =
+    "mxv stopped before adding it, because the add of \"github.com/acme/billing\" failed";
+
+/// Makes the workspace `triage` of an `inbox` that needs `auth`, `billing`
+/// and `docs`, of which `billing` has the manifest `billing`.
+fn three_providers(setup: &Setup, billing: &str) {
+    inbox_needing(
+        setup,
+        &[("auth", "auth"), ("billing", "billing"), ("docs", "docs")],
+    );
+    setup.origin("auth", &[]);
+    setup.origin("billing", &[("mxv.toml", billing)]);
+    setup.origin("docs", &[]);
+}
+
+#[test]
+fn needed_prints_the_rows_of_providers_it_added_when_a_later_add_fails() {
+    let setup = Setup::new();
+    three_providers(&setup, &unmergeable());
+    let needed = ["add", "-w", "triage", "--needed"];
+    let (exit, document, stderr) = setup.json(&needed);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "auth", "added", Some("auth")),
+            row("inbox", "billing", "not added", None),
+            row("inbox", "docs", "not added", None),
+        ]
+    );
+    // The failure in the same document says why `billing` is not added.
+    assert_eq!(document["data"][1]["reason"], Value::Null, "{document}");
+    assert_eq!(document["data"][2]["reason"], STOPPED, "{document}");
+    let failures = document["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{document}");
+    assert_eq!(failures[0]["key"], "inbox/billing", "{document}");
+    assert_eq!(failures[0]["code"], "mxv::manifest::invalid", "{document}");
+    assert!(setup.workspace().join("auth/.git").is_dir());
+    assert!(!setup.workspace().join("billing").exists());
+    assert!(!setup.workspace().join("docs").exists());
+
+    setup.commit("billing", &[("mxv.toml", &app("server", "api", ""))]);
+    let (exit, document, stderr) = setup.json(&needed);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "auth", "present", Some("auth")),
+            row("inbox", "billing", "added", Some("billing")),
+            row("inbox", "docs", "added", Some("docs")),
+        ]
+    );
+}
+
+#[test]
+fn needed_prints_a_provider_it_could_not_fetch_beside_a_later_add_that_fails() {
+    let setup = Setup::new();
+    inbox_needing(
+        &setup,
+        &[
+            ("auth", "auth"),
+            ("billing", "billing"),
+            ("ledger", "ledger"),
+        ],
+    );
+    setup.origin("auth", &[]);
+    setup.origin("billing", &[("mxv.toml", &unmergeable())]);
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let failures: Vec<(&str, &str)> = document["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| {
+            (
+                failure["key"].as_str().unwrap(),
+                failure["code"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            ("inbox/ledger", "mxv::needs::unreachable"),
+            ("inbox/billing", "mxv::manifest::invalid"),
+        ],
+        "{document}"
+    );
+}
+
+/// An invented secret that stands where a value of a provider's `mxv.toml`
+/// belongs.
+const SENTINEL: &str = "Sk-Live-9f8E7d6C5b4A";
+
+/// Returns a manifest that mxv refuses, because its `version` is a text that
+/// holds [`SENTINEL`], with `needs` after it.
+fn unparsed(needs: &str) -> String {
+    format!("version = \"{SENTINEL}\"\n\n{needs}")
+}
+
+/// The start of the line that says that the `mxv.toml` of
+/// `github.com/acme/billing` does not parse.
+const UNPARSED: &str = "info: \"github.com/acme/billing\" has an mxv.toml on its default branch that does not parse, so mxv follows each of its needs as required: \"mxv.toml\":1: ";
+
+#[test]
+fn needed_says_when_a_providers_mxv_toml_does_not_parse_and_follows_every_need() {
+    let setup = Setup::new();
+    three_providers(&setup, &unparsed(&need("ledger", "ledger", "api")));
+    // The starmap file makes the need optional, and mxv cannot read which
+    // starmap files a manifest names when the manifest does not parse.
+    setup.commit(
+        "billing",
+        &[("starmap.toml", &bound("LEDGER_URL", "ledger", true))],
+    );
+    setup.origin("ledger", &[]);
+    let args = ["add", "-w", "triage", "--needed", "--dry-run"];
+    let (exit, document, stderr) = setup.json(&args);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert!(
+        rows(&document).contains(&row("billing", "ledger", "would add", Some("ledger"))),
+        "{document}"
+    );
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("does not parse"))
+        .collect();
+    let [line] = lines[..] else {
+        panic!("{stderr}");
+    };
+    assert!(line.starts_with(UNPARSED), "{stderr}");
+    assert!(line.len() > UNPARSED.len(), "{stderr}");
+    let (_, stdout, stderr) = setup.text(&args);
+    assert!(stderr.contains(UNPARSED), "{stderr}");
+    for printed in [document.to_string(), line.to_owned(), stdout, stderr] {
+        assert!(!printed.contains(SENTINEL), "{printed}");
+    }
+}
+
+/// mxv refuses nothing before the first add for a provider whose `mxv.toml`
+/// does not parse. The add of that provider fails, because the workspace
+/// merges the manifests of its checkouts, and the providers before it stay.
+#[test]
+fn needed_stops_at_a_provider_whose_mxv_toml_does_not_parse_and_keeps_the_ones_before_it() {
+    let setup = Setup::new();
+    three_providers(&setup, &unparsed(""));
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert!(stderr.contains(UNPARSED), "{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "auth", "added", Some("auth")),
+            row("inbox", "billing", "not added", None),
+            row("inbox", "docs", "not added", None),
+        ]
+    );
+    assert_eq!(
+        document["failures"][0]["code"], "mxv::manifest::invalid",
+        "{document}"
+    );
+    assert!(setup.workspace().join("auth/.git").is_dir());
+    assert!(!setup.workspace().join("billing").exists());
+    for printed in [document.to_string(), stderr] {
+        assert!(!printed.contains(SENTINEL), "{printed}");
+    }
 }

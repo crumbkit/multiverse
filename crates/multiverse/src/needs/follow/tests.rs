@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::path::PathBuf;
 
 use crate::manifest::deployed::Deployed;
@@ -258,11 +259,33 @@ fn shared_last_name() -> Walk {
     follow(&start, &known, &mut Providers::default())
 }
 
+/// Returns the clash of `walk` in a workspace where `folder`, and no other
+/// folder, has the holder `holder`.
+fn clash_with(walk: &Walk, folder: &str, holder: &Holder) -> Option<Clash> {
+    let Ok(clash) =
+        walk.clash(|asked| Ok::<_, Infallible>((asked == folder).then(|| holder.clone())));
+    clash
+}
+
+/// Returns the walk from an `inbox` that requires each repository of `repos`,
+/// none of which the workspace has.
+fn walk_to(repos: &[&str], providers: &mut Providers) -> Walk {
+    let needs = repos.iter().map(|repo| required(repo, repo)).collect();
+    let start = [Consumer::new("inbox".to_owned(), needs)];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    follow(&start, &known, providers)
+}
+
 #[test]
 fn two_providers_with_one_last_name_clash_on_their_folder() {
     let walk = shared_last_name();
     assert_eq!(
-        walk.clash(["inbox"]),
+        clash_with(&walk, "inbox", &Holder::Checkout),
         Some(Clash {
             folder: "auth".to_owned(),
             origin: RepoOrigin::parse("github.com/other/auth").unwrap(),
@@ -272,41 +295,71 @@ fn two_providers_with_one_last_name_clash_on_their_folder() {
 }
 
 #[test]
-fn a_provider_clashes_with_a_checkout_of_another_repository_in_its_folder() {
-    let start = [Consumer::new(
-        "inbox".to_owned(),
-        vec![required("auth", "auth")],
-    )];
-    let checkout_of = |_: &RepoOrigin| None;
-    let deployed = BTreeMap::new();
-    let known = Known {
-        checkout_of: &checkout_of,
-        deployed: &deployed,
-    };
-    let walk = follow(&start, &known, &mut Providers::default());
-    assert_eq!(
-        walk.clash(["inbox", "Auth"]),
-        Some(Clash {
-            folder: "auth".to_owned(),
-            origin: RepoOrigin::parse("github.com/acme/auth").unwrap(),
-            holder: Holder::Checkout,
-        })
-    );
+fn a_provider_whose_folder_the_workspace_refuses_clashes_for_that_reason() {
+    let walk = walk_to(&["auth", "txn"], &mut Providers::default());
+    for holder in [
+        Holder::Checkout,
+        Holder::Path,
+        Holder::Invalid("a reason".to_owned()),
+    ] {
+        assert_eq!(
+            clash_with(&walk, "txn", &holder),
+            Some(Clash {
+                folder: "txn".to_owned(),
+                origin: RepoOrigin::parse("github.com/acme/txn").unwrap(),
+                holder,
+            })
+        );
+    }
 }
 
 #[test]
 fn providers_whose_folders_differ_do_not_clash() {
-    let start = [Consumer::new(
-        "inbox".to_owned(),
-        vec![required("auth", "auth"), required("txn", "txn")],
-    )];
-    let checkout_of = |_: &RepoOrigin| None;
-    let deployed = BTreeMap::new();
-    let known = Known {
-        checkout_of: &checkout_of,
-        deployed: &deployed,
-    };
-    let walk = follow(&start, &known, &mut Providers::default());
+    let walk = walk_to(&["auth", "txn"], &mut Providers::default());
     assert_eq!(walk.adds.len(), 2);
-    assert_eq!(walk.clash(["inbox"]), None);
+    assert_eq!(clash_with(&walk, "inbox", &Holder::Checkout), None);
+}
+
+#[test]
+fn a_provider_whose_manifest_does_not_parse_is_added_and_its_needs_are_followed() {
+    let mut providers = Providers::default();
+    providers.read.insert(
+        "auth".to_owned(),
+        Fetched::NeedsUnparsed {
+            needs: vec![required("txn", "txn")],
+            reason: "line 1".to_owned(),
+        },
+    );
+    let walk = walk_to(&["auth"], &mut providers);
+    let auth = RepoOrigin::parse("github.com/acme/auth").unwrap();
+    assert_eq!(walk.unparsed, [(auth, "line 1".to_owned())]);
+    assert_eq!(providers.fetched, ["auth", "txn"]);
+    assert_eq!(walk.adds.len(), 2);
+}
+
+#[test]
+fn a_failed_add_leaves_each_later_provider_not_added_and_gives_the_reason_to_the_others() {
+    let mut walk = walk_to(&["auth", "billing", "txn"], &mut Providers::default());
+    walk.added("auth");
+    walk.not_added("billing", "mxv stopped");
+    let rows: Vec<(&str, NeededState, Option<&str>, Option<&str>)> = walk
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.need.name.as_str(),
+                row.state,
+                row.folder.as_deref(),
+                row.reason.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("auth", NeededState::Added, Some("auth"), None),
+            ("billing", NeededState::NotAdded, None, None),
+            ("txn", NeededState::NotAdded, None, Some("mxv stopped")),
+        ]
+    );
 }

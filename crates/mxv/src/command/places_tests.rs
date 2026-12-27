@@ -17,7 +17,7 @@ use crate::archive::failure::remedy;
 use crate::failures::add::{Given, Resume};
 use crate::failures::origin::repository_origin_recovery;
 use crate::failures::{MxvFailure, RemoveFlags};
-use crate::needed::{SharedFolder, Unreachable};
+use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::SharedTask;
 use crate::run_failures::hints::{volume_copy, volumes_renamed};
@@ -254,6 +254,30 @@ fn the_steps_of_add_needed_keep_every_flag_that_the_caller_gave() {
         run_line(&shared.recovery()),
         "`mxv add --workspace triage --repo github.com/other/auth --as <FOLDER> --manifest next.toml --no-clone --dry-run`"
     );
+    let (repository, folder) = ("github.com/acme/auth".to_owned(), "auth".to_owned());
+    for taken in [
+        NeededFolder::Checkout {
+            repository: repository.clone(),
+            folder: folder.clone(),
+            given: given(gave),
+        },
+        NeededFolder::Path {
+            repository: repository.clone(),
+            folder: folder.clone(),
+            given: given(gave),
+        },
+        NeededFolder::Invalid {
+            repository,
+            folder,
+            reason: String::new(),
+            given: given(gave),
+        },
+    ] {
+        assert_eq!(
+            run_line(&taken.recovery()),
+            "`mxv add --workspace triage --repo github.com/acme/auth --as <FOLDER> --manifest next.toml --no-clone --dry-run`"
+        );
+    }
     let unreachable = Unreachable {
         given: given(gave),
         ..unreachable("github.com/acme/auth")
