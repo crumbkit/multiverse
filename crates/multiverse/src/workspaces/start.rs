@@ -76,7 +76,12 @@ impl<B: Backend> Workspaces<B> {
                 })?;
                 let base = self.backend.base(&repository.root)?;
                 let mirror = mirrors.join(&origin.key);
-                let address = self.address_in(placed.chosen_by, origin.url, &mirror)?;
+                let address = self.address_in(
+                    (&repository.root, placed.chosen_by),
+                    origin.url,
+                    &mirror,
+                    mirrors,
+                )?;
                 (mirror, address, Some(base))
             }
             Found::Origin {

@@ -1,7 +1,8 @@
 //! Which address the origin of a workspace's repository is fetched from, and
 //! who chose it.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use super::Workspaces;
 use crate::address::{Address, ChosenBy};
@@ -9,6 +10,7 @@ use crate::backend::Backend;
 use crate::error::Error;
 use crate::mirror::RepoOrigin;
 use crate::repo_url::{GitRemote, RepoUrl};
+use crate::store;
 
 #[cfg(test)]
 mod tests;
@@ -37,20 +39,28 @@ impl<B: Backend> Workspaces<B> {
         Ok(Address { url, chosen_by })
     }
 
-    /// Returns the address to fetch the origin of a repository from,
-    /// which its config gives as `url` and whose mirror is at `mirror`. The origin of the person's own
-    /// repository is their choice when `chosen_by` says that they named the
-    /// repository.
+    /// Returns the address to fetch the origin of the repository at
+    /// `repository` from, which its config gives as `url` and whose mirror is
+    /// at `mirror`, below `mirrors`. The origin of the person's own
+    /// repository is their choice when `named_by` says that they named the
+    /// repository. The origin of a checkout of a workspace, or of a submodule,
+    /// can come from a committed file, so it is read as
+    /// [`Workspaces::address_of`] reads one that a file names.
     ///
     /// # Errors
     ///
-    /// Returns the failure of reading the mirror's record.
+    /// Returns the failure of reading the repository or the mirror's record.
     pub(super) fn address_in(
         &self,
-        chosen_by: ChosenBy,
+        (repository, named_by): (&Path, ChosenBy),
         url: GitRemote,
         mirror: &Path,
+        mirrors: &Path,
     ) -> Result<Address, Error> {
+        let chosen_by = match named_by {
+            ChosenBy::Person => self.origin_chosen_by(repository, mirrors)?,
+            ChosenBy::Committed => ChosenBy::Committed,
+        };
         let url = match chosen_by {
             ChosenBy::Person => url,
             ChosenBy::Committed => self.recorded_or(mirror, url)?,
@@ -66,4 +76,52 @@ impl<B: Backend> Workspaces<B> {
             .and_then(|recorded| RepoUrl::parse(&recorded).ok())
             .map_or(spelled, GitRemote::from))
     }
+
+    /// Returns who chose the origin of the repository at `repository`. A
+    /// checkout of a workspace borrows the objects of a mirror below
+    /// `mirrors`, and so does each git worktree of it. The `.gitmodules` file
+    /// of the repository that holds a submodule names the submodule's origin.
+    fn origin_chosen_by(&self, repository: &Path, mirrors: &Path) -> Result<ChosenBy, Error> {
+        // The exclude file is `info/exclude` in the git directory that a
+        // repository shares with each of its worktrees.
+        let exclude = self.backend.exclude_file(repository)?;
+        let Some(git_dir) = exclude.parent().and_then(Path::parent) else {
+            return Ok(ChosenBy::Committed);
+        };
+        if in_submodule(git_dir) || borrows_from(&git_dir.join("objects"), mirrors)? {
+            return Ok(ChosenBy::Committed);
+        }
+        Ok(ChosenBy::Person)
+    }
+}
+
+/// Reports whether `git_dir` is the git directory of a submodule, which git
+/// keeps below `.git/modules/` of the repository that holds it.
+fn in_submodule(git_dir: &Path) -> bool {
+    git_dir
+        .components()
+        .skip_while(|component| component.as_os_str() != ".git")
+        .any(|component| component.as_os_str() == "modules")
+}
+
+/// Reports whether the object directory `objects` borrows objects from a
+/// repository below `mirrors`, as its alternates file says.
+fn borrows_from(objects: &Path, mirrors: &Path) -> Result<bool, Error> {
+    let path = objects.join("info").join("alternates");
+    let alternates = match store::read(&path) {
+        Ok(alternates) => alternates,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(Error::StateUnreadable { path, source }),
+    };
+    let resolved_mirrors = resolved(mirrors);
+    Ok(String::from_utf8_lossy(&alternates).lines().any(|line| {
+        let lender = objects.join(line);
+        lender.starts_with(mirrors) || resolved(&lender).starts_with(&resolved_mirrors)
+    }))
+}
+
+/// Returns `path` with each symbolic link resolved, or as it is when it does
+/// not exist.
+fn resolved(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }

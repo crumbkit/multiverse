@@ -2,10 +2,11 @@
 //! An origin on this machine has two spellings with one mirror: its path and
 //! its `file://` URL.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
+use super::in_submodule;
 use crate::address::ChosenBy;
 use crate::backend::Backend as _;
 use crate::git::Git;
@@ -87,6 +88,11 @@ impl Setup {
     fn recorded(&self) -> Option<String> {
         Git.mirror_origin(&self.mirror()).unwrap()
     }
+
+    /// Removes the address that the mirror records.
+    fn forget_recorded(&self) {
+        git(&self.mirror(), &["config", "--unset", "mxv.origin"]);
+    }
 }
 
 /// Returns the origin of the first checkout of `workspace`.
@@ -166,4 +172,68 @@ fn reading_the_needs_of_a_provider_leaves_the_recorded_address() {
     setup.create_of_the_persons("one");
     assert_eq!(read(), Fetched::NoManifest);
     assert_eq!(setup.recorded(), Some(setup.path()));
+}
+
+#[test]
+fn a_checkout_of_a_workspace_named_by_its_path_leaves_the_recorded_address() {
+    let setup = Setup::new();
+    let one = setup.create_of_the_persons("one");
+    let checkout = one.checkouts[0].path.clone();
+    git(&checkout, &["remote", "set-url", "origin", &setup.url()]);
+    let worktree = setup.root.join("beside");
+    let beside = worktree.to_str().unwrap();
+    git(
+        &checkout,
+        &["worktree", "add", "--quiet", "--detach", beside],
+    );
+
+    let two = setup.create("two", RepoSource::Path(checkout.clone()), ChosenBy::Person);
+    assert_eq!(origin_of(&two), setup.path());
+    assert_eq!(setup.recorded(), Some(setup.path()));
+    setup.create("three", RepoSource::Path(worktree), ChosenBy::Person);
+    assert_eq!(setup.recorded(), Some(setup.path()));
+
+    setup.forget_recorded();
+    let four = setup.create("four", RepoSource::Path(checkout), ChosenBy::Person);
+    assert_eq!(origin_of(&four), setup.url());
+    assert_eq!(setup.recorded(), None);
+}
+
+#[test]
+fn a_submodule_named_by_its_path_leaves_the_recorded_address() {
+    let setup = Setup::new();
+    let holder = fixture();
+    git(
+        &holder.clone,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            &setup.url(),
+            "vendor",
+        ],
+    );
+
+    let one = setup.create(
+        "one",
+        RepoSource::Path(holder.clone.join("vendor")),
+        ChosenBy::Person,
+    );
+
+    assert_eq!(origin_of(&one), setup.url());
+    assert_eq!(setup.recorded(), None);
+}
+
+#[test]
+fn only_a_git_directory_below_modules_of_another_is_a_submodules() {
+    for (git_dir, submodule) in [
+        ("/src/app/.git/modules/vendor", true),
+        ("/src/app/vendor/../.git/modules/vendor", true),
+        ("/src/app/.git", false),
+        ("/src/modules/app/.git", false),
+    ] {
+        assert_eq!(in_submodule(Path::new(git_dir)), submodule, "{git_dir}");
+    }
 }
