@@ -434,9 +434,11 @@ multiverse/src/phase_plan/names.rs | name | 1 | unit
 multiverse/src/phase_plan/native.rs | name | 1 | port
 multiverse/src/phase_plan/native.rs | name | 1 | server.program()
 multiverse/src/phase_plan/native/aws.rs | value | 1 | dir.join(NO_DOCKER).display()
+multiverse/src/phase_plan/native/aws.rs | name | 3 | floci
 multiverse/src/phase_plan/native/aws.rs | value | 1 | floci_dir(inputs).join(AWS_TMP_DIR).display()
 multiverse/src/phase_plan/native/aws.rs | name | 1 | name
 multiverse/src/phase_plan/native/aws.rs | name | 1 | port
+multiverse/src/phase_plan/native/aws.rs | words | 1 | reason
 multiverse/src/phase_plan/native/extensions.rs | words | 2 | extension.as_str()
 multiverse/src/phase_plan/native/extensions.rs | words | 1 | extension.install()
 multiverse/src/phase_plan/native/extensions.rs | name | 1 | first.join(", ")
@@ -1684,7 +1686,7 @@ mxv/src/run_failures/unfinished.rs | words | 2 | stopped
 mxv/src/run_failures/unfinished.rs | words | 1 | words.join("; ")
 mxv/src/run_failures/unrunnable.rs | words | 1 | directory
 mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( || "(not quoted)".to_owned(), |file| multiverse::quoted_path(file).to_string() )
-mxv/src/run_failures/unrunnable.rs | words | 1 | program
+mxv/src/run_failures/unrunnable.rs | words | 2 | program
 mxv/src/run_failures/unrunnable.rs | words | 1 | server
 mxv/src/run_failures/unrunnable.rs | name | 1 | workspace
 mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( || "the starmap file".to_owned(), |file| multiverse::quoted_path(file).to_string() )
@@ -1967,7 +1969,7 @@ phase/src/report/start_problem.rs | name | 2 | port
 phase/src/report/start_problem.rs | number | 1 | signal
 phase/src/sandbox.rs | words | 1 | partial
 phase/src/sandbox.rs | words | 1 | reason
-phase/src/sandbox/error.rs | words | 2 | reason
+phase/src/sandbox/error.rs | words | 3 | reason
 phase/src/sandbox/launch.rs | system | 5 | error
 phase/src/sandbox/launch.rs | words | 1 | reason
 phase/src/sandbox/platform.rs | number | 1 | abi.version_string()

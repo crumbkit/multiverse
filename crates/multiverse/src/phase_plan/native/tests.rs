@@ -166,6 +166,16 @@ fn plan(native: Native) -> Result<Built, Unrunnable> {
 }
 
 pub(super) fn plan_of(text: &str, native: Native) -> Result<Built, Unrunnable> {
+    plan_from(text, native, &CallerEnvironment::default())
+}
+
+/// Returns the plan of `text`, as [`plan_of`] does, with `caller` as the
+/// environment that mxv was started with.
+pub(super) fn plan_from(
+    text: &str,
+    native: Native,
+    caller: &CallerEnvironment,
+) -> Result<Built, Unrunnable> {
     let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
     let ports = BTreeMap::from([
         ("mxv-postgres".to_owned(), 41_002),
@@ -186,7 +196,7 @@ pub(super) fn plan_of(text: &str, native: Native) -> Result<Built, Unrunnable> {
         ports: &ports,
         workspace_dir: None,
         grace: Duration::from_secs(5),
-        caller: &CallerEnvironment::default(),
+        caller,
         own_command: Some(vec!["/bin/mxv".to_owned(), "phase".to_owned()]),
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: false,

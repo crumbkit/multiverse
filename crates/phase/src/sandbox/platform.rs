@@ -62,6 +62,18 @@ pub(crate) fn platform() -> Platform {
     Platform::Unavailable(UNBUILT.to_owned())
 }
 
+/// Returns why this machine offers no sandbox that phase can apply, or
+/// `None` when it offers one. A host program reads it before it plans a
+/// server of its own, which phase runs only under the sandbox
+/// ([`OwnServer`](crate::OwnServer)).
+#[must_use]
+pub fn sandbox_unavailable() -> Option<String> {
+    match platform() {
+        Platform::Available(_) => None,
+        Platform::Unavailable(reason) => Some(reason),
+    }
+}
+
 /// Why an app with permissions runs unsandboxed when phase was built
 /// without its `sandbox` feature.
 #[cfg(not(feature = "sandbox"))]

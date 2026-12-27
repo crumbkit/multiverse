@@ -1240,6 +1240,39 @@ fn an_app_without_permissions_writes_them_as_null_so_the_plan_hash_records_it_un
 }
 
 #[test]
+fn a_plan_writes_an_own_server_only_when_the_app_is_one_and_both_digests_cover_it() {
+    let plain = sandboxed(host_app("api"));
+    let mut own = plain.clone();
+    own.own_server = Some(super::OwnServer::new(true));
+
+    assert_ne!(
+        plain.process_digest(&plain.processes[0]),
+        own.process_digest(&own.processes[0])
+    );
+    let (plain, own) = (plan(vec![plain]).unwrap(), plan(vec![own]).unwrap());
+    assert_ne!(plain.digest(), own.digest());
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json["apps"][0].get("own_server").is_none(), "{json}");
+    let json = serde_json::to_value(&own).unwrap();
+    assert_eq!(
+        json["apps"][0]["own_server"],
+        serde_json::json!({ "graalvm_signals": true })
+    );
+    assert_eq!(serde_json::from_value::<Plan>(json).unwrap(), own);
+}
+
+#[test]
+fn permissions_which_a_grant_and_a_manifest_state_hold_no_mark_of_an_own_server() {
+    for key in ["own_server", "graalvm_signals"] {
+        let text = format!(r#"{{ "{key}": true }}"#);
+        let error = serde_json::from_str::<super::Permissions>(&text).unwrap_err();
+        assert!(error.to_string().contains("unknown field"), "{error}");
+        let error = serde_json::from_str::<crate::Grant>(&text).unwrap_err();
+        assert!(error.to_string().contains("unknown field"), "{error}");
+    }
+}
+
+#[test]
 fn a_plan_refuses_an_app_that_may_connect_to_an_external_host_until_the_proxy_is_built() {
     let mut api = sandboxed(host_app("api"));
     api.permissions

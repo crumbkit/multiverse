@@ -5,20 +5,24 @@
 //! A `floci-aws` anywhere on PATH wins over a `rustack`, and mxv admits it
 //! only when its file is one of the Floci 2.7.0 builds that mxv pins; any
 //! other build fails the plan, and mxv never falls back to Rustack past
-//! it. With no `floci-aws` on PATH, `mxv-aws` runs Rustack 0.12.2 or later.
+//! it. mxv runs Floci only in phase's sandbox, and refuses it on a machine
+//! that offers none. With no `floci-aws` on PATH, `mxv-aws` runs Rustack
+//! 0.12.2 or later.
 
 use std::path::{Path, PathBuf};
 
-use phase::{ProbeCheck, Source};
+use floci_services::FLOCI_SERVICES;
+use phase::{AppPlan, OwnServer, Permissions, ProbeCheck, Source};
 
 use super::super::services::Planned;
 use super::super::{Inputs, Unrunnable};
 use super::{SERVICES_INPUT, binary, server_app, version_input};
 use crate::disk::service_data::{AWS_STATE_DIR, AWS_TMP_DIR, ServiceData};
-use crate::host_binary::{self, BinaryRefusal, FoundBinary, HostServer};
+use crate::host_binary::{self, BinaryRefusal, BinaryRefusalCode, FoundBinary, HostServer};
 use crate::redacted::Redacted;
 use crate::service::{Backend, HOST, ServiceKind};
 
+mod floci_services;
 #[cfg(test)]
 mod tests;
 
@@ -39,153 +43,6 @@ const FLOCI_HEALTH: &str = "/_floci/health";
 /// over 512 KiB, which `mxv-aws` receives from the caller when it is set.
 const TMPDIR: &str = "TMPDIR";
 
-/// The services of Floci 2.7.0 that have an `enabled` setting, as the
-/// `floci.services` table of its `src/main/resources/application.yml`
-/// at tag 2.7.0 names them. Floci reads each one's setting from the
-/// variable `FLOCI_SERVICES_<NAME>_ENABLED`, its name in capitals with `_`
-/// for `-`.
-const FLOCI_SERVICES: &[&str] = &[
-    "ssm",
-    "sqs",
-    "s3",
-    "dynamodb",
-    "sns",
-    "lambda",
-    "apigateway",
-    "apigatewayv2",
-    "iam",
-    "msk",
-    "amazonmq",
-    "kinesis-analytics",
-    "elasticache",
-    "memorydb",
-    "redshift",
-    "rds",
-    "rds-data",
-    "dsql",
-    "redshift-data",
-    "redshift-serverless",
-    "neptune",
-    "eventbridge",
-    "eventbridgev2",
-    "cloudmap",
-    "emr",
-    "wafv2",
-    "scheduler",
-    "cloudwatchlogs",
-    "cloudwatchmetrics",
-    "paymentcryptography",
-    "secretsmanager",
-    "kinesis",
-    "firehose",
-    "kms",
-    "cognito",
-    "stepfunctions",
-    "swf",
-    "cloudformation",
-    "acm",
-    "athena",
-    "glue",
-    "ses",
-    "opensearch",
-    "ec2",
-    "ecs",
-    "appconfig",
-    "appconfigdata",
-    "ecr",
-    "ui",
-    "bedrock",
-    "bedrock-runtime",
-    "eks",
-    "mwaa",
-    "elb",
-    "elbv2",
-    "codebuild",
-    "sagemaker",
-    "batch",
-    "codedeploy",
-    "codepipeline",
-    "autoscaling",
-    "applicationautoscaling",
-    "elasticbeanstalk",
-    "backup",
-    "fis",
-    "route53",
-    "transfer",
-    "textract",
-    "comprehend",
-    "rekognition",
-    "translate",
-    "pricing",
-    "transcribe",
-    "ce",
-    "cur",
-    "bcm-pricing-calculator",
-    "timestream-influxdb",
-    "bcm-data-exports",
-    "oam",
-    "cloudtrail",
-    "lightsail",
-    "cloudcontrol",
-    "resourceexplorer2",
-    "cloudfront",
-    "appsync",
-    "s3vectors",
-    "s3tables",
-    "iot",
-    "iotdata",
-    "cloudhsmv2",
-    "efs",
-    "ec2instanceconnect",
-    "organizations",
-    "rum",
-    "networkfirewall",
-    "servicecatalog",
-    "guardduty",
-    "emrserverless",
-    "emrcontainers",
-    "ssoadmin",
-    "ssooidc",
-    "macie2",
-    "kinesisvideo",
-    "observabilityadmin",
-    "account",
-    "controlcatalog",
-    "accessanalyzer",
-    "identitystore",
-    "budgets",
-    "inspector2",
-    "securityhub",
-    "detective",
-    "controltower",
-    "route53resolver",
-    "connect",
-    "appintegrations",
-    "dlm",
-    "signer",
-    "xray",
-    "cognitoidentity",
-    "globalaccelerator",
-    "datasync",
-    "aps",
-    "lakeformation",
-    "resource-groups",
-    "tagging",
-    "pipes",
-    "configservice",
-    "docdb",
-    "bedrock-agent-core",
-    "bedrock-agent-core-control",
-    "servicequotas",
-    "verifiedpermissions",
-    "ram",
-    "codegurureviewer",
-    "codeartifact",
-    "quicksight",
-    "marketplace",
-    "dms",
-];
-
 /// The services of [`FLOCI_SERVICES`] that mxv turns on whichever kinds the
 /// manifest declares, so adding a kind leaves the plan unchanged: S3, SQS,
 /// KMS and SES; IAM, whose setting also turns on STS, which has none of its
@@ -196,6 +53,12 @@ const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "iam", "route53"];
 /// The file in Floci's directory that `DOCKER_HOST` names, which nothing
 /// creates.
 const NO_DOCKER: &str = "docker.sock";
+
+/// The first and the last port of the range from which Floci takes the
+/// ports of its Lambda runtime server. mxv runs no Lambda functions, so
+/// that server gets a port that mxv never gives a workspace: the lowest that
+/// mxv's `ports_range` may hold is 1024.
+const NO_LAMBDA_PORT: &str = "1";
 
 /// Returns the host app `mxv-aws`, which runs the server that the plan
 /// found, Floci or Rustack, on 127.0.0.1 and the port `mxv-aws`, serving
@@ -210,6 +73,7 @@ const NO_DOCKER: &str = "docker.sock";
 /// `HostDefaultsConfigSource.java` at 2.7.0), and an app's checkout often
 /// holds both. Its Java temporary folder, `java.io.tmpdir`, which a native
 /// Floci takes from its command line and not from `TMPDIR`, lies there too.
+/// [`confine`] puts Floci in phase's sandbox.
 ///
 /// # Errors
 ///
@@ -248,11 +112,26 @@ pub(in crate::phase_plan) fn aws_app(inputs: &Inputs<'_>) -> Result<Planned, Unr
     let (mut plan, _) = server_app(inputs, Backend::Rustack, run, &[ledger], ready, values)?;
     if server == HostServer::Floci {
         plan.source = Source::checkout(floci_dir(inputs), None);
+        confine(&mut plan);
     }
     for main in &mut plan.processes {
         main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
     }
     Ok((plan, vars))
+}
+
+/// Puts Floci's app `plan` in phase's sandbox. Floci may read its own folder
+/// of the service data, write its state directory and its temporary directory
+/// there, and listen on its own port, and it may connect to nothing. The mark
+/// of mxv's own server excepts that folder from the service data that every
+/// sandbox denies, allows the semaphore of a GraalVM native program, and
+/// keeps phase from ever starting Floci without the sandbox.
+fn confine(plan: &mut AppPlan) {
+    let mut permissions = Permissions::default();
+    permissions.write = [AWS_STATE_DIR, AWS_TMP_DIR].map(str::to_owned).into();
+    permissions.listen = plan.ports.keys().cloned().collect();
+    plan.permissions = Some(permissions);
+    plan.own_server = Some(OwnServer::new(true));
 }
 
 /// Returns the variables of Rustack on `port`: its address and the five
@@ -292,10 +171,10 @@ fn rustack_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {
 /// Floci writes under the account's home folder, which it reads from the
 /// account rather than from `HOME` (Floci's `HostDataDir.java` uses Java's
 /// `user.home`), and every workspace would share those files. That path
-/// and `TMPDIR` lie in the workspace's service data, which `mxv up`
-/// creates before Floci starts. Floci gets no `HOME` of its own: phase
-/// passes mxv's own `HOME` to every host process, and its keeper refuses
-/// a plan that sets one.
+/// lies in the workspace's service data, which `mxv up` creates before Floci
+/// starts. Floci gets no `TMPDIR` here, because phase gives each sandboxed
+/// process its own, and no `HOME`: phase passes mxv's own `HOME` to every
+/// host process, and its keeper refuses a plan that sets one.
 fn floci_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {
     let dir = floci_dir(inputs);
     let base = Backend::endpoint(port);
@@ -322,7 +201,14 @@ fn floci_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {
             "FLOCI_STORAGE_PERSISTENT_PATH",
             dir.join(AWS_STATE_DIR).display().to_string(),
         ),
-        ("TMPDIR", dir.join(AWS_TMP_DIR).display().to_string()),
+        (
+            "FLOCI_SERVICES_LAMBDA_RUNTIME_API_BASE_PORT",
+            NO_LAMBDA_PORT.to_owned(),
+        ),
+        (
+            "FLOCI_SERVICES_LAMBDA_RUNTIME_API_MAX_PORT",
+            NO_LAMBDA_PORT.to_owned(),
+        ),
     ]
     .into_iter()
     .map(|(variable, value)| (variable.to_owned(), value))
@@ -349,10 +235,31 @@ pub(super) fn lookup(
     env: &[(String, String)],
     cwd: &Path,
 ) -> Result<FoundBinary, BinaryRefusal> {
-    let server = if host_binary::find_program(dirs, HostServer::Floci.program()).is_some() {
-        HostServer::Floci
-    } else {
-        HostServer::Rustack
+    lookup_with(phase::sandbox_unavailable(), dirs, env, cwd)
+}
+
+/// Returns what [`lookup`] does on a machine that offers no sandbox for the
+/// reason `no_sandbox`, or that offers one when it is `None`. Without a
+/// sandbox it refuses a `floci-aws` before it reads the file.
+fn lookup_with(
+    no_sandbox: Option<String>,
+    dirs: &[PathBuf],
+    env: &[(String, String)],
+    cwd: &Path,
+) -> Result<FoundBinary, BinaryRefusal> {
+    let floci = HostServer::Floci.program();
+    let server = match (host_binary::find_program(dirs, floci), no_sandbox) {
+        (Some(_), Some(reason)) => {
+            return Err(BinaryRefusal {
+                code: BinaryRefusalCode::NoSandbox,
+                program: floci,
+                message: format!(
+                    "mxv runs `{floci}` only in its sandbox, which this machine does not offer, because {reason}; take `{floci}` off PATH, and `mxv-aws` runs the `rustack` on PATH, 0.12.2 or later, in its place"
+                ),
+            });
+        }
+        (Some(_), None) => HostServer::Floci,
+        (None, _) => HostServer::Rustack,
     };
     host_binary::find_in(server, dirs, Some(env), cwd)
 }

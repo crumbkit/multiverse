@@ -176,6 +176,9 @@ pub enum BinaryRefusalCode {
     /// The program is another server's that has the same name, such as
     /// MariaDB's `mysqld`: `mxv::service::binary_wrong_server`.
     WrongServer,
+    /// mxv runs the program only in its sandbox, and this machine offers
+    /// none: `mxv::service::sandbox_unavailable`.
+    NoSandbox,
 }
 
 impl BinaryRefusalCode {
@@ -187,6 +190,7 @@ impl BinaryRefusalCode {
             Self::Missing => "mxv::service::binary_missing",
             Self::TooOld => "mxv::service::binary_too_old",
             Self::WrongServer => "mxv::service::binary_wrong_server",
+            Self::NoSandbox => "mxv::service::sandbox_unavailable",
         }
     }
 }

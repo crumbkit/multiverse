@@ -1,14 +1,15 @@
 //! End-to-end tests of `mxv-aws` on Floci 2.7.0: two workspaces side by
-//! side, KMS's Ed25519 keys, a domain's SES identity, the sent mail at
-//! `/_aws/ses`, and the sessions that STS gives for a role. Each test uses the `floci-aws` that the test runner's PATH
-//! holds, and skips with a line that says so when it holds none, unless
+//! side, the sockets on which it listens in the sandbox, KMS's keys, a
+//! domain's SES identity, the sent mail at `/_aws/ses`, and the sessions that
+//! STS gives for a role. Each test uses the `floci-aws` that the test runner's
+//! PATH holds, and skips with a line that says so when it holds none, unless
 //! `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it after it installs
 //! Floci.
 
 #![cfg(test)]
 #![expect(
     clippy::disallowed_methods,
-    reason = "the tests read the files that the code under test writes, read the test runner's PATH, run curl, run sh and id to read the account's home, bind a port to check that it is free, and wait between sends while Floci's DNS cache expires"
+    reason = "the tests read the files that the code under test writes, read the test runner's PATH, run curl, run sh and id to read the account's home, run ss or lsof to list a process's sockets, bind a port to check that it is free, and wait between sends while Floci's DNS cache expires"
 )]
 #![expect(
     clippy::disallowed_macros,
@@ -34,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::aws_workspace::{Setup, curl, host_directory};
+use crate::aws_workspace::{Setup, curl, host_directory, row};
 
 /// A manifest with one service of each kind that `mxv-aws` serves.
 const EVERY_KIND: &str = r#"[service.files]
@@ -111,6 +112,47 @@ fn assert_floci_keeps_its_state_in_the_workspace(setup: &Setup) {
         "Floci keeps its state outside the workspace {root}: {line}"
     );
     assert_eq!(floci_paths_under(&setup.home()), Vec::<PathBuf>::new());
+}
+
+/// Returns the addresses, as `<address>:<port>`, on which the process `pid`
+/// listens for TCP connections: from `ss` on Linux and from `lsof`
+/// elsewhere. An IPv4 address that a socket of IPv6 holds is written as the
+/// IPv4 address.
+fn listening(pid: u64) -> Vec<String> {
+    let (program, args): (&str, Vec<String>) = if cfg!(target_os = "linux") {
+        ("ss", vec!["-Hltnp".to_owned()])
+    } else {
+        (
+            "/usr/sbin/lsof",
+            ["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-Fn", "-p"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain([pid.to_string()])
+                .collect(),
+        )
+    };
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{program}: {output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let own = format!("pid={pid},");
+    let mut found: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            if cfg!(target_os = "linux") {
+                line.contains(&own)
+                    .then(|| line.split_whitespace().nth(3))?
+            } else {
+                line.strip_prefix('n')
+            }
+        })
+        .map(|address| address.replace("[::ffff:127.0.0.1]", "127.0.0.1"))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// Returns an address of this machine that is not a loopback address: the
@@ -318,6 +360,50 @@ fn two_workspaces_on_floci_each_answer_on_their_own_loopback_port_share_no_bucke
     }
 }
 
+#[test]
+fn floci_runs_in_the_sandbox_and_listens_on_its_own_loopback_port_alone() {
+    let Some(floci) = host_directory("floci-aws", "floci_runs_in_the_sandbox") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-floci-sandbox", EVERY_KIND, Some(&floci));
+    let shell = "unix:///var/run/docker.sock";
+    let up = setup
+        .command(&["up", "-w", &setup.name])
+        .env("DOCKER_HOST", shell)
+        .output()
+        .unwrap();
+    assert!(up.status.success(), "{up:?}");
+
+    let (_, status) = setup.json(&["status", "-w", &setup.name, "--long"]);
+    let aws = row(&status, "mxv-aws");
+    let sandbox = aws["sandbox"].as_str().unwrap();
+    let expected = if cfg!(target_os = "macos") {
+        "seatbelt"
+    } else {
+        "phase still applies Landlock"
+    };
+    assert!(sandbox.contains(expected), "{sandbox}");
+    let pid = aws["pid"].as_u64().unwrap();
+    assert_eq!(
+        listening(pid),
+        [format!("127.0.0.1:{}", setup.port("mxv-aws"))]
+    );
+
+    // The `DOCKER_HOST` that `mxv up` was started with stays outside.
+    #[cfg(target_os = "linux")]
+    {
+        let environment = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+        let environment = String::from_utf8(environment).unwrap();
+        let docker: Vec<&str> = environment
+            .split('\0')
+            .filter(|variable| variable.starts_with("DOCKER"))
+            .collect();
+        assert_eq!(docker.len(), 1, "{docker:?}");
+        assert!(docker[0].ends_with("/aws/docker.sock"), "{docker:?}");
+        assert!(!docker[0].contains(shell), "{docker:?}");
+    }
+}
+
 /// The public name of AWS KMS's Ed25519 signing key type, one of the
 /// documented values of `KeySpec` in `CreateKey`.
 const ED25519_SPEC: &str = "ECC_NIST_EDWARDS25519";
@@ -358,6 +444,36 @@ fn kms_on_floci_signs_with_an_ed25519_key_and_verifies_the_signature() {
         ),
     );
     assert_eq!(verified["SignatureValid"], true, "{verified}");
+}
+
+#[test]
+fn kms_on_floci_decrypts_what_it_encrypted() {
+    let Some(floci) = host_directory("floci-aws", "kms_on_floci_decrypts") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-floci-crypt",
+        "[service.keys]\nkind = \"kms\"\nkeys = [\"mxv-test-key\"]\n",
+        Some(&floci),
+    );
+    setup.up();
+    let aws = setup.aws();
+    let created = kms(&aws, "CreateKey", "{}");
+    let key = created["KeyMetadata"]["KeyId"].as_str().unwrap().to_owned();
+    let text = base64(b"mxv encrypts this");
+    let encrypted = kms(
+        &aws,
+        "Encrypt",
+        &serde_json::json!({"KeyId": key, "Plaintext": text}).to_string(),
+    );
+    let blob = encrypted["CiphertextBlob"].as_str().unwrap();
+    assert_ne!(blob, text);
+    let decrypted = kms(
+        &aws,
+        "Decrypt",
+        &serde_json::json!({"KeyId": key, "CiphertextBlob": blob}).to_string(),
+    );
+    assert_eq!(decrypted["Plaintext"], text, "{decrypted}");
 }
 
 #[test]

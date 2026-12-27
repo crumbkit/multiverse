@@ -19,11 +19,16 @@ workspace may need to act on.
   - mxv admits only the published 2.7.0 builds, by their SHA-256 digests.
   - mxv starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on S3,
     SQS, KMS, SES, IAM with STS, and Route 53.
+  - mxv runs Floci in its sandbox, with its own folder and its own port. On a
+    machine that offers no sandbox, `up` fails with
+    `mxv::service::sandbox_unavailable`, and Rustack still runs.
   - A program on Floci creates its role with IAM `CreateRole` before it calls
     `AssumeRole`. On Rustack any role works.
   - The README says how to install Floci and how a domain sends mail on it.
-  - multiverse: `HostServer::Floci`, `ServiceData::aws` and
-    `ServiceData::ensure_aws` are new.
+  - multiverse: `HostServer::Floci`, `BinaryRefusalCode::NoSandbox`,
+    `ServiceData::aws` and `ServiceData::ensure_aws` are new.
+  - mxv-phase: `OwnServer`, `AppPlan::own_server` and `sandbox_unavailable`
+    are new.
 - `mxv new NAME --from REPO` checks out REPO and each repository that the
   `[workspace]` table of its committed mxv.toml lists. The table holds one key,
   `repos`, with at most 32 origins in the short form or as https or ssh URLs, and

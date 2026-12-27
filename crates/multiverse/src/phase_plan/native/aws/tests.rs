@@ -2,16 +2,19 @@
 //! Rustack.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
-use phase::{ProbeCheck, StopSignal};
+use phase::{OwnServer, Permissions, ProbeCheck, StopSignal};
 
 use super::super::Native;
 use super::super::tests::{
-    APP, CACHE_AND_MAIL, Host, OBJECTS, SHOP, app, binary_refusal, input, main_of, plan_of,
-    refusal, resolved, resolved_process,
+    APP, CACHE_AND_MAIL, Host, OBJECTS, SHOP, app, binary_refusal, input, main_of, plan_from,
+    plan_of, refusal, resolved, resolved_process,
 };
 use crate::host_binary::{BinaryRefusalCode, BinaryVersion, FoundBinary, HostServer};
-use crate::phase_plan::{Built, PHASE_SETS};
+use crate::manifest::Manifest;
+use crate::phase_plan::{Built, CallerEnvironment, PHASE_SETS};
 
 /// The services of Floci 2.7.0 that have an `enabled` setting, as the
 /// `floci.services` table of its `src/main/resources/application.yml` at
@@ -219,7 +222,12 @@ fn mxv_aws_runs_a_pinned_floci_on_its_port_with_mxvs_variables_and_its_state_in_
             "FLOCI_STORAGE_PERSISTENT_PATH",
             aws.join("state").display().to_string(),
         ),
-        ("TMPDIR", aws.join("tmp").display().to_string()),
+        // mxv runs no Lambda functions, and gives no workspace port 1.
+        (
+            "FLOCI_SERVICES_LAMBDA_RUNTIME_API_BASE_PORT",
+            "1".to_owned(),
+        ),
+        ("FLOCI_SERVICES_LAMBDA_RUNTIME_API_MAX_PORT", "1".to_owned()),
     ];
     let mut vars = resolved(&built, "mxv-aws");
     assert_eq!(
@@ -419,5 +427,132 @@ fn floci_keeps_its_java_temporary_files_in_the_service_data() {
     assert_eq!(
         main_of(&built, "mxv-aws").run,
         [program.as_str(), tmpdir.as_str()]
+    );
+}
+
+#[test]
+fn floci_runs_in_the_sandbox_with_its_own_folder_its_own_port_and_no_connection() {
+    let host = Host::new();
+    let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
+    let plan = built.plan.app(&app("mxv-aws")).unwrap();
+    let mut expected = Permissions::default();
+    expected.write = ["state".to_owned(), "tmp".to_owned()].into();
+    expected.listen = ["mxv-aws".parse().unwrap()].into();
+    assert_eq!(plan.permissions, Some(expected));
+    assert_eq!(plan.own_server, Some(OwnServer::new(true)));
+    for other in built.plan.apps() {
+        if other.name.as_str() != "mxv-aws" {
+            assert_eq!(other.own_server, None, "{}", other.name);
+        }
+    }
+}
+
+#[test]
+fn a_docker_host_of_the_users_shell_does_not_reach_floci() {
+    let host = Host::new();
+    let caller = CallerEnvironment::from_vars([
+        (OsString::from("PATH"), host.path("bin").into_os_string()),
+        (
+            OsString::from("DOCKER_HOST"),
+            OsString::from("unix:///var/run/docker.sock"),
+        ),
+        (
+            OsString::from("DOCKER_CONTEXT"),
+            OsString::from("desktop-linux"),
+        ),
+    ]);
+    let built = plan_from(OBJECTS, with_floci(&host), &caller).unwrap();
+    let vars = resolved(&built, "mxv-aws");
+    let docker: Vec<(&str, &str)> = vars
+        .iter()
+        .filter(|(name, _)| name.starts_with("DOCKER"))
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let nowhere = format!("unix://{}", host.path("data/aws/docker.sock").display());
+    assert_eq!(docker, [("DOCKER_HOST", nowhere.as_str())]);
+}
+
+/// The plan of `mxv-aws` on Rustack, as mxv wrote it before Floci ran in the
+/// sandbox, with `{program}` in place of the path of `rustack`.
+const RUSTACK_PLAN: &str = r#"{"name":"mxv-aws","runner":"host","source":{"checkout":{"dir":"/work/triage/app","build":null}},"ports":{"mxv-aws":41006},"processes":[{"name":"main","kind":"long-running","run":["{program}"],"depends":[],"cwd":null,"env":["GATEWAY_LISTEN","SERVICES"],"inputs":{"services":"s3,sqs,kms,ses,sts","version":"0.12.2"},"port":"mxv-aws","publish":{},"volumes":{},"ready":{"check":{"http":{"path":"/_localstack/health"}},"period_ms":10000,"timeout_ms":1000,"success_threshold":1,"failure_threshold":3},"ready_timeout_ms":180000,"restart":{"policy":"no"},"stop":{"signal":"TERM","grace_ms":5000}}],"depends":[],"permissions":null,"overrides":[],"container":{"mounts":[],"caches":{},"user":null}}"#;
+
+#[test]
+fn the_plan_of_rustack_stays_byte_for_byte_as_it_was_and_runs_outside_the_sandbox() {
+    let host = Host::new();
+    host.rustack("0.12.2");
+    let built = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
+    let program = host.path("bin/rustack").display().to_string();
+    assert_eq!(
+        serde_json::to_string(built.plan.app(&app("mxv-aws")).unwrap()).unwrap(),
+        RUSTACK_PLAN.replace("{program}", &program)
+    );
+}
+
+#[test]
+fn a_machine_without_a_sandbox_refuses_floci_before_any_unit_starts_and_names_rustack() {
+    let host = Host::new();
+    host.rustack("0.12.2");
+    host.program("floci-aws", "Floci 2.7.0");
+    let reason = "the kernel offers no Landlock";
+    let look = |dirs: &[PathBuf]| {
+        super::lookup_with(Some(reason.to_owned()), dirs, &[], &host.path("work"))
+    };
+    let native = Native {
+        aws: Some(look(&[host.path("bin")])),
+        data: Some(host.data()),
+        ..Native::default()
+    };
+    let unrunnable = refusal(plan_of(OBJECTS, native));
+    assert_eq!(
+        binary_refusal(&unrunnable),
+        (BinaryRefusalCode::NoSandbox, "floci-aws")
+    );
+    assert_eq!(
+        BinaryRefusalCode::NoSandbox.as_str(),
+        "mxv::service::sandbox_unavailable"
+    );
+    assert_eq!(unrunnable.unit.as_deref(), Some("mxv-aws"));
+    for says in [reason, "take `floci-aws` off PATH", "`rustack`"] {
+        assert!(
+            unrunnable.message.contains(says),
+            "{says} in {}",
+            unrunnable.message
+        );
+    }
+
+    // The next step that the message names works: without the `floci-aws`,
+    // the same machine runs Rustack.
+    std::fs::remove_file(host.path("bin/floci-aws")).unwrap();
+    assert_eq!(
+        look(&[host.path("bin")]).unwrap().server,
+        HostServer::Rustack
+    );
+}
+
+#[test]
+fn no_manifest_can_ask_for_what_the_sandbox_allows_mxvs_own_server() {
+    let parsed = |permissions: &str, key: &str| {
+        let text = format!(
+            "[processes.web]\nargv = [\"web\"]\n{key}\n[processes.web.permissions]\n{permissions}\n"
+        );
+        Manifest::parse(&text, Path::new("/repo/mxv.toml"))
+    };
+    assert!(parsed("", "").is_ok());
+    for key in ["own_server = true", "graalvm_signals = true"] {
+        assert!(parsed(key, "").is_err(), "{key}");
+        assert!(parsed("", key).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn a_manifest_that_names_flocis_folder_as_a_write_path_is_refused() {
+    let host = Host::new();
+    let folder = host.path("data/aws/state").display().to_string();
+    let text = format!(
+        "{OBJECTS}\n[processes.writer]\nargv = [\"writer\"]\npermissions = {{ write = [{folder:?}] }}\n"
+    );
+    assert!(
+        Manifest::parse(&text, Path::new("/repo/mxv.toml")).is_err(),
+        "{text}"
     );
 }

@@ -2074,9 +2074,10 @@ role's local ARN, and a deployment reads the same declaration from
 AWS. The real role can have another name and is in another account, so read
 the ARN from the variable and do not build it from the name.
 
-mxv creates no local role, and Rustack accepts any role name. So a session that
-works here does not show that the app asks for the right role, or that the role
-is allowed to do its work. A wrong role or a missing permission fails only on
+mxv creates no local role. Rustack accepts any role name, and Floci accepts the
+name of a role that the program itself created there. So a session that works
+here does not show that the app asks for the right role, or that the role is
+allowed to do its work. A wrong role or a missing permission fails only on
 AWS.
 
 Each process or task that needs an AWS service receives these variables,
@@ -2179,12 +2180,22 @@ that does not exist. It starts Floci in a folder of the workspace's
 service data instead of your checkout, because Floci reads a `.env` file
 and a `config/application.yml` in the folder it starts in as its own
 settings. mxv also puts Floci's state directory, which
-`FLOCI_STORAGE_PERSISTENT_PATH` names, its `TMPDIR` and its Java temporary
-folder in that folder, which `mxv remove` deletes. Floci keeps every S3,
+`FLOCI_STORAGE_PERSISTENT_PATH` names, and its Java temporary folder in that
+folder, which `mxv remove` deletes. Floci keeps every S3,
 SQS, KMS and SES resource and every IAM role in memory, so a Floci that exits or restarts
 comes back empty, and `mxv-provision` creates the declared resources again. The first `up` that moves a
 workspace from Rustack to Floci, or back, restarts `mxv-aws`, which
 empties it once.
+
+mxv runs Floci in the sandbox that a process with `permissions` gets. Floci may
+read its own file and that folder, write its state and its temporary files,
+and listen for TCP connections on the `mxv-aws` port. It may connect to nothing.
+As for every sandboxed process, macOS limits the port and not the address, and
+mxv starts Floci on 127.0.0.1. On a machine that offers no sandbox, such as a
+Linux kernel whose Landlock cannot restrict TCP ports, `up` fails with
+`mxv::service::sandbox_unavailable` before any unit starts when the command
+needs the service, and mxv never runs Floci outside the sandbox. Take
+`floci-aws` off PATH there, and `mxv-aws` runs Rustack.
 
 A queue URL that Floci returns names the workspace's `mxv-aws` port.
 

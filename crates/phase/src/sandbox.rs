@@ -9,7 +9,9 @@
 //! unsandboxed too, and `status` shows why. Landlock leaves Unix sockets
 //! open, so phase still applies it on Linux but `status` reports the
 //! process as unsandboxed ([`LANDLOCK_UNSANDBOXED`]). Seatbelt is reported
-//! as a partial sandbox ([`SEATBELT_PARTIAL`]).
+//! as a partial sandbox ([`SEATBELT_PARTIAL`]). phase refuses to start a
+//! server that the host program itself plans ([`OwnServer`](crate::OwnServer))
+//! where it would run unsandboxed.
 //!
 //! The engine turns the plan into a [`SandboxSpec`]: the paths the process
 //! may read and write, the paths it may only read, the ports it may listen
@@ -53,7 +55,6 @@
 //! process's ports guard that order.
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,7 +62,6 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::plan::{AppPlan, RunnerKind};
-use crate::printable::in_quotes;
 
 mod build;
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
@@ -89,10 +89,11 @@ pub(crate) use build::{Context, WorkspacePaths, spec};
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 pub(crate) use capabilities::capabilities;
 pub(crate) use error::SandboxError;
-pub(crate) use launch::launcher_command;
 pub use launch::{SANDBOX_REFUSED, launch};
+pub(crate) use launch::{launcher, launcher_command};
 #[cfg(not(feature = "sandbox"))]
 pub(crate) use platform::UNBUILT;
+pub use platform::sandbox_unavailable;
 pub(crate) use platform::{Platform, platform};
 pub(crate) use program::grant_program;
 pub(crate) use protected::Protected;
@@ -299,6 +300,11 @@ pub(crate) struct SandboxSpec {
     pub(crate) listen: BTreeSet<u16>,
     /// The loopback ports that the process may connect to.
     pub(crate) connect: BTreeSet<u16>,
+    /// Whether the process may open the named semaphore of a GraalVM
+    /// native program's signals, which only a server that the host program
+    /// itself plans asks for ([`OwnServer`](crate::OwnServer)).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) graalvm_signals: bool,
     /// The process's temporary directory, which becomes its `TMPDIR`.
     pub(crate) tmp: PathBuf,
     /// The program that applies the sandbox and then starts the app.
@@ -333,6 +339,7 @@ impl SandboxSpec {
             deny: _,
             listen: _,
             connect: _,
+            graalvm_signals: _,
             tmp: _,
             launcher: _,
             program,
@@ -373,28 +380,4 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
             _ => return path.to_path_buf(),
         }
     }
-}
-
-/// Returns the launcher of the keeper program `program`, whose hidden
-/// subcommand's words are `leading`.
-///
-/// # Errors
-///
-/// Returns [`SandboxError::Launcher`] when a word is not UTF-8.
-pub(crate) fn launcher(program: &Path, leading: &[OsString]) -> Result<Launcher, SandboxError> {
-    let words = leading
-        .iter()
-        .map(|word| {
-            word.to_str().map(str::to_owned).ok_or_else(|| {
-                SandboxError::Launcher(format!(
-                    "the word {word} is not UTF-8",
-                    word = in_quotes(&word.to_string_lossy())
-                ))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Launcher {
-        program: program.to_path_buf(),
-        words,
-    })
 }

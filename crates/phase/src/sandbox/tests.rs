@@ -22,6 +22,8 @@ use crate::plan::{AppPlan, Permissions, ProcessPlan, RunnerKind};
 use crate::record::testing::{app, workspace};
 use crate::source::Source;
 
+mod own_server;
+
 /// The full name of the test that runs the launcher.
 const ENTRY: &str = "sandbox::tests::the_test_binary_runs_the_launcher_when_it_is_started_as_one";
 

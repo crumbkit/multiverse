@@ -13,7 +13,7 @@ use crate::{
     MANIFEST_PROVIDED_UNKNOWN, MANIFEST_STARMAP_INVALID, MANIFEST_UNRUNNABLE,
     MYSQL_DATA_UNREADABLE, MYSQL_SOCKET_PATH, PLAN_CHECK, POSTGRES_CLUSTER_UNREADABLE,
     POSTGRES_CLUSTER_VERSION, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
-    SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING,
+    SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, SERVICE_SANDBOX_UNAVAILABLE,
 };
 
 /// Returns the code of a plan that phase cannot run, by its `kind`.
@@ -32,6 +32,10 @@ pub(super) fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
             code: BinaryRefusalCode::WrongServer,
             ..
         } => SERVICE_BINARY_WRONG_SERVER,
+        UnrunnableKind::HostBinary {
+            code: BinaryRefusalCode::NoSandbox,
+            ..
+        } => SERVICE_SANDBOX_UNAVAILABLE,
         UnrunnableKind::HostBinary { .. } => SERVICE_BINARY_TOO_OLD,
         UnrunnableKind::ClusterVersion => POSTGRES_CLUSTER_VERSION,
         UnrunnableKind::ClusterUnreadable => POSTGRES_CLUSTER_UNREADABLE,
@@ -180,6 +184,13 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
         UnrunnableKind::Check(_) => retry_after(
             "fix what each failed check names in the manifest or the unit's starmap file",
         )
+        .into(),
+        UnrunnableKind::HostBinary {
+            code: BinaryRefusalCode::NoSandbox,
+            program,
+        } => retry_after(format!(
+            "take {program} off the PATH that mxv runs with, so that mxv runs the other server that the message names, and install that server when it is not on that PATH"
+        ))
         .into(),
         UnrunnableKind::HostBinary { program, .. } => retry_after(format!(
             "install {program} as the message says, so that it is on the PATH that mxv runs with"
