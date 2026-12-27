@@ -10,7 +10,7 @@ use phase::{AppName, Note, PhaseError, ProcessName, StatusRow, WorkspaceId};
 use super::{LEGACY_LOCK_FILE, Runs, Unstoppable};
 use crate::archive::MintHeld;
 use crate::disk::service_data::ServiceData;
-use crate::error::Error;
+use crate::error::{Error, STOP_CREATING};
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{self, Built, Inputs, MAIN};
@@ -234,17 +234,23 @@ impl Runs {
     }
 }
 
-/// Returns the error of an app that phase reported as errored with
+/// Returns the error of the app `unit`, which phase reported as errored with
 /// `code`, `message`, and for a Docker failure its `cause` and `context`:
 /// the docker failure that they describe, and [`Error::Phase`] otherwise.
 fn errored(
+    unit: &str,
     code: &str,
     message: &str,
     cause: Option<phase::DockerCause>,
     context: Option<&phase::DockerContext>,
 ) -> Error {
+    if code == STOP_CREATING {
+        return Error::still_creating(unit);
+    }
     match (cause, context) {
-        (Some(cause), Some(context)) => Error::of_docker(phase_code(code), cause, context, message),
+        (Some(cause), Some(context)) => {
+            Error::of_docker(phase_code(code), cause, context, message).naming(unit)
+        }
         _ => Error::Phase {
             code: phase_code(code),
             message: message.to_owned(),
@@ -274,6 +280,7 @@ fn phase_code(code: &str) -> &'static str {
         "phase::exec::unstartable",
         "phase::exec::sandboxed_terminal",
         "phase::record::unplanned",
+        STOP_CREATING,
     ];
     CODES
         .iter()

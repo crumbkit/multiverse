@@ -280,7 +280,7 @@ codes that no start provokes:
   mxv::manifest::unit_name: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.
   mxv::manifest::unrunnable: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.
   mxv::volume::renamed: Only `mxv add` to a workspace of one clone whose container has run and left a docker volume provokes it, with a docker daemon that answers.
-  mxv::phase::failed: Only a failure of phase that mxv has no code of its own for provokes it, such as a run record that phase cannot read.
+  mxv::phase::failed: Only a failure of phase that mxv has no code of its own for provokes it, such as a run record that phase cannot read, or a container that docker may still be creating for an interrupted `mxv up`.
   mxv::manifest::unknown_key: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.
   mxv::manifest::newer: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.
   mxv::port::not_found: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.

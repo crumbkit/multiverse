@@ -52,7 +52,9 @@ pub(crate) trait ContainerRunner {
     /// process's entry back to planned with no id. A failure before that,
     /// such as a pull or an environment that cannot be resolved, leaves
     /// the entries of the running containers as they were. Just before it
-    /// changes the owner of a volume, it calls `before` with
+    /// first asks Docker for the container, it calls `before` with
+    /// [`Before::Create`], which records that Docker may be creating it. Just
+    /// before it changes the owner of a volume, it calls `before` with
     /// [`Before::VolumeOwner`], which records the volume with no owner, so
     /// a run that ends while the owner changes leaves a record that no
     /// longer says which owner the volume has. A failure of `before` ends
@@ -180,6 +182,10 @@ pub(crate) enum Before<'a> {
     /// The start is about to remove or create the container of this
     /// process.
     Container(&'a ProcessName),
+    /// The start is about to ask Docker for the container of this process,
+    /// whose part of the plan has this hash. Docker finishes a creation
+    /// that it began, whatever becomes of the start.
+    Create(&'a ProcessName, &'a PlanHash),
     /// The start is about to change the owner of this volume, which
     /// exists.
     VolumeOwner(&'a DockerName),
@@ -240,6 +246,10 @@ pub(crate) struct ContainersStarted {
     /// The processes of [`Self::containers`] whose container the start
     /// removed after [`Self::failure`], and which Docker no longer has.
     pub(crate) removed: Vec<ProcessName>,
+    /// The processes that the start asked Docker for a container of, and
+    /// for which Docker made none and makes none any more. A start that
+    /// ended before Docker answered names no process here.
+    pub(crate) not_made: Vec<ProcessName>,
 }
 
 impl ContainersStarted {
@@ -336,6 +346,9 @@ pub(crate) struct ContainerStop<'a> {
     pub(crate) app: &'a AppName,
     /// The containers of the app that the run record names.
     pub(crate) containers: &'a [ContainerEntry],
+    /// The processes of [`Self::containers`] whose container Docker may
+    /// still be creating for an `up` that was interrupted.
+    pub(crate) creating: &'a [ProcessName],
     /// When the stop gives up waiting.
     pub(crate) deadline: Instant,
 }
@@ -349,4 +362,7 @@ pub(crate) enum ContainerStopped {
     AlreadyGone,
     /// It was still there after Docker's removal.
     Unstoppable,
+    /// Docker does not list it and may still be creating it, so nothing
+    /// was removed.
+    Creating,
 }

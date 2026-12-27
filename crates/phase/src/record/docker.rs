@@ -84,6 +84,16 @@ pub(crate) trait Docker {
     /// including when its context is unknown or its program is missing.
     fn find(&self, object: &DockerObject<'_>) -> Result<Option<DockerId>, DockerError>;
 
+    /// Reports whether any container has the name of the container
+    /// `object`, whatever its labels say. Docker gives a name to one
+    /// container at a time, so while another program's container holds the
+    /// name, Docker creates none under it for phase.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockerFailure::Unavailable`] when Docker does not answer.
+    fn name_taken(&self, object: &DockerObject<'_>) -> Result<bool, DockerError>;
+
     /// Returns the state of the container `object` and how many times
     /// Docker has restarted it, matched as [`Docker::find`] matches it, or
     /// `None` when the daemon answered that it does not exist or that it

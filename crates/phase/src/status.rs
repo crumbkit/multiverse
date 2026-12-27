@@ -260,7 +260,9 @@ pub enum ProcessState {
     /// resources. phase never pauses a container, so something outside
     /// phase paused it.
     Paused,
-    /// phase sent the stop signal and the process has not exited yet.
+    /// phase sent the stop signal and the process has not exited yet, or a
+    /// stop found no container that Docker may still be creating for an
+    /// interrupted `up`.
     Stopping,
     /// The process is not running and phase did not see it fail.
     Stopped,
