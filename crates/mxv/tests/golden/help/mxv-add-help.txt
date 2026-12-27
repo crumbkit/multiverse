@@ -69,6 +69,8 @@ Columns:
   clone_warning  Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
   manifest       Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
   manifest_from  The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
+  listed_by      The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
+  unchecked      The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
   warnings       The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 Columns that --long adds:

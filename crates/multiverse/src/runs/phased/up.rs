@@ -79,6 +79,9 @@ impl Runs {
     /// with each unit's starmap file and approvals, and leaves out a unit that
     /// lost an approval or whose file changed.
     ///
+    /// When an app dropped the database of its own service with `createdb`
+    /// and created it again, `up` provisions once more, which repairs it.
+    ///
     /// phase starts each unit after the units it depends on are ready, and
     /// leaves one that already runs alone. A host process with a readiness
     /// check counts as ready when the check passes within its timeout, and
@@ -218,6 +221,7 @@ impl Runs {
                 + phase_plan::BACKEND_READY_TIMEOUT * backends
                 + phase_plan::PROVISION_TIMEOUT
         };
+        self.provision_recreated(workspace, manifest, &manifest.backends())?;
         let now = clock::now();
         let deadlines = UpDeadlines::new(now + BUILD_WAIT, now + ready_wait + START_MARGIN);
         let report = self

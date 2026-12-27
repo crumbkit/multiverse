@@ -119,6 +119,23 @@
             "null"
           ]
         },
+        "listed_by": {
+          "description": "The committed file whose `[workspace]` table lists the repositories\nafter the first, as `<origin>@<commit>:mxv.toml` with the commit that\nmxv read, or null without the `--from` of `new`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unchecked": {
+          "description": "The origin of each repository that the table lists, on a dry run of\n`new --from`. mxv asked none of them for anything, so it has not\nchecked that one exists or that it can be fetched, and `base` is\nempty in its entry of `checkouts`. Null on any other run.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "warnings": {
           "description": "The sentences, joined with `; `, for each template that `new`\nskipped because it cannot use it, and for each table of the copied\nmanifest that mxv ignores although its name is close to one of\nmxv's own, and the one of `add` when it left `AGENTS.md` as it is,\nso that the file does not list the new checkout, or null.",
           "type": [
@@ -145,6 +162,8 @@
         "cloned",
         "clone_warning",
         "manifest_from",
+        "listed_by",
+        "unchecked",
         "warnings",
         "notes"
       ]

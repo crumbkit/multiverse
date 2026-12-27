@@ -5,6 +5,29 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
+  field `index`, the place of the refused repository.
+
+### Added
+
+- `mxv new NAME --from REPO` checks out REPO and each repository that the
+  `[workspace]` table of its committed mxv.toml lists. The table holds one key,
+  `repos`, with at most 32 origins in the short form or as https or ssh URLs, and
+  gives the listed repositories no trust.
+  `mxv new --dry-run --from REPO` fetches REPO into mxv's mirror and lists the
+  others in `unchecked`, without asking them for anything. `new` has the new
+  fields `listed_by` and `unchecked`. mxv ignored a `[workspace]` table before;
+  now `mxv up`, `restart`, `status`, `show` and `add` warn when the table has
+  another shape.
+  - An entry of `[workspace]` is fetched from the address that mxv recorded for
+    the repository, as every origin that a committed file names.
+  - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
+    `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
+    origin that is `ChosenBy::Committed` and starts on a new branch an empty base
+    and asks it for nothing.
+
 ### Changed
 
 - `mxv up` restarts a running host process when a value that mxv sets for it
@@ -23,6 +46,18 @@ workspace may need to act on.
     `ProcessProblem::UndeclaredCompared` and `ProcessProblem::SecretCompared`
     are new. `Phase::left_alone` and `Phase::pending` take the environment
     source.
+
+### Fixed
+
+- When an app whose `postgres` service sets `createdb = true` drops that
+  service's own database and creates it again, the next `mxv up` or `mxv run`
+  repairs it: every process of the service can use the new tables, and the
+  extensions of the manifest are there. The repair ends the app's open
+  connections to that database once. Before, only `mxv down` and `mxv up`
+  provisioned the database again, and its tables stayed with the login that made
+  them. The `collation` does not come back; `mxv up` warns, and the warning now
+  names the statement that creates the database with it.
+  - mxv-phase: `Phase::forget_completion` is new.
 
 ## [0.21.0] - 2026-12-27
 

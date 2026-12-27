@@ -190,6 +190,27 @@ impl Phase {
             .down(workspace, select, deadline)
     }
 
+    /// Forgets that the oneshots of `app` completed in the workspace whose
+    /// stable id is `workspace`, so the next [`Phase::up`] that selects the
+    /// app runs them again, and reports whether the run record held a
+    /// completion. A host program calls it when something that a oneshot made
+    /// is gone and neither the plan nor a dependency changed. It stops and
+    /// starts nothing. A oneshot that still runs keeps running, and its end
+    /// records a completion.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::Busy`] when another operation holds the lock,
+    /// and the errors of reading and writing the run record.
+    pub fn forget_completion(
+        &self,
+        workspace: &WorkspaceId,
+        app: &AppName,
+    ) -> Result<bool, PhaseError> {
+        self.engine(&self.containers())
+            .forget_completion(workspace, app)
+    }
+
     /// Returns, for each app of the run record of the workspace whose
     /// stable id is `workspace`, the apps of `running` that depend on it,
     /// directly or through a chain of other apps, from the dependencies that

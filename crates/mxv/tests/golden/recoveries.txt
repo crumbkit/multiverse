@@ -199,6 +199,7 @@ mxv run --json -w both check
     exits 0
 
 codes that no start provokes:
+  mxv::new::no_workspace_table: The refusal names the commit that mxv read, which differs on every run of the fixture; tests/from.rs provokes the code and checks its steps.
   mxv::branch::not_found: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
   mxv::branch::shared_name: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
   mxv::pull_request::not_found: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
