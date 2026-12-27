@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use super::maintenance::MAINTENANCE;
 use super::{LOCK_TRIES, LOCK_WAIT, NOT_CONCURRENT, PostgresSpec};
 use crate::service::native::postgres::{GROUP_PREFIX, RESERVED_ROLE_PREFIX, group, literal};
 
@@ -21,7 +22,9 @@ const PUBLIC: &str = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FR
 
 impl PostgresSpec {
     /// Appends the SQL that takes away every access that [`Self::logins`]
-    /// does not pair, before anything is created or granted.
+    /// does not pair, before anything is created or granted. The logins of
+    /// [`Self::maintenance`] are paired with [`MAINTENANCE`] too, so a run
+    /// ends none of their sessions there while they keep that access.
     ///
     /// It first refuses a [`LOST`] that a role other than the superuser
     /// owns, which could run code as the superuser when the run writes to
@@ -46,19 +49,25 @@ impl PostgresSpec {
     /// Every role of the cluster other than the superuser and PostgreSQL's
     /// own is one that provisioning made, and none is dropped.
     pub(super) fn revoke_stale(&self, sql: &mut String) {
-        let pairs = |name: fn(&str) -> String| -> String {
-            let pairs: Vec<String> = self
-                .logins
+        let pairs = |name: fn(&str) -> String| -> Vec<String> {
+            self.logins
                 .iter()
                 .flat_map(|(role, databases)| {
                     databases.iter().map(move |database| {
                         format!("({}, {})", literal(role), literal(&name(database)))
                     })
                 })
-                .collect();
-            format!("(VALUES {})", pairs.join(", "))
+                .collect()
         };
-        let (groups, databases) = (pairs(group), pairs(str::to_owned));
+        let values = |pairs: &[String]| format!("(VALUES {})", pairs.join(", "));
+        let groups = values(&pairs(group));
+        let mut databases = pairs(str::to_owned);
+        databases.extend(
+            self.maintenance
+                .keys()
+                .map(|role| format!("({}, {})", literal(role), literal(MAINTENANCE))),
+        );
+        let databases = values(&databases);
         let _ = writeln!(
             sql,
             "CREATE TABLE IF NOT EXISTS {LOST} (rolname name NOT NULL);\nDO $mxv$ BEGIN IF EXISTS (SELECT FROM pg_class WHERE oid = '{LOST}'::regclass AND (relkind <> 'r' OR relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user))) THEN RAISE EXCEPTION 'the table {LOST} of the postgres database belongs to the role %, and not to the superuser, so provisioning does not write to it; drop it as the superuser and run up again', (SELECT relowner::regrole FROM pg_class WHERE oid = '{LOST}'::regclass); END IF; END $mxv$;\nBEGIN;"
