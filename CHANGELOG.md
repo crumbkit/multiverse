@@ -34,6 +34,8 @@ workspace may need to act on.
   providers that it added, gives the others the new state `not added`, and
   exits 1. The failure is in `failures`, also when the first add fails, so a
   script reads `failures[0].code` where it read `code`.
+- `mxv add --needed --dry-run` refuses in a workspace of git worktrees when a
+  provider is missing, as the run does. It said `would add`.
 - `mxv add --needed` says when a provider's `mxv.toml` does not parse.
   - multiverse: `Fetched`, `Holder` and `NeededState` have new variants, and
     `Walk::unparsed` and `Walk::not_added` are new.
