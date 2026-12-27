@@ -413,6 +413,38 @@ fn two_repositories_with_one_name_are_refused_before_any_clone_and_the_step_give
     assert_eq!(checkouts(&new, "name"), ["dev", "auth", "sso"]);
 }
 
+/// mxv refuses the first repository whose folder is taken, so the step gives
+/// that one another folder.
+#[test]
+fn the_step_for_three_repositories_with_one_name_is_about_the_refused_one() {
+    let setup = Setup::listing(&[
+        "github.com/one/auth",
+        "github.com/two/auth",
+        "github.com/three/auth",
+    ]);
+    let refused = setup.refused(&NEW);
+    assert_eq!(refused["fields"]["repository"], "github.com/two/auth");
+    assert_eq!(
+        refused["recovery"]["call"],
+        "mxv new triage --repo github.com/acme/dev --repo github.com/one/auth --repo github.com/two/auth --as <FOLDER> --repo github.com/three/auth --no-sweep"
+    );
+}
+
+/// The folder `Dev` of the person's repository is no folder name, and the
+/// listed `dev` has the same name but for letter case.
+#[test]
+fn the_step_for_a_refused_from_path_is_about_that_path() {
+    let setup = Setup::listing(&["github.com/other/dev"]);
+    let bare = setup.bare("acme/dev").display().to_string();
+    git(&setup.root(), &["clone", "--quiet", &bare, "Dev"]);
+    let refused = setup.refused(&["new", "triage", "--from", "Dev"]);
+    assert_eq!(refused["code"], "mxv::checkout::invalid_name");
+    assert_eq!(
+        refused["recovery"]["call"],
+        "mxv new triage --repo Dev --as <FOLDER> --repo github.com/other/dev --no-sweep"
+    );
+}
+
 #[test]
 fn a_name_that_is_no_folder_name_is_refused_before_any_clone() {
     let setup = Setup::listing(&["github.com/acme/_infra"]);

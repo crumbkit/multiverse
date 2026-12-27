@@ -235,25 +235,35 @@ pub(crate) fn new(
         NewOutcome::BranchTaken { repository, branch } => {
             Err(MxvFailure::BranchExists { repository, branch }.into())
         }
-        NewOutcome::FolderTaken { folder, repository } => Err(folder_refused(
+        NewOutcome::FolderTaken {
+            index,
+            folder,
+            repository,
+        } => Err(folder_refused(
             listed,
-            &folder.clone(),
+            index,
             MxvFailure::FolderTaken { repository, folder },
         )),
-        NewOutcome::BadFolder { folder, reason, .. } => Err(folder_refused(
+        NewOutcome::BadFolder {
+            index,
+            folder,
+            reason,
+            ..
+        } => Err(folder_refused(
             listed,
-            &folder.clone(),
+            index,
             MxvFailure::BadFolder { folder, reason },
         )),
         NewOutcome::ManifestRefused(error) => Err(RunFailure::manifest(error).into()),
     }
 }
 
-/// Returns the failure `refused` of a repository that cannot take the folder
-/// `folder`, with the step that fits a `--from` when `listed` holds one.
-fn folder_refused(listed: Option<Listed>, folder: &str, refused: MxvFailure) -> crumbkit::Error {
+/// Returns the failure `refused` of the repository at the place `index`,
+/// which cannot take its folder, with the step that fits a `--from` when
+/// `listed` holds one.
+fn folder_refused(listed: Option<Listed>, index: usize, refused: MxvFailure) -> crumbkit::Error {
     match listed {
-        Some(listed) => listed.folder_refused(folder, refused).into(),
+        Some(listed) => listed.folder_refused(index, refused).into(),
         None => refused.into(),
     }
 }

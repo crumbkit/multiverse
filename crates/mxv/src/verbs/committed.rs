@@ -76,18 +76,12 @@ impl Listed {
         )
     }
 
-    /// Returns the failure `refused` of the repository that cannot take the
-    /// folder `folder`. The last repository with the folder is the one that
-    /// mxv refused, and the `--from` repository when no listed one has it.
-    pub(super) fn folder_refused(self, folder: &str, refused: MxvFailure) -> ListedFolder {
-        let place = self.origins.iter().rposition(|origin| {
-            origin
-                .folder()
-                .is_some_and(|name| name.eq_ignore_ascii_case(folder))
-        });
+    /// Returns the failure `refused` of the repository at the place `index`
+    /// of [`Listed::repos`], which cannot take its folder.
+    pub(super) fn folder_refused(self, index: usize, refused: MxvFailure) -> ListedFolder {
         ListedFolder {
             refused,
-            index: place.map_or(0, |place| place.saturating_add(1)),
+            index,
             given: self.given,
         }
     }

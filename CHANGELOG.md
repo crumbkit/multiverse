@@ -33,6 +33,8 @@ workspace may need to act on.
 
 ### Changed
 
+- multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
+  field `index`, the place of the refused repository.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
   symbolic link below its checkout leads one of its `write` paths to another
   place. The failure names both paths. Remove the link, or name the real path
