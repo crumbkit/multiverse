@@ -12,7 +12,7 @@ use super::unfinished::{Partly, list_left, parts};
 use super::{PERMISSIONS_NOT_GRANTED, RunFailure, SECRET_NOT_GRANTED};
 use crate::caller::grant_allows;
 use crate::failures::{GRANTS_BUSY, shown};
-use crate::grants::{Asked, in_quotes};
+use crate::grants::{Asked, Waits, in_quotes};
 use crate::processes::before_builds::wanted;
 use crate::question::seen;
 
@@ -29,6 +29,9 @@ pub(crate) struct Start<'a> {
 /// What the units of a refused command need and no person granted.
 #[derive(Debug)]
 pub(crate) struct Lacking {
+    /// One short line for each thing that no person granted, as the question
+    /// prints them, which the message holds.
+    pub(crate) lines: Vec<String>,
     /// One sentence for each unit that asks for more permissions, in plain
     /// words.
     pub(crate) asks: Vec<String>,
@@ -38,27 +41,28 @@ pub(crate) struct Lacking {
 }
 
 impl RunFailure {
-    /// Returns the failure of the workspace `workspace`, whose units ask
-    /// for what `ask` names, which no person granted, and read what `secrets`
-    /// names, which no person approved either. `declined` says that
+    /// Returns the failure of the workspace `workspace`, whose units wait for
+    /// the permissions and secrets of `waits`, which no person granted.
+    /// `declined` says that
     /// a person at a terminal answered something other than yes, and
-    /// `start` is the command that asks again.
+    /// `start` is the command that asks again. The person who declined read the
+    /// secrets in the question, so the failure names none then.
     pub(crate) fn not_granted(
         workspace: &str,
-        ask: &multiverse::PermissionAsk,
-        secrets: Option<&multiverse::SecretAsk>,
+        waits: &Waits,
         declined: bool,
         start: Start<'_>,
     ) -> Self {
         Self::PermissionsNotGranted {
             workspace: workspace.to_owned(),
-            repository: ask.repository().to_owned(),
-            paths: ask.paths().to_vec(),
+            repository: waits.repository().to_owned(),
+            paths: waits.paths().to_vec(),
             lacking: Box::new(Lacking {
-                asks: ask.growth().sentences(),
-                secrets: secrets
-                    .into_iter()
-                    .flat_map(multiverse::SecretAsk::secrets)
+                lines: waits.lines(),
+                asks: waits.sentences(),
+                secrets: waits
+                    .secrets()
+                    .filter(|_| !declined)
                     .map(|asked| format!("{} reads {}", asked.consumer, wanted(asked)))
                     .collect(),
             }),
@@ -74,7 +78,7 @@ pub(super) fn fmt_not_granted(
     formatter: &mut fmt::Formatter<'_>,
     repository: &str,
     paths: &[PathBuf],
-    Lacking { asks, secrets }: &Lacking,
+    lacking: &Lacking,
     declined: bool,
 ) -> fmt::Result {
     let repository = in_quotes(repository);
@@ -88,17 +92,9 @@ pub(super) fn fmt_not_granted(
     } else {
         write!(
             formatter,
-            "the repository {repository} ({}) asks for permissions that no person has granted, so mxv started, stopped and ran nothing: {}",
+            "the repository {repository} ({}) asks for access that only a person can grant, so mxv started, stopped and ran nothing: {}",
             paths.join(", "),
-            crate::question::joined(asks, "; ")
-        )?;
-        if secrets.is_empty() {
-            return Ok(());
-        }
-        write!(
-            formatter,
-            "; no person approved these secrets either: {}",
-            crate::question::joined(secrets, "; ")
+            crate::question::joined(&lacking.lines, "; ")
         )
     }
 }

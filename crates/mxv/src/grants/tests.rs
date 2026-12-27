@@ -3,6 +3,7 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+use crate::question::Question;
 use crate::question::ending::Screen;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -226,6 +227,11 @@ impl Place {
     }
 }
 
+/// Returns what a person who types `d` at `question` reads.
+fn detailed(question: Question) -> String {
+    question.detailed.unwrap()
+}
+
 #[test]
 fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_nothing() {
     let place = Place::new();
@@ -267,14 +273,10 @@ fn one_yes_grants_every_listed_repository_and_each_up_then_asks_nothing() {
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.contains("These 3 repositories ask for these permissions, which a yes grants in every workspace of each repository, later ones included:"),
+        prompt.starts_with("3 repositories ask for access that leaves their workspaces:\n\n  \"mail\", for mail\n    web would run outside the sandbox, with everything your account can reach\n  \"search\", for search\n    api writes \"target\", which git could not check\n  \"web\", for shop\n"),
         "{prompt}"
     );
-    assert!(
-        prompt.contains("In short:\n  web of \"mail\", outside the sandbox\n  web of \"web\", outside the sandbox\n  api of \"search\", in the sandbox\n2 of 3 units would run outside the sandbox.\nGrant all of them?"),
-        "{prompt}"
-    );
-    assert!(prompt.ends_with("Grant all of them? [y/N] "), "{prompt}");
+    assert!(prompt.ends_with("\n\nA yes covers every workspace of each repository, later ones too.\nType d for details.\nGrant all of this? [y/N] "), "{prompt}");
     assert_eq!(place.grant_files().len(), 3);
     for name in ["shop", "search", "mail"] {
         assert!(place.covered(name), "{name}");
@@ -317,15 +319,9 @@ fn two_workspaces_of_one_repository_appear_once_and_share_the_written_grant() {
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.contains("This repository asks for these permissions, which a yes grants in every workspace of the repository, later ones included:"),
+        prompt.starts_with("\"web\" asks for access that leaves its workspace:\n\n  web would run outside the sandbox, with everything your account can reach\n  api writes \"target\", which git could not check\n\nA yes covers every workspace of \"web\", later ones too. Type d for details.\nGrant this? [y/N] "),
         "{prompt}"
     );
-    assert_eq!(
-        prompt.matches("\"web\" (\"/nowhere/web\")").count(),
-        1,
-        "{prompt}"
-    );
-    assert!(prompt.contains("for shop and shop-2"), "{prompt}");
     assert_eq!(place.grant_files().len(), 1);
     assert!(place.covered("shop"));
     assert!(place.covered("shop-2"));
@@ -391,7 +387,7 @@ fn grant_saves_each_missing_stable_id_before_it_asks_and_writes_no_grant_on_no()
     let (code, prompt) = place.grant_all(true, "n\n");
 
     assert_eq!(code.as_deref(), Some("mxv::permissions::not_granted"));
-    assert!(prompt.contains("\"web\" (\"/nowhere/web\")"), "{prompt}");
+    assert!(prompt.starts_with("\"web\" asks for "), "{prompt}");
     let saved = place
         .store()
         .read(&"shop".parse().unwrap())
@@ -530,7 +526,7 @@ fn grant_that_writes_every_listed_repository_reports_that_it_granted_them() {
 }
 
 #[test]
-fn the_listing_lines_up_the_workspaces_of_each_repository_without_a_comma() {
+fn the_listing_names_the_workspaces_of_each_repository_beside_its_name() {
     let place = Place::new();
     place.workspace("search", "search", WRITES_TARGET);
     place.workspace("shop", "web", UNSANDBOXED);
@@ -540,11 +536,13 @@ fn the_listing_lines_up_the_workspaces_of_each_repository_without_a_comma() {
     let text = GrantList::new(listed, false, &Selected::All).to_string();
 
     assert!(
-        text.contains("  \"search\" (\"/nowhere/search\")  workspace search\n"),
+        text.contains(
+            "  \"search\", workspace search\n    api writes \"target\", which git could not check\n"
+        ),
         "{text}"
     );
     assert!(
-        text.contains("  \"web\" (\"/nowhere/web\")        workspaces shop, shop-2\n"),
+        text.contains("  \"web\", workspaces shop, shop-2\n    web would run outside the sandbox, with everything your account can reach\n"),
         "{text}"
     );
 }
@@ -559,8 +557,8 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
         "its manifest says \u{1b}[2J".to_owned(),
     ));
 
-    let one = question(Screen::TESTED, &listed.repositories[0]);
-    let batch = batch_question(Screen::TESTED, &listed);
+    let one = detailed(question(Screen::TESTED, &listed.repositories[0]));
+    let batch = detailed(batch_question(Screen::TESTED, &listed));
 
     for text in [&one, &batch] {
         assert!(!text.contains('\u{1b}'), "{text:?}");
@@ -577,19 +575,21 @@ fn the_questions_print_a_zero_width_space_in_a_repository_folder_as_its_code() {
     let place = Place::new();
     place.workspace_at("shop", "copy", "co\u{200b}py", UNSANDBOXED);
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    let one = question(Screen::TESTED, &listed.repositories[0]);
-    let batch = batch_question(Screen::TESTED, &listed);
+    let one = detailed(question(Screen::TESTED, &listed.repositories[0]));
+    let batch = detailed(batch_question(Screen::TESTED, &listed));
 
-    assert!(
-        one.starts_with(
-            "Repository \"co\\u{200b}py\" (\"/nowhere/co\\u{200b}py\") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n"
-        ),
-        "{one:?}"
-    );
-    assert!(
-        batch.contains("  \"co\\u{200b}py\" (\"/nowhere/co\\u{200b}py\"), for shop"),
-        "{batch:?}"
-    );
+    for text in [&one, &batch] {
+        assert!(
+            text.starts_with(
+                "Repository \"co\\u{200b}py\" (\"/nowhere/co\\u{200b}py\"), workspace shop\n"
+            ),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("\n\"co\\u{200b}py\" asks for access that leaves its workspace:\n"),
+            "{text:?}"
+        );
+    }
 }
 
 #[test]
@@ -601,16 +601,18 @@ fn the_questions_and_the_list_print_a_hostile_write_path_escaped_and_json_keeps_
         "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"co\\u200Bpy\", \"re\\u202Everse\"] }\n",
     );
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    let one = question(Screen::TESTED, &listed.repositories[0]);
-    let batch = batch_question(Screen::TESTED, &listed);
+    let one = detailed(question(Screen::TESTED, &listed.repositories[0]));
+    let batch = detailed(batch_question(Screen::TESTED, &listed));
     let list = GrantList::new(listed, false, &Selected::All);
 
-    for text in [one, batch, list.to_string()] {
+    for text in [&one, &batch, &list.to_string()] {
+        for path in ["co\\u{200b}py", "re\\u{202e}verse"] {
+            let line = format!("api writes \"{path}\", which is not a build folder\n");
+            assert!(text.contains(&line), "{text:?}");
+        }
+    }
+    for text in [one, batch] {
         assert!(text.contains("write to \"co\\u{200b}py\" in"), "{text:?}");
-        assert!(
-            text.contains("write to \"re\\u{202e}verse\" in"),
-            "{text:?}"
-        );
     }
     let json = serde_json::to_value(&list).unwrap();
     let asks = json["repositories"][0]["asks"][0].as_str().unwrap();
@@ -627,17 +629,11 @@ fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
         "its manifest says \"no\"".to_owned(),
     ));
 
-    let one = question(Screen::TESTED, &listed.repositories[0]);
-    let batch = batch_question(Screen::TESTED, &listed);
+    let one = question(Screen::TESTED, &listed.repositories[0]).text;
+    let batch = batch_question(Screen::TESTED, &listed).text;
 
-    assert!(
-        one.contains("Repository \"web\" (\"/nowhere/web\") asks"),
-        "{one}"
-    );
-    assert!(
-        batch.contains("  \"web\" (\"/nowhere/web\"), for shop"),
-        "{batch}"
-    );
+    assert!(one.starts_with("\"web\" asks for "), "{one}");
+    assert!(batch.contains("\n\"web\" asks for "), "{batch}");
     assert!(batch.contains("its manifest says \"no\""), "{batch}");
 }
 

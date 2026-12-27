@@ -9,6 +9,8 @@ workspace may need to act on.
 
 - multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
   field `index`, the place of the refused repository.
+- multiverse: `Granting` holds no routine access, and `Runs::access` returns it
+  beside a `Granting`. `AskedUnit` gains `new`, `writes` and `receives`.
 
 ### Added
 
@@ -27,6 +29,11 @@ workspace may need to act on.
     `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
     origin that is `ChosenBy::Committed` and starts on a new branch an empty base
     and asks it for nothing.
+- `d` at the question of `mxv up`, `restart`, `run` and `grant` prints every
+  detail, with paths, files and the routine permissions, and asks again.
+- `mxv grant --list --verbose` prints the same details for each repository, also
+  for one that waits for nothing. The JSON of `mxv grant` has a new list,
+  `routine`.
 
 ### Changed
 
@@ -53,6 +60,23 @@ workspace may need to act on.
     `ProcessProblem::UndeclaredCompared` and `ProcessProblem::SecretCompared`
     are new. `Phase::left_alone` and `Phase::pending` take the environment
     source.
+- `mxv up`, `mxv restart` and `mxv grant` ask only about access that leaves the
+  workspace: a unit outside the sandbox, a secret, and a write to anything but a
+  build folder. The question takes a few lines and gives the number of the other
+  permissions. A coding agent can start a workspace that needs nothing else.
+  - A repository can now do this without a question, also after a pull: start a
+    new unit in the sandbox, which reads its whole checkout, `.env` included,
+    listens on its own ports, connects to the units and services of the
+    workspace, also to those outside the sandbox, and writes to build folders. A
+    program that it leaves there runs with your rights when you run it outside
+    the sandbox.
+  - A build folder is named `target`, `node_modules`, `dist`, `build` or
+    `.cache`, and git ignores it in the unit's checkout. Your global ignore file
+    does not count. A folder with a tracked file, a link, a path in another
+    repository and a path with a `.git` part ask as before.
+  - A yes records only what the question named. Grants that you gave before stay
+    valid. mxv 0.21.0 can read the new ones, and asks about the other permissions
+    again.
 
 ### Fixed
 

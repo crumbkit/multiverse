@@ -3,7 +3,8 @@
 //!
 //! This module owns mxv's standard streams for these uses (BASE-5).
 
-use crate::question;
+use crate::question::heard::Heard;
+use crate::question::{self, Question};
 
 /// Reports whether mxv's standard input is a terminal, which `mxv exec`
 /// passes to phase so a container's command gets a terminal of its own.
@@ -58,19 +59,45 @@ pub(crate) fn screen() -> question::ending::Screen {
 }
 
 /// Asks `question` on standard error and reads the answer from standard
-/// input, as [`ask_to`] does. Call it only when [`person_can_answer`] is
+/// input, as [`answered`] does. Call it only when [`person_can_answer`] is
 /// true and `output` has no `--no-input`.
-pub(crate) fn ask(output: &mut crumbkit::Run, question: &str) -> bool {
-    let mut sink =
-        crumbkit::Sink::with_input(std::io::sink(), stderr_writer(), stdin_reader(), true);
-    ask_to(output, &mut sink, question)
+pub(crate) fn ask(output: &mut crumbkit::Run, question: impl Into<Question>) -> bool {
+    answered(
+        output,
+        &mut stderr_writer(),
+        &mut stdin_reader(),
+        &question.into(),
+    )
+}
+
+/// Asks `question` on `stderr`, reads one line from `input` and reports whether
+/// it was `y` or `yes`, as [`ask_to`] does. A `d` prints the details of the
+/// question, when it has some, and asks it again. Every other answer is no.
+pub(crate) fn answered(
+    output: &mut crumbkit::Run,
+    stderr: &mut impl std::io::Write,
+    input: &mut impl std::io::BufRead,
+    question: &Question,
+) -> bool {
+    let mut text = &question.text;
+    loop {
+        let mut heard = Heard::new(&mut *input);
+        let mut sink = crumbkit::Sink::with_input(std::io::sink(), &mut *stderr, &mut heard, true);
+        if ask_to(output, &mut sink, text) {
+            return true;
+        }
+        match &question.detailed {
+            Some(detailed) if heard.asks_for_details() => text = detailed,
+            _ => return false,
+        }
+    }
 }
 
 /// Asks `question` through `sink` with crumbkit's `Run::confirm_lines_to`,
 /// which adds ` [y/N] ` and reads one line, and reports whether the answer was
 /// `y` or `yes`. Every failure of the question is no, and so is a dry run,
 /// which reads no input.
-pub(crate) fn ask_to<O, E, I>(
+fn ask_to<O, E, I>(
     output: &mut crumbkit::Run,
     sink: &mut crumbkit::Sink<O, E, I>,
     question: &str,

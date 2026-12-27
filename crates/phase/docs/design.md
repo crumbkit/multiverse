@@ -2173,37 +2173,33 @@ version from a trusted publisher needs no prompt. A program built from your
 own checkout needs none, because you are its publisher.
 
 **What may the app do?** phase stores, for each repository on the machine,
-what each of its host units may do: the sets `write`, `listen`, `connect`
-and `secrets` (names only), or that the unit may run outside the sandbox.
-Before `mxv up` or `mxv restart` builds, stops or starts anything, mxv
+what a person let each of its host units do: the sets `write`, `listen`,
+`connect` and `secrets` (names only), or that the unit may run outside the
+sandbox. Before `mxv up` or `mxv restart` builds, stops or starts anything, mxv
 compares the permissions of the selected units and their dependencies with
-that grant. A unit asks for more when its permissions hold an entry that
-the grant lacks, when the grant says sandboxed and the manifest has no
-`permissions` table, or when the grant has no entry for it because it is
-new. At a terminal, mxv asks before it takes the workspace's lock:
+that grant. mxv first leaves out what is routine, which stays inside the
+workspace: the unit's own `listen` ports, the units and services in `connect`,
+and each write to a folder named `target`, `node_modules`, `dist`, `build` or
+`.cache` that git ignores in the unit's checkout. Routine access is never asked
+about and never written to a grant. Of the rest, a unit asks when the grant
+lacks it. At a terminal, mxv asks before it takes the workspace's lock:
 
 ```text
-Repository "multiverse" ("~/Code/crumbverse/multiverse") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:
-  api, a new unit:
-    write to "target" in its checkout
-    listen on the port api
-    connect to store
-    receive the secret STRIPE_KEY
-  worker, a new unit:
-    run outside the sandbox, with everything your account can reach
-  web, more than it was granted:
-    write to "/tmp/cache"
-In short:
-  worker, outside the sandbox
-  api, in the sandbox
-  web, in the sandbox
-1 of 3 units would run outside the sandbox.
-Grant them? [y/N]
+"shop" asks for access that leaves its workspace:
+
+  worker would run outside the sandbox, with everything your account can reach
+  api reads STRIPE_KEY from "op://shop/stripe/key" in 1password
+  web writes "data", which is not a build folder
+
+9 routine permissions inside the workspace need no yes.
+A yes covers every workspace of "shop", later ones too. Type d for details.
+Grant this? [y/N]
 ```
 
-The lines after `In short:` fit the terminal. With more than ten units, or when
-they do not fit, they name the first few and say how many more the list holds. A
-yes adds what the list names to the grant, and the command goes on. Any
+`d` prints every unit with its paths, files and routine access, and asks again. A
+question that does not fit the terminal prints those details first and ends with
+the numbers and the first units outside the sandbox. A
+yes adds what the question named to the grant, and the command goes on. Any
 other answer ends the command with nothing changed. Without a terminal, or
 with `--no-input`, the command fails with `mxv::permissions::not_granted`,
 which carries the same list and whose recovery is `mxv up` run by a person

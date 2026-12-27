@@ -379,7 +379,10 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
             repository: owned(text),
             paths: vec![text.into()],
             lacking: Box::new(Lacking {
-                asks: vec![owned("web, a new unit, asks to connect to db")],
+                lines: vec![owned(
+                    "web reads TOKEN from \"op://acme/web/token\" in 1password",
+                )],
+                asks: vec![owned("web, nothing granted before, asks to connect to db")],
                 secrets: vec![owned(
                     "web reads TOKEN from \"op://acme/web/token\" in 1password",
                 )],

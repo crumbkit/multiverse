@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use multiverse::Error;
 
+use super::list::RoutineAs;
 use super::secret_tests::{SANDBOXED, URL, spec, two_sets};
 use super::tests::{Place, UNSANDBOXED};
 use super::waits::Approval;
@@ -28,19 +29,21 @@ fn a_secret_that_only_the_later_set_requires_has_a_line_of_its_own_and_counts() 
     );
 
     let list = place.listed().to_string();
-    let prompt = batch_question(Screen::TESTED, &place.waiting());
+    let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
 
     for text in [&list, &prompt] {
         let lines: Vec<&str> = text.lines().filter(|line| line.contains(URL)).collect();
         assert_eq!(lines.len(), 2, "{text}");
-        assert!(lines[0].ends_with("; it starts without it"), "{text}");
-        assert!(lines[1].ends_with("\" says"), "{text}");
         assert!(!text.contains("listed above for"), "{text}");
     }
-    assert!(
-        prompt.contains("a yes lets mxv read 2 secrets."),
-        "{prompt}"
-    );
+    let details = place.listed().showing(RoutineAs::Details).to_string();
+    let says: Vec<&str> = details
+        .lines()
+        .filter(|line| line.contains(" says"))
+        .collect();
+    assert_eq!(says.len(), 2, "{details}");
+    assert!(says[0].ends_with("; it starts without it"), "{details}");
+    assert!(says[1].ends_with("\" says"), "{details}");
 }
 
 #[test]
@@ -55,6 +58,9 @@ fn each_secret_of_a_unit_outside_the_sandbox_says_so_when_the_last_lines_leave_t
     }
     place.workspace("cart", "shop", &manifest);
     place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
+    for unit in &units {
+        write(place.file("cart", "shop", &format!("{unit}.toml")), "");
+    }
     place.grant_permissions();
     for unit in &units {
         let reference = format!("op://acme-staging/shop/{unit}");
@@ -64,17 +70,34 @@ fn each_secret_of_a_unit_outside_the_sandbox_says_so_when_the_last_lines_leave_t
         );
     }
 
-    let prompt = batch_question(Screen::TESTED, &place.waiting());
+    let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
     let list = place.listed();
 
-    assert!(prompt.contains(" of them outside the sandbox, which the list above names"));
-    for text in [&prompt, &list.to_string()] {
-        for unit in &units {
-            let line = format!("    {unit}, outside the sandbox, reads KEY from ");
-            assert!(text.contains(&line), "{line}: {text}");
-        }
-        assert!(text.contains("    api reads DATABASE_URL from "), "{text}");
+    // The question is longer than the screen, so the details stand above its end.
+    let (above, end) = prompt.split_once(". In short:\n").unwrap();
+    let end = end.replace("\n  ", " ");
+    assert!(
+        end.starts_with("  11 of 12 units run outside the sandbox: unit-"),
+        "{end}"
+    );
+    assert!(
+        end.contains(" and 6 more, which the list above names a yes lets mxv read 12 secrets\n"),
+        "{end}"
+    );
+    let text = list.to_string();
+    for unit in &units {
+        let line = format!("    {unit}, outside the sandbox, reads KEY from ");
+        assert!(text.contains(&line), "{line}: {text}");
+        let heading = format!(
+            "\n  {unit}, outside the sandbox, more than it was granted:\n    read KEY from "
+        );
+        assert!(above.contains(&heading), "{heading}: {above}");
     }
+    assert!(text.contains("    api reads DATABASE_URL from "), "{text}");
+    assert!(
+        above.contains("\n  api, more than it was granted:\n    read DATABASE_URL from "),
+        "{above}"
+    );
     let rows = serde_json::to_value(&list).unwrap();
     for row in rows["repositories"][0]["secrets"].as_array().unwrap() {
         assert_eq!(row["outside_sandbox"], row["unit"] != "api", "{row}");
@@ -96,7 +119,8 @@ fn the_line_of_secrets_listed_above_names_their_units_and_marks_those_outside_th
     }
 
     let list = place.listed().to_string();
-    let prompt = batch_question(Screen::TESTED, &place.waiting());
+    let tall = Screen::of(Some((80, 60)));
+    let prompt = batch_question(tall, &place.waiting()).text;
 
     for text in [list, prompt] {
         assert!(
@@ -135,13 +159,15 @@ fn one_name_from_two_files() -> Place {
 }
 
 #[test]
-fn the_last_lines_leave_out_a_unit_outside_the_sandbox_whose_permissions_the_list_lacks() {
+fn the_question_leaves_out_a_unit_outside_the_sandbox_whose_permissions_the_ask_lacks() {
     let place = one_name_from_two_files();
 
-    let prompt = batch_question(Screen::TESTED, &place.waiting());
+    let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
 
-    assert!(prompt.contains("for cart and cart2"), "{prompt}");
-    assert!(prompt.contains("write to \"target\""), "{prompt}");
+    assert!(
+        prompt.contains("  shop-api writes \"target\", "),
+        "{prompt}"
+    );
     assert!(!prompt.contains("outside the sandbox"), "{prompt}");
 }
 
@@ -153,35 +179,29 @@ fn two_units_of_one_name_each_have_their_own_mark_in_both_orders_of_the_workspac
             place.secrets(name, "shop", &[("DATABASE_URL", URL, true)]);
         }
 
-        let prompt = batch_question(Screen::TESTED, &place.waiting());
+        let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
         let list = place.listed();
 
-        for text in [&prompt, &list.to_string()] {
-            for (name, unit) in [
-                (checkout, "shop-api"),
-                (own, "shop-api, outside the sandbox,"),
-            ] {
-                let file = place.file(name, "shop", "starmap.toml");
-                let line = format!(
-                    "    {unit} reads DATABASE_URL from \"{URL}\" in 1password, as \"{}\" says",
-                    file.display()
-                );
+        let details = batch_question(Screen::TESTED, &place.waiting());
+        let details = details.detailed.unwrap();
+        for unit in ["shop-api", "shop-api, outside the sandbox,"] {
+            let line = format!("  {unit} reads DATABASE_URL from \"{URL}\" in 1password\n");
+            for text in [&prompt, &list.to_string()] {
                 assert_eq!(text.matches(&line).count(), 1, "{line}: {text}");
             }
         }
-        for entry in [
-            "In short:\n  shop-api of \"billing+shop\", outside the sandbox, reads 1 secret\n",
-            "  shop-api of \"billing+shop\", in the sandbox, reads 1 secret\n",
-            // The yes lets the unit leave the sandbox only when its request
-            // stands first, because the merge drops the second one.
-            if own == "cart" {
-                "1 of 3 units would run outside the sandbox, and a yes lets mxv read 2 secrets."
-            } else {
-                "1 of 3 units runs outside the sandbox, and a yes lets mxv read 2 secrets."
-            },
-        ] {
-            assert!(prompt.contains(entry), "{checkout}: {prompt}");
+        for name in [checkout, own] {
+            let file = place.file(name, "shop", "starmap.toml");
+            let line = format!("      \"{}\" says\n", file.display());
+            assert_eq!(details.matches(&line).count(), 1, "{line}: {details}");
         }
+        // The yes lets the unit leave the sandbox only when its request stands
+        // first, because the merge drops the second one.
+        assert_eq!(
+            prompt.contains("  shop-api would run outside the sandbox, "),
+            own == "cart",
+            "{checkout}: {prompt}"
+        );
         let rows = serde_json::to_value(&list).unwrap();
         for row in rows["repositories"][0]["secrets"].as_array().unwrap() {
             let outside = row["file"].as_str().unwrap().contains(&format!("/{own}/"));
@@ -303,18 +323,10 @@ fn a_secret_that_two_asks_hold_is_printed_counted_and_written_once() {
         } else {
             ""
         };
-        let start = format!("    {unit}{mark} reads {variable} from \"{reference}\" in ");
+        let start = format!("  {unit}{mark} reads {variable} from \"{reference}\" in ");
         let count = lines.iter().filter(|line| line.starts_with(&start)).count();
         assert_eq!(count, 1, "{start}: {prompt}");
     }
-    assert!(
-        prompt.contains("a yes lets mxv read 4 secrets."),
-        "{prompt}"
-    );
-    assert!(
-        prompt.contains("  billing-jobs of \"billing+shop\", in the sandbox, reads 2 secrets\n"),
-        "{prompt}"
-    );
     assert!(
         place
             .waiting()
@@ -383,7 +395,7 @@ fn the_names_are_right_when_the_question_shows_the_granted_secrets_as_listed_abo
     );
     let key = "op://acme-staging/shop/one";
     place.secrets("check", "shop", &[("API_KEY", key, true)]);
-    let prompt = batch_question(Screen::TESTED, &place.waiting());
+    let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
     assert!(
         prompt.contains("and the 2 secrets listed above for \"audit+billing+shop\": 1 for billing-jobs; 1 for shop-api\n"),
         "{prompt}"
