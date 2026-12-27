@@ -82,27 +82,27 @@ impl Workspaces<Git> {
                 path: found.shown(),
             });
         };
-        let (mirror, url, base) = self.origin_of(&found, mirrors)?;
+        let (mirror, address, base) = self.origin_of((&found, repo.chosen_by), mirrors)?;
         let branch = match base {
             Some(base) => {
                 let branch = default_branch(&base);
                 let _lock = self.lock_mirror(&mirror)?;
                 self.backend.prepare_mirror(&mirror)?;
-                self.backend.fetch_mirror(&mirror, &url, &branch)?;
+                self.backend.fetch_mirror(&mirror, &address, &branch)?;
                 branch
             }
-            None => default_branch(&self.origin_base(&mirror, &url, Mode::Change)?),
+            None => default_branch(&self.origin_base(&mirror, &address, Mode::Change)?),
         };
         // Another command can move the branch from here on, so the file is
         // read from the commit that the result names.
         let commit = self
             .backend
             .resolve_commit(RefHolder::Mirror(&mirror), &format!("refs/heads/{branch}"))?
-            .ok_or_else(|| no_branch(&mirror, &url))?;
+            .ok_or_else(|| no_branch(&mirror, &address.url))?;
         let names = self.host.manifest_names();
         let file = CommittedFile {
             origin: match &found {
-                Found::Repository(_) => url.url().to_string(),
+                Found::Repository(_) => address.url.url().to_string(),
                 Found::Origin { origin, .. } => origin.to_string(),
             },
             commit,

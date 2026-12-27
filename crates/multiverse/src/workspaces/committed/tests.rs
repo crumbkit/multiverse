@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::{CommittedFile, CommittedRepos};
+use crate::address::ChosenBy;
 use crate::git::Git;
 use crate::manifest::ManifestProblem;
 use crate::mirror::RepoOrigin;
@@ -57,7 +58,7 @@ impl Setup {
     fn both(&self) -> [(Repo, String); 2] {
         let origin = git(&self.fixture.clone, &["remote", "get-url", "origin"]);
         let url = format!("file://{}", self.fixture.origin.display());
-        let named = Repo::of(RepoSource::from_argument(&url).unwrap());
+        let named = Repo::of(RepoSource::from_argument(&url).unwrap(), ChosenBy::Person);
         [
             (Repo::new(&self.fixture.clone), origin.trim().to_owned()),
             (named, url),
@@ -196,5 +197,5 @@ fn a_dry_run_plans_a_listed_origin_without_asking_it_and_asks_a_named_one() {
         .map(|checkout| (checkout.name.as_str(), checkout.base.as_str()))
         .collect();
     assert_eq!(bases, [("app", "refs/remotes/origin/main"), ("auth", "")]);
-    assert!(plan(Repo::of(RepoSource::Origin(origin))).is_err());
+    assert!(plan(Repo::of(RepoSource::Origin(origin), ChosenBy::Person)).is_err());
 }

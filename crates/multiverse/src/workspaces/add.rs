@@ -158,6 +158,7 @@ impl<B: Backend> Workspaces<B> {
         let before = workspace.clone();
         let placed = Placed {
             found: repository,
+            chosen_by: repo.chosen_by,
             folder,
             start: repo.start.clone(),
             listed: repo.listed,
@@ -205,9 +206,9 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<AddOutcome, Error> {
         let (leftover, fetch, _) = &made;
         let finished = matches!(leftover, Leftover::Finished(_));
-        let mut listing = self.listing(&before, stopped, &fetch.url)?;
+        let mut listing = self.listing(&before, stopped, &fetch.address.url)?;
         if stopped.is_some() {
-            let next = self.written_agents_from(&workspace, &fetch.url)?;
+            let next = self.written_agents_from(&workspace, &fetch.address.url)?;
             if let Some(next) = next.first() {
                 listing.take_back_stopped(next)?;
             }

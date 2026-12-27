@@ -971,7 +971,7 @@ fn a_needs_repository_url_with_a_password_is_refused_and_never_reaches_the_failu
 }
 
 #[test]
-fn a_needs_repository_ssh_url_keeps_its_user_name_in_the_recovery() {
+fn a_needs_repository_url_keeps_its_user_name_and_is_added_by_its_short_form_or_its_need() {
     let setup = Setup::new();
     setup.harness(
         &needs_of(&[("ledger-http", "ssh://git@github.com/acme/ledger")]),
@@ -987,11 +987,16 @@ fn a_needs_repository_ssh_url_keeps_its_user_name_in_the_recovery() {
         document["fields"]["binds"][0]["repo"], "ssh://git@github.com/acme/ledger",
         "{document}"
     );
-    let (exit, stderr) = setup.text(&["up", "-w", "drive"]);
-    assert_ne!(exit, 0, "{stderr}");
-    assert!(
-        stderr.contains("`mxv add --workspace drive --repo ssh://git@github.com/acme/ledger`"),
-        "{stderr}"
+    let run = |call: &str| serde_json::json!({"kind": "run", "call": call});
+    assert_eq!(
+        document["recovery"],
+        run("mxv add --workspace drive --repo github.com/acme/ledger"),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"],
+        serde_json::json!([run("mxv add --workspace drive --needed")]),
+        "{document}"
     );
 }
 

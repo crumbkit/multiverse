@@ -50,26 +50,28 @@ impl RepoOrigin {
 }
 
 impl<B: Backend> Workspaces<B> {
-    /// Returns the repository or the origin whose `new` makes the mirror of
-    /// `checkout` again, because it has that mirror: the person's repository
-    /// that the clone was made from, or else the clone's own origin. It
-    /// returns `None` for a worktree, and when neither names an origin with
-    /// that mirror, as after the person gave the repository another origin.
+    /// Returns the path of the repository whose `new` makes the mirror of
+    /// `checkout` again, because its origin has that mirror: the repository
+    /// that the clone was made from, or else the clone itself. A `new` of the
+    /// clone fetches from the clone's own origin and records no address. It
+    /// returns `None` for a worktree, and when neither has an origin with that
+    /// mirror, as after the person gave the clone another origin too.
     #[must_use]
     pub fn repo_of_mirror(&self, checkout: &Checkout) -> Option<PathBuf> {
         let (mirror, mirrors) = (checkout.mirror()?, self.mirrors.as_deref()?);
-        let origin_of = |repository: &Path| {
-            let remote = self.backend.origin_url(repository).ok()?;
-            Origin::of(remote, repository).filter(|origin| mirrors.join(&origin.key) == mirror)
+        let has_mirror = |repository: &Path| {
+            self.backend
+                .origin_url(repository)
+                .ok()
+                .and_then(|remote| Origin::of(remote, repository))
+                .is_some_and(|origin| mirrors.join(&origin.key) == mirror)
         };
         if let Some(source) = checkout.working_source()
             && let Ok(repository) = self.backend.repository(source)
-            && origin_of(&repository.root).is_some()
+            && has_mirror(&repository.root)
         {
             return Some(source.to_path_buf());
         }
-        let origin = origin_of(&checkout.path)?;
-        let origin = RepoOrigin::parse(&origin.url.url().to_string()).ok()?;
-        (origin.mirror_in(mirrors) == mirror).then(|| PathBuf::from(origin.to_string()))
+        has_mirror(&checkout.path).then(|| checkout.path.clone())
     }
 }

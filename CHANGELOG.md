@@ -10,6 +10,12 @@ workspace may need to act on.
 - multiverse: `Walk::clash` takes a function that says why the workspace
   refuses a folder, such as the new `Workspaces::provider_folder`, in place of
   the checkouts' folders.
+- multiverse: `Backend::fetch_mirror` takes an `Address`, a URL with who chose
+  it, in place of the URL. `Repo` has the new field `chosen_by`, and `Repo::of`
+  takes it. `Address` and `ChosenBy` are new.
+- multiverse: `ListsCheckouts` needs the new method `superproject`, and
+  `Workspaces::repo_of_mirror` returns a path in place of an origin.
+  `RepoOrigin::short_form` and `short_form_of_mirror` are new.
 - multiverse: `Repo` has the new field `listed`. `Repo::of` and `Repo::new` set it
   to `false`.
 
@@ -35,6 +41,25 @@ workspace may need to act on.
 
 ### Changed
 
+- Only you set the address that mxv records for a repository, which the short
+  form, such as `--repo github.com/acme/app`, is fetched from: with the URL of a
+  `--repo`, or with the origin of your own repository that `--repo` names by its
+  path. When none is recorded, your `--repo` in the short form records the SSH
+  address that it used. To set it again, run `mxv new` or `mxv add` once with the full URL.
+  - An origin that a committed file names, such as the `repo` of a need, is
+    fetched from the recorded address, which its clone gets as `origin`. Without
+    one, mxv uses the address in the file and records nothing.
+  - `mxv restore --from-origin`, and a `--repo` that names a workspace's
+    checkout or a submodule by its path, record nothing.
+  - The steps that mxv prints give a need's origin in the short form. When it
+    has none, `mxv up` names `mxv add --needed`, and the other steps leave the
+    repository to you. When a need gives a URL, `mxv up` names both.
+  - `--repo` takes only a directory of a repository that has a `.git`, a git
+    worktree or a submodule. mxv refuses a directory whose files only have the
+    layout of a git directory, with `mxv::repository::not_found`, and also a
+    repository whose `core.worktree` names a folder without a `.git`.
+  - When a clone's mirror is gone and no repository of yours has it, `mxv
+    archive` names the clone's path in its `mxv new` step.
 - multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
   field `index`, the place of the refused repository.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a

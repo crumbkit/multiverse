@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::address::Address;
 use crate::error::Error;
 use crate::host::Host;
 use crate::repo_url::GitRemote;
@@ -196,20 +197,19 @@ pub trait Backend: ListsCheckouts {
     /// made, and the failure of the init or the config.
     fn prepare_mirror(&self, mirror: &Path) -> Result<(), Error>;
 
-    /// Fetches every branch and tag of the origin `url` into the bare `mirror`,
-    /// deletes the mirror's branches that the origin no longer has, and points
-    /// the mirror's `HEAD` at its branch `default`. The fetch uses the person's
-    /// own git config, so a credential helper answers as it does for any other
-    /// fetch. It records the [`RepoUrl`](crate::RepoUrl) of `url` in the
-    /// mirror's config as `mxv.origin`, with the user name of an SSH URL and
-    /// never a password, which [`Backend::mirror_origin`] reads.
+    /// Fetches every branch and tag of the origin at `from` into the bare
+    /// `mirror`, deletes the mirror's branches that the origin no longer has,
+    /// and points the mirror's `HEAD` at its branch `default`. The fetch uses
+    /// the person's own git config, so a credential helper answers as usual.
+    /// It records an address that the person chose, and no other, for
+    /// [`Backend::mirror_origin`], without a password.
     ///
     /// # Errors
     ///
     /// Returns [`Error::SshRefused`] when ssh refuses to connect to an SSH
     /// origin, [`Error::MirrorFetchFailed`] when the fetch fails otherwise,
     /// and the failure of setting `HEAD`.
-    fn fetch_mirror(&self, mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error>;
+    fn fetch_mirror(&self, mirror: &Path, from: &Address, default: &str) -> Result<(), Error>;
 
     /// Lists the branches of the origin at `url`, its default branch, and the
     /// commit at the head of its pull request `pull_request`, if given. It
@@ -225,7 +225,7 @@ pub trait Backend: ListsCheckouts {
         pull_request: Option<std::num::NonZeroU64>,
     ) -> Result<OriginHeads, Error>;
 
-    /// Returns the URL that the bare `mirror` last fetched from, as
+    /// Returns the URL that the person last chose for the bare `mirror`, as
     /// [`Backend::fetch_mirror`] records it in the mirror's config: an SSH
     /// URL keeps its user name and loses only a password, and every other URL
     /// loses both. Returns `None` for a mirror that is not there or has no URL.

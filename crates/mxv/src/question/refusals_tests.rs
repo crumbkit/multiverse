@@ -136,7 +136,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
     refusals! {
         structs {
             Unreachable { origin, consumer, need, reason = told(), given = given(&["--needed"]) }
-            SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
+            SharedFolder { folder, first, second, repo = Some(unusual()), given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
             Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] } }
             StartFailure { index = 0, origin = none(), reason = named(UNUSUAL), given = given_new(&["--repo", UNUSUAL]) }
             NoTable { origin, commit = made("0123"), empty = false, given = given_listed(&[UNUSUAL], &[]) }
@@ -211,8 +211,9 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Busy { granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] }, path, call = GrantCall::All }
         }
         NeededFolder {
-            Checkout { repository, folder, given = given(&["--needed"]) } Path { repository, folder, given = given(&["--needed"]) }
-            Invalid { repository, folder, reason = told(), given = given(&["--needed"]) }
+            Checkout { repository, repo = Some(unusual()), folder, given = given(&["--needed"]) }
+            Path { repository, repo = Some(unusual()), folder, given = given(&["--needed"]) }
+            Invalid { repository, repo = Some(unusual()), folder, reason = told(), given = given(&["--needed"]) }
         }
         RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } }
         NeedsFailure { NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = none() } }

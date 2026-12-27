@@ -445,6 +445,7 @@ fn a_checkout_folder_named_deadband_workspace_is_refused() {
                 start: None,
                 listed: false,
                 source: crate::workspaces::RepoSource::Path(setup.web.clone.clone()),
+                chosen_by: crate::ChosenBy::Person,
                 folder: Some(".deadband-workspace".to_owned()),
             },
             Mode::Change,

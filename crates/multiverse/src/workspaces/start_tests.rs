@@ -74,7 +74,10 @@ fn pull(number: u64) -> Start {
 /// repository of the person's holds.
 fn origin_of(fixture: &Fixture) -> Repo {
     let url = format!("file://{}", fixture.origin.display());
-    Repo::of(RepoSource::from_argument(url).unwrap())
+    Repo::of(
+        RepoSource::from_argument(url).unwrap(),
+        crate::ChosenBy::Person,
+    )
 }
 
 fn outcome(setup: &Setup, text: &str, repos: &[Repo], mode: Mode) -> NewOutcome {
@@ -487,6 +490,7 @@ fn a_branch_that_another_fetch_drops_after_the_check_fails_the_clone() {
     push_branch(&setup.api, "login");
     let placed = Placed {
         found: setup.workspaces.found(&on_login(&setup)).unwrap(),
+        chosen_by: crate::ChosenBy::Person,
         folder: "api".to_owned(),
         start: Some(on("login")),
         listed: false,
@@ -503,7 +507,7 @@ fn a_branch_that_another_fetch_drops_after_the_check_fails_the_clone() {
         .unwrap();
     git(&setup.api.origin, &["update-ref", "-d", "refs/heads/login"]);
     let mirror = checkout.mirror().unwrap().to_path_buf();
-    Git.fetch_mirror(&mirror, &fetch.url, "main").unwrap();
+    Git.fetch_mirror(&mirror, &fetch.address, "main").unwrap();
     fs::create_dir_all(setup.root.join("triage")).unwrap();
     let error = setup
         .workspaces
