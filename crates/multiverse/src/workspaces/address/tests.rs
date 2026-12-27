@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use super::in_submodule;
 use crate::address::ChosenBy;
 use crate::backend::Backend as _;
 use crate::git::Git;
@@ -201,6 +200,66 @@ fn a_checkout_of_a_workspace_named_by_its_path_leaves_the_recorded_address() {
     assert_eq!(setup.recorded(), None);
 }
 
+/// Adds the origin of `setup` as the submodule `vendor` of the checkout at
+/// `holder`, and returns the submodule's directory.
+fn submodule(setup: &Setup, holder: &Path) -> PathBuf {
+    let url = setup.url();
+    let words = ["submodule", "--quiet", "add", &url, "vendor"];
+    let allowed = ["-c", "protocol.file.allow=always"];
+    git(holder, &[&allowed[..], &words].concat());
+    holder.join("vendor")
+}
+
+#[test]
+fn a_submodule_named_by_its_path_leaves_the_recorded_address() {
+    let holder = fixture();
+    let root = holder.dir.path().canonicalize().unwrap();
+    git(&root, &["clone", "--quiet", "--bare", "origin.git", "bare"]);
+    git(
+        &root.join("bare"),
+        &["worktree", "add", "--quiet", "../beside"],
+    );
+    let separate = ["clone", "--quiet", "--separate-git-dir", "git-dir"];
+    git(&root, &[&separate[..], &["origin.git", "apart"]].concat());
+
+    for checkout in ["app", "beside", "apart"] {
+        let setup = Setup::new();
+        let vendor = submodule(&setup, &root.join(checkout));
+        let worktree = root.join(format!("{checkout}-vendor"));
+        git(
+            &vendor,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                worktree.to_str().unwrap(),
+            ],
+        );
+        for (name, path) in [("one", vendor), ("two", worktree)] {
+            let made = setup.create(name, RepoSource::Path(path), ChosenBy::Person);
+            assert_eq!(origin_of(&made), setup.url(), "{checkout} {name}");
+            assert_eq!(setup.recorded(), None, "{checkout} {name}");
+        }
+    }
+}
+
+#[test]
+fn a_repository_below_a_folder_named_modules_is_the_persons_own() {
+    let setup = Setup::new();
+    let modules = setup.root.with_file_name("modules");
+    std::fs::create_dir(&modules).unwrap();
+    git(&modules, &["clone", "--quiet", &setup.path(), "app"]);
+
+    setup.create(
+        "one",
+        RepoSource::Path(modules.join("app")),
+        ChosenBy::Person,
+    );
+
+    assert_eq!(setup.recorded(), Some(setup.path()));
+}
+
 #[test]
 fn a_checkout_is_known_through_a_link_to_the_mirrors_and_after_they_are_gone() {
     let setup = Setup::new();
@@ -226,43 +285,4 @@ fn a_checkout_is_known_through_a_link_to_the_mirrors_and_after_they_are_gone() {
     std::fs::remove_dir_all(base.join("mirrors")).unwrap();
     setup.create_of("five", Repo::new(&four.checkouts[0].path));
     assert_eq!(setup.recorded(), None);
-}
-
-#[test]
-fn a_submodule_named_by_its_path_leaves_the_recorded_address() {
-    let setup = Setup::new();
-    let holder = fixture();
-    git(
-        &holder.clone,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "--quiet",
-            "add",
-            &setup.url(),
-            "vendor",
-        ],
-    );
-
-    let one = setup.create(
-        "one",
-        RepoSource::Path(holder.clone.join("vendor")),
-        ChosenBy::Person,
-    );
-
-    assert_eq!(origin_of(&one), setup.url());
-    assert_eq!(setup.recorded(), None);
-}
-
-#[test]
-fn only_a_git_directory_below_modules_of_another_is_a_submodules() {
-    for (git_dir, submodule) in [
-        ("/src/app/.git/modules/vendor", true),
-        ("/src/app/vendor/../.git/modules/vendor", true),
-        ("/src/app/.git", false),
-        ("/src/modules/app/.git", false),
-    ] {
-        assert_eq!(in_submodule(Path::new(git_dir)), submodule, "{git_dir}");
-    }
 }

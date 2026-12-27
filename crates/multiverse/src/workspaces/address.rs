@@ -81,6 +81,8 @@ impl<B: Backend> Workspaces<B> {
     /// checkout of a workspace borrows the objects of a mirror below
     /// `mirrors`, and so does each git worktree of it. The `.gitmodules` file
     /// of the repository that holds a submodule names the submodule's origin.
+    /// git names no holder for a git worktree made from a submodule, so its
+    /// git directory is read too.
     fn origin_chosen_by(&self, repository: &Path, mirrors: &Path) -> Result<ChosenBy, Error> {
         // The exclude file is `info/exclude` in the git directory that a
         // repository shares with each of its worktrees.
@@ -88,7 +90,10 @@ impl<B: Backend> Workspaces<B> {
         let Some(git_dir) = exclude.parent().and_then(Path::parent) else {
             return Ok(ChosenBy::Committed);
         };
-        if in_submodule(git_dir) || borrows_from(&git_dir.join("objects"), mirrors)? {
+        if self.backend.superproject(repository)?.is_some()
+            || in_submodule(git_dir)
+            || borrows_from(&git_dir.join("objects"), mirrors)?
+        {
             return Ok(ChosenBy::Committed);
         }
         Ok(ChosenBy::Person)
@@ -96,12 +101,14 @@ impl<B: Backend> Workspaces<B> {
 }
 
 /// Reports whether `git_dir` is the git directory of a submodule, which git
-/// keeps below `.git/modules/` of the repository that holds it.
+/// keeps below `modules/` of the git directory of the checkout that holds it.
+/// Each git directory has a file `HEAD`.
 fn in_submodule(git_dir: &Path) -> bool {
     git_dir
-        .components()
-        .skip_while(|component| component.as_os_str() != ".git")
-        .any(|component| component.as_os_str() == "modules")
+        .ancestors()
+        .filter(|dir| dir.file_name().is_some_and(|name| name == "modules"))
+        .filter_map(Path::parent)
+        .any(|holder| holder.join("HEAD").is_file())
 }
 
 /// Reports whether the object directory `objects` borrows objects from a

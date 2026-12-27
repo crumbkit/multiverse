@@ -845,6 +845,10 @@ impl ListsCheckouts for Scripted {
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
         Git.checkouts_on(repository, branch)
     }
+
+    fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
+        Git.superproject(repository)
+    }
 }
 
 impl Backend for Scripted {

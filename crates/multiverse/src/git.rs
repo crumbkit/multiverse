@@ -84,6 +84,10 @@ impl ListsCheckouts for Git {
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
         checkouts::checkouts_on(repository, branch)
     }
+
+    fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
+        checkouts::superproject(repository)
+    }
 }
 
 impl Backend for Git {

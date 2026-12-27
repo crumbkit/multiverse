@@ -258,6 +258,17 @@ pub(super) fn prune_checkouts(repository: &Path) -> Result<(), Error> {
     .map(drop)
 }
 
+pub(super) fn superproject(repository: &Path) -> Result<Option<PathBuf>, Error> {
+    let shown = run_ok(
+        repository,
+        ["rev-parse", "--show-superproject-working-tree"],
+        "rev-parse",
+        LOCAL_DEADLINE,
+    )?;
+    let holder = trimmed(&shown);
+    Ok((!holder.is_empty()).then(|| PathBuf::from(holder)))
+}
+
 pub(super) fn exclude_file(repository: &Path) -> Result<PathBuf, Error> {
     let path = run_ok(
         repository,
