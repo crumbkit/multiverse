@@ -1039,14 +1039,34 @@ fn a_database_in_another_order_than_its_service_names_is_named_in_a_warning() {
     let collations = sorted_spec().collations;
     let cluster = Path::new("/data/services/x/postgres");
     assert_eq!(
-        super::order_warnings(&collations, &BTreeSet::new(), cluster),
+        super::order_warnings(&collations, &BTreeSet::new(), &BTreeSet::new(), cluster),
         Vec::<String>::new()
     );
     assert_eq!(
-        super::order_warnings(&collations, &set(&["audit"]), cluster),
+        super::order_warnings(&collations, &set(&["audit"]), &set(&["db"]), cluster),
         [
-            "the database `audit` was made before its service named `collation = \"en_US.UTF-8\"`, and PostgreSQL cannot change the order of an existing database, so `audit` keeps its data and its old order. To get the new order, save what you need with `pg_dump`, run `mxv down`, move the directory \"/data/services/x/postgres\" away and run `mxv up`, which makes an empty cluster. That directory holds every postgres database of this workspace"
+            "the database `audit` was made without the order that its service names, `collation = \"en_US.UTF-8\"`, and PostgreSQL cannot change the order of an existing database, so `audit` keeps its data and its old order. To get the new order, save what you need with `pg_dump`, run `mxv down`, move the directory \"/data/services/x/postgres\" away and run `mxv up`, which makes an empty cluster. That directory holds every postgres database of this workspace"
         ]
+    );
+}
+
+#[test]
+fn the_order_warning_of_a_createdb_service_also_names_the_statement_that_creates_the_database() {
+    let warnings = super::order_warnings(
+        &sorted_spec().collations,
+        &set(&["audit"]),
+        &set(&["audit"]),
+        Path::new("/data/services/x/postgres"),
+    );
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:?}");
+    };
+    let order = ORDER.replace("''", "'");
+    assert!(
+        warning.ends_with(&format!(
+            " holds every postgres database of this workspace. A process or task of the service can also drop the database over `postgres` and create it with `CREATE DATABASE \"audit\"{order};`, and the `mxv up` after that repairs it"
+        )),
+        "{warning}"
     );
 }
 

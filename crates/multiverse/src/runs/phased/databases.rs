@@ -150,9 +150,9 @@ impl Runs {
 
     /// Returns a warning for each database of `manifest` whose service names
     /// a `collation` and which the running cluster of `workspace` holds with
-    /// another order, because PostgreSQL made it before the service named
-    /// one. It asks nothing for a manifest that names no collation, and
-    /// returns none when the cluster does not answer.
+    /// another order, because it existed before the service named one or an
+    /// app created it again without it. It asks nothing for a manifest that
+    /// names no collation, and returns none when the cluster does not answer.
     fn databases_in_another_order(
         &self,
         workspace: &Workspace,
@@ -166,7 +166,13 @@ impl Runs {
             return Vec::new();
         };
         let others = in_another_order(&cluster.psql, cluster.port, &cluster.secret, &collations);
-        order_warnings(&collations, &others, &cluster.dir)
+        let createdb = manifest
+            .services
+            .iter()
+            .filter(|(_, service)| service.createdb)
+            .map(|(name, _)| name.clone())
+            .collect();
+        order_warnings(&collations, &others, &createdb, &cluster.dir)
     }
 
     /// Returns how to ask the cluster of `workspace`, or `None` for a

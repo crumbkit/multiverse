@@ -619,10 +619,13 @@ multiverse/src/provision/postgres.rs | value | 9 | name
 multiverse/src/provision/postgres.rs | value | 2 | owner
 multiverse/src/provision/postgres.rs | value | 1 | password
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
+multiverse/src/provision/postgres/collation.rs | words | 1 | again
 multiverse/src/provision/postgres/collation.rs | words | 1 | collation.as_str()
+multiverse/src/provision/postgres/collation.rs | value | 1 | identifier(name)
 multiverse/src/provision/postgres/collation.rs | value | 1 | listed.join(", ")
 multiverse/src/provision/postgres/collation.rs | value | 3 | literal(collation.icu_locale())
 multiverse/src/provision/postgres/collation.rs | name | 2 | name
+multiverse/src/provision/postgres/collation.rs | value | 1 | order(Some(*collation))
 multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
 multiverse/src/provision/postgres/maintenance.rs | value | 2 | identifier(MAINTENANCE)
 multiverse/src/provision/postgres/maintenance.rs | value | 1 | identifier(role)

@@ -4057,7 +4057,7 @@ const BY_BYTES: &str = "(copy of) Alpha, Alpha, Alpine, Beta";
 
 /// How the warning about a database in another order starts.
 const OLD_ORDER: &str =
-    "the database `db` was made before its service named `collation";
+    "the database `db` was made without the order that its service names, `collation";
 
 #[test]
 fn a_service_with_a_collation_sorts_text_as_an_en_us_server() {
