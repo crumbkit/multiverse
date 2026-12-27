@@ -142,15 +142,28 @@ fn a_build_folder_with_a_tracked_file_asks_and_so_does_a_path_inside_it() {
     let fixture = checkout();
     track(&fixture.clone, "build/release.sh");
 
-    for path in ["build", "build/out", "build/release.sh"] {
-        assert_eq!(
-            reason(&fixture.clone, path),
-            Some(WriteReason::NotIgnored),
-            "{path}"
-        );
+    for (path, expected) in [
+        ("build", WriteReason::HoldsTracked),
+        // The tracked file lies beside the first path and at the second.
+        ("build/out", WriteReason::NotIgnored),
+        ("build/release.sh", WriteReason::NotIgnored),
+    ] {
+        assert_eq!(reason(&fixture.clone, path), Some(expected), "{path}");
     }
     // Another build folder inside it holds nothing tracked.
     assert_eq!(reason(&fixture.clone, "build/x/target"), None);
+}
+
+#[test]
+fn a_folder_with_a_tracked_file_that_no_rule_ignores_names_the_file() {
+    let fixture = fixture();
+    let checkout = &fixture.clone;
+    track(checkout, "dist/app.js");
+    assert_eq!(reason(checkout, "dist"), Some(WriteReason::HoldsTracked));
+    assert_eq!(
+        WriteReason::HoldsTracked.words(),
+        "which holds a file that git tracks"
+    );
 }
 
 #[test]
@@ -160,13 +173,13 @@ fn a_tracked_folder_under_another_letter_case_asks() {
     track(checkout, "Build/release.sh");
     // Only a file system that ignores case finds `Build` under `build`. On
     // another one the index alone gives the reason.
-    let expected = if checkout.join("build").exists() {
-        WriteReason::Unchecked
+    let (folder, inside) = if checkout.join("build").exists() {
+        (WriteReason::Unchecked, WriteReason::Unchecked)
     } else {
-        WriteReason::NotIgnored
+        (WriteReason::HoldsTracked, WriteReason::NotIgnored)
     };
-    assert_eq!(reason(checkout, "build"), Some(expected));
-    assert_eq!(reason(checkout, "build/out"), Some(expected));
+    assert_eq!(reason(checkout, "build"), Some(folder));
+    assert_eq!(reason(checkout, "build/out"), Some(inside));
 }
 
 /// Puts the file `path` in the index of `checkout` and not on the disk, as in a
@@ -187,9 +200,8 @@ fn a_build_folder_older_than_the_tracked_folder_of_another_case_asks() {
 
     track_in_the_index(checkout, "Build/run.sh");
 
-    for path in ["build", "build/out"] {
-        assert_eq!(reason(checkout, path), Some(WriteReason::NotIgnored));
-    }
+    assert_eq!(reason(checkout, "build"), Some(WriteReason::HoldsTracked));
+    assert_eq!(reason(checkout, "build/out"), Some(WriteReason::NotIgnored));
 }
 
 #[test]
@@ -199,7 +211,7 @@ fn a_tracked_folder_of_another_case_that_the_disk_lacks_makes_the_write_ask() {
     track_in_the_index(checkout, "Build/run.sh");
     assert!(!checkout.join("Build").exists());
 
-    assert_eq!(reason(checkout, "build"), Some(WriteReason::NotIgnored));
+    assert_eq!(reason(checkout, "build"), Some(WriteReason::HoldsTracked));
     // Another build folder below it holds nothing tracked.
     assert_eq!(reason(checkout, "build/x/target"), None);
 }
@@ -213,7 +225,10 @@ fn a_tracked_file_below_a_parent_of_another_case_makes_the_write_ask() {
 
     track_in_the_index(checkout, "Web/build/run.sh");
 
-    assert_eq!(reason(checkout, "web/build"), Some(WriteReason::NotIgnored));
+    assert_eq!(
+        reason(checkout, "web/build"),
+        Some(WriteReason::HoldsTracked)
+    );
     assert_eq!(reason(checkout, "web/dist"), None);
 }
 

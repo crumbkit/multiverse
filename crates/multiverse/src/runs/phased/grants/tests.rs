@@ -508,7 +508,7 @@ fn a_folder_that_turns_into_a_link_or_gains_a_tracked_file_after_the_question_as
     git(&checkout, &["add", "--force", "target/tool"]);
     let reason = |ask: PermissionAsk| ask.units()[0].writes[0].reason;
     let tracked = ask(&runs, &shop, ROUTINE).unwrap();
-    assert_eq!(reason(tracked), WriteReason::NotIgnored);
+    assert_eq!(reason(tracked), WriteReason::HoldsTracked);
 
     git(&checkout, &["rm", "--quiet", "--cached", "target/tool"]);
     fs::remove_dir_all(checkout.join("target")).unwrap();

@@ -35,6 +35,12 @@ workspace may need to act on.
   name databases only when the workspace's service data holds some. Before,
   they named PostgreSQL databases of a workspace that has only a `redis`
   service.
+- The question of `mxv up`, `restart`, `run` and `grant` says that a build folder
+  "holds a file that git tracks" when that is why it asks. Before, it said that
+  the repository does not ignore the folder, also when it does.
+  A path beside such a file, as `build/out` beside a tracked `build/run.sh`,
+  keeps the old words.
+  - multiverse: `WriteReason::HoldsTracked` is new.
 
 ## [0.22.0] - 2026-12-27
 
