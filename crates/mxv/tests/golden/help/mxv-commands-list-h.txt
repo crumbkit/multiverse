@@ -6,7 +6,7 @@ Arguments:
   [PATH]...  The names of the commands below the root that lead to the branch, such as `books list`
 
 Options:
-      --limit <N>  Print at most this many rows [default: 25]
+      --limit <N>  Print at most this many rows; without it, text prints at most 20 [default: 25]
       --all        Print every row
   -h, --help       Print help (see more with '--help')
 

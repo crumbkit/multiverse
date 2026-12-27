@@ -50,10 +50,10 @@ after they sign in. Only a person approves checks, at a terminal.
 
 ## Resume a workspace and read its state
 
-- `mxv list` names the workspaces. `mxv cd NAME && cd "$(mxv cd NAME)"` resumes
-  one. A failed `mxv cd` leaves the shell where it was, so join with
+- `mxv list --all` names every workspace. `mxv cd NAME && cd "$(mxv cd NAME)"`
+  resumes one. A failed `mxv cd` leaves the shell where it was, so join with
   `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
-- `mxv list --json --fields name,id` lists each id.
+- `mxv list --all --json --fields name,id` lists each id.
 - When `mxv list` or `mxv status` finds a broken record, take the steps
   after `Next:`, or in `next` of `--json`. Leave a step that
   says `let a person at a terminal` to the person, and quote what it deletes.

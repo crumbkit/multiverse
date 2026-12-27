@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "wish-list",
+  "path": "/home/agent/mxv/wish-list",
+  "checkouts": [
+    {
+      "name": "app",
+      "backend": "git",
+      "source": "/home/agent/src/app",
+      "path": "/home/agent/mxv/wish-list/app",
+      "branch": "wish-list",
+      "base": "refs/remotes/origin/main",
+      "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    }
+  ]
+}

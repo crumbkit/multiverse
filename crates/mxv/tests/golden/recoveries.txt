@@ -125,7 +125,7 @@ mxv new triage --repo app --as AGENTS.md --dry-run
   fails with mxv::checkout::invalid_name
   hint
 
-mxv needs --repo missing
+mxv needs --repo nowhere
   fails with mxv::needs::not_a_checkout
   hint
 
@@ -133,7 +133,7 @@ mxv needs --repo plain
   fails with mxv::needs::no_origin
   after a repair, retry
 
-mxv definition --repo missing
+mxv definition --repo nowhere
   fails with mxv::definition::not_a_checkout
   hint
 
