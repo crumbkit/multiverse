@@ -3,7 +3,7 @@
 
 use super::{
     Ended, EntryState, Exit, HostEntry, HostProcess, Listen, NetworkId, ObjectKey, OneshotLaunch,
-    PlanHash, Ready, RunRecord, VolumeOwner,
+    PlanHash, Ready, RunRecord, ValuesDigest, VolumeOwner,
 };
 use crate::name::{AppName, ProcessName};
 use crate::plan::restart::{Restart, Stop};
@@ -19,6 +19,9 @@ pub(crate) struct Launching {
     pub(crate) plan_hash: PlanHash,
     /// The hash of the process's own part of the plan.
     pub(crate) part_hash: PlanHash,
+    /// The keyed digest of the compared values that the process starts
+    /// with, or `None` when phase compares none.
+    pub(crate) values: Option<ValuesDigest>,
     /// How the process stops.
     pub(crate) stop: Stop,
     /// The port that the process listens on, or `None`.
@@ -198,6 +201,7 @@ impl RunRecord {
         entry.listen.clone_from(&launching.listen);
         entry.plan_hash = Some(launching.plan_hash.clone());
         entry.part_hash = Some(launching.part_hash.clone());
+        entry.values.clone_from(&launching.values);
         entry.sandbox.clone_from(&launching.sandbox);
         entry.oneshot.clone_from(&launching.oneshot);
         entry.log_start = Some(launching.log_start);

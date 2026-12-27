@@ -125,6 +125,7 @@ impl Op<'_, '_> {
             &Launching {
                 plan_hash: self.plan_hash.clone(),
                 part_hash: self.launch_part(app, process),
+                values: None,
                 stop: process.stop,
                 listen: listen.clone(),
                 restart: process.restart.clone(),
