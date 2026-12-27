@@ -99,6 +99,9 @@
 //! lists in `needs`, as [`crate::service`] describes. A process, container
 //! or port may not have a name that starts with `mxv-`, which mxv keeps
 //! for the apps and ports of the services' backends.
+//!
+//! `[workspace]` lists the origins that `mxv new --from` checks out beside
+//! the repository, as the `workspace_table` module describes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -144,6 +147,7 @@ mod starmap_found;
 mod task_name;
 mod top_level;
 mod unit;
+pub(crate) mod workspace_table;
 
 use command::CommandKey;
 pub use command::{BadCommand, Command};

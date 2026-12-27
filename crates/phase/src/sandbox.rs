@@ -23,7 +23,9 @@
 //!
 //! The spec allows reading the system's own directories, the toolchain
 //! directories that `PATH` names (Cargo, rustup, mise and the program
-//! directories of Homebrew) and the app's checkout. It allows writing the
+//! directories of Homebrew) and the app's checkout. A `PATH` entry that
+//! leads through a symbolic link inside a path that an app of the plan may
+//! write adds nothing. It allows writing the
 //! app's own state directory, `<phase state>/apps/<workspace id>/<app>/state`,
 //! its temporary directory `.../tmp`, which becomes the app's `TMPDIR`, and
 //! the paths its permissions add. phase refuses to build a spec whose
@@ -34,7 +36,9 @@
 //! app's checkout. It also refuses a spec whose write paths reach a path
 //! the app may only read: the launcher program and its directory, the
 //! `PATH` directories, the toolchain directories and the checkout's
-//! `.git`. On macOS the profile also denies those paths explicitly.
+//! `.git`, or whose write paths a symbolic link below the checkout leads to
+//! another place than their own names say. On macOS the profile also denies
+//! the protected and read-only paths explicitly.
 //!
 //! The network is loopback only until phase runs its allowlist proxy: the
 //! app may listen on the ports its permissions name and connect to the
@@ -63,7 +67,10 @@ mod build;
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 mod capabilities;
 mod error;
+mod inside;
 mod launch;
+mod linked;
+mod path_entry;
 mod platform;
 mod program;
 mod protected;
@@ -75,8 +82,9 @@ mod verify;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
 pub(crate) use build::AppDirs;
+#[cfg(test)]
+use build::unmade;
 pub(crate) use build::{Context, WorkspacePaths, spec};
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 pub(crate) use capabilities::capabilities;
@@ -272,7 +280,8 @@ pub(crate) struct SandboxSpec {
     pub(crate) protected: Vec<Protected>,
     /// The paths that the process may read but never write: the launcher
     /// program and its directory, the `PATH` directories, the toolchain
-    /// directories and the checkout's `.git`.
+    /// directories and the checkout's `.git`. A `.git` that is a symbolic
+    /// link stands here by its name and by its target.
     pub(crate) read_only: BTreeSet<PathBuf>,
     /// The paths whose own metadata the process may read, and nothing
     /// more: the symbolic links it follows to a path that `read` grants,
@@ -296,7 +305,8 @@ pub(crate) struct SandboxSpec {
     pub(crate) launcher: Launcher,
     /// The file that the launcher execs in place of the program its
     /// command names, canonical, with the name the command gave as its
-    /// first argument: the file that `read` grants for that program, so a
+    /// first argument: a file that `read` grants, by itself or by a directory
+    /// above it, so a
     /// symbolic link that changes after phase built the spec cannot make
     /// the launcher exec another file. `None` when phase granted nothing
     /// for the program, such as for a bare name that `PATH` looks up.
@@ -314,7 +324,7 @@ impl SandboxSpec {
     pub(crate) fn launch_digest(&self) -> [u8; 32] {
         let mut spec = self.clone();
         let Self {
-            read: _,
+            read,
             write: _,
             path_dirs,
             protected,
@@ -327,9 +337,11 @@ impl SandboxSpec {
             launcher: _,
             program,
         } = &mut spec;
-        // `read` already holds the program's file, so the digest leaves the
+        // When `read` already holds the program's file, the digest leaves the
         // field out and stays what it was before the launcher named it.
-        *program = None;
+        if program.as_ref().is_some_and(|file| read.contains(file)) {
+            *program = None;
+        }
         for found in protected.iter_mut() {
             found.except.sort();
         }

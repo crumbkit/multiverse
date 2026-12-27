@@ -107,10 +107,16 @@ pub(crate) fn build_services(
         values.insert(plan.name.clone(), vars);
         apps.push(plan);
     }
+    // As in the plan of the whole manifest, phase compares no value of the
+    // apps of the services.
+    let environment = super::ManifestEnvironment {
+        values,
+        ..super::ManifestEnvironment::default()
+    };
     let built = super::finish(
         inputs,
         apps,
-        values,
+        environment,
         std::collections::BTreeMap::new(),
         crate::needs::Plan::default(),
     )?;
@@ -260,7 +266,7 @@ fn services_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
 /// provisioning command with the resources of every service and the
 /// backends' host ports as one JSON argument. It runs again whenever a
 /// backend restarted, which loses the resources of its memory, and
-/// whenever the resources change.
+/// whenever the tables, buckets, queues or keys change.
 fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     let client = super::native::mysql_client(inputs);
     let spec = Spec::of(

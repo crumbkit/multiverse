@@ -156,6 +156,12 @@ fn unbroken(shown: &str) -> String {
     shown.replace('\n', "")
 }
 
+/// Returns the words of `shown` with one space between two, so a line that mxv
+/// broke between words reads as one.
+fn words(shown: &str) -> String {
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Returns a manifest with `outside` units outside the sandbox and one inside
 /// it, whose write paths fill more rows than the terminal has.
 fn units(outside: usize) -> String {
@@ -174,22 +180,24 @@ fn units(outside: usize) -> String {
 }
 
 #[test]
-fn the_last_rows_of_a_permission_question_name_each_unit_outside_the_sandbox() {
+fn the_last_rows_of_a_long_question_name_each_unit_outside_the_sandbox() {
     let setup = Setup::new(&[("mxv.toml", units(1))]);
     for columns in WIDTHS {
-        for (args, of) in [
-            (["up", "--workspace", "triage"].as_slice(), ""),
-            (&["restart", "--workspace", "triage"], ""),
-            (&["grant", "triage"], " of \"app\""),
-            (&["grant", "--all"], " of \"app\""),
+        for args in [
+            ["up", "--workspace", "triage"].as_slice(),
+            &["restart", "--workspace", "triage"],
+            &["grant", "triage"],
+            &["grant", "--all"],
         ] {
             let shown = setup.questions(columns, args, &["n"]).remove(0);
 
-            assert!(!shown.contains("for these permissions"), "{shown}");
+            // The details went off the screen, and the heading of the end did not.
+            assert!(!shown.contains("Needs your yes"), "{shown}");
+            let line = words(&shown);
             assert!(
-                unbroken(&shown).contains(&format!(
-                    "In short:  api-0{of}, outside the sandbox  web{of}, in the sandbox1 of 2 units would run outside the sandbox.Grant"
-                )),
+                line.contains(
+                    "\"app\" asks for access that leaves its workspace. In short: 1 of 2 units would run outside the sandbox: api-0 30 writes outside the build folders A yes covers every workspace of \"app\", later ones too. Grant this?"
+                ),
                 "{columns}, {args:?}: {shown}"
             );
         }
@@ -204,8 +212,8 @@ fn a_question_about_many_units_names_the_first_few_and_gives_the_number_of_the_o
         let shown = setup.questions(columns, &up, &["n"]).remove(0);
 
         assert!(
-            unbroken(&shown).contains(
-                "  api-3, outside the sandbox  and 7 more, 6 of them outside the sandbox, which the list above names11 of 12 units would run outside the sandbox.Grant them?"
+            words(&shown).contains(
+                "11 of 12 units would run outside the sandbox: api-0, api-1, api-10, api-2, api-3 and 6 more, which the list above names 30 writes outside the build folders"
             ),
             "{columns}: {shown}"
         );
@@ -242,22 +250,22 @@ fn secrets(count: usize, words: &str) -> [(&'static str, String); 3] {
 }
 
 #[test]
-fn the_last_rows_of_a_question_with_many_secrets_name_the_unit_outside_the_sandbox_first() {
-    for words in WORDS {
-        for (count, total) in [(8, 9), (12, 13)] {
-            let setup = Setup::new(&secrets(count, words));
+fn the_last_rows_of_a_question_with_many_secrets_name_the_unit_and_the_number_of_secrets() {
+    for repeated in WORDS {
+        for (count, total) in [(20, 21), (30, 31)] {
+            let setup = Setup::new(&secrets(count, repeated));
             for columns in WIDTHS {
-                for (args, of) in [
-                    (["up", "--workspace", "triage"].as_slice(), ""),
-                    (&["grant", "--all"], " of \"app\""),
+                for args in [
+                    ["up", "--workspace", "triage"].as_slice(),
+                    &["grant", "--all"],
                 ] {
                     let shown = setup.questions(columns, args, &["n"]).remove(0);
 
-                    assert!(!shown.contains("these permissions"), "{shown}");
+                    assert!(!shown.contains("Needs your yes"), "{shown}");
                     let ending = format!(
-                        "In short:  zoo{of}, outside the sandbox, reads 1 secret  web{of}, in the sandbox, reads {count} secrets1 of 2 units would run outside the sandbox, and a yes lets mxv read {total} secrets.Grant"
+                        "In short: 1 of 2 units would run outside the sandbox: zoo a yes lets mxv read {total} secrets A yes covers"
                     );
-                    assert!(unbroken(&shown).contains(&ending), "{columns}: {shown}");
+                    assert!(words(&shown).contains(&ending), "{columns}: {shown}");
                 }
             }
         }

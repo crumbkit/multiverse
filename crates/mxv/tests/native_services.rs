@@ -507,7 +507,8 @@ fn a_process_that_loses_a_need_can_no_longer_reach_that_database_and_the_others_
     assert!(logs_in_as(&postgres, &port, "web", "db", &web));
     assert!(logs_in_as(&postgres, &port, "web", "audit", &web));
     assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
-    // No process role reaches the maintenance database or the template
+    // No role of a service without `createdb` reaches the maintenance
+    // database, and no process role reaches the template
     // that `CREATE DATABASE` copies; the superuser does, since `up` ran.
     assert!(!logs_in_as(&postgres, &port, "worker", "postgres", &worker));
     assert!(!logs_in_as(
@@ -668,6 +669,7 @@ fn turning_createdb_off_takes_it_away_at_the_next_up_and_keeps_the_databases_the
         "CREATE DATABASE db_made",
     )
     .unwrap();
+    let open = Session::open(&postgres, &port, "web", "postgres", &web);
 
     fs::write(
         setup.checkout(name).join("mxv.toml"),
@@ -694,6 +696,529 @@ fn turning_createdb_off_takes_it_away_at_the_next_up_and_keeps_the_databases_the
         "mxv-db-db"
     );
     assert!(logs_in_as(&postgres, &port, "web", "db_made", &web));
+    // The access to `postgres` went too, with the session that was open
+    // there and the role that `web` took there.
+    let (ran, stderr) = open.query_and_close("SELECT 1");
+    assert!(!ran, "the session in postgres kept running: {stderr}");
+    assert!(!logs_in_as(&postgres, &port, "web", "postgres", &web));
+    assert_eq!(
+        run_as(&postgres, &port, "web", "db", &web, ROLES_IN_POSTGRES).as_deref(),
+        Ok("0")
+    );
+}
+
+/// Counts the settings that login roles have for `postgres` alone.
+const ROLES_IN_POSTGRES: &str = "SELECT count(*) FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase WHERE d.datname = 'postgres'";
+
+/// The manifest section of the task `make`, which creates the database
+/// `task_made` over a connection to `postgres` and prints its owner.
+const MAKING_TASK: &str = "[tasks.make]\nargv = [\"psql\", \"-X\", \"-q\", \"-tA\", \"-v\", \"ON_ERROR_STOP=1\", \"-d\", \"postgres\", \"-c\", \"CREATE DATABASE task_made\", \"-c\", \"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'task_made'\"]\ngate = false\nneeds = [\"db\"]\n";
+
+/// Runs the task `make` of the workspace `name` and returns what it
+/// printed.
+fn made_by_task(setup: &Setup, name: &str) -> String {
+    let output = setup
+        .ungranted(&["run", "-w", name, "make"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[test]
+fn a_process_and_a_task_of_a_createdb_service_create_and_drop_databases_over_postgres_and_one_without_it_is_refused()
+ {
+    let Some(postgres) = postgres_directory("a_process_and_a_task_of_a_createdb_service") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-over";
+    setup.workspace(name, &format!("{}{MAKING_TASK}", createdb_manifest(true)));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "AUDIT_URL");
+    let over = |sql: &str| run_as(&postgres, &port, "web", "postgres", &web, sql);
+
+    over("CREATE DATABASE db_test").unwrap();
+    assert_eq!(
+        database_owner(&postgres, &port, &web, "db_test"),
+        "mxv-db-db"
+    );
+    over("DROP DATABASE db_test").unwrap();
+    assert_eq!(database_owner(&postgres, &port, &web, "db_test"), "");
+    // A task's database belongs to the same owner role, so a process of
+    // the service drops it.
+    assert_eq!(made_by_task(&setup, name), "mxv-db-db");
+    over("DROP DATABASE task_made").unwrap();
+
+    // `worker` needs `audit`, which leaves `createdb` out, and `web` drops
+    // no database of another service and enters none.
+    let refused = run_as(&postgres, &port, "worker", "postgres", &worker, "SELECT 1").unwrap_err();
+    assert!(
+        refused.contains("permission denied for database \"postgres\""),
+        "{refused}"
+    );
+    let refused = over("DROP DATABASE audit").unwrap_err();
+    assert!(refused.contains("must be owner"), "{refused}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+}
+
+/// Asserts that `web` can write nothing in `postgres` and cannot read
+/// mxv's own table there.
+fn assert_postgres_holds_nothing_of_web(postgres: &Path, port: &str, web: &str) {
+    for sql in [
+        "CREATE TEMPORARY TABLE planted (x int)",
+        "CREATE TABLE public.planted (x int)",
+        "CREATE FUNCTION public.planted() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE SCHEMA planted",
+        "SELECT lo_create(0)",
+        "SELECT lo_creat(-1)",
+        "SELECT lo_from_bytea(0, 'x')",
+        "SELECT * FROM public.mxv_lost_roles",
+        "CREATE DATABASE planted TEMPLATE postgres",
+    ] {
+        let refused = run_as(postgres, port, "web", "postgres", web, sql)
+            .expect_err("web may only create and drop its own databases in postgres");
+        assert!(refused.contains("permission denied"), "{sql}: {refused}");
+    }
+}
+
+#[test]
+fn a_createdb_role_can_do_nothing_in_postgres_but_create_and_drop_databases() {
+    let Some(postgres) = postgres_directory("a_createdb_role_can_do_nothing_in_postgres") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-only";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    assert_postgres_holds_nothing_of_web(&postgres, &port, &web);
+}
+
+#[test]
+fn a_cluster_provisioned_before_createdb_reached_postgres_gets_it_at_the_next_up_and_keeps_its_databases()
+ {
+    let Some(postgres) = postgres_directory("a_cluster_provisioned_before_createdb_reached") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-older";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "CREATE DATABASE db_made",
+    )
+    .unwrap();
+    // The cluster as an older mxv left it, with the CREATE on `public` that
+    // PostgreSQL 14 and older give to every role.
+    let wrote = as_superuser(
+        &setup,
+        &postgres,
+        name,
+        &[
+            "REVOKE CONNECT ON DATABASE postgres FROM web, \"mxv-task\";",
+            "ALTER ROLE web IN DATABASE postgres RESET role;",
+            "ALTER ROLE \"mxv-task\" IN DATABASE postgres RESET role;",
+            "GRANT EXECUTE ON FUNCTION lo_create(oid), lo_creat(integer), lo_from_bytea(oid, bytea) TO PUBLIC;",
+            AS_ON_POSTGRES_14[0],
+            "SELECT datacl::text LIKE '%web=%' AS web_connects FROM pg_database WHERE datname = 'postgres';",
+        ],
+    );
+    assert!(wrote.contains("web_connects = \"f\""), "{wrote}");
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "postgres",
+        &web,
+        "DROP DATABASE db_made",
+    )
+    .unwrap();
+    assert_postgres_holds_nothing_of_web(&postgres, &port, &web);
+}
+
+/// Adds the service `extra`, which no process needs, to the workspace
+/// `name` of [`createdb_manifest`], so that `up` provisions again, and runs
+/// `up`.
+fn up_with_another_service(setup: &Setup, name: &str) -> (i32, Value) {
+    let manifest = createdb_manifest(true);
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        format!("{manifest}[service.extra]\nkind = \"postgres\"\n"),
+    )
+    .unwrap();
+    setup.json(&["up", "-w", name])
+}
+
+#[test]
+fn a_login_that_holds_the_row_of_the_public_schema_of_postgres_cannot_stop_a_later_provisioning() {
+    let Some(postgres) = postgres_directory("a_login_that_holds_the_row_of_the_public") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-held";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    // PostgreSQL warns that this grants nothing, and still writes the row,
+    // which the open transaction then holds.
+    let mut holder = Session::open(&postgres, &port, "web", "postgres", &web);
+    holder.send("BEGIN;\nGRANT USAGE ON SCHEMA public TO web;\n");
+    let held = "SELECT count(*) FROM pg_namespace WHERE nspname = 'public' AND xmin = pg_current_xact_id()::xid";
+    assert_eq!(holder.query(held), "1");
+
+    let (exit, document) = up_with_another_service(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(holder.query(held), "1");
+    let (ran, stderr) = holder.query_and_close("COMMIT");
+    assert!(ran, "the session in postgres ended: {stderr}");
+}
+
+#[test]
+fn a_session_in_postgres_outlives_a_provisioning_that_leaves_its_role_createdb() {
+    let Some(postgres) = postgres_directory("a_session_in_postgres_outlives") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-kept";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let mut open = Session::open(&postgres, &port, "web", "postgres", &web);
+
+    let (exit, document) = up_with_another_service(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        open.query("SELECT count(*) FROM pg_database WHERE datname = 'extra'"),
+        "1"
+    );
+    let (ran, stderr) = open.query_and_close("CREATE DATABASE db_test");
+    assert!(ran, "the session in postgres ended: {stderr}");
+}
+
+#[test]
+fn a_login_with_two_createdb_services_creates_databases_over_postgres_for_the_first_by_name() {
+    let Some(postgres) = postgres_directory("a_login_with_two_createdb_services") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-two";
+    let services = TWO_SERVICES.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\ncreatedb = true\n",
+    );
+    setup.workspace(
+        name,
+        &format!("{services}{}{MAKING_TASK}", saving_process("web", &["db"])),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    // A task may use `audit` and `db`, and `web` only `db`.
+    assert_eq!(made_by_task(&setup, name), "mxv-db-audit");
+    let over = |sql: &str| run_as(&postgres, &port, "web", "postgres", &web, sql);
+    over("CREATE DATABASE web_made").unwrap();
+    assert_eq!(
+        database_owner(&postgres, &port, &web, "web_made"),
+        "mxv-db-db"
+    );
+    let refused = over("DROP DATABASE task_made").unwrap_err();
+    assert!(refused.contains("must be owner"), "{refused}");
+}
+
+/// The manifest sections of the task `again`, which drops the database `db`
+/// of its own service over `postgres`, creates it again and makes the table
+/// `by_task` there, and of the task `read`, which prints the rows of
+/// `by_task` and `by_web`.
+const RECREATING_TASKS: &str = r#"[tasks.again]
+argv = ["sh", "-c", "psql -X -q -v ON_ERROR_STOP=1 -d postgres -c 'DROP DATABASE db' -c 'CREATE DATABASE db' && psql -X -q -v ON_ERROR_STOP=1 -c 'CREATE TABLE by_task AS SELECT 7 AS id'"]
+gate = false
+needs = ["db"]
+
+[tasks.read]
+argv = ["psql", "-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1", "-c", "SELECT id FROM by_task", "-c", "SELECT id FROM by_web"]
+gate = false
+needs = ["db"]
+"#;
+
+/// Runs `mxv run` with `args`, and returns its exit code and what it printed
+/// on standard output.
+fn run_task(setup: &Setup, args: &[&str]) -> (Option<i32>, String) {
+    let output = setup
+        .ungranted(&[&["run"][..], args].concat())
+        .output()
+        .unwrap();
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+    )
+}
+
+/// Returns a setup whose workspace `name` ran, and whose task `again` then
+/// created `db` again, where `web` made the table `by_web`, with the port of
+/// the cluster and the password of `web`.
+fn recreated_by_a_task(postgres: &Path, name: &str) -> (Setup, String, String) {
+    let setup = Setup::new(postgres);
+    setup.workspace(
+        name,
+        &format!("{}{RECREATING_TASKS}", createdb_manifest(true)),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    assert_eq!(run_task(&setup, &["-w", name, "again"]).0, Some(0));
+    let as_web = |sql: &str| run_as(postgres, &port, "web", "db", &web, sql);
+    as_web("CREATE TABLE by_web AS SELECT 8 AS id").unwrap();
+    // The tables belong to the logins that made them.
+    let refused = as_web("SELECT id FROM by_task").unwrap_err();
+    assert!(refused.contains("permission denied"), "{refused}");
+    (setup, port, web)
+}
+
+/// Drops the database `db` of the cluster on `port` and creates it again, as
+/// `web` over `postgres`.
+fn recreate_as_web(postgres: &Path, port: &str, web: &str) {
+    for sql in ["DROP DATABASE db", "CREATE DATABASE db"] {
+        run_as(postgres, port, "web", "postgres", web, sql).unwrap();
+    }
+}
+
+/// The query of the owner of the table `by_web`.
+const OWNER_OF_BY_WEB: &str =
+    "SELECT tableowner FROM pg_catalog.pg_tables WHERE tablename = 'by_web'";
+
+#[test]
+fn up_repairs_the_database_that_a_task_dropped_and_created_again_and_the_next_up_provisions_nothing()
+ {
+    let Some(postgres) = postgres_directory("up_repairs_the_database_that_a_task") else {
+        return;
+    };
+    let name = "mxvtest-pg-again-up";
+    let (setup, port, web) = recreated_by_a_task(&postgres, name);
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+
+    assert_eq!(exit, 0, "{document}");
+    let as_web = |sql: &str| run_as(&postgres, &port, "web", "db", &web, sql);
+    assert_eq!(as_web("SELECT id FROM by_task").as_deref(), Ok("7"));
+    assert_eq!(as_web("SELECT id FROM by_web").as_deref(), Ok("8"));
+    let read = run_task(&setup, &["-w", name, "read"]);
+    assert_eq!(read, (Some(0), "7\n8".to_owned()));
+    // A provisioning ends each session in a database that the app created,
+    // so this one outlives an `up` that runs none.
+    as_web("CREATE DATABASE db_test").unwrap();
+    let mut open = Session::open(&postgres, &port, "web", "db_test", &web);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(open.query("SELECT 1"), "1");
+    let (ran, stderr) = open.query_and_close("SELECT 1");
+    assert!(ran, "the second up provisioned again: {stderr}");
+}
+
+#[test]
+fn run_repairs_the_database_that_a_task_dropped_and_created_again_unless_it_starts_no_services() {
+    let Some(postgres) = postgres_directory("run_repairs_the_database_that_a_task") else {
+        return;
+    };
+    let name = "mxvtest-pg-again-run";
+    let (setup, port, web) = recreated_by_a_task(&postgres, name);
+    let (exit, _) = run_task(&setup, &["--no-services", "-w", name, "read"]);
+    assert_ne!(exit, Some(0), "--no-services repaired the database");
+
+    let read = run_task(&setup, &["-w", name, "read"]);
+
+    assert_eq!(read, (Some(0), "7\n8".to_owned()));
+    let by_task = run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "SELECT id FROM by_task",
+    );
+    assert_eq!(by_task.as_deref(), Ok("7"));
+}
+
+#[test]
+fn up_creates_the_extension_in_a_database_that_the_app_created_again() {
+    let Some(postgres) = vector_directory("up_creates_the_extension_in_a_database") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-again-vector";
+    let manifest = vector_manifest(true, "").replace("extensions", "createdb = true\nextensions");
+    setup.workspace(name, &manifest);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, password) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    recreate_as_web(&postgres, &port, &password);
+    let web = as_web(&setup, &postgres, name);
+    assert_eq!(web(VECTOR).as_deref(), Ok(""));
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(VECTOR).as_deref(), Ok(CREATED));
+}
+
+#[test]
+fn a_repair_ends_the_session_of_the_bare_login_and_a_later_provisioning_ends_none() {
+    let Some(postgres) = postgres_directory("a_repair_ends_the_session_of_the_bare_login") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-again-session";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    recreate_as_web(&postgres, &port, &web);
+    let mut bare = Session::open(&postgres, &port, "web", "db", &web);
+    assert_eq!(bare.query("SELECT current_user"), "web");
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+
+    assert_eq!(exit, 0, "{document}");
+    let (ran, stderr) = bare.query_and_close("SELECT 1");
+    assert!(!ran, "the session of the bare login kept running: {stderr}");
+    let mut owner = Session::open(&postgres, &port, "web", "db", &web);
+    assert_eq!(owner.query("SELECT current_user"), "mxv-db-db");
+    let (exit, document) = up_with_another_service(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    let (ran, stderr) = owner.query_and_close("SELECT 1");
+    assert!(ran, "a run without a repair ended the session: {stderr}");
+}
+
+#[test]
+fn up_repairs_a_database_on_which_the_app_set_a_role_and_read_only() {
+    let Some(postgres) = postgres_directory("up_repairs_a_database_on_which_the_app") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-again-settings";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, password) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    recreate_as_web(&postgres, &port, &password);
+    let web = as_web(&setup, &postgres, name);
+    web("CREATE TABLE by_web (id int)").unwrap();
+    assert_eq!(web(OWNER_OF_BY_WEB).as_deref(), Ok("web"));
+    for setting in [
+        "role = 'mxv-db-db'",
+        "search_path = 'nowhere'",
+        "default_transaction_read_only = on",
+    ] {
+        web(&format!("ALTER DATABASE db SET {setting}")).unwrap();
+    }
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(OWNER_OF_BY_WEB).as_deref(), Ok("mxv-db-db"));
+}
+
+/// Fills `bin` with the PostgreSQL of `postgres`, whose `psql` runs the shell
+/// line `before` first.
+fn psql_after(postgres: &Path, bin: &Path, before: &str) {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    for program in ["postgres", "initdb"] {
+        symlink(postgres.join(program), bin.join(program)).unwrap();
+    }
+    let psql = bin.join("psql");
+    let real = postgres.join("psql");
+    let script = format!("#!/bin/sh\n{before}\nexec '{}' \"$@\"\n", real.display());
+    fs::write(&psql, script).unwrap();
+    fs::set_permissions(&psql, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn up_asks_a_running_server_for_a_recreated_database_and_asks_none_after_down() {
+    let Some(postgres) = postgres_directory("up_asks_a_running_server") else {
+        return;
+    };
+    // psql notes each question for a database whose logins lack a role
+    // setting.
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let asked = bin.path().join("asked");
+    let before = format!(
+        "case \"$*\" in *pg_db_role_setting*) echo asked >> '{}';; esac",
+        asked.display()
+    );
+    psql_after(&postgres, bin.path(), &before);
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-pg-again-asked";
+    setup.workspace(name, &createdb_manifest(true));
+    let up = || {
+        let (exit, document) = setup.json(&["up", "-w", name]);
+        assert_eq!(exit, 0, "{document}");
+    };
+    up();
+    assert!(!asked.exists(), "the first up asked before a server ran");
+    up();
+    assert!(asked.exists(), "up did not ask the running server");
+    fs::remove_file(&asked).unwrap();
+
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    up();
+
+    assert!(!asked.exists(), "up asked while no server ran");
+}
+
+#[test]
+fn a_repair_that_ends_before_the_tables_change_owner_is_finished_by_the_next_up() {
+    let Some(postgres) = postgres_directory("a_repair_that_ends_before_the_tables") else {
+        return;
+    };
+    // While the file `dies` exists, psql runs the provisioning's lines before
+    // the first `REASSIGN` and then fails. It answers mxv's questions, which
+    // come with `-c`, as before.
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dies = bin.path().join("dies");
+    let before = format!(
+        "case \"$*\" in *' -f -') if [ -e '{dies}' ]; then /usr/bin/sed '/^REASSIGN/,$d' | '{real}' \"$@\"; exit 9; fi;; esac",
+        dies = dies.display(),
+        real = postgres.join("psql").display()
+    );
+    psql_after(&postgres, bin.path(), &before);
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-pg-again-dies";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, password) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    recreate_as_web(&postgres, &port, &password);
+    let web = as_web(&setup, &postgres, name);
+    web("CREATE TABLE by_web (id int)").unwrap();
+    fs::write(&dies, "").unwrap();
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_exited_naming_the_log(&document, "mxv-provision");
+    // The roles are set, so the database no longer shows the sign.
+    assert_eq!(web("SELECT current_user").as_deref(), Ok("mxv-db-db"));
+    assert_eq!(web(OWNER_OF_BY_WEB).as_deref(), Ok("web"));
+    fs::remove_file(&dies).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(OWNER_OF_BY_WEB).as_deref(), Ok("mxv-db-db"));
 }
 
 #[test]
@@ -3162,7 +3687,7 @@ source = "secret"
 /// The text of the one question about permissions and secrets, and its line
 /// for the secret of `web`.
 const QUESTION: [&str; 2] = [
-    "asks for these permissions and secrets",
+    "web would run outside the sandbox, with everything your account can reach",
     "web, outside the sandbox, reads WEB_TOKEN",
 ];
 
@@ -3573,7 +4098,8 @@ const AS_EN_US: &str = "Alpha, Alpine, Beta, (copy of) Alpha";
 const BY_BYTES: &str = "(copy of) Alpha, Alpha, Alpine, Beta";
 
 /// How the warning about a database in another order starts.
-const OLD_ORDER: &str = "the database `db` was made before its service named `collation";
+const OLD_ORDER: &str =
+    "the database `db` was made without the order that its service names, `collation";
 
 #[test]
 fn a_service_with_a_collation_sorts_text_as_an_en_us_server() {

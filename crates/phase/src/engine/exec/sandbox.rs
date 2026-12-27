@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{target, unstartable};
 use crate::engine::keeper::KeeperCommand;
-use crate::engine::run::{SandboxScope, Settings, app_ports, process_dir, process_sandbox};
+use crate::engine::run::{
+    SandboxScope, Settings, app_ports, app_writes, process_dir, process_sandbox,
+};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
@@ -57,10 +59,12 @@ pub(super) fn sandbox(
     keeper: &KeeperCommand,
 ) -> Result<Option<crate::sandbox::SandboxSpec>, PhaseError> {
     let ports: BTreeMap<AppName, BTreeSet<u16>> = app_ports(plan);
+    let writes = app_writes(plan, settings.state_dir);
     let scope = SandboxScope {
         workspace: plan.id(),
         workspace_paths: plan.workspace_paths(),
         ports: &ports,
+        writes: &writes,
     };
     // The spec is built as the process's own with no command, so it grants
     // no read of the keeper's program, which the exec does not run. The
@@ -73,7 +77,7 @@ pub(super) fn sandbox(
     let built = || {
         let mut spec = process_sandbox(settings, &scope, app, &commandless, keeper)?;
         if let (Some(spec), Some(program)) = (&mut spec, run.first()) {
-            grant_program(spec, program, &process_dir(app, process))?;
+            grant_program(spec, program, &process_dir(app, process), &writes)?;
         }
         Ok(spec)
     };

@@ -73,6 +73,18 @@ impl Login {
         self
     }
 
+    /// Returns the login of the same role and prefix without the password
+    /// and the secret that it derives from, so every password that it
+    /// renders reads `<password>`.
+    pub(crate) fn without_password(&self) -> Self {
+        Self {
+            role: self.role.clone(),
+            password: None,
+            secret: None,
+            prefix: self.prefix.clone(),
+        }
+    }
+
     /// Returns the password, or `<password>` when it is not known.
     fn password(&self) -> &str {
         self.password

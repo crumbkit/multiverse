@@ -85,7 +85,7 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 Backend::Rustack,
                 "mxv-aws",
                 &["AWS_ENDPOINT_URL_STS"][..],
-                None,
+                Some("roles"),
             ),
             (
                 "postgres",

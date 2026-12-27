@@ -3,11 +3,21 @@
 
 #![expect(clippy::disallowed_methods, reason = "the tests read the real clock")]
 
-use super::{Env, World, container_app, host_app, name, notes, outcome, plan};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::process::Command;
+use std::time::{Instant, SystemTime};
+
+use super::{Env, World, container_app, deadlines, host_app, name, notes, outcome, plan, soon};
 use crate::cancel::Cancel;
-use crate::plan::{AppPlan, Permissions};
+use crate::engine::run::{Pending, PendingWhy};
+use crate::env::digest::KEY_FILE;
+use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
+use crate::name::{AppName, ProcessName};
+use crate::plan::{AppPlan, Permissions, Plan};
 use crate::record::run::Exit;
-use crate::report::{AppOutcome, Note};
+use crate::report::{AppOutcome, Note, Report};
 use crate::select::Selection;
 
 /// Returns the pid of the app process that the fake host last launched for
@@ -879,7 +889,7 @@ fn left_alone_names_a_running_host_app_whose_part_of_the_plan_is_unchanged() {
         .unwrap();
     let both = plan(vec![host_app("api", None, &[]), host_app("web", None, &[])]);
 
-    let left = world.engine().left_alone(&both).unwrap();
+    let left = world.engine().left_alone(&both, &Env::default()).unwrap();
 
     assert_eq!(left, [name("api")].into());
     assert!(world.host.stops().is_empty());
@@ -898,7 +908,10 @@ fn left_alone_leaves_out_a_running_host_app_whose_part_of_the_plan_changed() {
         .unwrap();
     let changed = plan(vec![with_permissions(host_app("api", None, &[]))]);
 
-    let left = world.engine().left_alone(&changed).unwrap();
+    let left = world
+        .engine()
+        .left_alone(&changed, &Env::default())
+        .unwrap();
 
     assert!(left.is_empty(), "{left:?}");
 }
@@ -910,7 +923,431 @@ fn left_alone_leaves_out_a_host_app_whose_process_has_gone() {
     world.up(&plan, &Selection::All, &Env::default()).unwrap();
     world.host.state.borrow_mut().alive.clear();
 
-    let left = world.engine().left_alone(&plan).unwrap();
+    let left = world.engine().left_alone(&plan, &Env::default()).unwrap();
 
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// How the environments of [`Valued`] write a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Writes {
+    /// They write it.
+    Value,
+    /// They cannot write any, as an environment that lacks `write_value`.
+    Unsupported,
+    /// Each write fails.
+    Fails,
+}
+
+/// A source whose plain values a test changes between two operations. Each
+/// process also receives the secret `API_TOKEN`, which only `resolve` gives.
+struct Valued {
+    /// The plain values, by variable name.
+    values: BTreeMap<String, String>,
+    /// How the environments write a value.
+    writes: Writes,
+    /// Whether the source fails to resolve the compared values.
+    unresolvable: bool,
+    /// Each `app/process` that `resolve` was asked for, in order.
+    resolved: RefCell<Vec<String>>,
+    /// Each `app/process` that `resolve_compared` was asked for, in order.
+    compared: RefCell<Vec<String>>,
+}
+
+impl Valued {
+    /// Returns a source that gives `PORT` the value `port` and `TERM` the
+    /// value `term`.
+    fn new(port: &str, term: &str) -> Self {
+        Self {
+            values: BTreeMap::from([
+                ("PORT".to_owned(), port.to_owned()),
+                ("TERM".to_owned(), term.to_owned()),
+            ]),
+            writes: Writes::Value,
+            unresolvable: false,
+            resolved: RefCell::default(),
+            compared: RefCell::default(),
+        }
+    }
+
+    /// Returns the source whose environments write as `writes` says.
+    fn writing(mut self, writes: Writes) -> Self {
+        self.writes = writes;
+        self
+    }
+
+    /// Returns an environment of the plain values and `more`.
+    fn environment(&self, more: &[(&str, &str)]) -> Box<dyn AppliedEnvironment> {
+        let mut vars = self.values.clone();
+        vars.extend(
+            more.iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        Box::new(Written {
+            vars,
+            writes: self.writes,
+        })
+    }
+}
+
+impl EnvironmentSource for Valued {
+    fn resolve(
+        &self,
+        app: &AppName,
+        process: &ProcessName,
+        _deadline: Instant,
+    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
+        self.resolved.borrow_mut().push(format!("{app}/{process}"));
+        Ok(self.environment(&[("API_TOKEN", super::SECRET)]))
+    }
+
+    fn resolve_compared(
+        &self,
+        app: &AppName,
+        process: &ProcessName,
+        deadline: Instant,
+    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
+        assert!(deadline > Instant::now(), "the source gets no time");
+        self.compared.borrow_mut().push(format!("{app}/{process}"));
+        if self.unresolvable {
+            return Err(EnvironmentError::new(
+                "PORT".to_owned(),
+                "ledger".to_owned(),
+                "the ledger is locked".into(),
+            ));
+        }
+        Ok(self.environment(&[]))
+    }
+}
+
+/// The environments of [`Valued`].
+struct Written {
+    /// The variables.
+    vars: BTreeMap<String, String>,
+    /// How the environment writes a value.
+    writes: Writes,
+}
+
+impl AppliedEnvironment for Written {
+    fn names(&self) -> BTreeSet<String> {
+        self.vars.keys().cloned().collect()
+    }
+
+    fn expires_at(&self) -> Option<SystemTime> {
+        None
+    }
+
+    fn digest(&self, key: &[u8; 32]) -> [u8; 32] {
+        *key
+    }
+
+    fn apply_as(&self, command: &mut Command, reference: &dyn Fn(&str) -> Option<String>) {
+        for (name, value) in &self.vars {
+            if let Some(name) = reference(name) {
+                command.env(name, value);
+            }
+        }
+    }
+
+    fn write_value(&self, name: &str, out: &mut dyn io::Write) -> io::Result<()> {
+        match self.writes {
+            Writes::Value => out.write_all(self.vars[name].as_bytes()),
+            Writes::Unsupported => Err(io::ErrorKind::Unsupported.into()),
+            Writes::Fails => Err(io::Error::other("the store is gone")),
+        }
+    }
+}
+
+/// Returns a plan of `api`, whose process receives `PORT` and `TERM` and
+/// compares only `PORT`.
+fn comparing() -> Plan {
+    let mut api = host_app("api", None, &[]);
+    let server = &mut api.processes[0];
+    server.env.extend(["PORT".to_owned(), "TERM".to_owned()]);
+    server.compared.insert("PORT".to_owned());
+    plan(vec![api])
+}
+
+/// Runs `up` of every app of `plan` in `world` with the values of `env`.
+fn up_with(world: &World, plan: &Plan, env: &Valued) -> Report {
+    world
+        .engine()
+        .up(plan, &Selection::All, env, deadlines(), &Cancel::new())
+        .unwrap()
+}
+
+/// Returns what `pending` says that an `up` would do with `api`.
+fn pending_api(world: &World, plan: &Plan, env: &Valued) -> Option<PendingWhy> {
+    let pending: Vec<Pending> = world.engine().pending(plan, &[name("api")], env).unwrap();
+    pending.first().map(|pending| pending.why)
+}
+
+#[test]
+fn up_restarts_a_running_host_process_whose_compared_value_changed_and_notes_the_value_change() {
+    let world = World::new();
+    let plan = comparing();
+    up_with(&world, &plan, &Valued::new("41000", "xterm"));
+    let before = pid(&world, "api/server");
+    let moved = Valued::new("41001", "xterm");
+    assert_eq!(
+        pending_api(&world, &plan, &moved),
+        Some(PendingWhy::Restart)
+    );
+
+    let first = up_with(&world, &plan, &moved);
+    let restarted = pid(&world, "api/server");
+    let second = up_with(&world, &plan, &moved);
+
+    assert_eq!(outcome(&first, "api"), &AppOutcome::Restarted, "{first:?}");
+    assert_eq!(
+        notes(&first, "api"),
+        &[Note::value_changed(&name("api"), name("server"))]
+    );
+    assert_ne!(restarted, before);
+    // One change restarts the process once.
+    assert_eq!(outcome(&second, "api"), &AppOutcome::AlreadyRunning);
+    assert_eq!(pid(&world, "api/server"), restarted);
+    assert_eq!(pending_api(&world, &plan, &moved), None);
+}
+
+#[test]
+fn up_leaves_a_running_host_process_alone_when_only_an_uncompared_variable_changed() {
+    let world = World::new();
+    let plan = comparing();
+    up_with(&world, &plan, &Valued::new("41000", "xterm"));
+
+    let report = up_with(&world, &plan, &Valued::new("41000", "dumb"));
+
+    assert_eq!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
+    assert!(world.host.stops().is_empty());
+}
+
+#[test]
+fn a_changed_part_of_the_plan_is_noted_before_a_changed_value() {
+    let world = World::new();
+    up_with(&world, &comparing(), &Valued::new("41000", "xterm"));
+    let mut api = comparing().app(&name("api")).unwrap().clone();
+    api.processes[0].run.push("--verbose".to_owned());
+
+    let report = up_with(&world, &plan(vec![api]), &Valued::new("41001", "xterm"));
+
+    assert_eq!(
+        notes(&report, "api"),
+        &[Note::plan_changed(&name("api"), name("server"))]
+    );
+    assert_eq!(world.host.launches().len(), 2);
+}
+
+#[test]
+fn an_entry_without_values_restarts_once_with_the_unrecorded_values_note() {
+    let world = World::new();
+    let plan = comparing();
+    let env = Valued::new("41000", "xterm");
+    up_with(&world, &plan, &env);
+    // A record that an older phase wrote holds no digest.
+    world.edit(|record| record.processes[0].values = None);
+
+    let first = up_with(&world, &plan, &env);
+    let second = up_with(&world, &plan, &env);
+
+    assert_eq!(outcome(&first, "api"), &AppOutcome::Restarted, "{first:?}");
+    assert_eq!(
+        notes(&first, "api"),
+        &[Note::values_unrecorded(&name("api"), name("server"))]
+    );
+    assert_eq!(outcome(&second, "api"), &AppOutcome::AlreadyRunning);
+    assert_eq!(world.host.launches().len(), 2);
+}
+
+#[test]
+fn a_process_with_no_compared_variable_is_left_alone_when_its_entry_has_no_values() {
+    let world = World::new();
+    let plan = plan(vec![host_app("api", None, &[])]);
+    let env = Valued::new("41000", "xterm");
+    up_with(&world, &plan, &env);
+    assert_eq!(world.record().unwrap().processes[0].values, None);
+
+    let report = up_with(&world, &plan, &Valued::new("41001", "dumb"));
+
+    assert_eq!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
+    assert!(env.compared.borrow().is_empty());
+    assert!(!world.state.path().join(KEY_FILE).exists());
+}
+
+#[test]
+fn a_process_whose_environment_cannot_write_a_value_is_left_alone_at_every_up() {
+    let world = World::new();
+    let plan = comparing();
+    let env = |port| Valued::new(port, "xterm").writing(Writes::Unsupported);
+    let first = up_with(&world, &plan, &env("41000"));
+    assert_eq!(outcome(&first, "api"), &AppOutcome::Started);
+    assert_eq!(world.record().unwrap().processes[0].values, None);
+
+    for port in ["41000", "41001"] {
+        let report = up_with(&world, &plan, &env(port));
+        assert_eq!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
+    }
+    assert!(world.host.stops().is_empty());
+}
+
+#[test]
+fn a_comparison_that_fails_leaves_the_running_process_alone() {
+    let plan = comparing();
+    let mut unresolvable = Valued::new("41001", "xterm");
+    unresolvable.unresolvable = true;
+    for env in [
+        unresolvable,
+        Valued::new("41001", "xterm").writing(Writes::Fails),
+    ] {
+        for recorded in [true, false] {
+            let world = World::new();
+            up_with(&world, &plan, &Valued::new("41000", "xterm"));
+            if !recorded {
+                world.edit(|record| record.processes[0].values = None);
+            }
+            let before = pid(&world, "api/server");
+            assert!(
+                world.engine().left_alone(&plan, &env).unwrap().is_empty(),
+                "a caller reads the secrets of an app that `up` does not leave alone"
+            );
+            assert!(world.engine().pending(&plan, &[name("api")], &env).is_err());
+
+            let report = up_with(&world, &plan, &env);
+
+            let AppOutcome::Errored { message, .. } = outcome(&report, "api") else {
+                panic!("{report:?}");
+            };
+            assert!(message.contains("PORT"), "{message}");
+            assert!(!format!("{report:?}").contains("41001"), "{report:?}");
+            assert!(world.host.stops().is_empty());
+            assert_eq!(pid(&world, "api/server"), before);
+            assert_eq!(world.host.running(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_digest_that_fails_stops_nothing_when_the_plan_changed_and_at_a_restart() {
+    let world = World::new();
+    up_with(&world, &comparing(), &Valued::new("41000", "xterm"));
+    let mut api = comparing().app(&name("api")).unwrap().clone();
+    api.processes[0].run.push("--verbose".to_owned());
+    let failing = Valued::new("41000", "xterm").writing(Writes::Fails);
+
+    let report = up_with(&world, &plan(vec![api]), &failing);
+    let restart = world.engine().restart(
+        &comparing(),
+        &Selection::All,
+        &failing,
+        soon(),
+        &Cancel::new(),
+    );
+
+    assert!(
+        matches!(outcome(&report, "api"), AppOutcome::Errored { .. }),
+        "{report:?}"
+    );
+    assert!(restart.is_err(), "{restart:?}");
+    assert!(world.host.stops().is_empty());
+    assert_eq!(world.host.launches().len(), 1);
+}
+
+#[test]
+fn a_key_file_that_phase_refuses_leaves_the_running_process_alone() {
+    let world = World::new();
+    let plan = comparing();
+    let env = Valued::new("41000", "xterm");
+    up_with(&world, &plan, &env);
+    super::set_mode(&world.state.path().join(KEY_FILE), 0o644);
+
+    let report = up_with(&world, &plan, &env);
+
+    let AppOutcome::Errored { code, .. } = outcome(&report, "api") else {
+        panic!("{report:?}");
+    };
+    assert_eq!(code, "phase::state::unwritable");
+    assert!(world.host.stops().is_empty());
+}
+
+#[test]
+fn left_alone_leaves_out_a_host_app_whose_compared_values_changed() {
+    let world = World::new();
+    let plan = comparing();
+    up_with(&world, &plan, &Valued::new("41000", "xterm"));
+
+    let same = world
+        .engine()
+        .left_alone(&plan, &Valued::new("41000", "dumb"))
+        .unwrap();
+    let moved = world
+        .engine()
+        .left_alone(&plan, &Valued::new("41001", "xterm"))
+        .unwrap();
+
+    assert_eq!(same, [name("api")].into());
+    assert!(moved.is_empty(), "{moved:?}");
+}
+
+#[test]
+fn left_alone_and_an_up_that_changes_nothing_ask_only_for_the_compared_values() {
+    let world = World::new();
+    let plan = comparing();
+    up_with(&world, &plan, &Valued::new("41000", "xterm"));
+    let env = Valued::new("41000", "xterm");
+
+    world.engine().left_alone(&plan, &env).unwrap();
+    assert_eq!(*env.compared.borrow(), ["api/server"]);
+    assert_eq!(pending_api(&world, &plan, &env), None);
+    up_with(&world, &plan, &env);
+
+    assert!(env.resolved.borrow().is_empty(), "{:?}", env.resolved);
+}
+
+#[test]
+fn left_alone_makes_no_key_file_for_a_record_that_holds_no_digest() {
+    let world = World::new();
+    let plan = comparing();
+    let env = Valued::new("41000", "xterm");
+    up_with(&world, &plan, &env);
+    world.edit(|record| record.processes[0].values = None);
+    let key = world.state.path().join(KEY_FILE);
+    std::fs::remove_file(&key).unwrap();
+
+    let left = world.engine().left_alone(&plan, &env).unwrap();
+
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!key.exists());
+}
+
+#[test]
+fn a_restart_records_the_values_so_the_next_up_leaves_the_process_alone() {
+    let world = World::new();
+    let plan = comparing();
+    up_with(&world, &plan, &Valued::new("41000", "xterm"));
+    let moved = Valued::new("41001", "xterm");
+    world
+        .engine()
+        .restart(&plan, &Selection::All, &moved, soon(), &Cancel::new())
+        .unwrap();
+    let restarted = pid(&world, "api/server");
+
+    let report = up_with(&world, &plan, &moved);
+
+    assert_eq!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
+    assert_eq!(pid(&world, "api/server"), restarted);
+}
+
+#[test]
+fn a_oneshot_records_no_values_and_does_not_run_again_for_a_changed_one() {
+    let world = World::new();
+    world.host.ends_as("api/server", Exit::Code(0));
+    let mut api = comparing().app(&name("api")).unwrap().clone();
+    api.processes[0].kind = crate::plan::ProcessKind::oneshot(true);
+    let plan = plan(vec![api]);
+
+    up_with(&world, &plan, &Valued::new("41000", "xterm"));
+    assert_eq!(world.record().unwrap().processes[0].values, None);
+    up_with(&world, &plan, &Valued::new("41001", "xterm"));
+
+    assert_eq!(world.host.launches(), ["api/server"]);
 }

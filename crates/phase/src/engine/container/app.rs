@@ -35,7 +35,6 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::io;
 
 use serde_json::Value;
 
@@ -43,7 +42,7 @@ use crate::engine::container::compose::variable_of;
 use crate::engine::container::names::{Scope, ServiceName, VolumeKey};
 use crate::engine::containers::ContainerObjects;
 use crate::engine::run::order::sorted;
-use crate::env::{AppliedEnvironment, DigestKey, EnvDigest};
+use crate::env::{AppliedEnvironment, DigestKey, EnvDigest, digest_values};
 use crate::error::{NotRunnable, PhaseError};
 use crate::name::{ProcessName, VolumeName};
 use crate::plan::{AppPlan, ProcessKind, ProcessPlan, SecretDelivery, digest};
@@ -271,11 +270,7 @@ pub(crate) fn values_digest(
     environment: &dyn AppliedEnvironment,
     key: &DigestKey,
 ) -> Result<Option<EnvDigest>, String> {
-    match environment.digest_of(&digested(app, process), key) {
-        Ok(digest) => Ok(Some(digest)),
-        Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
+    digest_values(environment, &digested(app, process), key)
 }
 
 /// The text between a service and the digest of its values in the bytes

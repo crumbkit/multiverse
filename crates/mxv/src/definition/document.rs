@@ -8,6 +8,10 @@ use serde::Serialize;
 
 use crate::needs::WarningRow;
 
+mod params;
+
+pub(crate) use params::{IndexParam, Params, QueueParam, RoleParam, TableParam};
+
 /// The service definition of one checkout: what its repository needs,
 /// provides and runs.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -119,7 +123,8 @@ pub(crate) struct ServiceNeed {
     pub(crate) name: String,
     /// The kind and its major version, such as `mxv/postgres@1`.
     pub(crate) kind: String,
-    /// The tables, buckets, queues and keys that the service declares.
+    /// The tables, buckets, queues, keys and roles that the service
+    /// declares.
     pub(crate) params: Params,
 }
 
@@ -143,54 +148,6 @@ pub(crate) struct RepoNeed {
 pub(crate) struct Provider {
     /// The provider's origin key, such as `github.com/acme/dispatcher`.
     pub(crate) repo: String,
-}
-
-/// The resources that a service declares. A kind without resources has
-/// none of the fields.
-#[derive(Debug, Default, Serialize, JsonSchema)]
-pub(crate) struct Params {
-    /// The tables of a dynamodb service, by name.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) tables: BTreeMap<String, TableParam>,
-    /// The buckets of an s3 service.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(crate) buckets: Vec<String>,
-    /// The queues of an sqs service, by name.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) queues: BTreeMap<String, QueueParam>,
-    /// The keys of a kms service.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(crate) keys: Vec<String>,
-}
-
-/// A DynamoDB table.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct TableParam {
-    /// The partition key as `<name>:<type>`, such as `pk:S`.
-    pub(crate) hash: String,
-    /// The sort key as `<name>:<type>`, or null.
-    pub(crate) range: Option<String>,
-    /// The attribute that holds each item's expiry time, or null.
-    pub(crate) ttl: Option<String>,
-    /// The global secondary indexes, by name.
-    pub(crate) indexes: BTreeMap<String, IndexParam>,
-}
-
-/// A global secondary index of a table.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct IndexParam {
-    /// The partition key as `<name>:<type>`.
-    pub(crate) hash: String,
-    /// The sort key as `<name>:<type>`, or null.
-    pub(crate) range: Option<String>,
-}
-
-/// An SQS queue.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct QueueParam {
-    /// How long a received message stays hidden, in seconds, or null for
-    /// SQS's default.
-    pub(crate) visibility_timeout_seconds: Option<u32>,
 }
 
 /// A socket that a unit serves.

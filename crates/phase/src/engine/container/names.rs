@@ -230,6 +230,11 @@ impl Scope {
         }
     }
 
+    /// Returns the app of the scope.
+    pub(crate) const fn app_name(&self) -> &AppName {
+        &self.app
+    }
+
     /// Returns the name of the scope's compose project, `phase-<hash>-<app>`.
     pub(crate) fn project(&self) -> ProjectName {
         ProjectName(format!(

@@ -3,11 +3,12 @@
 
 use super::{
     Ended, EntryState, Exit, HostEntry, HostProcess, Listen, NetworkId, ObjectKey, OneshotLaunch,
-    PlanHash, Ready, RunRecord, VolumeOwner,
+    PlanHash, Ready, RunRecord, ValuesDigest, VolumeOwner,
 };
 use crate::name::{AppName, ProcessName};
 use crate::plan::restart::{Restart, Stop};
 use crate::record::ContainerId;
+use crate::record::open::Creation;
 use crate::sandbox::Sandboxing;
 
 /// What phase writes into a host process's entry before it launches the
@@ -18,6 +19,9 @@ pub(crate) struct Launching {
     pub(crate) plan_hash: PlanHash,
     /// The hash of the process's own part of the plan.
     pub(crate) part_hash: PlanHash,
+    /// The keyed digest of the compared values that the process starts
+    /// with, or `None` when phase compares none.
+    pub(crate) values: Option<ValuesDigest>,
     /// How the process stops.
     pub(crate) stop: Stop,
     /// The port that the process listens on, or `None`.
@@ -197,6 +201,7 @@ impl RunRecord {
         entry.listen.clone_from(&launching.listen);
         entry.plan_hash = Some(launching.plan_hash.clone());
         entry.part_hash = Some(launching.part_hash.clone());
+        entry.values.clone_from(&launching.values);
         entry.sandbox.clone_from(&launching.sandbox);
         entry.oneshot.clone_from(&launching.oneshot);
         entry.log_start = Some(launching.log_start);
@@ -225,35 +230,11 @@ impl RunRecord {
         Ok(true)
     }
 
-    /// Writes the container entry of `process` of `app` back to planned
-    /// with no id, before phase starts its container again, so a record
-    /// that names a stopped or replaced container never stands for the new
-    /// one, and `sweep` finds the new one by its name.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Unplanned`] when the record does not name the entry.
-    pub(crate) fn mark_container_launching(
-        &mut self,
-        app: &AppName,
-        process: &ProcessName,
-    ) -> Result<(), Unplanned> {
-        let entry = self
-            .containers
-            .iter_mut()
-            .find(|entry| &entry.app == app && &entry.process == process)
-            .ok_or_else(|| Unplanned(ObjectKey::Container(app.clone(), process.clone())))?;
-        entry.state = EntryState::Planned;
-        entry.id = None;
-        entry.plan_hash = None;
-        entry.ready = None;
-        Ok(())
-    }
-
     /// Removes the keeper and the entry of each host process of `apps`
     /// that is planned and names no process, and the containers of `apps`
-    /// that are planned and have no id, because phase never tried to start
-    /// them. An app with no entry left is removed too.
+    /// that are planned and that phase never asked Docker for. An entry
+    /// that an earlier `up` asked for stays, because Docker may still be
+    /// creating its container. An app with no entry left is removed too.
     pub(crate) fn forget_unstarted(&mut self, apps: &[AppName]) {
         let unstarted = |entry: &HostEntry| {
             apps.contains(&entry.app) && entry.state == EntryState::Planned && entry.host.is_none()
@@ -277,7 +258,9 @@ impl RunRecord {
         self.keepers.retain(|entry| !named(entry));
         self.processes.retain(|entry| !named(entry));
         self.containers.retain(|entry| {
-            !(apps.contains(&entry.app) && entry.state == EntryState::Planned && entry.id.is_none())
+            !(apps.contains(&entry.app)
+                && entry.state == EntryState::Planned
+                && entry.creation() == Creation::NeverAsked)
         });
         let (keepers, processes, containers) = (&self.keepers, &self.processes, &self.containers);
         self.apps.retain(|app| {

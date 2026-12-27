@@ -13,6 +13,7 @@ use tempfile::TempDir;
 use crate::archive::ArchiveId;
 use crate::git::Git;
 use crate::name::WorkspaceName;
+use crate::needs::follow::Holder;
 use crate::record::{MULTI_CHECKOUT_RECORD_VERSION, Made, Workspace, WorkspaceState};
 use crate::store::Store;
 use crate::testing::{Fixture, fixture_named, git, write};
@@ -106,10 +107,15 @@ fn two_repositories_with_the_same_name_are_refused_unless_one_gets_another_folde
         .workspaces
         .create_repos(&setup.root, &name("triage"), &repos, Mode::Change, None)
         .unwrap();
-    let NewOutcome::FolderTaken { folder, repository } = outcome else {
+    let NewOutcome::FolderTaken {
+        index,
+        folder,
+        repository,
+    } = outcome
+    else {
         panic!("{outcome:?}");
     };
-    assert_eq!(folder, "api");
+    assert_eq!((index, folder.as_str()), (1, "api"));
     assert_eq!(repository, other.clone);
     assert!(!setup.root.join("triage").exists());
     let renamed = [
@@ -233,6 +239,30 @@ fn add_refuses_a_folder_that_a_checkout_holds() {
         matches!(outcome, AddOutcome::FolderTaken { ref folder, .. } if folder == "api"),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn provider_folder_says_why_add_would_refuse_a_folder() {
+    let setup = setup();
+    // The one checkout of a workspace keeps the capital of its repository.
+    let api = fixture_named("Api");
+    let workspace = created(&setup, "triage", &[Repo::new(&api.clone)]);
+    let holder = |folder: &str| {
+        setup
+            .workspaces
+            .provider_folder(&workspace, folder)
+            .unwrap()
+    };
+    assert_eq!(holder("api"), Some(Holder::Checkout));
+    assert_eq!(holder("web"), None);
+    fs::create_dir(setup.root.join("triage/web")).unwrap();
+    assert_eq!(holder("web"), Some(Holder::Path));
+    for folder in ["mxv.toml", "Web", ".git"] {
+        assert!(
+            matches!(holder(folder), Some(Holder::Invalid(_))),
+            "{folder}"
+        );
+    }
 }
 
 #[test]
@@ -414,6 +444,7 @@ fn a_checkout_folder_named_deadband_workspace_is_refused() {
             &Repo {
                 start: None,
                 source: crate::workspaces::RepoSource::Path(setup.web.clone.clone()),
+                chosen_by: crate::ChosenBy::Person,
                 folder: Some(".deadband-workspace".to_owned()),
             },
             Mode::Change,
@@ -485,7 +516,7 @@ fn new_refuses_a_default_folder_that_is_not_a_folder_name_only_for_several_repos
         .create_repos(&setup.root, &name("triage"), &repos, Mode::Change, None)
         .unwrap();
     assert!(
-        matches!(outcome, NewOutcome::BadFolder { ref folder, .. } if folder == "_infra"),
+        matches!(outcome, NewOutcome::BadFolder { index: 1, ref folder, .. } if folder == "_infra"),
         "{outcome:?}"
     );
     created(&setup, "solo", &[Repo::new(&infra.clone)]);

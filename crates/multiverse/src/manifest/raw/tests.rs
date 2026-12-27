@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use super::{ManifestFile, RawManifest};
 use crate::manifest::top_level::{OWN_KEYS, RENAMED_TABLES};
+use crate::manifest::workspace_table::WorkspaceFile;
 use crate::manifest::{Manifest, ManifestError, ManifestProblem};
 use crate::needs::{NEED_KEYS, PROVIDE_KEYS};
 
@@ -24,7 +25,7 @@ ports = { PORT = "web" }
 listen = "web"
 ready = { timeout_seconds = 120 }
 depends_on = ["cache"]
-needs = ["store", "jobs"]
+needs = ["store", "jobs", "identity"]
 permissions = { write = ["target"], listen = ["web"], connect = ["cache"] }
 
 [containers.cache]
@@ -39,6 +40,10 @@ tables.inbox = { hash = "pk:S", indexes.by-owner = { hash = "owner:S" } }
 [service.jobs]
 kind = "sqs"
 queues.jobs = {}
+
+[service.identity]
+kind = "sts"
+roles.orders-account = {}
 
 [tasks.test]
 argv = ["cargo", "test"]
@@ -58,6 +63,9 @@ path = "run/web.sock"
 
 [deployed.auth.consumers."app/web"]
 AUTH_URL = { url = "https://auth.acme.example" }
+
+[workspace]
+repos = ["github.com/acme/auth"]
 "#;
 
 /// The key that no table has.
@@ -181,10 +189,18 @@ fn read_by_the_parser(path: &[String]) -> BTreeSet<String> {
         _ => {}
     }
     let text = with_unknown_key(EVERY_TABLE, path);
-    let Err(error) = toml::from_str::<RawManifest>(&text) else {
+    let refused = if path == ["workspace"] {
+        toml::from_str::<WorkspaceFile>(&text).err()
+    } else {
+        toml::from_str::<RawManifest>(&text).err()
+    };
+    let Some(error) = refused else {
         panic!("the parser accepts an unknown key in {path:?}");
     };
     let message = error.message();
+    if message == format!("unknown field `{UNKNOWN}`, there are no fields") {
+        return BTreeSet::new();
+    }
     let known = message
         .strip_prefix(&format!("unknown field `{UNKNOWN}`, expected "))
         .unwrap_or_else(|| panic!("{path:?}: {message}"));
@@ -207,7 +223,7 @@ fn each_table_of_the_schema_has_the_keys_that_the_parser_reads() {
         tables.iter().map(|table| table.place.clone()).collect()
     };
     assert_eq!(places(&held), places(&all), "EVERY_TABLE lacks a table");
-    assert_eq!(all.len(), 15, "{all:#?}");
+    assert_eq!(all.len(), 17, "{all:#?}");
 
     let mut differ = Vec::new();
     for table in held {

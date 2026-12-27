@@ -24,9 +24,9 @@ mod process;
 mod process_file;
 pub(crate) mod restart;
 
-pub(crate) use check::STATE;
 use check::check_apps;
 pub use check::{ContainerProblem, PermissionProblem, PlanError, ProcessProblem, SourceProblem};
+pub(crate) use check::{STATE, write_paths};
 use container::ContainerOptions;
 pub use process::{Permissions, ProcessKind, ProcessPlan, SecretDelivery};
 pub use process_file::OnceWithoutOneshot;
@@ -290,7 +290,7 @@ impl AppPlan {
     /// permissions and override names, and the process's own plan, which
     /// includes its inputs. The other processes and apps of the plan leave
     /// it unchanged, and so do environment values, which the plan does not
-    /// hold. A oneshot that
+    /// hold, and the names of [`ProcessPlan::compared`]. A oneshot that
     /// declares `once` runs again when its digest changes.
     pub(crate) fn process_digest(&self, process: &ProcessPlan) -> [u8; 32] {
         /// The parts of the plan that the digest covers.

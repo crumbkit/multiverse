@@ -16,12 +16,14 @@ use crate::record::{HostData, Workspace};
 use crate::store::{Records, Store};
 
 mod add;
+mod address;
 #[cfg(test)]
 mod agents_tests;
 mod clone;
 mod clone_removal;
 #[cfg(test)]
 mod clone_tests;
+mod committed;
 mod create;
 mod disposable_set;
 mod existing;
@@ -49,6 +51,7 @@ pub(crate) mod tests;
 mod undo;
 
 pub(crate) use clone::CloneStart;
+pub use committed::{CommittedFile, CommittedRepos};
 pub use create::CreateOptions;
 pub use disposable_set::DISPOSABLE;
 pub use existing::{Start, StartRefusal, StartRefused};

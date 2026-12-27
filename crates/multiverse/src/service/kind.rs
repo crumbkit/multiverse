@@ -21,7 +21,7 @@ mod names;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use names::{is_bucket_name, is_key_name, is_queue_name, is_table_name};
+pub(crate) use names::{is_bucket_name, is_key_name, is_queue_name, is_role_name, is_table_name};
 
 /// What a service is: the service that its backend serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -38,7 +38,7 @@ pub enum ServiceKind {
     Kms,
     /// SES, which declares no resources.
     Ses,
-    /// STS, which declares no resources.
+    /// STS, which declares `roles`.
     Sts,
     /// PostgreSQL, one database of the workspace's cluster, which declares
     /// no resources.
@@ -238,7 +238,7 @@ const STS: Row = Row {
     backend: Backend::Rustack,
     port: "mxv-aws",
     endpoint_variables: &["AWS_ENDPOINT_URL_STS"],
-    resources_key: None,
+    resources_key: Some("roles"),
     http_port: None,
 };
 

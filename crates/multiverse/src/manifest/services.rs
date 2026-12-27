@@ -25,7 +25,7 @@ mod tests;
 
 pub(super) use needs::check_needs;
 use postgres::{check_collation, check_createdb, check_extensions, check_name};
-use resources::{RawQueue, RawTable, check_queue, check_table, names};
+use resources::{RawQueue, RawRole, RawTable, check_queue, check_role, check_table, names};
 
 /// One service as TOML holds it.
 #[derive(Deserialize, JsonSchema)]
@@ -51,6 +51,11 @@ pub(super) struct RawService {
     /// '-', not starting with "aws/". Only for kms.
     #[schemars(with = "Option<Vec<String>>")]
     keys: Option<Spanned<Vec<Spanned<String>>>>,
+    /// The IAM roles that the app assumes, by name: 1 to 64 letters, digits,
+    /// '-' and '_'. An empty table declares a role. No local server checks
+    /// what a role may do. Only for sts.
+    #[schemars(with = "Option<BTreeMap<String, RawRole>>")]
+    roles: Option<Spanned<BTreeMap<Spanned<String>, RawRole>>>,
     /// Whether the service's role may create databases. The default is
     /// false. Only for postgres.
     #[schemars(with = "Option<bool>")]
@@ -72,8 +77,9 @@ pub(super) struct RawService {
     /// kms, ses and sts `{endpoint}`; for the other kinds `{url}`; for postgres
     /// and mysql `{database}`; for smtp `{inbox_url}`; and for a declared
     /// resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`,
-    /// `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written
-    /// twice. No variable starts with AWS_ or PG, or is PATH or HOME.
+    /// `{queue_url.<name>}`, `{key.<name>}` or `{role_arn.<name>}`. A literal
+    /// brace is written twice. No variable starts with AWS_ or PG, or is PATH
+    /// or HOME.
     #[serde(default)]
     #[schemars(with = "BTreeMap<String, String>")]
     env: BTreeMap<Spanned<String>, Spanned<String>>,
@@ -150,6 +156,7 @@ fn check_service(
         ("buckets", raw.buckets.as_ref().map(Spanned::span)),
         ("queues", raw.queues.as_ref().map(Spanned::span)),
         ("keys", raw.keys.as_ref().map(Spanned::span)),
+        ("roles", raw.roles.as_ref().map(Spanned::span)),
     ];
     for (key, span) in present {
         if let Some(span) = span
@@ -202,6 +209,11 @@ fn check_service(
                 queue.get_ref().clone(),
                 check_queue(errors, service, queue, raw_queue)?,
             );
+        }
+    }
+    if let Some(roles) = &raw.roles {
+        for role in roles.get_ref().keys() {
+            checked.roles.insert(check_role(errors, service, role)?);
         }
     }
     checked.env = check_service_env(errors, service, &checked, &raw.env)?;

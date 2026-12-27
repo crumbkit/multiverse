@@ -194,6 +194,11 @@ impl fmt::Display for PhaseError {
                 formatter,
                 "the container of {app}/{process} is not running, so phase cannot run a command in it; start it with up first"
             ),
+            Self::Creating { app, process } => write!(
+                formatter,
+                "docker may still be creating the container of {app}/{process} for an interrupted up, so phase cannot tell whether it has stopped; stop it again after {} seconds",
+                crate::CREATION_WAIT.as_secs()
+            ),
             Self::ExecUnstartable {
                 app,
                 process,

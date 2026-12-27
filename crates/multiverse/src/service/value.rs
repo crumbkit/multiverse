@@ -39,6 +39,9 @@ pub enum Placeholder {
     QueueUrl(String),
     /// `{key.<name>}`, the key's alias, `alias/<name>`.
     Key(String),
+    /// `{role_arn.<name>}`, the ARN that the role has locally,
+    /// `arn:aws:iam::000000000000:role/<name>`.
+    RoleArn(String),
 }
 
 impl Placeholder {
@@ -65,6 +68,7 @@ impl Placeholder {
             "queue" => Self::Queue(name),
             "queue_url" => Self::QueueUrl(name),
             "key" => Self::Key(name),
+            "role_arn" => Self::RoleArn(name),
             _ => return None,
         })
     }
@@ -85,6 +89,7 @@ impl Placeholder {
             Self::Queue(name) => format!("{{queue.{name}}}"),
             Self::QueueUrl(name) => format!("{{queue_url.{name}}}"),
             Self::Key(name) => format!("{{key.{name}}}"),
+            Self::RoleArn(name) => format!("{{role_arn.{name}}}"),
         }
     }
 
@@ -110,6 +115,7 @@ impl Placeholder {
             Self::Table(name) | Self::Bucket(name) | Self::Queue(name) => name.clone(),
             Self::QueueUrl(name) => format!("http://{HOST}:{port}/{ACCOUNT}/{name}"),
             Self::Key(name) => format!("alias/{name}"),
+            Self::RoleArn(name) => format!("arn:aws:iam::{ACCOUNT}:role/{name}"),
         }
     }
 }

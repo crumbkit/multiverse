@@ -146,12 +146,15 @@ fn stop_host(
 
 /// Stops the recorded `containers` of `app` through the engine's container
 /// runner, in reverse of their order in the record, which is dependency
-/// order, records each one that is gone, and reports whether all are.
+/// order, records each one that is gone, and reports whether all are. A
+/// container that Docker may still be creating stays recorded as stopping.
 ///
 /// # Errors
 ///
 /// Returns the container runner's first failure, after it records each
-/// container that is gone, and the errors of writing the record.
+/// container that is gone, and the errors of writing the record. Without
+/// such a failure, it returns [`PhaseError::Creating`] for the first
+/// container that Docker may still be creating.
 pub(in crate::engine::run) fn stop_containers(
     engine: &Engine<'_>,
     journal: &mut Journal<'_>,
@@ -165,6 +168,11 @@ pub(in crate::engine::run) fn stop_containers(
     let Some(workspace) = workspace else {
         return Ok(true);
     };
+    let creating: Vec<ProcessName> = containers
+        .iter()
+        .filter(|entry| journal.may_be_creating(entry))
+        .map(|entry| entry.process.clone())
+        .collect();
     for entry in containers {
         journal.stopping(&ObjectKey::Container(app.clone(), entry.process.clone()))?;
     }
@@ -172,23 +180,31 @@ pub(in crate::engine::run) fn stop_containers(
         workspace: &workspace,
         app,
         containers,
+        creating: &creating,
         deadline,
     });
     let mut all = true;
     let mut failure = None;
+    let mut still_creating = None;
     for (process, how) in stopped {
         match how {
             Ok(ContainerStopped::Stopped | ContainerStopped::AlreadyGone) => {
                 journal.stopped(&ObjectKey::Container(app.clone(), process))?;
             }
             Ok(ContainerStopped::Unstoppable) => all = false,
+            Ok(ContainerStopped::Creating) => {
+                still_creating.get_or_insert(PhaseError::Creating {
+                    app: app.clone(),
+                    process,
+                });
+            }
             Err(error) => {
                 all = false;
                 failure.get_or_insert(error);
             }
         }
     }
-    match failure {
+    match failure.or(still_creating) {
         Some(error) => Err(error),
         None => Ok(all),
     }

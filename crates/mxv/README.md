@@ -64,6 +64,53 @@ covers only the origin, unless its head is the tip of a branch of the origin.
 Then mxv starts on that branch, and a push updates it. Two workspaces can be on one branch. Git then refuses
 the second push until that workspace pulls.
 
+A team can commit the list of repositories that it works on together. The
+`mxv.toml` of one repository holds it in a table with one key, `repos`, a list
+of origins:
+
+```toml
+[workspace]
+repos = ["github.com/acme/auth", "github.com/acme/billing"]
+```
+
+`mxv new triage --from github.com/acme/dev` checks out `dev` and then each
+listed repository, in the order listed, each in a folder named after the
+origin's last part. `--from` also takes a path,
+and stands in place of `--repo`, `--as`, `--branch` and `--pr`. The table grants
+the listed repositories nothing: each is read as its own `mxv.toml`, as after
+`--repo`.
+
+- mxv reads the table from the tip of the origin's default branch, never from
+  your working tree, so push an edit before you use it. For a path, that is the
+  default branch that your repository last recorded as `origin/HEAD`, which
+  `git remote set-head origin --auto` brings up to date. `listed_by` names the
+  file as `<origin>@<commit>:mxv.toml`. The clone of the first repository
+  fetches again, so it can start from a later commit when someone pushes in
+  between.
+- `repos` takes at most 32 entries. An entry is an origin in the short form, or
+  an `https://` or ssh URL. A path, a `file://`, `http://` or `git://` URL, sign-in
+  details other than the SSH user name `git`, an entry with a comma or a `..` in its path, a repository
+  listed twice and the file's own repository fail with
+  `mxv::manifest::invalid`, which names the commit and the line. It never quotes
+  an entry that is no origin. The limit
+  counts entries, and a listed repository can still be large.
+- A listed origin is fetched from the URL that its mirror records, and only
+  without one from the URL in the table, which mxv then does not record. A
+  listed short form without a recorded URL is fetched over SSH.
+  [Clones and mirrors](#clones-and-mirrors) says who sets the recorded URL.
+- mxv does not follow the `[workspace]` table of a listed repository. Every
+  other command goes on without the table. `mxv up`, `restart`, `status`, `show`
+  and `add` warn when its keys or the types of its values are wrong. They do not
+  check the entries.
+- `mxv::new::no_workspace_table` means that the commit has no table, or that its
+  `repos` is empty.
+- When one listed repository cannot be fetched, `new` creates nothing.
+- `--dry-run` fetches the `--from` repository into mxv's mirror, and asks the
+  listed ones for nothing. `unchecked` lists each of them, because mxv does not
+  know yet whether you can fetch it. Their checkouts have an empty `base`. The
+  sweep before it still contacts the origins of the workspaces that you have,
+  unless you give `--no-sweep`.
+
 mxv finds the branch before it writes the workspace's record, so a refusal
 leaves no workspace, also when it is about the second repository of two:
 
@@ -162,13 +209,35 @@ for the lock.
 this machine yet. A git URL, such as `https://github.com/acme/dispatcher` or
 `git@github.com:acme/dispatcher.git`, is fetched as it is written. The short
 form `github.com/acme/dispatcher` is fetched from the URL that the mirror of
-`github.com/acme/dispatcher.git` last fetched from, which the mirror's
+`github.com/acme/dispatcher.git` records, which the mirror's
 config keeps as `mxv.origin` with the user name of an SSH URL and without a
 password, or else from `ssh://git@github.com/acme/dispatcher`, because ssh
 with the person's key reaches a private repository without a prompt. Give
-the full `https` URL to fetch over `https`. A value that names an existing
-directory is always read as a path, so a directory named like a short form
-keeps working. mxv asks the origin for its default branch with
+the full `https` URL to fetch over `https`.
+
+Only you set the recorded URL: with a `--repo` that is a URL, or with the
+origin of your own repository that `--repo` names by its path. A `--repo` in
+the short form sets it too: when the mirror records none, a fetch that succeeds
+records the SSH URL that it used. `--from` sets it as `--repo` does. An origin
+that a committed file names, such as the `repo` of a need or an entry of
+`[workspace]`, is fetched from the recorded URL, whatever URL the file gives, and the clone gets the recorded URL
+as its `origin`. When the mirror records none, mxv fetches it from the URL in
+the file and records nothing. The origin of a workspace's checkout or of a
+submodule that `--repo` names by its path counts as one from a committed file,
+and `mxv restore --from-origin` records nothing. A plain `git clone` of a
+workspace's checkout counts as a checkout too, also after you give it another
+origin, because it borrows the same mirror. To change the recorded URL, run
+`mxv new` or `mxv add` once with `--repo` and the full URL.
+
+A step that mxv prints gives an origin from a committed file in the short form.
+For an origin without one, such as one with a port of its own, `mxv up` prints
+`mxv add --needed`, and any other step leaves the repository to you. Without a
+recorded URL, the short form goes over SSH. If you reach the host only over
+`https`, give the full `https` URL in its place.
+
+A value that names an existing directory is always read as a path, so a
+directory named like a short form keeps working. mxv asks the origin for its
+default branch with
 `git ls-remote --symref`, fetches the mirror under its lock, and starts the
 clone from the branch that the mirror's `HEAD` then names, before it writes
 the workspace's record. The checkout's folder is the last part of the
@@ -179,7 +248,9 @@ and `mxv new` prints a note when the manifest names `clone_on_new` globs. An
 origin without a default branch fails with `mxv::origin::no_default_branch`,
 which names the origin and leaves no workspace. A dry run fetches nothing into a
 mirror: it reads the default branch from an existing mirror, or asks the origin.
-With `--branch` or `--pr`, a dry run asks the origin for its branches.
+With `--branch` or `--pr`, a dry run asks the origin for its branches. With
+`--from`, a dry run fetches the mirror of that one repository and asks no
+listed origin for anything.
 
 `--repo` refuses a URL that can carry a credential, with
 `mxv::origin::refused`, before it prepares a mirror: a user name or a
@@ -549,7 +620,10 @@ anything, so running units keep running:
 
 Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
 process to be ready ends the build's process group and stops the processes that
-this `up` started, and mxv exits with 128 plus the signal. A second signal
+this `up` started, and mxv exits with 128 plus the signal. When docker is
+creating or starting a container at that moment, mxv first waits up to 5
+seconds for it, so that it can remove the container, and says on standard error
+which unit it waits for. A second signal
 during that stop ends mxv at once and leaves the rest running; `mxv down` stops
 them. A signal that mxv started out ignoring, as `SIGHUP` under `nohup`, stays
 ignored. While the builds wait and run, mxv holds the
@@ -572,7 +646,7 @@ with `mxv::manifest::invalid`.
 Another tool may keep its own tables in the same file. mxv checks that the
 whole file is valid TOML, reads only its own top-level keys (`version`,
 `ports`, `disposable`, `clone_on_new`, `processes`, `containers`,
-`service`, `needs` and `provides`), and leaves every other top-level table
+`service`, `needs`, `provides` and `workspace`), and leaves every other top-level table
 alone, such as `[app]`, `[release]` or `[[steps]]`. An unknown
 top-level key that is not a table, such as `port = ["api"]`, fails with
 `mxv::manifest::unknown_key`. A table named like one of mxv's own, such as
@@ -704,26 +778,39 @@ lists and never follows an optional need, a need that a `[deployed.*]`
 table meets and a need that a contract names. `--dry-run` fetches the
 mirrors it reads and adds nothing. Each provider is added as
 `mxv add --repo <origin>` adds it, in the order found, so the units must be
-stopped. With `--json` the result is the document `mxv/needed/v1`, one row
+stopped, but the URL that a mirror records stays as it is, as [Clones and
+mirrors](#clones-and-mirrors) describes. With `--json` the result is the document `mxv/needed/v1`, one row
 for each need with `consumer`, `need`, `provider` and `state`, which is
-`present`, `added`, `would add`, `optional`, `deployed`, `contract` or
-`unreachable`, and `contract`, `file`, `line`, `folder`, `reason` and
-`warnings`. `warnings` holds what `mxv add` of that provider warns of, such as
-an `AGENTS.md` that does not list the new checkout. mxv also prints each
-warning on standard error right after the add, so a run that stops at a later
-provider still shows it. A
-provider that mxv cannot fetch is `unreachable` with git's reason, the walk
+`present`, `added`, `would add`, `not added`, `optional`, `deployed`,
+`contract` or `unreachable`, and `contract`, `file`, `line`, `folder`,
+`reason` and `warnings`. `warnings` holds what `mxv add` of that provider warns
+of, such as an `AGENTS.md` that does not list the new checkout. mxv also prints
+each warning on standard error right after the add.
+
+Before it adds anything, the command, and its dry run, refuse a provider that
+cannot take the folder of its repository's name: another checkout or an earlier
+provider takes it, a file or directory of the workspace has it, or it is a name
+that mxv writes or no folder name. The next step adds that provider with `--as`,
+and `mxv add --needed` then finds the checkout by its origin. When an add fails,
+the run stops there. The rows of the providers that it added say `added`, the
+others say `not added`, the failure of the add is in `failures`, and the command
+exits 1. Once the cause is fixed, a rerun adds the rest.
+
+A provider that mxv cannot fetch is `unreachable` with git's reason, the walk
 goes on, and the command fails with `mxv::needs::unreachable` and exits 1;
 a rerun adds the rest. A provider whose default branch has no `mxv.toml`
-is added, and an `info:` line says that mxv follows no needs from it.
+is added, and an `info:` line says that mxv follows no needs from it. When a
+provider's `mxv.toml` does not parse, an `info:` line gives the parse error, and
+mxv follows each need of the file as required. The add of that provider then
+fails, because the workspace merges the manifests of its checkouts.
 `--needed` cannot go with `--repo` or `--as`.
 
 `mxv definition [--repo <DIR>] [--unit <NAME>]... [--mode <MODE>]` prints
 one checkout's service definition: what its repository needs, provides and
 runs, named by the checkout's origin key, as `mxv needs` reads it. It prints the commit
 (with a note when the working tree has changes), each `[service.*]` with
-its kind, such as `mxv/postgres@1`, and its tables, buckets, queues and
-keys, each `[needs.*]` with its repository or contract, each
+its kind, such as `mxv/postgres@1`, and its tables, buckets, queues,
+keys and roles, each `[needs.*]` with its repository or contract, each
 `[provides.*]` socket, each process and container addressed
 `<origin key>#<unit>`, and each task. A unit lists the services it names
 and the needs its starmap file binds, and each of its variables with
@@ -743,6 +830,11 @@ except `commit`, `dirty` and `warnings`, so a commit that changes none of
 the definition keeps it, and the two modes give two digests. With `--json` the result is the
 document `mxv/definition/v1`, which `mxv schemas show mxv/definition/v1`
 describes.
+
+An sts service lists its roles under `params.roles`, an object whose keys are
+the role names as mxv.toml writes them. A service that declares no role has no
+`roles`. Within `mxv/definition/v1`, that form does not change. A role can gain
+fields, so a reader ignores a field that it does not know.
 
 Every check runs before anything prints. A directory outside any checkout
 fails with `mxv::definition::not_a_checkout`, an origin with no origin key
@@ -1015,7 +1107,10 @@ write its own state and temporary directories. `permissions` adds:
   repository root, such as `target`. phase creates a missing directory
   when it starts the process. `$STATE` names the process's own state
   directory, which it may always write. The checkout's `.git` stays
-  read-only, so a path inside it fails.
+  read-only, so a path inside it fails. A path that a symbolic link leads to
+  another place also fails at `mxv up`, `mxv restart` and `mxv exec`, so
+  name the real path when you link `target` or `node_modules` on purpose. A
+  link in the path of the checkout itself does not matter.
 - `listen`: the ports that the process may listen on, on the loopback
   address. A process with a `listen` port must name it here, and the
   manifest fails without it. A port that another process listens on or a
@@ -1049,46 +1144,53 @@ A change to a process's `permissions` takes effect at the next `mxv up`.
 describes for any change to a host
 process's part of the plan.
 
-A change that widens a process's permissions needs a person's yes first.
-mxv keeps, for each repository, what a person has granted to each host
-process, in `$XDG_STATE_HOME/mxv/phase/grants/`. The grant of a workspace
-with several checkouts names each checkout's folder beside its repository,
-so a workspace of the same repositories under other folders has its own
-grant. Before `mxv up` or
-`mxv restart` builds, stops or starts anything, it compares the selected
-host processes and their dependencies with that grant. A process that is
-new, that adds a `write`, `listen` or `connect` entry, or that loses its
-`permissions` table asks for more. When a person runs the command at a
-terminal, mxv lists what each host process asks for and asks
-`Grant them? [y/N]`,
-and a yes widens the grant for every workspace of the repository, which the
-question says. The same question names each secret that no person approved, as
-[Secret variables](#secret-variables) describes. When a unit would run outside
-the sandbox or reads a secret, the question repeats
-the units in short before `Grant them?`, those outside the sandbox first, and
-then their number and that of the secrets. After `mxv reclaim`, `mxv up` without
-names asks only about the processes that it starts again. A grant that
-waits more than 5 seconds for another mxv command's grant of the same
-repository fails with `mxv::grants::busy` and starts nothing. Without a
-terminal, with `--no-input`, or when a coding agent runs it, the command
-fails with `mxv::permissions::not_granted`, whose message and `secrets` field name
-the missing secrets too, and changes nothing, and `mxv exec` refuses the same way. No flag or variable
-approves a grant. A change that keeps or narrows permissions asks nothing,
-and the grant keeps its wider value.
+mxv asks a person before a unit gets access that leaves its workspace: before
+it runs outside the sandbox, reads a secret, or writes to anything but a build
+folder. Everything else is routine and needs no yes: running in the sandbox,
+`$STATE`, the unit's own `listen` ports, the units and services in `connect`,
+and writes to build folders.
+
+A build folder is a folder named `target`, `node_modules`, `dist`, `build` or
+`.cache`, or a path inside one, that the repository's own ignore rules cover. A
+folder that holds a tracked file, a path through a symbolic link, a path in a
+submodule and a path with a `.git` part are not build folders. The
+`disposable` globs of a manifest add none.
+
+Routine is not harmless. A sandboxed process can leave a program in `target`
+or `node_modules`, and a `cargo build` or a script that you run outside the
+sandbox then runs it with your rights. Code that you do not trust at all needs
+more than this sandbox.
+
+At a terminal, `mxv up` and `mxv restart` name what leaves the workspace and
+ask once. `d` prints every detail and asks again. A yes covers every workspace
+of the repository, and mxv records only what the question named, in
+`$XDG_STATE_HOME/mxv/phase/grants/`. Without a terminal, with `--no-input` or
+for a coding agent, they fail with `mxv::permissions::not_granted` and start
+nothing. No flag approves a grant. `mxv grant --list --verbose` shows the
+routine access too.
+
+`mxv exec` asks no question, and refuses with the same code when the access of
+its unit needs a yes that nobody gave. A workspace of several checkouts has the
+grant of its repositories under its folder names, so one that holds the same
+repositories under other names needs its own. When another mxv command holds the
+grant for more than 5 seconds after a yes, the command fails with
+`mxv::grants::busy` and starts nothing.
 
 `mxv grant --list` prints every repository that a live workspace's units
-wait on, once, with its workspaces, the permissions and secrets that each
-unit asks for and the secrets that each task lists, and writes nothing. A JSON row
+wait on, once, with its workspaces, the access that each unit needs a yes for and
+the secrets that each task lists, and writes nothing. It gives the number of the
+routine permissions, and `--verbose` prints every detail of each repository, also
+of one that waits for nothing. In JSON, `routine` holds the routine permissions. A JSON row
 of a secret has the field `unit`, or `task` with the folder of its `checkout`,
 which is null for the workspace manifest of several checkouts. It names each workspace that it could not
 check, such as one whose manifest or grant file it cannot read, and then does
 not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
-each repository's grants with exactly what the question printed. A secret that
+each repository's grants with exactly what the question named. A question that
+does not fit the terminal prints every detail first and ends with numbers. A secret that
 several sets of repositories share, read by one unit of one repository, is
 printed once, unless the unit starts without it in one set and not in the
-other. The last lines name each unit once for its set, or twice when two files
-of a set of several checkouts declare a unit of that name. A secret is marked
+other. A secret is marked
 `outside the sandbox` when any unit that its approval covers runs there: in a
 manifest that the command read, by the permissions of the question, or by an
 earlier grant. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
@@ -1104,7 +1206,8 @@ agent runs it, it fails with `mxv::permissions::not_granted`, or with
 repositories and writes nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
 grant of the workspace's current set of checkouts after a question that
 `--yes` answers, and asks nothing when there is no grant to remove; units
-that run keep running, and the next `mxv up` asks again.
+that run keep running, and the next `mxv up` asks again, except for routine
+access, which needs no yes.
 
 This manifest runs four sandboxed processes beside two containers:
 
@@ -1300,16 +1403,18 @@ the failure lists one bind its message names the unit and the port; when it
 lists several, its message says how many, and the text output prints one
 `cause:` line for each bind. When some binds name needs whose
 repositories the workspace has no checkout of, the recovery runs
-`mxv add --workspace <workspace> --repo <origin>` for one origin, and
-`mxv add --workspace <workspace> --needed` for several, which adds the
-repository of each need that a variable requires. The step before it says
+`mxv add --workspace <workspace> --repo <origin>` for one origin, in the
+short form. When the need gives a URL, `mxv add --workspace <workspace>
+--needed` is the second step, for a host that only that URL reaches. For
+several origins, or for one without a short form, it is the only step. It adds
+the repository of each need that a variable requires, and it can add other
+required repositories; with `--dry-run` it lists them. The step before it says
 to change the binds that are wrong for another reason. With no such origin
 the recovery says how to change the binds. No origin in the
 `repo` field, the reason, the note or the recovery holds a password,
-because a need whose `repo` holds one is refused. An SSH URL keeps its
-user name, such as `git@`, which selects the account on the host and is no
-secret, so the recovery's `mxv add` fetches the same mirror as the same
-user. A bind to `<checkout>/<unit>` for a missing checkout names
+because a need whose `repo` holds one is refused. An SSH URL in them keeps
+its user name, such as `git@`, which selects the account on the host and is no
+secret. A bind to `<checkout>/<unit>` for a missing checkout names
 no need, but when a need of the process's file names a repository whose
 last name is `<checkout>`, the reason names that repository: as the
 likely one to add, or as the checkout that already holds it under
@@ -1371,15 +1476,22 @@ not a regular file, or one that reaches outside the checkout fails with
 
 The variables are resolved again on each `up`, `restart` and `run`. A
 process that gains or loses a provided variable has a changed plan, so `up`
-restarts it. A changed value alone, such as another checkout's port, takes
-`mxv restart`, as for any other variable.
+restarts it. A changed value, such as another checkout's port, restarts it
+too, unless the starmap file withholds the variable.
 
 `mxv up` restarts a running host process whose part of the plan changed,
 such as its `argv`, its ports or its `permissions`, and prints an `info:`
-line under it that says so. A changed variable value alone does not
-restart it; `mxv restart` applies that. The first `up` after an upgrade of
-mxv restarts each running host process whose run record does not say which
-part of the plan it started from, and prints an `info:` line that says so.
+line under it that says so. It does the same when a value that mxv sets for
+the process changed: one of the manifest's `env`, a port variable, a
+variable of a service that the process needs, or a provided variable. mxv
+never compares a secret or generated variable, a password in a service's
+variable, a variable that it passes through from your shell, or an `MXV_`
+variable of the proxy, and `mxv restart` applies a new value of those. The
+first `up` after an upgrade of mxv restarts each running host process whose
+run record does not say which part of the plan it started with, or which
+values when it receives any that mxv compares, and prints an `info:` line
+that says so. A server that mxv runs for a service, such as `mxv-redis`,
+receives no such value.
 A failed `up` leaves every process that it restarted running and prints a
 `warning:` line for each.
 
@@ -1438,17 +1550,12 @@ bind and a generated variable are unavailable.
 
 mxv reads a 1Password reference or a source table's credential for a unit
 only after a person granted it. When a person runs `up` or `restart` at a
-terminal, its one question about permissions and secrets names each unit,
-variable, store, reference and
-the file that chose the reference, which is the starmap file or, for a
+terminal, its one question names each unit, variable, store and reference, and
+says when the unit runs outside the sandbox. `d` also prints the file that chose
+the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
-table, the manifest that holds it. The line of a secret says when its unit runs
-outside the sandbox, and when the unit starts without the secret. After that list, the question repeats each
-unit in short with the number of secrets that it reads, and ends with the
-number of the lines that name a secret and
-`Grant them? [y/N]`. With more than ten units, or when they do not fit the
-terminal, it
-names the first few and says how many more the list holds. A no grants neither
+table, the manifest that holds it, and says when the unit starts without the
+secret. A no grants neither
 the permissions nor the secrets. When only secrets wait, a no leaves out the
 units that need them, and the others start. `mxv grant` asks about the secrets
 of many workspaces at once, and `mxv grant --list` lists them. A
@@ -1714,6 +1821,19 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   `mxv::process::unstoppable`. When `up` meets such a group while it stops
   what it started, it fails with the same error, starts nothing more, and
   names the units it did not start.
+
+  When `mxv up` is interrupted while docker creates a container, docker may
+  still finish it. `mxv down` waits up to 5 seconds for that container and
+  removes it. If the container has not appeared by then, `mxv down` fails with
+  `mxv::phase::failed` and the `phase_code` `phase::stop::creating`, and
+  `mxv status` shows the unit as `stopping`.
+
+  Run `mxv down` again after 2 minutes. If the container exists, `mxv down`
+  removes it. If not, it counts the unit as stopped. During those 2 minutes,
+  `mxv remove`, `mxv archive` and `mxv repair` fail too and keep the workspace
+  and its volumes; afterwards they work without another `mxv down`. To start
+  the unit instead, wait 2 minutes and run `mxv up`, which fails while docker
+  is still creating the container.
 - `mxv restart` stops the named units, or every unit, and starts them
   again.
 - `mxv status` reports each unit as `running`, `starting`, `stopping`,
@@ -1747,7 +1867,7 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   files they found running: `info:` when `up` rewrote them, and `warning:`
   when it could not, so the container still runs with its earlier files.
   A manifest that declares no container secret files shows neither line. `mxv up` also prints an `info:` line under a running host process
-  that it restarted because its part of the plan changed, as [Sandboxed
+  that it restarted because its part of the plan or a value it uses changed, as [Sandboxed
   processes](#sandboxed-processes) describes. The JSON holds these lines
   in each row's `notes`.
 - `mxv status`, `mxv down` and `mxv logs` still work when `mxv.toml`
@@ -1884,9 +2004,9 @@ this one do not wait for each other.
 
 A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS, SES
 and STS as `[service.<name>]` tables. A process that lists a service in `needs`
-starts once the service's backend answers and its resources exist, and it
-receives the variables that the AWS SDKs and CLI read, so it reaches the
-local backend with no change to its code.
+starts once the service's backend answers and its tables, buckets, queues and
+keys exist, and it receives the variables that the AWS SDKs and CLI read, so it
+reaches the local backend with no change to its code.
 
 ```toml
 [service.store]
@@ -1916,11 +2036,12 @@ needs = ["store", "mail", "jobs", "keys"]
 
 | Key | Meaning |
 | --- | --- |
-| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `ses` or `sts`, which declare no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, `mysql`, which [Local MySQL](#local-mysql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
+| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `sts`, `ses`, which declares no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, `mysql`, which [Local MySQL](#local-mysql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
 | `service.<name>.tables` | DynamoDB tables, only for `dynamodb`. Each key names a table of 3 to 255 letters, digits, `_`, `-` and `.`. `hash` is required and `range` is optional; each is `<attribute>:<type>`, where the type is `S`, `N` or `B`. `ttl` names the attribute that holds each item's expiry time. `indexes.<name>` declares a global secondary index with its own `hash` and optional `range`. Every table is on-demand and every index projects all attributes. |
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
+| `service.<name>.roles` | IAM roles that the app assumes, only for `sts`. Each key names a role of 1 to 64 letters, digits, `-` and `_`, and its value is an empty table. |
 | `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
 | `service.<name>.extensions` | The PostgreSQL extensions that mxv creates in the service's database, only for `postgres`, none when missing. The one name that mxv takes is `vector`, which is pgvector. [PostgreSQL extensions](#postgresql-extensions) describes it. |
 | `service.<name>.collation` | The order in which the service's database sorts text, only for `postgres`, the order of the bytes when missing. The one value that mxv takes is `en_US.UTF-8`. [Sort order of text](#sort-order-of-text) describes it. |
@@ -1940,11 +2061,23 @@ The placeholders of a service's `env` are these.
 | `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}` | The resource's name. |
 | `{queue_url.<name>}` | `http://127.0.0.1:<port>/000000000000/<name>`. |
 | `{key.<name>}` | `alias/<name>`. |
+| `{role_arn.<name>}` | `arn:aws:iam::000000000000:role/<name>`. |
 
 A placeholder must name a resource that its own service declares, and
 `{endpoint}`, `{url}`, `{database}` and `{inbox_url}` only appear in a
 kind that has them. `{{`
 and `}}` write a literal brace.
+
+A role that a process assumes is declared once. mxv gives the process the
+role's local ARN, and a deployment reads the same declaration from
+`mxv definition --json` to create the real one. mxv itself creates nothing in
+AWS. The real role can have another name and is in another account, so read
+the ARN from the variable and do not build it from the name.
+
+mxv creates no local role, and Rustack accepts any role name. So a session that
+works here does not show that the app asks for the right role, or that the role
+is allowed to do its work. A wrong role or a missing permission fails only on
+AWS.
 
 Each process or task that needs an AWS service receives these variables,
 and one that needs any service receives its services' `env`.
@@ -2150,8 +2283,8 @@ attribute itself.
 `mxv-provision` sends plain HTTP requests to `127.0.0.1` with no
 signature. It creates nothing for an `ses` or `sts` service. It treats a resource that exists already as provisioned, and
 gives an existing queue the declared visibility timeout. It runs again on
-the next `up` after a backend restarts or the manifest's resources
-change, and it leaves resources that the manifest no longer declares in
+the next `up` after a backend restarts or the manifest's tables, buckets,
+queues or keys change, and it leaves resources that the manifest no longer declares in
 place until the backend stops. Its log lists each resource it created or
 found. Each request waits at most until the provisioning's deadline of
 110 seconds, after which the provisioning fails.
@@ -2297,10 +2430,12 @@ role's name, so two workspaces never share one. `mxv-provision` creates
 each database and role that is missing and sets every password through
 `psql` on each run, and never drops a role or a database. A role can
 connect only to the databases of its services, apart from a database an
-app created with `createdb = true`, as described below. Before it creates
+app created with `createdb = true` and the database `postgres`, both as
+described below. Before it creates
 anything, each run revokes a membership that the needs no longer name,
 revokes CONNECT and TEMPORARY that a role holds directly on a database
-that the needs do not pair it with, every CONNECT and TEMPORARY that a
+that the needs do not pair it with (`createdb` pairs a role with
+`postgres`, as described below), every CONNECT and TEMPORARY that a
 role other than the database's owner granted, every grant option on
 them, and both from PUBLIC on every database, the maintenance database
 `postgres` and `template1` included. It ends every open session of a
@@ -2314,8 +2449,9 @@ exited 5 seconds later, the log of `mxv-provision` says how many, and
 the next provisioning run ends them again. A
 process that needs no postgres service any more loses its login until it
 needs one again.
-The provisioning runs again only when the databases or roles change, so
-a grant that a process makes between two such runs lasts until the next
+The provisioning runs again only when the databases or roles change, or
+when an app created its service's own database again, as described below.
+A grant that a process makes between two such runs lasts until the next
 one.
 
 An app whose test suite creates its own databases sets `createdb = true`.
@@ -2330,11 +2466,74 @@ session of a process role in a database the app created, so an `up`
 that provisions for any reason, such as a changed setting or an added
 service, ends a running test suite's sessions there. The owner role can also create a database
 under the name that a `postgres` service added later will use.
-Connect to the service's own database to create one, because no role may
-connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`
-connect to the `postgres` database by default, and so fail with this
-setting. A Rails version that has the `maintenance_database` option can
-set it to the service's own database instead.
+
+Each process that needs a service with `createdb = true`, and every task,
+can also connect to the database `postgres` with its own login. Many tools
+always use that database to create and drop others, such as `createdb`,
+`dropdb` and Rails' `db:create` and `db:drop`. A role can create and drop its
+databases there, but it can create no table, temporary table, schema or large
+object, and it cannot read the table that mxv keeps there. A process whose
+services all leave `createdb` out cannot connect to `postgres`. When you turn
+the setting off, the next `up` takes the access away and ends every open
+session of the logins that lose it.
+
+When a login can use several services with `createdb = true`, a database that
+it creates over `postgres` belongs to the first of those services by name.
+Tasks log in as one role that can use every service, so for a task that is
+the first of all services with `createdb = true`. Over `postgres`, such a
+login can drop only the databases of that one service. To create or drop a
+database for another service, connect to that service's own database, or run
+`SET ROLE "mxv-db-<service>"` first.
+
+Use this for databases that the app creates, and keep the service's own
+database. An app can drop that one over `postgres` and create it again, and
+some Rails tasks do so when `config/database.yml` names it. Until the next
+`mxv up` or `mxv run`, the new database has no extension from the manifest, and
+its new tables belong to the login that made them, which the service's other
+processes cannot use. That `up` or `run` finds the new database and provisions
+again. It creates the extensions and gives every object that the service's
+logins own there to `mxv-db-<service>`, so every process of the service can use
+them. It ends the connections that these logins have open to the database, so a
+running app sees one lost connection. A task that is still loading the new
+database when another `mxv up` or `mxv run` starts loses its connection too, and
+fails; run it again. `mxv run --no-services` repairs nothing.
+
+- A schema that needs an extension from the manifest loads only after that
+  repair. A task that drops the database, creates it and loads such a schema in
+  one go fails at the first table that needs the extension. Create the database
+  empty in one `mxv run`, and load the schema in the next.
+- The repair does not bring the collation back, because PostgreSQL cannot
+  change the order of an existing database. `mxv up` warns. To keep the order,
+  create the database with the `LOCALE_PROVIDER icu` statement in the section
+  about collations.
+- A database that you drop and do not create again stays away until the
+  provisioning runs for another reason, such as after `mxv down`.
+- The repair takes a lock for each object that it moves. When the server has too
+  few, `up` fails and the log of `mxv-provision` says `out of shared memory`.
+  PostgreSQL 15 failed so with 2,000 tables of three indexes each. Create the
+  database empty, run `mxv up`, and then load the tables.
+- A setting that the app stores on its database can end every connection to it,
+  for example `ALTER DATABASE db SET local_preload_libraries` with a library that
+  does not exist. The repair, and the step that creates the extensions, cannot
+  connect then, so `mxv up` fails for the whole workspace. `mxv down` does not remove the setting, and it stops the server that
+  the way back needs. While the server runs, remove the setting over `postgres`
+  with a task that needs the service, and then run `mxv up`. `RESET ALL` removes
+  every setting that the app stored on that database:
+
+  ```toml
+  [tasks.reset-db]
+  argv = ["psql", "-d", "postgres", "-c", "SET ROLE \"mxv-db-db\"", "-c", "ALTER DATABASE db RESET ALL"]
+  needs = ["db"]
+  ```
+
+  ```sh
+  mxv run --no-services reset-db
+  ```
+
+  When the server is already stopped, set `createdb = false` and take
+  `extensions` out of the service, and run `mxv up mxv-postgres`. Then put both
+  back and run `mxv up` again. It fails, but it leaves the server running, and
+  the task can connect.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
@@ -2466,7 +2665,9 @@ change the order of an existing one:
   warns on standard error. To get the new order, save what you need with
   `pg_dump`, run `mxv down`, move the `postgres/` directory that the warning
   names away and run `mxv up`, which makes an empty cluster. That directory
-  holds every postgres database of the workspace.
+  holds every postgres database of the workspace. With `createdb = true`, the
+  app can also drop its database over `postgres` and create it with the
+  `LOCALE_PROVIDER icu` statement below, and the `mxv up` after that repairs it.
 - When you remove the key, the database keeps its order.
 
 The PostgreSQL on PATH must be built with ICU. Without it, `up` fails before
@@ -3367,6 +3568,24 @@ there. **A sandbox that runs agents in a checkout must not let them write
 the workspace's directory, `<root>/<name>/`.** That is a requirement on the
 sandbox. An agent that could write `<root>/<name>/mxv.toml` could make mxv
 delete any ignored directory of the checkout without asking.
+
+The `[workspace]` table that `mxv new` reads for `--from` is not trusted, and mxv
+writes no workspace manifest from it. Whoever can commit to that repository
+chooses which origins mxv fetches as you, and, for an origin whose mirror
+records no URL, https or ssh. Read the list with `--dry-run` first, because the run then:
+
+- contacts each listed host, which can be this Mac or a host of your private
+  network. An https host can also redirect git to a host that the list does not
+  show.
+- lets git ask your credential helper for each https host. A helper that you set
+  for no particular host can answer for all of them.
+- checks each `github-login` and `aws-profile` source that a listed repository
+  declares, without asking you, as after `--repo`: it runs `gh auth status` for
+  the host, or `aws sts get-caller-identity` for the profile, that the repository
+  names. It prints no credential.
+
+As after `--repo`, the next `mxv up` starts a listed repository's units without a
+question when they ask only for routine access, also when a coding agent runs it.
 
 mxv checks the rest itself:
 

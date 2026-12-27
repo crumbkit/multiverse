@@ -775,7 +775,7 @@ fn a_manifest_that_widens_a_running_unit_is_refused_without_a_terminal_and_chang
     assert_eq!(
         refused["fields"]["asks"],
         serde_json::json!([
-            "other, a new unit, asks to run outside the sandbox, with everything your account can reach",
+            "other, nothing granted before, asks to run outside the sandbox, with everything your account can reach",
             "writer, more than it was granted, asks to write to \"more\" in its checkout",
         ]),
         "{refused}"
@@ -794,6 +794,68 @@ fn a_manifest_that_widens_a_running_unit_is_refused_without_a_terminal_and_chang
         std::fs::read_to_string(sandboxed.checkout().join("out/builds")).unwrap(),
         "built\n"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn up_restart_and_exec_refuse_a_write_path_that_a_symbolic_link_leads_to_another_folder() {
+    let sandboxed = Sandboxed::new(
+        r#"[processes.writer]
+argv = ["/bin/sh", "-c", "echo ready; exec sleep 60"]
+ready = { log = "^ready$" }
+permissions = { write = ["out"] }
+"#,
+    );
+    let (exit, first) = sandboxed.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{first}");
+    let pid = Sandboxed::row(&first, "writer")["pid"].clone();
+    let checkout = sandboxed.checkout();
+    std::fs::create_dir(checkout.join("notes")).unwrap();
+    std::fs::remove_dir(checkout.join("out")).unwrap();
+    std::os::unix::fs::symlink("notes", checkout.join("out")).unwrap();
+    let refusal = format!(
+        "the sandbox cannot let the app write \"out\", because a symbolic link leads it to \"{}\"; remove the link, or name the real path in `write`",
+        checkout.join("notes").display()
+    );
+
+    let exec = sandboxed
+        .command(&[
+            "exec",
+            "-w",
+            "triage",
+            "writer",
+            "--",
+            "/usr/bin/touch",
+            "out/ran",
+        ])
+        .output()
+        .unwrap();
+    let running = sandboxed.command(&["up", "-w", "triage"]).output().unwrap();
+    let (_, status) = sandboxed.json(&["status", "-w", "triage"]);
+    let restart = sandboxed
+        .command(&["restart", "-w", "triage"])
+        .output()
+        .unwrap();
+    // A restart stops the process before it starts it again, so this `up`
+    // starts a stopped process.
+    let up = sandboxed.command(&["up", "-w", "triage"]).output().unwrap();
+
+    for (verb, output) in [
+        ("exec", &exec),
+        ("up of a running unit", &running),
+        ("restart", &restart),
+        ("up", &up),
+    ] {
+        assert_eq!(output.status.code(), Some(1), "{verb}: {output:?}");
+        let printed = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
+        assert!(
+            String::from_utf8_lossy(&printed).contains(&refusal),
+            "{verb}: {output:?}"
+        );
+    }
+    // The refused `up` and `exec` left the running process alone.
+    assert_eq!(Sandboxed::row(&status, "writer")["pid"], pid, "{status}");
+    assert!(!checkout.join("notes/ran").exists());
 }
 
 #[cfg(target_os = "macos")]

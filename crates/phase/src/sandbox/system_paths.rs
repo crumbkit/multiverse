@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::canonical;
+use super::path_entry::PathJudge;
 use crate::record::store;
 
 /// The system directories that every sandboxed process may read on macOS,
@@ -219,9 +220,10 @@ pub(super) fn toolchain(entry: &Path, home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// Adds the toolchain paths `paths` to a spec's sets. Each path goes into
-/// `read_only` resolved, and into `read` when it exists and `reaches`
-/// says it reaches no protected path. A path that is itself a symbolic
-/// link, such as the `cert.pem` of a Homebrew OpenSSL directory, also goes
+/// `read_only` resolved. The place that `judge` admits for a path goes into
+/// `read_only` too, and into `read`, when it exists. A place inside a write
+/// path of any app of the plan that the checkout's grant covers needs no read
+/// of its own. A path that the app may read and that is a symbolic link, such as the `cert.pem` of a Homebrew OpenSSL directory, also goes
 /// into `metadata` with its directory resolved, so the macOS profile lets the
 /// app read the link's own metadata and follow it to the file that `read`
 /// grants.
@@ -230,20 +232,18 @@ pub(super) fn add_toolchain(
     read_only: &mut BTreeSet<PathBuf>,
     metadata: &mut BTreeSet<PathBuf>,
     paths: &[PathBuf],
-    reaches: &dyn Fn(&Path) -> bool,
+    judge: &PathJudge<'_>,
 ) {
     for path in paths {
-        let resolved = canonical(path);
-        read_only.insert(resolved.clone());
-        if !resolved.exists() || reaches(&resolved) {
+        read_only.insert(canonical(path));
+        let Some(place) = judge.place(path).filter(|place| place.path.exists()) else {
             continue;
+        };
+        read_only.insert(place.path.clone());
+        metadata.extend(place.link);
+        if !judge.is_covered(&place.path) {
+            read.insert(place.path);
         }
-        if path.is_symlink()
-            && let (Some(parent), Some(name)) = (path.parent(), path.file_name())
-        {
-            metadata.insert(canonical(parent).join(name));
-        }
-        read.insert(resolved);
     }
 }
 
