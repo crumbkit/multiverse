@@ -55,12 +55,16 @@ pub(super) fn git_command(dir: &Path) -> Command {
 }
 
 /// The variables that keep git away from the person's and the machine's config
-/// files and from writing to the repository.
-const SEALED: [(&str, &str); 4] = [
+/// files, from writing to the repository, from fetching an object that a partial
+/// clone lacks, which would run the program that the repository's config names
+/// for its remote, and from reading a replacement in place of an object.
+const SEALED: [(&str, &str); 6] = [
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_SYSTEM", "/dev/null"),
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_NO_LAZY_FETCH", "1"),
+    ("GIT_NO_REPLACE_OBJECTS", "1"),
 ];
 
 /// Returns the command `git -C <dir>` whose environment holds `env`, [`QUIET`]

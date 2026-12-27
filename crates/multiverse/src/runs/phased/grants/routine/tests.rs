@@ -1,14 +1,13 @@
 //! Tests of the rule that says which access of a unit is routine, with real
 //! checkouts and git.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use phase::{Grant, GrantPlace, Permissions};
 
 use super::{BUILD_FOLDERS, Judge, Judged, Routine, WriteReason, is_git};
-use crate::testing::{Fixture, fixture, git, write};
+use crate::testing::{Fixture, fixture, git, own_path, write};
 
 /// Returns the permissions that write `paths`.
 fn writes(paths: &[&str]) -> Permissions {
@@ -22,7 +21,7 @@ fn writes(paths: &[&str]) -> Permissions {
 /// Returns what the rule makes of `permissions` in `checkout`.
 fn judged(checkout: &Path, permissions: &Permissions) -> Judged {
     let request = Grant::of(Some(permissions));
-    Judge::new(BTreeMap::new()).judge(request, Some(checkout))
+    Judge::new(own_path()).judge(request, Some(checkout))
 }
 
 /// Returns why the write path `path` asks in `checkout`, or `None` when it does
@@ -159,12 +158,63 @@ fn a_tracked_folder_under_another_letter_case_asks() {
     let fixture = checkout();
     let checkout = &fixture.clone;
     track(checkout, "Build/release.sh");
-    // Only a file system that ignores case finds `Build` under `build`.
-    let one_folder = checkout.join("build").exists();
+    // Only a file system that ignores case finds `Build` under `build`. On
+    // another one the index alone gives the reason.
+    let expected = if checkout.join("build").exists() {
+        WriteReason::Unchecked
+    } else {
+        WriteReason::NotIgnored
+    };
+    assert_eq!(reason(checkout, "build"), Some(expected));
+    assert_eq!(reason(checkout, "build/out"), Some(expected));
+}
 
-    let expected = one_folder.then_some(WriteReason::Unchecked);
-    assert_eq!(reason(checkout, "build"), expected);
-    assert_eq!(reason(checkout, "build/out"), expected);
+/// Puts the file `path` in the index of `checkout` and not on the disk, as in a
+/// sparse checkout.
+fn track_in_the_index(checkout: &Path, path: &str) {
+    write(checkout.join("file"), "tracked\n");
+    let object = git(checkout, &["hash-object", "-w", "file"]);
+    let entry = format!("100755,{},{path}", object.trim());
+    git(checkout, &["update-index", "--add", "--cacheinfo", &entry]);
+}
+
+#[test]
+fn a_build_folder_older_than_the_tracked_folder_of_another_case_asks() {
+    let fixture = checkout();
+    let checkout = &fixture.clone;
+    fs::create_dir(checkout.join("build")).unwrap();
+    assert_eq!(reason(checkout, "build"), None);
+
+    track_in_the_index(checkout, "Build/run.sh");
+
+    for path in ["build", "build/out"] {
+        assert_eq!(reason(checkout, path), Some(WriteReason::NotIgnored));
+    }
+}
+
+#[test]
+fn a_tracked_folder_of_another_case_that_the_disk_lacks_makes_the_write_ask() {
+    let fixture = checkout();
+    let checkout = &fixture.clone;
+    track_in_the_index(checkout, "Build/run.sh");
+    assert!(!checkout.join("Build").exists());
+
+    assert_eq!(reason(checkout, "build"), Some(WriteReason::NotIgnored));
+    // Another build folder below it holds nothing tracked.
+    assert_eq!(reason(checkout, "build/x/target"), None);
+}
+
+#[test]
+fn a_tracked_file_below_a_parent_of_another_case_makes_the_write_ask() {
+    let fixture = checkout();
+    let checkout = &fixture.clone;
+    fs::create_dir_all(checkout.join("web/build")).unwrap();
+    assert_eq!(reason(checkout, "web/build"), None);
+
+    track_in_the_index(checkout, "Web/build/run.sh");
+
+    assert_eq!(reason(checkout, "web/build"), Some(WriteReason::NotIgnored));
+    assert_eq!(reason(checkout, "web/dist"), None);
 }
 
 #[test]
@@ -252,7 +302,7 @@ fn a_checkout_where_git_fails_asks() {
 
     let gone = checkout.join("gone");
     assert_eq!(reason(&gone, "target"), Some(WriteReason::Unchecked));
-    let unknown = Judge::new(BTreeMap::new()).judge(Grant::of(Some(&writes(&["target"]))), None);
+    let unknown = Judge::new(own_path()).judge(Grant::of(Some(&writes(&["target"]))), None);
     assert_eq!(unknown.reasons["target"], WriteReason::Unchecked);
 }
 
@@ -278,7 +328,7 @@ fn the_ports_and_the_targets_are_routine_and_a_secret_is_not() {
 #[test]
 fn a_unit_outside_the_sandbox_asks_and_one_without_permissions_is_routine() {
     let fixture = checkout();
-    let mut judge = Judge::new(BTreeMap::new());
+    let mut judge = Judge::new(own_path());
 
     let outside = judge.judge(Grant::of(None), Some(&fixture.clone));
     assert_eq!(outside.asks, Some(Grant::Unsandboxed));

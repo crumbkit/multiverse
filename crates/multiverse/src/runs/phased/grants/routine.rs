@@ -10,8 +10,8 @@
 //!
 //! A write is to a build folder when a folder on its path has one of the names of
 //! [`BUILD_FOLDERS`], no part of it is a `.git`, and git, asked in the unit's own
-//! checkout, ignores both that folder and the full path. git calls a folder with
-//! a tracked file not ignored. Neither the name nor git is enough alone: git also
+//! checkout, ignores both that folder and the full path and tracks no file at or
+//! below them. Neither the name nor git is enough alone: git also
 //! ignores `.env`, and some repositories track scripts in `build`.
 //!
 //! Before it asks git, the module looks at each part of the path that exists. A
@@ -20,6 +20,15 @@
 //! hold tracked files that git does not find under the asked name. A folder with
 //! a `.git` of its own is another repository, whose tracked files the checkout's
 //! git does not know. Each of the three asks.
+//!
+//! `git check-ignore` compares the index in exact letters, so it calls `build`
+//! ignored although git tracks `Build/run.sh`, which a file system that ignores
+//! case puts in the same folder. The disk does not always show it: `build` can be
+//! older than the tracked file, and the tracked folder can be absent, as in a
+//! sparse checkout. So the module also asks the index for the path in any letter
+//! case, whether or not the path is on the disk and on every file system. git
+//! folds only the ASCII letters. Two names that differ in the case of another
+//! letter, such as `é`, count as two folders here.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -28,7 +37,7 @@ use std::path::{Component, Path, PathBuf};
 use phase::{Grant, GrantPlace, Permissions};
 
 use super::PermissionAsk;
-use crate::git::ignores_folders;
+use crate::git::{ignores_folders, tracks_in_any_case};
 
 #[cfg(test)]
 mod tests;
@@ -287,9 +296,20 @@ impl<'a> BuildPath<'a> {
         let Ok(ignored) = ignores_folders(checkout, environment, &asked) else {
             return Some(WriteReason::Unchecked);
         };
-        match ignored.split_first() {
-            Some((true, folders)) if folders.contains(&true) => None,
-            _ => Some(WriteReason::NotIgnored),
+        let Some((true, folders)) = ignored.split_first() else {
+            return Some(WriteReason::NotIgnored);
+        };
+        // The deepest ignored build folder holds the fewest files, so it is the
+        // one that can make the write routine.
+        let mut build = self.folders.iter().zip(folders);
+        let Some((count, _)) = build.rfind(|(_, ignored)| **ignored) else {
+            return Some(WriteReason::NotIgnored);
+        };
+        let asked = [start(*count), self.parts.join("/")];
+        match tracks_in_any_case(checkout, environment, &asked) {
+            Ok(false) => None,
+            Ok(true) => Some(WriteReason::NotIgnored),
+            Err(_) => Some(WriteReason::Unchecked),
         }
     }
 

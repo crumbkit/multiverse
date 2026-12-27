@@ -219,6 +219,7 @@ multiverse/src/git/detached.rs | value | 1 | oldest.saturating_sub(COPY_MARGIN).
 multiverse/src/git/heads.rs | number | 1 | most
 multiverse/src/git/heads.rs | number | 1 | number
 multiverse/src/git/ignored.rs | value | 1 | folder
+multiverse/src/git/ignored.rs | value | 1 | path
 multiverse/src/git/mirror_file.rs | value | 1 | branch
 multiverse/src/git/mirror_file.rs | value | 1 | path
 multiverse/src/git/mirrors.rs | value | 1 | default

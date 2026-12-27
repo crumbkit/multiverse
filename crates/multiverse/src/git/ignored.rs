@@ -1,4 +1,5 @@
-//! Asks git which folders of a checkout it ignores, for the rule that lets a
+//! Asks git which folders of a checkout it ignores and whether it tracks a file
+//! under a path, for the rule that lets a
 //! sandboxed process write a build folder without a person's yes.
 //!
 //! Only the rules of the checkout count: its `.gitignore` files and its
@@ -16,8 +17,11 @@ use crate::error::Error;
 #[cfg(test)]
 mod tests;
 
-/// The operation that an error names.
+/// The operation that an error of [`ignores_folders`] names.
 const OPERATION: &str = "check-ignore";
+
+/// The operation that an error of [`tracks_in_any_case`] names.
+const LISTING: &str = "ls-files";
 
 /// Returns for each of `folders`, a path relative to `checkout` without `.` or
 /// `..`, whether git ignores it there. A folder that holds a tracked file is not
@@ -66,6 +70,33 @@ pub(crate) fn ignores_folders(
         code: answered.status.code(),
         message: "git gave an answer that mxv cannot read".to_owned(),
     })
+}
+
+/// Reports whether the index of `checkout` holds a file at or below one of
+/// `paths`, relative to `checkout`, whatever the letter case of its ASCII
+/// letters. The index names a tracked file also when the checkout lacks it, as a
+/// sparse one does. `env` is that of [`ignores_folders`].
+///
+/// # Errors
+///
+/// Returns the errors of a git command, such as for a `checkout` without a
+/// `.git`.
+pub(crate) fn tracks_in_any_case(
+    checkout: &Path,
+    env: &BTreeMap<String, String>,
+    paths: &[String],
+) -> Result<bool, Error> {
+    // `checkout` is the top of its work tree, because the sealed command names
+    // its own `.git` as the git directory and fails without one. `literal` keeps
+    // git from reading a `*` of the path as a pattern.
+    let paths = paths.iter();
+    let paths: Vec<String> = paths
+        .map(|path| format!(":(top,literal,icase){path}"))
+        .collect();
+    let mut args = vec!["ls-files", "-z", "--cached", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let listed = run_sealed(checkout, env, &args, Vec::new(), LISTING)?.ok(LISTING, checkout)?;
+    Ok(!listed.is_empty())
 }
 
 /// Reads `printed`, which holds four parts for each path of `asked`, each with a

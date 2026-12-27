@@ -1,16 +1,15 @@
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use super::{ignores_folders, rules};
+use super::{ignores_folders, rules, tracks_in_any_case};
 use crate::git::with_env;
-use crate::testing::{fixture, git, write};
+use crate::testing::{fixture, git, own_path, write};
 
 /// Returns whether git ignores each of `folders` in `checkout`, or `None` when
 /// it gives no answer.
 fn ask(checkout: &Path, folders: &[&str]) -> Option<Vec<bool>> {
     let folders: Vec<String> = folders.iter().map(|&folder| folder.to_owned()).collect();
-    ignores_folders(checkout, &BTreeMap::new(), &folders).ok()
+    ignores_folders(checkout, &own_path(), &folders).ok()
 }
 
 #[test]
@@ -75,8 +74,9 @@ fn the_callers_environment_cannot_make_a_folder_ignored() {
         assert_eq!(found, Some(vec![false]), "{variables:?}");
     }
     // `HOME` reaches git, and names no rules.
-    let home = BTreeMap::from([("HOME".to_owned(), home.path().display().to_string())]);
-    let found = ignores_folders(checkout, &home, &["target".to_owned()]).unwrap();
+    let mut environment = own_path();
+    environment.insert("HOME".to_owned(), home.path().display().to_string());
+    let found = ignores_folders(checkout, &environment, &["target".to_owned()]).unwrap();
     assert_eq!(found, [false]);
 }
 
@@ -167,6 +167,88 @@ fn a_name_that_git_could_read_as_a_pattern_is_a_name() {
         ask(&fixture.clone, &[":(top)target", "*", "a b/target"]),
         Some(vec![false, false, true])
     );
+}
+
+/// Returns a clone of the repository of `fixture`, whose `.gitignore` names
+/// `target/`, made with `options`. The index of the clone holds the file and its
+/// checkout does not, as in a sparse checkout, so git reads the rules from the
+/// object.
+fn without_its_rules(fixture: &crate::testing::Fixture, options: &[&str]) -> std::path::PathBuf {
+    let source = &fixture.clone;
+    write(source.join(".gitignore"), "target/\n");
+    git(source, &["add", ".gitignore"]);
+    git(source, &["commit", "--quiet", "-m", "Ignore"]);
+    git(source, &["config", "uploadpack.allowFilter", "true"]);
+    let root = source.parent().unwrap();
+    let url = format!("file://{}", source.display());
+    let mut args = vec!["clone", "--quiet", "--no-checkout"];
+    args.extend(options);
+    args.extend([url.as_str(), "other"]);
+    git(root, &args);
+    let clone = root.join("other");
+    git(&clone, &["read-tree", "HEAD"]);
+    git(&clone, &["update-index", "--skip-worktree", ".gitignore"]);
+    clone
+}
+
+#[test]
+fn git_fetches_no_missing_object_with_the_program_that_the_repository_names() {
+    let fixture = fixture();
+    let clone = without_its_rules(&fixture, &["--filter=blob:none"]);
+    let ran = clone.join("ran");
+    let program = clone.join("program");
+    write(&program, format!("#!/bin/sh\n: > '{}'\n", ran.display()));
+    fs::set_permissions(
+        &program,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let program = program.display().to_string();
+    git(&clone, &["config", "remote.origin.uploadpack", &program]);
+
+    let found = ask(&clone, &["target"]);
+
+    assert!(!ran.exists(), "git ran a program");
+    assert_ne!(found, Some(vec![true]));
+}
+
+#[test]
+fn a_replacement_of_an_object_changes_no_answer() {
+    let fixture = fixture();
+    let clone = without_its_rules(&fixture, &[]);
+    assert_eq!(ask(&clone, &["target", "src"]), Some(vec![true, false]));
+    let rules = git(&clone, &["rev-parse", "HEAD:.gitignore"]);
+    write(clone.join("rules"), "src/\n");
+    let other = git(&clone, &["hash-object", "-w", "rules"]);
+    git(&clone, &["replace", rules.trim(), other.trim()]);
+
+    assert_eq!(ask(&clone, &["target", "src"]), Some(vec![true, false]));
+}
+
+#[test]
+fn the_index_names_a_tracked_file_in_any_letter_case_and_reads_no_pattern() {
+    let fixture = fixture();
+    let checkout = &fixture.clone;
+    write(checkout.join("file"), "tracked\n");
+    let object = git(checkout, &["hash-object", "-w", "file"]);
+    for path in ["Web/Build/run.sh", "x*/dist/a"] {
+        let entry = format!("100644,{},{path}", object.trim());
+        git(checkout, &["update-index", "--add", "--cacheinfo", &entry]);
+    }
+    let tracks = |path: &str| {
+        let paths = ["nothing".to_owned(), path.to_owned()];
+        tracks_in_any_case(checkout, &own_path(), &paths).unwrap()
+    };
+
+    for path in ["web/build", "WEB", "web/build/RUN.sh", "x*/dist"] {
+        assert!(tracks(path), "{path}");
+    }
+    for path in ["build", "web/buil", "web/build/out", "xy/dist", "*"] {
+        assert!(!tracks(path), "{path}");
+    }
+    let inner = checkout.join("inner");
+    fs::create_dir(&inner).unwrap();
+    assert!(tracks_in_any_case(&inner, &own_path(), &["build".to_owned()]).is_err());
 }
 
 #[test]
