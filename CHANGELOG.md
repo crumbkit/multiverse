@@ -48,9 +48,10 @@ workspace may need to act on.
 - `mxv add --needed` always adds a provider from its origin, also when a
   directory below the current one has the name that the need's `repo` gives. To
   add your own clone, run `mxv add --repo` with its path.
-- For a need of the workspace manifest without a short form, `mxv up` prints
-  `mxv add --repo` and leaves the URL to you, because `mxv add --needed` does not
-  read that file.
+- For a need of the workspace manifest, `mxv up` prints `mxv add --repo` with the
+  short form. When the need gives a URL, it also prints `mxv add --repo` and
+  leaves the URL to you, because `mxv add --needed` does not read that file.
+  Without a short form, that is the only step.
 - When mxv fetches an origin from the URL in a committed file, it gives git the
   host in lower case, so your ssh settings for the host apply to each spelling.
 - `mxv up` restarts a running host process when a value that mxv sets for it

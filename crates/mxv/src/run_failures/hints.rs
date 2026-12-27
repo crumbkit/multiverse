@@ -151,14 +151,17 @@ impl Missing {
 /// the binds that name no missing one.
 ///
 /// `mxv add --repo` adds one repository by the short form that a command line
-/// prints. When its need gives a URL, `mxv add --needed` is the second step,
-/// for a host that only that URL reaches. `mxv add --needed` alone adds
-/// several repositories, or one that a need gives without a short form: the
-/// repository of every need that a variable requires, which each refused need
-/// of a checkout's own file is. It reads no need of the workspace manifest, so
-/// each of several repositories that only that file names gets an
-/// `mxv add --repo` of its own, for which the caller gives the address when
-/// there is no short form.
+/// prints. When its need gives a URL, a second step serves a host that only
+/// that URL reaches: `mxv add --needed`, or for a need of the workspace
+/// manifest an `mxv add --repo` whose address the caller gives.
+///
+/// `mxv add --needed` alone adds several repositories, or one that a need gives
+/// without a short form: the repository of every need that a variable
+/// requires, which each refused need of a checkout's own file is. It reads no
+/// need of the workspace manifest, so each of several repositories that only
+/// that file names gets an `mxv add --repo` with its short form. When one of
+/// them has none, or its need gives a URL, the last step is the
+/// `mxv add --repo` whose address the caller gives.
 pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
     let mut missing: Vec<&Missing> = binds.iter().filter_map(|(_, repo)| repo.as_ref()).collect();
     // The first of one repository stays: a need that `mxv add --needed` reads,
@@ -167,9 +170,12 @@ pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
         let short = repo.short.is_some();
         (&repo.key, repo.in_workspace_manifest, short, &repo.given)
     });
-    let spelled = missing
-        .iter()
-        .any(|repo| repo.short.as_deref() != Some(repo.given.as_str()));
+    let all = missing.clone();
+    let spelled = |repo: &Missing| {
+        all.iter().any(|other| {
+            other.key == repo.key && other.short.as_deref() != Some(other.given.as_str())
+        })
+    };
     missing.dedup_by_key(|repo| &repo.key);
     let others: Vec<&str> = binds
         .iter()
@@ -193,9 +199,7 @@ pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
             .filter(|short| command::line("mxv", &[short]).is_some())
             .map(|short| step(None, add().value("repo", short)))
     };
-    let of_workspace = |repo: &Missing| {
-        by_repo(repo).unwrap_or_else(|| step(Some(OWN_ADDRESS), add().arg("repo")))
-    };
+    let by_address = || step(Some(OWN_ADDRESS), add().arg("repo"));
     match missing[..] {
         [] => Steps::from(retry_after(format!(
             "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on",
@@ -206,19 +210,31 @@ pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
         ))
         .or(Recovery::Run(Call::new(&["show"]).value("names", workspace))),
         [repo] => match by_repo(repo) {
-            Some(first) if spelled => Steps::from(first).or(needed()),
-            Some(first) => first.into(),
-            None if repo.in_workspace_manifest => of_workspace(repo).into(),
-            None => needed().into(),
+            Some(first) if !spelled(repo) => first.into(),
+            first => {
+                let whole = if repo.in_workspace_manifest {
+                    by_address()
+                } else {
+                    needed()
+                };
+                match first {
+                    Some(first) => Steps::from(first).or(whole),
+                    None => whole.into(),
+                }
+            }
         },
         _ => {
-            let read = missing.iter().any(|repo| !repo.in_workspace_manifest);
-            let mut steps: Vec<Recovery> = read.then(needed).into_iter().collect();
-            for repo in missing.iter().filter(|repo| repo.in_workspace_manifest) {
-                let next = of_workspace(repo);
-                if !steps.contains(&next) {
-                    steps.push(next);
-                }
+            let (own, read): (Vec<&Missing>, Vec<&Missing>) = missing
+                .iter()
+                .copied()
+                .partition(|repo| repo.in_workspace_manifest);
+            let mut steps: Vec<Recovery> = Vec::new();
+            if !read.is_empty() {
+                steps.push(needed());
+            }
+            steps.extend(own.iter().filter_map(|repo| by_repo(repo)));
+            if own.iter().any(|repo| spelled(repo) || by_repo(repo).is_none()) {
+                steps.push(by_address());
             }
             let mut steps = steps.into_iter();
             let first = steps.next().unwrap_or_else(needed);

@@ -676,13 +676,25 @@ fn a_repository_that_only_the_workspace_manifest_names_is_added_by_mxv_add_with_
         (
             of_workspace(deploy),
             of_workspace(LEDGER),
-            [own(), by_short()],
+            [by_short(), own()],
         ),
     ] {
         let binds = [("AUTH_URL", Some(first)), ("LEDGER_URL", Some(second))];
         let found = binds_steps("drive", &binds);
         assert_eq!([&[found.recovery][..], &found.alternatives].concat(), steps);
     }
+    // A host that only the need's URL reaches gets a step after the short form.
+    let url = "https://github.com/acme/ledger";
+    let one = binds_steps("drive", &[("LEDGER_URL", Some(of_workspace(url)))]);
+    assert_eq!(one.recovery, by_short());
+    assert_eq!(one.alternatives, [own()]);
+    let binds = [
+        ("AUTH_URL", Some(needed(AUTH))),
+        ("LEDGER_URL", Some(of_workspace(url))),
+    ];
+    let several = binds_steps("drive", &binds);
+    assert_eq!(several.recovery, by_need());
+    assert_eq!(several.alternatives, [by_short(), own()]);
     // One step for two addresses that only the person knows.
     let binds = [
         ("AUTH_URL", Some(of_workspace(deploy))),

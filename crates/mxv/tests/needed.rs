@@ -1905,8 +1905,14 @@ fn a_url_need_of_a_workspace_manifest_is_added_by_the_first_step_of_mxv_up() {
     assert_eq!(document["code"], code, "{document}");
     let step = "mxv add --workspace triage --repo github.com/acme/auth";
     assert_eq!(document["recovery"]["call"], step, "{document}");
+    // `mxv add --needed` reads no need of the workspace manifest.
     assert_eq!(
-        document["alternatives"][0]["call"], "mxv add --workspace triage --needed",
+        document["alternatives"],
+        serde_json::json!([{
+            "kind": "after",
+            "repair": "add it once with the URL that you use for it, and mxv remembers that address",
+            "then": {"kind": "run", "call": OWN_ADDRESS},
+        }]),
         "{document}"
     );
     // The second checkout needs a workspace manifest of two, which the

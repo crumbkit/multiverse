@@ -241,7 +241,8 @@ For an origin without one, such as one with a port of its own, and for a need
 that names an SSH user other than `git`, `mxv up` prints
 `mxv add --needed`, and any other step leaves the repository to you.
 `mxv add --needed` reads no need of the workspace manifest, so for such a need of
-that file `mxv up` prints `mxv add --repo` and leaves the URL to you. Without a
+that file `mxv up` prints `mxv add --repo` and leaves the URL to you. It prints
+that step after the short form when a need of that file gives a URL. Without a
 recorded URL, the short form goes over SSH. If you reach the host only over
 `https`, give the full `https` URL in its place.
 
