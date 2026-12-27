@@ -43,7 +43,8 @@ workspace may need to act on.
     repository to you. When a need gives a URL, `mxv up` names both.
   - `--repo` takes only a directory of a repository that has a `.git`, a git
     worktree or a submodule. mxv refuses a directory whose files only have the
-    layout of a git directory, with `mxv::repository::not_found`.
+    layout of a git directory, with `mxv::repository::not_found`, and also a
+    repository whose `core.worktree` names a folder without a `.git`.
   - When a clone's mirror is gone and no repository of yours has it, `mxv
     archive` names the clone's path in its `mxv new` step.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a

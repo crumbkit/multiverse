@@ -1,6 +1,8 @@
 //! The next steps of refused binds and of renamed docker volumes, which name
 //! the commands that repair them.
 
+use std::path::{Path, PathBuf};
+
 use crumbkit::{Call, Recovery, Then};
 use multiverse::{RenamedVolume, RepoOrigin};
 
@@ -121,18 +123,18 @@ pub(super) struct Missing {
     pub(super) given: String,
     /// Its short form, or `None` when it has none.
     pub(super) short: Option<String>,
-    /// The text that is the same for each spelling of the repository.
-    pub(super) key: String,
+    /// The path of its mirror below the mirror directory, which is the same
+    /// for each spelling of the repository.
+    pub(super) key: PathBuf,
 }
 
 impl Missing {
     /// Returns the repository of the need whose `repo` is `origin`.
     pub(super) fn of(origin: &RepoOrigin) -> Self {
-        let given = origin.to_string();
         Self {
-            key: origin.origin_key().unwrap_or_else(|| given.clone()),
+            given: origin.to_string(),
             short: origin.short_form(),
-            given,
+            key: origin.mirror_in(Path::new("")),
         }
     }
 }

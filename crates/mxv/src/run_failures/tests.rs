@@ -465,7 +465,7 @@ fn short(text: &str) -> Missing {
     Missing {
         given: owned(text),
         short: Some(owned(text)),
-        key: owned(text),
+        key: text.into(),
     }
 }
 
@@ -580,6 +580,18 @@ fn a_repository_that_a_need_gives_as_a_url_is_added_by_its_short_form_or_else_by
         let added = spellings.map(|short| add().value("repo", short));
         assert!(added.contains(call), "{other}: {step:?}");
     }
+    let escaped = "github.com/acme/x%20y/auth";
+    let binds = [
+        (
+            "AUTH_URL",
+            Some(needed("https://github.com/acme/x%20y/auth")),
+        ),
+        ("AUTH_PORT", Some(needed(escaped))),
+    ];
+    assert_eq!(
+        binds_steps("drive", &binds).recovery,
+        Recovery::Run(add().value("repo", escaped))
+    );
     let port = needed("https://github.com:8443/acme/auth");
     assert_eq!(
         only(binds_steps("drive", &[("AUTH_URL", Some(port))])),
