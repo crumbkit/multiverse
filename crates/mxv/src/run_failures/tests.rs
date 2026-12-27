@@ -516,8 +516,12 @@ fn a_bind_wrong_for_another_reason_keeps_its_change_beside_mxv_add() {
 #[test]
 fn an_origin_is_one_word_of_its_mxv_add_and_one_that_no_line_prints_is_added_by_its_need() {
     use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, run_line, words};
-    // A value that starts with `-` stands after `--repo=`.
-    for value in VALUES.into_iter().filter(|value| !value.starts_with('-')) {
+    // A value that starts with `-` stands after `--repo=`, and one with a `:`
+    // is a URL.
+    for value in VALUES
+        .into_iter()
+        .filter(|value| !value.starts_with('-') && !value.contains(':'))
+    {
         let step = only(binds_steps("drive", &[("AUTH_URL", Some(owned(value)))]));
         check_read_back(
             &run_line(&step),
@@ -534,6 +538,18 @@ fn an_origin_is_one_word_of_its_mxv_add_and_one_that_no_line_prints_is_added_by_
     for value in UNPRINTABLE {
         let step = only(binds_steps("drive", &[("AUTH_URL", Some(owned(value)))]));
         assert_eq!(step, Recovery::Run(add().flag("needed")));
+    }
+}
+
+#[test]
+fn a_repository_that_a_need_gives_as_a_url_is_added_by_its_need() {
+    for url in [
+        "https://github.com/acme/auth",
+        "ssh://git@github.com/acme/auth",
+        "git@github.com:acme/auth.git",
+    ] {
+        let step = only(binds_steps("drive", &[("AUTH_URL", Some(owned(url)))]));
+        assert_eq!(step, Recovery::Run(add().flag("needed")), "{url}");
     }
 }
 

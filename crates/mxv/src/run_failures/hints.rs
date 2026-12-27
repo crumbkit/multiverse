@@ -117,10 +117,11 @@ pub(super) type BindRepo<'a> = (&'a str, Option<String>);
 
 /// Returns the steps of refused binds of `workspace`. With no origin they
 /// change the binds. Otherwise they add the repositories, after a repair of
-/// the binds that name no missing one: `mxv add --repo` adds one origin that
-/// a command line prints, and `mxv add --needed` adds the repository of every
-/// need that a variable requires, which each refused need is. No origin
-/// holds a password, because a need whose repo holds one is refused.
+/// the binds that name no missing one: `mxv add --repo` adds one origin in its
+/// short form that a command line prints, and `mxv add --needed` adds the
+/// repository of every need that a variable requires, which each refused need
+/// is. A `--repo` with a URL is for one that the person chose, so a need's URL
+/// is not printed there. Only a URL holds a `:`.
 pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
     let mut origins: Vec<&str> = binds
         .iter()
@@ -145,7 +146,9 @@ pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
             ))
             .or(Recovery::Run(Call::new(&["show"]).value("names", workspace)));
         }
-        [origin] if command::line("mxv", &[&origin]).is_some() => add.value("repo", origin),
+        [origin] if !origin.contains(':') && command::line("mxv", &[&origin]).is_some() => {
+            add.value("repo", origin)
+        }
         _ => add.flag("needed"),
     };
     if others.is_empty() {
