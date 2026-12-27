@@ -11,7 +11,7 @@ use multiverse::{
     StarmapFound, UnrunnableKind, Waited,
 };
 
-use super::hints::{binds_steps, change_binds, joined};
+use super::hints::{Missing, binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
 use super::{Lacking, RunFailure, TaskCall};
@@ -460,6 +460,20 @@ fn only(steps: Steps) -> Recovery {
 const AUTH: &str = "github.com/acme/auth";
 const LEDGER: &str = "github.com/acme/ledger";
 
+/// Returns the repository of a need that gives the short form `text`.
+fn short(text: &str) -> Missing {
+    Missing {
+        given: owned(text),
+        short: Some(owned(text)),
+        key: text.into(),
+    }
+}
+
+/// Returns the repository of a need whose `repo` is `text`.
+fn needed(text: &str) -> Missing {
+    Missing::of(&RepoOrigin::parse(text).unwrap())
+}
+
 #[test]
 fn binds_with_no_repository_are_changed_and_two_commands_show_what_they_can_name() {
     let steps = binds_steps("drive", &[("AUTH_URL", None)]);
@@ -485,7 +499,7 @@ fn binds_with_no_repository_are_changed_and_two_commands_show_what_they_can_name
 
 #[test]
 fn one_missing_repository_is_added_by_its_origin_and_several_by_their_needs() {
-    let auth = || Some(owned(AUTH));
+    let auth = || Some(short(AUTH));
     for (binds, step) in [
         (vec![("AUTH_URL", auth())], add().value("repo", AUTH)),
         (
@@ -493,7 +507,7 @@ fn one_missing_repository_is_added_by_its_origin_and_several_by_their_needs() {
             add().value("repo", AUTH),
         ),
         (
-            vec![("AUTH_URL", auth()), ("LEDGER_URL", Some(owned(LEDGER)))],
+            vec![("AUTH_URL", auth()), ("LEDGER_URL", Some(short(LEDGER)))],
             add().flag("needed"),
         ),
     ] {
@@ -503,7 +517,7 @@ fn one_missing_repository_is_added_by_its_origin_and_several_by_their_needs() {
 
 #[test]
 fn a_bind_wrong_for_another_reason_keeps_its_change_beside_mxv_add() {
-    let binds = [("SHELF_URL", None), ("AUTH_URL", Some(owned(AUTH)))];
+    let binds = [("SHELF_URL", None), ("AUTH_URL", Some(short(AUTH)))];
     assert_eq!(
         only(binds_steps("drive", &binds)),
         Recovery::after(
@@ -518,7 +532,7 @@ fn an_origin_is_one_word_of_its_mxv_add_and_one_that_no_line_prints_is_added_by_
     use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, run_line, words};
     // A value that starts with `-` stands after `--repo=`.
     for value in VALUES.into_iter().filter(|value| !value.starts_with('-')) {
-        let step = only(binds_steps("drive", &[("AUTH_URL", Some(owned(value)))]));
+        let step = only(binds_steps("drive", &[("AUTH_URL", Some(short(value)))]));
         check_read_back(
             &run_line(&step),
             &[words(&[
@@ -532,9 +546,67 @@ fn an_origin_is_one_word_of_its_mxv_add_and_one_that_no_line_prints_is_added_by_
         );
     }
     for value in UNPRINTABLE {
-        let step = only(binds_steps("drive", &[("AUTH_URL", Some(owned(value)))]));
+        let step = only(binds_steps("drive", &[("AUTH_URL", Some(short(value)))]));
         assert_eq!(step, Recovery::Run(add().flag("needed")));
     }
+}
+
+#[test]
+fn a_repository_that_a_need_gives_as_a_url_is_added_by_its_short_form_or_else_by_its_need() {
+    let by_need = || Recovery::Run(add().flag("needed"));
+    for url in [
+        "https://github.com/acme/auth",
+        "ssh://git@github.com/acme/auth",
+        "git@github.com:acme/auth.git",
+    ] {
+        let one = [("AUTH_URL", Some(needed(url)))];
+        let two = [one[0].clone(), ("AUTH_PORT", Some(needed(AUTH)))];
+        for binds in [&one[..], &two] {
+            let steps = binds_steps("drive", binds);
+            assert_eq!(steps.recovery, Recovery::Run(add().value("repo", AUTH)));
+            assert_eq!(steps.alternatives, [by_need()], "{url}");
+        }
+    }
+    let spellings = [AUTH, "github.com/acme/auth.git", "GitHub.com/acme/auth"];
+    for other in &spellings[1..] {
+        let binds = [
+            ("AUTH_URL", Some(needed(other))),
+            ("AUTH_PORT", Some(needed(AUTH))),
+        ];
+        let step = only(binds_steps("drive", &binds));
+        let Recovery::Run(call) = &step else {
+            panic!("{other}: {step:?}");
+        };
+        let added = spellings.map(|short| add().value("repo", short));
+        assert!(added.contains(call), "{other}: {step:?}");
+    }
+    let escaped = "github.com/acme/x%20y/auth";
+    let binds = [
+        (
+            "AUTH_URL",
+            Some(needed("https://github.com/acme/x%20y/auth")),
+        ),
+        ("AUTH_PORT", Some(needed(escaped))),
+    ];
+    assert_eq!(
+        binds_steps("drive", &binds).recovery,
+        Recovery::Run(add().value("repo", escaped))
+    );
+    let port = needed("https://github.com:8443/acme/auth");
+    assert_eq!(
+        only(binds_steps("drive", &[("AUTH_URL", Some(port))])),
+        by_need()
+    );
+
+    let binds = [
+        ("SHELF_URL", None),
+        ("AUTH_URL", Some(needed("https://github.com/acme/auth"))),
+    ];
+    let change = "change the bind of SHELF_URL in the starmap file, as each cause names";
+    assert_eq!(
+        binds_steps("drive", &binds).alternatives,
+        [Recovery::after(change, Then::Run(add().flag("needed")))]
+    );
 }
 
 #[test]

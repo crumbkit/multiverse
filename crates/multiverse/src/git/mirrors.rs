@@ -12,9 +12,10 @@ use super::contact::{Failed, contact};
 use super::heads::origin_names;
 use super::shared_names::{delete_each, gone_beside_another, listed};
 use super::{
-    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MIRROR_ORIGIN_KEY, concealed, mirror_record, run,
-    run_in_mirror, run_ok, trimmed,
+    CHECKOUT_DEADLINE, LOCAL_DEADLINE, concealed, mirror_record, run, run_in_mirror, run_ok,
+    trimmed,
 };
+use crate::address::{Address, ChosenBy};
 use crate::backend::RefHolder;
 use crate::error::Error;
 use crate::repo_url::{GitRemote, RepoUrl};
@@ -123,7 +124,8 @@ fn delete_gone_names(mirror: &Path, url: &GitRemote) -> bool {
     !gone.is_empty() && delete_each(RefHolder::Mirror(mirror), &gone).is_ok()
 }
 
-pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error> {
+pub(super) fn fetch_mirror(mirror: &Path, from: &Address, default: &str) -> Result<(), Error> {
+    let url = &from.url;
     mirror_record::forget_refused_address(mirror, url)?;
     if let Err(failed) = fetch_all(mirror, url)? {
         let failed = if failed.can_be_about_names() && delete_gone_names(mirror, url) {
@@ -142,17 +144,10 @@ pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Res
         LOCAL_DEADLINE,
     )?
     .ok("symbolic-ref", mirror)?;
-    // The mirror keeps the URL, without a password, for a later fetch
-    // of the short form.
-    let recorded = url.url().to_string();
-    run_in_mirror(
-        mirror,
-        ["config", MIRROR_ORIGIN_KEY, recorded.as_str()],
-        "config",
-        LOCAL_DEADLINE,
-    )?
-    .ok("config", mirror)
-    .map(drop)
+    match from.chosen_by {
+        ChosenBy::Person => mirror_record::record(mirror, url),
+        ChosenBy::Committed => Ok(()),
+    }
 }
 
 pub(super) fn mirror_default(mirror: &Path) -> Result<Option<String>, Error> {

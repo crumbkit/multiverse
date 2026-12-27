@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::address::{Address, ChosenBy};
 use crate::archive::{ArchivedCheckout, Kept, LostPin, RestoreRefusal};
 use crate::backend::{Backend, RefHolder};
 use crate::error::Error;
@@ -18,7 +19,8 @@ impl<B: Backend> Workspaces<B> {
     /// fetch deletes the empty mirror that the run made. A mirror that
     /// still holds the archive's pins is fetched when the origin answers,
     /// because its branches are what the clone starts with, and the pin
-    /// keeps the commit when it does not.
+    /// keeps the commit when it does not. An archived origin can come from a
+    /// committed file, so the mirror's record of its address stays as it is.
     pub(super) fn ensure_mirror(
         &self,
         checkout: &ArchivedCheckout,
@@ -36,7 +38,10 @@ impl<B: Backend> Workspaces<B> {
             return Ok(false);
         };
         self.backend.prepare_mirror(mirror)?;
-        let origin = GitRemote::from(origin.clone());
+        let origin = Address {
+            url: GitRemote::from(origin.clone()),
+            chosen_by: ChosenBy::Committed,
+        };
         let fetched = self
             .backend
             .fetch_mirror(mirror, &origin, &default_branch(&checkout.base));

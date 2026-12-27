@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::repo::{folder_name, folder_taken};
 use super::{Entry, Mode, Workspaces};
+use crate::address::ChosenBy;
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::git::Git;
@@ -14,7 +15,6 @@ use crate::mirror::RepoOrigin;
 use crate::needs::follow::{Fetched, Holder, walk_needs};
 use crate::needs::{self, need_variables_read};
 use crate::record::Workspace;
-use crate::repo_url::GitRemote;
 
 impl<B: Backend> Workspaces<B> {
     /// Returns why a new checkout of `workspace` cannot take `folder`, or
@@ -49,7 +49,9 @@ impl Workspaces<Git> {
     /// with whether a starmap file of that branch requires it. When the
     /// `mxv.toml` does not parse, it returns each need as required, with the
     /// parse error. A fetch writes only the mirror, so a dry run of the walk
-    /// may call it too. Without a mirror directory, the origin is unreachable.
+    /// may call it too. A committed file names the origin, so the mirror's
+    /// record of its address stays as it is. Without a mirror directory, the
+    /// origin is unreachable.
     ///
     /// # Errors
     ///
@@ -62,8 +64,8 @@ impl Workspaces<Git> {
             ));
         };
         let mirror = mirrors.join(origin.key());
-        let url = GitRemote::from(origin.url(self.backend.mirror_origin(&mirror)?));
-        let base = match self.origin_base(&mirror, &url, Mode::Change) {
+        let address = self.address_of(&mirror, origin, ChosenBy::Committed)?;
+        let base = match self.origin_base(&mirror, &address, Mode::Change) {
             Ok(base) => base,
             Err(error) => return Ok(Fetched::Unreachable(error.to_string())),
         };
