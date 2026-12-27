@@ -62,8 +62,9 @@ pub(crate) const RESERVED_ROLE_PREFIX: &str = "pg_";
 pub(crate) const RESERVED_ROLES: [&str; 2] = ["public", "none"];
 
 /// The databases that `initdb` makes in every cluster. A service of one of
-/// these names would reuse the maintenance database or a template, which
-/// no process may connect to.
+/// these names would reuse a template, which no process may connect to, or
+/// the maintenance database `postgres`, where a process of a service with
+/// `createdb` may only create and drop databases.
 pub(crate) const CLUSTER_DATABASES: [&str; 3] = ["postgres", "template0", "template1"];
 
 /// Returns the group role that owns the database of the service `service`.

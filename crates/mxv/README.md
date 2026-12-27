@@ -2232,10 +2232,12 @@ role's name, so two workspaces never share one. `mxv-provision` creates
 each database and role that is missing and sets every password through
 `psql` on each run, and never drops a role or a database. A role can
 connect only to the databases of its services, apart from a database an
-app created with `createdb = true`, as described below. Before it creates
+app created with `createdb = true` and the database `postgres`, both as
+described below. Before it creates
 anything, each run revokes a membership that the needs no longer name,
 revokes CONNECT and TEMPORARY that a role holds directly on a database
-that the needs do not pair it with, every CONNECT and TEMPORARY that a
+that the needs do not pair it with (`createdb` pairs a role with
+`postgres`, as described below), every CONNECT and TEMPORARY that a
 role other than the database's owner granted, every grant option on
 them, and both from PUBLIC on every database, the maintenance database
 `postgres` and `template1` included. It ends every open session of a
@@ -2265,11 +2267,33 @@ session of a process role in a database the app created, so an `up`
 that provisions for any reason, such as a changed setting or an added
 service, ends a running test suite's sessions there. The owner role can also create a database
 under the name that a `postgres` service added later will use.
-Connect to the service's own database to create one, because no role may
-connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`
-connect to the `postgres` database by default, and so fail with this
-setting. A Rails version that has the `maintenance_database` option can
-set it to the service's own database instead.
+
+Each process that needs a service with `createdb = true`, and every task,
+can also connect to the database `postgres` with its own login. Many tools
+always use that database to create and drop others, such as `createdb`,
+`dropdb` and Rails' `db:create` and `db:drop`. A role can create and drop its
+databases there, but it can create no table, temporary table, schema or large
+object, and it cannot read the table that mxv keeps there. A process whose
+services all leave `createdb` out cannot connect to `postgres`. When you turn
+the setting off, the next `up` takes the access away and ends every open
+session of the logins that lose it.
+
+When a login can use several services with `createdb = true`, a database that
+it creates over `postgres` belongs to the first of those services by name.
+Tasks log in as one role that can use every service, so for a task that is
+the first of all services with `createdb = true`. Over `postgres`, such a
+login can drop only the databases of that one service. To create or drop a
+database for another service, connect to that service's own database, or run
+`SET ROLE "mxv-db-<service>"` first.
+
+Use this for databases that the app creates, and keep the service's own
+database. An app can drop that one over `postgres` and create it again, and
+some Rails tasks do so when `config/database.yml` names it. The new database
+has no extension or collation from the manifest, and its new tables belong to
+the login that made them, which the service's other processes cannot use.
+After such a drop, create the database empty, run `mxv down` and `mxv up`,
+and then load the tables. `up` does not add the collation to a database that
+exists.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
