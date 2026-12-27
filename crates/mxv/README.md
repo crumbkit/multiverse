@@ -2308,7 +2308,9 @@ processes cannot use. That `up` or `run` finds the new database and provisions
 again. It creates the extensions and gives every object that the service's
 logins own there to `mxv-db-<service>`, so every process of the service can use
 them. It ends the connections that these logins have open to the database, so a
-running app sees one lost connection. `mxv run --no-services` repairs nothing.
+running app sees one lost connection. A task that is still loading the new
+database when another `mxv up` or `mxv run` starts loses its connection too, and
+fails; run it again. `mxv run --no-services` repairs nothing.
 
 - A schema that needs an extension from the manifest loads only after that
   repair. A task that drops the database, creates it and loads such a schema in
@@ -2324,6 +2326,28 @@ running app sees one lost connection. `mxv run --no-services` repairs nothing.
   few, `up` fails and the log of `mxv-provision` says `out of shared memory`.
   PostgreSQL 15 failed so with 2,000 tables of three indexes each. Create the
   database empty, run `mxv up`, and then load the tables.
+- A setting that the app stores on its database can end every connection to it,
+  for example `ALTER DATABASE db SET local_preload_libraries` with a library that
+  does not exist. The repair cannot connect then, so `mxv up` fails for the whole
+  workspace. `mxv down` does not remove the setting, and it stops the server that
+  the way back needs. While the server runs, remove the setting over `postgres`
+  with a task that needs the service, and then run `mxv up`. `RESET ALL` removes
+  every setting that the app stored on that database:
+
+  ```toml
+  [tasks.reset-db]
+  argv = ["psql", "-d", "postgres", "-c", "SET ROLE \"mxv-db-db\"", "-c", "ALTER DATABASE db RESET ALL"]
+  needs = ["db"]
+  ```
+
+  ```sh
+  mxv run --no-services reset-db
+  ```
+
+  When the server is already stopped, set `createdb = false` and take
+  `extensions` out of the service, and run `mxv up mxv-postgres`. Then put both
+  back and run `mxv up` again. It fails, but it leaves the server running, and
+  the task can connect.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`

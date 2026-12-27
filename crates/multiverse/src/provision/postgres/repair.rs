@@ -14,8 +14,11 @@
 //! whose setting was missing at the start of the run, because an open session
 //! goes on as the bare login. The second gives what the logins own in the
 //! database to its owner role. It looks at the ownership and at no setting,
-//! so a run that dies between the two is finished by the next one. A run that
-//! dies before the first leaves such a session open until it closes.
+//! so a run that dies between the two is finished by the next one. The run
+//! sets the role of each login in a statement of its own. When it dies after
+//! the first of them and before the first step here, the next run no longer
+//! sees which logins lacked their setting before, so an open session of such a
+//! login stays until it closes.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
