@@ -18,7 +18,8 @@ use multiverse::needs::follow::{
     self, Consumer, Fetch, Fetched, Known, Walk, checkout_of, walk_needs,
 };
 use multiverse::{
-    Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces, in_quotes, printable,
+    Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, WorkspaceKind, Workspaces, in_quotes,
+    printable,
 };
 
 use crate::cli::AddArgs;
@@ -112,6 +113,12 @@ fn needed(
             workspaces: &workspaces,
         },
     );
+    // `mxv add` adds nothing to a workspace of worktrees, whatever the folder,
+    // so the step of a refused folder would fail there.
+    if !walk.adds.is_empty() && workspace.kind == WorkspaceKind::Worktree {
+        let name = workspace.name.to_string();
+        return Err(MxvFailure::Worktrees { name }.into());
+    }
     // The dry run refuses as the run does, and the run adds nothing when a
     // later add would fail on its folder.
     let clash = walk

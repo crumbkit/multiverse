@@ -722,7 +722,7 @@ that mxv writes or no folder name. The next step adds that provider with `--as`,
 and `mxv add --needed` then finds the checkout by its origin. When an add fails,
 the run stops there. The rows of the providers that it added say `added`, the
 others say `not added`, the failure of the add is in `failures`, and the command
-exits 1. A rerun adds the rest.
+exits 1. Once the cause is fixed, a rerun adds the rest.
 
 A provider that mxv cannot fetch is `unreachable` with git's reason, the walk
 goes on, and the command fails with `mxv::needs::unreachable` and exits 1;

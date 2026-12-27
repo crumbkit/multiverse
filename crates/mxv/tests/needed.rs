@@ -1290,3 +1290,134 @@ fn needed_stops_at_a_provider_whose_mxv_toml_does_not_parse_and_keeps_the_ones_b
         assert!(!printed.contains(SENTINEL), "{printed}");
     }
 }
+
+#[test]
+fn needed_prints_every_row_as_not_added_when_the_first_add_fails() {
+    let setup = Setup::new();
+    inbox_needing(&setup, &[("billing", "billing"), ("docs", "docs")]);
+    setup.origin("billing", &[("mxv.toml", &unmergeable())]);
+    setup.origin("docs", &[]);
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "billing", "not added", None),
+            row("inbox", "docs", "not added", None),
+        ]
+    );
+    assert_eq!(
+        document["failures"][0]["code"], "mxv::manifest::invalid",
+        "{document}"
+    );
+    assert!(!setup.workspace().join("billing").exists());
+    assert!(!setup.workspace().join("docs").exists());
+}
+
+#[test]
+fn needed_gives_one_failure_for_a_provider_that_two_consumers_need() {
+    let setup = Setup::new();
+    inbox_needing(&setup, &[("auth", "auth"), ("billing", "billing")]);
+    let auth = app("server", "api", &need("ledger", "billing", "api"));
+    setup.origin("auth", &[("mxv.toml", &auth)]);
+    setup.origin("billing", &[("mxv.toml", &unmergeable())]);
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "auth", "added", Some("auth")),
+            row("inbox", "billing", "not added", None),
+            row("auth", "ledger", "not added", None),
+        ]
+    );
+    for index in [1, 2] {
+        assert_eq!(document["data"][index]["reason"], Value::Null, "{document}");
+    }
+    let failures = document["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{document}");
+    assert_eq!(failures[0]["key"], "inbox/billing", "{document}");
+    assert_eq!(failures[0]["code"], "mxv::manifest::invalid", "{document}");
+}
+
+/// Makes the workspace `triage` as mxv made workspaces before clones: its
+/// checkout `inbox`, which holds `files`, is a git worktree of a clone of the
+/// person, and its record has version 1 and no `kind`.
+fn worktree_of_inbox(setup: &Setup, files: &[(&str, &str)]) {
+    let root = setup.root();
+    let checkout = setup.workspace().join("inbox");
+    let source = root.join("person/inbox");
+    setup.origin("inbox", files);
+    fs::create_dir_all(root.join("person")).unwrap();
+    fs::create_dir_all(setup.workspace()).unwrap();
+    git(
+        &root,
+        &["clone", "--quiet", "origins/inbox.git", "person/inbox"],
+    );
+    let path = checkout.to_str().unwrap();
+    git(
+        &source,
+        &["worktree", "add", "--quiet", "-b", "triage", path],
+    );
+    let commit = git(&checkout, &["rev-parse", "HEAD"]);
+    let record = serde_json::json!({
+        "version": 1,
+        "name": "triage",
+        "path": setup.workspace(),
+        "checkouts": [{
+            "name": "inbox",
+            "backend": "git",
+            "source": source,
+            "path": checkout,
+            "branch": "triage",
+            "base": "refs/remotes/origin/main",
+            "commit": commit.trim(),
+        }],
+    });
+    write_text(
+        &root.join("state/mxv/workspaces/triage.json"),
+        &record.to_string(),
+    );
+}
+
+#[test]
+fn needed_refuses_to_add_to_a_workspace_of_worktrees_before_it_checks_a_folder() {
+    // A free folder, a taken one and a name that is no folder name.
+    for (repo, taken) in [("auth", false), ("auth", true), ("Auth", false)] {
+        let setup = Setup::new();
+        let inbox = app("web", "http", &need("auth", repo, "api"));
+        worktree_of_inbox(&setup, &[("mxv.toml", &inbox)]);
+        setup.origin(repo, &[]);
+        if taken {
+            fs::create_dir(setup.workspace().join(repo)).unwrap();
+        }
+        let before = entries(&setup.workspace());
+        let origin = format!("github.com/acme/{repo}");
+        for last in [&["--dry-run"][..], &[]] {
+            let refused = |what: &[&str]| {
+                let args = [&["add", "-w", "triage"][..], what, last].concat();
+                let (exit, document, stderr) = setup.json(&args);
+                assert_eq!(exit, 1, "{args:?}: {document}{stderr}");
+                ["code", "message", "recovery", "fields"].map(|key| document[key].clone())
+            };
+            let needed = refused(&["--needed"]);
+            assert_eq!(needed[0], "mxv::workspace::worktree_kind", "{needed:?}");
+            assert_eq!(needed, refused(&["--repo", &origin]));
+        }
+        assert_eq!(entries(&setup.workspace()), before);
+    }
+}
+
+#[test]
+fn needed_lists_the_needs_of_a_workspace_of_worktrees_that_lacks_no_provider() {
+    let setup = Setup::new();
+    let inbox = app("web", "http", &need("billing", "billing", "api"));
+    let spec = bound("BILLING_URL", "billing", true);
+    worktree_of_inbox(&setup, &[("mxv.toml", &inbox), ("starmap.toml", &spec)]);
+    for last in [&["--dry-run"][..], &[]] {
+        let args = [&["add", "-w", "triage", "--needed"][..], last].concat();
+        let (exit, document, stderr) = setup.json(&args);
+        assert_eq!(exit, 0, "{args:?}: {document}{stderr}");
+        assert_eq!(rows(&document), [row("inbox", "billing", "optional", None)]);
+    }
+}
