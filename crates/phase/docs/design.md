@@ -1743,7 +1743,8 @@ The sandbox allows (decision P18):
   `PATH` can name any. Each time phase resolves a path for a grant,
   `sandbox::path_entry::place` takes one walk, one name at a time, and judges
   every link that the walk follows, in the middle of the path as well as at
-  its end. `sandbox::inside` compares a link with the writable paths by name,
+  its end. The writable paths stand by the name of each `write` entry, in its
+  resolved directory, and by its target. `sandbox::inside` compares a link with the writable paths by name,
   without regard to letter case and on macOS without the
   `/System/Volumes/Data` prefix, and never asks the disk whether to drop the
   prefix. It then compares the directories above the link by device and
@@ -1753,7 +1754,8 @@ The sandbox allows (decision P18):
   exist yet is not looked up in when it lies inside a writable path. A real
   folder of the checkout, such as `.venv/bin` or `node_modules/.bin`, adds
   itself, unless another app may write it: then the checkout's grant alone
-  covers it. A link that no app of the plan may write, such as a `.venv` that
+  covers its read, and its lookup too when the entry names it without a
+  link. A link that no app of the plan may write, such as a `.venv` that
   leads to a shared environment, still adds its target. A relative entry adds
   nothing.
   On macOS the system directories also include the developer directory

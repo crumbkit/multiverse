@@ -4451,6 +4451,32 @@ mod path_entries {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_check_of_a_write_path_ignores_the_data_volume_prefix() {
+        let fixture = Fixture::new();
+        let spec = with_entry(&fixture, Path::new("/usr/bin")).unwrap();
+        let plain = PathBuf::from("/missing/co/node_modules");
+        let prefixed = Path::new("/System/Volumes/Data").join("missing/co/node_modules");
+
+        for (write, other) in [(&plain, &prefixed), (&prefixed, &plain)] {
+            let bin = other.join(".bin");
+            let refused = Err(SandboxError::ReadOnly {
+                allowed: write.clone(),
+                read_only: bin.clone(),
+            });
+            let mut named = spec.clone();
+            named.write.insert(write.clone());
+            assert_eq!(crate::sandbox::check(&named), Ok(()));
+            let mut read = named.clone();
+            named.read_only.insert(bin.clone());
+            read.read.insert(bin);
+
+            assert_eq!(crate::sandbox::check(&named), refused);
+            assert_eq!(crate::sandbox::check(&read), refused);
+        }
+    }
+
     /// The comparison of a path with the paths that an app may write.
     mod inside {
         use std::path::{Path, PathBuf};
@@ -4621,7 +4647,67 @@ mod path_entries {
 
             assert!(!spec.read.contains(&bin), "{:?}", spec.read);
             assert!(spec.read.contains(&fixture.checkout()));
-            assert_eq!(spec.path_dirs, [bin, PathBuf::from("/usr/bin")]);
+            assert_eq!(spec.path_dirs, [PathBuf::from("/usr/bin")]);
+        }
+
+        #[test]
+        fn a_folder_of_another_app_that_path_names_through_an_outer_link_is_looked_up_by_that_name()
+        {
+            let mut fixture = Fixture::new();
+            let checkout = fixture.checkout();
+            let web = web(&mut fixture, checkout);
+            let bin = fixture.checkout().join("node_modules/.bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(fixture.outside()).unwrap();
+            let link = fixture.outside().join("checkout");
+            std::os::unix::fs::symlink(fixture.checkout(), &link).unwrap();
+            let entry = link.join("node_modules/.bin");
+
+            let spec = spec_of(&fixture, &web, &entry);
+
+            assert!(!spec.read.contains(&bin), "{:?}", spec.read);
+            assert_eq!(spec.path_dirs, [entry, PathBuf::from("/usr/bin")]);
+        }
+
+        #[test]
+        fn a_write_path_of_another_app_that_is_itself_a_link_adds_nothing() {
+            for entry in ["node_modules/bin", "node_modules"] {
+                let mut fixture = Fixture::new();
+                let private = private(&fixture);
+                link_in_checkout(&fixture, "node_modules", &private);
+                let checkout = fixture.checkout();
+                let web = web(&mut fixture, checkout);
+
+                let without = spec_of(&fixture, &web, Path::new("/usr/bin"));
+                let with = spec_of(&fixture, &web, &fixture.checkout().join(entry));
+
+                assert_eq!(with.read, without.read, "{entry}");
+                assert_eq!(with.metadata, without.metadata, "{entry}");
+                assert_eq!(with.path_dirs, without.path_dirs, "{entry}");
+            }
+        }
+
+        #[test]
+        fn an_absolute_write_path_through_a_linked_checkout_stands_by_its_name_in_the_checkout() {
+            let mut fixture = Fixture::new();
+            let src = fixture.checkout().join("src");
+            for dir in [&src, &fixture.outside()] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            link_in_checkout(&fixture, "node_modules", "src");
+            let link = fixture.outside().join("checkout");
+            std::os::unix::fs::symlink(fixture.checkout(), &link).unwrap();
+            let mut api = fixture.app(sh("true"), 41_000);
+            api.permissions.as_mut().unwrap().write =
+                [link.join("node_modules").display().to_string()].into();
+            api.source = Source::checkout(link, None);
+            let plan = Plan::new("reading-list".parse().unwrap(), workspace(), vec![api]).unwrap();
+
+            fixture.writes = app_writes(&plan, &fixture.state());
+
+            let name = fixture.checkout().join("node_modules");
+            assert!(fixture.writes.contains(&name), "{:?}", fixture.writes);
+            assert!(fixture.writes.contains(&src), "{:?}", fixture.writes);
         }
 
         #[test]

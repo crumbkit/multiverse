@@ -8,6 +8,7 @@ use crate::engine::run::{Op, Settings};
 use crate::name::{AppName, WorkspaceId};
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind, write_paths};
 use crate::sandbox::{self, AppDirs, Context, Platform, SandboxError, SandboxSpec, WorkspacePaths};
+use crate::source::Source;
 
 impl Op<'_, '_> {
     /// Returns the sandbox of `process` of `app`, whose keeper runs as
@@ -82,8 +83,11 @@ pub(crate) fn app_ports(plan: &Plan) -> BTreeMap<AppName, BTreeSet<u16>> {
         .collect()
 }
 
-/// Returns the paths that the sandboxed apps of `plan` may write, resolved:
-/// each app's `write` entries, and its own directories under `state_dir`.
+/// Returns the paths that the sandboxed apps of `plan` may write: each app's
+/// `write` entries, and its own directories under `state_dir`. An entry
+/// stands by the place that it resolves to and by its own name in its
+/// resolved directory, so the set names a link in the entry's place as well
+/// as the link's target.
 pub(crate) fn app_writes(plan: &Plan, state_dir: &Path) -> BTreeSet<PathBuf> {
     plan.apps()
         .iter()
@@ -92,10 +96,22 @@ pub(crate) fn app_writes(plan: &Plan, state_dir: &Path) -> BTreeSet<PathBuf> {
             let own = AppDirs::of(state_dir, plan.id(), &app.name);
             write_paths(app)
                 .into_iter()
-                .map(|(_, path)| path)
+                .flat_map(|(entry, path)| [write_name(app, entry), Some(path)])
+                .flatten()
                 .chain([own.state, own.tmp])
         })
         .collect()
+}
+
+/// Returns the name of `entry`, an entry of the `write` of `app`: its
+/// directory resolved, and its last name as it stands. Returns `None` for an
+/// app without a checkout.
+fn write_name(app: &AppPlan, entry: &str) -> Option<PathBuf> {
+    let Source::Checkout { dir, .. } = &app.source else {
+        return None;
+    };
+    let path: PathBuf = dir.join(entry).components().collect();
+    Some(sandbox::canonical(path.parent()?).join(path.file_name()?))
 }
 
 /// The workspace that a process's sandbox is built for.

@@ -263,10 +263,14 @@ pub(super) fn unmade(
         // of the plan may write, lets the app look nothing up in it and read
         // nothing.
         if let Some(place) = judge.looked_up(entry) {
+            // The checkout's read already allows the lookup in a covered
+            // folder that the entry names without a link.
+            if entry != place || !judge.is_covered(&place) {
+                path_dirs.push(entry.to_path_buf());
+            }
             if place.exists() {
                 read_only.insert(place);
             }
-            path_dirs.push(entry.to_path_buf());
         }
         add_toolchain(
             &mut read,
