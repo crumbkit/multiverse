@@ -19,6 +19,20 @@ workspace may need to act on.
   - multiverse: `Lifecycle::expire_archive`, `unexpired`, `expiry_records` and
     `archive_bytes`, `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,
     `KnowsOrigin` and `ArchiveRecords::other_half` are new.
+- A process or task that uses a `postgres` service with `createdb = true` can
+  connect to the database `postgres`, and create and drop its own databases
+  there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
+  create nothing else there. An existing workspace gets this at the next
+  `mxv up`.
+  - multiverse: `PostgresSpec::maintenance` is new.
+
+### Changed
+
+- `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
+  symbolic link below its checkout leads one of its `write` paths to another
+  place. The failure names both paths. Remove the link, or name the real path
+  in `write`, which needs a person's yes. `$STATE` and a checkout that itself
+  lies behind a link work as before.
 
 ### Fixed
 

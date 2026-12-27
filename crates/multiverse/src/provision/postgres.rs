@@ -18,7 +18,9 @@
 //! `PostgresSpec::revoke_stale` orders it. A database it creates refuses
 //! connections until PUBLIC has lost its CONNECT. Each run gives
 //! CREATEDB to the owner role of each service that sets `createdb` and
-//! takes it from every other owner role. It never drops a role or a
+//! takes it from every other owner role. It also lets each login role that
+//! needs such a service, and no other, connect to the database `postgres`,
+//! as the `maintenance` module describes. It never drops a role or a
 //! database. Before it creates any database, it renames each database
 //! that a checkout's postgres service had under its former name, as the
 //! `rename` module describes. It creates a database whose service names a
@@ -45,6 +47,7 @@ use crate::service::{Collation, Extension, ServiceKind};
 
 mod collation;
 mod extensions;
+mod maintenance;
 mod rename;
 mod revoke;
 mod run;
@@ -120,6 +123,15 @@ pub struct PostgresSpec {
     /// keeps the plan it had.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub createdb: BTreeSet<String>,
+    /// The login roles that may connect to the database `postgres`, each
+    /// with the database whose owner role it takes there: the first by name
+    /// of the ones it may use in [`Self::createdb`]. It is part of the
+    /// argument of `mxv-provision`, so a workspace that an mxv without it
+    /// provisioned is provisioned again at the next `up`. It is left out
+    /// when empty, so a workspace that sets no `createdb` keeps the plan it
+    /// had.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub maintenance: BTreeMap<String, String>,
     /// The extensions of each database whose postgres service names one. It
     /// is left out of the argument of `mxv-provision` when empty, so a
     /// workspace that names no extension keeps the plan it had.
@@ -164,7 +176,7 @@ impl PostgresSpec {
             }
         }
         logins.insert(TASK_ROLE.to_owned(), databases.clone());
-        let createdb = manifest
+        let createdb: BTreeSet<String> = manifest
             .services
             .iter()
             .filter(|(name, service)| service.createdb && databases.contains(*name))
@@ -187,6 +199,7 @@ impl PostgresSpec {
             port: ports.get(ServiceKind::Postgres.port()).copied(),
             psql: psql.to_path_buf(),
             databases,
+            maintenance: maintenance::owners(&logins, &createdb),
             logins,
             renamed,
             createdb,
@@ -198,8 +211,9 @@ impl PostgresSpec {
     /// Returns the SQL that renames each database of [`Self::renamed`],
     /// creates the databases and roles, gives CREATEDB to each owner role
     /// of [`Self::createdb`] and takes it from every other, sets every login
-    /// role's password from `secret`, and creates [`Self::extensions`], for
-    /// `psql`'s standard input.
+    /// role's password from `secret`, lets the logins of
+    /// [`Self::maintenance`] connect to `postgres`, and creates
+    /// [`Self::extensions`], for `psql`'s standard input.
     pub(crate) fn sql(&self, secret: &ServiceSecret) -> String {
         let mut sql = String::new();
         session_settings(&mut sql);
@@ -243,17 +257,14 @@ impl PostgresSpec {
             let owner = identifier(&owner);
             // A new database refuses every connection until PUBLIC has
             // lost the CONNECT that PostgreSQL gives it by default.
-            let statements = [
-                format!("ALTER DATABASE {name} OWNER TO {owner}"),
-                format!("REVOKE CONNECT, TEMPORARY ON DATABASE {name} FROM PUBLIC"),
-                format!("GRANT CONNECT, TEMPORARY ON DATABASE {name} TO {owner}"),
-                format!("ALTER DATABASE {name} ALLOW_CONNECTIONS true"),
-            ]
-            .map(|statement| literal(&statement));
-            let _ = writeln!(
-                sql,
-                "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN LOOP tries := tries + 1; BEGIN FOREACH statement IN ARRAY ARRAY[{}] LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; END $mxv$;",
-                statements.join(", ")
+            retried(
+                &[
+                    format!("ALTER DATABASE {name} OWNER TO {owner}"),
+                    format!("REVOKE CONNECT, TEMPORARY ON DATABASE {name} FROM PUBLIC"),
+                    format!("GRANT CONNECT, TEMPORARY ON DATABASE {name} TO {owner}"),
+                    format!("ALTER DATABASE {name} ALLOW_CONNECTIONS true"),
+                ],
+                &mut sql,
             );
         }
         for (role, databases) in &self.logins {
@@ -276,10 +287,26 @@ impl PostgresSpec {
                 );
             }
         }
+        maintenance::grant(&self.maintenance, &mut sql);
         rename::reassign(&self.renamed, &mut sql);
         extensions::create(&self.extensions, &mut sql);
         sql
     }
+}
+
+/// Appends the step that runs `statements` in one transaction, and runs
+/// them again, at most [`LOCK_TRIES`] times, when a session commits its
+/// change of a row while one of them waits for it.
+fn retried(statements: &[String], sql: &mut String) {
+    let statements: Vec<String> = statements
+        .iter()
+        .map(|statement| literal(statement))
+        .collect();
+    let _ = writeln!(
+        sql,
+        "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN LOOP tries := tries + 1; BEGIN FOREACH statement IN ARRAY ARRAY[{}] LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; END $mxv$;",
+        statements.join(", ")
+    );
 }
 
 /// Appends the settings of each session of the provisioning: a statement

@@ -1777,13 +1777,19 @@ The sandbox allows (decision P18):
   workspaces, which would need it to read every workspace's run record, so
   the first stage refuses an absolute write path outside the checkout.
   That limit is lifted once phase can compare writes across run records.
+  phase also refuses an entry when a symbolic link in any of its parts below
+  the checkout leads it to another place than its name says, also when
+  nothing exists there. It judges the resolved path that the spec grants. A
+  link in the path of the checkout itself, a link inside the folder that the
+  entry names, and an entry spelled in another case than the disk stores on
+  a file system that ignores case all pass.
   No entry may lie inside another, and no app of a plan may write a path
   strictly inside a path that another app may write once their symbolic
   links are resolved, so one app cannot plant a symbolic link in another's
   directory. Two apps may write the same path, such as two apps of one
-  checkout that both write `target`: neither may write the directory that
-  holds it, so neither can replace it with a link, and a link planted
-  inside it resolves outside the other app's grant. The checkout and an
+  checkout that both write `target`: phase refuses the path when a link
+  leads it elsewhere, and a link planted inside it resolves outside the
+  other app's grant. The checkout and an
   absolute entry are compared with their symbolic links resolved, so an
   entry spelled through the checkout's real path passes when the checkout
   is named through a link. phase refuses a write
@@ -1810,8 +1816,10 @@ read nor write:
 - the per-user temporary directory that holds the agent's socket: all of
   `/private/var/folders` on macOS, and `/run/user/<uid>` on Linux;
 - phase's state directory, apart from the app's own `state` and `tmp`
-  directories. Their parent stays denied, so the app cannot replace either
-  with a symbolic link;
+  directories. Their parent stays denied. The sandbox names both
+  directories as they stand below the resolved state directory, never the
+  target of a link in their place, and phase and the launcher refuse such a
+  link;
 - the paths that the host program protects, apart from the app's own
   `state` and `tmp` directories when they lie inside one. mxv protects its state directory,
   which holds the workspace records and phase's state, and its mirrors;
@@ -1993,7 +2001,9 @@ again when `sandbox::capabilities` turns it into a capability, after
 those checks, so `capabilities` refuses the sandbox, and the launcher
 exits with `SANDBOX_REFUSED`, when a capability resolves to another path
 than the one the spec names. The paths that nono grants are then the
-paths that `verify` checked. Without this, a sandboxed process that may
+paths that `verify` checked. phase's own rules of the macOS profile
+(`sandbox::seatbelt::rules`) name the same paths, as the spec holds them,
+and resolve none. Without this, a sandboxed process that may
 write the directory of a link on the way could flip the link between a
 file it wants to read, when phase grants the program, and a script of
 its own, when the launcher execs it, and the script would run with read
@@ -2014,11 +2024,14 @@ there can be mapped executable.
 
 phase refuses to start a sandboxed app whose read or write paths cover or
 lie inside a protected path, or whose write paths cover or lie inside a
-read-only path. That check is the only control that Landlock can express.
+read-only path. The check compares a write path with each read-only path's
+own name and with the place that the name resolves to, so it covers a
+`.git` that is a symbolic link as well as the link's target. That check is
+the only control that Landlock can express.
 The launcher repeats it on the paths as they resolve just before it
 applies the sandbox, and refuses to start the app when a path resolves
 somewhere else than when phase built the sandbox, such as a write
-directory that the app replaced with a symbolic link. On Linux the
+directory that is now a symbolic link. On Linux the
 sandbox reads `/usr` by its entries and `/usr/local` by its entries apart
 from `etc` and `var`, because Landlock cannot deny a path inside a granted
 one. On macOS the profile also denies the protected paths and Homebrew's
