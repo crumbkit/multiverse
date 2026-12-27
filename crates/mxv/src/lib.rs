@@ -96,6 +96,8 @@ pub use crate::environment::{Bases, Environment, VARIABLES, Variable};
 #[doc(hidden)]
 pub use crate::exec::{EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, PROCESS_NOT_RUNNING};
 #[doc(hidden)]
+pub use crate::failures::committed::NEW_NO_WORKSPACE_TABLE;
+#[doc(hidden)]
 pub use crate::failures::{
     BRANCH_EXISTS, BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
     CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_LOCKED, CHECKOUT_NAME_TAKEN,

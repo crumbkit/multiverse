@@ -60,6 +60,8 @@ Unless it has --no-sweep, the command first archives each merged workspace, whic
 
 A --repo that names no directory may name an origin instead: a git URL, such as https://github.com/acme/dispatcher or git@github.com:acme/dispatcher.git, or the short form github.com/acme/dispatcher, which mxv fetches from the URL that its mirror last fetched from, or else from ssh://git@github.com/acme/dispatcher. mxv fetches the origin into its mirror, starts the clone from the origin's default branch, names the folder after the last part of the origin's path, and copies no ignored directories and no .git/info/exclude, because no repository on this machine holds them.
 
+The flag --from takes the place of --repo. It checks out one repository, and then each origin that the `[workspace]` table of its committed mxv.toml lists, such as `repos = ["github.com/acme/auth"]`, in the folder that a --repo of the origin gets. mxv reads the table from the origin's default branch, so an edit counts once it is pushed, and `listed_by` names the commit. The table lists at most 32 hosted origins and gives them no trust. mxv does not follow the table of a listed repository. A dry run fetches the first repository into its mirror and asks no listed origin for anything, so `unchecked` names each one.
+
 The workspace's directory is \<ROOT\>/\<NAME\>. The root is $MXV\_ROOT when it is set, or else the `root` that the config file $XDG\_CONFIG\_HOME/mxv/config.toml sets, such as `root = "~/work"`, or else $XDG\_DATA\_HOME/mxv/workspaces, which is \~/.local/share/mxv/workspaces when XDG\_DATA\_HOME is unset. The result names the root and where it came from. Each record keeps its workspace's own directory, so changing the root later moves no workspace.
 
 New holds the workspace's lock from before it writes the record until it has copied the ignored directories, so `mxv remove` of the same name fails with mxv::workspace::busy meanwhile. A name that a workspace already holds fails with mxv::workspace::exists at once, without waiting for the lock, or with mxv::workspace::creating when an earlier mxv new left that workspace unfinished. A dry run takes no lock.
@@ -67,10 +69,11 @@ New holds the workspace's lock from before it writes the record until it has cop
 ### Arguments
 
 - `<NAME>`: The workspace's name, which also names its directory and each new branch. Required.
-- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin URL; repeat it or use commas. Required. Takes more than one value.
+- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin URL; repeat it or use commas. Takes more than one value.
 - `--as <FOLDER>`: The folder of the --repo before it, which defaults to the repository's name. Takes more than one value.
 - `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
 - `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
+- `--from <PATH|ORIGIN>`: Check out the repository, then each repository that the `[workspace]` table of its `mxv.toml` lists, in the order listed
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
@@ -103,6 +106,8 @@ mxv new triage --repo app --repo web --dry-run
 - `clone_warning`: Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
+- `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
+- `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
@@ -158,6 +163,8 @@ mxv add -w triage --repo web --dry-run
 - `clone_warning`: Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
+- `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
+- `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds

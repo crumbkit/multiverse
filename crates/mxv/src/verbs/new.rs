@@ -9,6 +9,7 @@ use multiverse::{
     WorkspaceName, WorkspaceState, Workspaces, checkout_prefix,
 };
 
+use super::committed::{Listed, listed};
 use super::ignored::clone_into;
 use super::password_note::password_notes;
 use super::{parse_name, repo_of, starting, workspaces};
@@ -154,7 +155,18 @@ pub(crate) fn new(
     if output.progress_allowed() {
         workspaces = workspaces.with_mirror_notice(crate::mirror_wait_notice);
     }
-    let repos = repos(args, output.is_dry_run())?;
+    let listed = match &args.repos.from {
+        // A taken name is reported before the fetch of the repository.
+        Some(from) => match workspaces.find(&name).map_err(MxvFailure::from)? {
+            Some(found) => return Err(taken(&name, &found).into()),
+            None => Some(listed(&workspaces, args, from, output.is_dry_run())?),
+        },
+        None => None,
+    };
+    let repos = match &listed {
+        Some(listed) => listed.repos.clone(),
+        None => repos(args, output.is_dry_run())?,
+    };
     let (copied, warnings) = copied(environment, &workspaces, args, &repos, &root.path)?;
     let manifest = copied.as_ref().map(|copied| &copied.manifest);
     // The lock stays held until the ignored directories are copied, so a
@@ -196,7 +208,15 @@ pub(crate) fn new(
                 workspace
             };
             let notes = password_notes(&workspace.checkouts, mode);
+            let planned = listed.as_ref().filter(|_| mode == Mode::DryRun);
+            if let Some(listed) = planned {
+                crate::say(&[listed.unchecked_line()]);
+            }
             let row = NewRow::new(&workspace, &root, cloned, from)
+                .with_listing(
+                    listed.as_ref().map(|listed| listed.file.clone()),
+                    planned.map(Listed::unchecked),
+                )
                 .with_warnings(&warnings)
                 .with_notes(&notes);
             // The checks may take a while, so the lock is released first.
@@ -215,13 +235,26 @@ pub(crate) fn new(
         NewOutcome::BranchTaken { repository, branch } => {
             Err(MxvFailure::BranchExists { repository, branch }.into())
         }
-        NewOutcome::FolderTaken { folder, repository } => {
-            Err(MxvFailure::FolderTaken { repository, folder }.into())
-        }
-        NewOutcome::BadFolder { folder, reason, .. } => {
-            Err(MxvFailure::BadFolder { folder, reason }.into())
-        }
+        NewOutcome::FolderTaken { folder, repository } => Err(folder_refused(
+            listed,
+            &folder.clone(),
+            MxvFailure::FolderTaken { repository, folder },
+        )),
+        NewOutcome::BadFolder { folder, reason, .. } => Err(folder_refused(
+            listed,
+            &folder.clone(),
+            MxvFailure::BadFolder { folder, reason },
+        )),
         NewOutcome::ManifestRefused(error) => Err(RunFailure::manifest(error).into()),
+    }
+}
+
+/// Returns the failure `refused` of a repository that cannot take the folder
+/// `folder`, with the step that fits a `--from` when `listed` holds one.
+fn folder_refused(listed: Option<Listed>, folder: &str, refused: MxvFailure) -> crumbkit::Error {
+    match listed {
+        Some(listed) => listed.folder_refused(folder, refused).into(),
+        None => refused.into(),
     }
 }
 

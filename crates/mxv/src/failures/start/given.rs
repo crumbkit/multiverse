@@ -43,6 +43,33 @@ pub(crate) struct GivenNew {
 }
 
 impl GivenNew {
+    /// Returns what `args` gave to `mxv new` with `repos` as its
+    /// repositories, in a run that is a dry run when `dry_run` is true. A
+    /// `--from` names no repository by a `--repo`, so its caller gives them.
+    pub(crate) fn of(args: &NewArgs, repos: Vec<RepoArg>, dry_run: bool) -> Self {
+        Self {
+            name: args.name.clone(),
+            repos,
+            manifest: args.manifest.clone(),
+            board_mount: args.board_mount.clone(),
+            no_clone: args.no_clone,
+            no_sweep: args.no_sweep || !dry_run,
+            dry_run,
+        }
+    }
+
+    /// Returns the call as it was given.
+    pub(crate) fn again(&self) -> Call {
+        // No repository has the place after the last, so none changes.
+        self.call(self.repos.len(), |call| call)
+    }
+
+    /// Returns the call with an `--as` for the repository at `index` whose
+    /// value the caller chooses.
+    pub(crate) fn in_another_folder(&self, index: usize) -> Call {
+        self.call(index, |call| call.arg("as"))
+    }
+
     /// Returns the call with `branch` on the call in place of the start of
     /// the repository at `index`.
     fn call(&self, index: usize, branch: impl Fn(Call) -> Call) -> Call {
@@ -84,15 +111,8 @@ impl Given {
     /// Returns what `args` gave to `mxv new`, in a run that is a dry run when
     /// `dry_run` is true.
     pub(crate) fn new(args: &NewArgs, dry_run: bool) -> Self {
-        Self::New(Box::new(GivenNew {
-            name: args.name.clone(),
-            repos: args.repos.repos.clone(),
-            manifest: args.manifest.clone(),
-            board_mount: args.board_mount.clone(),
-            no_clone: args.no_clone,
-            no_sweep: args.no_sweep || !dry_run,
-            dry_run,
-        }))
+        let repos = args.repos.repos.clone();
+        Self::New(Box::new(GivenNew::of(args, repos, dry_run)))
     }
 
     /// Returns the call with `start` for the repository at `index`, or with

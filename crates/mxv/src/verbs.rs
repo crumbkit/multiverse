@@ -13,6 +13,7 @@ use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 
 mod add;
+mod committed;
 mod ignored;
 mod list;
 mod new;
