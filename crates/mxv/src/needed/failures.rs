@@ -24,8 +24,10 @@ pub(crate) struct Unreachable {
     pub(crate) consumer: String,
     /// The need.
     pub(crate) need: String,
-    /// git's reason, which holds no password.
+    /// git's reason, which holds no password, or why mxv did not ask git.
     pub(crate) reason: String,
+    /// Whether mxv waits for the person's own address of the provider.
+    pub(crate) address_unknown: bool,
     /// The `mxv add --needed` that the caller ran, which the last step
     /// repeats.
     pub(crate) given: Given,
@@ -33,8 +35,12 @@ pub(crate) struct Unreachable {
 
 impl Unreachable {
     /// Returns the next steps: the command that shows whether git can read
-    /// the provider's origin, and then the same `mxv add --needed`.
+    /// the provider's origin, and then the same `mxv add --needed`. When mxv
+    /// waits for the person's address of the provider, the one step gives it.
     fn steps(&self) -> Steps {
+        if self.address_unknown {
+            return self.given.with_own_address().into();
+        }
         let again = Recovery::after(
             format!("check that you can fetch {}", in_quotes(&self.origin)),
             Then::Run(self.given.again()),

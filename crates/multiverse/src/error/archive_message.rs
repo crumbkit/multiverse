@@ -27,6 +27,7 @@ impl Error {
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
+            | Self::AddressUnknown { .. }
             | Self::ProgramMissing { .. }
             | Self::CommandFailed { .. }
             | Self::TimedOut { .. }
@@ -105,6 +106,7 @@ impl Error {
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
+            | Self::AddressUnknown { .. }
             | Self::ProgramMissing { .. }
             | Self::CommandFailed { .. }
             | Self::TimedOut { .. }
@@ -202,6 +204,7 @@ impl Error {
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
+            | Self::AddressUnknown { .. }
             | Self::ProgramMissing { .. }
             | Self::CommandFailed { .. }
             | Self::TimedOut { .. }

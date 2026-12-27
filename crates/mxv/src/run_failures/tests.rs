@@ -610,6 +610,23 @@ fn a_repository_that_a_need_gives_as_a_url_is_added_by_its_short_form_or_else_by
 }
 
 #[test]
+fn a_repository_whose_need_names_another_ssh_user_is_added_by_its_need_alone() {
+    let by_need = Recovery::Run(add().flag("needed"));
+    for url in [
+        "ssh://deploy@github.com/acme/auth",
+        "deploy@github.com:acme/auth.git",
+        "ssh://%67it@github.com/acme/auth",
+    ] {
+        let one = ("AUTH_URL", Some(needed(url)));
+        assert_eq!(only(binds_steps("drive", &[one.clone()])), by_need, "{url}");
+        for other in [AUTH, "https://github.com/acme/auth"] {
+            let binds = [one.clone(), ("AUTH_PORT", Some(needed(other)))];
+            assert_eq!(only(binds_steps("drive", &binds)), by_need, "{url} {other}");
+        }
+    }
+}
+
+#[test]
 fn databases_that_no_server_opens_stay_until_a_person_moves_them_away() {
     for (kind, first, servers) in [
         (

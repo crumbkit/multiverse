@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crumbkit::Call;
+use crumbkit::{Call, Recovery, Then};
 use multiverse::{Backend as _, Checkout, Error, Git, RepoOrigin, Workspace};
 
 use super::MxvFailure;
@@ -99,6 +99,21 @@ impl Given {
         })
     }
 
+    /// Returns the step that adds a repository by the address that the caller
+    /// uses for it, with the other flags that the caller gave. It is no dry
+    /// run, because a dry run records no address.
+    pub(crate) fn with_own_address(&self) -> Recovery {
+        let run = Self {
+            dry_run: false,
+            ..self.clone()
+        };
+        let call = add_to(&run.workspace).arg("repo");
+        own_address(run.flags(match &run.manifest {
+            Some(file) => path_value(call, "manifest", file),
+            None => call,
+        }))
+    }
+
     /// Returns the call with the workspace and what the caller adds to it.
     fn target(&self) -> Call {
         let call = add_to(&self.workspace);
@@ -132,6 +147,15 @@ impl Given {
             call
         }
     }
+}
+
+/// Returns the step that runs `add`, an `mxv add` whose `--repo` the caller
+/// gives, so mxv records the address that the caller uses.
+pub(crate) fn own_address(add: Call) -> Recovery {
+    Recovery::after(
+        "add it once with the URL that you use for it, and mxv remembers that address",
+        Then::Run(add),
+    )
 }
 
 /// Returns `mxv add --workspace` with the name `workspace`.

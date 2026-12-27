@@ -21,11 +21,14 @@ impl<B: Backend> Workspaces<B> {
     /// the short form, from the address that the mirror records. One that a
     /// committed file names is fetched from the recorded address, whatever
     /// URL the file spells, and from the file's own URL when the mirror
-    /// records none.
+    /// records none. The file never chooses the SSH user, so without a
+    /// recorded address its URL names `git` or no user.
     ///
     /// # Errors
     ///
-    /// Returns the failure of reading the mirror's record.
+    /// Returns [`Error::AddressUnknown`] for an origin of a committed file
+    /// that names another SSH user while the mirror records no address, and
+    /// the failure of reading the mirror's record.
     pub(super) fn address_of(
         &self,
         mirror: &Path,
@@ -34,7 +37,17 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<Address, Error> {
         let url = match chosen_by {
             ChosenBy::Person => GitRemote::from(origin.url(self.backend.mirror_origin(mirror)?)),
-            ChosenBy::Committed => self.recorded_or(mirror, origin.url(None).into())?,
+            ChosenBy::Committed => match self.recorded(mirror)? {
+                Some(recorded) => recorded,
+                None if origin.names_another_user() => {
+                    return Err(Error::AddressUnknown {
+                        origin: origin
+                            .origin_key()
+                            .unwrap_or_else(|| origin.without_another_user()),
+                    });
+                }
+                None => origin.url(None).into(),
+            },
         };
         Ok(Address { url, chosen_by })
     }
@@ -44,8 +57,9 @@ impl<B: Backend> Workspaces<B> {
     /// at `mirror`, below `mirrors`. The origin of the person's own
     /// repository is their choice when `named_by` says that they named the
     /// repository. The origin of a checkout of a workspace, or of a submodule,
-    /// can come from a committed file, so it is read as
-    /// [`Workspaces::address_of`] reads one that a file names.
+    /// can come from a committed file, so it is fetched from the recorded
+    /// address, and from `url`, whatever SSH user it names, when the mirror
+    /// records none.
     ///
     /// # Errors
     ///
@@ -63,18 +77,18 @@ impl<B: Backend> Workspaces<B> {
         };
         let url = match chosen_by {
             ChosenBy::Person => url,
-            ChosenBy::Committed => self.recorded_or(mirror, url)?,
+            ChosenBy::Committed => self.recorded(mirror)?.unwrap_or(url),
         };
         Ok(Address { url, chosen_by })
     }
 
-    /// Returns the address that `mirror` records, or `spelled` when it
-    /// records none that [`RepoUrl::parse`] takes.
-    fn recorded_or(&self, mirror: &Path, spelled: GitRemote) -> Result<GitRemote, Error> {
+    /// Returns the address that `mirror` records, or `None` when it records
+    /// none that [`RepoUrl::parse`] takes.
+    fn recorded(&self, mirror: &Path) -> Result<Option<GitRemote>, Error> {
         let recorded = self.backend.mirror_origin(mirror)?;
         Ok(recorded
             .and_then(|recorded| RepoUrl::parse(&recorded).ok())
-            .map_or(spelled, GitRemote::from))
+            .map(GitRemote::from))
     }
 
     /// Returns who chose the origin of the repository at `repository`. A

@@ -28,6 +28,16 @@ workspace may need to act on.
     origin that is `ChosenBy::Committed` and starts on a new branch an empty base
     and asks it for nothing.
 
+### Changed
+
+- `mxv add --needed` fetches a need whose `repo` names an SSH user other than
+  `git` only from the address that mxv records for the repository. Without one
+  the need is `unreachable`, and the step is one `mxv add --repo` with the URL
+  that you use.
+  - multiverse: `Error::AddressUnknown`, `Fetched::AddressUnknown`,
+    `Needed::address_unknown`, `RepoOrigin::names_another_user` and
+    `RepoOrigin::without_another_user` are new.
+
 ## [0.21.0] - 2026-12-27
 
 ### Breaking

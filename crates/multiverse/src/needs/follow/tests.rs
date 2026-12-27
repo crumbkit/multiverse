@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use crate::manifest::deployed::Deployed;
 use crate::mirror::RepoOrigin;
 use crate::needs::follow::{
-    Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, WalkNeed, follow, walk_needs,
+    ADDRESS_UNKNOWN, Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, WalkNeed,
+    follow, walk_needs,
 };
 use crate::needs::{Need, NeedVariable, Provider};
 
@@ -200,6 +201,76 @@ fn an_unreachable_provider_does_not_stop_the_walk() {
     assert_eq!(providers.fetched, ["auth", "txn"]);
     assert_eq!(rows[0].2, NeededState::Unreachable);
     assert_eq!(rows[1].2, NeededState::WouldAdd);
+}
+
+/// Providers that mxv fetches as `git` alone, with the origins it asked for.
+#[derive(Default)]
+struct AsGit(Vec<String>);
+
+impl Fetch for AsGit {
+    fn fetch(&mut self, origin: &RepoOrigin) -> Fetched {
+        self.0.push(origin.to_string());
+        if origin.names_another_user() {
+            Fetched::AddressUnknown
+        } else {
+            Fetched::NoManifest
+        }
+    }
+}
+
+/// Returns the walk from an `inbox` with a required need of each of `repos`,
+/// whose names are `need-0`, `need-1` and so on.
+fn walk_as_git(repos: &[&str], providers: &mut AsGit) -> Walk {
+    let needs = repos.iter().enumerate().map(|(index, repo)| WalkNeed {
+        need: need_of(&format!("need-{index}"), repo),
+        required: true,
+    });
+    let start = [Consumer::new("inbox".to_owned(), needs.collect())];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    follow(&start, &known, providers)
+}
+
+#[test]
+fn a_provider_whose_address_is_unknown_is_unreachable_and_the_walk_goes_on() {
+    let mut providers = AsGit::default();
+    let deploy = "ssh://deploy@github.com/acme/auth";
+    let walk = walk_as_git(&[deploy, "github.com/acme/txn"], &mut providers);
+    assert_eq!(providers.0, [deploy, "github.com/acme/txn"]);
+    let [auth, txn] = &walk.rows[..] else {
+        panic!("{walk:?}");
+    };
+    assert_eq!(auth.state, NeededState::Unreachable);
+    assert!(auth.address_unknown);
+    assert_eq!(auth.reason.as_deref(), Some(ADDRESS_UNKNOWN));
+    assert_eq!(txn.state, NeededState::WouldAdd);
+    assert!(!txn.address_unknown);
+    assert_eq!(walk.adds.len(), 1);
+}
+
+#[test]
+fn a_need_that_mxv_can_fetch_answers_another_spelling_of_its_repository_in_either_order() {
+    let deploy = "ssh://deploy@github.com/acme/auth";
+    let short = "github.com/acme/auth";
+    for repos in [[deploy, short], [short, deploy]] {
+        let walk = walk_as_git(&repos, &mut AsGit::default());
+        for row in &walk.rows {
+            assert_eq!(row.state, NeededState::WouldAdd, "{repos:?}");
+            assert_eq!(row.folder.as_deref(), Some("auth"), "{repos:?}");
+            assert_eq!(row.reason, None, "{repos:?}");
+            assert!(!row.address_unknown, "{repos:?}");
+        }
+        let added: Vec<String> = walk
+            .adds
+            .iter()
+            .map(|(origin, _)| origin.to_string())
+            .collect();
+        assert_eq!(added, [short], "{repos:?}");
+    }
 }
 
 #[test]

@@ -119,6 +119,7 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
                 | Error::EmptyOrigin { .. }
                 | Error::NoDefaultBranch { .. }
                 | Error::OriginNoBranch { .. }
+                | Error::AddressUnknown { .. }
                 | Error::ProgramMissing { .. }
                 | Error::CommandFailed { .. }
                 | Error::TimedOut { .. }

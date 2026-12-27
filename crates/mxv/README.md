@@ -222,7 +222,12 @@ records the SSH URL that it used. `--from` sets it as `--repo` does. An origin
 that a committed file names, such as the `repo` of a need or an entry of
 `[workspace]`, is fetched from the recorded URL, whatever URL the file gives, and the clone gets the recorded URL
 as its `origin`. When the mirror records none, mxv fetches it from the URL in
-the file and records nothing. The origin of a workspace's checkout or of a
+the file and records nothing. A file does not choose the SSH user: when the
+`repo` of a need names a user other than `git`, mxv fetches it only from a
+recorded URL. On a machine that has none, run `mxv add` once with `--repo` and
+the URL that you use. If the user `git` reaches the repository, the need can
+give the short form, such as `github.com/acme/app`, and nobody runs that step.
+The origin of a workspace's checkout or of a
 submodule that `--repo` names by its path counts as one from a committed file,
 and `mxv restore --from-origin` records nothing. A plain `git clone` of a
 workspace's checkout counts as a checkout too, also after you give it another
@@ -798,7 +803,10 @@ exits 1. Once the cause is fixed, a rerun adds the rest.
 
 A provider that mxv cannot fetch is `unreachable` with git's reason, the walk
 goes on, and the command fails with `mxv::needs::unreachable` and exits 1;
-a rerun adds the rest. A provider whose default branch has no `mxv.toml`
+a rerun adds the rest. A provider whose need names an SSH user other than `git`
+is `unreachable` too while mxv records no URL for the repository. mxv then
+contacts no host for it, and the next step is `mxv add --repo` with the URL that
+you use. A provider whose default branch has no `mxv.toml`
 is added, and an `info:` line says that mxv follows no needs from it. When a
 provider's `mxv.toml` does not parse, an `info:` line gives the parse error, and
 mxv follows each need of the file as required. The add of that provider then

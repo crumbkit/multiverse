@@ -121,7 +121,10 @@ pub(super) type BindRepo<'a> = (&'a str, Option<Missing>);
 pub(super) struct Missing {
     /// The origin as the need gives it.
     pub(super) given: String,
-    /// Its short form, or `None` when it has none.
+    /// Its short form, or `None` when it has none, or when the need names an
+    /// SSH user other than `git`. mxv fetches a short form as `git` when the
+    /// mirror records no address, and only `mxv add --needed` says that the
+    /// address is missing.
     pub(super) short: Option<String>,
     /// The path of its mirror below the mirror directory, which is the same
     /// for each spelling of the repository.
@@ -133,7 +136,7 @@ impl Missing {
     pub(super) fn of(origin: &RepoOrigin) -> Self {
         Self {
             given: origin.to_string(),
-            short: origin.short_form(),
+            short: origin.short_form().filter(|_| !origin.names_another_user()),
             key: origin.mirror_in(Path::new("")),
         }
     }
@@ -144,12 +147,14 @@ impl Missing {
 /// the binds that name no missing one. `mxv add --repo` adds one repository by
 /// the short form that a command line prints. When its need gives a URL,
 /// `mxv add --needed` is the second step, for a host that only that URL
-/// reaches. `mxv add --needed` alone adds several repositories, or one without
-/// a short form: the repository of every need that a variable requires, which
-/// each refused need of a checkout's own file is.
+/// reaches. `mxv add --needed` alone adds several repositories, or one that a
+/// need gives without a short form: the repository of every need that a
+/// variable requires, which each refused need of a checkout's own file is.
 pub(super) fn binds_steps(workspace: &str, binds: &[BindRepo<'_>]) -> Steps {
     let mut missing: Vec<&Missing> = binds.iter().filter_map(|(_, repo)| repo.as_ref()).collect();
-    missing.sort_unstable_by_key(|repo| (&repo.key, &repo.given));
+    // The first of one repository stays, so a need without a short form
+    // decides.
+    missing.sort_unstable_by_key(|repo| (&repo.key, repo.short.is_some(), &repo.given));
     let spelled = missing
         .iter()
         .any(|repo| repo.short.as_deref() != Some(repo.given.as_str()));

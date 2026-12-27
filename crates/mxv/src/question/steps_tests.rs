@@ -285,6 +285,7 @@ fn sources() -> Vec<Error> {
             origin: origin(),
             mirror: text(),
         },
+        Error::AddressUnknown { origin: text() },
         Error::ProgramMissing {
             program: "git",
             source: denied(),
