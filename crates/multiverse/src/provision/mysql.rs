@@ -47,7 +47,7 @@ mod run;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use kept::kept_accounts;
+pub(crate) use kept::{kept_accounts, remove_left_dirs};
 use run::Run;
 
 /// The option file in `mysql.run/` that gives the client the admin's

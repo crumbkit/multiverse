@@ -185,12 +185,10 @@ fn unescaped(text: &str) -> String {
 /// Returns a warning for each account that the server of `spec` keeps
 /// locked because it defines objects, as [`kept_warning`] writes it. It
 /// asks the server as the admin, whose password derives from `secret`,
-/// with an option file of its own, as the module describes, and first
-/// removes the directories that an earlier `up` left. It returns none when
-/// the server's socket is missing, the directory or the file cannot be
+/// with an option file of its own, as the module describes. It returns none
+/// when the server's socket is missing, the directory or the file cannot be
 /// made, or a query fails or does not finish within [`UP_WAIT`].
 pub(crate) fn kept_accounts(spec: &MysqlSpec, secret: &ServiceSecret) -> Vec<String> {
-    remove_left_dirs(&spec.run);
     if !spec.socket.exists() {
         return Vec::new();
     }
@@ -249,8 +247,9 @@ fn query(run: &Run<'_>) -> Vec<String> {
 }
 
 /// Removes each directory `up-*` in `run`, which an `up` left when it died
-/// during its queries. A link or a file of that name stays.
-fn remove_left_dirs(run: &Path) {
+/// during its queries, with the option file in it. A link or a file of that
+/// name stays. `up` calls it whether or not it then asks the server.
+pub(crate) fn remove_left_dirs(run: &Path) {
     let Ok(entries) = store::read_dir(run) else {
         return;
     };

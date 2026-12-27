@@ -130,9 +130,14 @@ fn no_question_goes_to_a_mysql_that_phase_did_not_see_ready() {
     let data = runs.service_data(id).unwrap();
     fs::create_dir_all(data.mysql_run()).unwrap();
     fs::write(server::socket(&data), "").unwrap();
+    let left = data.mysql_run().join("up-abc123");
+    fs::create_dir(&left).unwrap();
+    fs::write(left.join("client.cnf"), "").unwrap();
 
     assert!(runs.kept_mysql_accounts(workspace, &manifest).is_empty());
     assert!(!setup.asked().exists());
+    // What a killed `up` left goes also when no server runs.
+    assert!(!left.exists());
 
     // Everything else that the question needs is there, and the fake `mysql`
     // is the one that it would run.

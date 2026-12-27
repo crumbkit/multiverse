@@ -21,7 +21,7 @@ use crate::provision::postgres::{
     PostgresSpec, collations, database_warnings, existing_databases, in_another_order,
     order_warnings, recreated,
 };
-use crate::provision::{MysqlSpec, kept_accounts};
+use crate::provision::{MysqlSpec, kept_accounts, remove_left_dirs};
 use crate::record::Workspace;
 use crate::service::{Backend, MYSQL_APP, POSTGRES_APP, PROVISION_APP, ServiceKind};
 
@@ -105,7 +105,8 @@ impl Runs {
     /// `provision::mysql::kept` describes. It returns none for a manifest
     /// without a mysql service, a workspace without service data or a
     /// secret, and a server that phase did not see ready or that does not
-    /// answer.
+    /// answer. It first removes the directories that a killed `up` left,
+    /// also when the server does not run.
     fn kept_mysql_accounts(&self, workspace: &Workspace, manifest: &Manifest) -> Vec<String> {
         let has_mysql = manifest
             .services
@@ -114,12 +115,13 @@ impl Runs {
         let Some(id) = workspace.id.as_ref().filter(|_| has_mysql) else {
             return Vec::new();
         };
-        if !self.saw_ready(workspace, MYSQL_APP) {
-            return Vec::new();
-        }
         let Some(data) = self.service_data(id) else {
             return Vec::new();
         };
+        remove_left_dirs(&data.mysql_run());
+        if !self.saw_ready(workspace, MYSQL_APP) {
+            return Vec::new();
+        }
         let Some(secret) = data.secret().ok().flatten() else {
             return Vec::new();
         };
