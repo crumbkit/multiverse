@@ -5,6 +5,29 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
+  field `index`, the place of the refused repository.
+
+### Added
+
+- `mxv new NAME --from REPO` checks out REPO and each repository that the
+  `[workspace]` table of its committed mxv.toml lists. The table holds one key,
+  `repos`, with at most 32 origins in the short form or as https or ssh URLs, and
+  gives the listed repositories no trust.
+  `mxv new --dry-run --from REPO` fetches REPO into mxv's mirror and lists the
+  others in `unchecked`, without asking them for anything. `new` has the new
+  fields `listed_by` and `unchecked`. mxv ignored a `[workspace]` table before;
+  now `mxv up`, `restart`, `status`, `show` and `add` warn when the table has
+  another shape.
+  - An entry of `[workspace]` is fetched from the address that mxv recorded for
+    the repository, as every origin that a committed file names.
+  - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
+    `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
+    origin that is `ChosenBy::Committed` and starts on a new branch an empty base
+    and asks it for nothing.
+
 ## [0.21.0] - 2026-12-27
 
 ### Breaking
@@ -21,19 +44,6 @@ workspace may need to act on.
 
 ### Added
 
-- `mxv new NAME --from REPO` checks out REPO and each repository that the
-  `[workspace]` table of its committed mxv.toml lists. The table holds one key,
-  `repos`, with at most 32 origins in the short form or as https or ssh URLs, and
-  gives the listed repositories no trust.
-  `mxv new --dry-run --from REPO` fetches REPO into mxv's mirror and lists the
-  others in `unchecked`, without asking them for anything. `new` has the new
-  fields `listed_by` and `unchecked`. mxv ignored a `[workspace]` table before;
-  now `mxv up`, `restart`, `status`, `show` and `add` warn when the table has
-  another shape.
-  - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
-    `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
-    origin that is `ChosenBy::Committed` and starts on a new branch an empty base
-    and asks it for nothing.
 - A process or task that uses a `postgres` service with `createdb = true` can
   connect to the database `postgres`, and create and drop its own databases
   there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
@@ -48,9 +58,9 @@ workspace may need to act on.
   `--repo`, or with the origin of your own repository that `--repo` names by its
   path. When none is recorded, your `--repo` in the short form records the SSH
   address that it used. To set it again, run `mxv new` or `mxv add` once with the full URL.
-  - An origin that a committed file names, such as the `repo` of a need or an
-    entry of `[workspace]`, is fetched from the recorded address, which its
-    clone gets as `origin`. Without one, mxv uses the address in the file and records nothing.
+  - An origin that a committed file names, such as the `repo` of a need, is
+    fetched from the recorded address, which its clone gets as `origin`. Without
+    one, mxv uses the address in the file and records nothing.
   - `mxv restore --from-origin`, and a `--repo` that names a workspace's
     checkout or a submodule by its path, record nothing.
   - The steps that mxv prints give a need's origin in the short form. When it
@@ -62,8 +72,6 @@ workspace may need to act on.
     repository whose `core.worktree` names a folder without a `.git`.
   - When a clone's mirror is gone and no repository of yours has it, `mxv
     archive` names the clone's path in its `mxv new` step.
-- multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
-  field `index`, the place of the refused repository.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
   symbolic link below its checkout leads one of its `write` paths to another
   place. The failure names both paths. Remove the link, or name the real path
