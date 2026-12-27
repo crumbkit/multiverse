@@ -23,6 +23,11 @@ workspace may need to act on.
   any directory, and `mxv new -h` says that it needs `--repo` or
   `--from`, and what a run without `--no-sweep` does to merged workspaces.
 
+### Fixed
+
+- mxv: `mxv logs --follow` prints the lines that a process writes just before it
+  ends, also a last line without a line break. It could leave them out.
+
 ## [0.23.0] - 2026-12-27
 
 ### Breaking
