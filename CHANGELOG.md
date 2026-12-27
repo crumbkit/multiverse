@@ -29,6 +29,12 @@ workspace may need to act on.
     `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
     origin that is `ChosenBy::Committed` and starts on a new branch an empty base
     and asks it for nothing.
+- An `sts` service declares the roles that the app assumes, as in
+  `roles.orders-account = {}`, and `{role_arn.orders-account}` gives a process
+  the role's ARN. `mxv definition --json` prints the roles for a deployment to
+  read. mxv 0.21.0 and earlier refuse a manifest with `roles`, so upgrade every
+  machine first.
+  - multiverse: `Service::roles` and `Placeholder::RoleArn` are new.
 - `d` at the question of `mxv up`, `restart`, `run` and `grant` prints every
   detail, with paths, files and the routine permissions, and asks again.
 - `mxv grant --list --verbose` prints the same details for each repository, also

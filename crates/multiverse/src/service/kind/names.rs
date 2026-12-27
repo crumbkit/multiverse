@@ -1,5 +1,5 @@
 //! The rules for the names of a service's resources: a table, a bucket, a
-//! queue and a key.
+//! queue, a key and a role.
 
 /// Reports whether `name` is a valid DynamoDB table or index name: 3 to
 /// 255 letters, digits, `_`, `-` and `.`.
@@ -49,4 +49,14 @@ pub(crate) fn is_key_name(name: &str) -> bool {
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || "/_-".contains(character))
         && !name.starts_with("aws/")
+}
+
+/// Reports whether `name` is a role name that mxv takes: 1 to 64 letters,
+/// digits, `-` and `_`. AWS also takes `+=,.@`, which mxv leaves out.
+#[must_use]
+pub(crate) fn is_role_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_".contains(character))
 }

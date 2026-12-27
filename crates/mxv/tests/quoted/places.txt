@@ -849,7 +849,7 @@ multiverse/src/service/native/redis.rs | value | 1 | index
 multiverse/src/service/native/redis.rs | name | 1 | name
 multiverse/src/service/native/redis.rs | name | 1 | port
 multiverse/src/service/native/smtp.rs | name | 2 | port
-multiverse/src/service/value.rs | name | 7 | name
+multiverse/src/service/value.rs | name | 9 | name
 multiverse/src/service/value.rs | name | 3 | port
 multiverse/src/store/digest.rs | value | 1 | byte
 multiverse/src/store/records.rs | name | 1 | name

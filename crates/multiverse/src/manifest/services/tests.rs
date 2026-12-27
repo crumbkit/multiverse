@@ -393,7 +393,7 @@ fn a_plain_sts_service_parses() {
 }
 
 #[test]
-fn an_sts_service_with_any_resource_key_is_refused_with_its_line() {
+fn an_sts_service_with_the_resource_key_of_another_kind_is_refused_with_its_line() {
     for resources in [
         "tables.t = { hash = \"pk:S\" }",
         "buckets = [\"b\"]",
@@ -402,7 +402,98 @@ fn an_sts_service_with_any_resource_key_is_refused_with_its_line() {
     ] {
         let (line, message) = invalid(&format!("[service.tokens]\nkind = \"sts\"\n{resources}\n"));
         assert_eq!(line, Some(3), "{resources}");
-        assert!(message.contains("declares no resources"), "{message}");
+        assert!(
+            message.ends_with("a sts service declares only `roles`"),
+            "{message}"
+        );
+    }
+}
+
+const ORDERS: &str = r#"version = 1
+
+[service.identity]
+kind = "sts"
+roles.orders-account = {}
+env = { ORDERS_ROLE_ARN = "{role_arn.orders-account}" }
+
+[processes.server]
+argv = ["bin/orders-server"]
+needs = ["identity"]
+
+[processes.web]
+argv = ["bin/orders-web"]
+"#;
+
+#[test]
+fn only_a_process_that_needs_the_sts_service_receives_the_arn_of_its_declared_role() {
+    let manifest = parse(ORDERS).unwrap();
+    let roles: Vec<&String> = manifest.services["identity"].roles.iter().collect();
+    assert_eq!(roles, ["orders-account"]);
+    let ports = BTreeMap::from([("mxv-aws".to_owned(), 41_001)]);
+    let variables = |name: &str| {
+        let login = crate::service::Login::of(name, None);
+        manifest.service_variables(&manifest.processes[name], &ports, &login)
+    };
+    assert_eq!(
+        variables("server")["ORDERS_ROLE_ARN"],
+        "arn:aws:iam::000000000000:role/orders-account"
+    );
+    assert!(variables("web").is_empty());
+}
+
+#[test]
+fn a_role_name_holds_1_to_64_letters_digits_hyphens_and_underscores() {
+    let named = |name: &str| ORDERS.replace("roles.orders-account", &format!("roles.\"{name}\""));
+    let longest = "r".repeat(64);
+    for name in ["r", "Orders_account-2", longest.as_str()] {
+        let text = named(name).replace("role_arn.orders-account", &format!("role_arn.{name}"));
+        assert!(
+            parse(&text).unwrap().services["identity"]
+                .roles
+                .contains(name)
+        );
+    }
+    let too_long = "r".repeat(65);
+    for name in [
+        "",
+        "a/b",
+        "a&b",
+        "a b",
+        "a.b",
+        "r\u{f4}le",
+        too_long.as_str(),
+    ] {
+        let (line, message) = invalid(&named(name));
+        assert_eq!(line, Some(5), "{name}");
+        assert!(
+            message.starts_with("the role ")
+                && message.ends_with(
+                    " of the service `identity` is not a role name, which holds 1 to 64 letters, digits, '-' and '_'"
+                ),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn roles_in_a_service_of_another_kind_are_refused_with_their_line() {
+    for kind in ServiceKind::ALL {
+        if kind == ServiceKind::Sts {
+            continue;
+        }
+        let (line, message) = invalid(&format!(
+            "[service.files]\nkind = \"{kind}\"\nroles.orders-account = {{}}\n"
+        ));
+        assert_eq!(line, Some(3), "{kind}");
+        let declares = kind
+            .resources_key()
+            .map_or_else(|| "no resources".to_owned(), |key| format!("only `{key}`"));
+        assert_eq!(
+            message,
+            format!(
+                "the service `files` of kind {kind} declares `roles`, and a {kind} service declares {declares}"
+            )
+        );
     }
 }
 
@@ -529,6 +620,10 @@ fn an_unknown_key_of_a_service_or_a_table_fails_and_names_the_key() {
         (
             "[service.x]\nkind = \"sqs\"\nqueues.q = { fifo = true }\n",
             "fifo",
+        ),
+        (
+            "[service.x]\nkind = \"sts\"\nroles.r = { policy = \"p\" }\n",
+            "policy",
         ),
     ] {
         let error = parse(text).unwrap_err();

@@ -809,8 +809,8 @@ fails, because the workspace merges the manifests of its checkouts.
 one checkout's service definition: what its repository needs, provides and
 runs, named by the checkout's origin key, as `mxv needs` reads it. It prints the commit
 (with a note when the working tree has changes), each `[service.*]` with
-its kind, such as `mxv/postgres@1`, and its tables, buckets, queues and
-keys, each `[needs.*]` with its repository or contract, each
+its kind, such as `mxv/postgres@1`, and its tables, buckets, queues,
+keys and roles, each `[needs.*]` with its repository or contract, each
 `[provides.*]` socket, each process and container addressed
 `<origin key>#<unit>`, and each task. A unit lists the services it names
 and the needs its starmap file binds, and each of its variables with
@@ -830,6 +830,11 @@ except `commit`, `dirty` and `warnings`, so a commit that changes none of
 the definition keeps it, and the two modes give two digests. With `--json` the result is the
 document `mxv/definition/v1`, which `mxv schemas show mxv/definition/v1`
 describes.
+
+An sts service lists its roles under `params.roles`, an object whose keys are
+the role names as mxv.toml writes them. A service that declares no role has no
+`roles`. Within `mxv/definition/v1`, that form does not change. A role can gain
+fields, so a reader ignores a field that it does not know.
 
 Every check runs before anything prints. A directory outside any checkout
 fails with `mxv::definition::not_a_checkout`, an origin with no origin key
@@ -1999,9 +2004,9 @@ this one do not wait for each other.
 
 A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS, SES
 and STS as `[service.<name>]` tables. A process that lists a service in `needs`
-starts once the service's backend answers and its resources exist, and it
-receives the variables that the AWS SDKs and CLI read, so it reaches the
-local backend with no change to its code.
+starts once the service's backend answers and its tables, buckets, queues and
+keys exist, and it receives the variables that the AWS SDKs and CLI read, so it
+reaches the local backend with no change to its code.
 
 ```toml
 [service.store]
@@ -2031,11 +2036,12 @@ needs = ["store", "mail", "jobs", "keys"]
 
 | Key | Meaning |
 | --- | --- |
-| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `ses` or `sts`, which declare no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, `mysql`, which [Local MySQL](#local-mysql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
+| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `sts`, `ses`, which declares no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, `mysql`, which [Local MySQL](#local-mysql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
 | `service.<name>.tables` | DynamoDB tables, only for `dynamodb`. Each key names a table of 3 to 255 letters, digits, `_`, `-` and `.`. `hash` is required and `range` is optional; each is `<attribute>:<type>`, where the type is `S`, `N` or `B`. `ttl` names the attribute that holds each item's expiry time. `indexes.<name>` declares a global secondary index with its own `hash` and optional `range`. Every table is on-demand and every index projects all attributes. |
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
+| `service.<name>.roles` | IAM roles that the app assumes, only for `sts`. Each key names a role of 1 to 64 letters, digits, `-` and `_`, and its value is an empty table. |
 | `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
 | `service.<name>.extensions` | The PostgreSQL extensions that mxv creates in the service's database, only for `postgres`, none when missing. The one name that mxv takes is `vector`, which is pgvector. [PostgreSQL extensions](#postgresql-extensions) describes it. |
 | `service.<name>.collation` | The order in which the service's database sorts text, only for `postgres`, the order of the bytes when missing. The one value that mxv takes is `en_US.UTF-8`. [Sort order of text](#sort-order-of-text) describes it. |
@@ -2055,11 +2061,23 @@ The placeholders of a service's `env` are these.
 | `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}` | The resource's name. |
 | `{queue_url.<name>}` | `http://127.0.0.1:<port>/000000000000/<name>`. |
 | `{key.<name>}` | `alias/<name>`. |
+| `{role_arn.<name>}` | `arn:aws:iam::000000000000:role/<name>`. |
 
 A placeholder must name a resource that its own service declares, and
 `{endpoint}`, `{url}`, `{database}` and `{inbox_url}` only appear in a
 kind that has them. `{{`
 and `}}` write a literal brace.
+
+A role that a process assumes is declared once. mxv gives the process the
+role's local ARN, and a deployment reads the same declaration from
+`mxv definition --json` to create the real one. mxv itself creates nothing in
+AWS. The real role can have another name and is in another account, so read
+the ARN from the variable and do not build it from the name.
+
+mxv creates no local role, and Rustack accepts any role name. So a session that
+works here does not show that the app asks for the right role, or that the role
+is allowed to do its work. A wrong role or a missing permission fails only on
+AWS.
 
 Each process or task that needs an AWS service receives these variables,
 and one that needs any service receives its services' `env`.
@@ -2181,8 +2199,8 @@ attribute itself.
 `mxv-provision` sends plain HTTP requests to `127.0.0.1` with no
 signature. It creates nothing for an `ses` or `sts` service. It treats a resource that exists already as provisioned, and
 gives an existing queue the declared visibility timeout. It runs again on
-the next `up` after a backend restarts or the manifest's resources
-change, and it leaves resources that the manifest no longer declares in
+the next `up` after a backend restarts or the manifest's tables, buckets,
+queues or keys change, and it leaves resources that the manifest no longer declares in
 place until the backend stops. Its log lists each resource it created or
 found. Each request waits at most until the provisioning's deadline of
 110 seconds, after which the provisioning fails.
