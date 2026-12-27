@@ -22,8 +22,11 @@ use crate::needs::{Need, NeedVariable, Provider};
 use crate::phase_plan::{CheckoutMirror, origins};
 use crate::record::Workspace;
 
+mod clash;
 #[cfg(test)]
 mod tests;
+
+pub use clash::{Clash, Holder};
 
 /// One need of a consumer, with whether the consumer can start without it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +87,16 @@ impl Consumer {
 pub enum Fetched {
     /// The provider's default branch has an `mxv.toml` with these needs.
     Needs(Vec<WalkNeed>),
+    /// The provider's default branch has an `mxv.toml` that mxv refuses to
+    /// parse.
+    NeedsUnparsed {
+        /// Each need of the file. Each counts as required, because a file
+        /// that does not parse does not say which variables bind a need.
+        needs: Vec<WalkNeed>,
+        /// The parse error, as [`ManifestError`](crate::ManifestError)
+        /// prints it.
+        reason: String,
+    },
     /// The provider's default branch has no `mxv.toml`.
     NoManifest,
     /// mxv could not fetch the provider, for this reason, which holds no
@@ -108,6 +121,9 @@ pub enum NeededState {
     Added,
     /// `mxv add --needed` would add its provider.
     WouldAdd,
+    /// `mxv add --needed` stopped before it added its provider, or the add of
+    /// that provider failed.
+    NotAdded,
     /// No variable requires it in local mode, so the walk does not follow
     /// it.
     Optional,
@@ -127,6 +143,7 @@ impl NeededState {
             Self::Present => "present",
             Self::Added => "added",
             Self::WouldAdd => "would add",
+            Self::NotAdded => "not added",
             Self::Optional => "optional",
             Self::Deployed => "deployed",
             Self::Contract => "contract",
@@ -148,10 +165,11 @@ pub struct Needed {
     pub state: NeededState,
     /// The folder of the checkout that provides it: the checkout the
     /// workspace has, the one that it adds or would add, or the folder of
-    /// the `[deployed.*]` table. `None` for a contract, an optional need
-    /// and an unreachable provider.
+    /// the `[deployed.*]` table. `None` for a contract, an optional need,
+    /// an unreachable provider and one that is not added.
     pub folder: Option<String>,
-    /// Why the provider is unreachable, or `None`.
+    /// Why the provider is unreachable, or why the run stopped before it
+    /// added the provider, or `None`.
     pub reason: Option<String>,
 }
 
@@ -167,6 +185,9 @@ pub struct Walk {
     /// Each provider to add whose default branch has no `mxv.toml`, so the
     /// walk follows no needs from it.
     pub no_manifest: Vec<RepoOrigin>,
+    /// Each provider to add whose `mxv.toml` does not parse, with the parse
+    /// error, so the walk follows each of its needs as required.
+    pub unparsed: Vec<(RepoOrigin, String)>,
 }
 
 /// The workspace as the walk sees it: which checkout provides an origin,
@@ -247,6 +268,12 @@ pub fn follow(start: &[Consumer], known: &Known<'_>, fetch: &mut dyn Fetch) -> W
                     queue.push(Consumer::new(folder.clone(), needs));
                     (NeededState::WouldAdd, Some(folder), None)
                 }
+                Fetched::NeedsUnparsed { needs, reason } => {
+                    walk.adds.push((origin.clone(), folder.clone()));
+                    walk.unparsed.push((origin.clone(), reason));
+                    queue.push(Consumer::new(folder.clone(), needs));
+                    (NeededState::WouldAdd, Some(folder), None)
+                }
                 Fetched::NoManifest => {
                     walk.adds.push((origin.clone(), folder.clone()));
                     walk.no_manifest.push(origin.clone());
@@ -260,70 +287,26 @@ pub fn follow(start: &[Consumer], known: &Known<'_>, fetch: &mut dyn Fetch) -> W
     walk
 }
 
-/// What already has the folder that a provider of the walk would take.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Holder {
-    /// A provider that the walk found earlier, with this origin.
-    Provider(RepoOrigin),
-    /// A checkout that the workspace has.
-    Checkout,
-}
-
-/// A provider of the walk whose folder something else already has, so
-/// `mxv add` of it would fail.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Clash {
-    /// The folder.
-    pub folder: String,
-    /// The origin of the provider that would take it.
-    pub origin: RepoOrigin,
-    /// What already has it.
-    pub holder: Holder,
-}
-
 impl Walk {
-    /// Returns the first provider to add whose folder, compared without
-    /// case, is one of `folders`, the checkout folders of the workspace,
-    /// or the folder of a provider found before it. Two repositories with
-    /// one last name, such as `github.com/acme/auth` and
-    /// `github.com/other/auth`, both get the folder `auth`, and the second
-    /// `mxv add` would fail, so `mxv add --needed` checks this before it
-    /// adds anything.
-    #[must_use]
-    pub fn clash<'a>(&self, folders: impl IntoIterator<Item = &'a str> + Clone) -> Option<Clash> {
-        self.adds
-            .iter()
-            .enumerate()
-            .find_map(|(index, (origin, folder))| {
-                let holder = if folders
-                    .clone()
-                    .into_iter()
-                    .any(|taken| taken.eq_ignore_ascii_case(folder))
-                {
-                    Holder::Checkout
-                } else {
-                    let (earlier, _) = self
-                        .adds
-                        .iter()
-                        .take(index)
-                        .find(|(_, taken)| taken.eq_ignore_ascii_case(folder))?;
-                    Holder::Provider(earlier.clone())
-                };
-                Some(Clash {
-                    folder: folder.clone(),
-                    origin: origin.clone(),
-                    holder,
-                })
-            })
-    }
-
     /// Marks the provider in `folder` as added in each row that names it.
     pub fn added(&mut self, folder: &str) {
         for row in &mut self.rows {
             if row.state == NeededState::WouldAdd && row.folder.as_deref() == Some(folder) {
                 row.state = NeededState::Added;
+            }
+        }
+    }
+
+    /// Marks each provider that is still to add as not added, after the add
+    /// of the one in `failed` failed. The rows of the others give `reason`,
+    /// and the rows of the failed one give none, because its failure says
+    /// why.
+    pub fn not_added(&mut self, failed: &str, reason: &str) {
+        for row in &mut self.rows {
+            if row.state == NeededState::WouldAdd {
+                let folder = row.folder.take();
+                row.state = NeededState::NotAdded;
+                row.reason = (folder.as_deref() != Some(failed)).then(|| reason.to_owned());
             }
         }
     }

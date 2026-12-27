@@ -709,16 +709,28 @@ mirrors it reads and adds nothing. Each provider is added as
 `mxv add --repo <origin>` adds it, in the order found, so the units must be
 stopped. With `--json` the result is the document `mxv/needed/v1`, one row
 for each need with `consumer`, `need`, `provider` and `state`, which is
-`present`, `added`, `would add`, `optional`, `deployed`, `contract` or
-`unreachable`, and `contract`, `file`, `line`, `folder`, `reason` and
-`warnings`. `warnings` holds what `mxv add` of that provider warns of, such as
-an `AGENTS.md` that does not list the new checkout. mxv also prints each
-warning on standard error right after the add, so a run that stops at a later
-provider still shows it. A
-provider that mxv cannot fetch is `unreachable` with git's reason, the walk
+`present`, `added`, `would add`, `not added`, `optional`, `deployed`,
+`contract` or `unreachable`, and `contract`, `file`, `line`, `folder`,
+`reason` and `warnings`. `warnings` holds what `mxv add` of that provider warns
+of, such as an `AGENTS.md` that does not list the new checkout. mxv also prints
+each warning on standard error right after the add.
+
+Before it adds anything, the command, and its dry run, refuse a provider that
+cannot take the folder of its repository's name: another checkout or an earlier
+provider takes it, a file or directory of the workspace has it, or it is a name
+that mxv writes or no folder name. The next step adds that provider with `--as`,
+and `mxv add --needed` then finds the checkout by its origin. When an add fails,
+the run stops there. The rows of the providers that it added say `added`, the
+others say `not added`, the failure of the add is in `failures`, and the command
+exits 1. Once the cause is fixed, a rerun adds the rest.
+
+A provider that mxv cannot fetch is `unreachable` with git's reason, the walk
 goes on, and the command fails with `mxv::needs::unreachable` and exits 1;
 a rerun adds the rest. A provider whose default branch has no `mxv.toml`
-is added, and an `info:` line says that mxv follows no needs from it.
+is added, and an `info:` line says that mxv follows no needs from it. When a
+provider's `mxv.toml` does not parse, an `info:` line gives the parse error, and
+mxv follows each need of the file as required. The add of that provider then
+fails, because the workspace merges the manifests of its checkouts.
 `--needed` cannot go with `--repo` or `--as`.
 
 `mxv definition [--repo <DIR>] [--unit <NAME>]... [--mode <MODE>]` prints

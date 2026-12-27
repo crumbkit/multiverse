@@ -5,6 +5,12 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- multiverse: `Walk::clash` takes a function that says why the workspace
+  refuses a folder, such as the new `Workspaces::provider_folder`, in place of
+  the checkouts' folders.
+
 ### Added
 
 - A process or task that uses a `postgres` service with `createdb = true` can
@@ -21,6 +27,18 @@ workspace may need to act on.
   place. The failure names both paths. Remove the link, or name the real path
   in `write`, which needs a person's yes. `$STATE` and a checkout that itself
   lies behind a link work as before.
+- `mxv add --needed` refuses before it adds anything when a provider's folder is
+  taken by a file or directory of the workspace, is a name that mxv writes, or
+  is not a folder name. The refusal's next step adds that provider with `--as`.
+- When an add of `mxv add --needed` fails, the command prints the rows of the
+  providers that it added, gives the others the new state `not added`, and
+  exits 1. The failure is in `failures`, also when the first add fails, so a
+  script reads `failures[0].code` where it read `code`.
+- `mxv add --needed --dry-run` refuses in a workspace of git worktrees when a
+  provider is missing, as the run does. It said `would add`.
+- `mxv add --needed` says when a provider's `mxv.toml` does not parse.
+  - multiverse: `Fetched`, `Holder` and `NeededState` have new variants, and
+    `Walk::unparsed` and `Walk::not_added` are new.
 
 ### Fixed
 

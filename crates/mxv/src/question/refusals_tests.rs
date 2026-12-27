@@ -30,7 +30,7 @@ use crate::failures::MxvFailure;
 use crate::failures::start::StartFailure;
 use crate::failures::start::tests::{given_new, named};
 use crate::grants::Asked;
-use crate::needed::{SharedFolder, Unreachable};
+use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::NeedsFailure;
 use crate::preflight::ApprovalsBusy;
 use crate::proxy::ProxyFailure;
@@ -205,6 +205,10 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             NeedsPerson { repositories = vec![unusual()], asked = Asked::Both, call = GrantCall::All }
             Declined { repositories = vec![unusual()], asked = Asked::Secrets, call = GrantCall::All }
             Busy { granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] }, path, call = GrantCall::All }
+        }
+        NeededFolder {
+            Checkout { repository, folder, given = given(&["--needed"]) } Path { repository, folder, given = given(&["--needed"]) }
+            Invalid { repository, folder, reason = told(), given = given(&["--needed"]) }
         }
         RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } }
         NeedsFailure { NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = none() } }
