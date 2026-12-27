@@ -1355,8 +1355,8 @@ fn a_plan_refuses_two_apps_that_may_write_overlapping_paths() {
 
 #[test]
 fn a_plan_accepts_two_apps_of_one_checkout_that_both_write_the_same_path() {
-    // Neither app may write the checkout that holds `target`, so neither
-    // can replace `target` with a symbolic link.
+    // Neither app may write the checkout that holds `target`, and the
+    // sandbox refuses `target` when a symbolic link leads it elsewhere.
     let mut api = sandboxed(host_app("api"));
     api.permissions.get_or_insert_default().write = ["target".to_owned()].into();
     let mut web = sandboxed(host_app("web"));

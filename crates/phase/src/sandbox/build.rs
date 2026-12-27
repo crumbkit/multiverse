@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use super::linked::check_links;
 use super::protected::{HOME_METADATA, Protected, always_protected};
 use super::system_paths::{
     DEVELOPER_BUNDLES, DEVELOPER_DIR_LINK, DEVELOPER_TOOLS, SYSTEM_DENY, add_toolchain,
@@ -70,8 +71,8 @@ pub(crate) struct AppDirs {
 impl AppDirs {
     /// Returns the directories of `app` in `workspace` under `state_dir`:
     /// `apps/<workspace>/<app>/state` and `.../tmp`. `state_dir` is
-    /// resolved, so no name of the paths below it is a symbolic link that
-    /// phase made.
+    /// resolved, and no name below it is, so [`AppDirs::create`] and the
+    /// launcher refuse a symbolic link at any of those names.
     pub(crate) fn of(state_dir: &Path, workspace: &WorkspaceId, app: &AppName) -> Self {
         let base = canonical(state_dir)
             .join("apps")
@@ -109,14 +110,69 @@ impl AppDirs {
 ///
 /// Returns a [`SandboxError`] when the app runs from a release or from the
 /// workspace's own directory, an allowed path reaches a protected one, a
-/// writable path reaches one the app may only read, a path cannot be used
-/// or held, or the launcher cannot be named.
+/// writable path reaches one the app may only read, a symbolic link below
+/// the checkout leads a writable path elsewhere, a path cannot be used or
+/// held, or the launcher cannot be named.
 pub(crate) fn spec(
     app: &AppPlan,
     process: &ProcessPlan,
     permissions: &Permissions,
     context: &Context<'_>,
 ) -> Result<SandboxSpec, SandboxError> {
+    let (dirs, spec) = unmade(app, process, permissions, context)?;
+    dirs.create()?;
+    Ok(spec)
+}
+
+/// Returns `path` and the path that it resolves to, which differ when a
+/// symbolic link lies on it. The sandbox then covers the link's own name as
+/// well as its target.
+fn name_and_target(path: PathBuf) -> [PathBuf; 2] {
+    let target = canonical(&path);
+    [path, target]
+}
+
+/// Returns the paths that the sandbox of an app always denies: those of
+/// every sandbox, phase's state directory, the paths that the host program
+/// and the workspace protect, and the workspace's own directory
+/// `workspace_dir` apart from the app's `checkout`. All but the first and
+/// the last leave out `own`, the app's own directories.
+fn protected_paths(
+    context: &Context<'_>,
+    checkout: &Path,
+    workspace_dir: Option<&Path>,
+    own: &[&Path],
+) -> Vec<Protected> {
+    let mut protected = always_protected(context.home);
+    protected.push(Protected::except(context.state_dir, own));
+    // The host program may protect a directory that holds phase's state,
+    // as mxv protects its state directory, so its protection also leaves
+    // out the app's own directories.
+    protected.extend(
+        context
+            .protected
+            .iter()
+            .chain(&context.workspace_paths.protected)
+            .map(|path| Protected::except(path, own)),
+    );
+    if let Some(workspace) = workspace_dir {
+        protected.push(Protected::except(workspace, &[checkout]));
+    }
+    protected
+}
+
+/// Returns the sandbox as [`spec`] does, with the app's own directories,
+/// which it does not create.
+///
+/// # Errors
+///
+/// Returns the errors of [`spec`] other than those of [`AppDirs::create`].
+pub(super) fn unmade(
+    app: &AppPlan,
+    process: &ProcessPlan,
+    permissions: &Permissions,
+    context: &Context<'_>,
+) -> Result<(AppDirs, SandboxSpec), SandboxError> {
     let Source::Checkout { dir, .. } = &app.source else {
         return Err(SandboxError::Release);
     };
@@ -131,34 +187,24 @@ pub(crate) fn spec(
         return Err(SandboxError::WorkspaceRoot(checkout));
     }
     let dirs = AppDirs::of(context.state_dir, context.workspace, &app.name);
-    let mut protected = always_protected(context.home);
     // The app's own state and tmp directories lie inside phase's state
-    // directory, which is protected apart from them. Their parent stays
-    // protected, so the app cannot replace either with a symbolic link.
+    // directory, which is protected apart from them. The spec names both as
+    // they stand below that resolved directory and never resolves either
+    // one, so it grants the target of no link in their place.
+    // `AppDirs::create` and the launcher refuse such a link.
     let own: [&Path; 2] = [&dirs.state, &dirs.tmp];
-    protected.push(Protected::except(context.state_dir, &own));
-    // The host program may protect a directory that holds phase's state,
-    // as mxv protects its state directory, so its protection also leaves
-    // out the app's own directories.
-    protected.extend(
-        context
-            .protected
-            .iter()
-            .chain(&context.workspace_paths.protected)
-            .map(|path| Protected::except(path, &own)),
-    );
-    if let Some(workspace) = &workspace_dir {
-        protected.push(Protected::except(workspace, &[&checkout]));
-    }
+    let protected = protected_paths(context, &checkout, workspace_dir.as_deref(), &own);
     let reaches = |path: &Path| protected.iter().any(|found| found.reached_by(path));
-    let mut write: BTreeSet<PathBuf> = [canonical(&dirs.state), canonical(&dirs.tmp)].into();
-    for entry in &permissions.write {
-        write.insert(if entry == STATE {
-            canonical(&dirs.state)
-        } else {
-            canonical(&checkout.join(entry))
-        });
-    }
+    let mut write: BTreeSet<PathBuf> = [dirs.state.clone(), dirs.tmp.clone()].into();
+    // Each entry apart from `$STATE`, with the path that the spec grants for
+    // it, which `check_links` judges below.
+    let named: Vec<(&String, PathBuf)> = permissions
+        .write
+        .iter()
+        .filter(|entry| *entry != STATE)
+        .map(|entry| (entry, canonical(&checkout.join(entry))))
+        .collect();
+    write.extend(named.iter().map(|(_, path)| path.clone()));
     let mut read: BTreeSet<PathBuf> = system_read()
         .iter()
         .filter(|path| path.exists())
@@ -181,7 +227,7 @@ pub(crate) fn spec(
         }
         read_only.insert(canonical(&program));
     }
-    read_only.insert(checkout.join(".git"));
+    read_only.extend(name_and_target(checkout.join(".git")));
     let mut path_dirs = Vec::new();
     let mut metadata: BTreeSet<PathBuf> = BTreeSet::new();
     if let Some(home) = context.home {
@@ -214,7 +260,11 @@ pub(crate) fn spec(
         );
     }
     deny.extend(protected.iter().map(|found| found.path.clone()));
-    deny.extend(SYSTEM_DENY.iter().map(PathBuf::from));
+    deny.extend(
+        SYSTEM_DENY
+            .iter()
+            .flat_map(|path| name_and_target(PathBuf::from(path))),
+    );
     let listen = permissions
         .listen
         .iter()
@@ -231,7 +281,7 @@ pub(crate) fn spec(
         metadata,
         listen,
         connect: context.connect.clone(),
-        tmp: canonical(&dirs.tmp),
+        tmp: dirs.tmp.clone(),
         launcher: context.launcher.clone(),
         program: None,
     };
@@ -247,11 +297,10 @@ pub(crate) fn spec(
             });
         }
     }
-    let own = [canonical(&dirs.state), canonical(&dirs.tmp)];
     if let Some(path) = spec
         .write
         .iter()
-        .find(|path| !path.starts_with(&checkout) && !own.contains(path))
+        .find(|path| !path.starts_with(&checkout) && !own.contains(&path.as_path()))
     {
         return Err(SandboxError::OutsideCheckout {
             path: path.clone(),
@@ -271,6 +320,8 @@ pub(crate) fn spec(
             return Err(SandboxError::Unwritable(path.clone()));
         }
     }
-    dirs.create()?;
-    Ok(spec)
+    for (entry, path) in &named {
+        check_links(&checkout, entry, path)?;
+    }
+    Ok((dirs, spec))
 }
