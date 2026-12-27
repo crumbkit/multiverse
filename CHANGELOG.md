@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.21.0] - 2026-12-27
+
 ### Breaking
 
 - multiverse: `Walk::clash` takes a function that says why the workspace
