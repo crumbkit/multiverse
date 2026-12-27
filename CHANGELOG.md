@@ -11,6 +11,7 @@ workspace may need to act on.
   field `index`, the place of the refused repository.
 - multiverse: `Granting` holds no routine access, and `Runs::access` returns it
   beside a `Granting`. `AskedUnit` gains `new`, `writes` and `receives`.
+- multiverse: `MissingRepo` gains the field `in_workspace_manifest`.
 
 ### Added
 
@@ -43,8 +44,7 @@ workspace may need to act on.
   that you use. `mxv up` leaves such a user out of its messages.
   - multiverse: `Error::AddressUnknown`, `Fetched::AddressUnknown`,
     `Needed::address_unknown`, `RepoOrigin::names_another_user` and
-    `RepoOrigin::without_another_user` are new. `MissingRepo` has the new field
-    `in_workspace_manifest`.
+    `RepoOrigin::without_another_user` are new.
 - `mxv add --needed` always adds a provider from its origin, also when a
   directory below the current one has the name that the need's `repo` gives. To
   add your own clone, run `mxv add --repo` with its path.

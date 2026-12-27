@@ -9,10 +9,11 @@
 //! test can give it providers that no network holds.
 //!
 //! The walk visits each origin key once, so a cycle of needs ends. Only a
-//! need whose address is unknown is asked for again, which fetches nothing. A
-//! need that a contract names, a need that a deployed provider meets and a
-//! need that no variable requires in local mode are listed and never
-//! fetched.
+//! need that names an SSH user other than `git` can be asked for again, as
+//! [`follow`] says, which fetches again only from an address that the person
+//! recorded. A need that a contract names, a need that a deployed provider
+//! meets and a need that no variable requires in local mode are listed and
+//! never fetched.
 
 use std::collections::BTreeMap;
 use std::path::Path;
