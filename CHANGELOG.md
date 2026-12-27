@@ -5,6 +5,13 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Fixed
+
+- The question of `mxv up`, `restart`, `run` and `grant` says that a build folder
+  "holds a file that git tracks" when that is why it asks. Before, it said that
+  the repository does not ignore the folder, also when it does.
+  - multiverse: `WriteReason::HoldsTracked` is new.
+
 ## [0.22.0] - 2026-12-27
 
 ### Breaking
