@@ -132,6 +132,35 @@ fn name_and_target(path: PathBuf) -> [PathBuf; 2] {
     [path, target]
 }
 
+/// Returns the paths that the sandbox of an app always denies: those of
+/// every sandbox, phase's state directory, the paths that the host program
+/// and the workspace protect, and the workspace's own directory
+/// `workspace_dir` apart from the app's `checkout`. All but the first and
+/// the last leave out `own`, the app's own directories.
+fn protected_paths(
+    context: &Context<'_>,
+    checkout: &Path,
+    workspace_dir: Option<&Path>,
+    own: &[&Path],
+) -> Vec<Protected> {
+    let mut protected = always_protected(context.home);
+    protected.push(Protected::except(context.state_dir, own));
+    // The host program may protect a directory that holds phase's state,
+    // as mxv protects its state directory, so its protection also leaves
+    // out the app's own directories.
+    protected.extend(
+        context
+            .protected
+            .iter()
+            .chain(&context.workspace_paths.protected)
+            .map(|path| Protected::except(path, own)),
+    );
+    if let Some(workspace) = workspace_dir {
+        protected.push(Protected::except(workspace, &[checkout]));
+    }
+    protected
+}
+
 /// Returns the sandbox as [`spec`] does, with the app's own directories,
 /// which it does not create.
 ///
@@ -158,27 +187,13 @@ pub(super) fn unmade(
         return Err(SandboxError::WorkspaceRoot(checkout));
     }
     let dirs = AppDirs::of(context.state_dir, context.workspace, &app.name);
-    let mut protected = always_protected(context.home);
     // The app's own state and tmp directories lie inside phase's state
     // directory, which is protected apart from them. The spec names both as
     // they stand below that resolved directory and never resolves either
     // one, so it grants the target of no link in their place.
     // `AppDirs::create` and the launcher refuse such a link.
     let own: [&Path; 2] = [&dirs.state, &dirs.tmp];
-    protected.push(Protected::except(context.state_dir, &own));
-    // The host program may protect a directory that holds phase's state,
-    // as mxv protects its state directory, so its protection also leaves
-    // out the app's own directories.
-    protected.extend(
-        context
-            .protected
-            .iter()
-            .chain(&context.workspace_paths.protected)
-            .map(|path| Protected::except(path, &own)),
-    );
-    if let Some(workspace) = &workspace_dir {
-        protected.push(Protected::except(workspace, &[&checkout]));
-    }
+    let protected = protected_paths(context, &checkout, workspace_dir.as_deref(), &own);
     let reaches = |path: &Path| protected.iter().any(|found| found.reached_by(path));
     let mut write: BTreeSet<PathBuf> = [dirs.state.clone(), dirs.tmp.clone()].into();
     // Each entry apart from `$STATE`, with the path that the spec grants for

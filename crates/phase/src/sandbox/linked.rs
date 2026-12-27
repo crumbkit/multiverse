@@ -5,8 +5,9 @@
 //! it names and no other. The check judges the resolved path that the spec
 //! holds, not a second resolution, so a link that changes afterwards cannot
 //! make the spec grant a path that this check did not see. The launcher
-//! refuses a path of the spec that resolves elsewhere when it checks the
-//! spec again, and the rules that phase adds to the macOS profile name the
+//! refuses a path that the sandbox grants, for reading, for writing or as
+//! the program to start, when it resolves elsewhere as the launcher checks
+//! the spec again, and the rules that phase adds to the macOS profile name the
 //! paths as the spec holds them.
 
 use std::ffi::OsStr;
