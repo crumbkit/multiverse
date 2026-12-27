@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::rename::listed_databases;
+use super::rename::{QUERY_WAIT, listed_databases};
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::printable::path_in_quotes;
@@ -86,7 +86,9 @@ pub(crate) fn in_another_order(
             listed.join(", "),
             literal(collation.icu_locale())
         );
-        found.extend(listed_databases(psql, port, secret, &query, &names));
+        found.extend(listed_databases(
+            psql, port, secret, &query, &names, QUERY_WAIT,
+        ));
     }
     found
 }

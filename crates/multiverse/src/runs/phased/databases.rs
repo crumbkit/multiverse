@@ -1,24 +1,88 @@
-//! The databases that a workspace's postgres services no longer use, the
-//! ones that sort text in another order than their service names, and the
-//! MySQL accounts that its mysql services keep locked because they define
-//! objects, which `mxv up` names in warnings once it has started the
-//! workspace.
+//! What `mxv up` and `mxv run` ask a workspace's running database servers.
+//! Before they start the services, they ask for a database that an app
+//! created again, which the provisioning then repairs. Once `mxv up` has
+//! started the workspace, it names in warnings the databases that the
+//! postgres services no longer use, the ones that sort text in another order
+//! than their service names, and the MySQL accounts that the mysql services
+//! keep locked because they define objects.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use phase::ProcessState;
+
 use super::Runs;
 use crate::disk::service_data::ServiceSecret;
+use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan;
 use crate::provision::postgres::{
-    collations, database_warnings, existing_databases, in_another_order, order_warnings,
+    PostgresSpec, collations, database_warnings, existing_databases, in_another_order,
+    order_warnings, recreated,
 };
 use crate::provision::{MysqlSpec, kept_accounts};
 use crate::record::Workspace;
-use crate::service::ServiceKind;
+use crate::service::{Backend, POSTGRES_APP, PROVISION_APP, ServiceKind};
 
 impl Runs {
+    /// Makes the next start of the services run `mxv-provision` again when
+    /// an app dropped the database of its own service in `workspace` and
+    /// created it again, as `provision::postgres::repair` describes. It
+    /// forgets the oneshot's completion, so when mxv dies after that, the
+    /// next `up` or `run` still provisions. `needed` holds the backends that
+    /// the caller starts, and it asks nothing without PostgreSQL among them
+    /// or without a service that sets `createdb`.
+    ///
+    /// The caller holds the workspace's lock, so no other command starts the
+    /// provisioning meanwhile. One that an ended mxv left running records its
+    /// completion by itself, so this asks nothing while it may run, and never
+    /// forgets a completion newer than the answer. It also asks only a server
+    /// that phase saw ready.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Phase`] when phase cannot read or write its run
+    /// record, and [`Error::Busy`] when another command holds its lock. A
+    /// server that does not answer is no error.
+    pub(super) fn provision_recreated(
+        &self,
+        workspace: &Workspace,
+        manifest: &Manifest,
+        needed: &BTreeSet<Backend>,
+    ) -> Result<(), Error> {
+        let createdb = manifest.services.values().any(|service| service.createdb);
+        let Some(id) = workspace.id.as_ref() else {
+            return Ok(());
+        };
+        if !createdb || !needed.contains(&Backend::Postgres) {
+            return Ok(());
+        }
+        let rows = self.phase_rows(workspace, None)?;
+        let state = |app: &str| rows.get(app).map(|row| row.state);
+        if state(POSTGRES_APP) != Some(ProcessState::Ready)
+            || state(PROVISION_APP).is_some_and(ProcessState::may_run)
+        {
+            return Ok(());
+        }
+        let Some(cluster) = self.cluster(workspace, manifest) else {
+            return Ok(());
+        };
+        let Some(spec) = PostgresSpec::of(manifest, &workspace.ports, &cluster.psql) else {
+            return Ok(());
+        };
+        if recreated(&spec, &cluster.secret).is_empty() {
+            return Ok(());
+        }
+        // mxv's own name is always one that phase accepts.
+        let Ok(provision) = phase_plan::app_name(PROVISION_APP) else {
+            return Ok(());
+        };
+        self.phase
+            .forget_completion(id, &provision)
+            .map(drop)
+            .map_err(|error| self.phase_error(id, error))
+    }
+
     /// Returns the warnings that `mxv up` prints once it has started
     /// `workspace`: those of [`Runs::unused_databases`], then one for each
     /// database that sorts text in another order than the `collation` of its

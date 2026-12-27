@@ -20,10 +20,12 @@
 //! CREATEDB to the owner role of each service that sets `createdb` and
 //! takes it from every other owner role. It also lets each login role that
 //! needs such a service, and no other, connect to the database `postgres`,
-//! as the `maintenance` module describes. It never drops a role or a
-//! database. Before it creates any database, it renames each database
-//! that a checkout's postgres service had under its former name, as the
-//! `rename` module describes. It creates a database whose service names a
+//! as the `maintenance` module describes. Such a login can drop its
+//! service's own database and create it again, which the `repair` module
+//! finds and repairs. The provisioning never drops a role or a database.
+//! Before it creates any database, it renames each database that a
+//! checkout's postgres service had under its former name, as the `rename`
+//! module describes. It creates a database whose service names a
 //! collation with that order of text, as the `collation` module describes,
 //! and it creates the extensions that a service names last, as the
 //! `extensions` module describes. The SQL
@@ -49,6 +51,7 @@ mod collation;
 mod extensions;
 mod maintenance;
 mod rename;
+mod repair;
 mod revoke;
 mod run;
 #[cfg(test)]
@@ -56,6 +59,7 @@ mod tests;
 
 pub(crate) use collation::{collations, in_another_order, order_warnings};
 pub(crate) use rename::{existing_databases, warnings as database_warnings};
+pub(crate) use repair::recreated;
 pub(crate) use run::provision;
 
 /// The limits of the provisioning's session: a statement that runs or
@@ -212,11 +216,13 @@ impl PostgresSpec {
     /// creates the databases and roles, gives CREATEDB to each owner role
     /// of [`Self::createdb`] and takes it from every other, sets every login
     /// role's password from `secret`, lets the logins of
-    /// [`Self::maintenance`] connect to `postgres`, and creates
+    /// [`Self::maintenance`] connect to `postgres`, repairs each database of
+    /// [`Self::createdb`] that an app created again, and creates
     /// [`Self::extensions`], for `psql`'s standard input.
     pub(crate) fn sql(&self, secret: &ServiceSecret) -> String {
         let mut sql = String::new();
         session_settings(&mut sql);
+        self.note_unset(&mut sql);
         collation::try_icu(&self.collations, &mut sql);
         self.revoke_stale(&mut sql);
         rename::rename(&self.renamed, &mut sql);
@@ -288,6 +294,7 @@ impl PostgresSpec {
             }
         }
         maintenance::grant(&self.maintenance, &mut sql);
+        self.repair(&mut sql);
         rename::reassign(&self.renamed, &mut sql);
         extensions::create(&self.extensions, &mut sql);
         sql

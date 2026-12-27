@@ -651,6 +651,15 @@ multiverse/src/provision/postgres/rename.rs | value | 6 | new
 multiverse/src/provision/postgres/rename.rs | value | 2 | removed
 multiverse/src/provision/postgres/rename.rs | value | 1 | rest.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | workspace
+multiverse/src/provision/postgres/repair.rs | number | 2 | at
+multiverse/src/provision/postgres/repair.rs | value | 1 | group(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | identifier(&group(database))
+multiverse/src/provision/postgres/repair.rs | value | 2 | literal(database)
+multiverse/src/provision/postgres/repair.rs | value | 1 | literal(role)
+multiverse/src/provision/postgres/repair.rs | value | 2 | logins.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 1 | setting
+multiverse/src/provision/postgres/repair.rs | value | 1 | settings.join(", ")
+multiverse/src/provision/postgres/repair.rs | value | 2 | unset
 multiverse/src/provision/postgres/revoke.rs | value | 1 | and
 multiverse/src/provision/postgres/revoke.rs | value | 2 | databases
 multiverse/src/provision/postgres/revoke.rs | value | 2 | direct
