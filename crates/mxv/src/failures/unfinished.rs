@@ -192,14 +192,14 @@ impl RemoveUnfinished {
         if let Some(dir) = &self.left.services {
             let data = multiverse::ServiceData::at(dir.clone());
             let held = match (data.holds_postgres(), data.holds_mysql()) {
-                (_, false) => "the PostgreSQL cluster and its secret",
-                (false, true) => "the MySQL databases and their secret",
-                (true, true) => "the PostgreSQL cluster, the MySQL databases and their secret",
+                (false, false) => "",
+                (true, false) => ", which holds the PostgreSQL cluster and its secret,",
+                (false, true) => ", which holds the MySQL databases and their secret,",
+                (true, true) => {
+                    ", which holds the PostgreSQL cluster, the MySQL databases and their secret,"
+                }
             };
-            words.push(format!(
-                "service data at {}, which holds {held},",
-                seen(dir)
-            ));
+            words.push(format!("service data at {}{held}", seen(dir)));
         }
         words
     }

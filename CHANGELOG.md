@@ -5,6 +5,11 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- multiverse: `ServiceData::database_servers` and `ServiceData::servers_named`
+  return an `Option`, which is `None` when the service data holds no database.
+
 ### Added
 
 - `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms`, `ses` and `sts`
@@ -22,6 +27,14 @@ workspace may need to act on.
     `ServiceData::aws` and `ServiceData::ensure_aws` are new.
   - mxv-phase: `OwnServer`, `AppPlan::own_server` and `sandbox_unavailable`
     are new.
+
+### Fixed
+
+- The questions of `mxv remove`, `mxv remove --archived` and
+  `mxv repair --orphans`, and the message of a removal that stopped partway,
+  name databases only when the workspace's service data holds some. Before,
+  they named PostgreSQL databases of a workspace that has only a `redis`
+  service.
 
 ## [0.22.0] - 2026-12-27
 

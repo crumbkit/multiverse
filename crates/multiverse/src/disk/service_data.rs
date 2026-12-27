@@ -13,6 +13,9 @@
 //!   can write no file there: a client's `SAVE` or `BGSAVE` fails, no
 //!   snapshot lands in the checkout, and none is loaded when Redis starts
 //!   again, which therefore starts empty.
+//! - `aws/` is the folder in which `mxv-aws` starts Floci, mode 0700, with
+//!   Floci's `state/` and `tmp/`. `up` makes it only when a `floci-aws` is
+//!   on PATH. Floci keeps its resources in memory and not in this folder.
 //!
 //! The directory survives `mxv down`, archive and restore, because it is
 //! keyed by the workspace's stable id. `mxv remove` and the deletion of an
@@ -141,12 +144,11 @@ impl ServiceData {
         std::fs::symlink_metadata(self.postgres()).is_ok()
     }
 
-    /// Returns the servers whose databases a question names: `PostgreSQL`
-    /// for service data without MySQL data, as before mxv ran MySQL,
-    /// `MySQL` when only MySQL data is there, and `PostgreSQL and MySQL`
-    /// when both are.
+    /// Returns the servers whose databases a question names: `PostgreSQL`,
+    /// `MySQL`, or `PostgreSQL and MySQL`, or `None` when the service data
+    /// holds the data of neither, such as that of Redis or Floci alone.
     #[must_use]
-    pub fn database_servers(&self) -> &'static str {
+    pub fn database_servers(&self) -> Option<&'static str> {
         Self::servers_named(self.holds_postgres(), self.holds_mysql())
     }
 
@@ -154,11 +156,12 @@ impl ServiceData {
     /// service data that holds a PostgreSQL cluster when `postgres` is set
     /// and MySQL data when `mysql` is set.
     #[must_use]
-    pub const fn servers_named(postgres: bool, mysql: bool) -> &'static str {
+    pub const fn servers_named(postgres: bool, mysql: bool) -> Option<&'static str> {
         match (postgres, mysql) {
-            (_, false) => "PostgreSQL",
-            (false, true) => "MySQL",
-            (true, true) => "PostgreSQL and MySQL",
+            (false, false) => None,
+            (true, false) => Some("PostgreSQL"),
+            (false, true) => Some("MySQL"),
+            (true, true) => Some("PostgreSQL and MySQL"),
         }
     }
 
@@ -205,13 +208,20 @@ impl ServiceData {
     /// # Errors
     ///
     /// Returns [`Error::Unwritable`] when a directory cannot be created or
-    /// its mode cannot be set.
+    /// its mode cannot be set, or when a symbolic link stands in the place of
+    /// one of the three, so that no other folder's mode changes.
     pub fn ensure_aws(&self) -> Result<PathBuf, Error> {
         store::private_dir(&self.dir)?;
         let dir = self.aws();
-        store::private_dir(&dir)?;
-        store::private_dir(&dir.join(AWS_TMP_DIR))?;
-        store::private_dir(&dir.join(AWS_STATE_DIR))?;
+        for made in [dir.clone(), dir.join(AWS_TMP_DIR), dir.join(AWS_STATE_DIR)] {
+            if made.is_symlink() {
+                return Err(Error::Unwritable {
+                    path: made,
+                    source: std::io::Error::other("a symbolic link stands in its place"),
+                });
+            }
+            store::private_dir(&made)?;
+        }
         Ok(dir)
     }
 

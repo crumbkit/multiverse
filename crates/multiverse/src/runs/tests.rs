@@ -479,3 +479,31 @@ fn one_up_reads_the_floci_on_path_once_to_take_its_digest() {
         "one up read floci-aws more than once"
     );
 }
+
+#[test]
+fn only_a_workspace_that_finds_a_floci_gets_the_folder_of_floci_in_its_service_data() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let setup = Setup::new();
+    let mut workspace = setup.workspace("triage");
+    let services = setup.dir.path().join("services");
+    let manifest = manifest("[service.files]\nkind = \"s3\"\nbuckets = [\"uploads\"]\n");
+    let bin = setup.dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    for (program, floci) in [("rustack", false), ("floci-aws", true)] {
+        let path = bin.join(program);
+        fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let caller =
+            crate::phase_plan::CallerEnvironment::from_vars([("PATH".into(), bin.clone().into())]);
+        let runs = setup
+            .runs()
+            .with_caller(caller)
+            .with_services(services.clone());
+        let settled = runs
+            .settled(&setup.store(), &mut workspace, &manifest)
+            .unwrap();
+        let data = services.join(settled.id.as_str());
+        assert_eq!(data.exists(), floci, "{program}");
+        assert_eq!(data.join("aws/state").is_dir(), floci, "{program}");
+    }
+}

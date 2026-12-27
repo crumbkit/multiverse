@@ -283,7 +283,7 @@ fn the_test_base64_round_trips_every_length_of_padding() {
 }
 
 #[test]
-fn two_workspaces_on_floci_each_answer_on_their_own_loopback_port_share_no_bucket_and_leave_port_9169_free()
+fn two_workspaces_on_floci_each_answer_on_their_own_loopback_port_share_no_bucket_and_open_no_other_port()
  {
     let Some(floci) = host_directory("floci-aws", "two_workspaces_on_floci") else {
         return;
