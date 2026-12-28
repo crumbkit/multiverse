@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.27.0] - 2026-12-28
+
 ### Changed
 
 - `mxv archive` asks a question only when it deletes a path that only a
