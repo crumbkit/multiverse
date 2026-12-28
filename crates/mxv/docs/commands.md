@@ -69,6 +69,7 @@ New holds the workspace's lock from before it writes the record until it has cop
 ### Arguments
 
 - `<NAME>`: The name of the workspace, its directory and each new branch. Required.
+- `<REPO>`: Each repository, in place of a --repo: a directory in a git repository, an origin, or the last part of the origin of one repository that mxv has fetched, such as app for github.com/acme/app. mxv refuses a word that names no repository or several. The words need --no-sweep or --dry-run, so that they archive no merged workspace. Takes more than one value.
 - `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it or --from. Repeat it or use commas. Takes more than one value.
 - `--as <FOLDER>`: The folder of the --repo before it, by default the repository's name. Takes more than one value.
 - `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
@@ -102,6 +103,7 @@ mxv new triage --repo github.com/acme/app --dry-run
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
 - `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
 - `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
+- `origins`: The origin of each checkout whose repository `new` got by the name of one that mxv has fetched, with the checkout's name in front, such as `app: github.com/acme/app` for `mxv new triage app`, or null when the command line gave each path or origin itself.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
@@ -112,6 +114,8 @@ mxv new triage --repo github.com/acme/app --dry-run
 - `repositories`: The top-level directory of each repository that the workspace checks out.
 
 Effects: additive, not idempotent, open-world.
+
+Writes: applies all items or none.
 
 Children: none. mxv prints each note on its own line on standard error.
 
@@ -159,6 +163,7 @@ mxv add -w triage --repo github.com/acme/web --dry-run
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
 - `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
 - `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
+- `origins`: The origin of each checkout whose repository `new` got by the name of one that mxv has fetched, with the checkout's name in front, such as `app: github.com/acme/app` for `mxv new triage app`, or null when the command line gave each path or origin itself.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
@@ -485,14 +490,15 @@ Report whether each unit of a workspace is running, exited or stopped
 
 ### Arguments
 
-- `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
+- `<NAME>`: The workspace, which defaults to the one that holds the current directory
+- `-w`, `--workspace <WORKSPACE>`: The workspace, as NAME gives it
 
 ### Examples
 
 Report the state of each unit of the workspace reading-list.
 
 ```sh
-mxv status -w reading-list
+mxv status reading-list
 ```
 
 ### Columns
@@ -677,7 +683,8 @@ When a finished archive of an earlier workspace has the name, that archive takes
 
 ### Arguments
 
-- `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
+- `<NAME>`: The workspace, which defaults to the one that holds the current directory
+- `-w`, `--workspace <WORKSPACE>`: The workspace, as NAME gives it
 - `--force`: Lose what the archive cannot keep, such as a paused merge or a file over archive\_max\_file, and list it in the archive
 - `--delete-volumes`: Delete the workspace's docker volumes and the data in them, which the question names; without this flag the volumes stay for the restore
 - `--dry-run`: Report what the command would change, and change nothing
@@ -688,7 +695,7 @@ When a finished archive of an earlier workspace has the name, that archive takes
 Print what archiving the workspace reading-list would do.
 
 ```sh
-mxv archive -w reading-list --dry-run
+mxv archive reading-list --dry-run
 ```
 
 Effects: destructive, idempotent, closed-world.

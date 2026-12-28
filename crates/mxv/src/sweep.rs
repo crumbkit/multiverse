@@ -47,6 +47,7 @@ impl ArchiveArgs {
     /// its units.
     pub(crate) fn unattended(name: &str) -> Self {
         Self {
+            name: None,
             workspace: Some(name.to_owned()),
             force: false,
             delete_volumes: true,

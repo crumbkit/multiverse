@@ -243,7 +243,7 @@ fn the_mxv_skill_finishes_with_an_archive_that_needs_no_yes() {
     assert!(
         finish
             .trim_start()
-            .starts_with("`mxv archive -w NAME` finishes a workspace"),
+            .starts_with("`mxv archive NAME` finishes a workspace"),
         "{finish}"
     );
     for words in [

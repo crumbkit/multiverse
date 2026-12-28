@@ -255,6 +255,26 @@ fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
 }
 
 #[test]
+fn new_with_a_repository_as_a_word_never_sweeps() {
+    let setup = Setup::new();
+    setup.workspace("merged", true, &[]);
+    let planned = setup.json(&["sweep", "--dry-run"]);
+    assert_eq!(row(&planned, "merged")["state"], "would_archive");
+
+    let (exit, _, stderr) = setup.text(&["new", "fresh", "app"]);
+
+    assert_eq!(exit, 2, "{stderr}");
+    let step = "run `mxv new fresh --repo app --no-sweep`";
+    assert!(stderr.contains(step), "{stderr}");
+    assert_eq!(setup.live(), ["merged"]);
+    assert!(setup.checkout("merged").is_dir());
+    let (exit, _, stderr) = setup.text(&["new", "fresh", "app", "--no-sweep"]);
+    assert_eq!(exit, 0, "{stderr}");
+    assert_eq!(setup.live(), ["fresh", "merged"]);
+    assert!(setup.checkout("merged").is_dir());
+}
+
+#[test]
 fn sweep_without_gh_says_it_could_not_check_the_merge_and_why() {
     let setup = Setup::new();
     setup.workspace("open", false, &[]);

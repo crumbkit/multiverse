@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crumbkit::Run;
 use multiverse::{
     Checkout, Cloned, Git, Joined, Manifest, ManifestCopy, Mode, NewOutcome, Repo, Workspace,
-    WorkspaceName, WorkspaceState, Workspaces, checkout_prefix,
+    WorkspaceName, WorkspaceState, Workspaces, checkout_prefix, in_quotes,
 };
 
 use super::committed::{Listed, listed};
@@ -225,7 +225,14 @@ fn create(
             if let Some(listed) = planned {
                 crate::say(&[listed.unchecked_line()]);
             }
+            let origins = origins(args, &workspace);
             let row = NewRow::new(&workspace, &root, cloned, from)
+                .with_origins(
+                    origins
+                        .iter()
+                        .map(|(name, at)| format!("{name}: {at}"))
+                        .collect(),
+                )
                 .with_listing(
                     listed.as_ref().map(|listed| listed.file.clone()),
                     planned.map(Listed::unchecked),
@@ -235,6 +242,16 @@ fn create(
             // The checks may take a while, so the lock is released first.
             drop(lock);
             crate::say(&notes);
+            // A fitted table cuts a long cell, so a person reads each origin
+            // that mxv chose on a line of its own too.
+            let chosen = origins.iter().map(|(name, at)| {
+                format!(
+                    "note: the checkout {} is of {}",
+                    in_quotes(name),
+                    in_quotes(at)
+                )
+            });
+            crate::say(&chosen.collect::<Vec<_>>());
             if mode == Mode::Change {
                 crate::preflight::announce(environment, &workspace);
             }
@@ -269,6 +286,16 @@ fn create(
         )),
         NewOutcome::ManifestRefused(error) => Err(RunFailure::manifest(error).into()),
     }
+}
+
+/// Returns the name of each checkout of `workspace` whose repository `args`
+/// gave by a short name, with the origin that mxv chose for it. The checkouts
+/// are in the order of the repositories.
+fn origins<'a>(args: &'a NewArgs, workspace: &'a Workspace) -> Vec<(&'a str, &'a str)> {
+    let given = args.repos.repos.iter().zip(&workspace.checkouts);
+    given
+        .filter_map(|(repo, checkout)| Some((checkout.name.as_str(), repo.origin.as_deref()?)))
+        .collect()
 }
 
 /// Returns the failure `refused` of the repository at the place `index`,

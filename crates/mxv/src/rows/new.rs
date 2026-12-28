@@ -44,6 +44,11 @@ pub(crate) struct NewRow {
     /// checked that one exists or that it can be fetched, and `base` is
     /// empty in its entry of `checkouts`. Null on any other run.
     unchecked: Option<Vec<String>>,
+    /// The origin of each checkout whose repository `new` got by the name of
+    /// one that mxv has fetched, with the checkout's name in front, such as
+    /// `app: github.com/acme/app` for `mxv new triage app`, or null when
+    /// the command line gave each path or origin itself.
+    origins: Option<Vec<String>>,
     /// The sentences, joined with `; `, for each template that `new`
     /// skipped because it cannot use it, and for each table of the copied
     /// manifest that mxv ignores although its name is close to one of
@@ -73,6 +78,7 @@ impl Row for NewRow {
         "manifest_from",
         "listed_by",
         "unchecked",
+        "origins",
         "warnings",
     ];
     const LONG_COLUMNS: &'static [&'static str] = &["id", "kind", "manifest_path", "repositories"];
@@ -157,6 +163,7 @@ impl NewRow {
             manifest_from: copied.map(|path| path.display().to_string()),
             listed_by: None,
             unchecked: None,
+            origins: None,
             warnings: None,
             notes: None,
         }
@@ -172,6 +179,12 @@ impl NewRow {
     ) -> Self {
         self.listed_by = file;
         self.unchecked = unchecked;
+        self
+    }
+
+    /// Returns the row with `origins`, each as `<checkout>: <origin>`.
+    pub(crate) fn with_origins(mut self, origins: Vec<String>) -> Self {
+        self.origins = (!origins.is_empty()).then_some(origins);
         self
     }
 

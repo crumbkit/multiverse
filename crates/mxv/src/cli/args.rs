@@ -282,8 +282,20 @@ pub(crate) struct PreflightArgs {
 #[derive(Debug, Args)]
 pub(crate) struct StatusArgs {
     /// The workspace, which defaults to the one that holds the current directory
+    #[arg(value_name = "NAME", conflicts_with = "workspace")]
+    pub(crate) name: Option<String>,
+
+    /// The workspace, as NAME gives it
     #[arg(short, long, value_name = "WORKSPACE")]
     pub(crate) workspace: Option<String>,
+}
+
+impl StatusArgs {
+    /// Returns the workspace that the caller named, as a word or with
+    /// `--workspace`. clap never gives both.
+    pub(crate) fn named(&self) -> Option<&String> {
+        self.name.as_ref().or(self.workspace.as_ref())
+    }
 }
 
 /// The arguments of `mxv exec`.

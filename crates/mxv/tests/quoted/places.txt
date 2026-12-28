@@ -1765,6 +1765,8 @@ mxv/src/units.rs | number | 1 | tenths % 10
 mxv/src/units.rs | number | 1 | tenths / 10
 mxv/src/verbs/ignored.rs | system | 2 | error
 mxv/src/verbs/list.rs | system | 2 | error
+mxv/src/verbs/new.rs | item | 1 | at
+mxv/src/verbs/new.rs | item | 1 | name
 mxv/src/verbs/remove.rs | words | 1 | &crate::archive::volumes_clause(&names)
 mxv/src/verbs/remove.rs | words | 1 | &last_line(&name, &removal)
 mxv/src/verbs/remove.rs | words | 1 | &outside_clause(outside.as_deref().map(printable))

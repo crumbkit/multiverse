@@ -22,7 +22,7 @@ use crate::verbs::{configured, parse_name};
 /// Returns the name of the workspace that `args` names, or else of the one
 /// that holds the current directory.
 fn chosen(environment: &Environment, args: &ArchiveArgs) -> Result<WorkspaceName, crumbkit::Error> {
-    if let Some(text) = &args.workspace {
+    if let Some(text) = args.named() {
         return Ok(parse_name(text)?);
     }
     let store = multiverse::Store::new(environment.records()?);

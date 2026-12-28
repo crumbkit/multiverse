@@ -709,10 +709,10 @@ fn a_recovery_that_gives_no_step_is_a_fault() {
 
 #[test]
 fn a_step_that_the_parser_refuses_or_that_hides_a_command_is_found() {
-    let archive = Call::typed(vec!["archive".to_owned(), "own".to_owned()]);
-    assert!(refused(&archive).is_some());
-    assert!(refused(&Call::new(&["archive"]).value("workspace", "own")).is_none());
-    assert!(refused(&Call::new(&["archive"]).value("name", "own")).is_some());
+    let pin = Call::typed(vec!["pin".to_owned(), "own".to_owned()]);
+    assert!(refused(&pin).is_some());
+    assert!(refused(&Call::new(&["pin"]).value("workspace", "own")).is_none());
+    assert!(refused(&Call::new(&["pin"]).value("name", "own")).is_some());
     assert!(refused(&Call::new(&["show"]).value("names", "Jane's \\ notes")).is_none());
     assert!(untyped("then run `mxv up -w own`").is_some());
     assert!(untyped("fix the file and run the command again").is_some());

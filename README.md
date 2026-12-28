@@ -30,12 +30,12 @@ mxv cd reading-list && cd "$(mxv cd reading-list)" # resume the workspace
 mxv list                                # list the workspaces
 mxv show reading-list                   # print its record
 mxv up -w reading-list                  # start the app's processes from its mxv.toml
-mxv status -w reading-list              # report each process as running, exited or stopped
+mxv status reading-list                 # report each process as running, exited or stopped
 mxv logs -w reading-list web --follow   # print a process's log and follow it
 mxv down -w reading-list                # stop the processes
 mxv clean --all --dry-run               # list what the spring clean would finish, delete and archive
 mxv reclaim --need memory=2GiB --dry-run # list the idle workspaces whose stop frees 2 GiB of memory
-mxv archive -w reading-list             # finish: put it away, and ask only when a restore cannot undo it
+mxv archive reading-list                # finish: put it away, and ask only when a restore cannot undo it
 ```
 
 Workspaces live in `~/.local/share/mxv/workspaces` by default. `MXV_ROOT`,

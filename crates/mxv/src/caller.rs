@@ -92,7 +92,7 @@ impl Caller {
             Verb::New(args) if !args.no_sweep => Self::Tells(SWEPT_FIRST),
             Verb::Remove(args) => Self::remove(args),
             Verb::Archive(args) => {
-                let name = args.workspace.clone().or_else(current);
+                let name = args.named().cloned().or_else(current);
                 let words: Vec<&str> = match &name {
                     Some(name) => vec!["archive", "--workspace", name],
                     None => vec!["archive"],

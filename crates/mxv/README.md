@@ -111,6 +111,16 @@ the listed repositories nothing: each is read as its own `mxv.toml`, as after
   sweep before it still contacts the origins of the workspaces that you have,
   unless you give `--no-sweep`.
 
+`mxv new NAME REPO...` takes each further word in place of a `--repo`, when the
+line has no `--repo` and no `--from`: a directory in a git repository, an
+origin, or the last part of the origin of a repository that mxv has fetched,
+such as `app` for `github.com/acme/app`. A `--as`, `--branch` or `--pr` applies
+to a lone word wherever it stands, and otherwise to the word before it. A word
+that names no repository or several is refused, and the steps name the ones that
+mxv knows. The `origins` field, and a note on standard error, name the origin
+that such a short name chose. A line with a word needs `--no-sweep` or
+`--dry-run`: without either, mxv refuses it and archives no merged workspace.
+
 mxv finds the branch before it writes the workspace's record, so a refusal
 leaves no workspace, also when it is about the second repository of two:
 
@@ -3924,7 +3934,7 @@ that directory, with the root files that you edited since.
 
 ## Archiving a workspace
 
-`mxv archive [-w WORKSPACE]` removes a workspace's directory and name and
+`mxv archive [NAME]` removes a workspace's directory and name and
 keeps what `mxv restore NAME` needs to rebuild it at the same commits, on the
 same branches, with the same stable id. It is how to finish with a workspace;
 `mxv remove` is for work to throw away.

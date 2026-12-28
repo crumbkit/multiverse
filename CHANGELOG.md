@@ -16,6 +16,16 @@ workspace may need to act on.
     field `would_ask` of its JSON.
   - The first line of the result names the workspace.
   - multiverse: `VolumesAsked::as_planned` is new.
+- `mxv archive NAME` and `mxv status NAME` take the workspace as a word, as `-w
+  NAME` does.
+- `mxv new NAME REPO...` takes each further word as a `--repo`, with
+  `--no-sweep` or `--dry-run`: a directory, an origin, or the name of the one
+  repository of that name that mxv has fetched. A word that names none or
+  several is refused as before. Without either flag the line is refused as
+  before, because it would sweep.
+  - The new field `origins` of `mxv new --json`, and a note, name the origin of
+    each checkout that such a name chose. `mxv add --json` has the field too, and
+    it is null there.
 
 ## [0.26.1] - 2026-12-28
 

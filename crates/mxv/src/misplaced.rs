@@ -1,16 +1,17 @@
-//! The steps of a refusal of a repository's or a workspace's name in the wrong
-//! place: the caller's command with the name in the right place.
+//! The words of `mxv new NAME WORD...`, each of which names a repository, and
+//! the steps of the refusal of a word that does not.
 //!
-//! clap refuses the extra word of `mxv new NAME WORD`, `mxv status WORD` and
-//! `mxv archive WORD`, and crumbkit asks [`steps`] and [`hint`] for the steps
-//! of that refusal. `mxv new` and `mxv add` refuse a `--repo WORD` that names
-//! no repository themselves, and [`value`] gives that refusal its steps. A
-//! line that can mean something else, and a lookup that fails, leave each
-//! refusal as it was.
+//! [`words`] looks each word up while clap reads the command line, and the
+//! line runs when each names exactly one repository. Otherwise mxv refuses the
+//! first word as clap refuses one that no command takes, and crumbkit asks
+//! [`steps`] and [`hint`] for the steps of that refusal. `mxv new` and `mxv
+//! add` refuse a `--repo WORD` that names no repository themselves, and
+//! [`value`] gives that refusal its steps. A line that can mean something else,
+//! and a lookup that fails, leave each refusal without a step of its own.
 
 use std::cell::RefCell;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Command;
 use clap::error::ErrorKind;
@@ -23,38 +24,24 @@ mod repository;
 #[cfg(test)]
 pub(crate) mod testing;
 pub(crate) mod value;
-mod workspace;
+pub(crate) mod words;
 
-/// Where the lookups read.
-#[derive(Clone, Debug)]
-struct Places {
-    /// The directory of the workspace records.
-    records: PathBuf,
-    /// The directory of the mirrors.
-    mirrors: PathBuf,
-}
-
-impl Places {
-    /// Returns the directories that `environment` names, or `None` without a
-    /// home directory.
-    fn of(environment: &Environment) -> Option<Self> {
-        Some(Self {
-            records: environment.records().ok()?,
-            mirrors: environment.mirrors().ok()?,
-        })
-    }
+/// Returns the directory of the mirrors that `environment` names, or `None`
+/// without a home directory.
+fn mirrors(environment: &Environment) -> Option<PathBuf> {
+    environment.mirrors().ok()
 }
 
 thread_local! {
-    /// The directories of this run, because crumbkit passes a refusal's
-    /// function no environment.
-    static PLACES: RefCell<Option<Places>> = const { RefCell::new(None) };
+    /// The directory of the mirrors of this run, because clap and crumbkit pass
+    /// the functions that read it no environment.
+    static MIRRORS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-/// Keeps the directories of `environment` for a refusal of the command line,
-/// which crumbkit's parser prints before it returns.
+/// Keeps the directory of the mirrors of `environment` for the command line,
+/// which crumbkit's parser reads, and refuses, before it returns.
 pub(crate) fn remember(environment: &Environment) {
-    PLACES.set(Places::of(environment));
+    MIRRORS.set(mirrors(environment));
 }
 
 /// Returns the calls that the refusal of the command line of `context` offers,
@@ -93,18 +80,16 @@ fn offer(context: &RefusalContext<'_>) -> Option<Offer> {
     if context.kind() != ErrorKind::UnknownArgument {
         return None;
     }
-    let places = PLACES.with_borrow(Clone::clone)?;
-    offer_for(context.command(), context.words(), &places)
+    let mirrors = MIRRORS.with_borrow(Clone::clone)?;
+    offer_for(context.command(), context.words(), &mirrors)
 }
 
-/// Returns the steps of the refusal of an extra word of `command` among
-/// `words`, the words after `mxv`, where the lookups read `places`.
-fn offer_for(command: &Command, words: &[OsString], places: &Places) -> Option<Offer> {
+/// Returns the steps of the refusal of a word of `mxv new`, whose clap command
+/// is `command`, among `words`, the words after `mxv`, where the lookups read
+/// `mirrors`.
+fn offer_for(command: &Command, words: &[OsString], mirrors: &Path) -> Option<Offer> {
     let line = Line::read(command, words)?;
-    let offer = match command.get_name() {
-        "new" => repository::after_the_name(&line, &places.mirrors)?,
-        _ => workspace::bare(&line, places)?.into(),
-    };
+    let offer = repository::after_the_name(&line, mirrors)?;
     offer
         .calls
         .iter()

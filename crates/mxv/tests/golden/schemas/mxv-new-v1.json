@@ -136,6 +136,16 @@
             "type": "string"
           }
         },
+        "origins": {
+          "description": "The origin of each checkout whose repository `new` got by the name of\none that mxv has fetched, with the checkout's name in front, such as\n`app: github.com/acme/app` for `mxv new triage app`, or null when\nthe command line gave each path or origin itself.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "warnings": {
           "description": "The sentences, joined with `; `, for each template that `new`\nskipped because it cannot use it, and for each table of the copied\nmanifest that mxv ignores although its name is close to one of\nmxv's own, and the one of `add` when it left `AGENTS.md` as it is,\nso that the file does not list the new checkout, or null.",
           "type": [
@@ -164,6 +174,7 @@
         "manifest_from",
         "listed_by",
         "unchecked",
+        "origins",
         "warnings",
         "notes"
       ]
