@@ -3,7 +3,6 @@
 
 use std::fmt;
 
-use crumbkit::Yes;
 use multiverse::{
     ARCHIVE_MAX_FILE, ArchiveOptions, ArchivePlan, ArchivePlanned, Archives, DeclaredPaths,
     DisposableSet, Git, Mode, TestOutput, WorkspaceName, Workspaces, in_quotes,
@@ -24,9 +23,12 @@ use crate::units::Size;
 ///
 /// The question of `mxv archive` names each path that only a repository's
 /// `mxv.toml` declares disposable, so a yes deletes those and no
-/// browser-test output for its name. When no question names the paths, the
-/// archive keeps them, or loses them with `--force`, and deletes
-/// browser-test output, which `mxv reclaim` alone keeps.
+/// browser-test output for its name. An archive that asks nothing, because
+/// its plan holds nothing to ask about, has the same options, so it keeps
+/// browser-test output that nobody was told of. With `--yes` and in a sweep,
+/// where no question names the paths, the archive keeps them, or loses them
+/// with `--force`, and deletes browser-test output, which `mxv reclaim` alone
+/// keeps.
 pub(crate) fn options(
     environment: &Environment,
     name: &WorkspaceName,
@@ -38,8 +40,7 @@ pub(crate) fn options(
         .unwrap_or(ARCHIVE_MAX_FILE);
     let ran = environment.runs()?.containers_ran(name);
     let options = ArchiveOptions::new(args.force, ran).with_max_file(max_file);
-    let answered = args.yes != Yes::default() || args.unattended;
-    Ok(if answered {
+    Ok(if args.answered() {
         unasked(options, args.keeps_test_output)
     } else {
         options

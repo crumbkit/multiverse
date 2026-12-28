@@ -18,6 +18,8 @@ mod ssh;
 mod support;
 #[path = "archive/test_output.rs"]
 mod test_output;
+#[path = "archive/unasked.rs"]
+mod unasked;
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -1868,6 +1870,7 @@ impl Prompted {
 #[test]
 fn a_process_that_starts_while_the_question_waits_refuses_the_archive() {
     let setup = Setup::new();
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     #[expect(
         clippy::disallowed_methods,
@@ -1890,6 +1893,7 @@ fn the_question_names_each_checkout_whose_uncommitted_work_it_keeps() {
     let setup = Setup::new();
     write(&setup.checkout().join("draft.txt"), "draft\n");
     let head = setup.head();
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     let question = prompted.question.clone();
     prompted.answer("n");
@@ -1905,6 +1909,7 @@ fn the_question_names_each_checkout_whose_uncommitted_work_it_keeps() {
 fn the_question_names_the_ignored_files_that_the_archive_keeps() {
     let setup = Setup::new();
     setup.ignore_env();
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     let question = prompted.question.clone();
     prompted.answer("n");
@@ -3294,6 +3299,7 @@ fn an_archive_refuses_a_unit_that_started_after_the_question_and_mxv_up_runs_mea
 #[test]
 fn a_plain_archive_whose_workspace_changed_while_it_asked_can_run_again() {
     let setup = Setup::new();
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     let (exit, document) = setup.run(&["remove", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");

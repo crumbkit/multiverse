@@ -1,4 +1,39 @@
 {
   "unreleased": [],
-  "breaks": []
+  "breaks": [
+    {
+      "date": "2026-12-28",
+      "documents": [
+        "mxv/archive/v2"
+      ],
+      "reason": "The result gains the field `would_ask`, which a reader of the other fields can ignore.",
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/$defs/ArchiveResult/required",
+          "value": [
+            "state",
+            "name",
+            "path",
+            "pins",
+            "local_only",
+            "kept",
+            "ignored",
+            "lost",
+            "stopped",
+            "disposable",
+            "late",
+            "root_files",
+            "volumes",
+            "warnings",
+            "restore",
+            "cd",
+            "with_yes",
+            "would_ask",
+            "earlier_archive"
+          ]
+        }
+      ]
+    }
+  ]
 }

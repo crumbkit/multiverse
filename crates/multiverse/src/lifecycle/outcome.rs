@@ -90,6 +90,12 @@ pub struct VolumesAsked {
     pub(super) volumes: Vec<String>,
     /// The units that the question of an archive said it stops.
     pub(super) units: Vec<String>,
+    /// Whether an archive may only do what the confirmed plan holds, as
+    /// [`VolumesAsked::as_planned`] says.
+    pub(super) planned_only: bool,
+    /// Whether the caller asked for every docker volume to go, so one that
+    /// the caller did not see ends the archive, also when none was named.
+    pub(super) every_volume: bool,
     /// What the question of an archive's deletion said it deletes of a
     /// stopped restore.
     pub(super) stopped: StoppedRestore,
@@ -103,6 +109,8 @@ impl VolumesAsked {
         Self {
             volumes,
             units: Vec::new(),
+            planned_only: false,
+            every_volume: false,
             stopped: StoppedRestore::nothing(),
         }
     }
@@ -113,6 +121,22 @@ impl VolumesAsked {
     #[must_use]
     pub fn with_units(mut self, units: Vec<String>) -> Self {
         self.units = units;
+        self
+    }
+
+    /// Returns what the caller allowed, and also that an archive does only
+    /// what the confirmed plan holds, because a person read that plan in a
+    /// question, or the caller asked nothing because the plan held nothing
+    /// to ask about. A path that only a repository's `mxv.toml` declares
+    /// disposable, an item that `force` loses and a warning that the plan
+    /// under the lock holds and the confirmed one does not each end the
+    /// archive with [`Archived::Changed`]. With `every_volume`, which says
+    /// that the caller asked for the docker volumes to go, a volume that was
+    /// not named does too, also when none was.
+    #[must_use]
+    pub const fn as_planned(mut self, every_volume: bool) -> Self {
+        self.planned_only = true;
+        self.every_volume = every_volume;
         self
     }
 
@@ -219,8 +243,9 @@ pub enum Archived {
     /// deleted.
     Refused(ArchiveRefusal),
     /// A unit runs that the question did not name, docker holds a volume
-    /// that it did not name, or the archive of the name belongs to another
-    /// workspace, and nothing was stopped or deleted.
+    /// that it did not name, the plan holds more than the caller saw, as
+    /// [`VolumesAsked::as_planned`] says, or the archive of the name belongs
+    /// to another workspace, and nothing was stopped or deleted.
     Changed,
     /// A process outside phase works in the workspace for the reason given,
     /// so the archive stopped after it stopped the units.

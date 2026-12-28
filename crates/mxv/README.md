@@ -3944,6 +3944,23 @@ the question names the paths that only `mxv.toml` declares, a yes deletes them,
 and other test output is kept. A dry run without `--yes` says at its end what
 `--yes` would do otherwise.
 
+`mxv archive` asks a question only when it does something that `mxv restore`
+does not undo, or that you may not expect:
+
+- it deletes a path that only a repository's `mxv.toml` declares disposable;
+- it loses something with `--force`;
+- it deletes a docker volume with `--delete-volumes`;
+- it stops a unit that runs;
+- it has a warning, such as a hook that exists only in the clone.
+
+Otherwise it archives the workspace at once, for a person at a terminal and for
+an agent. Uncommitted work, ignored files, stashes and unpushed commits need no
+question, because the archive keeps them and `mxv restore NAME` puts them back.
+An archive that asked nothing keeps browser-test output, because nobody was told
+that it goes. When a question is due and no person can answer it, the command
+fails with `mxv::confirmation::needs_yes` and changes nothing. A dry run says
+whether the command would ask, and `would_ask` says it in the JSON.
+
 The tar keeps files and symbolic links only, so it has two known limits. An
 empty directory below an ignored directory is not kept, and restore does not
 make it again. The mode of an ignored directory is not kept either: restore
@@ -4006,8 +4023,11 @@ not count a path that the archive of a workspace keeps.
 
 `mxv archive` holds the workspace's lock only while it plans. It releases the
 lock before it asks, then takes it again, plans again and compares what it
-finds with what the question named. When a unit runs that the question did
-not name, when docker holds a volume that it did not name, when the dated
+finds with what the question named. When it asked nothing, it compares with a
+plan that held nothing to ask about. When a unit runs that the question did
+not name, when docker holds a volume that it did not name, when the archive
+would delete a declared path, lose an item or have a warning that the question
+did not name, when the dated
 name for an earlier archive was taken meanwhile, or when the archive that it
 would finish is another one, it changes nothing and fails with
 `mxv::archive::changed`; run `mxv archive` again to be asked about the
@@ -4037,7 +4057,7 @@ stopped restore left a directory or a branch that the question did not name,
 the command deletes nothing and fails with
 `mxv::archive::changed`. Run it again to be asked about the archive as it now
 stands. `mxv archive` fails with the same code when the workspace changed
-after its question.
+after its plan.
 
 mxv never pushes. The result of an archive lists each commit that no remote
 branch of `origin` holds, and those commits exist only on this machine until

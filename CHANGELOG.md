@@ -5,6 +5,18 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- `mxv archive` asks a question only when it deletes a path that only a
+  repository's `mxv.toml` declares disposable, loses something with `--force`,
+  deletes a docker volume, stops a unit, or has a warning. Otherwise it archives
+  the workspace at once and needs no `--yes`, because `mxv restore` puts back
+  everything that it kept. `--yes` does what it did before.
+  - A dry run says whether the command would ask, in the text and in the new
+    field `would_ask` of its JSON.
+  - The first line of the result names the workspace.
+  - multiverse: `VolumesAsked::as_planned` is new.
+
 ## [0.26.1] - 2026-12-28
 
 ### Fixed

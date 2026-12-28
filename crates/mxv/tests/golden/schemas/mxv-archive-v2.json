@@ -746,6 +746,13 @@
             }
           ]
         },
+        "would_ask": {
+          "description": "Whether the same command without `--dry-run` asks a question before\nit archives the workspace, which needs `--yes` where no person can\nanswer, or null when the run is no dry run.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "earlier_archive": {
           "description": "The dated name, such as `triage-2026-12-23`, that the finished\narchive of an earlier workspace of this name has now, or would have\non a dry run, or null when no such archive held the name.",
           "type": [
@@ -772,6 +779,7 @@
         "restore",
         "cd",
         "with_yes",
+        "would_ask",
         "earlier_archive"
       ]
     },

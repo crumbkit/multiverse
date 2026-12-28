@@ -54,6 +54,10 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// - A unit that runs and that `asked` did not name, and a docker volume
     ///   that `asked` did not name, end the run with [`Archived::Changed`]
     ///   before the first stop.
+    /// - A path that only a repository's `mxv.toml` declares disposable, an
+    ///   item that `force` loses, and a warning, each of which `confirmed`
+    ///   does not hold, end the run with [`Archived::Changed`] when `asked`
+    ///   has [`VolumesAsked::as_planned`].
     /// - An earlier archive of the name that would take another dated name
     ///   than `confirmed` says, or that `confirmed` does not name, ends the
     ///   run with [`Archived::Changed`] too.
@@ -104,6 +108,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
                 })));
             }
         };
+        if asked.planned_only && gained(&confirmed, &plan) {
+            return Ok(Archived::Changed);
+        }
         let workspace = plan.removal.workspace;
         if workspace.id != confirmed.removal.workspace.id
             || !allows(confirmed.earlier.as_ref(), plan.earlier.as_ref())
@@ -115,7 +122,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if running.iter().any(|unit| !asked.units.contains(unit)) {
             return Ok(Archived::Changed);
         }
-        let volumes = if asked.volumes.is_empty() {
+        let volumes = if asked.volumes.is_empty() && !asked.every_volume {
             None
         } else {
             let volumes = self.runs.volumes(&workspace)?;
@@ -334,6 +341,18 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             RestorePlanned::Refused(refusal) => Ok(Restoration::Refused(refusal)),
         }
     }
+}
+
+/// Reports whether `again`, the plan under the lock, deletes, loses or warns
+/// of something that `confirmed` does not hold, which nobody has seen.
+fn gained(confirmed: &ArchivePlan, again: &ArchivePlan) -> bool {
+    [
+        (&confirmed.removal.manifest, &again.removal.manifest),
+        (&confirmed.lost, &again.lost),
+        (&confirmed.warnings, &again.warnings),
+    ]
+    .iter()
+    .any(|(seen, now)| now.iter().any(|item| !seen.contains(item)))
 }
 
 /// Reports whether `volumes` holds a volume that the question did not

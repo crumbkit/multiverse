@@ -225,6 +225,10 @@ pub(crate) struct ArchiveResult {
     /// What an archive with `--yes` would do otherwise, on a dry run without
     /// it, or null when nothing differs.
     pub(super) with_yes: Option<WithYes>,
+    /// Whether the same command without `--dry-run` asks a question before
+    /// it archives the workspace, which needs `--yes` where no person can
+    /// answer, or null when the run is no dry run.
+    pub(super) would_ask: Option<bool>,
     /// The dated name, such as `triage-2026-12-23`, that the finished
     /// archive of an earlier workspace of this name has now, or would have
     /// on a dry run, or null when no such archive held the name.
@@ -328,6 +332,7 @@ pub(super) fn result_of(
         restore: calls::line(&calls::restore(archive.name.as_str())),
         cd: done.cd,
         with_yes: None,
+        would_ask: planned.then_some(false),
         earlier_archive: done.earlier,
         planned,
         marked: archive.restoring.is_some(),
@@ -369,6 +374,7 @@ pub(super) fn dry_result(
         restore: calls::line(&calls::restore(workspace.name.as_str())),
         cd,
         with_yes: None,
+        would_ask: Some(false),
         earlier_archive: (plan.earlier.as_ref()).map(|earlier| earlier.to.to_string()),
         planned: true,
         marked: false,

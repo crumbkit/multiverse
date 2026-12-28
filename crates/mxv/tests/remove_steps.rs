@@ -302,6 +302,8 @@ fn a_path_with_backticks_stands_escaped_in_the_message_and_in_no_step() {
 #[test]
 fn an_archive_that_named_no_workspace_gives_a_person_the_name_of_the_one_it_was_in() {
     let setup = Setup::new();
+    // A restore brings no hook back, so the archive has something to ask about.
+    write(&setup.checkout().join(".git/hooks/pre-push"), "#!/bin/sh\n");
     let lock = setup.root().join("state/mxv/locks/triage.lock");
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
     let held = fs::File::create(&lock).unwrap();

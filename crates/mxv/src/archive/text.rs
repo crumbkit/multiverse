@@ -162,9 +162,6 @@ impl fmt::Display for ArchiveResult {
                 writeln!(formatter, "{} brings it back.", calls::ticked(&restore))
             };
         }
-        for warning in self.warnings.iter().map(|warning| printable(warning)) {
-            writeln!(formatter, "Warning: {warning}.")?;
-        }
         let (archived, stops, deletes, loses, keeps, is) = if self.planned {
             (
                 "would archive",
@@ -177,6 +174,14 @@ impl fmt::Display for ArchiveResult {
         } else {
             ("archived", "stopped", "deleted", "lost", "kept", "stays")
         };
+        writeln!(
+            formatter,
+            "mxv {archived} the workspace {}.",
+            printable(&self.name)
+        )?;
+        for warning in self.warnings.iter().map(|warning| printable(warning)) {
+            writeln!(formatter, "Warning: {warning}.")?;
+        }
         for process in shown(&self.stopped) {
             writeln!(formatter, "mxv {stops} the unit {process}.")?;
         }
@@ -219,13 +224,8 @@ impl fmt::Display for ArchiveResult {
                 in_quotes(&commit)
             )?;
         }
-        writeln!(
-            formatter,
-            "mxv {archived} the workspace {}.",
-            printable(&self.name)
-        )?;
         let restore = calls::ticked(&calls::restore(&self.name));
-        writeln!(formatter, "{restore} brings it back.")?;
+        writeln!(formatter, "{restore} brings the workspace back.")?;
         if let Some(to) = self.earlier_archive.as_deref().map(printable) {
             let name = printable(&self.name);
             if self.planned {
@@ -236,6 +236,17 @@ impl fmt::Display for ArchiveResult {
             } else {
                 writeln!(formatter, "The earlier archive of {name} is now {to}.")?;
             }
+        }
+        match self.would_ask {
+            Some(true) => writeln!(
+                formatter,
+                "Without --dry-run, the command asks a question before it archives the workspace."
+            )?,
+            Some(false) => writeln!(
+                formatter,
+                "Without --dry-run, the command archives the workspace and asks no question."
+            )?,
+            None => {}
         }
         if let Some(with_yes) = &self.with_yes {
             write!(formatter, "{with_yes}")?;

@@ -13,6 +13,7 @@ use multiverse::{Archives, Host, in_quotes};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 
+mod asking;
 mod delete;
 mod earlier;
 pub(crate) mod failure;
@@ -106,6 +107,12 @@ pub(crate) struct ArchiveArgs {
 }
 
 impl ArchiveArgs {
+    /// Reports whether the caller answered the question before it was asked,
+    /// with `--yes` or because a sweep or a clean archives the workspace.
+    fn answered(&self) -> bool {
+        self.unattended || self.yes != Yes::default()
+    }
+
     /// Asks `question`, unless the sweep archives without asking.
     fn confirm(&self, output: &mut Run, question: &str) -> Result<(), crumbkit::Error> {
         if self.unattended {
