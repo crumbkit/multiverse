@@ -287,7 +287,7 @@ fn the_archive_step_keeps_the_work_of_every_checkout() {
     git(&web, &["add", "local.txt"]);
     git(&web, &["commit", "--quiet", "-m", "Local"]);
     let commit = git(&web, &["rev-parse", "HEAD"]);
-    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
+    let steps = setup.refused(REMOVE, "mxv::checkout::unpushed_commits");
     assert_eq!(line(&steps[0]), ARCHIVE);
     let (exit, document) = setup.run(&["archive", "--workspace", "triage"]);
     assert_eq!(exit, 0, "{document}");
@@ -298,7 +298,7 @@ fn the_archive_step_keeps_the_work_of_every_checkout() {
 
     // One checkout that the archive would ask about takes the step away.
     write(&web.join(".git/hooks/pre-push"), "#!/bin/sh\n");
-    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
+    let steps = setup.refused(REMOVE, "mxv::checkout::unpushed_commits");
     assert_eq!(line(&steps[0]), "retry");
 }
 

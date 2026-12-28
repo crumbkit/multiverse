@@ -3,13 +3,20 @@ multiverse/src/archive.rs | value | 1 | host.pin_namespace()
 multiverse/src/archive.rs | name | 1 | id
 multiverse/src/archive/admit.rs | value | 1 | other:?
 multiverse/src/archive/admit/checkout.rs | value | 1 | self.host.origin_namespace()
-multiverse/src/archive/admit/checkout.rs | words | 1 | what
 multiverse/src/archive/admit/ignored_files.rs | name | 1 | name
 multiverse/src/archive/admit/ignored_files.rs | item | 1 | path
 multiverse/src/archive/admit/ignored_files.rs | value | 1 | relative
 multiverse/src/archive/admit/largest.rs | item | 2 | directory
 multiverse/src/archive/admit/largest.rs | item | 1 | folder
 multiverse/src/archive/admit/largest.rs | item | 1 | path
+multiverse/src/archive/admit/not_restored.rs | value | 1 | count
+multiverse/src/archive/admit/not_restored.rs | number | 1 | more
+multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&rewritten.converted)
+multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&rewritten.filtered)
+multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&self.stricter)
+multiverse/src/archive/admit/not_restored.rs | words | 1 | shown
+multiverse/src/archive/admit/not_restored.rs | value | 1 | std::process::id()
+multiverse/src/archive/admit/not_restored.rs | words | 2 | what
 multiverse/src/archive/admit/plan.rs | value | 1 | planned.checkout.name
 multiverse/src/archive/admit/refusal.rs | number | 1 | bytes
 multiverse/src/archive/admit/refusal.rs | item | 1 | entry
@@ -208,6 +215,8 @@ multiverse/src/git/concealed.rs | name | 1 | name
 multiverse/src/git/concealed.rs | value | 2 | path
 multiverse/src/git/concealed.rs | value | 2 | prefix
 multiverse/src/git/concealed.rs | value | 1 | submodule
+multiverse/src/git/concealed/clone_state.rs | value | 2 | branch
+multiverse/src/git/concealed/rewritten.rs | value | 1 | own.display()
 multiverse/src/git/concealed/index.rs | value | 1 | entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | key
 multiverse/src/git/contact.rs | name | 1 | host
@@ -1375,6 +1384,7 @@ mxv/src/grants/waiting.rs | name | 1 | workspace
 mxv/src/grants/waits.rs | name | 1 | asked.variable
 mxv/src/grants/waits.rs | words | 1 | reads(asked, outside)
 mxv/src/grants/waits.rs | words | 1 | words
+mxv/src/misplaced/repository.rs | number | 1 | count
 mxv/src/misplaced/repository.rs | words | 1 | more
 mxv/src/mysql.rs | words | 1 | multiverse::serve_mysql(&server)
 mxv/src/mysql.rs | words | 1 | what

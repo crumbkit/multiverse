@@ -169,32 +169,31 @@ fn converts_by_default(checkout: &Path) -> Result<bool, Error> {
 }
 
 /// Returns each regular file of `paths` in `checkout` for which git stores
-/// bytes that it checks out again as other ones than the file holds. It has git
-/// store the files and write them again below `scratch`, which it makes, and compares the bytes, so it changes neither the
-/// checkout nor its repository. A file with a defined filter is left out,
-/// because [`filtered_files`] names it, so no filter runs. It does so only for
-/// the files that an attribute or the configuration can convert.
+/// bytes that it checks out again as other ones than the file holds. It has
+/// git store the files and write them again below `scratch`, which it makes,
+/// and compares the bytes, so it changes neither the checkout nor its
+/// repository. A file with a defined filter is left out, because
+/// [`filtered_files`] names it, so no filter runs. It does so only for the
+/// files that an attribute or the configuration can convert.
 fn converted_files(
     checkout: &Path,
     paths: &[String],
     defined: &BTreeSet<String>,
     scratch: &Path,
 ) -> Result<Vec<String>, Error> {
-    let set = attributes(checkout, paths, &CONVERTING)?;
     let by_default = converts_by_default(checkout)?;
-    let has = |path: &String, test: &dyn Fn(&str, &str) -> bool| {
-        set.iter()
-            .any(|(of, attribute, value)| of == path && test(attribute, value))
-    };
+    let (mut converting, mut filtered) = (BTreeSet::new(), BTreeSet::new());
+    for (path, attribute, value) in attributes(checkout, paths, &CONVERTING)? {
+        if attribute != FILTER {
+            converting.insert(path);
+        } else if defined.contains(&value) {
+            filtered.insert(path);
+        }
+    }
     let candidates: Vec<String> = paths
         .iter()
-        .filter(|path| by_default || has(path, &|attribute, _| attribute != FILTER))
-        .filter(|path| {
-            !has(path, &|attribute, value| {
-                attribute == FILTER && defined.contains(value)
-            })
-        })
-        .filter(|path| is_file(checkout, path))
+        .filter(|path| by_default || converting.contains(*path))
+        .filter(|path| !filtered.contains(*path) && is_file(checkout, path))
         .cloned()
         .collect();
     if candidates.is_empty() {

@@ -70,10 +70,10 @@ New holds the workspace's lock from before it writes the record until it has cop
 
 - `<NAME>`: The name of the workspace, its directory and each new branch. Required.
 - `<REPO>`: Each repository, in place of a --repo: a directory in a git repository, an origin, or the last part of the origin of one repository that mxv has fetched, such as app for github.com/acme/app. mxv refuses a word that names no repository or several. The words need --no-sweep or --dry-run, so that they archive no merged workspace. Takes more than one value.
-- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it or --from. Repeat it or use commas. Takes more than one value.
-- `--as <FOLDER>`: The folder of the --repo before it, by default the repository's name. Takes more than one value.
-- `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
-- `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
+- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it, a REPO or --from. Repeat it or use commas. Takes more than one value.
+- `--as <FOLDER>`: The folder of the --repo or REPO before it, by default the repository's name. It applies to a lone REPO wherever that stands. Takes more than one value.
+- `--branch <BRANCH>`: Start on this branch of the origin of the --repo or REPO before it, instead of on a new branch. It applies to a lone REPO wherever that stands. Takes more than one value.
+- `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo or REPO before it. It applies to a lone REPO wherever that stands. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
 - `--from <PATH|ORIGIN>`: Check out the repository, then each repository that the `[workspace]` table of its `mxv.toml` lists, in the order listed
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it
@@ -103,7 +103,7 @@ mxv new triage --repo github.com/acme/app --dry-run
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
 - `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
 - `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
-- `origins`: The origin of each checkout whose repository `new` got by the name of one that mxv has fetched, with the checkout's name in front, such as `app: github.com/acme/app` for `mxv new triage app`, or null when the command line gave each path or origin itself.
+- `origins`: The repository of each checkout that `new` got from a word that is no origin, with the checkout's name in front, such as `app: github.com/acme/app` for the word `app`: its origin, or its path when it has none. Null when there is no such word.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
@@ -163,7 +163,7 @@ mxv add -w triage --repo github.com/acme/web --dry-run
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
 - `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
 - `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
-- `origins`: The origin of each checkout whose repository `new` got by the name of one that mxv has fetched, with the checkout's name in front, such as `app: github.com/acme/app` for `mxv new triage app`, or null when the command line gave each path or origin itself.
+- `origins`: The repository of each checkout that `new` got from a word that is no origin, with the checkout's name in front, such as `app: github.com/acme/app` for the word `app`: its origin, or its path when it has none. Null when there is no such word.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds

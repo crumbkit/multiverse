@@ -4,13 +4,13 @@ Usage: mxv new [OPTIONS] <NAME> [REPO]...
 
 Arguments:
   <NAME>     The name of the workspace, its directory and each new branch
-  [REPO]...  A repository, in place of --repo
+  [REPO]...  In place of --repo
 
 Options:
       --repo <PATH|ORIGIN>   A path or origin such as github.com/acme/app; repeatable
-      --as <FOLDER>          The folder of the --repo before it
-      --branch <BRANCH>      Start on an existing branch of the --repo before it
-      --pr <NUMBER>          Start on this pull request's branch
+      --as <FOLDER>          The folder of the repository before it
+      --branch <BRANCH>      Start the repository before it on this branch
+      --pr <NUMBER>          Start the repository before it on this pull request
       --from <PATH|ORIGIN>   Check out a repository and those that its mxv.toml lists
       --no-clone             Clone no ignored directory, such as node_modules/
       --manifest <FILE>      Copy FILE in as the workspace manifest

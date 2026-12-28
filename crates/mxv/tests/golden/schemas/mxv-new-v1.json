@@ -137,7 +137,7 @@
           }
         },
         "origins": {
-          "description": "The origin of each checkout whose repository `new` got by the name of\none that mxv has fetched, with the checkout's name in front, such as\n`app: github.com/acme/app` for `mxv new triage app`, or null when\nthe command line gave each path or origin itself.",
+          "description": "The repository of each checkout that `new` got from a word that is no\norigin, with the checkout's name in front, such as\n`app: github.com/acme/app` for the word `app`: its origin, or its path\nwhen it has none. Null when there is no such word.",
           "type": [
             "array",
             "null"

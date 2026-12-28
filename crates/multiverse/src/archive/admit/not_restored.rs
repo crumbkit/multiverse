@@ -2,6 +2,7 @@
 //! an archive names it: the names that only a clone holds, and the files whose
 //! bytes or permissions git changes when it writes them again.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -166,6 +167,7 @@ impl NotRestored {
 
 /// Returns one sentence for each item of `after` that `before` lacks.
 fn gains(what: &str, before: &[String], after: &[String]) -> Vec<String> {
+    let before: BTreeSet<&String> = before.iter().collect();
     let new = after.iter().filter(|item| !before.contains(item));
     new.map(|item| format!("new {what}: {}", in_quotes(item)))
         .collect()
