@@ -10,6 +10,9 @@ workspace may need to act on.
 - The note of `mxv definition` keeps `--json` and the other flags when it cannot
   print the value of `--repo`, and shows `--repo <DIR>` in its place. Before, it
   named `mxv definition` alone.
+- `mxv clean --help` names the commands that the output of `mxv clean --all` names
+  for a workspace whose archive refuses, for leftovers, for broken records and
+  for archives older than `retain`.
 
 ## [0.26.0] - 2026-12-28
 
