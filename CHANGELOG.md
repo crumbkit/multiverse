@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.25.0] - 2026-12-28
+
 ### Breaking
 
 - `mxv self usage --json` prints the first 25 findings unless you type
