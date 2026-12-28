@@ -87,3 +87,32 @@ fn the_note_of_a_definition_repeats_what_the_caller_gave_beside_json() {
         crate::question::results_tests::check_text(&note.replace("--repo=-n", "--repo n"));
     }
 }
+
+#[test]
+fn the_note_of_a_definition_puts_a_placeholder_for_a_directory_that_cannot_print() {
+    use clap::Parser as _;
+
+    use crate::cli::{Cli, Verb};
+
+    for repo in ["a`b", "a\nb", "-a`b"] {
+        let repo = format!("--repo={repo}");
+        let line = [
+            "mxv",
+            "definition",
+            &repo,
+            "--unit",
+            "web,api",
+            "--mode",
+            "local",
+        ];
+        let Verb::Definition(args) = Cli::try_parse_from(line).unwrap().verb else {
+            panic!("{repo:?}");
+        };
+        let note = super::note(&args);
+        assert_eq!(
+            note,
+            "`mxv definition --repo <DIR> --unit web,api --mode local --json` prints every field, and `mxv schemas show mxv/definition/v1` prints the schema."
+        );
+        crate::question::results_tests::check_text(&note);
+    }
+}
