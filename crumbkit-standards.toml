@@ -19,8 +19,8 @@ profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills
 # One binding for each rule of the adopted profiles, so `trew report` lists
 # each rule with where multiverse meets it. CI's `lane` job judges every
 # rule but KIT-1, KIT-3, KIT-SKILL-1 and KIT-USE-1, and its `multiverse`
-# job judges KIT-SKILL-1, through scripts/compliance-results.sh. A review
-# in standards.toml judges KIT-1, KIT-3 and KIT-USE-1. mxv's convention suite skips no
+# job judges KIT-SKILL-1, as their `[[job]]` entries in standards.toml list.
+# A review in standards.toml judges KIT-1, KIT-3 and KIT-USE-1. mxv's convention suite skips no
 # crumbkit-test check; its opt-outs are Allow entries with reasons.
 
 [[binding]]

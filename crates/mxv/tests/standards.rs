@@ -1,8 +1,9 @@
 //! The checks that multiverse's standards.toml adopts the Rust standards
 //! and the rules of crumbkit's standard for each crumbkit crate multiverse
-//! uses, that scripts/compliance-results.sh gives each rule that a CI job
-//! checks and each case of the suite `gates` that job's result, and that the
-//! `multiverse` job runs the skill check that KIT-SKILL-1 names. They also
+//! uses, that its `[[job]]` entries give each rule that a CI job checks and
+//! each case of the suite `gates` that job's result, that the `compliance`
+//! job passes those jobs' results to trew, and that the `multiverse` job
+//! runs the skill check that KIT-SKILL-1 names. They also
 //! check the owners of the BASE-21, BASE-24 and BASE-50 bindings of
 //! rust-standards.toml against the code, so the `lane` job judges those
 //! rules.
@@ -10,15 +11,16 @@
 #![cfg(test)]
 #![expect(
     clippy::disallowed_methods,
-    reason = "the tests read the repository's declarations, as trew does, and run cargo and the script as CI does"
+    reason = "the tests read the repository's declarations, as trew does, and run cargo as CI does"
 )]
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 /// The rules of crumbkit's standard that a CI job judges, each with the job
-/// whose result it takes, in the order the script prints them. The shared
+/// whose result it takes, in the order that its `[[job]]` in standards.toml
+/// lists them. The shared
 /// lane's clippy and tests judge every rule but KIT-SKILL-1, whose check is
 /// the `skill check` step of the `multiverse` job. KIT-1, KIT-3 and
 /// KIT-USE-1 are judged by a review in standards.toml instead.
@@ -38,7 +40,7 @@ const JOB_RULES: [(&str, &str); 12] = [
 ];
 
 /// The rules of the Rust standards that the `lane` job judges, in the
-/// order the script prints them. rust-standards.toml binds each one, and
+/// order that its `[[job]]` in standards.toml lists them. rust-standards.toml binds each one, and
 /// its `checks` name the clippy entries or the tests that the `lane` job
 /// runs. BASE-58 is bound too, and `trew report` judges its pin itself.
 const RUST_LANE_RULES: [&str; 6] = ["BASE-5", "BASE-21", "BASE-24", "BASE-50", "DUR-1", "DUR-4"];
@@ -49,7 +51,8 @@ const RUST_OPT_OUTS: [&str; 1] = ["PROC-1"];
 /// BASE-21's limit: the most lines a production `.rs` file has.
 const LINE_LIMIT: usize = 1_000;
 
-/// The cases of the suite `gates`, in the order the script prints them. Each
+/// The cases of the suite `gates`, in the order of their jobs' `[[job]]`
+/// entries in standards.toml. Each
 /// is the job of ci.yml with that name, and together they are the checks
 /// that the ruleset of main requires and that run on main. The ruleset also
 /// requires `sandbox-changes` and `file-size`, which read a pull request's
@@ -163,7 +166,7 @@ fn reviewed_rules() -> BTreeSet<String> {
 #[test]
 fn standards_toml_adopts_the_rust_standards_and_crumbkits_standard_with_their_indexes() {
     let standards = table("standards.toml");
-    assert_eq!(string(&standards, "schema"), "trew/standards/v2");
+    assert_eq!(string(&standards, "schema"), "trew/standards/v3");
     assert_eq!(string(&standards, "repository"), "crumbkit/multiverse");
     let adopted: Vec<(&str, &str)> = tables(&standards, "adopt")
         .into_iter()
@@ -499,23 +502,21 @@ fn the_macos_job_fails_unless_every_part_of_the_macos_tests_succeeded() {
 }
 
 #[test]
-fn the_results_job_passes_each_jobs_result_to_the_script_and_trew_v0_9_0_reports_it() {
+fn the_compliance_job_passes_each_jobs_result_to_trew_v0_9_0_on_main() {
     let ci = text(".github/workflows/ci.yml");
-    let results = job(&ci, "results");
-    assert!(
-        results.contains(&format!("    needs: [{}]\n", GATES.join(", "))),
-        "the `results` job waits for {GATES:?}: {results}"
-    );
-    for name in GATES {
-        let variable = name.to_uppercase().replace('-', "_");
-        assert!(
-            results.contains(&format!(
-                "\n          {variable}: ${{{{ needs.{name}.result }}}}\n"
-            )) && results.contains(&format!("\"{name}=${variable}\"")),
-            "the `results` job passes the `{name}` job's own result to the script: {results}"
-        );
-    }
     let compliance = job(&ci, "compliance");
+    assert!(
+        compliance.contains(&format!("    needs: [{}, file-size]\n", GATES.join(", "))),
+        "the `compliance` job waits for {GATES:?} and `file-size`: {compliance}"
+    );
+    assert!(
+        compliance.contains(
+            "    if: >-\n      !cancelled()\n      && github.event_name != 'pull_request'\n      \
+             && github.event_name != 'merge_group'\n      && github.ref == 'refs/heads/main'\n    \
+             permissions:\n"
+        ),
+        "the `compliance` job reports each run on main, whatever its jobs' results: {compliance}"
+    );
     assert!(
         compliance.contains(
             "uses: crumbkit/trew/.github/workflows/compliance.yml@16e6aa0a8a2824a3da36bc54a9dad624fff3eac2"
@@ -523,9 +524,61 @@ fn the_results_job_passes_each_jobs_result_to_the_script_and_trew_v0_9_0_reports
         "the `compliance` job calls trew's compliance.yml at v0.9.0: {compliance}"
     );
     assert!(
-        compliance.contains("results-artifact: compliance-results"),
-        "the `compliance` job reports with the `results` job's artifact: {compliance}"
+        compliance.contains("    with:\n      needs: ${{ toJSON(needs) }}"),
+        "the `compliance` job passes GitHub's `needs` to trew: {compliance}"
     );
+}
+
+#[test]
+fn each_jobs_entry_judges_the_rules_that_the_job_checks_and_then_its_case() {
+    let standards = table("standards.toml");
+    let entries: Vec<(&str, Vec<&str>)> = tables(&standards, "job")
+        .into_iter()
+        .map(|entry| {
+            let judges = entry
+                .get("judges")
+                .and_then(toml::Value::as_array)
+                .expect("a `[[job]]` lists what it judges")
+                .iter()
+                .map(|id| id.as_str().expect("an id is a string"))
+                .collect();
+            (string(entry, "name"), judges)
+        })
+        .collect();
+    let judged = judged();
+    let mut expected: Vec<(&str, Vec<&str>)> = GATES
+        .iter()
+        .map(|name| {
+            let ids = judged
+                .iter()
+                .filter(|(_, job)| job == name)
+                .map(|(id, _)| id.as_str())
+                .collect();
+            (*name, ids)
+        })
+        .collect();
+    expected.push(("file-size", Vec::new()));
+    assert_eq!(
+        entries, expected,
+        "standards.toml has a `[[job]]` for each job of `compliance`'s `needs`, and each \
+         judges the rules that the job checks and then its case of the suite `gates`"
+    );
+}
+
+/// Returns the id of each rule of crumbkit's standard, then of each rule of
+/// the Rust standards, and then of each case of the suite `gates`, with the
+/// job whose result it takes.
+fn judged() -> Vec<(String, &'static str)> {
+    JOB_RULES
+        .iter()
+        .map(|(rule, job)| (format!("crumbkit/{rule}"), *job))
+        .chain(
+            RUST_LANE_RULES
+                .iter()
+                .map(|rule| (format!("rust-standards/{rule}"), "lane")),
+        )
+        .chain(GATES.iter().map(|case| (format!("gates/{case}"), *case)))
+        .collect()
 }
 
 #[test]
@@ -565,113 +618,6 @@ fn repo_standards_toml_binds_repo_1_to_agents_md_with_no_exception() {
         tables(&map, "exception").is_empty(),
         "REPO-1 holds every AGENTS.md to its limit"
     );
-}
-
-/// Runs scripts/compliance-results.sh with `args`.
-fn script(args: &[&str]) -> Output {
-    Command::new("sh")
-        .arg(root().join("scripts/compliance-results.sh"))
-        .args(args)
-        .env_clear()
-        .output()
-        .expect("sh starts")
-}
-
-/// Returns the results document that the script prints for `args`.
-fn results(args: &[&str]) -> serde_json::Value {
-    let output = script(args);
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).expect("the script prints JSON")
-}
-
-/// Returns the arguments that give each job `success`, except `job`, which
-/// gets `result`.
-fn arguments(job: &str, result: &str) -> Vec<String> {
-    GATES
-        .iter()
-        .map(|name| {
-            let given = if *name == job { result } else { "success" };
-            format!("{name}={given}")
-        })
-        .collect()
-}
-
-/// Returns the id of each rule of crumbkit's standard, then of each rule of
-/// the Rust standards, and then of each case of the suite `gates`, with the
-/// job whose result it takes, in the order the script prints them.
-fn judged() -> Vec<(String, &'static str)> {
-    JOB_RULES
-        .iter()
-        .map(|(rule, job)| (format!("crumbkit/{rule}"), *job))
-        .chain(
-            RUST_LANE_RULES
-                .iter()
-                .map(|rule| (format!("rust-standards/{rule}"), "lane")),
-        )
-        .chain(GATES.iter().map(|case| (format!("gates/{case}"), *case)))
-        .collect()
-}
-
-#[test]
-fn the_script_passes_each_rule_and_case_only_when_its_own_job_succeeded() {
-    for name in GATES {
-        for (result, expected, code) in [
-            ("success", "pass", None),
-            ("failure", "fail", None),
-            ("cancelled", "not_run", Some("multiverse::lanes::cancelled")),
-            ("skipped", "not_run", Some("multiverse::lanes::skipped")),
-        ] {
-            let args = arguments(name, result);
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let document = results(&args);
-            assert_eq!(document["schema"], "trew/results/v1");
-            let entries = document["rules"].as_array().expect("a rules array");
-            let judged = judged();
-            assert_eq!(entries.len(), judged.len(), "{args:?}: {document}");
-            for (entry, (id, job)) in entries.iter().zip(judged) {
-                assert_eq!(entry["id"], id, "{args:?}");
-                if job == name {
-                    assert_eq!(entry["result"], expected, "{args:?}: {entry}");
-                    assert_eq!(entry["code"].as_str(), code, "{args:?}: {entry}");
-                } else {
-                    assert_eq!(entry["result"], "pass", "{args:?}: {entry}");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_script_refuses_a_missing_repeated_or_unknown_job_and_admits_each_job_once() {
-    let all = ["lane=success", "multiverse=success", "postgres-18=success"];
-    for args in [
-        &[][..],
-        &["multiverse=success", "postgres-18=success"][..],
-        &["lane=success", "postgres-18=success"][..],
-        &["lane=success", "multiverse=success"][..],
-        &[&all[..], &["lane=success"]].concat()[..],
-        &[&all[..], &["postgres-18=failure"]].concat()[..],
-        &[&all[..], &["advisories=success"]].concat()[..],
-        &["lane=done", "multiverse=success", "postgres-18=success"][..],
-        &["lane=success", "multiverse=done", "postgres-18=success"][..],
-        &["lane=success", "multiverse=success", "postgres-18="][..],
-    ] {
-        let output = script(args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
-        assert!(!output.stderr.is_empty(), "{args:?}: {output:?}");
-    }
-    for args in [
-        &all[..],
-        &[
-            "postgres-18=cancelled",
-            "multiverse=skipped",
-            "lane=failure",
-        ][..],
-    ] {
-        let output = script(args);
-        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
-    }
 }
 
 /// Returns the binding of `rule` in rust-standards.toml.

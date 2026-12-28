@@ -37,8 +37,8 @@ env:
 jobs:
   # The lane also runs on the daily schedule, so the scheduled run, whose
   # report the compliance page reads until the next push to main, judges
-  # the crumbkit rules and the case of the suite `gates` that
-  # scripts/compliance-results.sh maps onto this job's result.
+  # the rules and the case of the suite `gates` that this job's `[[job]]` in
+  # standards.toml lists.
   lane:
     permissions:
       contents: read # actions/checkout reads the repository.
@@ -429,43 +429,6 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
 
-  # The results file of the crumbkit rules that the `lane` and
-  # `multiverse` jobs check and of the suite `gates`, whose cases are
-  # `lane`, `multiverse` and `postgres-18`. scripts/compliance-results.sh
-  # writes it from the jobs' results, and `compliance` reports with it. It
-  # runs when a job fails too, so a failing job fails its rules and the
-  # suite on the page. The results reach the script through env, so no
-  # expression is interpolated into a shell command.
-  results:
-    needs: [lane, multiverse, postgres-18]
-    if: >-
-      !cancelled()
-      && github.event_name != 'pull_request'
-      && github.event_name != 'merge_group'
-      && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read # actions/checkout reads the repository.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: results
-        env:
-          LANE: ${{ needs.lane.result }}
-          MULTIVERSE: ${{ needs.multiverse.result }}
-          POSTGRES_18: ${{ needs.postgres-18.result }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/results"
-          sh scripts/compliance-results.sh \
-            "lane=$LANE" "multiverse=$MULTIVERSE" "postgres-18=$POSTGRES_18" > "$RUNNER_TEMP/results/lanes.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: compliance-results
-          path: ${{ runner.temp }}/results/lanes.json
-          if-no-files-found: error
-
   # trew's judgement of the rules that the indexes in standards/ declare a
   # limit or a pin for, such as REPO-1's limit of 200 words on each
   # AGENTS.md (repo-standards.toml). The reusable workflow runs `trew
@@ -483,23 +446,29 @@ jobs:
 
   # trew's report of standards.toml, which compliance-site's
   # `github-artifact` source reads as the artifact `compliance`. The
-  # reusable workflow runs `trew validate` and `trew report` with the
-  # results file of the `results` job. `trew report` judges the
-  # language-version pin that standards/rust-standards.toml declares, and
-  # the crumbkit rules and the suite `gates` from the results file, and
-  # uploads the report. It runs after `results` in every run on main that
-  # is not a pull request or the merge queue: a push, a run started by
-  # hand on main and the daily schedule. When `results` fails, it does not
-  # run. compliance-site's fetch reads the newest finished run of ci.yml
-  # on main, so a scheduled run that uploaded nothing would make the
-  # column read no_report. Nothing waits for it. `trew report` exits with
-  # 0 whatever state the rules are in, so the job fails only when
-  # standards.toml, an index or the results file is invalid.
+  # reusable workflow runs `trew validate`, `trew results from-jobs` with
+  # GitHub's `needs`, which gives each id that the `[[job]]` entries of
+  # standards.toml list the result of its job, and `trew report`, which
+  # also judges the language-version pin that
+  # standards/rust-standards.toml declares, and uploads the report. It runs
+  # after the jobs it needs, whatever their results, in every run on main
+  # that is not a pull request or the merge queue: a push, a run started by
+  # hand on main and the daily schedule, so a failing job fails its rules
+  # and its case on the page. `file-size` is skipped in those runs and
+  # judges nothing. compliance-site's fetch reads the newest finished run of
+  # ci.yml on main, so a scheduled run that uploaded nothing would make the
+  # column read no_report. Nothing waits for it. `trew report` exits with 0
+  # whatever state the rules are in, so the job fails only when
+  # standards.toml, an index or the `needs` document is invalid.
   compliance:
-    needs: [results]
-    if: ${{ !cancelled() && needs.results.result == 'success' }}
+    needs: [lane, multiverse, postgres-18, file-size]
+    if: >-
+      !cancelled()
+      && github.event_name != 'pull_request'
+      && github.event_name != 'merge_group'
+      && github.ref == 'refs/heads/main'
     permissions:
       contents: read # The reusable workflow's actions/checkout reads the repository.
     uses: crumbkit/trew/.github/workflows/compliance.yml@16e6aa0a8a2824a3da36bc54a9dad624fff3eac2 # v0.9.0
     with:
-      results-artifact: compliance-results
+      needs: ${{ toJSON(needs) }}
