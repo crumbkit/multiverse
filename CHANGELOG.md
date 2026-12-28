@@ -17,15 +17,20 @@ workspace may need to act on.
   - The first line of the result names the workspace.
   - These give a warning too, so the archive asks: a file that a restore would
     write with other bytes, because git converts it, or could, because a filter
-    applies to it; a changed or untracked file with stricter permissions than a
-    new one; and each `remote.*` and `branch.*` key and each rule of
-    `info/attributes` that a restored clone would lack.
+    applies to it; an ignored `.gitattributes` above an uncommitted file; a
+    changed or untracked file with stricter permissions than a new one; contents
+    of Git LFS in the clone; and each configuration key and each rule of
+    `info/attributes` that a restored checkout would lack. A branch that tracks
+    the branch of its own name on `origin` gives none.
+  - The archive does not record an upstream whose address holds a user name or a
+    password, and warns that the restored branch has none.
   - mxv compares each checkout with its plan again once it has moved it aside,
     also with `--yes` and in a sweep. A hook, a configuration value, a linked
     worktree or a file as above that appeared meanwhile makes it put the checkout
     back and refuse.
   - multiverse: `VolumesAsked::as_planned`, `FindsRewritten`, `Rewritten`
-    and the fields `attributes` and `digest` of `LocalNames` are new.
+    and the fields `attributes`, `digest`, `lfs_objects` and `hides_upstream` of
+    `LocalNames` are new.
 - `mxv archive NAME` and `mxv status NAME` take the workspace as a word, as `-w
   NAME` does.
 - `mxv new NAME REPO... --no-sweep` takes each further word as a `--repo`, and

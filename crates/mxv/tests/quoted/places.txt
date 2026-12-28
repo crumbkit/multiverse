@@ -10,7 +10,9 @@ multiverse/src/archive/admit/largest.rs | item | 2 | directory
 multiverse/src/archive/admit/largest.rs | item | 1 | folder
 multiverse/src/archive/admit/largest.rs | item | 1 | path
 multiverse/src/archive/admit/not_restored.rs | value | 1 | count
+multiverse/src/archive/admit/not_restored.rs | words | 2 | kind
 multiverse/src/archive/admit/not_restored.rs | number | 1 | more
+multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&late)
 multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&rewritten.converted)
 multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&rewritten.filtered)
 multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&self.stricter)
@@ -215,7 +217,7 @@ multiverse/src/git/concealed.rs | name | 1 | name
 multiverse/src/git/concealed.rs | value | 2 | path
 multiverse/src/git/concealed.rs | value | 2 | prefix
 multiverse/src/git/concealed.rs | value | 1 | submodule
-multiverse/src/git/concealed/clone_state.rs | value | 2 | branch
+multiverse/src/git/concealed/clone_state.rs | value | 4 | branch
 multiverse/src/git/concealed/rewritten.rs | value | 1 | own.display()
 multiverse/src/git/concealed/index.rs | value | 1 | entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | key

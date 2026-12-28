@@ -3972,13 +3972,20 @@ These give a warning, which names the files, the names or the keys and never a
 value of the configuration:
 
 - a remote, a hook, a configuration key, an exclude rule or an attribute rule
-  that exists only in the clone, and a worktree made from it. The upstream of the
-  workspace's own branch, and the marks that the GitHub CLI and editors write,
-  give none;
-- a changed or untracked file that git would write with other bytes, because an
-  attribute or the configuration converts its line endings, its `$Id$` text or
+  that exists only in the clone, a worktree made from it, and a configuration key
+  that exists only in a worktree. The upstream of the branch that is checked out,
+  any branch that tracks the branch of its own name on `origin`, and the marks
+  that the GitHub CLI and editors write give none;
+- an upstream whose address holds a user name or a password, which the archive
+  does not record;
+- contents of Git LFS in the clone, because those that were never pushed are
+  deleted with it;
+- a file, also an unchanged one, that git would write with other bytes, because
+  an attribute or the configuration converts its line endings, its `$Id$` text or
   its encoding. mxv compares the bytes, so a file that comes back the same gives
   none;
+- an ignored `.gitattributes` above an uncommitted file, because a restore writes
+  it after that file;
 - a file to which a filter applies that the git configuration defines, such as a
   Git LFS file, also when it is unchanged. mxv does not run the filter;
 - a changed or untracked file with stricter permissions than a new file gets,
@@ -3992,10 +3999,22 @@ that it goes. mxv compares each checkout with its plan again once it has moved i
 aside, also with `--yes`, and puts it back and refuses with
 `mxv::archive::source_changed` when it holds something new.
 
-No warning names these known limits: an empty directory that git does not ignore
-does not come back, a commit that only a branch's reflog holds, such as one that
-`git reset --hard` gave up, is deleted with the clone, and so are the logs of the
-workspace's units. When a question is due and no person can answer it, the command
+No warning names these known limits:
+
+- An empty directory that git does not ignore does not come back.
+- A commit that only a branch's reflog holds, such as one that `git reset --hard`
+  gave up, is deleted with the clone, and so are the logs of the workspace's
+  units.
+- A committed, unchanged file with stricter permissions than a new one comes back
+  with those of a new one, and so does a directory.
+- The marks assume-unchanged and skip-worktree do not come back.
+- mxv does not name a file whose name is not UTF-8.
+- The conflict resolutions that `git rerere` recorded are deleted with the clone.
+- The `info/sparse-checkout` of a worktree does not come back.
+- A restored clone lacks the upstream of a branch that was not checked out. The
+  next `git switch` or `git push -u` sets it again.
+
+When a question is due and no person can answer it, the command
 fails with `mxv::confirmation::needs_yes` and changes nothing. A dry run says
 whether the command would ask, and `would_ask` says it in the JSON.
 
