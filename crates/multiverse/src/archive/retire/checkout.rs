@@ -25,8 +25,11 @@ pub(super) struct Retiring<'a> {
     pub(super) sources: &'a [IgnoredSource],
     /// The ignored entries that the record and the tar keep of the checkout.
     pub(super) kept: &'a [IgnoredEntry],
-    /// What the plan says that a restore would not bring back as it was.
-    pub(super) not_restored: &'a NotRestored,
+    /// The archives, below whose data the files are compared.
+    pub(super) archives: &'a Archives,
+    /// What the plan says that a restore would not bring back as it was, or
+    /// `None` when it says nothing of the checkout.
+    pub(super) not_restored: Option<&'a NotRestored>,
 }
 
 impl Retiring<'_> {
@@ -132,7 +135,6 @@ impl<B: Backend> Workspaces<B> {
     /// `index`.
     pub(super) fn retire(
         &self,
-        archives: &Archives,
         removal: &Removal,
         planned: &CheckoutRemoval,
         archived: &ArchivedCheckout,
@@ -167,8 +169,10 @@ impl<B: Backend> Workspaces<B> {
                 let mut differences = admitted.differences(&moved);
                 differences.extend(self.kept_work_differences(&held, archived, &moved)?);
                 differences.extend(retiring.ignored_differences(&held)?);
-                let now = self.not_restored(archives, planned, &held, retiring.left_out)?;
-                differences.extend(retiring.not_restored.gained(&now));
+                let now =
+                    self.not_restored(retiring.archives, planned, &held, retiring.left_out)?;
+                let known = retiring.not_restored.cloned().unwrap_or_default();
+                differences.extend(known.gained(&now));
                 Ok((differences, admitted.late_disposable(&moved)))
             });
         let (differences, late) = match compared {

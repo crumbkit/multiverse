@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::archive::admit::{ArchivePlan, ArchivePlanned, ArchiveRefusal, NotRestored};
+use crate::archive::admit::{ArchivePlan, ArchivePlanned, ArchiveRefusal};
 use crate::archive::root::Owner;
 use crate::archive::{
     Archive, ArchiveState, ArchivedCheckout, Archives, KeptWip, NO_HOST_ARCHIVE_VERSION,
@@ -205,21 +205,15 @@ impl<B: Backend> Workspaces<B> {
         host_files::keep(archives, &mut archive, &plan.removal.workspace)?;
         archives.write(&mut archive)?;
         (self.checkpoint)("host")?;
-        let nothing = NotRestored::default();
         let mut late = Vec::new();
         for (planned, archived) in retiring_in(&plan, &archive) {
             let folder = planned.checkout.name.as_str();
-            let kept: Vec<IgnoredEntry> = archive
-                .ignored
-                .iter()
-                .filter(|entry| entry.folder() == folder)
-                .cloned()
-                .collect();
+            let own = |entry: &&IgnoredEntry| entry.folder() == folder;
+            let kept: Vec<IgnoredEntry> = archive.ignored.iter().filter(own).cloned().collect();
             let Some(admitted) = admitted.get(folder) else {
                 continue;
             };
             let retired = self.retire(
-                archives,
                 &plan.removal,
                 planned,
                 archived,
@@ -228,7 +222,8 @@ impl<B: Backend> Workspaces<B> {
                     left_out: plan.left_out(folder),
                     sources: &plan.ignored_in(folder),
                     kept: &kept,
-                    not_restored: confirmed.not_restored.get(folder).unwrap_or(&nothing),
+                    archives,
+                    not_restored: confirmed.not_restored.get(folder),
                 },
                 &index,
             )?;
