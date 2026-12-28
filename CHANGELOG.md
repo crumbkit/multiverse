@@ -15,17 +15,27 @@ workspace may need to act on.
   - A dry run says whether the command would ask, in the text and in the new
     field `would_ask` of its JSON.
   - The first line of the result names the workspace.
-  - multiverse: `VolumesAsked::as_planned` is new.
+  - These give a warning too, so the archive asks: a file that a restore would
+    write with other bytes, because git converts it, or could, because a filter
+    applies to it; a changed or untracked file with stricter permissions than a
+    new one; and each `remote.*` and `branch.*` key and each rule of
+    `info/attributes` that a restored clone would lack.
+  - mxv compares each checkout with its plan again once it has moved it aside,
+    also with `--yes` and in a sweep. A hook, a configuration value, a linked
+    worktree or a file as above that appeared meanwhile makes it put the checkout
+    back and refuse.
+  - multiverse: `VolumesAsked::as_planned`, `FindsRewritten`, `Rewritten`
+    and the fields `attributes` and `digest` of `LocalNames` are new.
 - `mxv archive NAME` and `mxv status NAME` take the workspace as a word, as `-w
   NAME` does.
-- `mxv new NAME REPO...` takes each further word as a `--repo`, with
-  `--no-sweep` or `--dry-run`: a directory, an origin, or the name of the one
+- `mxv new NAME REPO... --no-sweep` takes each further word as a `--repo`, and
+  so does a `--dry-run`: a directory, an origin, or the name of the one
   repository of that name that mxv has fetched. A word that names none or
   several is refused as before. Without either flag the line is refused as
   before, because it would sweep.
-  - The new field `origins` of `mxv new --json`, and a note, name the origin of
-    each checkout that such a name chose. `mxv add --json` has the field too, and
-    it is null there.
+  - The new field `origins` of `mxv new --json`, and a note, name the repository
+    of each checkout that a name or a directory chose. `mxv add --json` has the
+    field too, and it is null there.
 - `mxv remove` that ignored files, uncommitted changes, unpushed commits or
   stash entries stop offers `mxv archive --workspace NAME` as its first step,
   when that archive would run without a question. What it deletes is unchanged.

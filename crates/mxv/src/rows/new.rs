@@ -44,10 +44,10 @@ pub(crate) struct NewRow {
     /// checked that one exists or that it can be fetched, and `base` is
     /// empty in its entry of `checkouts`. Null on any other run.
     unchecked: Option<Vec<String>>,
-    /// The origin of each checkout whose repository `new` got by the name of
-    /// one that mxv has fetched, with the checkout's name in front, such as
-    /// `app: github.com/acme/app` for `mxv new triage app`, or null when
-    /// the command line gave each path or origin itself.
+    /// The repository of each checkout that `new` got from a word that is no
+    /// origin, with the checkout's name in front, such as
+    /// `app: github.com/acme/app` for the word `app`: its origin, or its path
+    /// when it has none. Null when there is no such word.
     origins: Option<Vec<String>>,
     /// The sentences, joined with `; `, for each template that `new`
     /// skipped because it cannot use it, and for each table of the copied

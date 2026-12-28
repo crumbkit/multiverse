@@ -89,9 +89,9 @@ pub(crate) fn archive(
     let uncommitted = plan.uncommitted.clone();
     let mut warnings = plan.warnings.clone();
     // Under the lock, the library plans again and archives only what the
-    // question named, or, when nothing was asked, only a plan that still
-    // holds nothing to ask about. An archive that keeps units may stop none, so a unit
-    // that runs by then makes it refuse.
+    // question named, or, when nothing was asked, only a plan that still holds
+    // nothing to ask about. An archive that keeps units may stop none, so a
+    // unit that runs by then makes it refuse.
     let running = if args.keeps_units {
         Vec::new()
     } else {
@@ -179,8 +179,12 @@ fn finish_stopped(
     if !volumes.is_empty() {
         args.confirm(output, &finish_question(&archive.name, &volumes))?;
     }
+    let mut allowed = VolumesAsked::new(volumes);
+    if !args.answered() {
+        allowed = allowed.as_planned(args.delete_volumes);
+    }
     match lifecycle
-        .finish(archive, &VolumesAsked::new(volumes))
+        .finish(archive, &allowed)
         .map_err(MxvFailure::from)?
     {
         Finished::Done(done) => finished(environment, &archive.name, *done, served),

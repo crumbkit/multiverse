@@ -111,6 +111,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if asked.planned_only && gained(&confirmed, &plan) {
             return Ok(Archived::Changed);
         }
+        // The checkouts are compared with this plan once they have moved, so
+        // what appears after it ends the archive.
+        confirmed.not_restored = plan.not_restored;
         let workspace = plan.removal.workspace;
         if workspace.id != confirmed.removal.workspace.id
             || !allows(confirmed.earlier.as_ref(), plan.earlier.as_ref())
@@ -231,7 +234,8 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// files and, when `asked` names docker volumes, the volumes of the
     /// archive, and then marks `archive` finished. It returns `None` and
     /// deletes nothing when docker holds a volume of the archive that
-    /// `asked` did not name. With no volume asked, it reads no volume.
+    /// `asked` did not name. With no volume asked and no
+    /// [`VolumesAsked::as_planned`] for every volume, it reads no volume.
     ///
     /// # Errors
     ///
@@ -246,20 +250,19 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         asked: &VolumesAsked,
     ) -> Result<Option<Finish>, Error> {
         lock.check(&archive.name)?;
-        let volumes = match archive
-            .workspace_id
-            .as_ref()
-            .filter(|_| archive.containers_ran && !asked.volumes.is_empty())
-        {
-            Some(id) => {
-                let volumes = self.runs.archived_volumes(id)?;
-                if unnamed(&volumes, &asked.volumes) {
-                    return Ok(None);
+        let volumes =
+            match archive.workspace_id.as_ref().filter(|_| {
+                archive.containers_ran && (asked.every_volume || !asked.volumes.is_empty())
+            }) {
+                Some(id) => {
+                    let volumes = self.runs.archived_volumes(id)?;
+                    if unnamed(&volumes, &asked.volumes) {
+                        return Ok(None);
+                    }
+                    Some(volumes)
                 }
-                Some(volumes)
-            }
-            None => None,
-        };
+                None => None,
+            };
         self.finish_archive(archive, volumes).map(Some)
     }
 

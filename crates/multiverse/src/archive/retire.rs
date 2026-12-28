@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::archive::admit::{ArchivePlan, ArchivePlanned, ArchiveRefusal};
+use crate::archive::admit::{ArchivePlan, ArchivePlanned, ArchiveRefusal, NotRestored};
 use crate::archive::root::Owner;
 use crate::archive::{
     Archive, ArchiveState, ArchivedCheckout, Archives, KeptWip, NO_HOST_ARCHIVE_VERSION,
@@ -205,6 +205,7 @@ impl<B: Backend> Workspaces<B> {
         host_files::keep(archives, &mut archive, &plan.removal.workspace)?;
         archives.write(&mut archive)?;
         (self.checkpoint)("host")?;
+        let nothing = NotRestored::default();
         let mut late = Vec::new();
         for (planned, archived) in retiring_in(&plan, &archive) {
             let folder = planned.checkout.name.as_str();
@@ -218,6 +219,7 @@ impl<B: Backend> Workspaces<B> {
                 continue;
             };
             let retired = self.retire(
+                archives,
                 &plan.removal,
                 planned,
                 archived,
@@ -226,6 +228,7 @@ impl<B: Backend> Workspaces<B> {
                     left_out: plan.left_out(folder),
                     sources: &plan.ignored_in(folder),
                     kept: &kept,
+                    not_restored: confirmed.not_restored.get(folder).unwrap_or(&nothing),
                 },
                 &index,
             )?;

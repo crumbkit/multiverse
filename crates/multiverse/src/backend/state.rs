@@ -180,11 +180,18 @@ pub struct LocalNames {
     /// Each hook in the clone's git directory.
     pub hooks: Vec<String>,
     /// The name of each key of the clone's own configuration that a new
-    /// clone does not write. The values may be secrets, so they stay out.
+    /// clone does not write with the same value. The values may be secrets,
+    /// so they stay out. A key of a remote in `remotes`, and a mark that a
+    /// tool writes for itself, are left out.
     pub config: Vec<String>,
     /// Each rule of the clone's `info/exclude` that the person's repository
     /// does not hold, which is where a rebuilt clone takes its rules from.
     pub excludes: Vec<String>,
+    /// Each rule of the clone's own `info/attributes`.
+    pub attributes: Vec<String>,
+    /// The digest of the values of the clone's own configuration and of the
+    /// bytes of its hooks, for telling whether one changed.
+    pub digest: String,
 }
 
 /// The changes in a checkout that removing it would delete.

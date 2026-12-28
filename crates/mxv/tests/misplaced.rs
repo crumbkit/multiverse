@@ -752,16 +752,35 @@ fn a_word_that_names_one_repository_makes_the_workspace_and_the_result_names_its
         assert!(setup.root().join("mxv/two").join(name).is_dir());
     }
 
-    // The caller gave the origin or the directory, so mxv chose none.
+    // The word is the origin, so there is nothing to name.
     let row = setup.made(&["three", "github.com/acme/widget"]);
     assert_eq!(row["origins"], Value::Null);
     let origin = setup.root().join("origins/acme/widget.git");
     let origin = origin.display().to_string();
     git(&setup.here(), &["clone", "--quiet", &origin, "gadget"]);
     let row = setup.made(&["four", "gadget"]);
-    assert_eq!(row["origins"], Value::Null, "the directory comes first");
+    // The directory comes before the mirror of that name, and the result names
+    // the repository that it is.
+    assert_eq!(row["origins"], json!([format!("gadget: {origin}")]));
     let (_, origin) = setup.checkout("four/gadget");
     assert!(origin.contains("acme/widget"), "{origin}");
+}
+
+#[test]
+fn a_directory_in_a_repository_names_the_repository_around_it() {
+    let setup = Setup::fetched(&["acme/widget", "acme/docs"]);
+    let origin = setup.root().join("origins/acme/widget.git");
+    let origin = origin.display().to_string();
+    let here = setup.here();
+    git(
+        &setup.root(),
+        &["clone", "--quiet", &origin, here.to_str().unwrap()],
+    );
+    fs::create_dir(here.join("docs")).unwrap();
+    let ran = setup.ran(&["new", "one", "docs", "--no-sweep"]);
+    assert_eq!(ran.exit, 0, "{}", ran.stderr);
+    let note = format!("note: the checkout \"here\" is of {origin:?}\n");
+    assert!(ran.stderr.contains(&note), "{}", ran.stderr);
 }
 
 #[test]

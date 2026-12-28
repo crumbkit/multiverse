@@ -5,7 +5,6 @@ use std::path::Path;
 use crate::archive::{ArchiveId, ArchivedCheckout, ArchivedOrigin, Kept, KeptStash, pin_ref};
 use crate::backend::{Backend, Head, RefHolder};
 use crate::error::Error;
-use crate::printable::{each_in_quotes, in_quotes};
 use crate::record::WorkspaceKind;
 use crate::workspaces::{CheckoutRemoval, Workspaces};
 
@@ -76,40 +75,6 @@ impl<B: Backend> Workspaces<B> {
             &self.host,
         )?;
         Ok(kept)
-    }
-
-    /// Returns a warning for each kind of thing in the clone that `planned`
-    /// retires which neither the archive keeps nor a rebuilt clone has.
-    pub(super) fn unkept_names(&self, planned: &CheckoutRemoval) -> Result<Vec<String>, Error> {
-        let checkout = &planned.checkout;
-        if checkout.made.is_worktree() {
-            return Ok(Vec::new());
-        }
-        let names = self
-            .backend
-            .local_names(&checkout.path, checkout.working_source())?;
-        let mut warnings: Vec<String> = [
-            ("remotes", names.remotes),
-            ("hooks", names.hooks),
-            ("configuration keys", names.config),
-            ("exclude rules", names.excludes),
-        ]
-        .into_iter()
-        .filter(|(_, listed)| !listed.is_empty())
-        .map(|(what, listed)| {
-            format!(
-                "the restored clone {} will not have the {what} {}, which exist only in this clone",
-                in_quotes(&checkout.name),
-                each_in_quotes(&listed, ", ")
-            )
-        })
-        .collect();
-        warnings.extend(names.worktrees.iter().map(|worktree| {
-            format!(
-                "the worktree {worktree} was made from the clone {}, and it stops working when mxv deletes the clone", in_quotes(&checkout.name), worktree = in_quotes(&worktree)
-            )
-        }));
-        Ok(warnings)
     }
 
     /// Returns the record of the checkout that `planned` retires, at

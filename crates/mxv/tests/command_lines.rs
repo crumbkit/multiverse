@@ -37,6 +37,8 @@ const PLACEHOLDERS: &[(&str, &str)] = &[
     ("<command>", "list"),
     ("<SIZE>", "4GiB"),
     ("<TOPIC>", "exit-codes"),
+    // mxv looks a word for a repository up, and an origin needs no lookup.
+    ("REPO", "github.com/acme/app"),
 ];
 
 /// What a text may leave out of a command line that it only mentions, such
@@ -269,6 +271,8 @@ fn the_check_refuses_what_clap_accepts_and_mxv_does_not() {
         ("mxv remove --long --fields name", "required"),
         ("mxv status --colour", "--colour"),
         ("mxv statsu", "statsu"),
+        ("mxv new NAME REPO", "github.com/acme/app"),
+        ("mxv new NAME app --no-sweep", "app"),
     ] {
         let message = problem(line).unwrap_or_else(|| panic!("mxv accepts `{line}`"));
         assert!(message.contains(why), "`{line}`: {message}");
@@ -279,6 +283,8 @@ fn the_check_refuses_what_clap_accepts_and_mxv_does_not() {
         "mxv up [UNIT]...",
         "mxv exec UNIT",
         "mxv <command> --help",
+        "mxv new NAME REPO... --no-sweep",
+        "mxv new NAME REPO --dry-run",
     ] {
         assert_eq!(problem(line), None, "{line}");
     }

@@ -114,6 +114,12 @@ impl Archives {
         self.data.join(id.as_str())
     }
 
+    /// Returns the path of the directory `name` beside the data directories,
+    /// for files that a run compares and deletes. The data can be private.
+    pub(in crate::archive) fn scratch(&self, name: &str) -> PathBuf {
+        self.data.join(name)
+    }
+
     /// Returns the record of the archive of `name`, or `None` when no
     /// archive has the name.
     ///

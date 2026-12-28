@@ -265,6 +265,44 @@ fn a_removal_that_work_stops_offers_the_archive_that_keeps_it_and_a_restore_brin
 }
 
 #[test]
+fn the_archive_step_keeps_the_work_of_a_worktree() {
+    let setup = Setup::of(Kind::Worktree);
+    write(&setup.checkout().join("notes.md"), "mine\n");
+    let before = held(&setup);
+    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
+    assert_eq!(line(&steps[0]), ARCHIVE);
+    let (exit, document) = setup.run(&["archive", "--workspace", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    setup.done(&["restore", "triage", "--yes"]);
+    assert_eq!(held(&setup), before);
+}
+
+#[test]
+fn the_archive_step_keeps_the_work_of_every_checkout() {
+    let setup = Setup::new();
+    let web = setup.workspace().join("web");
+    setup.done(&["add", "-w", "triage", "--repo", "app", "--as", "web"]);
+    write(&setup.checkout().join("notes.md"), "mine\n");
+    write(&web.join("local.txt"), "only here\n");
+    git(&web, &["add", "local.txt"]);
+    git(&web, &["commit", "--quiet", "-m", "Local"]);
+    let commit = git(&web, &["rev-parse", "HEAD"]);
+    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
+    assert_eq!(line(&steps[0]), ARCHIVE);
+    let (exit, document) = setup.run(&["archive", "--workspace", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    setup.done(&["restore", "triage", "--yes"]);
+    let notes = fs::read_to_string(setup.checkout().join("notes.md")).unwrap();
+    assert_eq!(notes, "mine\n");
+    assert_eq!(git(&web, &["rev-parse", "HEAD"]), commit);
+
+    // One checkout that the archive would ask about takes the step away.
+    write(&web.join(".git/hooks/pre-push"), "#!/bin/sh\n");
+    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
+    assert_eq!(line(&steps[0]), "retry");
+}
+
+#[test]
 fn a_dry_run_of_a_removal_that_work_stops_offers_the_dry_run_of_the_archive() {
     let setup = Setup::new();
     ignore_env(&setup);

@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::archive::admit::{ArchiveRefusal, DeclaredPaths, EarlierArchive, TestOutput};
+use crate::archive::admit::{
+    ArchiveRefusal, DeclaredPaths, EarlierArchive, NotRestored, TestOutput,
+};
 use crate::archive::ignored::{self, IgnoredEntry, IgnoredKind, IgnoredSource};
 use crate::archive::record::now;
 use crate::archive::root::{RootEntry, RootKind, Scanned};
@@ -134,6 +136,10 @@ pub struct ArchivePlan {
     /// an origin that could not be fetched, and what the archive loses
     /// without refusing, such as a clone's hooks.
     pub warnings: Vec<String>,
+    /// What a restore would not bring back as it was of each checkout, by
+    /// folder, which the warnings name and which the archive compares with the
+    /// checkout once it has moved it.
+    pub(crate) not_restored: BTreeMap<String, NotRestored>,
     /// The state that the archive's record starts in, which
     /// [`record_start`] took from `resuming`.
     pub(super) start: RecordStart,

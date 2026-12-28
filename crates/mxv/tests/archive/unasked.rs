@@ -139,6 +139,79 @@ fn an_archive_asks_before_it_stops_a_unit() {
     assert_eq!(exit, 0, "{document}");
 }
 
+/// Commits a change in the checkout of `setup`, pushes it with an upstream, and
+/// writes the marks that the GitHub CLI and editors leave.
+fn work_as_usual(setup: &Setup) {
+    let checkout = setup.checkout();
+    setup.commit_locally();
+    git(&checkout, &["push", "--quiet", "-u", "origin", "HEAD"]);
+    let branch = git(&checkout, &["branch", "--show-current"]);
+    let mark = |name: &str| format!("branch.{}.{name}", branch.trim());
+    for (key, value) in [
+        ("remote.origin.gh-resolved".to_owned(), "base"),
+        (mark("gh-merge-base"), "main"),
+        (mark("vscode-merge-base"), "origin/main"),
+        (mark("github-pr-owner-number"), "acme#app#7"),
+    ] {
+        git(&checkout, &["config", &key, value]);
+    }
+}
+
+#[test]
+fn an_ordinary_workspace_on_a_new_or_an_existing_branch_is_archived_without_a_question() {
+    for start in [&[][..], &["--branch", "topic"][..], &["--pr", "7"][..]] {
+        let setup = Setup::new();
+        let source = setup.root().join("app");
+        git(&source, &["switch", "--quiet", "-c", "topic"]);
+        git(
+            &source,
+            &["commit", "--quiet", "--allow-empty", "-m", "Topic"],
+        );
+        git(
+            &source,
+            &[
+                "push",
+                "--quiet",
+                "origin",
+                "HEAD:refs/heads/topic",
+                "HEAD:refs/pull/7/head",
+            ],
+        );
+        git(&source, &["switch", "--quiet", "main"]);
+        let (exit, document) = setup.run(&["remove", "triage", "--yes"]);
+        assert_eq!(exit, 0, "{document}");
+        let new = [&["new", "triage", "--repo", "app"], start].concat();
+        let (exit, document) = setup.run(&new);
+        assert_eq!(exit, 0, "{start:?}: {document}");
+        work_as_usual(&setup);
+        write(&setup.checkout().join("notes.txt"), "mine\n");
+
+        let (exit, document) = setup.run(ARCHIVE);
+
+        assert_eq!(exit, 0, "{start:?}: {document}");
+        assert_eq!(document["data"]["warnings"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn an_archive_asks_about_a_file_that_a_restore_would_write_otherwise() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let setup = Setup::new();
+    let checkout = setup.checkout();
+    write(&checkout.join(".gitattributes"), "* text=auto\n");
+    git(&checkout, &["add", ".gitattributes"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Attributes"]);
+    let notes = checkout.join("notes.txt");
+    write(&notes, "one\r\n");
+    asks(&setup, &[]);
+    write(&notes, "one\n");
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
+    asks(&setup, &[]);
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o644)).unwrap();
+    let (exit, document) = setup.run(ARCHIVE);
+    assert_eq!(exit, 0, "{document}");
+}
+
 /// Returns a fake docker that holds `volumes` of the workspace, whose
 /// containers ran, and `extra` from the second listing on.
 fn docker(setup: &Setup, volumes: &[&str], extra: Option<&str>) -> FakeDocker {

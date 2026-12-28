@@ -111,7 +111,7 @@ the listed repositories nothing: each is read as its own `mxv.toml`, as after
   sweep before it still contacts the origins of the workspaces that you have,
   unless you give `--no-sweep`.
 
-`mxv new NAME REPO...` takes each further word in place of a `--repo`, when the
+`mxv new NAME REPO... --no-sweep` takes each further word in place of a `--repo`, when the
 line has no `--repo` and no `--from`: a directory in a git repository, an
 origin, or the last part of the origin of a repository that mxv has fetched,
 such as `app` for `github.com/acme/app`. A `--as`, `--branch` or `--pr` applies
@@ -3966,13 +3966,36 @@ does not undo, or that you may not expect:
 - it loses something with `--force`;
 - it deletes a docker volume with `--delete-volumes`;
 - it stops a unit that runs;
-- it has a warning, such as a hook that exists only in the clone.
+- it has a warning, because a restore would not bring something back as it was.
+
+These give a warning, which names the files, the names or the keys and never a
+value of the configuration:
+
+- a remote, a hook, a configuration key, an exclude rule or an attribute rule
+  that exists only in the clone, and a worktree made from it. The upstream of the
+  workspace's own branch, and the marks that the GitHub CLI and editors write,
+  give none;
+- a changed or untracked file that git would write with other bytes, because an
+  attribute or the configuration converts its line endings, its `$Id$` text or
+  its encoding. mxv compares the bytes, so a file that comes back the same gives
+  none;
+- a file to which a filter applies that the git configuration defines, such as a
+  Git LFS file, also when it is unchanged. mxv does not run the filter;
+- a changed or untracked file with stricter permissions than a new file gets,
+  such as 0600.
 
 Otherwise it archives the workspace at once, for a person at a terminal and for
 an agent. Uncommitted work, ignored files, stashes and unpushed commits need no
 question, because the archive keeps them and `mxv restore NAME` puts them back.
 An archive that asked nothing keeps browser-test output, because nobody was told
-that it goes. When a question is due and no person can answer it, the command
+that it goes. mxv compares each checkout with its plan again once it has moved it
+aside, also with `--yes`, and puts it back and refuses with
+`mxv::archive::source_changed` when it holds something new.
+
+No warning names these known limits: an empty directory that git does not ignore
+does not come back, a commit that only a branch's reflog holds, such as one that
+`git reset --hard` gave up, is deleted with the clone, and so are the logs of the
+workspace's units. When a question is due and no person can answer it, the command
 fails with `mxv::confirmation::needs_yes` and changes nothing. A dry run says
 whether the command would ask, and `would_ask` says it in the JSON.
 

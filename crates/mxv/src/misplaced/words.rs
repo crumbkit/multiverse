@@ -8,7 +8,7 @@ use clap::builder::StyledStr;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 
 use super::MIRRORS;
-use super::repository::Named;
+use super::repository::{self, Named};
 use crate::cli::{Cli, RepoArg};
 
 /// Returns the repository of each of `words`, with its place on the command
@@ -49,7 +49,9 @@ fn usage() -> Option<StyledStr> {
 /// Returns the repository of each of `words`, or `None` unless each names
 /// exactly one.
 fn named(words: Vec<(usize, PathBuf)>) -> Option<Vec<(usize, RepoArg)>> {
-    let mirrors = MIRRORS.with_borrow(Clone::clone)?;
+    // Without the directory of the mirrors, a word can still be a directory or an
+    // origin.
+    let mirrors = MIRRORS.with_borrow(Clone::clone).unwrap_or_default();
     let mut parts = Vec::new();
     for (place, word) in words {
         let word = word.to_str()?;
@@ -59,10 +61,16 @@ fn named(words: Vec<(usize, PathBuf)>) -> Option<Vec<(usize, RepoArg)>> {
         *place = 0;
     }
     let repositories = parts.into_iter().map(|(place, part)| {
-        let Named::One(value) = Named::of(Path::new(&part), &mirrors)? else {
+        let word = Path::new(&part);
+        let Named::One(value) = Named::of(word, &mirrors)? else {
             return None;
         };
-        Some((place, RepoArg::meant(&part, value)))
+        let origin = if value == part {
+            repository::of_directory(word)
+        } else {
+            Some(value.clone())
+        };
+        Some((place, RepoArg::meant(value, origin)))
     });
     repositories.collect()
 }

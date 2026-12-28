@@ -3183,6 +3183,18 @@ fn finishing_an_archive_without_volumes_asks_nothing() {
         docker.logged()
     );
 
+    // A volume that docker gains after the listing was not named, so it ends
+    // the finish.
+    let setup = Setup::new();
+    let id = setup.retired_with_containers();
+    let state = setup.root().join("state/mxv");
+    let docker = FakeDocker::new(&setup.root(), &state, &id, &[], Some("search"));
+    let deletes = ["archive", "-w", "triage", "--delete-volumes"];
+    let (exit, document) = setup.run_with_docker(&docker, &deletes);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::archive::changed", "{document}");
+    assert!(!docker.logged().contains("volume rm"));
+
     // With `--delete-volumes` and no volume to delete, nothing needs a yes.
     let setup = Setup::new();
     setup.archive();

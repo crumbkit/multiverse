@@ -61,9 +61,9 @@ pub(crate) struct RepoArg {
     pub(crate) folder: Option<String>,
     /// The branch to start on, when a `--branch` or `--pr` names one.
     pub(crate) start: Option<StartArg>,
-    /// The origin that a short name stands for, such as
-    /// `github.com/acme/widget` for the word `widget`, or `None` when the
-    /// caller gave the path or the origin itself.
+    /// The repository that a word of the command line stands for, such as
+    /// `github.com/acme/widget` for the word `widget`: its origin, or its path
+    /// when it has none. `None` for a `--repo` and for a word that is an origin.
     pub(crate) origin: Option<String>,
 }
 
@@ -78,11 +78,11 @@ impl RepoArg {
         }
     }
 
-    /// Returns the repository that `word` means, which `--repo` takes as
-    /// `value`. mxv chose the origin when the two differ.
-    pub(crate) fn meant(word: &str, value: String) -> Self {
+    /// Returns the repository that a word means, which `--repo` takes as
+    /// `value`, and which `origin` names when the word itself does not.
+    pub(crate) fn meant(value: String, origin: Option<String>) -> Self {
         Self {
-            origin: (value != word).then(|| value.clone()),
+            origin,
             ..Self::of(PathBuf::from(value))
         }
     }
@@ -185,7 +185,7 @@ impl clap::Args for Repos {
                     .value_parser(clap::value_parser!(PathBuf))
                     .num_args(0..)
                     .conflicts_with_all(["repo", "from"])
-                    .help("A repository, in place of --repo")
+                    .help("In place of --repo")
                     .long_help("Each repository, in place of a --repo: a directory in a git repository, an origin, or the last part of the origin of one repository that mxv has fetched, such as app for github.com/acme/app. mxv refuses a word that names no repository or several. The words need --no-sweep or --dry-run, so that they archive no merged workspace"),
             )
             .arg(
@@ -197,7 +197,7 @@ impl clap::Args for Repos {
                     .value_delimiter(',')
                     .required_unless_present_any(["from", "words"])
                     .help("A path or origin such as github.com/acme/app; repeatable")
-                    .long_help("A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it or --from. Repeat it or use commas"),
+                    .long_help("A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it, a REPO or --from. Repeat it or use commas"),
             )
             .arg(
                 clap::Arg::new("as")
@@ -205,16 +205,16 @@ impl clap::Args for Repos {
                     .value_name("FOLDER")
                     .action(clap::ArgAction::Append)
                     .value_delimiter(',')
-                    .help("The folder of the --repo before it")
-                    .long_help("The folder of the --repo before it, by default the repository's name"),
+                    .help("The folder of the repository before it")
+                    .long_help("The folder of the --repo or REPO before it, by default the repository's name. It applies to a lone REPO wherever that stands"),
             )
             .arg(
                 clap::Arg::new("branch")
                     .long("branch")
                     .value_name("BRANCH")
                     .action(clap::ArgAction::Append)
-                    .help("Start on an existing branch of the --repo before it")
-                    .long_help("Start on this branch of the origin of the --repo before it, instead of on a new branch"),
+                    .help("Start the repository before it on this branch")
+                    .long_help("Start on this branch of the origin of the --repo or REPO before it, instead of on a new branch. It applies to a lone REPO wherever that stands"),
             )
             .arg(
                 clap::Arg::new("pr")
@@ -222,8 +222,8 @@ impl clap::Args for Repos {
                     .value_name("NUMBER")
                     .value_parser(clap::value_parser!(NonZeroU64))
                     .action(clap::ArgAction::Append)
-                    .help("Start on this pull request's branch")
-                    .long_help("Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it"),
+                    .help("Start the repository before it on this pull request")
+                    .long_help("Start on the branch of the origin at the head of this pull request of the --repo or REPO before it. It applies to a lone REPO wherever that stands. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it"),
             )
             .arg(
                 clap::Arg::new("from")

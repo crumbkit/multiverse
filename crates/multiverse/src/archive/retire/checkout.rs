@@ -5,8 +5,8 @@ use std::io;
 use std::path::Path;
 
 use super::snapshot::Snapshot;
-use crate::archive::admit::ArchiveRefusal;
-use crate::archive::{ArchivedCheckout, IgnoredEntry, IgnoredSource, ignored};
+use crate::archive::admit::{ArchiveRefusal, NotRestored};
+use crate::archive::{ArchivedCheckout, Archives, IgnoredEntry, IgnoredSource, ignored};
 use crate::backend::{Backend, RefHolder};
 use crate::error::Error;
 use crate::printable::in_quotes;
@@ -25,6 +25,8 @@ pub(super) struct Retiring<'a> {
     pub(super) sources: &'a [IgnoredSource],
     /// The ignored entries that the record and the tar keep of the checkout.
     pub(super) kept: &'a [IgnoredEntry],
+    /// What the plan says that a restore would not bring back as it was.
+    pub(super) not_restored: &'a NotRestored,
 }
 
 impl Retiring<'_> {
@@ -130,6 +132,7 @@ impl<B: Backend> Workspaces<B> {
     /// `index`.
     pub(super) fn retire(
         &self,
+        archives: &Archives,
         removal: &Removal,
         planned: &CheckoutRemoval,
         archived: &ArchivedCheckout,
@@ -164,6 +167,8 @@ impl<B: Backend> Workspaces<B> {
                 let mut differences = admitted.differences(&moved);
                 differences.extend(self.kept_work_differences(&held, archived, &moved)?);
                 differences.extend(retiring.ignored_differences(&held)?);
+                let now = self.not_restored(archives, planned, &held, retiring.left_out)?;
+                differences.extend(retiring.not_restored.gained(&now));
                 Ok((differences, admitted.late_disposable(&moved)))
             });
         let (differences, late) = match compared {

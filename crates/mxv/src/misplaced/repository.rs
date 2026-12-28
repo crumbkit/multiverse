@@ -23,8 +23,9 @@ const MOST_ORIGINS: usize = 5;
 pub(super) enum Named {
     /// One repository, with the value that `--repo` takes for it.
     One(String),
-    /// Several origins that mxv has fetched, by their short forms.
-    Several(Vec<String>),
+    /// Several origins that mxv has fetched: how many, and the short form of
+    /// each one that a command line prints.
+    Several(usize, Vec<String>),
     /// Nothing that mxv knows, or a repository that no command line prints.
     Nothing,
 }
@@ -53,11 +54,13 @@ impl Named {
             }
         }
         let mut origins = RepoOrigin::fetched_named(word, mirrors)?;
+        // The count comes first, so two matches never read as one.
+        let count = origins.len();
         origins.retain(|origin| plain(origin));
-        Some(match origins.len() {
-            0 => Self::Nothing,
-            1 => Self::One(origins.remove(0)),
-            _ => Self::Several(origins),
+        Some(match (count, origins.len()) {
+            (_, 0) => Self::Nothing,
+            (1, _) => Self::One(origins.remove(0)),
+            _ => Self::Several(count, origins),
         })
     }
 
@@ -65,9 +68,27 @@ impl Named {
     fn value(&self) -> Option<PathBuf> {
         match self {
             Self::One(value) => Some(PathBuf::from(value)),
-            Self::Several(_) | Self::Nothing => None,
+            Self::Several(..) | Self::Nothing => None,
         }
     }
+}
+
+/// Returns the repository that the directory `path` is in, as a result names it:
+/// its origin, or its top-level directory when it has none that mxv reads.
+/// Returns `None` when `path` is an origin or no directory.
+pub(super) fn of_directory(path: &Path) -> Option<String> {
+    if matches!(RepoSource::from_argument(path), Ok(RepoSource::Origin(_))) || !path.is_dir() {
+        return None;
+    }
+    let root = match Git.repository(path) {
+        Ok(repository) => repository.root,
+        Err(_) => path.canonicalize().ok()?,
+    };
+    let origin = Git.origin_url(&root).ok();
+    Some(origin.map_or_else(
+        || root.display().to_string(),
+        |origin| origin.url().to_string(),
+    ))
 }
 
 /// Returns the steps of a command whose `--repo` values are `words` and name
@@ -79,7 +100,7 @@ pub(super) fn offer(
     named: &[Named],
     call: impl Fn(Vec<Option<PathBuf>>) -> Call,
 ) -> Offer {
-    if let ([word], [Named::Several(origins)]) = (words, named) {
+    if let ([word], [Named::Several(count, origins)]) = (words, named) {
         let more = if origins.len() > MOST_ORIGINS {
             format!("; the first {MOST_ORIGINS} are below")
         } else {
@@ -93,8 +114,7 @@ pub(super) fn offer(
         calls.dedup();
         return Offer {
             choose: Some(format!(
-                "choose the repository that you mean, because mxv has fetched {} origins named {}{more}",
-                origins.len(),
+                "choose the repository that you mean, because mxv has fetched {count} origins named {}{more}",
                 in_quotes(&word.display())
             )),
             calls,

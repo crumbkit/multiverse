@@ -17,10 +17,12 @@ use crate::host::Host;
 
 mod clone_state;
 mod index;
+mod rewritten;
 
 pub(super) use clone_state::{CLONE_OPTIONS, local_names};
 pub(super) use index::nested;
 use index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
+pub(super) use rewritten::rewritten;
 
 /// The most levels of nested submodules that mxv reads.
 const MOST_SUBMODULE_DEPTH: usize = 8;
@@ -275,6 +277,30 @@ fn listed_paths(checkout: &Path, args: &[&str]) -> Result<Vec<String>, Error> {
 /// that is gone holds nothing to keep, and a nested repository has its own
 /// report.
 pub(super) fn large_files(checkout: &Path, most: u64) -> Result<Vec<LargeFile>, Error> {
+    let mut found = Vec::new();
+    for (path, untracked) in uncommitted_paths(checkout)? {
+        let file = checkout.join(&path);
+        let metadata = match fs::symlink_metadata(&file) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(source) => return Err(Error::Inaccessible { path: file, source }),
+        };
+        if metadata.is_file() && metadata.len() > most {
+            found.push(LargeFile {
+                path,
+                bytes: metadata.len(),
+                untracked,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Returns each changed, staged or untracked path of the checkout at
+/// `checkout` that git does not ignore, in path order, with whether it is
+/// untracked. A path can be gone from the disk. A repository inside the
+/// checkout is left out.
+fn uncommitted_paths(checkout: &Path) -> Result<Vec<(String, bool)>, Error> {
     let mut paths: BTreeMap<String, bool> = BTreeMap::new();
     for path in listed_paths(checkout, &["ls-files", "-z", "--modified"])? {
         paths.insert(path, false);
@@ -299,26 +325,8 @@ pub(super) fn large_files(checkout: &Path, most: u64) -> Result<Vec<LargeFile>, 
     )? {
         paths.entry(path).or_insert(true);
     }
-    let mut found = Vec::new();
-    for (path, untracked) in paths {
-        if path.ends_with('/') {
-            continue;
-        }
-        let file = checkout.join(&path);
-        let metadata = match fs::symlink_metadata(&file) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(source) => return Err(Error::Inaccessible { path: file, source }),
-        };
-        if metadata.is_file() && metadata.len() > most {
-            found.push(LargeFile {
-                path,
-                bytes: metadata.len(),
-                untracked,
-            });
-        }
-    }
-    Ok(found)
+    paths.retain(|path, _| !path.ends_with('/'));
+    Ok(paths.into_iter().collect())
 }
 
 /// Returns the path of each submodule that the index of the checkout at
