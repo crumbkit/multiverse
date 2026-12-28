@@ -64,6 +64,30 @@ fn an_unchanged_crlf_file_that_git_writes_with_crlf_is_not_named() {
 }
 
 #[test]
+fn a_setting_or_an_attribute_counts_as_git_reads_it() {
+    for (rules, setting) in [
+        // A key without a value is true.
+        ("*.md diff\n", "\tautocrlf\n"),
+        // git ignores an `eol` that is neither `lf` nor `crlf`.
+        ("*.txt -eol\n", "\tautocrlf = true\n"),
+        ("*.txt eol=foo\n", "\tautocrlf = true\n"),
+    ] {
+        let setup = with_attributes(rules);
+        let checkout = setup.checkout();
+        commit(&setup, "notes.txt", b"one\n");
+        let config = checkout.join(".git/config");
+        let text = fs::read_to_string(&config).unwrap();
+        write(&config, format!("{text}[core]\n{setting}"));
+        let scratch = setup.base.join("scratch");
+        let found = Git.rewritten(&checkout, &[], &scratch).unwrap();
+        assert!(
+            found.converted.contains(&"notes.txt".to_owned()),
+            "{rules}{setting}{found:?}"
+        );
+    }
+}
+
+#[test]
 fn an_ignored_attributes_file_above_an_uncommitted_file_is_named() {
     let setup = made(Kind::Clone);
     let checkout = setup.checkout();

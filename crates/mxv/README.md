@@ -4011,8 +4011,11 @@ No warning names these known limits:
 - mxv does not name a file whose name is not UTF-8.
 - The conflict resolutions that `git rerere` recorded are deleted with the clone.
 - The `info/sparse-checkout` of a worktree does not come back.
-- A restored clone lacks the upstream of a branch that was not checked out. The
-  next `git switch` or `git push -u` sets it again.
+- A restored clone lacks the upstream of a branch that was not checked out.
+  `git push -u` sets it again for a branch that the restore brought back, and
+  `git switch` for a branch that does not exist locally.
+- An unchanged file under a `.gitattributes` that git ignores or that has
+  uncommitted changes can come back with other line endings.
 
 When a question is due and no person can answer it, the command
 fails with `mxv::confirmation::needs_yes` and changes nothing. A dry run says

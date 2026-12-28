@@ -11,7 +11,8 @@ workspace may need to act on.
   repository's `mxv.toml` declares disposable, loses something with `--force`,
   deletes a docker volume, stops a unit, or has a warning. Otherwise it archives
   the workspace at once and needs no `--yes`, because `mxv restore` puts back
-  everything that it kept. `--yes` does what it did before.
+  everything that it kept. `--yes` still answers the question, and such an archive
+  can now refuse too when the workspace changes meanwhile, as below.
   - A dry run says whether the command would ask, in the text and in the new
     field `would_ask` of its JSON.
   - The first line of the result names the workspace.

@@ -20,12 +20,21 @@ pub(super) struct Endings {
 impl Endings {
     /// Reads the configuration of `checkout`.
     pub(super) fn of(checkout: &Path) -> Result<Self, Error> {
+        // git reads a key without a value as true, and prints it empty.
         let value = |key: &str| -> Result<String, Error> {
             let found = run(checkout, ["config", "--get", key], "config", LOCAL_DEADLINE)?;
-            Ok(trimmed(&found.stdout).to_ascii_lowercase())
+            if !found.status.success() {
+                return Ok("false".to_owned());
+            }
+            let value = trimmed(&found.stdout).to_ascii_lowercase();
+            Ok(if value.is_empty() {
+                "true".to_owned()
+            } else {
+                value
+            })
         };
         let automatic = value("core.autocrlf")?;
-        let by_default = !["", "false", "no", "off", "0"].contains(&automatic.as_str());
+        let by_default = !["false", "no", "off", "0"].contains(&automatic.as_str());
         Ok(Self {
             crlf: (by_default && automatic != "input") || value("core.eol")? == "crlf",
             by_default,
@@ -58,7 +67,8 @@ pub(super) fn rules_of(
         match attribute.as_str() {
             "text" => rules.text = Some(value),
             "crlf" => rules.text = rules.text.take().or(Some(value)),
-            "eol" => rules.eol = Some(value),
+            // git ignores any other value, and `-eol`.
+            "eol" => rules.eol = Some(value).filter(|eol| ["lf", "crlf"].contains(&eol.as_str())),
             FILTER => rules.filtered = defined.contains(&value),
             _ => rules.encoded |= value != "unset",
         }
