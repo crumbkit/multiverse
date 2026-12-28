@@ -13,6 +13,8 @@ workspace may need to act on.
   archive and says how many are past `retain`. An archive that holds work found
   nowhere else never expires. With names, it considers only those archives.
   `mxv list --archived` shows when each archive expires.
+  mxv 0.25.0 and older refuse a config file that holds `retain`, so remove the
+  key before you go back to one of them.
   - `mxv clean --json` has the new states `deleted` and `would_delete` and the
     new fields `volumes`, `ignored`, `services` and `secrets`, and `mxv list --json` the new field
     `expires`.

@@ -147,7 +147,7 @@
       "documents": [
         "mxv/config/v1"
       ],
-      "reason": "The config file gains the optional key `retain`, and a file without it stays valid.",
+      "reason": "The config file gains the optional key `retain`. A file without it stays valid, and mxv 0.25.0 and older refuse a file that holds it.",
       "changes": [
         {
           "op": "add",
