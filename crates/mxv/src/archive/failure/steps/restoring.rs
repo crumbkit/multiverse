@@ -146,6 +146,7 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
         | ArchiveFailure::RecordTooLarge { .. }
         | ArchiveFailure::VolumesInUse { .. }
         | ArchiveFailure::Changed { .. }
+        | ArchiveFailure::ExpiryChanged { .. }
         | ArchiveFailure::WorkspaceChanged { .. }
         | ArchiveFailure::RestoreNotFound { .. }
         | ArchiveFailure::RestoreUnfinished { .. } => steps(failure),

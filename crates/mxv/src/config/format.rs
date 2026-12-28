@@ -62,6 +62,10 @@ struct Keys {
     /// it, in the form of `clean_idle`. The default is "14d", and "0" turns it
     /// off.
     archive_idle: Option<String>,
+    /// The age from which `mxv clean --expire` deletes a finished archive for
+    /// good, in the form of `clean_idle`. The default is "30d", and "0" turns
+    /// expiry off.
+    retain: Option<String>,
     /// How long a running workspace goes unused before `mxv reclaim` may stop
     /// it, in the form of `clean_idle`. The default is "2h".
     stop_idle: Option<String>,

@@ -33,7 +33,7 @@ fn in_use(_: &Workspace) -> Result<Option<String>, Error> {
 impl Setup {
     /// Leaves the finished archive of an earlier workspace, which held a
     /// file of its own, beside a newer workspace of the name.
-    fn reused(&self) -> Archive {
+    pub(super) fn reused(&self) -> Archive {
         let earlier = self.create();
         write(earlier.path.join("notes.md"), "earlier\n");
         write(self.fixture.clone.join(".git/info/exclude"), ".env\n");
@@ -48,7 +48,7 @@ impl Setup {
     }
 
     /// Stops the archive of the newer workspace at `step`.
-    fn stop_the_move(&self, step: &'static str) {
+    pub(super) fn stop_the_move(&self, step: &'static str) {
         let plan = self.archive_plan();
         stop_at(step);
         let stopped = self.lifecycle().archive(plan, &VolumesAsked::default());

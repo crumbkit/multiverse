@@ -13,6 +13,7 @@ use crumbkit::{Call, Recovery, Then};
 use multiverse::in_quotes;
 
 use super::{ArchiveFailure, Finisher, Given, Holder};
+use crate::caller::expiry_goes;
 use crate::failures::steps::{Steps, retry_after};
 use crate::question::seen;
 
@@ -29,8 +30,9 @@ pub(crate) const ARCHIVE_GOES: &str = "the archive with the commits, the uncommi
 /// Returns the next steps of `failure`.
 pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
     match failure {
-        ArchiveFailure::NotFound { .. } | ArchiveFailure::RestoreNotFound { .. } => {
-            Recovery::Run(Call::new(&["list"])).into()
+        ArchiveFailure::NotFound { .. } => Recovery::Run(Call::new(&["list"])).into(),
+        ArchiveFailure::RestoreNotFound { .. } => {
+            Recovery::Run(crate::calls::list_archived()).into()
         }
         ArchiveFailure::NameTaken { name, holder } => name_taken(name, holder),
         ArchiveFailure::SourceChanged { name, given, .. } => {
@@ -141,6 +143,12 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
                 &removal(name),
             )
         }
+        ArchiveFailure::ExpiryChanged { name } => after_a_look(
+            "look at the archive that has the name now",
+            &expiry_goes(),
+            Given::default(),
+            &["clean", "--expire", name],
+        ),
         ArchiveFailure::WorkspaceChanged { name, given } => again(
             "look at the workspace as it now stands",
             *given,

@@ -101,6 +101,7 @@ clone_on_new = ["node_modules/", ".venv/"]
 clean_idle = "3d"
 max_disposable = "50GiB"
 archive_idle = "0"
+retain = "10d"
 stop_idle = "90m"
 archive_max_file = "1GB"
 proxy_http = "127.0.0.1:8080"

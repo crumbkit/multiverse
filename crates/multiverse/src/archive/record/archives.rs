@@ -10,7 +10,6 @@ use super::{Archive, ArchiveId};
 use crate::archive::ignored::IGNORED_TAR;
 use crate::archive::{ArchiveHook, Hook, RECORD_FILE, WIP_INDEX};
 use crate::error::Error;
-use crate::health::rename_pair;
 use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::store::{self, MOST_RECORD_BYTES};
@@ -297,20 +296,6 @@ impl Archives {
         delete_directory(&old)?;
         store::sync_dir(&self.dir);
         Ok(renamed)
-    }
-
-    /// Returns the other record of `archive` when its move to a dated name
-    /// stopped. Both records name the same pins and the same private tar, so
-    /// until [`Workspaces::repair`](crate::Workspaces::repair) finishes the
-    /// move, neither archive is restored or deleted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::StateUnreadable`] when the directory cannot be read.
-    pub fn other_half(&self, archive: &Archive) -> Result<Option<Archive>, Error> {
-        let all = self.list()?.archives;
-        let pair = rename_pair(archive, &all);
-        Ok(pair.map(|(old, dated)| if old.name == archive.name { dated } else { old }.clone()))
     }
 
     /// Deletes the data directory of `archive`, which holds its ignored

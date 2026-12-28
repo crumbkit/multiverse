@@ -34,6 +34,7 @@ use crate::host::Host;
 use crate::mirror::directory;
 
 mod admit;
+mod expiry;
 mod host_files;
 mod ignored;
 mod origin;
@@ -49,6 +50,8 @@ pub use admit::{
     ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, DeclaredPaths, EarlierArchive,
     FileStatus, TestOutput, Uncommitted, Unkeepable, Unkept, UnkeptKind,
 };
+pub use expiry::Held;
+pub(crate) use expiry::held;
 pub(crate) use host_files::Hook;
 pub use host_files::{ArchiveHook, HookError, HostFile, MOST_HOST_FILE_BYTES, MOST_HOST_FILES};
 pub use ignored::{IgnoredEntry, IgnoredKind, IgnoredSource};

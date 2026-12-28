@@ -189,6 +189,17 @@ const WRITTEN: &[Prose] = &[
         "so mxv clean never archives it",
         TELLS,
     ),
+    prose(
+        "clean/expiry/words.rs",
+        "mxv clean --expire --dry-run lists it",
+        TELLS,
+    ),
+    prose(
+        "clean/expiry/words.rs",
+        "mxv clean --expire --dry-run lists them",
+        TELLS,
+    ),
+    prose("clean/expiry/words.rs", "`mxv restore` cannot bring", ASKED),
     prose("clean/repair.rs", "Finish the archives that stopped", ASKED),
     prose("clean/repair.rs", "mxv clean leaves {}", TELLS),
     prose("exec.rs", "mxv exec hands the terminal", FAILS),

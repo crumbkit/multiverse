@@ -183,6 +183,8 @@ pub(crate) struct ListArgs {
     pub(crate) sizes: bool,
 
     /// List the archived workspaces instead
+    ///
+    /// EXPIRES is the date from which mxv clean --expire deletes the archive. For an archive that holds work found nowhere else, it says never and gives the reason, and mxv clean --expire keeps that archive.
     #[arg(long, conflicts_with = "sizes")]
     pub(crate) archived: bool,
 }
@@ -204,10 +206,12 @@ pub(crate) struct SweepArgs {
 #[command(group(
     ArgGroup::new("selection")
         .required(true)
-        .args(["names", "all", "over_limit"])
+        // `--expire` takes names. Each other pair conflicts below.
+        .multiple(true)
+        .args(["names", "all", "over_limit", "expire"])
 ))]
 pub(crate) struct CleanArgs {
-    /// The names of the workspaces to clean, separated by spaces
+    /// The workspaces, or with --expire the archives, separated by spaces
     #[arg(value_name = "NAME", num_args = 1..=100)]
     pub(crate) names: Vec<String>,
 
@@ -215,11 +219,19 @@ pub(crate) struct CleanArgs {
     #[arg(long, conflicts_with_all = ["names", "over_limit"])]
     pub(crate) all: bool,
 
-    /// Clean idle workspaces, oldest first, until the disposable directories of every workspace take no more than the config file's max_disposable
+    /// Clean idle workspaces, oldest first, down to the config file's max_disposable
+    ///
+    /// It stops once the disposable directories of every workspace take no more than that.
     #[arg(long, conflicts_with = "names")]
     pub(crate) over_limit: bool,
 
-    /// How long a checkout must go unmodified to count as idle, such as 7d, 36h or 0s; it defaults to the config file's clean_idle, or else 7d
+    /// Delete archives, all or named, older than retain in the config file (30d by default), after one question; --all deletes none
+    #[arg(long, conflicts_with_all = ["all", "over_limit", "idle", "disposable"])]
+    pub(crate) expire: bool,
+
+    /// How long an idle checkout has been unmodified
+    ///
+    /// It is an age such as 7d, 36h or 0s, and defaults to the config file's clean_idle, or else 7d.
     #[arg(long, value_name = "AGE", value_parser = parse_age)]
     pub(crate) idle: Option<std::time::Duration>,
 

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use crate::address::Address;
 use crate::backend::{
-    Backend, Changes, Concealed, Head, LargeFile, Listed, ListsCheckouts, LocalNames, OriginHeads,
-    RefHolder, Repository, StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, Listed, ListsCheckouts, LocalNames,
+    OriginHeads, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::host::Host;
@@ -36,6 +36,7 @@ mod ssh;
 mod stderr;
 #[cfg(test)]
 mod tests;
+mod unheld;
 mod unpushed;
 
 pub(crate) use ignored::{ignores_folders, tracks_in_any_case};
@@ -43,7 +44,7 @@ pub(crate) use mirror_record::chosen_address;
 use modules::module_dirs;
 use run::{
     Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_sealed,
-    run_with, run_with_input, trimmed,
+    run_unswayed, run_with, run_with_input, trimmed,
 };
 #[cfg(test)]
 pub(crate) use ssh::with_env;
@@ -92,6 +93,16 @@ impl ListsCheckouts for Git {
 
     fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
         checkouts::superproject(repository)
+    }
+}
+
+impl KnowsOrigin for Git {
+    fn unheld(&self, holder: RefHolder<'_>, objects: &[String]) -> Result<Vec<String>, Error> {
+        unheld::unheld(holder, objects)
+    }
+
+    fn count_unheld(&self, holder: RefHolder<'_>, commits: &[String]) -> Result<usize, Error> {
+        unheld::count_unheld(holder, commits)
     }
 }
 

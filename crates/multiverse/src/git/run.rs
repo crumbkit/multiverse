@@ -64,6 +64,10 @@ use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::process::ran_to_its_end;
 
+mod unswayed;
+
+pub(super) use unswayed::run_unswayed;
+
 /// The options of [`run_sealed`]. git reads them after every config file, so the
 /// repository's config changes none of them:
 ///

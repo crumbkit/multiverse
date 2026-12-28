@@ -4,9 +4,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use crumbkit::{Call, Listing, Recovery};
 use multiverse::health::{self, Broken, Problem};
-use multiverse::{Archive, ArchiveRecords, Git};
+use multiverse::{Archive, ArchiveRecords, ArchiveState, Git};
 
 use super::archives;
+use crate::clean::{Expiry, unknown};
 use crate::cli::ListArgs;
 use crate::clock;
 use crate::environment::Environment;
@@ -24,11 +25,14 @@ pub(crate) fn list(
     let records: ArchiveRecords = archives(environment)?.list()?;
     let live = multiverse::Store::new(environment.records()?).list()?;
     let broken = health::classify(&Git, &live, &records).archives;
-    let mut rows: Vec<WorkspaceRow> = broken
+    let mut found: Vec<(Option<&Archive>, WorkspaceRow)> = broken
         .iter()
-        .map(|broken| broken_row(broken, &records.archives))
+        .map(|broken| {
+            let archive = archive_of(broken, &records.archives);
+            (archive, broken_row(broken, archive))
+        })
         .collect();
-    rows.extend(
+    found.extend(
         records
             .archives
             .iter()
@@ -37,9 +41,26 @@ pub(crate) fn list(
                     .iter()
                     .any(|found| found.name == archive.name.as_str())
             })
-            .map(row),
+            .map(|archive| (Some(archive), row(archive))),
     );
-    let shown = args.page.limit().unwrap_or(usize::MAX).min(rows.len());
+    let shown = args.page.limit().unwrap_or(usize::MAX).min(found.len());
+    // Each answer asks git what origin holds, so only the page gets one.
+    // The archives do not depend on what decides their expiry, such as the
+    // config file, so a failure there leaves them listed.
+    let expiry = Expiry::read(environment);
+    let rows: Vec<WorkspaceRow> = found
+        .into_iter()
+        .enumerate()
+        .map(|(place, (archive, row))| match archive {
+            Some(archive) if place < shown && archive.state == ArchiveState::Archived => {
+                match &expiry {
+                    Ok(expiry) => row.expiring(expiry.expires(archive)),
+                    Err(_) => row,
+                }
+            }
+            _ => row,
+        })
+        .collect();
     let mut steps: Vec<Next> = broken
         .iter()
         .take(shown)
@@ -51,7 +72,10 @@ pub(crate) fn list(
             Recovery::Run(Call::new(&["restore"]).arg("name")),
         ));
     }
-    let listing = args.page.first_of(rows).described("archives");
+    let mut listing = args.page.first_of(rows).described("archives");
+    if let Err(failure) = &expiry {
+        listing = listing.note(crate::question::lines(&unknown(failure)));
+    }
     Ok(next::with(listing, steps))
 }
 
@@ -71,11 +95,10 @@ pub(crate) fn row(archive: &Archive) -> WorkspaceRow {
     WorkspaceRow::from(&archive.workspace()).archived(age(archive), local, &archive.ignored)
 }
 
-/// Returns the row of `broken` in a listing of the archives: the row of
-/// the archive of its name with its problem, or the name alone for a
-/// record that mxv cannot read.
-fn broken_row(broken: &Broken, found: &[Archive]) -> WorkspaceRow {
-    let archive = match broken.problem {
+/// Returns the archive of `found` that `broken` names, or `None` for a record
+/// that mxv cannot read.
+fn archive_of<'a>(broken: &Broken, found: &'a [Archive]) -> Option<&'a Archive> {
+    match broken.problem {
         Problem::Unreadable { .. } => None,
         Problem::ArchiveUnfinished
         | Problem::ArchiveNotStarted
@@ -89,7 +112,13 @@ fn broken_row(broken: &Broken, found: &[Archive]) -> WorkspaceRow {
         | Problem::CreateUnfinished => found
             .iter()
             .find(|archive| archive.name.as_str() == broken.name),
-    };
+    }
+}
+
+/// Returns the row of `broken` in a listing of the archives: the row of
+/// `archive`, the one of its name, with its problem, or the name alone for a
+/// record that mxv cannot read.
+fn broken_row(broken: &Broken, archive: Option<&Archive>) -> WorkspaceRow {
     archive.map_or_else(
         || WorkspaceRow::broken(broken),
         |archive| row(archive).with_broken(broken),

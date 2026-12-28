@@ -196,7 +196,7 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the docker volumes of the archive {name} belong to the live workspace {workspace}"
             ),
-            Self::Changed { name, .. } => write!(
+            Self::Changed { name, .. } | Self::ExpiryChanged { name } => write!(
                 formatter,
                 "the archive of {name} changed after mxv asked, so mxv deleted nothing"
             ),
