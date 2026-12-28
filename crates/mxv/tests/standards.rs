@@ -512,7 +512,8 @@ fn the_compliance_job_passes_each_jobs_result_to_trew_v0_9_0_on_main() {
     assert!(
         compliance.contains(
             "    if: >-\n      !cancelled()\n      && github.event_name != 'pull_request'\n      \
-             && github.event_name != 'merge_group'\n      && github.ref == 'refs/heads/main'\n"
+             && github.event_name != 'merge_group'\n      && github.ref == 'refs/heads/main'\n    \
+             permissions:\n"
         ),
         "the `compliance` job reports each run on main, whatever its jobs' results: {compliance}"
     );
