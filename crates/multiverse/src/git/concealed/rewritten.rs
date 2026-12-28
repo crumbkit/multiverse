@@ -11,6 +11,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::unchanged::{Endings, rules_of, unchanged_candidates};
 use super::{git_dir, listed_paths, uncommitted_paths};
 use crate::backend::Rewritten;
 use crate::error::Error;
@@ -22,7 +23,7 @@ use crate::store;
 
 /// The attributes that make git convert a file, and the one that names a
 /// filter program. `crlf` is the older name of `text`.
-const CONVERTING: [&str; 6] = [
+pub(super) const CONVERTING: [&str; 6] = [
     "text",
     "crlf",
     "eol",
@@ -32,7 +33,7 @@ const CONVERTING: [&str; 6] = [
 ];
 
 /// The attribute that names a filter program.
-const FILTER: &str = "filter";
+pub(super) const FILTER: &str = "filter";
 
 /// Returns the files of `checkout` that git can write with other bytes, as
 /// [`FindsRewritten::rewritten`](crate::backend::FindsRewritten::rewritten)
@@ -51,6 +52,7 @@ pub(in crate::git) fn rewritten(
     Ok(Rewritten {
         converted: converted_files(checkout, &uncommitted, &defined, scratch)?,
         filtered: filtered_files(checkout, &defined)?,
+        late_attributes: late_attributes(checkout, &uncommitted)?,
         uncommitted,
     })
 }
@@ -67,7 +69,7 @@ fn listed<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
 
 /// Returns each path of `paths` in `checkout` with each of `attributes` that is
 /// set for it, and its value.
-fn attributes(
+pub(super) fn attributes(
     checkout: &Path,
     paths: &[String],
     attributes: &[&str],
@@ -127,7 +129,7 @@ fn defined_filters(checkout: &Path) -> Result<BTreeSet<String>, Error> {
 }
 
 /// Reports whether `path` in `checkout` is a regular file.
-fn is_file(checkout: &Path, path: &str) -> bool {
+pub(super) fn is_file(checkout: &Path, path: &str) -> bool {
     fs::symlink_metadata(checkout.join(path)).is_ok_and(|metadata| metadata.is_file())
 }
 
@@ -155,47 +157,35 @@ fn filtered_files(checkout: &Path, defined: &BTreeSet<String>) -> Result<Vec<Str
     Ok(found)
 }
 
-/// Reports whether the configuration that `checkout` reads makes git convert
-/// line endings of files without an attribute.
-fn converts_by_default(checkout: &Path) -> Result<bool, Error> {
-    let found = run(
-        checkout,
-        ["config", "--get", "core.autocrlf"],
-        "config",
-        LOCAL_DEADLINE,
-    )?;
-    let value = trimmed(&found.stdout).to_ascii_lowercase();
-    Ok(found.status.success() && !["false", "no", "off", "0"].contains(&value.as_str()))
-}
-
-/// Returns each regular file of `paths` in `checkout` for which git stores
-/// bytes that it checks out again as other ones than the file holds. It has
-/// git store the files and write them again below `scratch`, which it makes,
-/// and compares the bytes, so it changes neither the checkout nor its
-/// repository. A file with a defined filter is left out, because
-/// [`filtered_files`] names it, so no filter runs. It does so only for the
-/// files that an attribute or the configuration can convert.
+/// Returns each regular file of `checkout` for which git stores bytes that it
+/// checks out again as other ones than the file holds: those of `uncommitted`,
+/// and the unchanged ones, which git status calls clean whatever their line
+/// endings are. It has git store the files and write them again below
+/// `scratch`, which it makes, and compares the bytes, so it changes neither the
+/// checkout nor its repository. A file with a defined filter is left out,
+/// because [`filtered_files`] names it, so no filter runs. It does so only for
+/// the files that an attribute or the configuration can convert.
 fn converted_files(
     checkout: &Path,
-    paths: &[String],
+    uncommitted: &[String],
     defined: &BTreeSet<String>,
     scratch: &Path,
 ) -> Result<Vec<String>, Error> {
-    let by_default = converts_by_default(checkout)?;
-    let (mut converting, mut filtered) = (BTreeSet::new(), BTreeSet::new());
-    for (path, attribute, value) in attributes(checkout, paths, &CONVERTING)? {
-        if attribute != FILTER {
-            converting.insert(path);
-        } else if defined.contains(&value) {
-            filtered.insert(path);
-        }
-    }
-    let candidates: Vec<String> = paths
-        .iter()
-        .filter(|path| by_default || converting.contains(*path))
-        .filter(|path| !filtered.contains(*path) && is_file(checkout, path))
-        .cloned()
-        .collect();
+    let endings = Endings::of(checkout)?;
+    let changed: BTreeSet<&String> = uncommitted.iter().collect();
+    let mut tracked = listed_paths(checkout, &["ls-files", "-z"])?;
+    tracked.retain(|path| !changed.contains(path));
+    let rules = rules_of(checkout, &tracked, defined)?;
+    let mut candidates = unchanged_candidates(checkout, &tracked, &rules, &endings)?;
+    let rules = rules_of(checkout, uncommitted, defined)?;
+    let converts = |path: &&String| {
+        let rules = rules.get(*path);
+        let reached = endings.by_default
+            || rules
+                .is_some_and(|rules| rules.encoded || rules.text.is_some() || rules.eol.is_some());
+        reached && !rules.is_some_and(|rules| rules.filtered) && is_file(checkout, path)
+    };
+    candidates.extend(uncommitted.iter().filter(converts).cloned());
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
@@ -215,6 +205,52 @@ fn converted_files(
     }
     Ok(converted)
 }
+
+/// Returns each `.gitattributes` of `checkout` that git ignores and that lies in
+/// a directory above one of `uncommitted`, so its rules reach the file. A
+/// restore writes an ignored file only after it has checked the others out.
+fn late_attributes(checkout: &Path, uncommitted: &[String]) -> Result<Vec<String>, Error> {
+    let above = uncommitted
+        .iter()
+        .flat_map(|path| Path::new(path).ancestors().skip(1));
+    let above: BTreeSet<&Path> = above.collect();
+    let files: Vec<String> = above
+        .into_iter()
+        .map(|dir| dir.join(".gitattributes").to_string_lossy().into_owned())
+        .filter(|path| is_file(checkout, path))
+        .collect();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ignored = run_fed(
+        checkout,
+        ["check-ignore", "-z", "--stdin"],
+        &[],
+        Some(listed(&files)),
+        "check-ignore",
+        LOCAL_DEADLINE,
+        MOST_LISTING_BYTES,
+    )?;
+    // git exits with 1 when it ignores none of them.
+    if ignored.status.code() == Some(1) {
+        return Ok(Vec::new());
+    }
+    let ignored = ignored.ok("check-ignore", checkout)?;
+    let paths = ignored.split('\0').filter(|path| !path.is_empty());
+    Ok(paths.map(str::to_owned).collect())
+}
+
+/// The configuration that keeps the commands of the comparison from running a
+/// hook or a file system monitor of the person, and from ending at a
+/// conversion that git cannot undo.
+const QUIETLY: [&str; 6] = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.safecrlf=false",
+];
 
 /// Has git store `paths` of `checkout` and check them out again, and returns
 /// the directory below `scratch` that holds them. The index starts as a copy of
@@ -261,24 +297,15 @@ fn write_again(checkout: &Path, paths: &[String], scratch: &Path) -> Result<Path
         )?
         .ok(operation, checkout)
     };
-    // The setting that refuses a conversion would end the comparison.
-    let add = [
-        "-c",
-        "core.safecrlf=false",
-        "update-index",
-        "--add",
-        "--replace",
-        "-z",
-        "--stdin",
-    ];
-    git(&add.map(OsStr::new), "update-index")?;
+    let quietly = QUIETLY.map(OsStr::new);
+    let add = ["update-index", "--add", "--replace", "-z", "--stdin"].map(OsStr::new);
+    git(&[&quietly[..], &add].concat(), "update-index")?;
     let mut prefix = std::ffi::OsString::from("--prefix=");
     prefix.push(out.as_os_str());
     prefix.push("/");
-    let [checkout_index, force, nul, stdin] =
-        ["checkout-index", "--force", "-z", "--stdin"].map(OsStr::new);
+    let write = ["checkout-index", "--force", "-z", "--stdin"].map(OsStr::new);
     git(
-        &[checkout_index, force, nul, stdin, &prefix],
+        &[&quietly[..], &write, &[prefix.as_os_str()]].concat(),
         "checkout-index",
     )?;
     Ok(out)

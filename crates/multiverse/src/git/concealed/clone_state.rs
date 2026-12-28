@@ -8,6 +8,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::git_dir;
 use super::rewritten::attribute_rules;
+use crate::address::holds_sign_in;
 use crate::backend::{Backend as _, LocalNames};
 use crate::error::Error;
 use crate::git::{Git, LOCAL_DEADLINE, lines, run, run_ok, trimmed};
@@ -51,20 +52,25 @@ pub(in crate::git) const CLONE_OPTIONS: [&str; 5] = [
 /// The refspec that `git clone` gives `origin`.
 const ORIGIN_FETCH: &str = "+refs/heads/*:refs/remotes/origin/*";
 
-/// Reports whether a new clone writes the local configuration key `key`,
-/// which names no remote and no branch.
-fn rebuilt_key(key: &str) -> bool {
-    matches!(
-        key,
-        MAINTENANCE_AUTO
-            | "core.repositoryformatversion"
-            | "core.filemode"
-            | "core.bare"
-            | "core.logallrefupdates"
-            | "core.ignorecase"
-            | "core.precomposeunicode"
-            | "core.symlinks"
-    )
+/// Reports whether a new clone writes the local configuration key `key`, which
+/// names no remote and no branch, with `value`. `keeps_modes` says whether the
+/// file system keeps the execute bit, which git finds out for itself. The other
+/// keys that git finds out, or that say how the repository is stored, count
+/// whatever they hold.
+fn rebuilt_key(key: &str, value: &str, keeps_modes: bool) -> bool {
+    match key {
+        MAINTENANCE_AUTO => value == "false",
+        "core.logallrefupdates" => value == "true",
+        "core.filemode" => value == if keeps_modes { "true" } else { "false" },
+        _ => matches!(
+            key,
+            "core.repositoryformatversion"
+                | "core.bare"
+                | "core.ignorecase"
+                | "core.precomposeunicode"
+                | "core.symlinks"
+        ),
+    }
 }
 
 /// Reports whether `key` is a mark that a tool writes for itself and writes
@@ -85,70 +91,98 @@ fn tool_mark(key: &str) -> bool {
 struct Rebuilt {
     /// The branch that is checked out, whose upstream a restore sets again.
     current: Option<String>,
-    /// The branch that `git clone` starts on, which it makes track `origin`.
-    default: Option<String>,
-    /// Whether the person's own configuration makes git set `rebase` for each
-    /// branch that tracks another.
+    /// Whether the person's own configuration, or the system's, makes git set
+    /// `rebase` for each branch that tracks another.
     rebases: bool,
+    /// Whether the file system keeps the execute bit.
+    keeps_modes: bool,
 }
 
 impl Rebuilt {
-    /// Reads what the clone at `checkout` is compared with.
-    fn of(checkout: &Path) -> Result<Self, Error> {
-        let printed = |args: &[&str]| -> Result<Option<String>, Error> {
-            let found = run(checkout, args, "symbolic-ref", LOCAL_DEADLINE)?;
+    /// Reads what the clone at `checkout`, whose git directory is `dir`, is
+    /// compared with.
+    fn of(checkout: &Path, dir: &Path) -> Result<Self, Error> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let printed = |args: &[&str], operation| -> Result<Option<String>, Error> {
+            let found = run(checkout, args, operation, LOCAL_DEADLINE)?;
             Ok(found.status.success().then(|| trimmed(&found.stdout)))
         };
-        let default = printed(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])?;
-        let rebases = printed(&["config", "--global", "--get", "branch.autoSetupRebase"])?;
+        let setup = |scope| {
+            let key = "branch.autoSetupRebase";
+            printed(&["config", scope, "--includes", "--get", key], "config")
+        };
+        let rebases = match setup("--global")? {
+            Some(value) => Some(value),
+            None => setup("--system")?,
+        };
+        // git makes this file without the execute bit, so one that has it lies
+        // on a file system that gives the bit to every file.
+        let head = std::fs::metadata(dir.join("HEAD"));
         Ok(Self {
-            current: printed(&["symbolic-ref", "--quiet", "--short", "HEAD"])?,
-            default: default
-                .and_then(|name| Some(name.strip_prefix("refs/remotes/origin/")?.to_owned())),
+            current: printed(
+                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                "symbolic-ref",
+            )?,
             rebases: rebases.is_some_and(|value| {
                 ["always", "remote"].contains(&value.to_ascii_lowercase().as_str())
             }),
+            keeps_modes: head.is_ok_and(|head| head.permissions().mode() & 0o111 == 0),
         })
     }
 
     /// Reports whether a rebuilt clone holds `key` with `value`, where
-    /// `entries` is the whole local configuration.
+    /// `entries` is the whole local configuration, or whether git sets it again
+    /// by itself: a branch that tracks the branch of its own name on `origin`
+    /// does so after the next switch or push.
     fn writes(&self, key: &str, value: &str, entries: &[(String, String)]) -> bool {
-        let count = |key: &str| entries.iter().filter(|(other, _)| other == key).count();
-        // A clone writes one value of each key, so the others would go.
-        let once = count(key) == 1;
-        if let Some(rest) = key.strip_prefix("remote.") {
-            return once
-                && match rest {
-                    "origin.url" => true,
-                    "origin.fetch" => value == ORIGIN_FETCH,
-                    _ => false,
-                };
+        // A clone writes one value of each key, so a second one would go.
+        let only = |key: &str| {
+            let mut found = entries.iter().filter(|(other, _)| other == key);
+            let first = found.next().map(|(_, value)| value.as_str());
+            first.filter(|_| found.next().is_none())
+        };
+        if only(key).is_none() {
+            return false;
+        }
+        match key.strip_prefix("remote.") {
+            Some("origin.url") => return true,
+            Some("origin.fetch") => return value == ORIGIN_FETCH,
+            Some(_) => return false,
+            None => {}
         }
         let Some((branch, var)) = key
             .strip_prefix("branch.")
             .and_then(|rest| rest.rsplit_once('.'))
         else {
-            return rebuilt_key(key);
+            return rebuilt_key(key, value, self.keeps_modes);
         };
-        let tracks = count(&format!("branch.{branch}.merge")) == 1;
+        let merge = only(&format!("branch.{branch}.merge"));
+        let usual = only(&format!("branch.{branch}.remote")) == Some("origin")
+            && merge == Some(format!("refs/heads/{branch}").as_str());
         let current = self.current.as_deref() == Some(branch);
-        let default = self.default.as_deref() == Some(branch);
-        once && match var {
-            "remote" => (current && tracks) || (default && value == "origin"),
-            "merge" => current || (default && value == format!("refs/heads/{branch}")),
+        match var {
+            "remote" | "merge" => usual || (current && merge.is_some()),
             "rebase" => self.rebases && value == "true",
             _ => false,
         }
     }
+
+    /// Reports whether the branch that is checked out tracks a branch of an
+    /// address that holds user information, which the archive does not record.
+    fn hides_upstream(&self, entries: &[(String, String)]) -> bool {
+        let key = (self.current.as_ref()).map(|branch| format!("branch.{branch}.remote"));
+        entries
+            .iter()
+            .any(|(other, value)| Some(other) == key.as_ref() && holds_sign_in(value))
+    }
 }
 
-/// Returns each key of the local configuration of the clone at `checkout`,
-/// with its value, without the marks of tools.
-fn local_config(checkout: &Path) -> Result<Vec<(String, String)>, Error> {
+/// Returns each key of the configuration that `scope`, such as `--local`, gives
+/// the checkout at `checkout`, with its value, without the marks of tools.
+fn scoped_config(checkout: &Path, scope: &str) -> Result<Vec<(String, String)>, Error> {
     let listed = run_ok(
         checkout,
-        ["config", "--local", "--list", "-z"],
+        ["config", scope, "--list", "-z"],
         "config",
         LOCAL_DEADLINE,
     )?;
@@ -219,6 +253,48 @@ pub(super) fn rules(path: &Path) -> Result<Vec<String>, Error> {
         .collect())
 }
 
+/// Reports whether a file lies at any depth below `dir`, which can be missing.
+fn holds_file(dir: &Path) -> Result<bool, Error> {
+    let entries = store::entries_if_present(dir).map_err(|source| Error::Inaccessible {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    for entry in entries {
+        let path = entry.path();
+        if !path.is_dir() || holds_file(&path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Returns the configuration that only the worktree at `checkout` has, which git
+/// reads when `extensions.worktreeConfig` is on. Everything else that a clone
+/// holds alone, a worktree shares with its repository.
+pub(in crate::git) fn worktree_names(checkout: &Path) -> Result<LocalNames, Error> {
+    let extension = [
+        "config",
+        "--type=bool",
+        "--get",
+        "extensions.worktreeConfig",
+    ];
+    let on = run(checkout, extension, "config", LOCAL_DEADLINE)?;
+    let file = git_dir(checkout)?.join("config.worktree");
+    // Without the extension, `--worktree` lists the shared configuration.
+    if trimmed(&on.stdout) != "true" || !file.is_file() {
+        return Ok(LocalNames::default());
+    }
+    let entries = scoped_config(checkout, "--worktree")?;
+    let mut config: Vec<String> = entries.iter().map(|(key, _)| key.clone()).collect();
+    config.sort_unstable();
+    config.dedup();
+    Ok(LocalNames {
+        digest: digest(&entries, checkout, &[]),
+        config,
+        ..LocalNames::default()
+    })
+}
+
 /// Returns what the clone at `checkout` holds that a clone rebuilt from its
 /// mirror at `mirror` and the person's repository at `source` would not.
 /// A clone made from an origin has no `source`, and a rebuilt clone copies
@@ -232,8 +308,9 @@ pub(in crate::git) fn local_names(
         .into_iter()
         .filter(|remote| remote != "origin")
         .collect();
-    let entries = local_config(checkout)?;
-    let rebuilt = Rebuilt::of(checkout)?;
+    let dir = git_dir(checkout)?;
+    let entries = scoped_config(checkout, "--local")?;
+    let rebuilt = Rebuilt::of(checkout, &dir)?;
     let named = |key: &str| {
         let name = (key.strip_prefix("remote.")).and_then(|rest| rest.rsplit_once('.'));
         name.is_some_and(|(name, _)| remotes.iter().any(|remote| remote == name))
@@ -254,7 +331,6 @@ pub(in crate::git) fn local_names(
         .into_iter()
         .filter(|rule| !copied.contains(rule))
         .collect();
-    let dir = git_dir(checkout)?;
     let hooks = hooks(&dir)?;
     Ok(LocalNames {
         digest: digest(&entries, &dir, &hooks),
@@ -263,6 +339,8 @@ pub(in crate::git) fn local_names(
         excludes,
         attributes: attribute_rules(checkout)?,
         worktrees: linked_worktrees(checkout)?,
+        lfs_objects: holds_file(&dir.join("lfs/objects"))?,
+        hides_upstream: rebuilt.hides_upstream(&entries),
         remotes,
     })
 }

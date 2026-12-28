@@ -157,20 +157,16 @@ impl<B: Backend> Workspaces<B> {
         (self.checkpoint)(&format!("before-move:{}", checkout.name))?;
         store::move_aside(&checkout.path, &held)?;
         (self.checkpoint)(&format!("moved:{}", checkout.name))?;
+        // What a restore would not bring back is read first, because the
+        // snapshot of the contents then shows a change made meanwhile.
         let compared = self
-            .snapshot(
-                removal.workspace.kind,
-                &held,
-                planned,
-                retiring.left_out,
-                index,
-            )
-            .and_then(|moved| {
+            .not_restored(retiring.archives, planned, &held, retiring.left_out)
+            .and_then(|now| {
+                let kind = removal.workspace.kind;
+                let moved = self.snapshot(kind, &held, planned, retiring.left_out, index)?;
                 let mut differences = admitted.differences(&moved);
                 differences.extend(self.kept_work_differences(&held, archived, &moved)?);
                 differences.extend(retiring.ignored_differences(&held)?);
-                let now =
-                    self.not_restored(retiring.archives, planned, &held, retiring.left_out)?;
                 let known = retiring.not_restored.cloned().unwrap_or_default();
                 differences.extend(known.gained(&now));
                 Ok((differences, admitted.late_disposable(&moved)))

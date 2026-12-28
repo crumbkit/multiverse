@@ -347,15 +347,23 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
 }
 
 /// Reports whether `again`, the plan under the lock, deletes, loses or warns
-/// of something that `confirmed` does not hold, which nobody has seen.
+/// of something that `confirmed` does not hold, which nobody has seen. A warning
+/// names only the first files and no value, so what the warnings are made from is
+/// compared too.
 fn gained(confirmed: &ArchivePlan, again: &ArchivePlan) -> bool {
-    [
+    let lists = [
         (&confirmed.removal.manifest, &again.removal.manifest),
         (&confirmed.lost, &again.lost),
         (&confirmed.warnings, &again.warnings),
-    ]
-    .iter()
-    .any(|(seen, now)| now.iter().any(|item| !seen.contains(item)))
+    ];
+    let named = lists
+        .iter()
+        .any(|(seen, now)| now.iter().any(|item| !seen.contains(item)));
+    named
+        || again.not_restored.iter().any(|(folder, now)| {
+            let seen = confirmed.not_restored.get(folder);
+            seen.is_none_or(|seen| !seen.gained(now).is_empty())
+        })
 }
 
 /// Reports whether `volumes` holds a volume that the question did not

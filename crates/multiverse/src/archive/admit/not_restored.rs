@@ -21,8 +21,10 @@ const MOST_NAMED: usize = 20;
 /// What a restore of one checkout would not bring back as it was.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NotRestored {
+    /// Whether the checkout is a worktree.
+    worktree: bool,
     /// What only the clone holds. A worktree shares all of it with its
-    /// repository, so it has none.
+    /// repository, except a configuration of its own.
     names: LocalNames,
     /// The files that git converts or filters, or `None` when mxv could not
     /// compare them.
@@ -68,6 +70,7 @@ impl NotRestored {
     pub(super) fn warnings(&self, folder: &str) -> Vec<String> {
         let folder = in_quotes(folder);
         let names = &self.names;
+        let kind = if self.worktree { "worktree" } else { "clone" };
         let mut warnings: Vec<String> = [
             ("remotes", &names.remotes),
             ("hooks", &names.hooks),
@@ -79,7 +82,7 @@ impl NotRestored {
         .filter(|(_, listed)| !listed.is_empty())
         .map(|(what, listed)| {
             format!(
-                "the restored clone {folder} will not have the {what} {}, which exist only in this clone",
+                "the restored {kind} {folder} will not have the {what} {}, which exist only in this {kind}",
                 each_in_quotes(listed, ", ")
             )
         })
@@ -90,6 +93,16 @@ impl NotRestored {
                 in_quotes(worktree)
             )
         }));
+        if names.lfs_objects {
+            warnings.push(format!(
+                "the clone {folder} holds contents of Git LFS, and those that were never pushed are deleted with it"
+            ));
+        }
+        if names.hides_upstream {
+            warnings.push(format!(
+                "the branch of the restored clone {folder} will have no upstream, because the address that it tracks holds a user name or a password"
+            ));
+        }
         match &self.rewritten {
             None => warnings.push(format!(
                 "mxv could not compare the files of {folder} with what a restore writes, so a restore may change some of them"
@@ -109,6 +122,17 @@ impl NotRestored {
                 }
             }
         }
+        let late = self
+            .rewritten
+            .iter()
+            .flat_map(|found| &found.late_attributes);
+        let late: Vec<String> = late.cloned().collect();
+        if !late.is_empty() {
+            warnings.push(format!(
+                "a restore of {folder} writes {}, which git ignores, after the uncommitted files, so its rules do not apply to them then",
+                named(&late)
+            ));
+        }
         if !self.stricter.is_empty() {
             warnings.push(format!(
                 "a restore of {folder} gives {} the permissions of a new file, which are wider than those of each now",
@@ -120,7 +144,7 @@ impl NotRestored {
 
     /// Returns one sentence for each kind of thing that `later` holds and this
     /// one, which the plan of the archive read, does not.
-    pub(in crate::archive) fn gained(&self, later: &Self) -> Vec<String> {
+    pub(crate) fn gained(&self, later: &Self) -> Vec<String> {
         let mut found = Vec::new();
         let (names, new) = (&self.names, &later.names);
         for (what, before, after) in [
@@ -132,6 +156,12 @@ impl NotRestored {
             ("linked worktree", &names.worktrees, &new.worktrees),
         ] {
             found.extend(gains(what, before, after));
+        }
+        if new.lfs_objects && !names.lfs_objects {
+            found.push("new contents of Git LFS".to_owned());
+        }
+        if new.hides_upstream && !names.hides_upstream {
+            found.push("the branch tracks another address".to_owned());
         }
         if found.is_empty() && names.digest != new.digest {
             found.push(
@@ -149,6 +179,11 @@ impl NotRestored {
                     "file with a filter",
                     &before.filtered,
                     &after.filtered,
+                ));
+                found.extend(gains(
+                    "ignored .gitattributes",
+                    &before.late_attributes,
+                    &after.late_attributes,
                 ));
             }
             (Some(_), None) => found.push(
@@ -213,8 +248,9 @@ impl<B: Backend> Workspaces<B> {
         left_out: &[String],
     ) -> Result<NotRestored, Error> {
         let checkout = &planned.checkout;
-        let names = if checkout.made.is_worktree() {
-            LocalNames::default()
+        let worktree = checkout.made.is_worktree();
+        let names = if worktree {
+            self.backend.worktree_names(dir)?
         } else {
             self.backend.local_names(dir, checkout.working_source())?
         };
@@ -232,6 +268,7 @@ impl<B: Backend> Workspaces<B> {
             Err(_) => (None, Vec::new()),
         };
         Ok(NotRestored {
+            worktree,
             names,
             rewritten,
             stricter,

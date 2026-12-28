@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::LocalNames;
 use crate::error::Error;
 
 /// The files of a checkout that git can write with other bytes than they hold
@@ -13,17 +14,20 @@ pub struct Rewritten {
     /// Each changed, staged or untracked path that git does not ignore, in
     /// path order. A path can be gone from the disk.
     pub uncommitted: Vec<String>,
-    /// Each file of `uncommitted` that comes back with other bytes, because
-    /// git converts line endings, `$Id$` text or an encoding.
+    /// Each file, also an unchanged one, that comes back with other bytes,
+    /// because git converts line endings, `$Id$` text or an encoding.
     pub converted: Vec<String>,
     /// Each file, also an unchanged one, to which a filter applies that the
     /// git configuration defines. Whether the filter gives it other bytes is
     /// not known, because nothing ran it.
     pub filtered: Vec<String>,
+    /// Each ignored `.gitattributes` that lies above a path of `uncommitted`.
+    /// A restore writes it after that path, so its rules do not apply then.
+    pub late_attributes: Vec<String>,
 }
 
-/// The operation of a [`Backend`](super::Backend) that finds the files that a
-/// restore would write otherwise.
+/// The operations of a [`Backend`](super::Backend) that find what a restore of a
+/// checkout would write otherwise or leave out.
 pub trait FindsRewritten {
     /// Returns the files of `checkout` that git can write with other bytes than
     /// they hold now when it checks them out again, and its uncommitted paths.
@@ -40,4 +44,12 @@ pub trait FindsRewritten {
         left_out: &[String],
         scratch: &Path,
     ) -> Result<Rewritten, Error>;
+
+    /// Returns the configuration that only the worktree at `checkout` has, and
+    /// nothing for a worktree that shares all of it with its repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of a listing.
+    fn worktree_names(&self, checkout: &Path) -> Result<LocalNames, Error>;
 }

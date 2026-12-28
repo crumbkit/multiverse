@@ -846,6 +846,9 @@ impl crate::backend::FindsRewritten for Scripted {
     ) -> Result<crate::backend::Rewritten, Error> {
         Git.rewritten(checkout, left_out, scratch)
     }
+    fn worktree_names(&self, checkout: &Path) -> Result<crate::backend::LocalNames, Error> {
+        Git.worktree_names(checkout)
+    }
 }
 
 impl ListsCheckouts for Scripted {

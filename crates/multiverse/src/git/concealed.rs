@@ -18,8 +18,9 @@ use crate::host::Host;
 mod clone_state;
 mod index;
 mod rewritten;
+mod unchanged;
 
-pub(super) use clone_state::{CLONE_OPTIONS, local_names};
+pub(super) use clone_state::{CLONE_OPTIONS, local_names, worktree_names};
 pub(super) use index::nested;
 use index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
 pub(super) use rewritten::rewritten;

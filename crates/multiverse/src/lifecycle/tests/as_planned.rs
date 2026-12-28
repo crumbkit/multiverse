@@ -10,6 +10,7 @@ use super::*;
 /// workspace `triage`, whose `mxv.toml` declares the ignored directory
 /// `data/` disposable.
 fn declared() -> (Setup, PathBuf) {
+    crate::git::without_config_of_the_person();
     let mut setup = fresh();
     setup.workspaces = setup.workspaces.with_mirrors(setup.base.join("mirrors"));
     let checkout = setup.create().checkouts[0].path.clone();
@@ -228,4 +229,33 @@ fn a_hook_that_appears_between_the_comparison_and_the_archive_keeps_the_workspac
     assert!(shown.contains("new hook"), "{shown}");
     assert!(!shown.contains("Someone"), "{shown}");
     assert!(checkout.join(".git/hooks/pre-push").is_file());
+}
+
+#[test]
+fn a_value_or_a_file_that_no_warning_shows_and_that_changes_after_the_plan_keeps_the_workspace() {
+    let changes: [Change; 2] = [
+        |checkout| {
+            git(checkout, &["config", "user.name", "Another"]);
+        },
+        // The warning names 20 files and counts the others.
+        |checkout| {
+            fs::remove_file(checkout.join("file-28.txt")).unwrap();
+            write(checkout.join("file-29.txt"), "one\r\n");
+        },
+    ];
+    for change in changes {
+        let (setup, checkout) = ready();
+        for number in 0..29 {
+            write(checkout.join(format!("file-{number:02}.txt")), "one\r\n");
+        }
+        let plan = plan(&setup, false);
+        assert!(plan.warnings.join("").contains("and 9 more"));
+        change(&checkout);
+
+        let asked = VolumesAsked::default().as_planned(false);
+        let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
+
+        assert!(matches!(outcome, Archived::Changed), "{outcome:?}");
+        assert!(checkout.join("notes.txt").is_file());
+    }
 }

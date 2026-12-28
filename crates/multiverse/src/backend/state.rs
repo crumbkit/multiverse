@@ -189,6 +189,11 @@ pub struct LocalNames {
     pub excludes: Vec<String>,
     /// Each rule of the clone's own `info/attributes`.
     pub attributes: Vec<String>,
+    /// Whether the clone holds contents of Git LFS, which no archive keeps.
+    pub lfs_objects: bool,
+    /// Whether the branch that is checked out tracks a branch of an address
+    /// that holds a user name or a password, which no archive records.
+    pub hides_upstream: bool,
     /// The digest of the values of the clone's own configuration and of the
     /// bytes of its hooks, for telling whether one changed.
     pub digest: String,

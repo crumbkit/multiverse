@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::address::holds_sign_in;
 use crate::archive::{ArchiveId, ArchivedCheckout, ArchivedOrigin, Kept, KeptStash, pin_ref};
 use crate::backend::{Backend, Head, RefHolder};
 use crate::error::Error;
@@ -97,21 +98,21 @@ impl<B: Backend> Workspaces<B> {
             Err(Error::NoOrigin { .. }) => None,
             Err(error) => return Err(error),
         };
-        let upstream_remote = if detached {
-            None
-        } else {
-            self.backend.upstream_remote(&checkout.path, &branch)?
-        };
+        let (mut upstream, mut upstream_remote) = (None, None);
+        if !detached {
+            upstream = self.backend.upstream(&checkout.path, &branch)?;
+            upstream_remote = self.backend.upstream_remote(&checkout.path, &branch)?;
+        }
+        // The record holds no credential, so such an upstream stays out of it.
+        if upstream_remote.as_deref().is_some_and(holds_sign_in) {
+            (upstream, upstream_remote) = (None, None);
+        }
         Ok(ArchivedCheckout {
             folder: checkout.name.clone(),
             path: checkout.path.clone(),
             source: checkout.source.clone(),
             origin,
-            upstream: if detached {
-                None
-            } else {
-                self.backend.upstream(&checkout.path, &branch)?
-            },
+            upstream,
             upstream_remote,
             branch,
             detached,

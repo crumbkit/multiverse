@@ -48,7 +48,7 @@ use run::{
     run_unswayed, run_with, run_with_input, trimmed,
 };
 #[cfg(test)]
-pub(crate) use ssh::with_env;
+pub(crate) use ssh::{with_env, without_config_of_the_person};
 pub(crate) use stderr::explanation;
 use stderr::signal;
 use unpushed::origin_refs;
@@ -100,6 +100,10 @@ impl ListsCheckouts for Git {
 impl FindsRewritten for Git {
     fn rewritten(&self, dir: &Path, skip: &[String], scratch: &Path) -> Result<Rewritten, Error> {
         concealed::rewritten(dir, skip, scratch)
+    }
+
+    fn worktree_names(&self, dir: &Path) -> Result<LocalNames, Error> {
+        concealed::worktree_names(dir)
     }
 }
 

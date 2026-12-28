@@ -4,9 +4,17 @@
 use super::*;
 use crate::backend::FindsRewritten as _;
 
+mod states;
+
+/// Returns a setup whose git commands read no configuration of the person.
+fn alone(kind: Kind) -> Setup {
+    crate::git::without_config_of_the_person();
+    setup(kind)
+}
+
 /// Returns a clone whose committed `.gitattributes` holds `rules`.
 fn with_attributes(rules: &str) -> Setup {
-    let setup = setup(Kind::Clone);
+    let setup = alone(Kind::Clone);
     setup.create();
     write(setup.checkout().join(".gitattributes"), rules);
     git(&setup.checkout(), &["add", ".gitattributes"]);
@@ -93,7 +101,7 @@ fn a_file_that_the_conversions_leave_alone_is_not_named_and_comes_back() {
 
 #[test]
 fn a_line_ending_that_the_stored_version_has_too_is_not_named() {
-    let setup = setup(Kind::Clone);
+    let setup = alone(Kind::Clone);
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("notes.txt"), "one\r\n");
@@ -182,7 +190,7 @@ fn the_comparison_changes_nothing_in_the_clone_and_leaves_no_file() {
 fn a_file_with_stricter_permissions_than_a_new_one_is_named_in_both_kinds() {
     use std::os::unix::fs::PermissionsExt as _;
     for kind in [Kind::Clone, Kind::Worktree] {
-        let setup = setup(kind);
+        let setup = alone(kind);
         setup.create();
         let secret = setup.checkout().join("secret.txt");
         write(&secret, "mine\n");
@@ -204,7 +212,6 @@ fn a_key_or_a_rule_that_a_rebuilt_clone_lacks_is_named_without_its_value() {
     for (key, value) in [
         ("branch.side.description", "side notes"),
         ("branch.triage.description", "my notes"),
-        ("branch.side.remote", "origin"),
         ("branch.side.merge", "refs/heads/other"),
         ("branch.triage.pushremote", "origin"),
         (
@@ -214,7 +221,7 @@ fn a_key_or_a_rule_that_a_rebuilt_clone_lacks_is_named_without_its_value() {
         ("remote.origin.tagopt", "--no-tags"),
         ("remote.pushdefault", "origin"),
     ] {
-        let setup = setup(Kind::Clone);
+        let setup = alone(Kind::Clone);
         setup.create();
         git(&setup.checkout(), &["config", key, value]);
         warns(&setup, &["configuration keys", &format!("\"{key}\"")]);
@@ -232,7 +239,7 @@ fn a_second_value_of_a_key_that_a_clone_writes_is_named() {
         ("remote.origin.fetch", "+refs/notes/*:refs/notes/*"),
         ("remote.origin.url", "https://example.com/second"),
     ] {
-        let setup = setup(Kind::Clone);
+        let setup = alone(Kind::Clone);
         setup.create();
         git(&setup.checkout(), &["config", "--add", key, value]);
         warns(&setup, &[&format!("\"{key}\"")]);
@@ -241,7 +248,7 @@ fn a_second_value_of_a_key_that_a_clone_writes_is_named() {
 
 #[test]
 fn the_rules_of_the_clones_own_attributes_file_are_named() {
-    let setup = setup(Kind::Clone);
+    let setup = alone(Kind::Clone);
     setup.create();
     let info = setup.checkout().join(".git/info");
     fs::create_dir_all(&info).unwrap();
@@ -252,7 +259,7 @@ fn the_rules_of_the_clones_own_attributes_file_are_named() {
 
 #[test]
 fn an_ordinary_clone_with_an_upstream_and_the_marks_of_tools_has_no_warning() {
-    let setup = setup(Kind::Clone);
+    let setup = alone(Kind::Clone);
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("change.txt"), "text\n");
@@ -272,23 +279,4 @@ fn an_ordinary_clone_with_an_upstream_and_the_marks_of_tools_has_no_warning() {
     setup.restore();
     let tracks = git(&checkout, &["config", "branch.triage.merge"]);
     assert_eq!(tracks.trim(), "refs/heads/triage");
-}
-
-#[test]
-fn a_rebase_setting_is_named_unless_the_persons_configuration_writes_it() {
-    let setup = setup(Kind::Clone);
-    setup.create();
-    git(
-        &setup.checkout(),
-        &["config", "branch.triage.rebase", "true"],
-    );
-    crate::git::with_env(&[("GIT_CONFIG_GLOBAL", "/dev/null")], || {
-        warns(&setup, &["\"branch.triage.rebase\""]);
-    });
-    let config = setup.base.join("global");
-    write(&config, "[branch]\n\tautoSetupRebase = always\n");
-    let warnings = crate::git::with_env(&[("GIT_CONFIG_GLOBAL", config.to_str().unwrap())], || {
-        warnings(&setup)
-    });
-    assert_eq!(warnings, [""; 0]);
 }

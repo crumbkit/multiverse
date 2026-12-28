@@ -84,6 +84,21 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Keeps the person's and the system's configuration from each git command that
+/// this thread starts from now on, so a test does not depend on the machine.
+#[cfg(test)]
+pub(crate) fn without_config_of_the_person() {
+    let sealed = [
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    TEST_ENV.set(
+        sealed
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .to_vec(),
+    );
+}
+
 /// Runs `body` with `variables` added to each git command that it starts
 /// on this thread, as when mxv's environment holds them, and returns what
 /// `body` returns.
