@@ -601,6 +601,7 @@ fn repairable_refusals(
                 name: name(),
                 changes: vec!["notes.md".to_owned()],
                 flags,
+                archives: false,
             },
             "commit each change, or move it out",
             Some("--force"),
@@ -611,6 +612,7 @@ fn repairable_refusals(
                 paths: vec![".env".to_owned()],
                 warnings: Vec::new(),
                 flags,
+                archives: false,
             },
             "move each ignored file",
             Some("--force"),
@@ -642,6 +644,7 @@ fn repairable_refusals(
                 commits: 1,
                 fetched_ago: None,
                 flags,
+                archives: false,
             },
             "with `git -C /w/app push origin HEAD`",
             Some("--delete-unmerged"),
@@ -652,11 +655,33 @@ fn repairable_refusals(
                 path: "/w/app".into(),
                 stashes: 1,
                 flags,
+                archives: false,
             },
             "with `git -C /w/app stash pop --index`",
             Some("--force"),
         ),
     ]
+}
+
+#[test]
+fn a_refused_removal_offers_the_archive_first_only_when_it_would_run() {
+    for archives in [false, true] {
+        let failure = MxvFailure::IgnoredFiles {
+            name: "triage".to_owned(),
+            paths: vec![".env".to_owned()],
+            warnings: Vec::new(),
+            flags: flags(false, false, false),
+            archives,
+        };
+        let archive = Recovery::Run(crate::calls::archive("triage"));
+        assert_eq!(failure.recovery() == archive, archives);
+        assert_eq!(
+            failure
+                .to_string()
+                .contains("an archive of the workspace keeps"),
+            archives
+        );
+    }
 }
 
 #[test]

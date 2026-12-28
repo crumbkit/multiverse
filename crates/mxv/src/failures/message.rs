@@ -4,7 +4,7 @@ use std::fmt;
 
 use multiverse::{in_quotes, printable};
 
-use super::texts::{bad_config, unpushed_text};
+use super::texts::{bad_config, kept_clause, stashed_text, unpushed_text};
 use super::{MxvFailure, origin};
 use crate::question::seen;
 
@@ -101,21 +101,23 @@ impl fmt::Display for MxvFailure {
             ),
             Self::Exists { name } => write!(formatter, "a workspace named {name} already exists"),
             Self::BadName { name, .. } => write!(formatter, "{} is not a workspace name", in_quotes(name)),
-            Self::Dirty { name, changes, .. } => write!(
+            Self::Dirty { name, changes, archives, .. } => write!(
                 formatter,
-                "the workspace {name} has {} uncommitted or untracked {}",
+                "the workspace {name} has {} uncommitted or untracked {}{}",
                 changes.len(),
                 if changes.len() == 1 {
                     "change"
                 } else {
                     "changes"
-                }
+                },
+                kept_clause(*archives)
             ),
-            Self::IgnoredFiles { name, paths, .. } => write!(
+            Self::IgnoredFiles { name, paths, archives, .. } => write!(
                 formatter,
-                "the workspace {name} has {} ignored {} that mxv does not treat as disposable",
+                "the workspace {name} has {} ignored {} that mxv does not treat as disposable{}",
                 paths.len(),
-                if paths.len() == 1 { "path" } else { "paths" }
+                if paths.len() == 1 { "path" } else { "paths" },
+                kept_clause(*archives)
             ),
             Self::ManifestDisposable { name, paths, .. } => write!(
                 formatter,
@@ -161,19 +163,19 @@ impl fmt::Display for MxvFailure {
                 path,
                 commits,
                 fetched_ago,
+                archives,
                 ..
-            } => unpushed_text(formatter, name, path, *commits, fetched_ago.as_ref()),
+            } => {
+                unpushed_text(formatter, name, path, *commits, fetched_ago.as_ref())?;
+                formatter.write_str(kept_clause(*archives))
+            }
             Self::Stashed {
                 name,
                 path,
                 stashes,
+                archives,
                 ..
-            } => write!(
-                formatter,
-                "the clone {} of the workspace {name} holds {stashes} stash {}",
-                seen(path),
-                if *stashes == 1 { "entry" } else { "entries" }
-            ),
+            } => stashed_text(formatter, name, path, *stashes, *archives),
             Self::DirectoryTaken { path } => {
                 write!(formatter, "the directory {} already exists", seen(path))
             }

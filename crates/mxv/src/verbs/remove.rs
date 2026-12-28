@@ -165,7 +165,9 @@ pub(crate) fn remove(
         | RemovalPlan::Unpushed { .. }
         | RemovalPlan::Stashed { .. }
         | RemovalPlan::Locked { .. }
-        | RemovalPlan::Unowned { .. }) => return Err(refusal(&name, flags, refused).into()),
+        | RemovalPlan::Unowned { .. }) => {
+            return Err(refusal(environment, &name, flags, refused).into());
+        }
     };
     if output.is_dry_run() {
         return Ok(Prose::new(
@@ -232,7 +234,7 @@ pub(crate) fn remove(
             name: name.to_string(),
         }
         .into()),
-        Removed::Refused(refused) => Err(refusal(&name, flags, refused).into()),
+        Removed::Refused(refused) => Err(refusal(environment, &name, flags, refused).into()),
         Removed::Running(processes) => Err(RunFailure::Running {
             workspace: name.to_string(),
             processes,
@@ -257,12 +259,19 @@ pub(crate) fn remove(
 /// Returns the failure of a removal of the workspace `name` that `plan`
 /// refuses, where the caller gave `flags`. A plan
 /// that is ready refuses nothing, and reads as a workspace that changed.
-fn refusal(name: &WorkspaceName, flags: RemoveFlags, plan: RemovalPlan) -> MxvFailure {
+fn refusal(
+    environment: &Environment,
+    name: &WorkspaceName,
+    flags: RemoveFlags,
+    plan: RemovalPlan,
+) -> MxvFailure {
+    let archives = || crate::archive::runs_unasked(environment, name);
     let name = name.to_string();
     match plan {
         RemovalPlan::Ready(_) => MxvFailure::Changed { name },
         RemovalPlan::NotFound => MxvFailure::NotFound { name },
         RemovalPlan::Dirty { changes, .. } => MxvFailure::Dirty {
+            archives: archives(),
             name,
             changes,
             flags,
@@ -270,6 +279,7 @@ fn refusal(name: &WorkspaceName, flags: RemoveFlags, plan: RemovalPlan) -> MxvFa
         RemovalPlan::IgnoredFiles {
             paths, warnings, ..
         } => MxvFailure::IgnoredFiles {
+            archives: archives(),
             name,
             paths,
             warnings,
@@ -290,6 +300,7 @@ fn refusal(name: &WorkspaceName, flags: RemoveFlags, plan: RemovalPlan) -> MxvFa
             fetched,
             ..
         } => MxvFailure::Unpushed {
+            archives: archives(),
             name,
             path: checkout,
             commits,
@@ -299,6 +310,7 @@ fn refusal(name: &WorkspaceName, flags: RemoveFlags, plan: RemovalPlan) -> MxvFa
         RemovalPlan::Stashed {
             checkout, stashes, ..
         } => MxvFailure::Stashed {
+            archives: archives(),
             name,
             path: checkout,
             stashes,

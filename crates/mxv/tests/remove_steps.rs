@@ -37,6 +37,9 @@ fn loses(step: &serde_json::Value, command: &str, goes: &str) {
     assert!(repair(step).contains(goes), "{step}");
 }
 
+/// The step that keeps what stopped the removal.
+const ARCHIVE: &str = "mxv archive --workspace triage";
+
 const FILES: &str = "each uncommitted change, stash and ignored file of the workspace";
 const COMMITS: &str = "each commit that only the workspace holds";
 
@@ -47,19 +50,23 @@ fn a_change_is_committed_and_pushed_or_a_person_removes_the_workspace_with_it() 
 
     let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
 
-    assert_eq!(lines(&steps), ["retry", "mxv remove triage --force"]);
-    loses(&steps[1], "mxv remove triage --force", FILES);
+    assert_eq!(
+        lines(&steps),
+        [ARCHIVE, "retry", "mxv remove triage --force"]
+    );
+    loses(&steps[2], "mxv remove triage --force", FILES);
     git(&setup.checkout(), &["add", "notes.md"]);
     git(&setup.checkout(), &["commit", "--quiet", "-m", "Notes"]);
     // The commit is refused next, and its own step says how to keep it.
-    let (exit, next) = setup.take(&steps[0], REMOVE, &[]);
+    let (exit, next) = setup.take(&steps[1], REMOVE, &[]);
     assert_eq!(exit, 1, "{next}");
     assert_eq!(next["code"], "mxv::checkout::unpushed_commits", "{next}");
     let steps = crate::driver::steps(&next);
-    loses(&steps[1], "mxv remove triage --delete-unmerged", COMMITS);
+    assert_eq!(line(&steps[0]), ARCHIVE);
+    loses(&steps[2], "mxv remove triage --delete-unmerged", COMMITS);
     let commit = setup.head();
-    run_git(&steps[0], "");
-    setup.follow(&steps[0], REMOVE);
+    run_git(&steps[1], "");
+    setup.follow(&steps[1], REMOVE);
     assert!(!setup.workspace().exists());
     let origin = setup.root().join("origin.git");
     git(&origin, &["cat-file", "-e", &commit]);
@@ -70,7 +77,7 @@ fn a_person_who_answers_yes_removes_the_workspace_with_its_changes() {
     let setup = Setup::new();
     write(&setup.checkout().join("notes.md"), "mine\n");
     let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
-    setup.follow(&steps[1], REMOVE);
+    setup.follow(&steps[2], REMOVE);
     assert!(!setup.workspace().exists());
 }
 
@@ -97,10 +104,10 @@ fn a_stash_is_applied_with_the_command_that_the_step_names() {
 
     let steps = setup.refused(REMOVE, "mxv::checkout::stashes");
 
-    loses(&steps[1], "mxv remove triage --force", FILES);
-    run_git(&steps[0], "");
+    loses(&steps[2], "mxv remove triage --force", FILES);
+    run_git(&steps[1], "");
     let notes = setup.moved(&setup.checkout().join("notes.md"));
-    setup.follow(&steps[0], REMOVE);
+    setup.follow(&steps[1], REMOVE);
     assert_eq!(fs::read_to_string(notes).unwrap(), "mine\n");
 }
 
@@ -190,6 +197,106 @@ fn a_caller_with_a_flag_that_loses_work_gets_a_dry_run_and_leaves_the_removal_to
     assert!(!setup.workspace().exists());
 }
 
+/// Commits a `.gitignore` that ignores `.env`, pushes it and writes `.env`.
+fn ignore_env(setup: &Setup) {
+    write(&setup.checkout().join(".gitignore"), ".env\n");
+    git(&setup.checkout(), &["add", ".gitignore"]);
+    git(&setup.checkout(), &["commit", "--quiet", "-m", "Ignore"]);
+    git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
+    write(&setup.checkout().join(".env"), "TOKEN=1\n");
+}
+
+/// Leaves work of one kind in the workspace of `setup`.
+type Leave = fn(&Setup);
+
+/// Each kind of work that stops a removal and that an archive keeps, with the
+/// code of the refusal.
+const KEPT: [(&str, Leave); 4] = [
+    ("mxv::workspace::ignored_files", ignore_env),
+    ("mxv::workspace::dirty", |setup| {
+        write(&setup.checkout().join("notes.md"), "mine\n");
+    }),
+    ("mxv::checkout::unpushed_commits", |setup| {
+        setup.commit();
+    }),
+    ("mxv::checkout::stashes", |setup| {
+        write(&setup.checkout().join("notes.md"), "mine\n");
+        let stash = ["stash", "push", "--quiet", "--include-untracked"];
+        git(&setup.checkout(), &stash);
+    }),
+];
+
+/// Returns what the checkout of `setup` holds: its state, its commit, its
+/// stash entries and the text of `.env`.
+fn held(setup: &Setup) -> (String, String, String, Option<String>) {
+    let read = |args: &[&str]| git(&setup.checkout(), args);
+    (
+        read(&["status", "--porcelain", "--ignored"]),
+        setup.head(),
+        read(&["stash", "list", "--format=%H"]),
+        fs::read_to_string(setup.checkout().join(".env")).ok(),
+    )
+}
+
+#[test]
+fn a_removal_that_work_stops_offers_the_archive_that_keeps_it_and_a_restore_brings_it_back() {
+    for (code, leave) in KEPT {
+        let setup = Setup::new();
+        leave(&setup);
+        let before = held(&setup);
+        let (_, refusal) = setup.run(REMOVE);
+        assert_eq!(refusal["code"], code, "{refusal}");
+        let message = refusal["message"].as_str().unwrap();
+        let kept = "; an archive of the workspace keeps all of it, and a restore brings it back";
+        assert!(message.ends_with(kept), "{message}");
+        let steps = crate::driver::steps(&refusal);
+        assert_eq!(line(&steps[0]), ARCHIVE, "{refusal}");
+        assert_eq!(line(&steps[1]), "retry", "{refusal}");
+        for_a_person(&steps[2]);
+
+        // The step runs as it prints, and asks nothing.
+        let (exit, document) = setup.run(&["archive", "--workspace", "triage"]);
+
+        assert_eq!(exit, 0, "{code}: {document}");
+        assert!(!setup.workspace().exists(), "{code}");
+        setup.done(&["restore", "triage", "--yes"]);
+        assert_eq!(held(&setup), before, "{code}");
+    }
+}
+
+#[test]
+fn a_dry_run_of_a_removal_that_work_stops_offers_the_dry_run_of_the_archive() {
+    let setup = Setup::new();
+    ignore_env(&setup);
+    let dry = &["remove", "triage", "--dry-run"];
+    let steps = setup.refused(dry, "mxv::workspace::ignored_files");
+    assert_eq!(line(&steps[0]), format!("{ARCHIVE} --dry-run"));
+    let (exit, document) = setup.take(&steps[0], dry, &[]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(setup.checkout().join(".env").is_file());
+}
+
+#[test]
+fn a_removal_offers_no_archive_that_would_refuse_or_ask() {
+    let refuses: Leave = |setup| {
+        let nested = setup.checkout().join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "--quiet"]);
+    };
+    let asks: Leave = |setup| write(&setup.checkout().join(".git/hooks/pre-push"), "#!/bin/sh\n");
+    for (code, leave) in KEPT {
+        for more in [refuses, asks] {
+            let setup = Setup::new();
+            leave(&setup);
+            more(&setup);
+            let (exit, refusal) = setup.run(REMOVE);
+            assert_eq!(exit, 1, "{code}: {refusal}");
+            assert!(!refusal.to_string().contains("archive"), "{refusal}");
+            assert!(setup.checkout().is_dir());
+        }
+    }
+}
+
 /// Returns the stable id of the workspace.
 fn id(setup: &Setup) -> String {
     let (_, shown) = setup.run(&["show", "triage", "--full"]);
@@ -261,7 +368,7 @@ fn a_stash_comes_back_with_the_version_of_a_file_that_was_staged() {
 
     let steps = setup.refused(REMOVE, "mxv::checkout::stashes");
 
-    run_git(&steps[0], "");
+    run_git(&steps[1], "");
     let staged = git(&setup.checkout(), &["show", ":notes.md"]);
     assert_eq!(staged, "staged\n");
     assert_eq!(fs::read_to_string(&notes).unwrap(), "changed\n");

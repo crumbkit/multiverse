@@ -3818,8 +3818,13 @@ the service data, and the secrets that mxv saved for the workspace in the
 login Keychain. The dry run, the question and each step that repeats a removal
 name them.
 
-Each refusal's first step says how to keep what stopped the removal, and then
-runs the same command again. When a flag of that command can lose work or
+When uncommitted changes, ignored files, commits that origin lacks or stash
+entries stop a removal, and `mxv archive` would keep all of them without a
+question, the first step is `mxv archive --workspace NAME`, and the message says
+so. The refusal leaves the step out when the archive would refuse or ask.
+
+Each refusal's next step, or its first when it offers no archive, says how to
+keep what stopped the removal, and then runs the same command again. When a flag of that command can lose work or
 data, or when the workspace changed after the command read it, the step is the
 command's dry run, and a person at a terminal runs the command itself. The
 refusals that a flag overrides then offer the removal with that flag, such as

@@ -159,12 +159,16 @@ mxv add -w reading-list --repo app --dry-run
 
 mxv remove changed --dry-run
   fails with mxv::workspace::dirty
+  run mxv archive --workspace changed --dry-run
+    exits 0
   after a repair, retry
   after a repair, run mxv remove changed --force --dry-run
     exits 0
 
 mxv remove secret --dry-run
   fails with mxv::workspace::ignored_files
+  run mxv archive --workspace secret --dry-run
+    exits 0
   after a repair, retry
   after a repair, run mxv remove secret --force --dry-run
     exits 0
@@ -181,12 +185,16 @@ mxv remove locked --dry-run
 
 mxv remove unpushed --dry-run
   fails with mxv::checkout::unpushed_commits
+  run mxv archive --workspace unpushed --dry-run
+    exits 0
   after a repair, retry
   after a repair, run mxv remove unpushed --delete-unmerged --dry-run
     exits 0
 
 mxv remove stashed --dry-run
   fails with mxv::checkout::stashes
+  run mxv archive --workspace stashed --dry-run
+    exits 0
   after a repair, retry
   after a repair, run mxv remove stashed --force --dry-run
     exits 0

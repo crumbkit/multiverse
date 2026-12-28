@@ -26,6 +26,9 @@ workspace may need to act on.
   - The new field `origins` of `mxv new --json`, and a note, name the origin of
     each checkout that such a name chose. `mxv add --json` has the field too, and
     it is null there.
+- `mxv remove` that ignored files, uncommitted changes, unpushed commits or
+  stash entries stop offers `mxv archive --workspace NAME` as its first step,
+  when that archive would run without a question. What it deletes is unchanged.
 
 ## [0.26.1] - 2026-12-28
 

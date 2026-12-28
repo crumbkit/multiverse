@@ -29,6 +29,7 @@ mod stopped;
 #[cfg(test)]
 pub(crate) mod tests;
 mod text;
+mod unasked;
 
 pub(crate) use delete::Deletion;
 pub(crate) use earlier::moved;
@@ -50,6 +51,7 @@ pub(crate) use restore::restore;
 use restore_result::RestoreResult;
 use result::ArchiveResult;
 pub(crate) use run::archive;
+pub(crate) use unasked::runs_unasked;
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
