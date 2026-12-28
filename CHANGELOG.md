@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.26.1] - 2026-12-28
+
 ### Fixed
 
 - The note of `mxv definition` keeps `--json` and the other flags when it cannot
