@@ -1880,7 +1880,7 @@ fn remove_refuses_a_clone_with_unpushed_commits_and_leaves_their_deletion_to_a_p
     assert_eq!(document["fields"]["commits"], 1);
     assert!(workspace.exists());
     assert_eq!(
-        document["alternatives"][0]["then"],
+        document["alternatives"][1]["then"],
         serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list --delete-unmerged"}),
         "{document}"
     );
@@ -1939,7 +1939,7 @@ fn remove_refuses_a_clone_with_a_stash_and_leaves_its_deletion_to_a_person() {
     assert_eq!(document["code"], "mxv::checkout::stashes");
     assert_eq!(document["fields"]["stashes"], 1);
     assert_eq!(
-        document["alternatives"][0]["then"],
+        document["alternatives"][1]["then"],
         serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list --force"}),
         "{document}"
     );

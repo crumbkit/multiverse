@@ -19,7 +19,7 @@ mod upstream;
 mod wip;
 
 pub(super) use upstream::{remove_origin, set_upstream, upstream, upstream_remote};
-pub(super) use wip::{apply_wip, wip_trees, write_wip};
+pub(super) use wip::{apply_wip, index_file, wip_trees, write_wip};
 
 /// The configuration that makes git sync references and loose objects before
 /// it reports success, so a pin survives a power cut. The components add to

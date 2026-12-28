@@ -15,7 +15,7 @@ use crate::git::{
 use crate::host::Host;
 
 /// Returns the path of the index file of `checkout`.
-fn index_file(checkout: &Path) -> Result<PathBuf, Error> {
+pub(in crate::git) fn index_file(checkout: &Path) -> Result<PathBuf, Error> {
     let path = run_ok(
         checkout,
         ["rev-parse", "--git-path", "index"],

@@ -837,6 +837,20 @@ impl std::fmt::Debug for Scripted {
     }
 }
 
+impl crate::backend::FindsRewritten for Scripted {
+    fn rewritten(
+        &self,
+        checkout: &Path,
+        left_out: &[String],
+        scratch: &Path,
+    ) -> Result<crate::backend::Rewritten, Error> {
+        Git.rewritten(checkout, left_out, scratch)
+    }
+    fn worktree_names(&self, checkout: &Path) -> Result<crate::backend::LocalNames, Error> {
+        Git.worktree_names(checkout)
+    }
+}
+
 impl ListsCheckouts for Scripted {
     fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
         Git.listed_checkout(repository, checkout)

@@ -18,7 +18,7 @@ pub(crate) fn status(
     environment: &Environment,
     args: &StatusArgs,
 ) -> Result<Listing<StatusRow, StatusSummary>, crumbkit::Error> {
-    let context = context(environment, args.workspace.as_ref(), &[])?;
+    let context = context(environment, args.named(), &[])?;
     let (manifest, error) = manifest_or_error(&context.workspace);
     let statuses = context
         .runs

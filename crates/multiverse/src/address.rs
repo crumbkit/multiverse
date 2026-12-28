@@ -30,3 +30,18 @@ pub struct Address {
     /// Who chose it.
     pub chosen_by: ChosenBy,
 }
+
+/// Reports whether `address`, the value of a remote in a git configuration,
+/// holds user information that can be a credential: a user name or a password,
+/// other than the user name of an SSH address.
+pub(crate) fn holds_sign_in(address: &str) -> bool {
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let Some((user, _)) = authority.rsplit_once('@') else {
+        return false;
+    };
+    let ssh = ["ssh", "git+ssh", "ssh+git"].contains(&scheme.to_ascii_lowercase().as_str());
+    !ssh || user.contains(':')
+}

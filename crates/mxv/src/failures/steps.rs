@@ -93,16 +93,10 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             "use 1 to 64 letters, digits, '-', '_' and '.', starting with a letter or a digit",
         )
         .into(),
-        MxvFailure::Dirty { name, flags, .. } => or_removal(
-            "commit each change, or move it out of the workspace, and discard nothing without asking a person; move a checkout that has no .git or that git cannot read out of the workspace whole",
-            name,
-            flags.forced(),
-        ),
-        MxvFailure::IgnoredFiles { name, flags, .. } => or_removal(
-            "move each ignored file that this error lists out of the workspace, to a directory that you keep",
-            name,
-            flags.forced(),
-        ),
+        MxvFailure::Dirty { .. }
+        | MxvFailure::IgnoredFiles { .. }
+        | MxvFailure::Unpushed { .. }
+        | MxvFailure::Stashed { .. } => work_steps(failure),
         MxvFailure::ManifestDisposable { name, flags, .. } => manifest_disposable(name, *flags),
         MxvFailure::Changed { .. } => retry_after("look at the workspace as it now stands").into(),
         MxvFailure::RemoveInUse { name, flags, .. } => or_removal(
@@ -117,12 +111,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             flags,
             ..
         } => or_removal(&stray(path, *gone), name, flags.unmerged()),
-        MxvFailure::Unpushed {
-            name, path, flags, ..
-        } => or_removal(&unpushed(path), name, flags.unmerged()),
-        MxvFailure::Stashed {
-            name, path, flags, ..
-        } => or_removal(&stashed(path), name, flags.forced()),
         MxvFailure::Locked {
             repository,
             path,
@@ -257,6 +245,71 @@ fn or_removal(repair: &str, name: &str, flags: RemoveFlags) -> Steps {
         name,
         "check that you need nothing that this error names and nothing else that goes",
     ))
+}
+
+/// Returns the steps of `failure`, a removal that work stops: uncommitted
+/// changes, ignored files, unpushed commits or stash entries.
+fn work_steps(failure: &MxvFailure) -> Steps {
+    if let MxvFailure::Dirty {
+        name,
+        flags,
+        archives,
+        ..
+    } = failure
+    {
+        let commit = "commit each change, or move it out of the workspace, and discard nothing without asking a person; move a checkout that has no .git or that git cannot read out of the workspace whole";
+        return or_archive(*archives, commit, name, flags.forced());
+    }
+    if let MxvFailure::IgnoredFiles {
+        name,
+        flags,
+        archives,
+        ..
+    } = failure
+    {
+        let away = "move each ignored file that this error lists out of the workspace, to a directory that you keep";
+        return or_archive(*archives, away, name, flags.forced());
+    }
+    if let MxvFailure::Unpushed {
+        name,
+        path,
+        flags,
+        archives,
+        ..
+    } = failure
+    {
+        return or_archive(*archives, &unpushed(path), name, flags.unmerged());
+    }
+    let MxvFailure::Stashed {
+        name,
+        path,
+        flags,
+        archives,
+        ..
+    } = failure
+    else {
+        return Recovery::Retry.into();
+    };
+    or_archive(*archives, &stashed(path), name, flags.forced())
+}
+
+/// Returns the steps of [`or_removal`], after the archive of the workspace when
+/// `archives`, because the archive keeps what stopped the removal and changes
+/// nothing by hand. After a dry run it is a dry run too.
+fn or_archive(archives: bool, repair: &str, name: &str, flags: RemoveFlags) -> Steps {
+    let rest = or_removal(repair, name, flags);
+    if !archives {
+        return rest;
+    }
+    let archive = crate::calls::archive(name);
+    let archive = if flags.dry_run {
+        crate::calls::dry_run(archive)
+    } else {
+        archive
+    };
+    let mut steps = Steps::from(Recovery::Run(archive)).or(rest.recovery);
+    steps.alternatives.extend(rest.alternatives);
+    steps
 }
 
 /// Returns the steps of a repair of the records of `name` that changed after

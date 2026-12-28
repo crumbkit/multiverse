@@ -65,6 +65,7 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
         warnings: named(),
         restore: "mxv restore triage".to_owned(),
         cd: Some(NAME.to_owned()),
+        would_ask: Some(true),
         earlier_archive: Some("triage-2026-12-23".to_owned()),
         with_yes: Some(WithYes {
             deletes: vec![DisposableRow {
@@ -82,7 +83,7 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
-    assert_eq!(text.lines().count(), 23, "{text}");
+    assert_eq!(text.lines().count(), 24, "{text}");
 }
 
 #[test]
@@ -111,6 +112,7 @@ fn an_archive_names_the_restore_as_a_persons_only_where_it_first_deletes_somethi
                 restore: "mxv restore own".to_owned(),
                 cd: None,
                 with_yes: None,
+                would_ask: None,
                 earlier_archive: None,
                 planned: state == LifecycleState::Planned,
                 marked,

@@ -281,6 +281,14 @@ fn archived(setup: &Setup) {
     assert_eq!(exit, 0, "{document}");
 }
 
+/// Installs a hook in the clone, which a restore does not bring back, so an
+/// archive has a warning to ask about.
+fn with_a_hook(setup: &Setup) {
+    let hook = setup.checkout().join(".git/hooks/pre-push");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    write(&hook, "#!/bin/sh\n");
+}
+
 /// Archives the workspace `triage`, marks the archive as one that stopped
 /// before it finished, and deletes its pin, which `mxv repair` moves aside.
 fn retired_without_pins(setup: &Setup) {
@@ -371,7 +379,7 @@ const ANSWERED: &[Answered] = &[
     Answered {
         command: "archive",
         args: &["archive", "-w", "triage"],
-        prepare: nothing,
+        prepare: with_a_hook,
         kept: Setup::workspace,
     },
     Answered {
@@ -822,6 +830,7 @@ fn the_question_of_archive_ends_with_the_name_and_the_number_of_declared_paths()
     ] {
         let setup = Setup::new();
         with_declared(&setup, count, true);
+        with_a_hook(&setup);
         let expected = format!("A yes archives the workspace triage{paths}. Archive it?");
         for flags in [&[][..], &["--force"][..]] {
             let args = [&["archive", "-w", "triage"], flags].concat();

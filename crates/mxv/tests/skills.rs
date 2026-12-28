@@ -232,7 +232,7 @@ fn the_skill_checks_the_grants_of_the_agents_workspace_and_passes_optional_secre
 }
 
 #[test]
-fn the_mxv_skill_finishes_with_archive_yes() {
+fn the_mxv_skill_finishes_with_an_archive_that_needs_no_yes() {
     let home = home();
 
     let output = mxv(home.path(), &["skills", "print"]).success();
@@ -243,7 +243,7 @@ fn the_mxv_skill_finishes_with_archive_yes() {
     assert!(
         finish
             .trim_start()
-            .starts_with("`mxv archive -w NAME --yes` finishes a workspace"),
+            .starts_with("`mxv archive NAME` finishes a workspace"),
         "{finish}"
     );
     for words in [

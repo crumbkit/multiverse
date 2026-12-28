@@ -1,4 +1,99 @@
 {
   "unreleased": [],
-  "breaks": []
+  "breaks": [
+    {
+      "date": "2026-12-28",
+      "documents": [
+        "mxv/archive/v2"
+      ],
+      "reason": "The result gains the field `would_ask`, which a reader of the other fields can ignore.",
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/$defs/ArchiveResult/required",
+          "value": [
+            "state",
+            "name",
+            "path",
+            "pins",
+            "local_only",
+            "kept",
+            "ignored",
+            "lost",
+            "stopped",
+            "disposable",
+            "late",
+            "root_files",
+            "volumes",
+            "warnings",
+            "restore",
+            "cd",
+            "with_yes",
+            "would_ask",
+            "earlier_archive"
+          ]
+        }
+      ]
+    },
+    {
+      "date": "2026-12-28",
+      "documents": [
+        "mxv/new/v1"
+      ],
+      "reason": "The row gains the field `origins`, which a reader of the other fields can ignore.",
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/$defs/NewRow/required",
+          "value": [
+            "name",
+            "branch",
+            "path",
+            "root",
+            "root_source",
+            "manifest",
+            "ports",
+            "cloned",
+            "clone_warning",
+            "manifest_from",
+            "listed_by",
+            "unchecked",
+            "origins",
+            "warnings",
+            "notes"
+          ]
+        }
+      ]
+    },
+    {
+      "date": "2026-12-28",
+      "documents": [
+        "mxv/add/v1"
+      ],
+      "reason": "The row gains the field `origins`, which a reader of the other fields can ignore.",
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/$defs/NewRow/required",
+          "value": [
+            "name",
+            "branch",
+            "path",
+            "root",
+            "root_source",
+            "manifest",
+            "ports",
+            "cloned",
+            "clone_warning",
+            "manifest_from",
+            "listed_by",
+            "unchecked",
+            "origins",
+            "warnings",
+            "notes"
+          ]
+        }
+      ]
+    }
+  ]
 }

@@ -1,9 +1,12 @@
 Archive a workspace, so restore can rebuild it at the same commits
 
-Usage: mxv archive [OPTIONS]
+Usage: mxv archive [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  The workspace, which defaults to the one that holds the current directory
 
 Options:
-  -w, --workspace <WORKSPACE>  The workspace, which defaults to the one that holds the current directory
+  -w, --workspace <WORKSPACE>  The workspace, as NAME gives it
       --force                  Lose what the archive cannot keep, such as a paused merge or a file over archive_max_file, and list it in the archive
       --delete-volumes         Delete the workspace's docker volumes and the data in them, which the question names; without this flag the volumes stay for the restore
       --dry-run                Report what the command would change, and change nothing
@@ -11,7 +14,7 @@ Options:
   -h, --help                   Print help (see more with '--help')
 
 Examples:
-  mxv archive -w reading-list --dry-run
+  mxv archive reading-list --dry-run
 
 Effects: destructive, idempotent, closed-world.
 Global flags: --json, --no-input. `mxv archive --help` describes them.

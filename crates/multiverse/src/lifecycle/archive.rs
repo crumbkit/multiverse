@@ -54,6 +54,10 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// - A unit that runs and that `asked` did not name, and a docker volume
     ///   that `asked` did not name, end the run with [`Archived::Changed`]
     ///   before the first stop.
+    /// - A path that only a repository's `mxv.toml` declares disposable, an
+    ///   item that `force` loses, and a warning, each of which `confirmed`
+    ///   does not hold, end the run with [`Archived::Changed`] when `asked`
+    ///   has [`VolumesAsked::as_planned`].
     /// - An earlier archive of the name that would take another dated name
     ///   than `confirmed` says, or that `confirmed` does not name, ends the
     ///   run with [`Archived::Changed`] too.
@@ -104,6 +108,12 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
                 })));
             }
         };
+        if asked.planned_only && gained(&confirmed, &plan) {
+            return Ok(Archived::Changed);
+        }
+        // The checkouts are compared with this plan once they have moved, so
+        // what appears after it ends the archive.
+        confirmed.not_restored = plan.not_restored;
         let workspace = plan.removal.workspace;
         if workspace.id != confirmed.removal.workspace.id
             || !allows(confirmed.earlier.as_ref(), plan.earlier.as_ref())
@@ -115,7 +125,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if running.iter().any(|unit| !asked.units.contains(unit)) {
             return Ok(Archived::Changed);
         }
-        let volumes = if asked.volumes.is_empty() {
+        let volumes = if asked.volumes.is_empty() && !asked.every_volume {
             None
         } else {
             let volumes = self.runs.volumes(&workspace)?;
@@ -224,7 +234,8 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// files and, when `asked` names docker volumes, the volumes of the
     /// archive, and then marks `archive` finished. It returns `None` and
     /// deletes nothing when docker holds a volume of the archive that
-    /// `asked` did not name. With no volume asked, it reads no volume.
+    /// `asked` did not name. With no volume asked and no
+    /// [`VolumesAsked::as_planned`] for every volume, it reads no volume.
     ///
     /// # Errors
     ///
@@ -239,20 +250,19 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         asked: &VolumesAsked,
     ) -> Result<Option<Finish>, Error> {
         lock.check(&archive.name)?;
-        let volumes = match archive
-            .workspace_id
-            .as_ref()
-            .filter(|_| archive.containers_ran && !asked.volumes.is_empty())
-        {
-            Some(id) => {
-                let volumes = self.runs.archived_volumes(id)?;
-                if unnamed(&volumes, &asked.volumes) {
-                    return Ok(None);
+        let volumes =
+            match archive.workspace_id.as_ref().filter(|_| {
+                archive.containers_ran && (asked.every_volume || !asked.volumes.is_empty())
+            }) {
+                Some(id) => {
+                    let volumes = self.runs.archived_volumes(id)?;
+                    if unnamed(&volumes, &asked.volumes) {
+                        return Ok(None);
+                    }
+                    Some(volumes)
                 }
-                Some(volumes)
-            }
-            None => None,
-        };
+                None => None,
+            };
         self.finish_archive(archive, volumes).map(Some)
     }
 
@@ -334,6 +344,26 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             RestorePlanned::Refused(refusal) => Ok(Restoration::Refused(refusal)),
         }
     }
+}
+
+/// Reports whether `again`, the plan under the lock, deletes, loses or warns
+/// of something that `confirmed` does not hold, which nobody has seen. A warning
+/// names only the first files and no value, so what the warnings are made from is
+/// compared too.
+fn gained(confirmed: &ArchivePlan, again: &ArchivePlan) -> bool {
+    let lists = [
+        (&confirmed.removal.manifest, &again.removal.manifest),
+        (&confirmed.lost, &again.lost),
+        (&confirmed.warnings, &again.warnings),
+    ];
+    let named = lists
+        .iter()
+        .any(|(seen, now)| now.iter().any(|item| !seen.contains(item)));
+    named
+        || again.not_restored.iter().any(|(folder, now)| {
+            let seen = confirmed.not_restored.get(folder);
+            seen.is_none_or(|seen| !seen.gained(now).is_empty())
+        })
 }
 
 /// Reports whether `volumes` holds a volume that the question did not

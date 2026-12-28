@@ -25,6 +25,7 @@ use crate::store::Store;
 use crate::testing::{Fixture, fixture, git, write};
 use crate::workspaces::{Allow, Mode, NewOutcome};
 
+mod as_planned;
 mod expiry;
 mod reused_name;
 

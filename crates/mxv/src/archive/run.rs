@@ -2,29 +2,27 @@
 
 use crumbkit::{Prose, Run, Yes};
 use multiverse::{
-    Archive, ArchiveOptions, ArchivePlan, ArchivePlanned, Archived, Archives, FinishDone, Finished,
-    Git, Lifecycle, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces, in_quotes, printable,
+    Archive, ArchiveOptions, ArchivePlanned, Archived, Archives, FinishDone, Finished, Git,
+    Lifecycle, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces,
 };
 
+use super::asking::{finish_question, must_ask, question};
 use super::earlier::warn_if_moved;
 use super::failure::{Asked, Given};
 use super::options::{options, with_yes};
 use super::outsider::{outside_reason, refuse_outsider};
-use super::result::{
-    ArchiveResult, DisposableRow, Done, IgnoredRow, dry_result, result_of, unchanged,
-};
-use super::{ArchiveArgs, ArchiveFailure, and_list, archives, counted, volumes_clause};
+use super::result::{ArchiveResult, DisposableRow, Done, dry_result, result_of, unchanged};
+use super::{ArchiveArgs, ArchiveFailure, archives};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
-use crate::question::ending::{a_yes, declared_paths};
 use crate::run_failures::RunFailure;
 use crate::verbs::{configured, parse_name};
 
 /// Returns the name of the workspace that `args` names, or else of the one
 /// that holds the current directory.
 fn chosen(environment: &Environment, args: &ArchiveArgs) -> Result<WorkspaceName, crumbkit::Error> {
-    if let Some(text) = &args.workspace {
+    if let Some(text) = args.named() {
         return Ok(parse_name(text)?);
     }
     let store = multiverse::Store::new(environment.records()?);
@@ -43,67 +41,6 @@ fn cd_target(environment: &Environment, path: &std::path::Path) -> Option<String
         .unwrap_or_else(|_| current.to_path_buf());
     let inside = current.starts_with(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
     inside.then(|| path.parent().unwrap_or(path).display().to_string())
-}
-
-/// Returns the question that an archive of `plan` asks.
-fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> String {
-    let workspace = &plan.removal.workspace;
-    let mut text = format!(
-        "Archive the workspace {}? It keeps each checkout's commit in a pin and deletes {}.",
-        workspace.name,
-        crate::question::seen(&workspace.path)
-    );
-    if !running.is_empty() {
-        text.push_str(&format!(" It stops {}.", running.join(", ")));
-    }
-    if !plan.removal.manifest.is_empty() {
-        text.push_str(&format!(
-            " It deletes {}, which only the repository's mxv.toml declares disposable.",
-            crate::question::listed(&plan.removal.manifest)
-        ));
-    }
-    let uncommitted: Vec<String> = plan
-        .uncommitted
-        .iter()
-        .filter(|work| !work.changes.is_empty())
-        .map(|work| in_quotes(&work.folder))
-        .collect();
-    if !uncommitted.is_empty() {
-        text.push_str(&format!(
-            " It keeps the uncommitted work of {} on pins, without a commit on any branch, and restore puts it back uncommitted.",
-            uncommitted.join(", ")
-        ));
-    }
-    let ignored = IgnoredRow::planned(plan);
-    if !ignored.is_empty() {
-        let count: usize = ignored.iter().map(|row| row.paths.len()).sum();
-        let folders: Vec<String> = ignored.iter().map(|row| in_quotes(&row.folder)).collect();
-        text.push_str(&format!(
-            " It keeps {} of {} in a private file that only you can read, and restore writes them back.",
-            counted(count, "ignored file", "ignored files"),
-            and_list(&folders)
-        ));
-    }
-    if !plan.lost.is_empty() {
-        text.push_str(&format!(
-            " It loses {}.",
-            crate::question::listed(&plan.lost)
-        ));
-    }
-    for warning in &plan.warnings {
-        text.push_str(&format!(" Warning: {}.", printable(warning)));
-    }
-    text.push_str(&volumes_clause(volumes));
-    let paths = declared_paths(plan.removal.manifest.len())
-        .map_or_else(String::new, |paths| format!(" and deletes {paths}"));
-    let does = format!("archives the workspace {}{paths}", workspace.name);
-    format!("{text}\n{}", a_yes(&[does], "Archive it?"))
-}
-
-/// Returns the question of the finish of the archive of the workspace
-/// `name`, which deletes the docker volumes `volumes`.
-pub(super) fn finish_question(name: &WorkspaceName, volumes: &[String]) -> String {
-    format!("Finish the archive of {name}?{}", volumes_clause(volumes))
 }
 
 /// Archives the workspace that `args` names.
@@ -145,23 +82,25 @@ pub(crate) fn archive(
         refuse_outsider(&workspace, given)?;
     }
     let cd = cd_target(environment, &workspace.path);
-    let volumes = if args.delete_volumes {
-        processes::volumes(environment, &workspace)?.names()
-    } else {
-        Vec::new()
-    };
-    args.confirm(output, &question(&plan, &running, &volumes))?;
+    let volumes = volumes(environment, &workspace, args)?;
+    if must_ask(&plan, &running, &volumes) {
+        args.confirm(output, &question(&plan, &running, &volumes))?;
+    }
     let uncommitted = plan.uncommitted.clone();
     let mut warnings = plan.warnings.clone();
     // Under the lock, the library plans again and archives only what the
-    // question named. An archive that keeps units may stop none, so a unit
-    // that runs by then makes it refuse.
+    // question named, or, when nothing was asked, only a plan that still holds
+    // nothing to ask about. An archive that keeps units may stop none, so a
+    // unit that runs by then makes it refuse.
     let running = if args.keeps_units {
         Vec::new()
     } else {
         running
     };
-    let asked = VolumesAsked::new(volumes).with_units(running.clone());
+    let mut asked = VolumesAsked::new(volumes).with_units(running.clone());
+    if !args.answered() {
+        asked = asked.as_planned(args.delete_volumes);
+    }
     let earlier = plan.earlier.clone();
     let outcome = lifecycle.archive(plan, &asked);
     if let Some(earlier) = &earlier
@@ -214,8 +153,8 @@ pub(crate) fn archive(
 }
 
 /// Returns the failure of an archive of the workspace `name` that changed
-/// after the question: a unit started, or docker gained a volume, which the
-/// question did not name.
+/// after the plan: a unit started, docker gained a volume, or the archive
+/// would delete, lose or warn of something, which the caller did not see.
 fn changed(name: &WorkspaceName, given: Given) -> ArchiveFailure {
     ArchiveFailure::WorkspaceChanged {
         given,
@@ -240,8 +179,12 @@ fn finish_stopped(
     if !volumes.is_empty() {
         args.confirm(output, &finish_question(&archive.name, &volumes))?;
     }
+    let mut allowed = VolumesAsked::new(volumes);
+    if !args.answered() {
+        allowed = allowed.as_planned(args.delete_volumes);
+    }
     match lifecycle
-        .finish(archive, &VolumesAsked::new(volumes))
+        .finish(archive, &allowed)
         .map_err(MxvFailure::from)?
     {
         Finished::Done(done) => finished(environment, &archive.name, *done, served),
@@ -322,7 +265,10 @@ fn dry_run(
                 cd: cd_target(environment, &archive.path),
                 ..Done::default()
             };
-            return Ok(Prose::new(result_of(&archive, &[], done, true)));
+            let volumes = stale_volumes(environment, &archive, args.delete_volumes)?;
+            let mut result = result_of(&archive, &[], done, true);
+            result.would_ask = Some(!args.answered() && !volumes.is_empty());
+            return Ok(Prose::new(result));
         }
     };
     let workspace = &plan.removal.workspace;
@@ -331,11 +277,27 @@ fn dry_run(
         refuse_outsider(workspace, asked.given())?;
     }
     let cd = cd_target(environment, &workspace.path);
+    let volumes = volumes(environment, workspace, args)?;
+    let asks = !args.answered() && must_ask(&plan, &running, &volumes);
     let mut result = dry_result(&plan, running, cd);
+    result.would_ask = Some(asks);
     if args.yes == Yes::default() {
         result.with_yes = with_yes(workspaces, records, asked, &plan)?;
     }
     Ok(Prose::new(result))
+}
+
+/// Returns the names of the docker volumes of `workspace` that an archive
+/// with `args` deletes.
+fn volumes(
+    environment: &Environment,
+    workspace: &Workspace,
+    args: &ArchiveArgs,
+) -> Result<Vec<String>, crumbkit::Error> {
+    if !args.delete_volumes {
+        return Ok(Vec::new());
+    }
+    Ok(processes::volumes(environment, workspace)?.names())
 }
 
 /// Returns the names of the docker volumes of an archive that an earlier

@@ -9,7 +9,7 @@ const NAMES: [&str; 3] = ["test-results", "playwright-report", "blob-report"];
 
 /// Makes git ignore `rules` in the checkout of `setup`, and commits an
 /// `mxv.toml` that declares `declared` disposable.
-fn ignoring(setup: &Setup, rules: &str, declared: &[&str]) {
+pub(super) fn ignoring(setup: &Setup, rules: &str, declared: &[&str]) {
     let checkout = setup.checkout();
     write(&checkout.join(".gitignore"), rules);
     let globs: Vec<String> = declared.iter().map(|glob| format!("{glob:?}")).collect();
@@ -23,7 +23,7 @@ fn ignoring(setup: &Setup, rules: &str, declared: &[&str]) {
 
 /// Runs `mxv` with `args` at the root and returns the exit code and what it
 /// printed on standard output.
-fn text(setup: &Setup, args: &[&str]) -> (i32, String) {
+pub(super) fn text(setup: &Setup, args: &[&str]) -> (i32, String) {
     let output = setup.command(&setup.root()).args(args).output().unwrap();
     (
         output.status.code().unwrap(),
@@ -74,7 +74,7 @@ fn kept(document: &Value) -> Vec<String> {
         .collect()
 }
 
-fn restore(setup: &Setup) {
+pub(super) fn restore(setup: &Setup) {
     let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
 }
@@ -199,6 +199,7 @@ fn the_question_names_and_counts_a_declared_test_folder_and_keeps_another() {
 fn a_test_folder_made_while_the_question_waits_is_never_deleted() {
     let setup = Setup::new();
     ignoring(&setup, "test-results/\n", &[]);
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     write(&setup.checkout().join("test-results/trace.zip"), "token");
     let shown = prompted.answer("y");

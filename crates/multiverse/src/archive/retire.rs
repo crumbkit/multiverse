@@ -208,12 +208,8 @@ impl<B: Backend> Workspaces<B> {
         let mut late = Vec::new();
         for (planned, archived) in retiring_in(&plan, &archive) {
             let folder = planned.checkout.name.as_str();
-            let kept: Vec<IgnoredEntry> = archive
-                .ignored
-                .iter()
-                .filter(|entry| entry.folder() == folder)
-                .cloned()
-                .collect();
+            let own = |entry: &&IgnoredEntry| entry.folder() == folder;
+            let kept: Vec<IgnoredEntry> = archive.ignored.iter().filter(own).cloned().collect();
             let Some(admitted) = admitted.get(folder) else {
                 continue;
             };
@@ -226,6 +222,8 @@ impl<B: Backend> Workspaces<B> {
                     left_out: plan.left_out(folder),
                     sources: &plan.ignored_in(folder),
                     kept: &kept,
+                    archives,
+                    not_restored: confirmed.not_restored.get(folder),
                 },
                 &index,
             )?;

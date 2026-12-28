@@ -1,5 +1,6 @@
 //! Deciding whether a workspace can be archived.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -17,6 +18,7 @@ mod checkout;
 mod earlier;
 mod ignored_files;
 mod largest;
+mod not_restored;
 mod plan;
 mod refusal;
 mod settle;
@@ -24,6 +26,7 @@ mod submodules;
 
 pub use earlier::EarlierArchive;
 use earlier::{Beside, half_moved};
+pub(crate) use not_restored::NotRestored;
 #[cfg(test)]
 pub(super) use plan::RecordStart;
 pub(super) use plan::record_start;
@@ -114,7 +117,7 @@ impl<B: Backend> Workspaces<B> {
 
     /// Classifies the workspace `name` for an archive. `id` is the id of
     /// the archive when the caller already chose it. `refresh` says whether
-    /// to list the names that the archive would leave unkept, as warnings.
+    /// to list what a restore would not bring back as it was, as warnings.
     /// Nothing is fetched either way.
     pub(super) fn admit(
         &self,
@@ -147,6 +150,7 @@ impl<B: Backend> Workspaces<B> {
             return Ok(refused);
         }
         let mut warnings = Vec::new();
+        let mut not_restored = BTreeMap::new();
         let mut removal = match self.classify(name)? {
             Ok(removal) => removal,
             Err(refused) => return Ok(refused),
@@ -155,9 +159,8 @@ impl<B: Backend> Workspaces<B> {
         // these whatever this archive does with them.
         let declared = removal.manifest.clone();
         settle::settle(&mut removal, options);
-        // The removal plans the disposable directories again after the
-        // checkouts are gone and finds none, so the result takes what this
-        // plan measures while they stand.
+        // The removal plans the disposable directories again once the checkouts
+        // are gone and finds none, so the result takes what this plan measures.
         let disposable = self.measured(&workspace, &removal)?;
         // The archive record's id comes first, because the pins that an
         // earlier run made carry it, and then the id that the workspace's
@@ -213,7 +216,10 @@ impl<B: Backend> Workspaces<B> {
                 &mut ignored,
             )?);
             if refresh {
-                warnings.extend(self.unkept_names(planned)?);
+                let left_out = uncommitted.last().map(|work| work.left_out.as_slice());
+                let lacks = self.not_restored(archives, planned, path, left_out.unwrap_or(&[]))?;
+                warnings.extend(lacks.warnings(folder));
+                not_restored.insert(folder.to_owned(), lacks);
             }
             let local_only = self.backend.local_only_commits(path, "HEAD", &self.host)?;
             let kept = self.kept(workspace.kind, planned, head.branch.as_deref())?;
@@ -263,6 +269,7 @@ impl<B: Backend> Workspaces<B> {
             disposable,
             root: scanned.paths(),
             warnings,
+            not_restored,
             start,
         };
         let largest = largest::largest(&plan, &scanned);

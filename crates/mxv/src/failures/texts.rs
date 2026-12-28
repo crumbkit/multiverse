@@ -54,3 +54,31 @@ pub(super) fn unpushed_text(
         None => write!(formatter, " and its mirror has never fetched origin"),
     }
 }
+
+/// Writes the text of [`MxvFailure::Stashed`](super::MxvFailure::Stashed): the
+/// clone at `path` of the workspace `name` holds `stashes` stash entries.
+pub(super) fn stashed_text(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    path: &Path,
+    stashes: u32,
+    archives: bool,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the clone {} of the workspace {name} holds {stashes} stash {}{}",
+        seen(path),
+        if stashes == 1 { "entry" } else { "entries" },
+        kept_clause(archives)
+    )
+}
+
+/// Returns the end of the message of a refused removal that says where the work
+/// goes when `archives`: an archive keeps all of it, and its step is offered.
+pub(super) const fn kept_clause(archives: bool) -> &'static str {
+    if archives {
+        "; an archive of the workspace keeps all of it, and a restore brings it back"
+    } else {
+        ""
+    }
+}

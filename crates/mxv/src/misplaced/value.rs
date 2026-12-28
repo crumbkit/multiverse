@@ -7,7 +7,7 @@ use crumbkit::{FieldValue, Recovery};
 use multiverse::in_quotes;
 
 use super::repository::{Named, new, offer};
-use super::{Offer, Places};
+use super::{Offer, mirrors};
 use crate::caller::Told;
 use crate::calls::prints;
 use crate::cli::{AddArgs, NewArgs};
@@ -69,7 +69,7 @@ fn steps(
     call: impl Fn(&[Named]) -> Offer,
 ) -> Option<Steps> {
     let refused = refused(error, words)?;
-    let mirrors = Places::of(environment)?.mirrors;
+    let mirrors = mirrors(environment)?;
     let named: Vec<Named> = words
         .iter()
         .map(|word| Named::of(word, &mirrors))

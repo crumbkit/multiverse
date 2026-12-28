@@ -2,9 +2,8 @@
 //! that makes each checkout. [`Git`](crate::Git) is the one backend.
 //!
 //! A workspace made before clones holds git worktrees of the person's
-//! repository, which the worktree methods make and remove. A newer
-//! workspace holds clones of a bare mirror, which the mirror and clone
-//! methods make.
+//! repository, which the worktree methods make and remove. A newer one holds
+//! clones of a bare mirror, which the mirror and clone methods make.
 
 use std::path::{Path, PathBuf};
 
@@ -14,9 +13,11 @@ use crate::host::Host;
 use crate::repo_url::GitRemote;
 
 mod listing;
+mod rewritten;
 mod state;
 
 pub use listing::{KnowsOrigin, ListsCheckouts};
+pub use rewritten::{FindsRewritten, Rewritten};
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames, Operation,
     OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
@@ -26,10 +27,9 @@ pub use state::{
 ///
 /// Each method runs one operation in one repository or checkout, and
 /// returns [`Error`] for a failure that the domain does not expect. A
-/// backend that runs a program states the program, its arguments, its
-/// environment, its streams and deadline, and who ends it, at its own
-/// implementation.
-pub trait Backend: ListsCheckouts {
+/// backend that runs a program states the program, its arguments, environment,
+/// streams and deadline, and who ends it, at its own implementation.
+pub trait Backend: ListsCheckouts + FindsRewritten {
     /// Returns the repository that holds `path`, which has a remote named
     /// `origin`.
     ///

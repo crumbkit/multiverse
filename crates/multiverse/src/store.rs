@@ -285,6 +285,37 @@ pub(crate) fn create_empty(path: &Path, mode: u32) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// Returns the permission bits that a new file gets in `dir`, a directory that
+/// this creates when it is missing, for a plain file and for an executable one.
+/// The umask decides them, and nothing else reads it without changing it.
+///
+/// # Errors
+///
+/// Returns [`Error::Unwritable`] when the directory or a file cannot be
+/// created.
+pub(crate) fn new_file_modes(dir: &Path) -> Result<(u32, u32), Error> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    private_dir(dir)?;
+    let probe = |name: &str, mode: u32| {
+        let path = dir.join(name);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "crates/multiverse/src/store.rs is the module that writes durable files (DUR-1)"
+        )]
+        let opened = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(mode)
+            .open(&path);
+        opened
+            .and_then(|file| file.metadata())
+            .map(|metadata| metadata.permissions().mode() & 0o777)
+            .map_err(|source| Error::Unwritable { path, source })
+    };
+    Ok((probe("plain", 0o666)?, probe("executable", 0o777)?))
+}
+
 /// How long a command waits for a lock that another command holds before
 /// it fails with [`Error::Busy`].
 pub const LOCK_WAIT: Duration = Duration::from_secs(5);

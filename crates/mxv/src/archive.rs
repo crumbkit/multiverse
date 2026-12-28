@@ -13,6 +13,7 @@ use multiverse::{Archives, Host, in_quotes};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 
+mod asking;
 mod delete;
 mod earlier;
 pub(crate) mod failure;
@@ -28,6 +29,7 @@ mod stopped;
 #[cfg(test)]
 pub(crate) mod tests;
 mod text;
+mod unasked;
 
 pub(crate) use delete::Deletion;
 pub(crate) use earlier::moved;
@@ -49,6 +51,7 @@ pub(crate) use restore::restore;
 use restore_result::RestoreResult;
 use result::ArchiveResult;
 pub(crate) use run::archive;
+pub(crate) use unasked::runs_unasked;
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
@@ -70,6 +73,10 @@ pub(crate) const RESTORE: Document<Prose<RestoreResult>> = Document::new(
 #[derive(Debug, Args)]
 pub(crate) struct ArchiveArgs {
     /// The workspace, which defaults to the one that holds the current directory
+    #[arg(value_name = "NAME", conflicts_with = "workspace")]
+    pub(crate) name: Option<String>,
+
+    /// The workspace, as NAME gives it
     #[arg(short, long, value_name = "WORKSPACE")]
     pub(crate) workspace: Option<String>,
 
@@ -106,6 +113,18 @@ pub(crate) struct ArchiveArgs {
 }
 
 impl ArchiveArgs {
+    /// Returns the workspace that the caller named, as a word or with
+    /// `--workspace`. clap never gives both.
+    pub(crate) fn named(&self) -> Option<&String> {
+        self.name.as_ref().or(self.workspace.as_ref())
+    }
+
+    /// Reports whether the caller answered the question before it was asked,
+    /// with `--yes` or because a sweep or a clean archives the workspace.
+    fn answered(&self) -> bool {
+        self.unattended || self.yes != Yes::default()
+    }
+
     /// Asks `question`, unless the sweep archives without asking.
     fn confirm(&self, output: &mut Run, question: &str) -> Result<(), crumbkit::Error> {
         if self.unattended {

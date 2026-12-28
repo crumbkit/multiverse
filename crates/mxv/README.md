@@ -111,6 +111,16 @@ the listed repositories nothing: each is read as its own `mxv.toml`, as after
   sweep before it still contacts the origins of the workspaces that you have,
   unless you give `--no-sweep`.
 
+`mxv new NAME REPO... --no-sweep` takes each further word in place of a `--repo`, when the
+line has no `--repo` and no `--from`: a directory in a git repository, an
+origin, or the last part of the origin of a repository that mxv has fetched,
+such as `app` for `github.com/acme/app`. A `--as`, `--branch` or `--pr` applies
+to a lone word wherever it stands, and otherwise to the word before it. A word
+that names no repository or several is refused, and the steps name the ones that
+mxv knows. The `origins` field, and a note on standard error, name the origin
+that such a short name chose. A line with a word needs `--no-sweep` or
+`--dry-run`: without either, mxv refuses it and archives no merged workspace.
+
 mxv finds the branch before it writes the workspace's record, so a refusal
 leaves no workspace, also when it is about the second repository of two:
 
@@ -3808,8 +3818,13 @@ the service data, and the secrets that mxv saved for the workspace in the
 login Keychain. The dry run, the question and each step that repeats a removal
 name them.
 
-Each refusal's first step says how to keep what stopped the removal, and then
-runs the same command again. When a flag of that command can lose work or
+When uncommitted changes, ignored files, commits that origin lacks or stash
+entries stop a removal, and `mxv archive` would keep all of them without a
+question, the first step is `mxv archive --workspace NAME`, and the message says
+so. The refusal leaves the step out when the archive would refuse or ask.
+
+Each refusal's next step, or its first when it offers no archive, says how to
+keep what stopped the removal, and then runs the same command again. When a flag of that command can lose work or
 data, or when the workspace changed after the command read it, the step is the
 command's dry run, and a person at a terminal runs the command itself. The
 refusals that a flag overrides then offer the removal with that flag, such as
@@ -3924,7 +3939,7 @@ that directory, with the root files that you edited since.
 
 ## Archiving a workspace
 
-`mxv archive [-w WORKSPACE]` removes a workspace's directory and name and
+`mxv archive [NAME]` removes a workspace's directory and name and
 keeps what `mxv restore NAME` needs to rebuild it at the same commits, on the
 same branches, with the same stable id. It is how to finish with a workspace;
 `mxv remove` is for work to throw away.
@@ -3943,6 +3958,68 @@ Restore does not bring it back. Every other path that only the repository's
 the question names the paths that only `mxv.toml` declares, a yes deletes them,
 and other test output is kept. A dry run without `--yes` says at its end what
 `--yes` would do otherwise.
+
+`mxv archive` asks a question only when it does something that `mxv restore`
+does not undo, or that you may not expect:
+
+- it deletes a path that only a repository's `mxv.toml` declares disposable;
+- it loses something with `--force`;
+- it deletes a docker volume with `--delete-volumes`;
+- it stops a unit that runs;
+- it has a warning, because a restore would not bring something back as it was.
+
+These give a warning, which names the files, the names or the keys and never a
+value of the configuration:
+
+- a remote, a hook, a configuration key, an exclude rule or an attribute rule
+  that exists only in the clone, a worktree made from it, and a configuration key
+  that exists only in a worktree. The upstream of the branch that is checked out,
+  any branch that tracks the branch of its own name on `origin`, and the marks
+  that the GitHub CLI and editors write give none;
+- an upstream whose address holds a user name or a password, which the archive
+  does not record;
+- contents of Git LFS in the clone, because those that were never pushed are
+  deleted with it;
+- a file, also an unchanged one, that git would write with other bytes, because
+  an attribute or the configuration converts its line endings, its `$Id$` text or
+  its encoding. mxv compares the bytes, so a file that comes back the same gives
+  none;
+- an ignored `.gitattributes` above an uncommitted file, because a restore writes
+  it after that file;
+- a file to which a filter applies that the git configuration defines, such as a
+  Git LFS file, also when it is unchanged. mxv does not run the filter;
+- a changed or untracked file with stricter permissions than a new file gets,
+  such as 0600.
+
+Otherwise it archives the workspace at once, for a person at a terminal and for
+an agent. Uncommitted work, ignored files, stashes and unpushed commits need no
+question, because the archive keeps them and `mxv restore NAME` puts them back.
+An archive that asked nothing keeps browser-test output, because nobody was told
+that it goes. mxv compares each checkout with its plan again once it has moved it
+aside, also with `--yes`, and puts it back and refuses with
+`mxv::archive::source_changed` when it holds something new.
+
+No warning names these known limits:
+
+- An empty directory that git does not ignore does not come back.
+- A commit that only a branch's reflog holds, such as one that `git reset --hard`
+  gave up, is deleted with the clone, and so are the logs of the workspace's
+  units.
+- A committed, unchanged file with stricter permissions than a new one comes back
+  with those of a new one, and so does a directory.
+- The marks assume-unchanged and skip-worktree do not come back.
+- mxv does not name a file whose name is not UTF-8.
+- The conflict resolutions that `git rerere` recorded are deleted with the clone.
+- The `info/sparse-checkout` of a worktree does not come back.
+- A restored clone lacks the upstream of a branch that was not checked out.
+  `git push -u` sets it again for a branch that the restore brought back, and
+  `git switch` for a branch that does not exist locally.
+- An unchanged file under a `.gitattributes` that git ignores or that has
+  uncommitted changes can come back with other line endings.
+
+When a question is due and no person can answer it, the command
+fails with `mxv::confirmation::needs_yes` and changes nothing. A dry run says
+whether the command would ask, and `would_ask` says it in the JSON.
 
 The tar keeps files and symbolic links only, so it has two known limits. An
 empty directory below an ignored directory is not kept, and restore does not
@@ -4006,8 +4083,11 @@ not count a path that the archive of a workspace keeps.
 
 `mxv archive` holds the workspace's lock only while it plans. It releases the
 lock before it asks, then takes it again, plans again and compares what it
-finds with what the question named. When a unit runs that the question did
-not name, when docker holds a volume that it did not name, when the dated
+finds with what the question named. When it asked nothing, it compares with a
+plan that held nothing to ask about. When a unit runs that the question did
+not name, when docker holds a volume that it did not name, when the archive
+would delete a declared path, lose an item or have a warning that the question
+did not name, when the dated
 name for an earlier archive was taken meanwhile, or when the archive that it
 would finish is another one, it changes nothing and fails with
 `mxv::archive::changed`; run `mxv archive` again to be asked about the
@@ -4037,7 +4117,7 @@ stopped restore left a directory or a branch that the question did not name,
 the command deletes nothing and fails with
 `mxv::archive::changed`. Run it again to be asked about the archive as it now
 stands. `mxv archive` fails with the same code when the workspace changed
-after its question.
+after its plan.
 
 mxv never pushes. The result of an archive lists each commit that no remote
 branch of `origin` holds, and those commits exist only on this machine until

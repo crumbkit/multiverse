@@ -29,6 +29,7 @@ mod cases;
 mod edges;
 mod host;
 mod killed;
+mod not_restored;
 mod retiring;
 mod started;
 mod test_output;

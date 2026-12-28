@@ -70,7 +70,7 @@ pub(super) const HELP: Help = Help::new()
                     "Print the workspace that a checkout of the origin github.com/acme/app would get",
                 ),
             ])
-            .effects(Effects::additive().open_world())
+            .effects(Effects::additive().open_world().all_or_none())
             .refusal_alternatives(misplaced::steps)
             .refusal_hint(misplaced::hint)
             .document(NEW),
@@ -134,11 +134,10 @@ pub(super) const HELP: Help = Help::new()
             .document(RESTART),
         Leaf::new(&["status"])
             .examples(&[Example::new(
-                &["-w", "reading-list"],
+                &["reading-list"],
                 "Report the state of each unit of the workspace reading-list",
             )])
             .effects(Effects::read_only())
-            .refusal_alternatives(misplaced::steps)
             .document(STATUS),
         Leaf::new(&["logs"])
             .examples(&[Example::new(
@@ -228,11 +227,10 @@ pub(super) const HELP: Help = Help::new()
             .document(FORWARD_REMOVE),
         Leaf::new(&["archive"])
             .examples(&[Example::new(
-                &["-w", "reading-list", "--dry-run"],
+                &["reading-list", "--dry-run"],
                 "Print what archiving the workspace reading-list would do",
             )])
             .effects(Effects::destructive().idempotent())
-            .refusal_alternatives(misplaced::steps)
             .document(ARCHIVE),
         Leaf::new(&["restore"])
             .examples(&[Example::new(

@@ -1,10 +1,14 @@
 Report whether each unit of a workspace is running, exited or stopped
 
-Usage: mxv status [OPTIONS]
+Usage: mxv status [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]
+          The workspace, which defaults to the one that holds the current directory
 
 Options:
   -w, --workspace <WORKSPACE>
-          The workspace, which defaults to the one that holds the current directory
+          The workspace, as NAME gives it
 
       --json
           Print the result as a JSON document. The default prints text.
@@ -25,7 +29,7 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
-  mxv status -w reading-list
+  mxv status reading-list
           Report the state of each unit of the workspace reading-list
 
 Columns:

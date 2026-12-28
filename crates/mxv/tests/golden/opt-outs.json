@@ -519,11 +519,6 @@
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`."
     },
     {
-      "declaration": "refusal-alternatives",
-      "applies_to": "mxv status",
-      "declares": "A refused command line for this command also offers the tool's own alternatives."
-    },
-    {
       "declaration": "children",
       "applies_to": "mxv status",
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`."
@@ -567,11 +562,6 @@
       "declaration": "children",
       "applies_to": "mxv proxy check",
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine."
-    },
-    {
-      "declaration": "refusal-alternatives",
-      "applies_to": "mxv archive",
-      "declares": "A refused command line for this command also offers the tool's own alternatives."
     },
     {
       "declaration": "text-line",

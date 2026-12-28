@@ -5,6 +5,47 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- `mxv archive` asks a question only when it deletes a path that only a
+  repository's `mxv.toml` declares disposable, loses something with `--force`,
+  deletes a docker volume, stops a unit, or has a warning. Otherwise it archives
+  the workspace at once and needs no `--yes`, because `mxv restore` puts back
+  everything that it kept. `--yes` still answers the question, and such an archive
+  can now refuse too when the workspace changes meanwhile, as below.
+  - A dry run says whether the command would ask, in the text and in the new
+    field `would_ask` of its JSON.
+  - The first line of the result names the workspace.
+  - These give a warning too, so the archive asks: a file that a restore would
+    write with other bytes, because git converts it, or could, because a filter
+    applies to it; an ignored `.gitattributes` above an uncommitted file; a
+    changed or untracked file with stricter permissions than a new one; contents
+    of Git LFS in the clone; and each configuration key and each rule of
+    `info/attributes` that a restored checkout would lack. A branch that tracks
+    the branch of its own name on `origin` gives none.
+  - The archive does not record an upstream whose address holds a user name or a
+    password, and warns that the restored branch has none.
+  - mxv compares each checkout with its plan again once it has moved it aside,
+    also with `--yes` and in a sweep. A hook, a configuration value, a linked
+    worktree or a file as above that appeared meanwhile makes it put the checkout
+    back and refuse.
+  - multiverse: `VolumesAsked::as_planned`, `FindsRewritten`, `Rewritten`
+    and the fields `attributes`, `digest`, `lfs_objects` and `hides_upstream` of
+    `LocalNames` are new.
+- `mxv archive NAME` and `mxv status NAME` take the workspace as a word, as `-w
+  NAME` does.
+- `mxv new NAME REPO... --no-sweep` takes each further word as a `--repo`, and
+  so does a `--dry-run`: a directory, an origin, or the name of the one
+  repository of that name that mxv has fetched. A word that names none or
+  several is refused as before. Without either flag the line is refused as
+  before, because it would sweep.
+  - The new field `origins` of `mxv new --json`, and a note, name the repository
+    of each checkout that a name or a directory chose. `mxv add --json` has the
+    field too, and it is null there.
+- `mxv remove` that ignored files, uncommitted changes, unpushed commits or
+  stash entries stop offers `mxv archive --workspace NAME` as its first step,
+  when that archive would run without a question. What it deletes is unchanged.
+
 ## [0.26.1] - 2026-12-28
 
 ### Fixed

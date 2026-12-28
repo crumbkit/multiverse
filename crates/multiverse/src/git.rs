@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use crate::address::Address;
 use crate::backend::{
-    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, Listed, ListsCheckouts, LocalNames,
-    OriginHeads, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Concealed, FindsRewritten, Head, KnowsOrigin, LargeFile, Listed,
+    ListsCheckouts, LocalNames, OriginHeads, RefHolder, Repository, Rewritten, StashEntry,
+    WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::host::Host;
@@ -47,7 +48,7 @@ use run::{
     run_unswayed, run_with, run_with_input, trimmed,
 };
 #[cfg(test)]
-pub(crate) use ssh::with_env;
+pub(crate) use ssh::{with_env, without_config_of_the_person};
 pub(crate) use stderr::explanation;
 use stderr::signal;
 use unpushed::origin_refs;
@@ -93,6 +94,16 @@ impl ListsCheckouts for Git {
 
     fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
         checkouts::superproject(repository)
+    }
+}
+
+impl FindsRewritten for Git {
+    fn rewritten(&self, dir: &Path, skip: &[String], scratch: &Path) -> Result<Rewritten, Error> {
+        concealed::rewritten(dir, skip, scratch)
+    }
+
+    fn worktree_names(&self, dir: &Path) -> Result<LocalNames, Error> {
+        concealed::worktree_names(dir)
     }
 }
 

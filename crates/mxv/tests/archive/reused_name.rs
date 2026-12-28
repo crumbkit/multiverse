@@ -145,6 +145,7 @@ fn the_question_of_an_archive_does_not_name_the_move() {
     let setup = Setup::new();
     reused(&setup);
     let to = dated(&setup, "");
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     assert!(!prompted.question.contains(&to), "{}", prompted.question);
     assert!(!prompted.question.contains("earlier archive"));
@@ -194,6 +195,7 @@ fn an_archive_that_refuses_after_the_move_says_what_the_earlier_archive_is_calle
     let setup = Setup::new();
     let [earlier, _] = reused(&setup);
     let to = dated(&setup, "");
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     #[expect(
         clippy::disallowed_methods,
