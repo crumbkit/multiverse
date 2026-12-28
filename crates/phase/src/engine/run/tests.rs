@@ -135,6 +135,9 @@ struct HostState {
     cancels_at_launch: Option<(String, Cancel)>,
     /// The `app/process` whose launch makes the run record unwritable.
     breaks_record_at_launch: Option<String>,
+    /// The `app/process` whose app makes the run record unwritable as it
+    /// starts, once the record names its keeper.
+    breaks_record_at_go: Option<String>,
     /// The keeper and the app pid of each `app/process`, as last launched.
     pids: BTreeMap<String, (u32, u32)>,
     /// When each stop was asked for, and its deadline.
@@ -177,6 +180,10 @@ impl FakeHost {
 
     fn breaks_record_at_launch(&self, name: &str) {
         self.state.borrow_mut().breaks_record_at_launch = Some(name.to_owned());
+    }
+
+    fn breaks_record_at_go(&self, name: &str) {
+        self.state.borrow_mut().breaks_record_at_go = Some(name.to_owned());
     }
 
     fn stop_calls(&self) -> Vec<(Instant, Instant)> {
@@ -271,6 +278,11 @@ impl HostRunner for FakeHost {
         if let Some(dir) = &state.state_dir {
             let record = RunStore::new(dir).read(launch.args.workspace()).unwrap();
             state.records_at_go.push(record);
+        }
+        if state.breaks_record_at_go.as_ref() == Some(&name)
+            && let Some(dir) = &state.state_dir
+        {
+            set_mode(&dir.join("runs"), 0o500);
         }
         // A keeper that reported its app and then missed the deadline is
         // gone, and its app runs on.
@@ -858,7 +870,8 @@ impl World {
     }
 
     /// Gives the owner back the write permission on the directory of run
-    /// records, which [`FakeHost::breaks_record_at_launch`] took away.
+    /// records, which [`FakeHost::breaks_record_at_launch`] or
+    /// [`FakeHost::breaks_record_at_go`] took away.
     fn restore_runs_directory(&self) {
         set_mode(&self.state.path().join("runs"), 0o700);
     }
@@ -2168,6 +2181,23 @@ fn a_record_that_cannot_name_the_keeper_fails_up_before_any_app_starts_and_stops
     set_mode(&world.state.path().join("runs"), 0o700);
     assert_eq!(error.unwrap_err().code(), "phase::state::unwritable");
     assert_eq!(world.host.stops(), vec!["db/server"]);
+    assert_eq!(world.host.running(), 0);
+}
+
+#[test]
+fn a_record_that_cannot_name_a_started_app_fails_up_and_stops_every_process_it_started() {
+    let world = World::new();
+    world.host.breaks_record_at_go("api/server");
+    let plan = plan(vec![
+        host_app("api", None, &["db"]),
+        host_app("db", None, &[]),
+    ]);
+
+    let error = world.up(&plan, &Selection::All, &Env::default());
+
+    world.restore_runs_directory();
+    assert_eq!(error.unwrap_err().code(), "phase::state::unwritable");
+    assert_eq!(world.host.stops(), vec!["api/server", "db/server"]);
     assert_eq!(world.host.running(), 0);
 }
 

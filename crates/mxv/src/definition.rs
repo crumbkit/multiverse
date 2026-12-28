@@ -20,7 +20,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Args;
-use crumbkit::{Call, Document, Prose, Run};
+use crumbkit::{Call, Document, Prose, Run, ViewFlags};
 use multiverse::needs::{self, Refusal};
 use multiverse::unit_variables::{UnitVariables, unit_variables};
 use multiverse::{Backend as _, Git, MANIFEST_FILE, Manifest, canonical};
@@ -58,28 +58,30 @@ pub(crate) const DEFINITION: Document<Prose<Definition>> = Document::new(
 
 /// Returns the line that the text form of the definition that `args` ask for
 /// prints on standard error after it. Its first command keeps what the caller
-/// gave, so it prints the same definition.
+/// gave, so it prints the same definition. A value that no command line prints
+/// stands as its placeholder, such as `--repo <DIR>`.
 fn note(args: &DefinitionArgs) -> String {
-    let mut words = vec!["definition".to_owned()];
-    if let Some(repo) = &args.repo {
-        // The form that a value with a leading `-` needs.
-        if repo.starts_with('-') {
-            words.push(format!("--repo={repo}"));
+    let given = |call: Call, id, value: &str| {
+        if calls::plain(value) {
+            call.value(id, value)
         } else {
-            words.extend(["--repo".to_owned(), repo.clone()]);
+            call.arg(id)
         }
+    };
+    let mut call = Call::new(&["definition"]);
+    if let Some(repo) = &args.repo {
+        call = given(call, "repo", repo);
     }
     if !args.units.is_empty() {
-        words.extend(["--unit".to_owned(), args.units.join(",")]);
+        call = given(call, "units", &args.units.join(","));
     }
     if args.mode != Mode::Production {
-        words.extend(["--mode".to_owned(), args.mode.as_str().to_owned()]);
+        call = call.value("mode", args.mode.as_str());
     }
-    words.push("--json".to_owned());
     let schema = Call::new(&["schemas", "show"]).value("ids", "mxv/definition/v1");
     format!(
         "{} prints every field, and {} prints the schema.",
-        calls::ticked(&Call::typed(words)),
+        calls::ticked(&call.flag(ViewFlags::JSON_ID)),
         calls::ticked(&schema)
     )
 }
