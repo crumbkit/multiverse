@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.26.0] - 2026-12-28
+
 ### Added
 
 - `mxv clean --expire` deletes each archive older than the config file's new
