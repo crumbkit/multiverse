@@ -1143,6 +1143,63 @@ fn a_plan_refuses_an_optional_variable_that_the_process_does_not_receive() {
 }
 
 #[test]
+fn a_plan_refuses_a_compared_variable_that_the_process_does_not_receive() {
+    let mut api = host_app("api");
+    api.processes[0].compared.insert("PORT".into());
+
+    assert_eq!(
+        process_problem(api),
+        ProcessProblem::UndeclaredCompared("PORT".into())
+    );
+}
+
+#[test]
+fn a_plan_refuses_a_compared_variable_that_the_permissions_name_as_a_secret() {
+    let mut api = host_app("api");
+    api.processes[0].env.insert("API_TOKEN".into());
+    api.processes[0].compared.insert("API_TOKEN".into());
+    api.permissions = Some(super::Permissions {
+        secrets: ["API_TOKEN".to_owned()].into(),
+        ..super::Permissions::default()
+    });
+
+    assert_eq!(
+        process_problem(api),
+        ProcessProblem::SecretCompared("API_TOKEN".into())
+    );
+}
+
+#[test]
+fn the_compared_names_leave_the_part_hash_and_a_oneshots_completion_unchanged() {
+    let mut server = host_app("api");
+    server.processes[0].env.insert("PORT".into());
+    let mut migrate = host_app("migrate");
+    migrate.processes = vec![ProcessPlan::new(
+        "migrate".parse().unwrap(),
+        vec!["{program}".into()],
+    )];
+    migrate.processes[0].kind = ProcessKind::oneshot(true);
+    migrate.processes[0].env.insert("PORT".into());
+
+    for app in [server, migrate] {
+        let mut comparing = app.clone();
+        comparing.processes[0].compared.insert("PORT".into());
+        // A process's recorded part and a oneshot's completion are both
+        // this digest.
+        assert_eq!(
+            app.process_digest(&app.processes[0]),
+            comparing.process_digest(&comparing.processes[0])
+        );
+        let (app, comparing) = (plan(vec![app]).unwrap(), plan(vec![comparing]).unwrap());
+        assert_eq!(app.digest(), comparing.digest());
+        assert_eq!(
+            serde_json::to_string(&app).unwrap(),
+            serde_json::to_string(&comparing).unwrap()
+        );
+    }
+}
+
+#[test]
 fn the_plan_digest_covers_the_optional_flag_and_holds_no_value() {
     let mut required = host_app("api");
     required.processes[0].env.insert("LANG".into());
@@ -1180,6 +1237,44 @@ fn an_app_without_permissions_writes_them_as_null_so_the_plan_hash_records_it_un
 
     assert!(json["apps"][0]["permissions"].is_null());
     assert_ne!(unsandboxed.digest(), declared.digest());
+}
+
+#[test]
+fn a_plan_writes_an_own_server_only_when_the_app_is_one_and_both_digests_cover_it() {
+    let plain = sandboxed(host_app("api"));
+    let mut own = plain.clone();
+    own.own_server = Some(super::OwnServer::new(true));
+
+    assert_ne!(
+        plain.process_digest(&plain.processes[0]),
+        own.process_digest(&own.processes[0])
+    );
+    let (plain, own) = (plan(vec![plain]).unwrap(), plan(vec![own]).unwrap());
+    assert_ne!(plain.digest(), own.digest());
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json["apps"][0].get("own_server").is_none(), "{json}");
+    let json = serde_json::to_value(&own).unwrap();
+    assert_eq!(
+        json["apps"][0]["own_server"],
+        serde_json::json!({ "graalvm_signals": true })
+    );
+    assert_eq!(serde_json::from_value::<Plan>(json).unwrap(), own);
+}
+
+#[test]
+fn permissions_which_a_grant_and_a_manifest_state_hold_no_mark_of_an_own_server() {
+    let permissions = serde_json::to_value(super::Permissions::default()).unwrap();
+    serde_json::from_value::<crate::Grant>(permissions.clone()).unwrap();
+    for key in ["own_server", "graalvm_signals"] {
+        let mut marked = permissions.clone();
+        marked[key] = true.into();
+        let error = serde_json::from_value::<super::Permissions>(marked.clone()).unwrap_err();
+        assert!(error.to_string().contains("unknown field"), "{error}");
+        assert!(
+            serde_json::from_value::<crate::Grant>(marked).is_err(),
+            "{key}"
+        );
+    }
 }
 
 #[test]

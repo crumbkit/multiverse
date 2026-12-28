@@ -1,12 +1,14 @@
 //! What a workspace needs before its plan is built: its stable id, its host
-//! ports, its services' secret and Redis's directory. All of them come from
-//! the whole manifest, so a plan that leaves a service out changes none.
+//! ports, its services' secret, Redis's directory and, with a `floci-aws` on
+//! PATH, Floci's directories. All of them come from the whole manifest, so a
+//! plan that leaves a service out changes none.
 
 use std::collections::BTreeSet;
 
 use phase::WorkspaceId;
 
 use crate::error::Error;
+use crate::host_binary::{self, HostServer};
 use crate::manifest::Manifest;
 use crate::phase_plan::{self, Built, LeftOut, Unrunnable};
 use crate::record::Workspace;
@@ -61,6 +63,15 @@ impl Runs {
             && let Some(data) = self.service_data(&id)
         {
             data.ensure_redis()?;
+        }
+        // Floci needs its state and temporary directories before it starts,
+        // and Rustack needs none.
+        let floci = HostServer::Floci.program();
+        if manifest.backends().contains(&Backend::Rustack)
+            && host_binary::find_program(&self.caller.path_dirs(), floci).is_some()
+            && let Some(data) = self.service_data(&id)
+        {
+            data.ensure_aws()?;
         }
         let running = manifest.backends().into_iter().filter(|backend| {
             rows.get(backend.app())

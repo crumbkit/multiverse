@@ -27,6 +27,7 @@ pub(super) const OWN_KEYS: &[&str] = &[
     "needs",
     "provides",
     deployed::KEY,
+    "workspace",
 ];
 
 /// The top-level tables of phase, which reads the same `mxv.toml`. mxv

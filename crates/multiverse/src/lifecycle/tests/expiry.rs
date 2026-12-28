@@ -8,7 +8,7 @@ use super::*;
 use crate::archive::Held;
 use crate::backend::Backend as _;
 use crate::git::with_env;
-use crate::testing::advance_origin;
+use crate::testing::{advance_origin, by_person};
 
 /// Returns a setup whose workspaces are clones of a mirror.
 fn clones() -> Setup {
@@ -63,7 +63,7 @@ impl Setup {
             .unwrap();
         self.workspaces
             .backend
-            .fetch_mirror(mirror, &url, "main")
+            .fetch_mirror(mirror, &by_person(&url), "main")
             .unwrap();
     }
 

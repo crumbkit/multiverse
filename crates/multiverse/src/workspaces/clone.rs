@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use super::Workspaces;
 use super::start::{Fetch, default_branch};
+use crate::address::Address;
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::record::Checkout;
-use crate::repo_url::GitRemote;
 use crate::store;
 
 /// Where [`Workspaces::make_clone_at`] puts a new clone.
@@ -31,8 +31,8 @@ pub(crate) enum CloneStart<'a> {
 }
 
 impl<B: Backend> Workspaces<B> {
-    /// Makes the clone of `checkout` from its mirror, fetched from the URL
-    /// of `fetch` unless the plan already fetched it, on its branch, and
+    /// Makes the clone of `checkout` from its mirror, fetched from the
+    /// address of `fetch` unless the plan already fetched it, on its branch, and
     /// sets its commit. It adds one to `clones` once it starts the clone,
     /// which may leave a directory behind.
     pub(super) fn make_clone(
@@ -44,7 +44,7 @@ impl<B: Backend> Workspaces<B> {
         let base = checkout.base.clone();
         self.make_clone_at(
             checkout,
-            &fetch.url,
+            &fetch.address,
             if fetch.tracks {
                 CloneStart::Tracking
             } else {
@@ -56,7 +56,7 @@ impl<B: Backend> Workspaces<B> {
     }
 
     /// Makes the clone of `checkout` from its mirror, as `start` says, and
-    /// sets its commit. It fetches the mirror from `url` first when `fetch`
+    /// sets its commit. It fetches the mirror from `address` first when `fetch`
     /// is set. It adds one to `clones` once it starts the clone, which may
     /// leave a directory behind. Its callers pass only the checkouts of a
     /// workspace of clones, which the record makes [`record::Made::Clone`],
@@ -66,7 +66,7 @@ impl<B: Backend> Workspaces<B> {
     pub(crate) fn make_clone_at(
         &self,
         checkout: &mut Checkout,
-        url: &GitRemote,
+        address: &Address,
         start: CloneStart<'_>,
         fetch: bool,
         clones: &mut usize,
@@ -79,10 +79,11 @@ impl<B: Backend> Workspaces<B> {
             let _lock = self.lock_mirror(&mirror)?;
             self.backend.prepare_mirror(&mirror)?;
             if fetch {
-                self.backend.fetch_mirror(&mirror, url, &default)?;
+                self.backend.fetch_mirror(&mirror, address, &default)?;
             }
             *clones += 1;
-            self.backend.clone_mirror(&mirror, &checkout.path, url)?;
+            self.backend
+                .clone_mirror(&mirror, &checkout.path, &address.url)?;
         }
         self.copy_excludes(checkout)?;
         let tracked = format!("refs/remotes/origin/{}", checkout.branch);
@@ -186,6 +187,7 @@ impl<B: Backend> Workspaces<B> {
             | Error::EmptyOrigin { .. }
             | Error::NoDefaultBranch { .. }
             | Error::OriginNoBranch { .. }
+            | Error::AddressUnknown { .. }
             | Error::ProgramMissing { .. }
             | Error::CommandFailed { .. }
             | Error::TimedOut { .. }

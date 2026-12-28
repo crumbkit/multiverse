@@ -801,7 +801,7 @@
           "type": "string"
         },
         "params": {
-          "description": "The tables, buckets, queues and keys that the service declares.",
+          "description": "The tables, buckets, queues, keys and roles that the service\ndeclares.",
           "$ref": "#/$defs/Params"
         }
       },
@@ -812,7 +812,7 @@
       ]
     },
     "Params": {
-      "description": "The resources that a service declares. A kind without resources has\nnone of the fields.",
+      "description": "The resources and roles that a service declares. A field is absent when\nthe service declares none of its kind.",
       "type": "object",
       "properties": {
         "tables": {
@@ -841,6 +841,13 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "roles": {
+          "description": "The IAM roles of an sts service, which the app assumes, by name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RoleParam"
           }
         }
       }
@@ -920,6 +927,10 @@
       "required": [
         "visibility_timeout_seconds"
       ]
+    },
+    "RoleParam": {
+      "description": "An IAM role. It has no field yet, and a reader ignores a field that it\ndoes not know.",
+      "type": "object"
     },
     "RepoNeed": {
       "description": "A `[needs.<name>]` table, a need of another repository.",

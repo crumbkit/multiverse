@@ -7,7 +7,7 @@
 # crates/mxv checks.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.7.1", commit = "5c121d5a11b5c73074773f4fd4a8b9b3c924a0fa" }
+standards = { version = "0.9.5", commit = "1c53251cd75284f4e2da3444e0b567f230724d30" }
 
 # crates/mxv/Cargo.toml names crumbkit, crumbkit-skills and
 # crumbkit-usage, crates/multiverse/Cargo.toml and crates/phase/Cargo.toml
@@ -46,9 +46,9 @@ note = "Each failure derives or implements crumbkit's Failure, and each new code
 
 [[binding]]
 rule = "KIT-4"
-owners = ["crates/mxv/tests/golden/schemas"]
-checks = ["check_schema_goldens, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs"]
-note = "Each document's schema is pinned in a golden file under crates/mxv/tests/golden/schemas."
+owners = ["crates/mxv/tests/golden/schemas", "crates/mxv/tests/released"]
+checks = ["check_schema_goldens and check_released_shapes, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs"]
+note = "Each document's schema is pinned in a golden file under crates/mxv/tests/golden/schemas, and crates/mxv/tests/released holds the schemas of the last release, which each later schema must keep. An agreed break is a dated entry in crates/mxv/tests/released-breaks.json."
 
 [[binding]]
 rule = "KIT-5"

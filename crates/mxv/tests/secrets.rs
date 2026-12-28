@@ -675,6 +675,33 @@ fn a_repeat_up_reads_no_secret_of_a_unit_that_runs_and_reports_it_running() {
     );
 }
 
+#[test]
+fn a_repeat_up_compares_the_values_of_a_unit_with_a_secret_and_reads_no_secret() {
+    let manifest = MANIFEST.replace(
+        "starmap = \"dispatcher/starmap.toml\"\n",
+        "starmap = \"dispatcher/starmap.toml\"\nenv = { MODE = \"quiet\" }\n",
+    );
+    let setup = Setup::with_files(true, &manifest, SPEC);
+    setup.grant_secrets();
+    let (exit, first) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{first}");
+    setup.fake_op(false);
+    fs::remove_file(setup.op_log()).unwrap();
+
+    let (exit, second) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{second}");
+    assert_eq!(
+        row(&first, "dispatcher")["pid"],
+        row(&second, "dispatcher")["pid"],
+        "{second}"
+    );
+    assert!(
+        !setup.op_log().exists(),
+        "mxv ran op to compare the values of a unit that already runs"
+    );
+}
+
 /// A dispatcher's starmap file whose one variable is a required secret
 /// without a bind, which only the Keychain can hold: in these tests, the
 /// directory that stands in for it.

@@ -7,7 +7,7 @@ use multiverse::{in_quotes, quoted};
 
 use super::document::{
     self, Definition, IndexParam, KindUsed, Mode, NeedEntry, Params, Provide, Provider, QueueParam,
-    RepoNeed, ServiceNeed, SocketKind, TableParam, Task, UnitEntry,
+    RepoNeed, RoleParam, ServiceNeed, SocketKind, TableParam, Task, UnitEntry,
 };
 use super::{DefinitionFailure, Read, sorted};
 use crate::needs::{need_row, warning};
@@ -265,6 +265,11 @@ fn service_need(name: &str, service: &Service) -> ServiceNeed {
                 })
                 .collect(),
             keys: service.keys.iter().cloned().collect(),
+            roles: service
+                .roles
+                .iter()
+                .map(|role| (role.clone(), RoleParam {}))
+                .collect(),
         },
     }
 }

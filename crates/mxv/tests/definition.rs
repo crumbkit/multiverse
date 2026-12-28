@@ -17,6 +17,8 @@ mod support;
 
 #[path = "definition/mode.rs"]
 mod mode;
+#[path = "definition/roles.rs"]
+mod roles;
 #[path = "definition/secrets.rs"]
 mod secrets;
 

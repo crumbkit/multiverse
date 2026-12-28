@@ -96,6 +96,18 @@ impl EnvironmentSource for WithSecrets<'_> {
             .unwrap_or_default();
         Ok(Box::new(AppliedSecrets { base, secrets }))
     }
+
+    /// Returns the manifest's compared values. It adds no secret, and it
+    /// answers for an app whose secrets mxv did not read, so phase can tell
+    /// that such an app runs on unchanged.
+    fn resolve_compared(
+        &self,
+        app: &AppName,
+        process: &ProcessName,
+        deadline: Instant,
+    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
+        self.manifest.resolve_compared(app, process, deadline)
+    }
 }
 
 /// The resolved variables of one process with its secrets.

@@ -5,7 +5,8 @@
 //! Each kind belongs to a [`Family`]. The `aws` kinds are local stand-ins
 //! for AWS services, which a process reaches through the AWS SDKs'
 //! variables: dynamodb in `mxv-services`, and s3, sqs, kms, ses and sts in
-//! `mxv-aws`, which runs the host's Rustack on one port for all five. The
+//! `mxv-aws`, which runs the host's Floci, or its Rustack without one, on
+//! one port for all five. The
 //! `native` kinds run a server from the host's PATH as their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
 //! `mxv-redis`, Mailpit in `mxv-smtp` and MySQL in `mxv-mysql`, which a
 //! process reaches through the connection URL of its service's `env`.
@@ -21,7 +22,7 @@ mod names;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use names::{is_bucket_name, is_key_name, is_queue_name, is_table_name};
+pub(crate) use names::{is_bucket_name, is_key_name, is_queue_name, is_role_name, is_table_name};
 
 /// What a service is: the service that its backend serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -38,7 +39,7 @@ pub enum ServiceKind {
     Kms,
     /// SES, which declares no resources.
     Ses,
-    /// STS, which declares no resources.
+    /// STS, which declares `roles`.
     Sts,
     /// PostgreSQL, one database of the workspace's cluster, which declares
     /// no resources.
@@ -84,8 +85,9 @@ pub enum Backend {
     /// The host app [`SERVICES_APP`], which serves every dynamodb service
     /// in memory with Dynoxide.
     Services,
-    /// The host app `mxv-aws`, which runs the host's Rustack and serves
-    /// every s3, sqs, kms, ses and sts service on one port.
+    /// The host app `mxv-aws`, which runs the host's Floci, or its Rustack
+    /// without one, and serves every s3, sqs, kms, ses and sts service on
+    /// one port.
     Rustack,
     /// The host app [`POSTGRES_APP`], which runs the host's PostgreSQL
     /// with one cluster for every postgres service.
@@ -238,7 +240,7 @@ const STS: Row = Row {
     backend: Backend::Rustack,
     port: "mxv-aws",
     endpoint_variables: &["AWS_ENDPOINT_URL_STS"],
-    resources_key: None,
+    resources_key: Some("roles"),
     http_port: None,
 };
 

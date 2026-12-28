@@ -218,3 +218,23 @@ fn a_plan_change_note_names_the_app_and_process_and_why_up_restarted_it() {
         "restarted api/server because the run record does not say which part of the plan it started from"
     );
 }
+
+#[test]
+fn a_value_change_note_is_a_plan_change_note_that_says_which_of_the_two_reasons_holds() {
+    let app = "api".parse().unwrap();
+    let changed = super::Note::value_changed(&app, "server".parse().unwrap());
+    let unrecorded = super::Note::values_unrecorded(&app, "server".parse().unwrap());
+
+    assert_eq!(
+        serde_json::to_value(&changed).unwrap(),
+        json!({
+            "note": "plan-changed",
+            "process": "server",
+            "message": "restarted api/server because the value of a variable it uses changed",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&unrecorded).unwrap()["message"],
+        "restarted api/server because the run record does not say which values it started with"
+    );
+}

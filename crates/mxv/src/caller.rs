@@ -29,7 +29,7 @@ pub(crate) use self::consequences::{
     CONTAINER_GOES, FORWARD_ALLOWS, REPAIR_GOES, SWEPT_FIRST, TRUST_ALLOWS, UNFORWARD_ALLOWS,
     expiry_goes, grant_allows, orphans_goes,
 };
-use self::told::Told;
+pub(crate) use self::told::Told;
 
 /// The command that the caller typed, without `--yes`.
 #[derive(Debug, PartialEq, Eq)]

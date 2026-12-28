@@ -154,11 +154,14 @@ pub enum Note {
         message: String,
     },
     /// `up` stopped the running process and started it again from the
-    /// current plan, because its part of the plan changed since phase
-    /// started it, or because the run record does not say which part phase
-    /// started it from, as in a record that an older phase wrote. The part
-    /// covers the app's runner, source, ports, permissions and override
-    /// names, and the process's own plan. It covers no environment value.
+    /// current plan, because its part of the plan or a value that it uses
+    /// changed since phase started it, or because the run record does not
+    /// say which part or which values phase started it from, as in a record
+    /// that an older phase wrote. The part covers the app's runner, source,
+    /// ports, permissions and override names, and the process's own plan.
+    /// The values are those of
+    /// [`ProcessPlan::compared`](crate::ProcessPlan::compared), and never a
+    /// secret's.
     #[non_exhaustive]
     PlanChanged {
         /// The process.
@@ -286,6 +289,25 @@ impl Note {
     pub fn plan_unrecorded(app: &AppName, process: ProcessName) -> Self {
         let message = format!(
             "restarted {app}/{process} because the run record does not say which part of the plan it started from"
+        );
+        Self::PlanChanged { process, message }
+    }
+
+    /// Returns the note that `up` restarted `process` of `app` because the
+    /// value of a variable that its plan compares changed.
+    #[must_use]
+    pub fn value_changed(app: &AppName, process: ProcessName) -> Self {
+        let message =
+            format!("restarted {app}/{process} because the value of a variable it uses changed");
+        Self::PlanChanged { process, message }
+    }
+
+    /// Returns the note that `up` restarted `process` of `app` because the
+    /// run record does not say which values phase started it with.
+    #[must_use]
+    pub fn values_unrecorded(app: &AppName, process: ProcessName) -> Self {
+        let message = format!(
+            "restarted {app}/{process} because the run record does not say which values it started with"
         );
         Self::PlanChanged { process, message }
     }

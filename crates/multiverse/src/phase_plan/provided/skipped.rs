@@ -20,8 +20,8 @@ pub(crate) struct Skipped {
     /// The checkout that its bind names, or the folder that a checkout of
     /// the need's repository would have.
     pub(crate) checkout: String,
-    /// The need that the bind names and the origin of its repository, or
-    /// `None` when the bind names a unit.
+    /// The need that the bind names and the origin of its repository, without
+    /// an SSH user other than `git`, or `None` when the bind names a unit.
     pub(crate) need: Option<(String, String)>,
     /// The deployed table that the bind reaches and that gives no URL for
     /// the variable, as `[deployed.<folder>] of <file>` or
@@ -120,14 +120,14 @@ fn skipped_need(
         return without_url(place, name, reference, deployed).map(|table| Skipped {
             variable: name.as_str().to_owned(),
             checkout: deployed.folder.clone(),
-            need: Some((need.to_owned(), origin.to_string())),
+            need: Some((need.to_owned(), origin.without_another_user())),
             deployed: Some(table),
         });
     }
     place.checkout_of(origin).is_none().then(|| Skipped {
         variable: name.as_str().to_owned(),
         checkout: origin.folder().unwrap_or_default(),
-        need: Some((need.to_owned(), origin.to_string())),
+        need: Some((need.to_owned(), origin.without_another_user())),
         deployed: None,
     })
 }

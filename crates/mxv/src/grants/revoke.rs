@@ -174,7 +174,7 @@ pub(super) fn revoke_with(
 /// Returns the question that asks a person to revoke the grants of
 /// `targets`, without the `[y/N]` that `confirm` adds.
 fn revoke_question(targets: &[(GrantRepository, Vec<String>)]) -> String {
-    let after = "Units that run keep running; the next `mxv up` or `mxv restart` asks again.";
+    let after = "Units that run keep running; the next `mxv up` or `mxv restart` asks again, except for routine access, which needs no yes.";
     match targets {
         [(repository, workspaces)] => {
             let noun = if workspaces.len() == 1 {

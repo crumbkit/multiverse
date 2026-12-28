@@ -37,7 +37,7 @@ pub(crate) use start_time::stat_field;
 #[cfg(target_os = "linux")]
 pub(crate) use start_time::{ProcRead, read_proc};
 pub use start_time::{RawStart, raw_start, started_at};
-pub(crate) use start_time::{Start, start_time, started_at_ms};
+pub(crate) use start_time::{Start, child_start_time, start_time, started_at_ms};
 #[cfg(test)]
 pub(crate) use start_time::{
     bsd_info_since, bsd_info_start, stat_start_ticks, ticks_to_micros, uptime,

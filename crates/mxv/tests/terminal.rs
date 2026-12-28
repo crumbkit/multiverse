@@ -50,7 +50,7 @@ mod fixture;
 #[path = "support/git.rs"]
 mod support;
 
-use crate::fixture::{ENV, Repositories, repositories};
+use crate::fixture::{Repositories, repositories};
 
 /// The line that each run appends to its copy of the fixture's mxv config
 /// file, so no example finds or starts a Caddy on the machine that runs the
@@ -176,7 +176,7 @@ fn run_once(repositories: &Repositories, run: &Path, words: &[&str], streams: St
     command
         .args(words)
         .env_clear()
-        .envs(ENV.iter().copied())
+        .envs(repositories.env.iter().copied())
         .env("TERM", "xterm-256color")
         .envs(
             XDG.iter()

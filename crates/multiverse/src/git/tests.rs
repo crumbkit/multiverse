@@ -2,12 +2,13 @@
 
 use std::fs;
 
+use crate::address::{Address, ChosenBy};
 use crate::backend::{Backend as _, Changes, ListsCheckouts as _};
 use crate::error::Error;
 use crate::git::ssh::with_env;
 use crate::git::stderr::message;
 use crate::git::{Git, explanation};
-use crate::testing::{SSH_ORIGIN, advance_origin, fake_ssh, fixture, git, write};
+use crate::testing::{SSH_ORIGIN, advance_origin, by_person, fake_ssh, fixture, git, write};
 
 #[test]
 fn a_status_longer_than_the_kept_output_of_a_command_names_every_path() {
@@ -81,6 +82,45 @@ fn a_directory_without_a_git_entry_that_imitates_a_git_directory_is_not_read_as_
     );
     let head = Git.head(&dir).unwrap();
     assert_ne!(head.toplevel, Some(dir));
+}
+
+#[test]
+fn a_directory_of_files_with_the_layout_of_a_git_directory_is_not_a_repository() {
+    let fixture = fixture();
+    let folder = fixture.clone.join("folder");
+    let origin = fixture.dir.path().join("origin.git");
+    let words = ["clone", "--quiet", "--bare", origin.to_str().unwrap()];
+    git(&fixture.clone, &[&words[..], &["folder"]].concat());
+    git(&folder, &["config", "core.bare", "false"]);
+    git(&folder, &["config", "core.worktree", "."]);
+    for path in [folder.clone(), folder.join("refs")] {
+        let error = Git.repository(&path).unwrap_err();
+        assert!(
+            matches!(error, Error::RepositoryNotFound { .. }),
+            "{error:?}"
+        );
+    }
+    let holder = Git.repository(&fixture.clone).unwrap();
+    assert_eq!(holder.root, fixture.clone.canonicalize().unwrap());
+}
+
+#[test]
+fn a_top_level_without_a_git_entry_is_not_a_repository_for_any_version_of_git() {
+    let fixture = fixture();
+    let folder = fixture.clone.join("folder");
+    git(&fixture.clone, &["init", "--quiet", "--bare", "folder"]);
+    // git takes a directory that `GIT_DIR` names without a look at
+    // `safe.bareRepository`, as a git that does not know the setting does.
+    let named = folder.to_str().unwrap();
+    let variables = [("GIT_DIR", named), ("GIT_WORK_TREE", named)];
+    let (head, repository) = with_env(&variables, || (Git.head(&folder), Git.repository(&folder)));
+    let toplevel = head.unwrap().toplevel.unwrap();
+    assert_eq!(toplevel, folder.canonicalize().unwrap());
+    let error = repository.unwrap_err();
+    assert!(
+        matches!(error, Error::RepositoryNotFound { .. }),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -602,7 +642,7 @@ fn a_mirror_fetch_over_ssh_whose_host_key_is_unknown_names_the_host() {
     );
     let started = std::time::Instant::now();
     let error = Git
-        .fetch_mirror(&mirror, &remote(SSH_ORIGIN), "main")
+        .fetch_mirror(&mirror, &by_person(&remote(SSH_ORIGIN)), "main")
         .unwrap_err();
     assert!(started.elapsed() < AT_ONCE, "{:?}", started.elapsed());
     assert_eq!(error.ssh_host(), Some("example.invalid"));
@@ -799,7 +839,7 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
     );
     Git.fetch_mirror(
         &mirror,
-        &remote("ssh://deploy:hunter2@example.invalid/acme/app.git"),
+        &by_person(&remote("ssh://deploy:hunter2@example.invalid/acme/app.git")),
         "main",
     )
     .unwrap_or_else(|error| panic!("{error:?}\n{}", ssh.logged()));
@@ -807,8 +847,12 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
         Git.mirror_origin(&mirror).unwrap().as_deref(),
         Some("ssh://deploy@example.invalid/acme/app.git")
     );
-    Git.fetch_mirror(&mirror, &remote("git@example.invalid:acme/app.git"), "main")
-        .unwrap_or_else(|error| panic!("{error:?}\n{}", ssh.logged()));
+    Git.fetch_mirror(
+        &mirror,
+        &by_person(&remote("git@example.invalid:acme/app.git")),
+        "main",
+    )
+    .unwrap_or_else(|error| panic!("{error:?}\n{}", ssh.logged()));
     assert_eq!(
         Git.mirror_origin(&mirror).unwrap().as_deref(),
         Some("git@example.invalid:acme/app.git")
@@ -817,6 +861,57 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
     assert!(!config.contains("hunter2"), "{config}");
     let fetch_head = std::fs::read_to_string(mirror.join("FETCH_HEAD")).unwrap();
     assert!(!fetch_head.contains("hunter2"), "{fetch_head}");
+}
+
+#[test]
+fn a_mirror_records_no_address_that_a_committed_file_chose() {
+    let fixture = fixture();
+    let mirror = fixture.dir.path().join("mirror.git");
+    Git.prepare_mirror(&mirror).unwrap();
+    let path = fixture.origin.display().to_string();
+    let committed = Address {
+        url: remote(&format!("file://{path}")),
+        chosen_by: ChosenBy::Committed,
+    };
+
+    Git.fetch_mirror(&mirror, &committed, "main").unwrap();
+    assert_eq!(
+        Git.mirror_default(&mirror).unwrap().as_deref(),
+        Some("main")
+    );
+    assert_eq!(Git.mirror_origin(&mirror).unwrap(), None);
+
+    Git.fetch_mirror(&mirror, &by_person(&remote(&path)), "main")
+        .unwrap();
+    Git.fetch_mirror(&mirror, &committed, "main").unwrap();
+    assert_eq!(Git.mirror_origin(&mirror).unwrap(), Some(path));
+}
+
+#[test]
+fn a_mirror_that_records_a_refused_address_fails_once_for_a_committed_file_too() {
+    let fixture = fixture();
+    let mirror = fixture.dir.path().join("mirror.git");
+    Git.prepare_mirror(&mirror).unwrap();
+    let committed = Address {
+        url: remote(&fixture.origin.display().to_string()),
+        chosen_by: ChosenBy::Committed,
+    };
+    let refused = "ssh://a@[b.invalid]@example.invalid/a";
+    git(&mirror, &["--git-dir=.", "config", "mxv.origin", refused]);
+
+    let error = Git.fetch_mirror(&mirror, &committed, "main").unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::MirrorFetchFailed {
+                record_removed: true,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    Git.fetch_mirror(&mirror, &committed, "main").unwrap();
+    assert_eq!(Git.mirror_origin(&mirror).unwrap(), None);
 }
 
 #[test]
@@ -832,7 +927,7 @@ fn a_mirror_keeps_no_part_of_a_password_with_an_at_sign_and_its_fetch_has_a_time
     );
     assert_eq!(crate::mirror::fetched_at(&mirror), None);
     let url = remote("ssh://git:pl4nt@m1d t41l@example.invalid/acme/app");
-    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    Git.fetch_mirror(&mirror, &by_person(&url), "main").unwrap();
     for file in ["config", "FETCH_HEAD"] {
         let text = crate::store::read_to_string(mirror.join(file)).unwrap();
         assert!(!text.contains("t41l"), "{file}: {text}");
@@ -849,7 +944,7 @@ fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origi
     let config = |args: &[&str]| git(&mirror, &[&["--git-dir=."], args].concat());
     config(&["config", "core.sshCommand", &ssh.command("accept")]);
     let url = remote(SSH_ORIGIN);
-    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    Git.fetch_mirror(&mirror, &by_person(&url), "main").unwrap();
     config(&["update-ref", "refs/heads/stale", "refs/heads/main"]);
     config(&[
         "config",
@@ -858,7 +953,9 @@ fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origi
     ]);
 
     assert_eq!(Git.mirror_default(&mirror).unwrap(), None);
-    let error = Git.fetch_mirror(&mirror, &url, "main").unwrap_err();
+    let error = Git
+        .fetch_mirror(&mirror, &by_person(&url), "main")
+        .unwrap_err();
     let Error::MirrorFetchFailed {
         message,
         record_removed,
@@ -874,7 +971,7 @@ fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origi
     );
     assert_eq!(Git.mirror_origin(&mirror).unwrap(), None);
 
-    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    Git.fetch_mirror(&mirror, &by_person(&url), "main").unwrap();
     assert_eq!(
         Git.mirror_origin(&mirror).unwrap().as_deref(),
         Some(SSH_ORIGIN)

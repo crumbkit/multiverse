@@ -1,9 +1,11 @@
-//! The units and tasks of a question about permissions and secrets, as its last
-//! lines name them.
+//! The short summary of a question that is longer than a screen: the units that
+//! run outside the sandbox and the numbers of everything else.
 
+use super::and_list;
+use super::entries::Entries;
 use super::waits::Waits;
 use crate::archive::counted;
-use crate::question::ending::{self, Screen};
+use crate::question::ending::{self, Screen, most_of};
 
 /// The units and tasks of a question, one for each grant entry that a yes
 /// writes.
@@ -13,85 +15,108 @@ pub(super) struct Units {
     outside: Vec<String>,
     /// The tasks, which all run outside the sandbox.
     tasks: Vec<String>,
-    /// The other units.
-    inside: Vec<String>,
+    /// The number of the other units.
+    inside: usize,
     /// How many of `outside` the yes itself lets leave the sandbox.
     leave: usize,
 }
 
 impl Units {
-    /// Returns these units with those of `waits` that ask for a permission or
-    /// a secret, each with `of` after its name.
-    pub(super) fn with(mut self, waits: &Waits, of: &str) -> Self {
-        for entry in waits.units() {
-            let unit = &entry.consumer;
-            let reads = match entry.secrets {
-                0 => String::new(),
-                count => format!(", reads {}", counted(count, "secret", "secrets")),
-            };
-            if unit.task().is_some() {
-                self.tasks
-                    .push(format!("{unit}{of}, outside the sandbox{reads}"));
-            } else if entry.outside {
-                self.outside
-                    .push(format!("{unit}{of}, outside the sandbox{reads}"));
-                self.leave = self.leave.saturating_add(usize::from(entry.leaves));
+    /// Returns the units and tasks of `repositories` that ask for a permission or
+    /// a secret, each with the name of its repository when there are several.
+    pub(super) fn of(repositories: &[Waits]) -> Self {
+        let mut units = Self::default();
+        for waits in repositories {
+            let of = if repositories.len() > 1 {
+                format!(" of {}", ending::brief(waits.repository()))
             } else {
-                self.inside
-                    .push(format!("{unit}{of}, in the sandbox{reads}"));
+                String::new()
+            };
+            for entry in waits.outside_first() {
+                let name = format!("{}{of}", entry.consumer);
+                if entry.consumer.task().is_some() {
+                    units.tasks.push(name);
+                } else if entry.outside {
+                    units.outside.push(name);
+                    units.leave = units.leave.saturating_add(usize::from(entry.leaves));
+                } else {
+                    units.inside = units.inside.saturating_add(1);
+                }
             }
         }
-        self
+        units
     }
 
-    /// Returns the ending at `screen` of the question that asks with `asks`
-    /// and lists `secrets` secrets: the units outside the sandbox before the
-    /// tasks and the others, their number and that of the secrets. It is `asks` alone when no
-    /// unit runs outside the sandbox and none asks for a secret. It says that
-    /// the units `would run` there only when this yes lets each of them.
-    pub(super) fn ending(self, screen: Screen, secrets: usize, asks: &str) -> String {
+    /// Returns the most names that a line of the summary holds.
+    pub(super) fn most(&self) -> usize {
+        most_of(self.outside.len()).max(most_of(self.tasks.len()))
+    }
+
+    /// Returns the summary at `screen`, with at most `shown` names in a line and
+    /// the numbers of `entries`. It says that the units `would run` outside the
+    /// sandbox only when this yes lets each of them.
+    pub(super) fn summary(&self, screen: Screen, entries: &Entries, shown: usize) -> String {
+        let mut lines = Vec::new();
         let outside = self.outside.len();
-        let verb = match outside {
-            _ if self.leave == outside => "would run",
-            1 => "runs",
-            _ => "run",
-        };
+        if outside > 0 {
+            let verb = match outside {
+                _ if self.leave == outside => "would run",
+                1 => "runs",
+                _ => "run",
+            };
+            let total = outside.saturating_add(self.inside);
+            lines.push(format!(
+                "{outside} of {} {verb} outside the sandbox{}",
+                counted(total, "unit", "units"),
+                named(&self.outside, shown)
+            ));
+        }
         let tasks = self.tasks.len();
-        let units = outside.saturating_add(self.inside.len());
-        let mut entries = self.outside;
-        entries.extend(self.tasks);
-        entries.extend(self.inside);
-        let total = entries.len();
-        let out = format!(
-            "{outside} of {} {verb} outside the sandbox",
-            counted(units, "unit", "units")
-        );
-        let run = if tasks == 1 { "runs" } else { "run" };
-        let task = format!(
-            "{} {run} outside the sandbox",
-            counted(tasks, "task", "tasks")
-        );
-        let read = format!(
-            "yes lets mxv read {}",
-            counted(secrets, "secret", "secrets")
-        );
-        let numbers = match (outside, secrets) {
-            (0, 0) => return asks.to_owned(),
-            // A task is in the question for its secrets alone.
-            (0, _) if tasks > 0 => format!("{task}, and a {read}."),
-            (_, _) if tasks > 0 => format!("{out}, {task}, and a {read}."),
-            (_, 0) => format!("{out}."),
-            (0, _) => format!("A {read}."),
-            (_, _) => format!("{out}, and a {read}."),
-        };
-        let rest = |left: usize| {
-            let more = ending::and_more(
-                left,
-                outside.saturating_add(tasks),
-                total.saturating_sub(left),
-            );
-            format!("{more}, which the list above names")
-        };
-        ending::ending(screen, &entries, rest, &format!("{numbers}\n{asks}"))
+        if tasks > 0 {
+            let verb = if tasks == 1 { "runs" } else { "run" };
+            lines.push(format!(
+                "{} {verb} outside the sandbox{}",
+                counted(tasks, "task", "tasks"),
+                named(&self.tasks, shown)
+            ));
+        }
+        if entries.secrets > 0 {
+            lines.push(format!(
+                "a yes lets mxv read {}",
+                counted(entries.secrets, "secret", "secrets")
+            ));
+        }
+        if entries.receives > 0 {
+            lines.push(format!(
+                "a yes lets units receive {}",
+                counted(entries.receives, "secret", "secrets")
+            ));
+        }
+        if entries.writes > 0 {
+            lines.push(format!(
+                "{} outside the build folders",
+                counted(entries.writes, "write", "writes")
+            ));
+        }
+        let lines: Vec<String> = lines
+            .iter()
+            .map(|line| ending::wrapped(screen, line, "  "))
+            .collect();
+        lines.join("\n")
+    }
+}
+
+/// Returns `names` after a colon, or the first `shown` of them and how many more
+/// there are.
+fn named(names: &[String], shown: usize) -> String {
+    let left = names.len().saturating_sub(shown);
+    let first: Vec<&str> = names.iter().take(shown).map(String::as_str).collect();
+    match (first.is_empty(), left) {
+        (_, 0) => format!(": {}", and_list(names)),
+        (true, _) => ", which the list above names".to_owned(),
+        (false, left) => format!(
+            ": {} and {left} more, which the list above names",
+            first.join(", ")
+        ),
     }
 }

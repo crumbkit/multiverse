@@ -224,8 +224,8 @@ impl Runs {
         // permissions grew since a person granted them runs no command.
         if manifest.processes.contains_key(unit) {
             match self.ask_of(workspace, &id, manifest, std::slice::from_ref(&app))? {
-                Ok(None) => {}
-                Ok(Some(ask)) => return Ok(ExecTarget::NotGranted(ask)),
+                Ok((None, _)) => {}
+                Ok((Some(ask), _)) => return Ok(ExecTarget::NotGranted(ask)),
                 Err(unrunnable) => return Ok(ExecTarget::Unrunnable(unrunnable)),
             }
         }

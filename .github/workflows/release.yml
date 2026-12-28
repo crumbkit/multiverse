@@ -8,6 +8,16 @@
 # existing tag. A manual run without a tag, and a pull request that changes
 # this file, build the archives and release nothing.
 #
+# Before the pull request that moves the workspace version merges, its
+# branch runs `RELEASED_SHAPES=freeze cargo test -p mxv released` and commits
+# the files that it changes under crates/mxv/tests. The released shape check
+# of crates/mxv/tests/conventions.rs then compares each later schema with
+# the schemas of that release (crumbkit's KIT-4). In
+# crates/mxv/tests/released-breaks.json, a removed, renamed or retyped field,
+# a new required field, or a new key of mxv.toml or config.toml needs a dated
+# entry, and the id of a new document stands under `unreleased` until a release
+# holds it. The failed test prints what to add.
+#
 # mxv has no Windows build, because phase supervises an app's processes with
 # Unix process groups and signals, and reads the process table only on macOS
 # and Linux.
@@ -91,7 +101,7 @@ jobs:
           ref: ${{ needs.version.outputs.ref }}
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-deny@0.20.2
           fallback: none
@@ -124,7 +134,7 @@ jobs:
           persist-credentials: false
       # rustup installs the toolchain that rust-toolchain.toml pins.
       - run: rustup target add "$TARGET"
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-auditable@0.7.7
           fallback: none

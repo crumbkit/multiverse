@@ -73,7 +73,7 @@ jobs:
       - run: rustup toolchain install 1.95.0 --profile minimal
       # install-action runs before rust-cache, so the cache leaves out the
       # tool binaries that install-action downloads on every run.
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
@@ -106,7 +106,7 @@ jobs:
       # release, and change both in the step and the version, the date and
       # the commit here. The tests of crates/multiverse/src/host_binary check
       # each server against its floor, and MXV_REQUIRE_HOST_BINARIES makes a
-      # missing one, Rustack and MySQL included, fail them here, where
+      # missing one, Rustack, Floci and MySQL included, fail them here, where
       # elsewhere it skips them.
       - name: host servers
         run: |
@@ -166,9 +166,31 @@ jobs:
           --no-default-features --features s3,sqs,kms,ses,sts
           --root "$RUNNER_TEMP/rustack"
       - run: echo "$RUNNER_TEMP/rustack/bin" >> "$GITHUB_PATH"
+      # Floci 2.7.0, which mxv runs in place of Rustack when a `floci-aws` is
+      # on PATH, so the services tests that hold for either server run on
+      # Floci here, and the tests of Rustack's own behaviour find Rustack
+      # in its own directory. The step downloads the linux-amd64 build and
+      # checks it against the SHA-256 digest that mxv pins, which equals the
+      # line of the release's sha256sums.txt (tag 2.7.0, commit a1562d0e).
+      # The cache key names the version and the digest.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: floci
+        with:
+          path: ${{ runner.temp }}/floci
+          key: floci-aws-2.7.0-linux-amd64-ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1
+      - name: floci
+        if: steps.floci.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/floci"
+          curl -fsSL -o "$RUNNER_TEMP/floci/floci-aws" https://github.com/floci-io/floci/releases/download/2.7.0/floci-aws-linux-amd64
+      - name: floci digest
+        run: |
+          echo "ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1  $RUNNER_TEMP/floci/floci-aws" | sha256sum --check --strict
+          chmod 0755 "$RUNNER_TEMP/floci/floci-aws"
+          echo "$RUNNER_TEMP/floci" >> "$GITHUB_PATH"
       - name: host server versions
         run: |
-          command -v postgres initdb psql redis-server redis-cli mailpit rustack mysqld mysql mysql_config_editor
+          command -v postgres initdb psql redis-server redis-cli mailpit rustack floci-aws mysqld mysql mysql_config_editor
           postgres --version
           redis-server --version
           mailpit version --no-release-check
@@ -202,9 +224,9 @@ jobs:
       # command tree (crumbkit's KIT-SKILL-1). The shared lane is a reusable
       # workflow, so the step runs here. install-action offers no
       # cargo-crumbkit binary, so cargo builds the release that
-      # crumbkit-standards.toml adopts, 0.7.1, which moves with the map.
+      # crumbkit-standards.toml adopts, 0.9.5, which moves with the map.
       - name: install cargo-crumbkit
-        run: cargo install cargo-crumbkit --version 0.7.1 --locked
+        run: cargo install cargo-crumbkit --version 0.9.5 --locked
       - name: skill check
         run: cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills
 
@@ -224,7 +246,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
@@ -319,7 +341,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
@@ -374,7 +396,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-deny@0.20.2
           fallback: none

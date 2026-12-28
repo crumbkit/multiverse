@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crumbkit::Call;
+use crumbkit::{Call, Recovery, Then};
 use multiverse::{Backend as _, Checkout, Error, Git, RepoOrigin, Workspace};
 
 use super::MxvFailure;
@@ -83,14 +83,41 @@ impl Given {
         Self { start, ..self }
     }
 
-    /// Returns the call that adds the repository `origin` in a folder that
-    /// the caller chooses, with the other flags that the caller gave.
-    pub(crate) fn in_another_folder(&self, origin: &str) -> Call {
-        let call = add_to(&self.workspace).value("repo", origin).arg("folder");
+    /// Returns the call that the caller made with the repository `repo`, or
+    /// with one that the step leaves to the caller.
+    pub(crate) fn with_repo(self, repo: Option<PathBuf>) -> Self {
+        Self { repo, ..self }
+    }
+
+    /// Returns the call that adds a repository in a folder that the caller
+    /// chooses, with the other flags that the caller gave. `repo` is the
+    /// repository's short form, or `None` when the caller gives it.
+    pub(crate) fn in_another_folder(&self, repo: Option<&str>) -> Call {
+        let call = add_to(&self.workspace);
+        let call = match repo {
+            Some(repo) => call.value("repo", repo),
+            None => call.arg("repo"),
+        }
+        .arg("folder");
         self.flags(match &self.manifest {
             Some(file) => path_value(call, "manifest", file),
             None => call,
         })
+    }
+
+    /// Returns the step that adds a repository by the address that the caller
+    /// uses for it, with the other flags that the caller gave. It is no dry
+    /// run, because a dry run records no address.
+    pub(crate) fn with_own_address(&self) -> Recovery {
+        let run = Self {
+            dry_run: false,
+            ..self.clone()
+        };
+        let call = add_to(&run.workspace).arg("repo");
+        own_address(run.flags(match &run.manifest {
+            Some(file) => path_value(call, "manifest", file),
+            None => call,
+        }))
     }
 
     /// Returns the call with the workspace and what the caller adds to it.
@@ -126,6 +153,17 @@ impl Given {
             call
         }
     }
+}
+
+/// What the caller does before an `mxv add` whose `--repo` they give, so mxv
+/// records the address that they use.
+pub(crate) const OWN_ADDRESS: &str =
+    "add it once with the URL that you use for it, and mxv remembers that address";
+
+/// Returns the step that runs `add` with the address that the caller uses, as
+/// [`OWN_ADDRESS`] says.
+pub(crate) fn own_address(add: Call) -> Recovery {
+    Recovery::after(OWN_ADDRESS, Then::Run(add))
 }
 
 /// Returns `mxv add --workspace` with the name `workspace`.
@@ -224,13 +262,19 @@ pub(crate) fn unfinished(workspace: &Workspace, mirrors: Option<&Path>) -> Optio
     })
 }
 
-/// Returns the URL that `mirror`, a mirror below `mirrors`, records from its
-/// last fetch, which holds no password. mxv takes no mirror's directory as
-/// `--repo`, because a mirror has no working tree. It returns `None` when
-/// the mirror records no URL, one that `--repo` refuses, or one whose own
-/// mirror is another.
+/// Returns the origin of `mirror`, a mirror below `mirrors`, as a `--repo`
+/// names it: the URL that the mirror records, which holds no password, or the
+/// short form that the mirror's path gives when it records none. mxv takes no
+/// mirror's directory as `--repo`, because a mirror has no working tree. It
+/// returns `None` for a URL or a path that `--repo` refuses, or whose own
+/// mirror is another, and for a mirror that is gone, because mxv then does not
+/// know how the person reaches the origin.
 fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
-    let recorded = Git.mirror_origin(mirror).ok()??;
-    let origin = RepoOrigin::parse(&recorded).ok()?;
+    let named = match Git.mirror_origin(mirror).ok()? {
+        Some(recorded) => recorded,
+        None if mirror.join("HEAD").is_file() => RepoOrigin::short_form_of_mirror(mirror, mirrors)?,
+        None => return None,
+    };
+    let origin = RepoOrigin::parse(&named).ok()?;
     (origin.mirror_in(mirrors) == mirror).then(|| PathBuf::from(origin.to_string()))
 }

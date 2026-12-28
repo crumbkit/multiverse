@@ -1,0 +1,163 @@
+{
+  "unreleased": [],
+  "breaks": [
+    {
+      "date": "2026-12-28",
+      "documents": [
+        "mxv/list/v1"
+      ],
+      "reason": "Each row gains the field `expires`, which a reader of the other fields can ignore.",
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/$defs/WorkspaceRow/required",
+          "value": [
+            "name",
+            "branch",
+            "path",
+            "problem",
+            "repair",
+            "ports",
+            "size",
+            "archived",
+            "expires",
+            "local_only",
+            "ignored",
+            "ignored_bytes",
+            "disposable"
+          ]
+        }
+      ]
+    },
+    {
+      "date": "2026-12-28",
+      "documents": [
+        "mxv/clean/v1"
+      ],
+      "reason": "`mxv clean --expire` adds the states `deleted` and `would_delete`, which no other run gives.",
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/$defs/CleanState/oneOf",
+          "value": [
+            {
+              "type": "string",
+              "const": "cleaned",
+              "description": "The run deleted the workspace's disposable directories."
+            },
+            {
+              "type": "string",
+              "const": "would_clean",
+              "description": "A dry run would delete the workspace's disposable directories."
+            },
+            {
+              "type": "string",
+              "const": "finished",
+              "description": "The run finished an archive that an earlier run had stopped\npartway, as `mxv archive -w NAME` finishes it."
+            },
+            {
+              "type": "string",
+              "const": "would_finish",
+              "description": "A dry run would finish an archive that stopped partway."
+            },
+            {
+              "type": "string",
+              "const": "archived",
+              "description": "The run archived the workspace."
+            },
+            {
+              "type": "string",
+              "const": "would_archive",
+              "description": "A dry run would archive the workspace."
+            },
+            {
+              "type": "string",
+              "const": "deleted",
+              "description": "The run deleted the archive for good, because it had expired."
+            },
+            {
+              "type": "string",
+              "const": "would_delete",
+              "description": "A dry run would delete the archive for good."
+            },
+            {
+              "type": "string",
+              "const": "kept",
+              "description": "The run keeps the workspace's disposable directories, or an archive\nthat is older than `retain` or that the caller named, for the reason\nthat the row gives."
+            }
+          ]
+        }
+      ],
+      "full_changes": [
+        {
+          "op": "replace",
+          "path": "/$defs/CleanState/oneOf",
+          "value": [
+            {
+              "type": "string",
+              "const": "cleaned",
+              "description": "The run deleted the workspace's disposable directories."
+            },
+            {
+              "type": "string",
+              "const": "would_clean",
+              "description": "A dry run would delete the workspace's disposable directories."
+            },
+            {
+              "type": "string",
+              "const": "finished",
+              "description": "The run finished an archive that an earlier run had stopped\npartway, as `mxv archive -w NAME` finishes it."
+            },
+            {
+              "type": "string",
+              "const": "would_finish",
+              "description": "A dry run would finish an archive that stopped partway."
+            },
+            {
+              "type": "string",
+              "const": "archived",
+              "description": "The run archived the workspace."
+            },
+            {
+              "type": "string",
+              "const": "would_archive",
+              "description": "A dry run would archive the workspace."
+            },
+            {
+              "type": "string",
+              "const": "deleted",
+              "description": "The run deleted the archive for good, because it had expired."
+            },
+            {
+              "type": "string",
+              "const": "would_delete",
+              "description": "A dry run would delete the archive for good."
+            },
+            {
+              "type": "string",
+              "const": "kept",
+              "description": "The run keeps the workspace's disposable directories, or an archive\nthat is older than `retain` or that the caller named, for the reason\nthat the row gives."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "date": "2026-12-28",
+      "documents": [
+        "mxv/config/v1"
+      ],
+      "reason": "The config file gains the optional key `retain`, and a file without it stays valid.",
+      "changes": [
+        {
+          "op": "add",
+          "path": "/properties/retain",
+          "value": {
+            "type": "string",
+            "description": "The age from which `mxv clean --expire` deletes a finished archive for good, in the form of `clean_idle`. The default is \"30d\", and \"0\" turns expiry off."
+          }
+        }
+      ]
+    }
+  ]
+}

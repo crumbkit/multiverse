@@ -666,6 +666,28 @@ fn a_sandboxed_app_starts_when_the_host_program_protects_the_directory_that_hold
     phase.down(&id(), &Selection::All, soon).unwrap();
 }
 
+#[test]
+fn up_refuses_an_own_server_without_permissions_in_place_of_running_it_unsandboxed() {
+    let state = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir().unwrap();
+    let (phase, plan) = real_keeper(state.path(), checkout.path());
+    let mut apps = plan.apps().to_vec();
+    apps[0].own_server = Some(crate::plan::OwnServer::new(false));
+    let plan = Plan::new(plan.workspace().clone(), id(), apps).unwrap();
+    let soon = Instant::now() + Duration::from_secs(30);
+
+    let up = phase.up(
+        &plan,
+        &Selection::All,
+        &Greeting,
+        UpDeadlines::new(soon, soon),
+        &Cancel::new(),
+    );
+
+    let shown = format!("{up:?}");
+    assert!(shown.contains("runs only under the sandbox"), "{shown}");
+}
+
 /// Starts an unsandboxed app under a real keeper, adds `[permissions]` to
 /// its plan, and runs `up` again. `up` must restart the running process
 /// under Seatbelt, so `status` shows it sandboxed with a new pid.

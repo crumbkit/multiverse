@@ -4,13 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use super::{RepoSource, Start, Workspaces};
+use crate::address::{Address, ChosenBy};
 use crate::backend::{Backend, Repository};
 use crate::error::Error;
 use crate::lookup::checkout_prefix;
 use crate::mirror::RepoOrigin;
 use crate::name::WorkspaceName;
 use crate::printable::in_quotes;
-use crate::repo_url::GitRemote;
 
 /// A repository that a workspace checks out, and the folder that holds its
 /// checkout.
@@ -18,6 +18,9 @@ use crate::repo_url::GitRemote;
 pub struct Repo {
     /// The person's repository, or the origin to clone from.
     pub source: RepoSource,
+    /// Who named `source`. The mirror records the address of an origin that
+    /// the person named, and never that of one that a committed file named.
+    pub chosen_by: ChosenBy,
     /// The checkout's folder, which defaults to the repository's name.
     pub folder: Option<String>,
     /// The branch of the origin that the checkout starts on and tracks, or
@@ -26,11 +29,11 @@ pub struct Repo {
 }
 
 impl Repo {
-    /// Returns the repository at `path`, checked out in a folder named
-    /// after it.
+    /// Returns the repository at `path`, which the person named, checked out
+    /// in a folder named after it.
     #[must_use]
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self::of(RepoSource::Path(path.into()))
+        Self::of(RepoSource::Path(path.into()), ChosenBy::Person)
     }
 
     /// Returns the repository at `path`, checked out in the folder
@@ -44,12 +47,13 @@ impl Repo {
         Self::new(path).with_folder(folder)
     }
 
-    /// Returns the repository or origin that `source` names, checked out in
-    /// a folder named after it.
+    /// Returns the repository or origin that `source` names, and that
+    /// `chosen_by` chose, checked out in a folder named after it.
     #[must_use]
-    pub const fn of(source: RepoSource) -> Self {
+    pub const fn of(source: RepoSource, chosen_by: ChosenBy) -> Self {
         Self {
             source,
+            chosen_by,
             folder: None,
             start: None,
         }
@@ -87,10 +91,10 @@ pub(super) enum Found {
     Repository(Repository),
     /// An origin that no repository of the person's holds.
     Origin {
-        /// The origin as the person named it.
+        /// The origin as the person, or a committed file, named it.
         origin: Box<RepoOrigin>,
-        /// The URL to fetch it from.
-        url: Box<GitRemote>,
+        /// The address to fetch it from.
+        address: Box<Address>,
         /// Its mirror.
         mirror: PathBuf,
     },
@@ -123,6 +127,8 @@ impl Found {
 pub(super) struct Placed {
     /// The repository or origin.
     pub(super) found: Found,
+    /// Who named it.
+    pub(super) chosen_by: ChosenBy,
     /// The checkout's folder.
     pub(super) folder: String,
     /// The branch of the origin that the checkout starts on, when the caller
@@ -199,17 +205,19 @@ pub(super) fn folder_taken<'a>(folder: &str, mut taken: impl Iterator<Item = &'a
 
 impl<B: Backend> Workspaces<B> {
     /// Returns the repository or the origin and mirror that `repo` names.
-    /// An origin is fetched from the URL that names it, or, for the short
-    /// form, from the URL that its mirror's config records from its last
-    /// fetch, with its SSH user name, or else over
-    /// SSH.
+    /// An origin that the person names is fetched from the URL that names it,
+    /// or, for the short form, from the URL that its mirror's config records,
+    /// with its SSH user name, or else over SSH. One that a committed file
+    /// names is fetched from the recorded URL when there is one, as
+    /// [`Workspaces::address_of`] says.
     ///
     /// # Errors
     ///
     /// Returns [`Error::RepositoryNotFound`] or [`Error::NoOrigin`] for a
-    /// path that is not a repository with an `origin`, and
+    /// path that is not a repository with an `origin`,
     /// [`Error::RepositoryNotFound`] for an origin when the workspaces keep
-    /// no mirrors.
+    /// no mirrors, and [`Error::AddressUnknown`] for an origin of a committed
+    /// file whose address only the person can give.
     pub(super) fn found(&self, repo: &Repo) -> Result<Found, Error> {
         match &repo.source {
             // A path that names nothing is shown as the person gave it, which
@@ -221,21 +229,24 @@ impl<B: Backend> Workspaces<B> {
                 }),
                 Err(error) => Err(error),
             },
-            RepoSource::Origin(origin) => {
-                let Some(mirrors) = &self.mirrors else {
-                    return Err(Error::RepositoryNotFound {
-                        path: PathBuf::from(origin.to_string()),
-                    });
-                };
-                let mirror = mirrors.join(origin.key());
-                let url = GitRemote::from(origin.url(self.backend.mirror_origin(&mirror)?));
-                Ok(Found::Origin {
-                    origin: Box::new(origin.clone()),
-                    url: Box::new(url),
-                    mirror,
-                })
-            }
+            RepoSource::Origin(origin) => self.found_origin(origin, repo.chosen_by),
         }
+    }
+
+    /// Returns `origin`, which `chosen_by` named, with its mirror and the
+    /// address to fetch it from.
+    fn found_origin(&self, origin: &RepoOrigin, chosen_by: ChosenBy) -> Result<Found, Error> {
+        let Some(mirrors) = &self.mirrors else {
+            return Err(Error::RepositoryNotFound {
+                path: PathBuf::from(origin.to_string()),
+            });
+        };
+        let mirror = mirrors.join(origin.key());
+        Ok(Found::Origin {
+            origin: Box::new(origin.clone()),
+            address: Box::new(self.address_of(&mirror, origin, chosen_by)?),
+            mirror,
+        })
     }
 
     /// Returns the folder that the checkout of `found` gets: the one that

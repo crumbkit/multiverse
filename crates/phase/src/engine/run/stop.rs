@@ -13,7 +13,8 @@
 //! entry, and the report notes it. After a process's group is gone, `down`
 //! checks its port, and notes a process that still holds it without
 //! signalling that process. It forgets the completion of each selected
-//! oneshot. The record is removed once everything in it is stopped.
+//! oneshot, as [`forget_completion`] does without a stop. The record is
+//! removed once everything in it is stopped.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -165,6 +166,50 @@ pub(super) fn down(
     Ok(Report::new(reports))
 }
 
+/// Forgets the completion of each oneshot of `app` in `workspace`, so the
+/// next `up` that selects the app runs it again, and reports whether the
+/// record held one. It stops nothing. A oneshot that still runs has no
+/// completion yet, and its end records one.
+///
+/// # Errors
+///
+/// Returns the errors of taking the lock and of reading and writing the
+/// record.
+pub(super) fn forget_completion(
+    engine: &Engine<'_>,
+    workspace: &WorkspaceId,
+    app: &AppName,
+) -> Result<bool, PhaseError> {
+    let store = RunStore::new(engine.settings.state_dir);
+    let mut journal = Journal::open(&store, workspace, engine.settings.lock_wait)?;
+    let Some(record) = journal.record().cloned() else {
+        return Ok(false);
+    };
+    clear_completions(&mut journal, &record, app, &|_| true)
+}
+
+/// Clears the completion of each oneshot of `app` that `record` holds as
+/// completed and `chosen` accepts, and reports whether there was one.
+fn clear_completions(
+    journal: &mut Journal<'_>,
+    record: &RunRecord,
+    app: &AppName,
+    chosen: &dyn Fn(&ProcessName) -> bool,
+) -> Result<bool, PhaseError> {
+    let mut any = false;
+    let completed = record
+        .processes
+        .iter()
+        .filter(|entry| &entry.app == app && chosen(&entry.process) && entry.completed.is_some());
+    for entry in completed {
+        any |= journal.clear_completion(&ObjectKey::Process(
+            entry.app.clone(),
+            entry.process.clone(),
+        ))?;
+    }
+    Ok(any)
+}
+
 /// Stops the processes of `app` that `chosen` accepts, and reports what
 /// happened to the app.
 fn down_app(
@@ -193,16 +238,7 @@ fn down_app(
     }
     // A completed oneshot runs nothing, and `down` forgets its completion,
     // so the next `up` runs it again.
-    let completed = record
-        .processes
-        .iter()
-        .filter(|entry| &entry.app == app && chosen(&entry.process) && entry.completed.is_some());
-    for entry in completed {
-        any |= journal.clear_completion(&ObjectKey::Process(
-            entry.app.clone(),
-            entry.process.clone(),
-        ))?;
-    }
+    any |= clear_completions(journal, record, app, chosen)?;
     let containers: Vec<ContainerEntry> = record
         .containers
         .iter()

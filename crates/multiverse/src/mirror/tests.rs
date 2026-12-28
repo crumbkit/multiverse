@@ -565,3 +565,201 @@ fn a_url_with_a_password_keeps_the_mirror_key_of_the_url_without_it() {
         );
     }
 }
+
+#[test]
+fn an_origin_says_whether_it_names_an_ssh_user_other_than_git_and_prints_without_it() {
+    for (given, without) in [
+        (
+            "ssh://deploy@github.com/acme/app",
+            "ssh://github.com/acme/app",
+        ),
+        ("deploy@github.com:acme/app.git", "github.com:acme/app.git"),
+        (
+            "git+ssh://deploy@github.com:2222/acme/app",
+            "git+ssh://github.com:2222/acme/app",
+        ),
+        ("ssh+git://Git@github.com/a/b", "ssh+git://github.com/a/b"),
+        (
+            "ssh://%67it@github.com/acme/app",
+            "ssh://github.com/acme/app",
+        ),
+    ] {
+        let origin = RepoOrigin::parse(given).unwrap();
+        assert!(origin.names_another_user(), "{given}");
+        assert_eq!(origin.without_another_user(), without, "{given}");
+    }
+    for given in [
+        "github.com/acme/app",
+        "git@github.com:acme/app",
+        "ssh://git@github.com/acme/app",
+        "ssh://github.com/acme/app",
+        "https://github.com/acme/app",
+        "file:///srv/app.git",
+    ] {
+        let origin = RepoOrigin::parse(given).unwrap();
+        assert!(!origin.names_another_user(), "{given}");
+        assert_eq!(origin.without_another_user(), given);
+    }
+}
+
+#[test]
+fn the_short_form_of_an_origin_names_the_same_mirror_and_no_scheme_or_user() {
+    for (given, short) in [
+        ("github.com/acme/app", Some("github.com/acme/app")),
+        ("GitHub.com/acme/app.git", Some("GitHub.com/acme/app.git")),
+        (
+            "https://github.com/acme/app.git",
+            Some("github.com/acme/app"),
+        ),
+        ("git@github.com:acme/app", Some("github.com/acme/app")),
+        (
+            "ssh://deploy@GitHub.com:22/acme/app",
+            Some("github.com/acme/app"),
+        ),
+        (
+            "git+ssh://deploy@github.com/acme/app",
+            Some("github.com/acme/app"),
+        ),
+        (
+            "ssh+git://deploy@github.com/acme/app",
+            Some("github.com/acme/app"),
+        ),
+        (
+            "http://github.com/acme/x%20y/app",
+            Some("github.com/acme/x%20y/app"),
+        ),
+        (
+            "http://github.com/acme/x;y/app",
+            Some("github.com/acme/x;y/app"),
+        ),
+        (
+            "http://github.com/acme/x:y/app",
+            Some("github.com/acme/x:y/app"),
+        ),
+        ("http://github.com/a.git/app", Some("github.com/a.git/app")),
+        ("https://github.com:8443/acme/app", None),
+        ("https://code/acme/app", None),
+        ("https://github.com/app", None),
+        ("file:///srv/acme.d/app.git", None),
+    ] {
+        let origin = RepoOrigin::parse(given).unwrap();
+        assert_eq!(origin.short_form().as_deref(), short, "{given}");
+        let mirrors = Path::new("/mirrors");
+        let mirror = origin.mirror_in(mirrors);
+        let of_mirror = RepoOrigin::short_form_of_mirror(&mirror, mirrors);
+        assert_eq!(of_mirror.is_some(), short.is_some(), "{given}");
+        for text in [short, of_mirror.as_deref()].into_iter().flatten() {
+            let named = RepoOrigin::parse(text).unwrap();
+            assert_eq!(named.mirror_in(mirrors), mirror, "{given}: {text}");
+        }
+    }
+    let elsewhere = Path::new("/elsewhere/github.com/acme/app.git");
+    let short = RepoOrigin::short_form_of_mirror(elsewhere, Path::new("/mirrors"));
+    assert_eq!(short, None);
+}
+
+/// Makes the mirror of `origin` below `mirrors` as a finished fetch leaves it,
+/// with `address` as the one that a person chose.
+fn fetched(mirrors: &Path, origin: &str, address: Option<&str>) {
+    let mirror = RepoOrigin::parse(origin).unwrap().mirror_in(mirrors);
+    std::fs::create_dir_all(&mirror).unwrap();
+    let git = |args: &[&str]| crate::testing::git(&mirror, args);
+    git(&["init", "--quiet", "--bare"]);
+    if let Some(address) = address {
+        git(&["config", "mxv.origin", address]);
+    }
+    crate::store::replace_file(&mirror.join("FETCH_HEAD"), b"").unwrap();
+}
+
+#[test]
+fn an_origin_is_found_by_the_whole_last_part_of_its_path_once_a_person_fetched_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mirrors = dir.path().join("mirrors");
+    let named = |name: &str| RepoOrigin::fetched_named(name, &mirrors).unwrap();
+    assert!(named("app").is_empty(), "no mirror is there yet");
+    for (origin, address) in [
+        ("github.com/b/app", Some("https://github.com/b/app")),
+        ("github.com/a/app", Some("ssh://deploy@github.com/a/app")),
+        (
+            "gitlab.example/team/sub/app",
+            Some("gitlab.example:team/sub/app"),
+        ),
+        (
+            "github.com/a.git/deep",
+            Some("https://github.com/a.git/deep"),
+        ),
+        // A committed file named it, so no person chose its address.
+        ("github.com/c/app", None),
+        // The address is another repository's, or one that mxv refuses.
+        ("github.com/d/app", Some("https://github.com/d/other")),
+        ("github.com/e/app", Some("ext::sh -c id")),
+    ] {
+        fetched(&mirrors, origin, address);
+    }
+    assert_eq!(
+        named("app"),
+        [
+            "github.com/a/app",
+            "github.com/b/app",
+            "gitlab.example/team/sub/app"
+        ]
+    );
+    assert_eq!(named("deep"), ["github.com/a.git/deep"]);
+    for name in ["ap", "App", "app.git", "a/app", "a", "..", ""] {
+        assert!(named(name).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_lookup_among_more_than_a_thousand_directories_gives_no_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mirrors = dir.path();
+    let find = || RepoOrigin::fetched_named("app", mirrors);
+    // The mirror directory and the host's are the first two of them.
+    for owner in 0..998 {
+        std::fs::create_dir_all(mirrors.join(format!("github.com/o{owner}"))).unwrap();
+    }
+    assert_eq!(find(), Some(Vec::new()));
+    std::fs::create_dir(mirrors.join("github.com/last")).unwrap();
+    assert_eq!(find(), None);
+}
+
+#[test]
+fn an_origin_of_the_name_that_no_short_form_names_gives_no_answer() {
+    for origin in [
+        "https://github.com:8443/a/app",
+        "https://code/a/app",
+        "file:///srv/app",
+        "file:///srv/app.git",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fetched(
+            dir.path(),
+            "github.com/a/app",
+            Some("https://github.com/a/app"),
+        );
+        fetched(
+            dir.path(),
+            "github.com/a/other",
+            Some("https://github.com/a/other"),
+        );
+        fetched(dir.path(), origin, None);
+        let find = |name: &str| RepoOrigin::fetched_named(name, dir.path());
+        assert_eq!(find("app").unwrap(), ["github.com/a/app"], "{origin}");
+        let mirror = RepoOrigin::parse(origin).unwrap().mirror_in(dir.path());
+        crate::testing::git(&mirror, &["config", "mxv.origin", origin]);
+        assert_eq!(find("app"), None, "{origin}");
+        assert_eq!(find("other").unwrap(), ["github.com/a/other"], "{origin}");
+    }
+}
+
+#[test]
+fn a_config_that_git_cannot_read_is_not_one_without_an_address() {
+    let dir = tempfile::tempdir().unwrap();
+    fetched(dir.path(), "github.com/a/app", None);
+    let find = || RepoOrigin::fetched_named("app", dir.path());
+    assert_eq!(find(), Some(Vec::new()));
+    let mirror = dir.path().join("github.com/a/app.git");
+    crate::testing::write(mirror.join("config"), "[broken");
+    assert_eq!(find(), None);
+}

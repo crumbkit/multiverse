@@ -552,8 +552,9 @@ fn grant_refuses_without_a_terminal_and_takes_no_answering_flag() {
 /// The variable that Claude Code sets in the shell of each command it runs.
 const AGENT: Option<&str> = Some("claude-code");
 
-/// The first line of the question of `mxv up`, which only a person sees.
-const PERMISSIONS_QUESTION: &str = "asks for these permissions";
+/// The first words of the question of `mxv up`, which only a person sees. mxv can
+/// break the line after them.
+const PERMISSIONS_QUESTION: &str = "asks for access that leaves";
 
 #[test]
 fn mxv_up_run_by_an_agent_at_a_terminal_asks_nothing_and_refuses_the_wider_permissions() {
@@ -975,7 +976,9 @@ const HOSTILE_WRITES: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\nperm
 fn assert_writes_escaped(text: &str) {
     for shown in ["co\\u{200b}py", "re\\u{202e}verse"] {
         assert!(
-            text.contains(&format!("write to \"{shown}\" in its checkout")),
+            text.contains(&format!(
+                "idle writes \"{shown}\", which is not a build folder"
+            )),
             "{text:?}"
         );
     }

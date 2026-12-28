@@ -257,11 +257,10 @@ fn sweep_question(swept: &[&Orphan]) -> String {
         .filter(|orphan| matches!(orphan.kind, OrphanKind::ServiceData { .. }))
         .map(|orphan| multiverse::ServiceData::at(orphan.path.clone()))
         .collect();
-    if !data.is_empty() {
-        let servers = multiverse::ServiceData::servers_named(
-            data.iter().any(multiverse::ServiceData::holds_postgres),
-            data.iter().any(multiverse::ServiceData::holds_mysql),
-        );
+    if let Some(servers) = multiverse::ServiceData::servers_named(
+        data.iter().any(multiverse::ServiceData::holds_postgres),
+        data.iter().any(multiverse::ServiceData::holds_mysql),
+    ) {
         lines.push(format!(
             "Service data holds a workspace's {servers} databases."
         ));

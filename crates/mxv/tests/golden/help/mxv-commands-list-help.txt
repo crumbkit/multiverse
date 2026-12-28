@@ -8,7 +8,7 @@ Arguments:
 
 Options:
       --limit <N>
-          Print at most this many rows
+          Print at most this many rows; without it, text prints at most 20
           
           [default: 25]
 

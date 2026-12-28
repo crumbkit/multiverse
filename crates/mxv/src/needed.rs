@@ -10,29 +10,32 @@
 //! nothing.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::process::ExitCode;
 
-use crumbkit::{Batch, Code, Document, Failure, Field, Recovery, Run, Then};
+use crumbkit::{Batch, Code, Document, Run};
 use multiverse::needs;
 use multiverse::needs::follow::{
-    self, Clash, Consumer, Fetch, Fetched, Holder, Known, Walk, checkout_of, walk_needs,
+    self, Consumer, Fetch, Fetched, Known, Walk, checkout_of, walk_needs,
 };
-use multiverse::{Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces, in_quotes};
+use multiverse::{
+    Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, WorkspaceKind, Workspaces, in_quotes,
+    printable,
+};
 
 use crate::cli::AddArgs;
-use crate::command::line;
 use crate::environment::Environment;
+use crate::failures::MxvFailure;
 use crate::failures::add::Given;
-use crate::failures::steps::Steps;
-use crate::failures::{CHECKOUT_NAME_TAKEN, GIT, MxvFailure};
 use crate::run_failures::RunFailure;
+use crate::verbs::NamedBy;
 use crate::{processes, verbs};
 
+pub(crate) mod failures;
 mod row;
 #[cfg(test)]
 mod tests;
 
+use failures::refused;
 use row::{NeededRow, batch};
 
 /// The code of a provider that mxv could not fetch.
@@ -43,135 +46,8 @@ pub(crate) const NEEDED: Document<Batch<NeededRow, crumbkit::Error>> = Document:
     "mxv",
     "needed",
     1,
-    "Each need of the workspace's checkouts and of each provider that the walk added, with the checkout that provides it and what the walk did, and a failure for each provider that mxv could not fetch.",
+    "Each need of the workspace's checkouts and of each provider that the walk added, with the checkout that provides it and what the walk did, a failure for each provider that mxv could not fetch, and the failure of the add that stopped the run.",
 );
-
-/// A provider that mxv could not fetch. An origin that no command line
-/// prints leaves out the first of its steps, which `#[derive(Failure)]`
-/// cannot do, so the impl is written by hand.
-#[derive(Debug)]
-pub(crate) struct Unreachable {
-    /// The provider's origin key.
-    pub(crate) origin: String,
-    /// The folder of the checkout that needs it.
-    pub(crate) consumer: String,
-    /// The need.
-    pub(crate) need: String,
-    /// git's reason, which holds no password.
-    pub(crate) reason: String,
-    /// The `mxv add --needed` that the caller ran, which the last step
-    /// repeats.
-    pub(crate) given: Given,
-}
-
-impl Unreachable {
-    /// Returns the next steps: the command that shows whether git can read
-    /// the provider's origin, and then the same `mxv add --needed`.
-    fn steps(&self) -> Steps {
-        let again = Recovery::after(
-            format!("check that you can fetch {}", in_quotes(&self.origin)),
-            Then::Run(self.given.again()),
-        );
-        let url = format!("https://{}", self.origin);
-        if line("git", &[&"ls-remote", &url]).is_none() {
-            return again.into();
-        }
-        Steps::from(Recovery::program(GIT, ["ls-remote", &url])).or(again)
-    }
-}
-
-impl Failure for Unreachable {
-    fn code(&self) -> Code<'_> {
-        NEEDS_UNREACHABLE
-    }
-
-    fn recovery(&self) -> Recovery {
-        self.steps().recovery
-    }
-
-    fn alternatives(&self) -> Vec<Recovery> {
-        self.steps().alternatives
-    }
-
-    fn fields(&self) -> Vec<Field<'_>> {
-        vec![
-            Field::new("origin", &self.origin),
-            Field::new("consumer", &self.consumer),
-            Field::new("need", &self.need),
-            Field::new("reason", &self.reason),
-        ]
-    }
-}
-
-impl fmt::Display for Unreachable {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "mxv could not fetch {}, which {} needs for {}",
-            in_quotes(&self.origin),
-            in_quotes(&self.consumer),
-            in_quotes(&self.need)
-        )
-    }
-}
-
-impl std::error::Error for Unreachable {}
-
-/// Two providers of the walk whose repositories share a last name, so both
-/// would take one folder.
-#[derive(Debug, Failure)]
-#[failure(
-    code = CHECKOUT_NAME_TAKEN,
-    recovery = Recovery::Run(given.in_another_folder(second)),
-    field(folder = folder, first = first, second = second)
-)]
-pub(crate) struct SharedFolder {
-    /// The folder that both would take.
-    pub(crate) folder: String,
-    /// The origin key of the provider that the walk found first.
-    pub(crate) first: String,
-    /// The origin key of the provider that the walk found second.
-    pub(crate) second: String,
-    /// The `mxv add --needed` that the caller ran, whose workspace and
-    /// flags the next step keeps.
-    pub(crate) given: Given,
-}
-
-impl fmt::Display for SharedFolder {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "the checkouts of {} and {} would both take the folder {}",
-            in_quotes(&self.first),
-            in_quotes(&self.second),
-            in_quotes(&self.folder)
-        )
-    }
-}
-
-impl std::error::Error for SharedFolder {}
-
-/// Returns the failure of `clash`: [`MxvFailure::FolderTaken`], which
-/// `mxv add` of the provider would print, when a checkout of the workspace
-/// has the folder, or [`SharedFolder`] when an earlier provider of the walk
-/// would take it. `given` is what the caller gave.
-fn refused(clash: Clash, given: Given) -> crumbkit::Error {
-    let second = key_of(&clash.origin);
-    match clash.holder {
-        Holder::Provider(first) => SharedFolder {
-            folder: clash.folder,
-            first: key_of(&first),
-            second,
-            given,
-        }
-        .into(),
-        Holder::Checkout | _ => MxvFailure::FolderTaken {
-            repository: second.into(),
-            folder: clash.folder,
-        }
-        .into(),
-    }
-}
 
 /// Runs `mxv add --needed` and prints its result.
 pub(crate) fn finish(output: Run, environment: &Environment, args: &AddArgs) -> ExitCode {
@@ -195,7 +71,8 @@ impl Fetch for Mirrors<'_> {
 
 /// Walks the needs of the workspace that `args` names, adds each provider
 /// that it lacks unless the run is a dry run, and returns a row for each
-/// need with a failure for each provider that mxv could not fetch.
+/// need with a failure for each provider that mxv could not fetch and for the
+/// add that failed.
 fn needed(
     output: &Run,
     environment: &Environment,
@@ -237,53 +114,75 @@ fn needed(
             workspaces: &workspaces,
         },
     );
+    // `mxv add` adds nothing to a workspace of worktrees, whatever the folder,
+    // so the step of a refused folder would fail there.
+    if !walk.adds.is_empty() && workspace.kind == WorkspaceKind::Worktree {
+        let name = workspace.name.to_string();
+        return Err(MxvFailure::Worktrees { name }.into());
+    }
     // The dry run refuses as the run does, and the run adds nothing when a
     // later add would fail on its folder.
-    if let Some(clash) = walk.clash(
-        workspace
-            .checkouts
-            .iter()
-            .map(|checkout| checkout.name.as_str()),
-    ) {
+    let clash = walk
+        .clash(|folder| workspaces.provider_folder(&workspace, folder))
+        .map_err(MxvFailure::from)?;
+    if let Some(clash) = clash {
         return Err(refused(clash, given));
     }
-    crate::say(
-        &walk
-            .no_manifest
-            .iter()
-            .map(|origin| no_manifest_line(&key_of(origin)))
-            .collect::<Vec<_>>(),
-    );
-    let warned = if output.is_dry_run() {
-        BTreeMap::new()
+    let without = walk
+        .no_manifest
+        .iter()
+        .map(|origin| no_manifest_line(&key_of(origin)));
+    let unparsed = walk
+        .unparsed
+        .iter()
+        .map(|(origin, reason)| unparsed_line(&key_of(origin), reason));
+    crate::say(&without.chain(unparsed).collect::<Vec<_>>());
+    let adds = if output.is_dry_run() {
+        Adds::default()
     } else {
-        add_each(output, environment, &workspace, args, &mut walk)?
+        add_each(output, environment, &workspace, args, &mut walk)
     };
-    Ok(batch(&walk, warned, &given))
+    Ok(batch(&walk, adds, &given))
+}
+
+/// What the adds of a run gave.
+#[derive(Default)]
+struct Adds {
+    /// The warnings of each add under the provider's folder, without one that
+    /// an earlier add of the run gave.
+    warned: BTreeMap<String, Vec<String>>,
+    /// The add that failed, which stopped the run.
+    stopped: Option<Stopped>,
+}
+
+/// An add that failed.
+struct Stopped {
+    /// The origin key of the provider.
+    provider: String,
+    /// Why the add failed.
+    failure: crumbkit::Error,
 }
 
 /// Adds each provider of `walk` to `workspace` with `mxv add`, in the
 /// order the walk found them, and marks each one added. It stops at the
-/// first add that fails and returns its failure, so the providers added
-/// before it stay, and a rerun adds the rest.
+/// first add that fails and marks the providers that are left as not added,
+/// so the providers added before it stay, and a rerun adds the rest.
 ///
-/// It returns the warnings of each add under the provider's folder, and
-/// leaves out one that an earlier add of the run gave. It also prints each on
-/// standard error right after its add, because a later add that fails leaves
-/// no rows to hold them.
+/// It returns the warnings of each add, and also prints each on standard
+/// error right after its add, so a run that is killed has shown them.
 fn add_each(
     output: &Run,
     environment: &Environment,
     workspace: &Workspace,
     args: &AddArgs,
     walk: &mut Walk,
-) -> Result<BTreeMap<String, Vec<String>>, crumbkit::Error> {
+) -> Adds {
     let adds = walk.adds.clone();
     let mut warned: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (index, (origin, folder)) in adds.iter().enumerate() {
         let add = AddArgs {
             workspace: Some(workspace.name.to_string()),
-            repo: Some(origin.to_string().into()),
+            repo: None,
             folder: None,
             branch: None,
             pr: None,
@@ -292,17 +191,38 @@ fn add_each(
             // its second, so only the first add takes it.
             manifest: args.manifest.clone().filter(|_| index == 0),
             dry_run: args.dry_run,
-            // `verbs::add` reads the flag only for the next step of a
+            // `mxv add` reads the flag only for the next step of a
             // refusal, which repeats the caller's `--needed`.
             needed: true,
         };
-        let (_, mut warnings) = verbs::add_with_warnings(output, environment, &add)?;
+        let mut warnings =
+            match verbs::add_with_warnings(output, environment, &add, NamedBy::Need(origin)) {
+                Ok((_, warnings)) => warnings,
+                Err(failure) => {
+                    let provider = key_of(origin);
+                    walk.not_added(folder, &stopped_reason(&provider));
+                    let stopped = Some(Stopped { provider, failure });
+                    return Adds { warned, stopped };
+                }
+            };
         warnings.retain(|warning| !warned.values().flatten().any(|earlier| earlier == warning));
         crate::warn(&warnings);
         warned.insert(folder.clone(), warnings);
         walk.added(folder);
     }
-    Ok(warned)
+    Adds {
+        warned,
+        stopped: None,
+    }
+}
+
+/// Returns why a run did not reach a provider, after the add of the one whose
+/// origin's key is `failed` failed.
+fn stopped_reason(failed: &str) -> String {
+    format!(
+        "mxv stopped before adding it, because the add of {} failed",
+        in_quotes(failed)
+    )
 }
 
 /// Returns each checkout of `workspace` with its needs, each with whether a
@@ -340,8 +260,23 @@ fn no_manifest_line(key: &str) -> String {
     )
 }
 
+/// Returns the line of standard error that says that the `mxv.toml` of the
+/// provider whose origin's key is `key` does not parse, for `reason`, so the
+/// walk follows each of its needs, with each control and format character of
+/// both escaped. `reason` leaves out each value that could be a secret.
+fn unparsed_line(key: &str, reason: &str) -> String {
+    format!(
+        "info: {} has an mxv.toml on its default branch that does not parse, so mxv follows each of its needs as required: {}",
+        in_quotes(key),
+        printable(reason)
+    )
+}
+
 /// Returns the origin key of `origin`, such as `github.com/acme/auth`, or
-/// the origin as the manifest gives it when it has no key.
+/// the origin as the manifest gives it, without an SSH user other than
+/// `git`, when it has no key.
 fn key_of(origin: &RepoOrigin) -> String {
-    origin.origin_key().unwrap_or_else(|| origin.to_string())
+    origin
+        .origin_key()
+        .unwrap_or_else(|| origin.without_another_user())
 }

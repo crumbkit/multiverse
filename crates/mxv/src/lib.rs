@@ -24,6 +24,7 @@ mod exec;
 mod failures;
 mod formats;
 mod grants;
+mod misplaced;
 mod mysql;
 mod needed;
 mod needs;
@@ -96,6 +97,8 @@ pub use crate::environment::{Bases, Environment, VARIABLES, Variable};
 #[doc(hidden)]
 pub use crate::exec::{EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, PROCESS_NOT_RUNNING};
 #[doc(hidden)]
+pub use crate::failures::committed::NEW_NO_WORKSPACE_TABLE;
+#[doc(hidden)]
 pub use crate::failures::{
     BRANCH_EXISTS, BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
     CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_LOCKED, CHECKOUT_NAME_TAKEN,
@@ -146,13 +149,14 @@ pub use crate::run_failures::{
     PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND, PROCESS_NOT_READY,
     PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE, SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST,
     SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
-    SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, TASK_AMBIGUOUS, TASK_UNKNOWN,
-    VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
+    SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, SERVICE_SANDBOX_UNAVAILABLE,
+    TASK_AMBIGUOUS, TASK_UNKNOWN, VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
+    WORKSPACE_VOLUMES,
 };
 #[doc(hidden)]
 pub use crate::signals::start_usage_log;
 #[cfg(test)]
-pub(crate) use crate::terminal::ask_to;
+pub(crate) use crate::terminal::answered;
 pub(crate) use crate::terminal::{
     ask, mirror_wait_notice, notice, person_can_answer, say, screen, stderr_writer,
     stdin_is_terminal, stdout_is_terminal, warn,
@@ -195,6 +199,7 @@ where
 {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     let word = command_word(&args).map(ToOwned::to_owned);
+    misplaced::remember(environment);
     let (cli, mut output) = match crumbkit::parse_from::<Cli>(&TOOL, args) {
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit_code(),

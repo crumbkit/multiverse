@@ -61,11 +61,12 @@ mod stop;
 #[cfg(test)]
 mod tests;
 mod up;
+mod values;
 mod watch;
 
 pub(crate) use launch::process_dir;
 pub use pending::{Pending, PendingWhy};
-pub(crate) use process_sandbox::{SandboxScope, app_ports, process_sandbox};
+pub(crate) use process_sandbox::{SandboxScope, app_ports, app_writes, process_sandbox};
 
 use order::choose;
 use stop::{Stopped, Target};
@@ -133,6 +134,7 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            writes: app_writes(plan, self.settings.state_dir),
             ended: Vec::new(),
         };
         let report = op.up(plan, &chosen);
@@ -174,6 +176,7 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            writes: app_writes(plan, self.settings.state_dir),
             ended: Vec::new(),
         };
         op.restart(&chosen)
@@ -193,6 +196,21 @@ impl Engine<'_> {
         deadline: Instant,
     ) -> Result<Report, PhaseError> {
         stop::down(self, workspace, select, deadline)
+    }
+
+    /// Forgets the completion of each oneshot of `app` in `workspace`, as
+    /// the `stop` module says.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of taking the lock and of reading and writing the
+    /// record.
+    pub(crate) fn forget_completion(
+        &self,
+        workspace: &WorkspaceId,
+        app: &AppName,
+    ) -> Result<bool, PhaseError> {
+        stop::forget_completion(self, workspace, app)
     }
 
     /// Returns the log file of `process` of `app` in `workspace`.
@@ -225,6 +243,8 @@ struct Op<'e, 's> {
     /// The workspace's own directory and protected paths, which the
     /// sandbox of each app keeps it out of.
     workspace_paths: WorkspacePaths,
+    /// The paths that the sandboxed apps of the plan may write.
+    writes: BTreeSet<PathBuf>,
     /// The processes that this operation waited for, did not start and saw
     /// end, whose keepers have yet to record how.
     ended: Vec<Target>,

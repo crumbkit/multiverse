@@ -580,11 +580,12 @@ fn a_permission_refusal_lists_the_missing_secrets_too() {
     assert_eq!(up.code, 1, "{}", up.document);
     assert_eq!(up.document["code"], "mxv::permissions::not_granted");
     let message = up.document["message"].as_str().unwrap();
-    let secret = "api reads DATABASE_URL from \"op://acme-staging/shop/DATABASE_URL\" in 1password";
-    assert!(message.contains(secret), "{message}");
+    let secret = "reads DATABASE_URL from \"op://acme-staging/shop/DATABASE_URL\" in 1password";
+    let marked = format!("; api, outside the sandbox, {secret}");
+    assert!(message.contains(&marked), "{message}");
     assert_eq!(
         up.document["fields"]["secrets"],
-        serde_json::json!([secret])
+        serde_json::json!([format!("api {secret}")])
     );
     assert_eq!(setup.events(), Vec::<String>::new());
 }

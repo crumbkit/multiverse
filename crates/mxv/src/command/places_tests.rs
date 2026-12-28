@@ -17,7 +17,7 @@ use crate::archive::failure::remedy;
 use crate::failures::add::{Given, Resume};
 use crate::failures::origin::repository_origin_recovery;
 use crate::failures::{MxvFailure, RemoveFlags};
-use crate::needed::{SharedFolder, Unreachable};
+use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::SharedTask;
 use crate::run_failures::hints::{volume_copy, volumes_renamed};
@@ -115,6 +115,7 @@ fn unreachable(origin: &str) -> Unreachable {
         consumer: "app".to_owned(),
         need: "auth".to_owned(),
         reason: String::new(),
+        address_unknown: false,
         given: needed(),
     }
 }
@@ -150,6 +151,7 @@ fn two_providers_of_one_folder_name_the_second_as_one_word_of_mxv_add() {
             folder: "app".to_owned(),
             first: "github.com/acme/app".to_owned(),
             second: value.to_owned(),
+            repo: Some(value.to_owned()),
             given: needed(),
         };
         let line = run_line(&shared.recovery());
@@ -248,12 +250,40 @@ fn the_steps_of_add_needed_keep_every_flag_that_the_caller_gave() {
         folder: "auth".to_owned(),
         first: "github.com/acme/auth".to_owned(),
         second: "github.com/other/auth".to_owned(),
+        repo: Some("github.com/other/auth".to_owned()),
         given: given(gave),
     };
     assert_eq!(
         run_line(&shared.recovery()),
         "`mxv add --workspace triage --repo github.com/other/auth --as <FOLDER> --manifest next.toml --no-clone --dry-run`"
     );
+    let (repository, folder) = ("github.com/acme/auth".to_owned(), "auth".to_owned());
+    for taken in [
+        NeededFolder::Checkout {
+            repository: repository.clone(),
+            repo: Some(repository.clone()),
+            folder: folder.clone(),
+            given: given(gave),
+        },
+        NeededFolder::Path {
+            repository: repository.clone(),
+            repo: Some(repository.clone()),
+            folder: folder.clone(),
+            given: given(gave),
+        },
+        NeededFolder::Invalid {
+            repo: Some(repository.clone()),
+            repository,
+            folder,
+            reason: String::new(),
+            given: given(gave),
+        },
+    ] {
+        assert_eq!(
+            run_line(&taken.recovery()),
+            "`mxv add --workspace triage --repo github.com/acme/auth --as <FOLDER> --manifest next.toml --no-clone --dry-run`"
+        );
+    }
     let unreachable = Unreachable {
         given: given(gave),
         ..unreachable("github.com/acme/auth")
@@ -263,6 +293,16 @@ fn the_steps_of_add_needed_keep_every_flag_that_the_caller_gave() {
         run_line(&again),
         "`mxv add --workspace triage --needed --manifest next.toml --no-clone --dry-run`"
     );
+    // A dry run records no address, so this step is none.
+    let address_unknown = Unreachable {
+        address_unknown: true,
+        ..unreachable
+    };
+    assert_eq!(
+        run_line(&address_unknown.recovery()),
+        "`mxv add --workspace triage --repo <PATH|ORIGIN> --manifest next.toml --no-clone`"
+    );
+    assert!(address_unknown.alternatives().is_empty());
 }
 
 #[test]

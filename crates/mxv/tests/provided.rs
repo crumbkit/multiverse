@@ -23,6 +23,7 @@ mod support;
 mod test_ports;
 
 use std::fs;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -333,6 +334,47 @@ fn restart_gives_the_process_its_provided_variables_again() {
         vars.contains(&("CATALOGUE_PORT".to_owned(), port.to_string())),
         "{vars:?}"
     );
+}
+
+#[test]
+fn a_second_up_restarts_nothing_while_the_proxy_serves_the_provided_url() {
+    let setup = Setup::new();
+    let config = setup.root().join("config/mxv/config.toml");
+    // No test binds port 80 or 443, and a missing Caddy leaves the URLs as
+    // they are.
+    let [http, https] = [(); 2]
+        .map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap())
+        .map(|held| held.local_addr().unwrap().port());
+    let lines = format!(
+        "caddy = \"/nonexistent/caddy\"\nproxy_http = \"127.0.0.1:{http}\"\nproxy_https = \"127.0.0.1:{https}\"\n"
+    );
+    write_text(&config, &(setup.ports.config_line() + &lines));
+    let catalogue = CATALOGUE.replacen("\n", "\nroutes = [\"http\"]\n", 1);
+    setup.repository("catalogue", &[("mxv.toml", &catalogue)]);
+    setup.repository(
+        "shelf",
+        &[("mxv.toml", SHELF), ("starmap.toml", &both_binds())],
+    );
+    let (exit, document) = setup.json(&["new", "triage", "--repo", "catalogue", "--repo", "shelf"]);
+    assert_eq!(exit, 0, "{document}");
+
+    let (exit, first) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{first}");
+    let (exit, second) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{second}");
+
+    let vars = seen(&setup.root().join("workspaces/triage/shelf/seen.txt"));
+    assert!(
+        vars.iter()
+            .any(|(name, value)| name == "CATALOGUE_URL" && value.starts_with("https://")),
+        "{vars:?}"
+    );
+    let pids = |document: &Value| -> Vec<Value> {
+        let rows = document["data"].as_array().unwrap();
+        rows.iter().map(|row| row["pid"].clone()).collect()
+    };
+    assert_eq!(pids(&first).len(), 2, "{first}");
+    assert_eq!(pids(&first), pids(&second), "{second}");
 }
 
 #[test]
@@ -971,7 +1013,7 @@ fn a_needs_repository_url_with_a_password_is_refused_and_never_reaches_the_failu
 }
 
 #[test]
-fn a_needs_repository_ssh_url_keeps_its_user_name_in_the_recovery() {
+fn a_needs_repository_url_keeps_its_user_name_and_is_added_by_its_short_form_or_its_need() {
     let setup = Setup::new();
     setup.harness(
         &needs_of(&[("ledger-http", "ssh://git@github.com/acme/ledger")]),
@@ -987,11 +1029,16 @@ fn a_needs_repository_ssh_url_keeps_its_user_name_in_the_recovery() {
         document["fields"]["binds"][0]["repo"], "ssh://git@github.com/acme/ledger",
         "{document}"
     );
-    let (exit, stderr) = setup.text(&["up", "-w", "drive"]);
-    assert_ne!(exit, 0, "{stderr}");
-    assert!(
-        stderr.contains("`mxv add --workspace drive --repo ssh://git@github.com/acme/ledger`"),
-        "{stderr}"
+    let run = |call: &str| serde_json::json!({"kind": "run", "call": call});
+    assert_eq!(
+        document["recovery"],
+        run("mxv add --workspace drive --repo github.com/acme/ledger"),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"],
+        serde_json::json!([run("mxv add --workspace drive --needed")]),
+        "{document}"
     );
 }
 

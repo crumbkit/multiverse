@@ -35,6 +35,17 @@ fn each_placeholder_renders_with_the_backends_port_on_the_ip_literal() {
 }
 
 #[test]
+fn a_role_arn_renders_in_the_local_account_with_or_without_a_port() {
+    let value = ServiceValue::parse("{role_arn.orders-account}").unwrap();
+    for port in [Some(41_001), None] {
+        assert_eq!(
+            value.render(port),
+            "arn:aws:iam::000000000000:role/orders-account"
+        );
+    }
+}
+
+#[test]
 fn a_value_renders_port_in_angle_brackets_before_the_workspace_holds_a_port() {
     let value = ServiceValue::parse("{endpoint}").unwrap();
     assert_eq!(value.render(None), "http://127.0.0.1:<port>");

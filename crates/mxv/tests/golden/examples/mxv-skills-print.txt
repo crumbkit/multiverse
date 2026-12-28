@@ -13,8 +13,11 @@ Create a workspace when a task changes code, or runs an app that another
 session may run too. A task that only reads needs none.
 
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
-repository. Each is a folder in the workspace.
+repository. Each is a folder in the workspace. PATH can be
+`github.com/acme/app` too.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
+`mxv new NAME --from PATH` also checks out each repository that the
+`[workspace]` table of its committed `mxv.toml` lists.
 
 To fix or review work already on origin, run
 `mxv new NAME --repo PATH --branch BRANCH`, or `--pr NUMBER` for a pull request.
@@ -48,10 +51,10 @@ after they sign in. Only a person approves checks, at a terminal.
 
 ## Resume a workspace and read its state
 
-- `mxv list` names the workspaces. `mxv cd NAME && cd "$(mxv cd NAME)"` resumes
-  one. A failed `mxv cd` leaves the shell where it was, so join with
+- `mxv list --all` names every workspace. `mxv cd NAME && cd "$(mxv cd NAME)"`
+  resumes one. A failed `mxv cd` leaves the shell where it was, so join with
   `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
-- `mxv list --json --fields name,id` lists each id.
+- `mxv list --all --json --fields name,id` lists each id.
 - When `mxv list` or `mxv status` finds a broken record, take the steps
   after `Next:`, or in `next` of `--json`. Leave a step that
   says `let a person at a terminal` to the person, and quote what it deletes.
@@ -67,11 +70,6 @@ app and services, deletes build and browser-test output, keeps all other work,
 and `mxv restore NAME` brings that back. If it stops partway, run it again.
 Use `mxv remove NAME` only for work to throw away.
 
-## Complete commands in a shell
-
-`mxv completion install` writes the completion where your shell loads it;
-`--shell bash|zsh|fish` names a shell that `SHELL` does not.
-
 ## Run heavy jobs through deadband
 
 `mxv up`, `mxv restart`, `mxv run` and `mxv exec -- COMMAND` ask deadband for a
@@ -85,9 +83,9 @@ start every other heavy job with `deadband run --label <label> -- <command>`.
 
 mxv fails with `mxv::permissions::not_granted` and changes nothing, or names
 unapproved secrets and starts the rest. `mxv grant --list NAME` shows both.
-Never retry: only a person approves, at a terminal, with `mxv grant NAME`.
-Quote the list. Go on if it skips only tasks and lists only secrets marked
-"it starts without it" or of tasks. A task stops only itself.
+Never retry: only a person approves at a terminal with `mxv grant NAME`.
+Quote it. Go on if it skips only tasks and lists only tasks' secrets or,
+with `--verbose`, "it starts without it". A task stops only itself.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too.
 
@@ -104,9 +102,9 @@ When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `
 
 ## Find everything else
 
-`mxv commands list --all` lists every command, and `mxv <command> --help`
-describes one. `--json` prints JSON, and `mxv schemas list` and
-`mxv schemas show <ID>` describe its documents. Before you write `mxv.toml`,
+`mxv commands list --all` lists every command; `mxv <command> --help`
+describes one. `--json` prints JSON, which `mxv schemas list --all` and
+`mxv schemas show <ID>` describe. Before you write `mxv.toml`,
 read `mxv schemas show mxv/manifest/v1`.
 
 ## Stable names for HTTP ports

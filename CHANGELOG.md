@@ -19,6 +19,226 @@ workspace may need to act on.
   - multiverse: `Lifecycle::expire_archive`, `unexpired`, `expiry_records` and
     `archive_bytes`, `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,
     `KnowsOrigin` and `ArchiveRecords::other_half` are new.
+
+### Fixed
+
+- `mxv remove --archived` and `mxv restore` refuse while a record that cannot be
+  read could be the other half of a stopped move of the archive to its dated
+  name. Before, a removal deleted the pins and the files of both.
+- The error `mxv::restore::not_found` offers `mxv list --archived --all`.
+  Before, it offered `mxv list`, which shows no archive.
+
+## [0.25.0] - 2026-12-28
+
+### Breaking
+
+- `mxv self usage --json` prints the first 25 findings unless you type
+  `--all`. `total` counts every finding, and `truncated` says whether any are
+  left out. A script that reads every finding passes `--all`.
+
+### Changed
+
+- The text of `mxv list`, `mxv schemas list`, `mxv commands list`,
+  `mxv self usage`, `mxv self figures list` and `mxv self runs list` prints at
+  most 20 rows unless you type `--limit` or `--all`. A line after the rows
+  names the command that prints the rest. Their `--json` is unchanged, except
+  that of `self usage`.
+- `mxv schemas list` prints one id on each line, and `--long` prints the
+  table. `mxv commands list` prints one row for each group of commands, and
+  `--all` one row for each command.
+- `mxv self usage` takes `--limit` and `--all`.
+- mxv recognises more coding agents by their environment, so `mxv up`,
+  `restart`, `run`, `grant`, `preflight`, `proxy install` and `proxy trust` ask
+  no question in their shells.
+
+## [0.24.0] - 2026-12-27
+
+### Added
+
+- On Floci, `mxv up` creates the roles that an `sts` service declares, so an app
+  no longer creates its role itself.
+  - multiverse: `ProvisionSpec::roles` is new.
+- mxv: the refusal of a repository or a workspace's name in the wrong place
+  prints the command with the name in the right place, such as
+  `mxv new fix-login --repo github.com/acme/widget --no-sweep`. It covers an
+  extra word after `mxv new NAME`, `mxv status` and `mxv archive`, and a bare
+  name as the `--repo` of `mxv new` and `mxv add`.
+  - multiverse: `RepoOrigin::fetched_named` is new.
+
+### Changed
+
+- mxv: the examples of `mxv new` and `mxv add` name an origin, which works from
+  any directory, and `mxv new -h` says that it needs `--repo` or
+  `--from`, and what a run without `--no-sweep` does to merged workspaces.
+
+### Fixed
+
+- mxv: `mxv logs --follow` prints the lines that a process writes just before it
+  ends, also a last line without a line break. It could leave them out.
+
+## [0.23.0] - 2026-12-27
+
+### Breaking
+
+- multiverse: `ServiceData::database_servers` and `ServiceData::servers_named`
+  return an `Option`, which is `None` when the service data holds no database.
+
+### Added
+
+- `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms`, `ses` and `sts`
+  services when a `floci-aws` is on PATH, and Rustack as before when none is.
+  - mxv admits only the published 2.7.0 builds, by their SHA-256 digests.
+  - mxv starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on S3,
+    SQS, KMS, SES, IAM with STS, and Route 53.
+  - mxv runs Floci in its sandbox, with its own folder and its own port. On a
+    machine that offers no sandbox, `up` fails with
+    `mxv::service::sandbox_unavailable`, and Rustack still runs.
+  - A program on Floci creates its role with IAM `CreateRole` before it calls
+    `AssumeRole`. On Rustack any role works.
+  - The README says how to install Floci and how a domain sends mail on it.
+  - multiverse: `HostServer::Floci`, `BinaryRefusalCode::NoSandbox`,
+    `ServiceData::aws` and `ServiceData::ensure_aws` are new.
+  - mxv-phase: `OwnServer`, `AppPlan::own_server` and `sandbox_unavailable`
+    are new.
+
+### Fixed
+
+- The questions of `mxv remove`, `mxv remove --archived` and
+  `mxv repair --orphans`, and the message of a removal that stopped partway,
+  name databases only when the workspace's service data holds some. Before,
+  they named PostgreSQL databases of a workspace that has only a `redis`
+  service.
+- The question of `mxv up`, `restart`, `run` and `grant` says that a build folder
+  "holds a file that git tracks" when that is why it asks. Before, it said that
+  the repository does not ignore the folder, also when it does.
+  A path beside such a file, as `build/out` beside a tracked `build/run.sh`,
+  keeps the old words.
+  - multiverse: `WriteReason::HoldsTracked` is new.
+- On macOS, `mxv up` reports the exit status and the log of a program that ends
+  within milliseconds of its start. Before, it could fail with
+  `mxv::process::unstartable` and "the start time of the process N is
+  unreadable".
+
+## [0.22.0] - 2026-12-27
+
+### Breaking
+
+- multiverse: `NewOutcome::FolderTaken` and `NewOutcome::BadFolder` have the new
+  field `index`, the place of the refused repository.
+- multiverse: `Granting` holds no routine access, and `Runs::access` returns it
+  beside a `Granting`. `AskedUnit` gains `new`, `writes` and `receives`.
+- multiverse: `MissingRepo` gains the field `in_workspace_manifest`.
+
+### Added
+
+- `mxv new NAME --from REPO` checks out REPO and each repository that the
+  `[workspace]` table of its committed mxv.toml lists. The table holds one key,
+  `repos`, with at most 32 origins in the short form or as https or ssh URLs, and
+  gives the listed repositories no trust.
+  `mxv new --dry-run --from REPO` fetches REPO into mxv's mirror and lists the
+  others in `unchecked`, without asking them for anything. `new` has the new
+  fields `listed_by` and `unchecked`. mxv ignored a `[workspace]` table before;
+  now `mxv up`, `restart`, `status`, `show` and `add` warn when the table has
+  another shape.
+  - An entry of `[workspace]` is fetched from the address that mxv recorded for
+    the repository, as every origin that a committed file names.
+  - multiverse: `Workspaces::committed_repos`, `CommittedRepos`,
+    `CommittedFile` and `Git::mirror_file_at` are new. A dry run gives an
+    origin that is `ChosenBy::Committed` and starts on a new branch an empty base
+    and asks it for nothing.
+- An `sts` service declares the roles that the app assumes, as in
+  `roles.orders-account = {}`, and `{role_arn.orders-account}` gives a process
+  the role's ARN. `mxv definition --json` prints the roles for a deployment to
+  read. mxv 0.21.0 and earlier refuse a manifest with `roles`, so upgrade every
+  machine first.
+  - multiverse: `Service::roles` and `Placeholder::RoleArn` are new.
+- `d` at the question of `mxv up`, `restart`, `run` and `grant` prints every
+  detail, with paths, files and the routine permissions, and asks again.
+- `mxv grant --list --verbose` prints the same details for each repository, also
+  for one that waits for nothing. The JSON of `mxv grant` has a new list,
+  `routine`.
+
+### Changed
+
+- `mxv add --needed` fetches a need whose `repo` names an SSH user other than
+  `git` only from the address that mxv records for the repository. Without one
+  the need is `unreachable`, and the step is one `mxv add --repo` with the URL
+  that you use. `mxv up` leaves such a user out of its messages.
+  - multiverse: `Error::AddressUnknown`, `Fetched::AddressUnknown`,
+    `Needed::address_unknown`, `RepoOrigin::names_another_user` and
+    `RepoOrigin::without_another_user` are new.
+- `mxv add --needed` always adds a provider from its origin, also when a
+  directory below the current one has the name that the need's `repo` gives. To
+  add your own clone, run `mxv add --repo` with its path.
+- For a need of the workspace manifest, `mxv up` prints `mxv add --repo` with the
+  short form. When the need gives a URL, it also prints `mxv add --repo` and
+  leaves the URL to you, because `mxv add --needed` does not read that file.
+  Without a short form, that is the only step.
+- When mxv fetches an origin from the URL in a committed file, it gives git the
+  host in lower case, so your ssh settings for the host apply to each spelling.
+- `mxv up` restarts a running host process when a value that mxv sets for it
+  changed, such as a manifest `env` value, a port or a service's address, and
+  says so in an `info:` line. It never compares a secret, a password in a
+  service's variable, or a variable passed through from your shell. Before, a
+  changed value took `mxv restart`.
+- The first `mxv up` after this upgrade restarts, once, each running host
+  process that receives such a value. A server that mxv runs for a service
+  keeps running.
+- The run record moves to `phase/run/v8`. An older mxv refuses it as written by
+  a newer version. A process that an older mxv started and that this upgrade
+  does not restart keeps running, and `mxv status` shows no restart or end of it
+  that happens after the upgrade until it is started again.
+  - mxv-phase: `ProcessPlan::compared`, `EnvironmentSource::resolve_compared`,
+    `ProcessProblem::UndeclaredCompared` and `ProcessProblem::SecretCompared`
+    are new. `Phase::left_alone` and `Phase::pending` take the environment
+    source.
+- `mxv up`, `mxv restart` and `mxv grant` ask only about access that leaves the
+  workspace: a unit outside the sandbox, a secret, and a write to anything but a
+  build folder. The question takes a few lines and gives the number of the other
+  permissions. A coding agent can start a workspace that needs nothing else.
+  - A repository can now do this without a question, also after a pull: start a
+    new unit in the sandbox, which reads its whole checkout, `.env` included,
+    listens on its own ports, connects to the units and services of the
+    workspace, also to those outside the sandbox, and writes to build folders. A
+    program that it leaves there runs with your rights when you run it outside
+    the sandbox.
+  - A build folder is named `target`, `node_modules`, `dist`, `build` or
+    `.cache`, and git ignores it in the unit's checkout. Your global ignore file
+    does not count. A folder with a tracked file, a link, a path in another
+    repository and a path with a `.git` part ask as before.
+  - A yes records only what the question named. Grants that you gave before stay
+    valid. mxv 0.21.0 can read the new ones, and asks about the other permissions
+    again.
+- mxv's sandbox uses nono 0.84 in place of 0.83.
+
+### Fixed
+
+- When an app whose `postgres` service sets `createdb = true` drops that
+  service's own database and creates it again, the next `mxv up` or `mxv run`
+  repairs it: every process of the service can use the new tables, and the
+  extensions of the manifest are there. The repair ends the app's open
+  connections to that database once. Before, only `mxv down` and `mxv up`
+  provisioned the database again, and its tables stayed with the login that made
+  them. The `collation` does not come back; `mxv up` warns, and the warning now
+  names the statement that creates the database with it.
+  - mxv-phase: `Phase::forget_completion` is new.
+
+## [0.21.0] - 2026-12-27
+
+### Breaking
+
+- multiverse: `Walk::clash` takes a function that says why the workspace
+  refuses a folder, such as the new `Workspaces::provider_folder`, in place of
+  the checkouts' folders.
+- multiverse: `Backend::fetch_mirror` takes an `Address`, a URL with who chose
+  it, in place of the URL. `Repo` has the new field `chosen_by`, and `Repo::of`
+  takes it. `Address` and `ChosenBy` are new.
+- multiverse: `ListsCheckouts` needs the new method `superproject`, and
+  `Workspaces::repo_of_mirror` returns a path in place of an origin.
+  `RepoOrigin::short_form` and `short_form_of_mirror` are new.
+
+### Added
+
 - A process or task that uses a `postgres` service with `createdb = true` can
   connect to the database `postgres`, and create and drop its own databases
   there. `createdb`, `dropdb` and Rails' `db:create` use that database. It can
@@ -28,19 +248,45 @@ workspace may need to act on.
 
 ### Changed
 
+- Only you set the address that mxv records for a repository, which the short
+  form, such as `--repo github.com/acme/app`, is fetched from: with the URL of a
+  `--repo`, or with the origin of your own repository that `--repo` names by its
+  path. When none is recorded, your `--repo` in the short form records the SSH
+  address that it used. To set it again, run `mxv new` or `mxv add` once with the full URL.
+  - An origin that a committed file names, such as the `repo` of a need, is
+    fetched from the recorded address, which its clone gets as `origin`. Without
+    one, mxv uses the address in the file and records nothing.
+  - `mxv restore --from-origin`, and a `--repo` that names a workspace's
+    checkout or a submodule by its path, record nothing.
+  - The steps that mxv prints give a need's origin in the short form. When it
+    has none, `mxv up` names `mxv add --needed`, and the other steps leave the
+    repository to you. When a need gives a URL, `mxv up` names both.
+  - `--repo` takes only a directory of a repository that has a `.git`, a git
+    worktree or a submodule. mxv refuses a directory whose files only have the
+    layout of a git directory, with `mxv::repository::not_found`, and also a
+    repository whose `core.worktree` names a folder without a `.git`.
+  - When a clone's mirror is gone and no repository of yours has it, `mxv
+    archive` names the clone's path in its `mxv new` step.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
   symbolic link below its checkout leads one of its `write` paths to another
   place. The failure names both paths. Remove the link, or name the real path
   in `write`, which needs a person's yes. `$STATE` and a checkout that itself
   lies behind a link work as before.
+- `mxv add --needed` refuses before it adds anything when a provider's folder is
+  taken by a file or directory of the workspace, is a name that mxv writes, or
+  is not a folder name. The refusal's next step adds that provider with `--as`.
+- When an add of `mxv add --needed` fails, the command prints the rows of the
+  providers that it added, gives the others the new state `not added`, and
+  exits 1. The failure is in `failures`, also when the first add fails, so a
+  script reads `failures[0].code` where it read `code`.
+- `mxv add --needed --dry-run` refuses in a workspace of git worktrees when a
+  provider is missing, as the run does. It said `would add`.
+- `mxv add --needed` says when a provider's `mxv.toml` does not parse.
+  - multiverse: `Fetched`, `Holder` and `NeededState` have new variants, and
+    `Walk::unparsed` and `Walk::not_added` are new.
 
 ### Fixed
 
-- `mxv remove --archived` and `mxv restore` refuse while a record that cannot be
-  read could be the other half of a stopped move of the archive to its dated
-  name. Before, a removal deleted the pins and the files of both.
-- The error `mxv::restore::not_found` offers `mxv list --archived`. Before, it
-  offered `mxv list`, which shows no archive.
 - The recovery of `mxv::ssh::authentication_failed`, and the reason that a
   fetch gives for refused sign-in details, say to run `ssh -G` for the host to
   see which agent ssh uses, to check that this agent is unlocked and holds a
@@ -65,6 +311,12 @@ workspace may need to act on.
   at once.
   - mxv-phase: `Cancel::insist`, `Cancel::waits_for` and `COMPOSE_PATIENCE` are
     new.
+- A `PATH` entry that leads through a symbolic link inside a `write` path of any
+  sandboxed app of the workspace adds nothing to what an app may read. It can no
+  longer run programs through that link; name the link's target on `PATH`
+  instead. The same holds for a unit's or an `exec`'s program that is named
+  through such a link. Real folders on `PATH`, such as `.venv/bin`, work as
+  before.
 
 ## [0.20.0] - 2026-12-26
 

@@ -4,7 +4,7 @@ Usage: mxv schemas list [OPTIONS]
 
 Options:
       --limit <N>
-          Print at most this many rows
+          Print at most this many rows; without it, text prints at most 20
           
           [default: 25]
 
@@ -43,3 +43,4 @@ Columns that --long adds:
   commands  The command lines that print the document. It is empty for the failure document, which every command prints when it fails with --json, and for a file format.
 
 Effects: read-only, closed-world.
+Text: one line per row, <ID>; --fields and --long print a table.

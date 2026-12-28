@@ -1,6 +1,6 @@
-//! What a bare mirror records about its last fetch: the URL in the config
-//! key [`MIRROR_ORIGIN_KEY`], and the time in the modification time of
-//! `FETCH_HEAD`.
+//! What a bare mirror records: the URL that the person last chose for it, in
+//! the config key [`MIRROR_ORIGIN_KEY`], and the time of its last fetch, in the
+//! modification time of `FETCH_HEAD`.
 
 use std::path::Path;
 
@@ -24,6 +24,38 @@ pub(super) fn recorded(mirror: &Path) -> Result<Option<String>, Error> {
     )?;
     let url = trimmed(&found.stdout);
     Ok((found.status.success() && !url.is_empty()).then_some(url))
+}
+
+/// Returns the URL that the config of `mirror` records, or `None` when the
+/// config is readable and records none. Unlike [`recorded`], it fails when git
+/// cannot read the config, so the caller can tell the two apart.
+pub(crate) fn chosen_address(mirror: &Path) -> Result<Option<String>, Error> {
+    let found = run_in_mirror(
+        mirror,
+        ["config", "--get", MIRROR_ORIGIN_KEY],
+        "config",
+        LOCAL_DEADLINE,
+    )?;
+    // git exits with 1 for a key that the config lacks.
+    if found.status.code() == Some(1) {
+        return Ok(None);
+    }
+    let url = trimmed(&found.ok("config", mirror)?);
+    Ok((!url.is_empty()).then_some(url))
+}
+
+/// Records `url`, without a password, as the address that a later fetch of the
+/// short form uses. Only an address that the person chose comes here.
+pub(super) fn record(mirror: &Path, url: &GitRemote) -> Result<(), Error> {
+    let recorded = url.url().to_string();
+    run_in_mirror(
+        mirror,
+        ["config", MIRROR_ORIGIN_KEY, recorded.as_str()],
+        "config",
+        LOCAL_DEADLINE,
+    )?
+    .ok("config", mirror)
+    .map(drop)
 }
 
 /// Reports whether `mirror` records an address that [`RepoUrl::parse`]

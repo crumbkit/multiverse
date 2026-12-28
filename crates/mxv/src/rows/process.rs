@@ -57,7 +57,8 @@ pub(crate) struct ProcessRow {
     /// a warning when the unit's running container still has its
     /// earlier secret files, because `up` could not rewrite them, an info
     /// line when `up` rewrote them, an info line when `up` restarted a
-    /// running host process because its part of the plan changed, a
+    /// running host process because its part of the plan or a value it
+    /// uses changed, a
     /// warning for each secret variable that could not be read and that
     /// the unit started without, a warning on a unit that did not
     /// start because a unit it depends on lacks a secret, and a warning

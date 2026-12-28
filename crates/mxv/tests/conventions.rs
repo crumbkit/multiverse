@@ -13,18 +13,21 @@
 //! clone `queried` whose origin is a URL with a query, and a clone `hosted`
 //! whose origin is a hosted URL. Its
 //! XDG state starts as a copy of `tests/fixtures/xdg`, which holds the
-//! record of the workspace `reading-list`. That record names directories
-//! under `/home/agent`, which do not exist, so the examples of `show`, `cd`
-//! and `remove` read a record whose checkout is already gone. `mxv list`
-//! still shows the workspace without a problem, because `/home/agent/mxv`
-//! is gone too, and mxv does not name a workspace for removal when the
-//! directory that holds it is missing. `MXV_ROOT` is
+//! records of the workspaces `reading-list` and `wish-list`. Those records
+//! name directories under `/home/agent`, which do not exist, so the examples
+//! of `show`, `cd` and `remove` read a record whose checkout is already
+//! gone. `mxv list` still shows each workspace without a problem, because
+//! `/home/agent/mxv` is gone too, and mxv does not name a workspace for
+//! removal when the directory that holds it is missing. The screen check
+//! needs both records: it runs `mxv list --limit 1` and reads the line that
+//! counts the workspace left out. `MXV_ROOT` is
 //! unset, and the fixture's config file sets `root = "/home/agent/mxv"`, so
 //! the examples of `new` and `show` print a root whose length is the same on
 //! every machine. The default root under the temporary `XDG_DATA_HOME`
 //! would change the width of the table's columns, because crumbkit-test
 //! measures them before it replaces that path with its placeholder. `new`
-//! runs as a dry run, so the examples fetch nothing.
+//! runs as a dry run, which makes no workspace. It fetches the origins that its
+//! examples name, which git reads from `app` and `web`.
 //!
 //! The process verbs `up`, `restart` and `logs` need a live checkout with
 //! an `mxv.toml` and start real processes, so their examples do not run
@@ -75,36 +78,37 @@ use mxv::{
     MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE,
     MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, MYSQL_DATA_UNREADABLE,
     MYSQL_SOCKET_PATH, NEEDED_CODES, NEEDS_CODES, NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT,
-    NEEDS_UNREACHABLE, ORIGIN_NO_DEFAULT_BRANCH, ORIGIN_REFUSED, PATH_INACCESSIBLE,
-    PERMISSIONS_NOT_GRANTED, PHASE_FAILED, PLAN_CHECK, PORT_EXHAUSTED, PORT_NOT_FOUND, PORT_TAKEN,
-    POSTGRES_CLUSTER_UNREADABLE, POSTGRES_CLUSTER_VERSION, PROCESS_DETACHED_LISTENER,
-    PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND, PROCESS_NOT_READY,
-    PROCESS_NOT_RUNNING, PROCESS_STILL_NEEDED, PROCESS_TABLE_UNREADABLE, PROCESS_UNSTARTABLE,
-    PROCESS_UNSTOPPABLE, PROCESS_UNSUPPORTED_OS, PROXY_CADDY_MISSING, PROXY_CADDY_TOO_OLD,
-    PROXY_CHECK_FAILED, PROXY_CODES, PROXY_FORWARD_FAILED, PROXY_FORWARD_HELPER_MISSING,
-    PROXY_FORWARD_NEEDS_PERSON, PROXY_FORWARD_UNSUPPORTED, PROXY_LOAD_FAILED, PROXY_PORT_DENIED,
-    PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG, PROXY_START_FAILED, PROXY_TRUST_FAILED,
-    PROXY_TRUST_NEEDS_PERSON, PULL_REQUEST_NO_BRANCH, PULL_REQUEST_NOT_FOUND,
-    PULL_REQUEST_SEVERAL_BRANCHES, RECORD_CORRUPT, RECORD_MISMATCHED, RECORD_NEWER,
-    RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN,
-    REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND,
-    REPOSITORY_ORIGIN_REFUSED, RESTORE_BRANCH_MOVED, RESTORE_CHANGED, RESTORE_COMMIT_MISSING,
-    RESTORE_HOST_HOOK_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
-    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
-    RESTORE_STOPPED_HOLDS_OTHER_FILES, RESTORE_UNFINISHED, RUN_CODES, SECRET_NOT_GRANTED,
-    SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
-    SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, SSH_AUTHENTICATION_FAILED,
-    SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, TASK_AMBIGUOUS, TASK_UNKNOWN,
-    TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID, TOOL, VOLUME_RENAMED, WORKSPACE_ARCHIVE_UNFINISHED,
-    WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY,
-    WORKSPACE_EXISTS, WORKSPACE_HOST_MISMATCH, WORKSPACE_IGNORED_FILES,
-    WORKSPACE_MISMATCHED_CHECKOUT, WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND,
-    WORKSPACE_OTHER_HOST, WORKSPACE_RUNNING, WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED,
-    WORKSPACE_VOLUMES, WORKSPACE_WORKTREE_KIND, WORKSPACE_WRONG_LOCK,
+    NEEDS_UNREACHABLE, NEW_NO_WORKSPACE_TABLE, ORIGIN_NO_DEFAULT_BRANCH, ORIGIN_REFUSED,
+    PATH_INACCESSIBLE, PERMISSIONS_NOT_GRANTED, PHASE_FAILED, PLAN_CHECK, PORT_EXHAUSTED,
+    PORT_NOT_FOUND, PORT_TAKEN, POSTGRES_CLUSTER_UNREADABLE, POSTGRES_CLUSTER_VERSION,
+    PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND,
+    PROCESS_NOT_READY, PROCESS_NOT_RUNNING, PROCESS_STILL_NEEDED, PROCESS_TABLE_UNREADABLE,
+    PROCESS_UNSTARTABLE, PROCESS_UNSTOPPABLE, PROCESS_UNSUPPORTED_OS, PROXY_CADDY_MISSING,
+    PROXY_CADDY_TOO_OLD, PROXY_CHECK_FAILED, PROXY_CODES, PROXY_FORWARD_FAILED,
+    PROXY_FORWARD_HELPER_MISSING, PROXY_FORWARD_NEEDS_PERSON, PROXY_FORWARD_UNSUPPORTED,
+    PROXY_LOAD_FAILED, PROXY_PORT_DENIED, PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG,
+    PROXY_START_FAILED, PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON, PULL_REQUEST_NO_BRANCH,
+    PULL_REQUEST_NOT_FOUND, PULL_REQUEST_SEVERAL_BRANCHES, RECORD_CORRUPT, RECORD_MISMATCHED,
+    RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN,
+    REPOSITORY_EMPTY_ORIGIN, REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN,
+    REPOSITORY_NOT_FOUND, REPOSITORY_ORIGIN_REFUSED, RESTORE_BRANCH_MOVED, RESTORE_CHANGED,
+    RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING, RESTORE_IGNORED_DAMAGED,
+    RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
+    RESTORE_ROOT_FILE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RESTORE_UNFINISHED, RUN_CODES,
+    SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING,
+    SERVICE_BINARY_TOO_OLD, SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING,
+    SERVICE_SANDBOX_UNAVAILABLE, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
+    SSH_HOST_KEY_UNVERIFIED, TASK_AMBIGUOUS, TASK_UNKNOWN, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID,
+    TOOL, VOLUME_RENAMED, WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY,
+    WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS,
+    WORKSPACE_HOST_MISMATCH, WORKSPACE_IGNORED_FILES, WORKSPACE_MISMATCHED_CHECKOUT,
+    WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND, WORKSPACE_OTHER_HOST, WORKSPACE_RUNNING,
+    WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_VOLUMES,
+    WORKSPACE_WORKTREE_KIND, WORKSPACE_WRONG_LOCK,
 };
 use tempfile::TempDir;
 
-use crate::fixture::{ENV, Repositories, repositories};
+use crate::fixture::{Repositories, repositories};
 use crate::support::{git, repository};
 
 /// The reason that a code of the container verbs is unprovoked here.
@@ -155,7 +159,7 @@ const ALLOW: &[Allow] = &[
     Allow::new(
         Rule::Examples,
         "add",
-        "The example adds a checkout to a workspace of clones, and the fixture's only workspace holds a git worktree under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
+        "The example adds a checkout to a workspace of clones, and the fixture's two workspaces hold git worktrees under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
     ),
     Allow::option(
         Rule::RepeatsAndCommas,
@@ -250,6 +254,46 @@ const ALLOW: &[Allow] = &[
         "--pr",
         "Each --pr belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.",
     ),
+    Allow::new(
+        Rule::OneScreen,
+        "status",
+        "The rows are the units of the one workspace that the caller names, so its manifest bounds them, and a unit that is left out could be the one that failed.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "run",
+        "Without a task it lists the tasks of the one workspace that the caller names, so its manifests and its mise tasks bound the rows.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "ports reset",
+        "The rows are the ports of the one workspace that the caller names, so its manifest bounds them.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy check",
+        "It prints one row for each thing that the proxy needs.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy status",
+        "The rows are the routes that live workspaces declare, and flightdeck reads every one from its JSON, which default paging would cut to 25.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy start",
+        "It reports the state of the proxy once it runs, in the rows of `proxy status`.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "proxy stop",
+        "It reports the state of the proxy once it has stopped, in the rows of `proxy status`.",
+    ),
+    Allow::new(
+        Rule::OneScreen,
+        "sweep",
+        "It reports each workspace that it archives or keeps, and a person reads every row of the dry run before they say yes.",
+    ),
     Allow::untwinned(
         NEWER_RECORD,
         "The record that a newer mxv wrote causes the failure, and every word of the command line that names it reads the same record.",
@@ -338,12 +382,12 @@ const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[
     ),
 ]);
 /// Returns the settings that run the built binary in a fresh copy of the
-/// repositories at `path`, with the XDG state of `tests/fixtures/xdg`.
-fn examples(path: &str) -> Examples<'_> {
+/// `repositories`, with the XDG state of `tests/fixtures/xdg`.
+fn examples(repositories: &Repositories) -> Examples<'_> {
     Examples::new(env!("CARGO_BIN_EXE_mxv"), "tests/golden/examples")
-        .env(ENV)
+        .env(repositories.env)
         .xdg("tests/fixtures/xdg")
-        .fresh_dir(path)
+        .fresh_dir(&repositories.path)
         .allow(ALLOW)
 }
 
@@ -517,7 +561,7 @@ const ADD_TO_WORKTREES: Failing<'static> = Failing::new(
 
 /// `needs` of a path that does not exist.
 const NEEDS_MISSING: Failing<'static> =
-    Failing::new(NEEDS_NOT_A_CHECKOUT, &["needs", "--repo", "missing"]);
+    Failing::new(NEEDS_NOT_A_CHECKOUT, &["needs", "--repo", "nowhere"]);
 
 /// `needs` of a repository without an origin.
 const NEEDS_PLAIN: Failing<'static> = Failing::new(NEEDS_NO_ORIGIN, &["needs", "--repo", "plain"]);
@@ -525,7 +569,7 @@ const NEEDS_PLAIN: Failing<'static> = Failing::new(NEEDS_NO_ORIGIN, &["needs", "
 /// `definition` of a path that does not exist.
 const DEFINITION_MISSING: Failing<'static> = Failing::new(
     DEFINITION_NOT_A_CHECKOUT,
-    &["definition", "--repo", "missing"],
+    &["definition", "--repo", "nowhere"],
 );
 
 /// `definition` of a repository without an origin.
@@ -609,7 +653,11 @@ const ORIGIN_STATE: &str = "Only an origin without a default branch provokes it,
 /// or `--pr`.
 const START_STATE: &str = "The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.";
 
+/// Why the start probes cannot provoke `mxv::new::no_workspace_table`.
+const TABLE_STATE: &str = "The refusal names the commit that mxv read, which differs on every run of the fixture; tests/from.rs provokes the code and checks its steps.";
+
 const UNPROVOKED: &[Unprovoked<'static>] = &[
+    Unprovoked::new(NEW_NO_WORKSPACE_TABLE, TABLE_STATE),
     Unprovoked::new(BRANCH_NOT_FOUND, START_STATE),
     Unprovoked::new(BRANCH_SHARED_NAME, START_STATE),
     Unprovoked::new(PULL_REQUEST_NOT_FOUND, START_STATE),
@@ -844,6 +892,10 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(
         SERVICE_BINARY_WRONG_SERVER,
         "Only `mxv up` of a live checkout whose mxv.toml declares a mysql service provokes it, with a MariaDB mysqld on PATH; the tests of multiverse's host binaries and phase plan provoke it with a fake mysqld.",
+    ),
+    Unprovoked::new(
+        SERVICE_SANDBOX_UNAVAILABLE,
+        "Only `mxv up` of a live checkout whose mxv.toml declares an s3, sqs, kms, ses or sts service provokes it, with a floci-aws on PATH and a machine that offers no sandbox; the tests of multiverse's phase plan provoke it.",
     ),
     Unprovoked::new(
         SERVICE_EXTENSION_MISSING,
@@ -1268,7 +1320,7 @@ fn fixtures() -> Fixtures {
 impl Fixtures {
     /// Returns the suite of the `mxv` command.
     fn suite(&self) -> Suite<'_> {
-        let examples = examples(&self.repositories.path);
+        let examples = examples(&self.repositories);
         let recoveries = Recoveries::lists(examples, ALL_CODES)
             .starts(&self.starts)
             .unprovoked(UNPROVOKED);

@@ -122,6 +122,7 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
             ),
         ],
         Error::OriginNoBranch { origin, mirror } => origin::origin_fields(origin, mirror),
+        Error::AddressUnknown { origin } => vec![Field::new("origin", origin)],
         Error::MirrorFetchFailed {
             origin,
             mirror,

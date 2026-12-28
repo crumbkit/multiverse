@@ -53,7 +53,7 @@ fn a_sweep_of_more_failed_archives_than_it_has_steps_for_ends_with_the_list_of_t
         check_steps(&steps);
         assert_eq!(steps.len(), MOST_STEPS + usize::from(more));
         let last = lines(&steps).pop().unwrap();
-        assert_eq!(last == "mxv list --archived", more, "{last}");
+        assert_eq!(last == "mxv list --archived --all", more, "{last}");
     }
 }
 

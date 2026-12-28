@@ -533,8 +533,8 @@ replaces the container. Each of these points follows from that digest:
   the upgrade replaces every running container once, and later `up`s keep
   each container.
 
-The host-process side has no digest yet: a changed value alone does not
-restart a host process, as [Plan changes of a running host
+A host process has a digest of its own, which covers only the values that
+its plan names in `compared`, as [Plan changes of a running host
 process](#plan-changes-of-a-running-host-process) says.
 
 `up` pulls the app's image before it removes any container, within the
@@ -1127,10 +1127,11 @@ their own owner when they start, and the last start wins.
 
 ### Run record and sweep
 
-phase writes a run record (`phase/run/v7`) for each workspace. It names every
+phase writes a run record (`phase/run/v8`) for each workspace. It names every
 keeper and app process by pid, process start time and process group, every
 container by id, and the hash of the plan that started them. It holds no
-environment values.
+environment values, and for a host process a keyed digest of the values
+that phase compares.
 
 `phase sweep` reads the record and stops whatever is still running from a
 run that phase no longer supervises. It matches a process by pid and start
@@ -1186,14 +1187,16 @@ with it those ends, unless the `down` did not select a process that holds
 such an end. mxv's `down` of the apps that a failed `up` started is such a
 `down`, so `status` still shows the process that failed.
 
-The record is `phase/run/v7`. Version 2 added `ended` and `restart` to
+The record is `phase/run/v8`. Version 2 added `ended` and `restart` to
 host entries, version 3 added `ready` to host process and container
 entries, as the next section says, version 4 added `sandbox` to host
 process entries, which records how phase launched the process, as [The
 sandbox as built](#the-sandbox-as-built) says, version 5 added `oneshot`
 and `completed` to host process entries, version 6 added `part_hash`
-to host process entries, and version 7 adds `log_start` to them, the
-bytes that the process's log held when the process last started.
+to host process entries, version 7 added `log_start` to them, the
+bytes that the process's log held when the process last started, and
+version 8 adds `values` to them, the keyed digest of the values that phase
+last launched the process with.
 `oneshot` records what phase launched a oneshot
 from: the hash of its part of the plan and, for a `once = false`
 oneshot, the run of each process and container that it depends on.
@@ -1201,16 +1204,17 @@ oneshot, the run of each process and container that it depends on.
 processes](#oneshot-processes) says how phase uses both. `part_hash`
 records the hash of what phase last launched the process from, as [Plan
 changes of a running host
-process](#plan-changes-of-a-running-host-process) says. A volume entry
+process](#plan-changes-of-a-running-host-process) says, and `values` the
+digest that the same section describes. A volume entry
 may also hold `owner`, the owner that phase gave the volume's root
 directory, as [Volume owners](#volume-owners) says. phase added the field
 during version 5 without a new version, because it reads as no owner when
 it is missing, and phase writes it only for a volume that has one. A phase
 built before the field reads a record that holds one as unreadable, and
 not as written by a newer phase. phase reads a
-`phase/run/v1` to `phase/run/v6` record with the fields it lacks at
-their defaults, and writes it back as v7. None of them holds a start of
-the log, and besides that a v1 record reads with no
+`phase/run/v1` to `phase/run/v7` record with the fields it lacks at
+their defaults, and writes it back as v8. None of them holds a digest of
+values, none before v7 holds a start of the log, and besides that a v1 record reads with no
 ends, no restart policies, no readiness, no sandbox, no oneshot launches
 or completions and no part hashes, a v2 record reads with no readiness,
 no sandbox, no oneshot launches or completions and no part hashes, a v3
@@ -1219,7 +1223,7 @@ part hashes, a v4 record reads with no oneshot launches or completions
 and no part hashes, and a v5 record reads with no part hashes. A phase
 that reads only an older version refuses a newer record as written by a
 newer phase and asks for an upgrade. Each version only adds fields that
-read as their defaults when they are missing, so the next version, v8,
+read as their defaults when they are missing, so the next version, v9,
 which records P15's watcher, adds a schema name and needs no other read
 path.
 
@@ -1681,6 +1685,19 @@ platform where phase has no sandbox, and on a Linux kernel without Landlock
 or whose Landlock ABI is older than 4, which is the first that restricts
 TCP ports.
 
+A server that the host program itself plans is the exception. Its
+`AppPlan::own_server` holds an `OwnServer`, for which permissions and grants
+have no field, and the JSON form and the hashes of every other app leave it
+out. phase refuses to start such an app where it would run unsandboxed. The
+folder that its source names may lie inside a path that the host program
+protects: the app may read that folder and write the paths in it that its
+permissions name, and everything beside the folder stays protected. A symbolic
+link in the folder's place makes no exception for its target. With
+`graalvm_signals`, the macOS profile also allows the named semaphores
+`/cSunMiscSignal-<digits>`, which a GraalVM native program opens for its signal
+handlers. mxv plans its local AWS server on Floci in this way, and asks
+`phase::sandbox_unavailable` before it does.
+
 The run record entry of each host process records how phase launched it:
 `seatbelt` with what it leaves open, or `unsandboxed` with the reason. On
 Linux a process under Landlock is recorded as `unsandboxed`, as described
@@ -1735,6 +1752,29 @@ The sandbox allows (decision P18):
   app read the metadata of the link itself, as it does for `/var`, so the
   app can follow it. The rest of `etc` stays unreadable. A `PATH` entry that
   would reach a protected path, such as the home directory, adds nothing.
+  Neither does an entry or a toolchain directory that leads through a
+  symbolic link inside a path that a sandboxed app of the plan may write:
+  phase adds it neither to the paths that the app may read, nor to the links
+  whose metadata it may read, nor to the directories it may look a program up
+  in. The writing app need not share the checkout, because the caller's
+  `PATH` can name any. Each time phase resolves a path for a grant,
+  `sandbox::path_entry::place` takes one walk, one name at a time, and judges
+  every link that the walk follows, in the middle of the path as well as at
+  its end. The writable paths stand by the name of each `write` entry, in its
+  resolved directory, and by its target. `sandbox::inside` compares a link with the writable paths by name,
+  without regard to letter case and on macOS without the
+  `/System/Volumes/Data` prefix, and never asks the disk whether to drop the
+  prefix. It then compares the directories above the link by device and
+  inode, which can only add a match. The place that a walk returns goes into
+  the read paths and the read-only paths alike, and `check` refuses a spec
+  whose read paths lie inside its write paths. An entry whose place does not
+  exist yet is not looked up in when it lies inside a writable path. A real
+  folder of the checkout, such as `.venv/bin` or `node_modules/.bin`, adds
+  itself, unless another app may write it: then the checkout's grant alone
+  covers its read, and its lookup too when the entry names it without a
+  link. A link that no app of the plan may write, such as a `.venv` that
+  leads to a shared environment, still adds its target. A relative entry adds
+  nothing.
   On macOS the system directories also include the developer directory
   that `/var/select/developer_dir` names, which `xcode-select --switch`
   sets and which `xcode-select`, `xcrun` and the developer tools' shims in
@@ -1788,8 +1828,9 @@ The sandbox allows (decision P18):
   links are resolved, so one app cannot plant a symbolic link in another's
   directory. Two apps may write the same path, such as two apps of one
   checkout that both write `target`: phase refuses the path when a link
-  leads it elsewhere, and a link planted inside it resolves outside the
-  other app's grant. The checkout and an
+  leads it elsewhere, and a link made inside it resolves outside the
+  other app's grant. A `PATH` entry or a program that leads through such a
+  link adds no read to any app of the plan. The checkout and an
   absolute entry are compared with their symbolic links resolved, so an
   entry spelled through the checkout's real path passes when the checkout
   is named through a link. phase refuses a write
@@ -1911,9 +1952,13 @@ sandbox may read, and phase sets no `SSL_CERT_FILE` there.
 The sandbox lets an app read, but never write, the launcher program, each
 link of its chain of symbolic links and each one's directory, the
 directories of `PATH`, the toolchain directories above and the checkout's
-`.git`. A `PATH` directory that reaches a protected path, such as the
-home directory, lets the app look nothing up in it. A sandboxed app therefore cannot replace a
-program that a later process runs, and git cannot commit or fetch in a
+`.git`. phase therefore refuses a `write` path that holds a real folder of
+`PATH`, such as `node_modules` when `PATH` names its `.bin`. A `PATH`
+directory that reaches a protected path, such as the home directory, or
+that leads through a symbolic link inside a path that an app of the plan may
+write, lets the app look nothing up in it. A sandboxed app therefore cannot
+replace a program in a real folder of the `PATH` that it was started with, and
+git cannot commit or fetch in a
 sandboxed checkout. git also cannot read objects that a clone borrows from
 mxv's mirrors, which are protected.
 
@@ -1938,14 +1983,17 @@ phase refuses the `exec` with `phase::exec::unstartable` before anything
 starts when the file or one of those links lies inside a protected path,
 outside its exceptions, or inside a denied path and outside every grant
 that the profile allows again inside it, and checks the spec again after
-the grant. When the file or one of those links lies inside a path the
-app may write, `exec` grants nothing, and the launcher execs the program
+the grant. When one of those links lies inside a path that a sandboxed app
+of the plan may write, or the file inside a path the app itself may write,
+`exec` grants nothing, and the launcher execs the program
 by its name under the app's own grants. The app could have pointed such
 a link at any file it wanted to read, and it could swap such a file for
 a link between the launcher's checks and the moment nono resolves the
 spec's paths, so that the grant would name the link's target. The grant
 of the path the app may write already lets it read and exec a file
-there, on macOS and on Linux, so such a program still runs. `exec` also
+there, on macOS and on Linux, so such a program still runs. A file that
+another app may write and that a grant of the spec already covers, such as
+the checkout's, is the spec's `program` without a read of its own. `exec` also
 grants nothing for a regular file that no user may execute, because it
 could not run, and its read would only let the app read it.
 
@@ -1968,24 +2016,31 @@ program gives makes the walk fail, so phase grants nothing. On macOS,
 denied and writable paths and Seatbelt's matching use the plain one.
 `sandbox::program::plain` therefore drops that prefix from the file and
 each link when the plain path names the same file, by device and inode,
-before phase judges or grants them, and the launcher compares the
-command's program with the granted file the same way.
+before phase grants them, and the launcher compares the command's program
+with the granted file the same way. `sandbox::inside` judges them, as it
+judges the links of a `PATH` entry: it drops the prefix whatever the disk
+holds, and also compares the directories above each path by device and
+inode. It ignores letter case only against the writable paths, where a
+match leaves out a grant. Against a protected or denied path, where a match
+refuses the program, it leaves another spelling to the device and inode.
 
 A keeper's own program, when it is an absolute path, goes through the
 same resolution and checks (`sandbox::program::grant_keeper_program`)
 once the rest of its spec is built: `up` refuses to start the unit, with
 `phase::keeper::unstartable`, when the file or a link on the way lies
 inside a protected or denied path, and the spec grants nothing for the
-program when the file or a link on the way lies inside a path the app
-may write, the path is not a regular file, or no user may execute the
+program when the file lies inside a path the app may write, a link on the
+way lies inside a path that a sandboxed app of the plan may write, the path
+is not a regular file, or no user may execute the
 file. Without the last check, a manifest whose command names an
 ordinary file outside the app's paths, such as a document, would grant
 the keeper read of it. The keeper's spec gets read of the file but no
 link metadata, so the launch digest of a keeper whose program passes is
 what it was before these checks. A keeper whose program lies inside a
-path the app may write, or reaches its file through a link there, or is
-a file no user may execute, loses the read of that file, and its digest
-changes. A program inside a path the app may write still starts, under
+path the app may write, or reaches its file through a link in a path that a
+sandboxed app of the plan may write, or is a file no user may execute, loses
+the read of that file, and its digest changes. So does that of a keeper
+whose program another app may write, when the checkout's grant covers it. A program inside a path the app may write still starts, under
 that path's grant.
 
 The spec also names the granted file as its `program`, for an `exec` and
@@ -2131,37 +2186,33 @@ version from a trusted publisher needs no prompt. A program built from your
 own checkout needs none, because you are its publisher.
 
 **What may the app do?** phase stores, for each repository on the machine,
-what each of its host units may do: the sets `write`, `listen`, `connect`
-and `secrets` (names only), or that the unit may run outside the sandbox.
-Before `mxv up` or `mxv restart` builds, stops or starts anything, mxv
+what a person let each of its host units do: the sets `write`, `listen`,
+`connect` and `secrets` (names only), or that the unit may run outside the
+sandbox. Before `mxv up` or `mxv restart` builds, stops or starts anything, mxv
 compares the permissions of the selected units and their dependencies with
-that grant. A unit asks for more when its permissions hold an entry that
-the grant lacks, when the grant says sandboxed and the manifest has no
-`permissions` table, or when the grant has no entry for it because it is
-new. At a terminal, mxv asks before it takes the workspace's lock:
+that grant. mxv first leaves out what is routine, which stays inside the
+workspace: the unit's own `listen` ports, the units and services in `connect`,
+and each write to a folder named `target`, `node_modules`, `dist`, `build` or
+`.cache` that git ignores in the unit's checkout. Routine access is never asked
+about and never written to a grant. Of the rest, a unit asks when the grant
+lacks it. At a terminal, mxv asks before it takes the workspace's lock:
 
 ```text
-Repository "multiverse" ("~/Code/crumbverse/multiverse") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:
-  api, a new unit:
-    write to "target" in its checkout
-    listen on the port api
-    connect to store
-    receive the secret STRIPE_KEY
-  worker, a new unit:
-    run outside the sandbox, with everything your account can reach
-  web, more than it was granted:
-    write to "/tmp/cache"
-In short:
-  worker, outside the sandbox
-  api, in the sandbox
-  web, in the sandbox
-1 of 3 units would run outside the sandbox.
-Grant them? [y/N]
+"shop" asks for access that leaves its workspace:
+
+  worker would run outside the sandbox, with everything your account can reach
+  api reads STRIPE_KEY from "op://shop/stripe/key" in 1password
+  web writes "data", which is not a build folder
+
+9 routine permissions inside the workspace need no yes.
+A yes covers every workspace of "shop", later ones too. Type d for details.
+Grant this? [y/N]
 ```
 
-The lines after `In short:` fit the terminal. With more than ten units, or when
-they do not fit, they name the first few and say how many more the list holds. A
-yes adds what the list names to the grant, and the command goes on. Any
+`d` prints every unit with its paths, files and routine access, and asks again. A
+question that does not fit the terminal prints those details first and ends with
+the numbers and the first units outside the sandbox. A
+yes adds what the question named to the grant, and the command goes on. Any
 other answer ends the command with nothing changed. Without a terminal, or
 with `--no-input`, the command fails with `mxv::permissions::not_granted`,
 which carries the same list and whose recovery is `mxv up` run by a person
@@ -2298,8 +2349,9 @@ and redesigns are the evidence for each one.
   record written by a newer phase asks you to upgrade. `sweep --unreadable
   [--dry-run]` removes the rest. A phase upgrade leaves running workspaces
   running, and the next `up` adopts them. It restarts once each host
-  process whose entry records no part of the plan, as [Plan changes of a
-  running host process](#plan-changes-of-a-running-host-process) says.
+  process whose entry records no part of the plan, or no values while its
+  plan compares some, as [Plan changes of a running host
+  process](#plan-changes-of-a-running-host-process) says.
 
 ### Starting and stopping
 
@@ -2311,10 +2363,10 @@ and redesigns are the evidence for each one.
   inputs changed and leaves the rest alone without probing them again.
   Built so far: a container's plan hash, folded with a keyed digest of
   the values that are not secrets, as [Containers](#containers) says, and
-  a host process's part of the plan, as [Plan changes of a running host
+  a host process's part of the plan and a keyed digest of the values that
+  its plan compares, as [Plan changes of a running host
   process](#plan-changes-of-a-running-host-process) says. No program
-  digest is recorded yet, because phase runs no release or build yet, and
-  no keyed hash of a host process's environment values is recorded yet.
+  digest is recorded yet, because phase runs no release or build yet.
 - `up` has separate deadlines for building and for readiness. When a
   deadline cuts off a start or stop, phase reports the outcome as
   uncertain and does not retry it.
@@ -2365,14 +2417,37 @@ Built 5 November 2026.
 - A oneshot's completion keeps the hash of its part alone, whether or not
   it runs sandboxed.
 - The hash holds no environment value. `restart` records it too.
+- The plan names the variables whose values phase compares, as `compared`.
+  When phase launches a long-running host process, it also records, as
+  `values`, an HMAC-SHA-256 digest of those names and values under the key
+  file `env-digest.key` in its state directory. phase asks the environment
+  source for them through `resolve_compared`, which reads no secret, and
+  never digests the environment that the process receives. The host program
+  leaves out every secret and every value that depends on the shell that
+  runs `up`. phase refuses a plan that compares a variable that the app's
+  permissions name as a secret, but an app without permissions names none,
+  so there only the host program can tell.
+- The names in `compared` are not part of the plan's JSON form or of its
+  digests, so a host program that starts to compare a variable changes no
+  hash and runs no oneshot again.
 - A later `up` that finds the process's keeper running compares the
   recorded hash with the hash of the process's part of the new plan. When
-  they are equal, `up` leaves the process alone and reports it as already
-  running, as before.
-- When they differ, or the entry records no hash, as an entry that an
-  earlier phase wrote does not, `up` restarts the process. It resolves
-  the process's environment first, so a resolver that fails leaves the
-  running process alone, as it leaves a container that `up` would
+  they are equal, it compares the recorded digest of the values with the
+  digest of the current ones. When those are equal too, `up` leaves the
+  process alone and reports it as already running, as before.
+- An entry that records no digest, as one that an earlier phase wrote,
+  restarts the process once when its plan compares a value. A process whose
+  plan compares none is left alone, and so is one whose environment cannot
+  write a value, whatever its entry records.
+- A comparison that fails, because the source cannot resolve a value or
+  phase refuses the key file, leaves the process running, and `up` reports
+  the app as errored. `left_alone` leaves such an app out, and `pending`
+  returns the error.
+- When a hash or a digest differs, or the entry records no hash, as an
+  entry that an earlier phase wrote does not, `up` restarts the process. It resolves
+  the process's environment and digests its compared values first, so a
+  resolver or a digest that fails leaves the running process alone, as it
+  leaves a container that `up` would
   replace. It then builds the new sandbox and checks that nothing but the
   running process holds the new port, so a sandbox that cannot be built
   or a port that another process holds also leaves it running. It then
@@ -2388,8 +2463,11 @@ Built 5 November 2026.
   same way.
 - Once the new process is ready, the app's report reads `restarted`, as
   for a replaced container, and carries a `plan-changed` note, such as `restarted api/server because
-  its part of the plan changed`, or `restarted api/server because the run
-  record does not say which part of the plan it started from`. A stop
+  its part of the plan changed`, `restarted api/server because the run
+  record does not say which part of the plan it started from`, `restarted
+  api/server because the value of a variable it uses changed`, or
+  `restarted api/server because the run record does not say which values it
+  started with`. A stop
   that leaves something behind reports the app as `left`, or as
   uncertain once the deadline has passed, and starts nothing in its
   place.
@@ -2402,11 +2480,9 @@ Built 5 November 2026.
 - A oneshot that still runs is left, as before, and a completed oneshot
   is compared by its completion, as [Oneshot
   processes](#oneshot-processes) says.
-- The hash covers no environment value, so a changed value alone does
-  not restart a host process. `AppliedEnvironment::digest_of` gives a
-  keyed digest of the values, which `up` compares for containers. A later
-  change does the same for host processes, and it will resolve every
-  running host process's environment on each `up` to compare it. A dependency's port that a process receives is part of
+- A changed value of a variable that `compared` leaves out, such as a
+  secret or a variable of the caller's shell, does not restart a host
+  process. A dependency's port that a process receives is part of
   the process's own part of the plan, because the host program lists it
   in the app's `ports`, so a process that receives a port that moved
   restarts whether or not it runs sandboxed.

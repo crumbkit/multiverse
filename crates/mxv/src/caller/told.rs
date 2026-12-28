@@ -9,11 +9,11 @@ use crate::failures::steps::Steps;
 
 /// A failure with the steps for its caller.
 #[derive(Debug)]
-pub(super) struct Told {
+pub(crate) struct Told {
     /// The failure.
-    pub(super) error: crumbkit::Error,
+    pub(crate) error: crumbkit::Error,
     /// Its steps.
-    pub(super) steps: Steps,
+    pub(crate) steps: Steps,
 }
 
 impl fmt::Display for Told {

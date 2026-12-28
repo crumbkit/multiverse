@@ -47,3 +47,16 @@ fn a_removal_question_without_mysql_data_keeps_its_postgresql_words() {
         )
     );
 }
+
+#[test]
+fn a_removal_question_names_no_databases_when_the_service_data_holds_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let shown = dir.path().display();
+    for held in ["redis", "aws"] {
+        std::fs::create_dir(dir.path().join(held)).unwrap();
+    }
+    assert_eq!(
+        services_clause(Some(dir.path())),
+        format!(" It deletes the service data \"{shown}\".")
+    );
+}

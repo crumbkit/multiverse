@@ -1,4 +1,4 @@
-mxv has 35 opt-outs from the conventions and sets 4 budgets.
+mxv has 43 opt-outs from the conventions and sets 4 budgets.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -29,7 +29,7 @@ effects/yes: mxv run
   Cost: An agent without a terminal cannot run the command, or the command runs without asking anyone.
 
 examples/run: mxv add
-  Reason: The example adds a checkout to a workspace of clones, and the fixture's only workspace holds a git worktree under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.
+  Reason: The example adds a checkout to a workspace of clones, and the fixture's two workspaces hold git worktrees under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.
   Cost: The examples are not run, so help can show an example that fails.
   Cost: The command's output weight counts 0 bytes, so its path weight is too low.
 
@@ -134,6 +134,46 @@ filters/repeats-and-commas: mxv new --pr
   Reason: Each --pr belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.
   Cost: An agent that writes the form the option does not accept gets a refusal or a wrong value.
 
+screen/one-screen: mxv status
+  Reason: The rows are the units of the one workspace that the caller names, so its manifest bounds them, and a unit that is left out could be the one that failed.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
+screen/one-screen: mxv run
+  Reason: Without a task it lists the tasks of the one workspace that the caller names, so its manifests and its mise tasks bound the rows.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
+screen/one-screen: mxv ports reset
+  Reason: The rows are the ports of the one workspace that the caller names, so its manifest bounds them.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
+screen/one-screen: mxv proxy check
+  Reason: It prints one row for each thing that the proxy needs.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
+screen/one-screen: mxv proxy status
+  Reason: The rows are the routes that live workspaces declare, and flightdeck reads every one from its JSON, which default paging would cut to 25.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
+screen/one-screen: mxv proxy start
+  Reason: It reports the state of the proxy once it runs, in the rows of `proxy status`.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
+screen/one-screen: mxv proxy stop
+  Reason: It reports the state of the proxy once it has stopped, in the rows of `proxy status`.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
+screen/one-screen: mxv sweep
+  Reason: It reports each workspace that it archives or keeps, and a person reads every row of the dry run before they say yes.
+  Cost: A person at an 80 by 24 terminal must scroll back to read the start of the output.
+  Cost: An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent.
+
 twins/no-twin: mxv show reading-list
   Reason: The record that a newer mxv wrote causes the failure, and every word of the command line that names it reads the same record.
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
@@ -178,11 +218,17 @@ path-budget/command: mxv skills print
   Reason: An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.
   Cost: An agent that finds and runs the command can read 600 bytes more than the default, about 150 tokens.
 
-mxv has 17 declarations.
+mxv has 22 declarations.
 
 root-verbs: mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs, mxv definition
   Declares: Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.
   Reason: Workspaces are mxv's everyday resource, and people type these verbs many times a day.
+
+refusal-alternatives: mxv new
+  Declares: A refused command line for this command also offers the tool's own alternatives.
+
+refusal-hint: mxv new
+  Declares: A refused command line for this command may recover with the tool's own hint.
 
 children: mxv new
   Declares: The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error.
@@ -201,6 +247,9 @@ children: mxv down
 
 children: mxv restart
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`.
+
+refusal-alternatives: mxv status
+  Declares: A refused command line for this command also offers the tool's own alternatives.
 
 children: mxv status
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`.
@@ -228,6 +277,12 @@ children: mxv proxy stop
 
 children: mxv proxy check
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine.
+
+refusal-alternatives: mxv archive
+  Declares: A refused command line for this command also offers the tool's own alternatives.
+
+text-line: mxv schemas list
+  Declares: The text prints each row as the line <ID> in place of a table row.
 
 text-line: mxv self runs export
   Declares: The text prints each row as the line <RUN>  <COMMAND>  <EXIT>  [after a gap] in place of a table row.

@@ -34,6 +34,14 @@ pub enum ProcessProblem {
     /// The process marks a variable optional that it does not receive.
     #[non_exhaustive]
     UndeclaredOptional(String),
+    /// The process compares the value of a variable that it does not
+    /// receive.
+    #[non_exhaustive]
+    UndeclaredCompared(String),
+    /// The process compares the value of a variable that its app's
+    /// permissions name as a secret.
+    #[non_exhaustive]
+    SecretCompared(String),
     /// The ready timeout is zero or longer than
     /// [`MOST_READY_TIMEOUT`](crate::plan::MOST_READY_TIMEOUT).
     ReadyTimeoutOutOfRange,
@@ -132,6 +140,14 @@ impl fmt::Display for ProcessProblem {
             Self::UndeclaredOptional(name) => write!(
                 formatter,
                 "it marks the variable {name} optional, which it does not receive", name = in_quotes(&name)
+            ),
+            Self::UndeclaredCompared(name) => write!(
+                formatter,
+                "it compares the value of the variable {name}, which it does not receive", name = in_quotes(&name)
+            ),
+            Self::SecretCompared(name) => write!(
+                formatter,
+                "it compares the value of the variable {name}, which its app's permissions name as a secret", name = in_quotes(&name)
             ),
             Self::StopGraceOutOfRange => {
                 formatter.write_str("its stop grace is longer than an hour")

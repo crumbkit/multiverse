@@ -29,7 +29,7 @@ use crate::engine::restart::{
 };
 use crate::env::{AppliedEnvironment, EnvironmentSource};
 use crate::printable::in_quotes;
-use crate::record::process::{Processes, Start, System};
+use crate::record::process::{Processes, Start, System, child_start_time};
 use crate::record::run::{Ended, Exit, HostProcess, Ready};
 
 mod start;
@@ -317,7 +317,7 @@ impl Supervisor<'_> {
         let pid = child.id();
         // The child is not reaped yet, so its start time is readable even
         // when it has already exited.
-        let started = match System.start_time(pid) {
+        let started = match child_start_time(pid) {
             Ok(Start::At(started)) => Ok(started),
             Ok(_) => Err(format!("the start time of the process {pid} is unreadable")),
             Err(error) => Err(error.to_string()),

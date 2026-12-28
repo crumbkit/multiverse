@@ -638,9 +638,9 @@ fn a_lost_mirror_comes_back_with_a_new_workspace_of_the_repository() {
         fs::remove_dir_all(setup.mirrors()).unwrap();
         let repo = if moved {
             fs::rename(setup.source(), setup.root().join("elsewhere")).unwrap();
-            "<PATH|ORIGIN>".to_owned()
+            setup.checkout()
         } else {
-            setup.source().display().to_string()
+            setup.source()
         };
 
         let steps = setup.refused(ARCHIVE, "mxv::archive::mirror_missing");
@@ -649,11 +649,10 @@ fn a_lost_mirror_comes_back_with_a_new_workspace_of_the_repository() {
             lines(&steps),
             [
                 "retry",
-                format!("mxv new <NAME> --repo {repo} --no-sweep").as_str()
+                format!("mxv new <NAME> --repo {} --no-sweep", repo.display()).as_str()
             ]
         );
-        let values = [("<NAME>", "other"), ("<PATH|ORIGIN>", "elsewhere")];
-        let (exit, document) = setup.take(&steps[1], ARCHIVE, &values);
+        let (exit, document) = setup.take(&steps[1], ARCHIVE, &[("<NAME>", "other")]);
         assert_eq!(exit, 0, "{document}");
         setup.done(ARCHIVE);
         setup.done(&["remove", "other", "--yes"]);
@@ -663,7 +662,7 @@ fn a_lost_mirror_comes_back_with_a_new_workspace_of_the_repository() {
 }
 
 #[test]
-fn a_mirror_that_the_repository_no_longer_names_is_made_from_the_clones_own_origin() {
+fn a_mirror_that_the_repository_no_longer_names_is_made_from_the_clone_and_records_no_address() {
     let setup = Setup {
         dir: tempfile::tempdir().unwrap(),
         path: PATH.to_owned(),
@@ -682,10 +681,20 @@ fn a_mirror_that_the_repository_no_longer_names_is_made_from_the_clones_own_orig
 
     assert_eq!(
         line(&steps[1]),
-        format!("mxv new <NAME> --repo {origin} --no-sweep")
+        format!(
+            "mxv new <NAME> --repo {} --no-sweep",
+            setup.checkout().display()
+        )
     );
     let (exit, document) = setup.take(&steps[1], ARCHIVE, &[("<NAME>", "other")]);
     assert_eq!(exit, 0, "{document}");
+    let other = setup.root().join("mxv/other/app");
+    let made = git(&other, &["config", "--local", "remote.origin.url"]);
+    assert_eq!(made.trim(), origin);
+    let objects = fs::read_to_string(other.join(".git/objects/info/alternates")).unwrap();
+    let mirror = Path::new(objects.trim()).parent().unwrap();
+    let recorded = git(mirror, &["config", "--default", "", "--get", "mxv.origin"]);
+    assert_eq!(recorded.trim(), "");
     setup.done(ARCHIVE);
 }
 

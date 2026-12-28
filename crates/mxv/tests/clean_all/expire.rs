@@ -540,9 +540,9 @@ fn records_that_a_repair_or_a_person_owns_stay_and_say_so() {
         (dated.as_str(), "finishes the move"),
         (
             "halted",
-            "the archive stopped before it finished; `mxv list --archived`",
+            "the archive stopped before it finished; `mxv list --archived --all`",
         ),
-        ("damaged", "`mxv list --archived` gives the next step"),
+        ("damaged", "`mxv list --archived --all` gives the next step"),
     ] {
         assert_eq!(row(&document, name)["state"], "kept", "{document}");
         assert!(reason(&document, name).contains(says), "{document}");
@@ -862,7 +862,7 @@ fn an_expired_archive_that_is_not_named_stays() {
     assert_eq!(exit, 0, "{document}");
     assert_eq!(row(&document, "damaged")["state"], "kept", "{document}");
     assert!(
-        reason(&document, "damaged").contains("`mxv list --archived` gives the next step"),
+        reason(&document, "damaged").contains("`mxv list --archived --all` gives the next step"),
         "{document}"
     );
 }
@@ -898,7 +898,7 @@ fn a_name_is_no_way_round_a_check() {
             ),
             (
                 "halted",
-                "archived 3d ago, but the archive stopped before it finished; `mxv list --archived` gives the next step",
+                "archived 3d ago, but the archive stopped before it finished; `mxv list --archived --all` gives the next step",
             ),
         ] {
             assert_eq!(row(&document, name)["state"], "kept", "{document}");

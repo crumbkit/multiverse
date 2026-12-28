@@ -1,3 +1,1 @@
-Showing 25 of 50 documents. --all shows every one.
-Next: Print the JSON Schema of each document.
-  mxv schemas show <ID>...
+20 of 50 schemas; `mxv schemas list --all` prints every one

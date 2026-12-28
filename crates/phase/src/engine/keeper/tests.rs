@@ -815,6 +815,7 @@ fn system_sandbox(tmp: &std::path::Path) -> crate::sandbox::SandboxSpec {
         metadata: BTreeSet::new(),
         listen: BTreeSet::new(),
         connect: BTreeSet::new(),
+        graalvm_signals: false,
         tmp: tmp.to_path_buf(),
         launcher: crate::sandbox::Launcher {
             program: std::env::current_exe().unwrap(),

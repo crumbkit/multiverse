@@ -28,7 +28,8 @@
 //!   index under the archive's directory, so the checkout's own index
 //!   stays as it is, and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE`, the
 //!   time of the archive's record, so the same work gives the same
-//!   commits.
+//!   commits. [`run_sealed`] passes on nothing of the caller's environment but
+//!   `PATH` and `HOME`.
 //! - Streams and deadline: standard input is empty, except for a command
 //!   that reads a list of commits from it, which could be longer than a
 //!   command line may be. The module keeps the
@@ -48,6 +49,7 @@
 //!   checkout that `worktree add` leaves half made is reported by git's
 //!   own error.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::{Command, ExitStatus};
@@ -61,6 +63,29 @@ use crate::backend::RefHolder;
 use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::process::ran_to_its_end;
+
+/// The options of [`run_sealed`]. git reads them after every config file, so the
+/// repository's config changes none of them:
+///
+/// - The checkout's own `.git` is the git directory and the checkout is the work
+///   tree. Without a `.git` git fails, and never answers for a repository around
+///   the checkout.
+/// - No global excludes file counts. `core.hooksPath` and `core.fsmonitor` name
+///   the programs that git could run, and there are none.
+/// - Letter case counts, whatever the config says.
+const SEALED: &[&str] = &[
+    "--git-dir=.git",
+    "--work-tree=.",
+    "--no-pager",
+    "-c",
+    "core.excludesFile=/dev/null",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.ignoreCase=false",
+];
 
 /// What a finished git command printed and how it exited.
 pub(super) struct Finished {
@@ -280,6 +305,31 @@ pub(super) fn run_unswayed<'a>(
         MOST_OUTPUT_BYTES,
     )?
     .ok(operation, dir)
+}
+
+/// Runs `args` in the checkout at `dir` with `input` on its standard input and
+/// an environment and options that no one but the caller of this function
+/// chooses, as [`ssh::sealed_command`] and [`SEALED`] say. A grant depends on the
+/// answer, so neither the environment of mxv nor the config of the repository
+/// may change it or make git run a program. `env` holds the `PATH` that finds
+/// git, and `HOME`.
+pub(super) fn run_sealed(
+    dir: &Path,
+    env: &BTreeMap<String, String>,
+    args: &[&str],
+    input: Vec<u8>,
+    operation: &'static str,
+) -> Result<Finished, Error> {
+    let mut command = ssh::sealed_command(dir, env);
+    command.args(SEALED).args(args);
+    finish(
+        command,
+        dir,
+        Some(input),
+        operation,
+        LOCAL_DEADLINE,
+        MOST_OUTPUT_BYTES,
+    )
 }
 
 /// Returns the command `git -C <dir>`, for a submodule's git directory with a

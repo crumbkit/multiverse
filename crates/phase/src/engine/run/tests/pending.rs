@@ -57,7 +57,10 @@ fn names(apps: &[&str]) -> Vec<AppName> {
 fn pending(world: &World, plan: &Plan, apps: &[&str]) -> Vec<(String, PendingWhy)> {
     let (launches, stops) = (world.host.launches(), world.host.stops());
     let record = world.record().map(|record| format!("{record:?}"));
-    let pending = world.engine().pending(plan, &names(apps)).unwrap();
+    let pending = world
+        .engine()
+        .pending(plan, &names(apps), &Env::default())
+        .unwrap();
     assert_eq!(world.host.launches(), launches);
     assert_eq!(world.host.stops(), stops);
     assert_eq!(world.record().map(|record| format!("{record:?}")), record);
@@ -91,6 +94,45 @@ fn pending_is_empty_when_up_would_change_nothing() {
     let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
     assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
     assert_eq!(outcome(&report, "tables"), &AppOutcome::AlreadyRunning);
+}
+
+#[test]
+fn a_forgotten_completion_makes_pending_name_the_oneshot_and_up_run_it_once() {
+    let world = started();
+    let plan = served(host_app("db", None, &[]));
+    let forget = |app: &str| {
+        world
+            .engine()
+            .forget_completion(&workspace(), &name(app))
+            .unwrap()
+    };
+
+    // Only an app with a completion has one to forget.
+    assert!(!forget("db"));
+    assert!(!forget("web"));
+    assert!(pending(&world, &plan, &["db", "tables"]).is_empty());
+    assert!(forget("tables"));
+    assert!(!forget("tables"));
+
+    assert_eq!(
+        pending(&world, &plan, &["db", "tables"]),
+        [("tables".to_owned(), PendingWhy::Start)]
+    );
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
+    assert_eq!(outcome(&report, "tables"), &AppOutcome::Started);
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    assert_eq!(outcome(&report, "tables"), &AppOutcome::AlreadyRunning);
+}
+
+#[test]
+fn forgetting_a_completion_in_a_workspace_without_a_run_record_writes_none() {
+    let world = World::new();
+    let forgot = world
+        .engine()
+        .forget_completion(&workspace(), &name("tables"));
+    assert!(!forgot.unwrap());
+    assert!(world.record().is_none());
 }
 
 #[test]
@@ -169,7 +211,10 @@ fn pending_of_an_app_that_the_plan_lacks_is_an_unknown_target() {
     let world = World::new();
     let plan = plan(vec![host_app("db", None, &[])]);
 
-    let error = world.engine().pending(&plan, &names(&["web"])).unwrap_err();
+    let error = world
+        .engine()
+        .pending(&plan, &names(&["web"]), &Env::default())
+        .unwrap_err();
 
     assert!(
         matches!(error, PhaseError::UnknownTarget { .. }),
@@ -302,7 +347,7 @@ fn left_alone_leaves_out_an_unready_process_only_when_its_probe_runs_a_command()
     assert_eq!(
         world
             .engine()
-            .left_alone(&plan(vec![logging_db()]))
+            .left_alone(&plan(vec![logging_db()]), &Env::default())
             .unwrap(),
         [name("db")].into()
     );
@@ -317,12 +362,18 @@ fn left_alone_leaves_out_an_unready_process_only_when_its_probe_runs_a_command()
     let world = World::new();
     world.up(&plan, &Selection::All, &Env::default()).unwrap();
     assert_eq!(
-        world.engine().left_alone(&plan).unwrap(),
+        world.engine().left_alone(&plan, &Env::default()).unwrap(),
         [name("db")].into()
     );
     world.edit(|record| record.processes[0].ready = None);
 
-    assert!(world.engine().left_alone(&plan).unwrap().is_empty());
+    assert!(
+        world
+            .engine()
+            .left_alone(&plan, &Env::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

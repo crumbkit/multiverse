@@ -22,7 +22,7 @@ use crate::name::WorkspaceName;
 use crate::record::Workspace;
 use crate::runs::Runs;
 use crate::store::Store;
-use crate::testing::{Fixture, fixture, fixture_named, git, write};
+use crate::testing::{Fixture, by_person, fixture, fixture_named, git, write};
 use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces, beside};
 
 mod cases;
@@ -1686,7 +1686,8 @@ fn a_pin_keeps_a_commit_through_a_mirror_fetch_with_prune() {
     let archive = setup.archive();
     let mirror = archive.checkouts[0].mirror.clone().unwrap();
     let origin = crate::RepoUrl::from_remote(&setup.fixture.origin.to_string_lossy()).unwrap();
-    Git.fetch_mirror(&mirror, &origin, "main").unwrap();
+    Git.fetch_mirror(&mirror, &by_person(&origin), "main")
+        .unwrap();
     git(&mirror, &["reflog", "expire", "--expire=now", "--all"]);
     git(&mirror, &["gc", "--quiet", "--prune=now"]);
     assert_eq!(
@@ -2083,6 +2084,30 @@ fn restore_from_origin_rebuilds_at_the_archived_commit_and_lists_each_lost_pin()
             .join("HEAD")
             .is_file()
     );
+}
+
+#[test]
+fn restore_from_origin_leaves_the_address_that_the_mirror_records() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    let person = setup.fixture.origin.display().to_string();
+    let archived = format!("file://{person}");
+    git(
+        &setup.checkout(),
+        &["remote", "set-url", "origin", &archived],
+    );
+    let mirror = setup.archive().checkouts[0].mirror.clone().unwrap();
+    setup.restore_from_origin();
+    assert_eq!(Git.mirror_origin(&mirror).unwrap(), Some(person));
+
+    // A mirror that the restore makes again records no address.
+    setup.archive();
+    fs::remove_dir_all(&mirror).unwrap();
+    setup.restore_from_origin();
+    assert!(mirror.join("HEAD").is_file());
+    assert_eq!(Git.mirror_origin(&mirror).unwrap(), None);
+    let origin = git(&setup.checkout(), &["config", "--get", "remote.origin.url"]);
+    assert_eq!(origin.trim(), archived);
 }
 
 #[test]

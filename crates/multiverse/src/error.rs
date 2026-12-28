@@ -67,6 +67,12 @@ pub enum Error {
         /// The mirror's directory.
         mirror: PathBuf,
     },
+    /// A need names an SSH user other than `git`, and the mirror of its
+    /// repository records no address, so mxv fetched nothing.
+    AddressUnknown {
+        /// The origin's key, or its URL without the user when it has none.
+        origin: String,
+    },
     /// The version-control program could not start, such as when `git` is
     /// not on `PATH`.
     ProgramMissing {
@@ -432,22 +438,16 @@ pub enum Error {
     /// docker has no free address pool for a network, so it cannot
     /// connect a container.
     DockerNoAddressPool {
-        /// docker's own line when docker printed one, and otherwise the whole
-        /// sentence of phase or mxv that says what failed.
+        /// As in [`Error::DockerComposeMissing`].
         message: String,
-        /// The line that docker printed for its own error, which
-        /// `message` then also holds, or `None`. Without it, `message` is
-        /// the whole sentence of phase or mxv, which the error prints alone.
+        /// As in [`Error::DockerComposeMissing`].
         docker_line: Option<String>,
     },
     /// The `docker` program runs, and its daemon does not answer.
     DockerUnavailable {
-        /// docker's own line when docker printed one, and otherwise the whole
-        /// sentence of phase or mxv that says what failed.
+        /// As in [`Error::DockerComposeMissing`].
         message: String,
-        /// The line that docker printed for its own error, which
-        /// `message` then also holds, or `None`. Without it, `message` is
-        /// the whole sentence of phase or mxv, which the error prints alone.
+        /// As in [`Error::DockerComposeMissing`].
         docker_line: Option<String>,
     },
     /// A docker command failed or missed its deadline.

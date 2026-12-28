@@ -3,12 +3,11 @@
 //!
 //! mxv keeps one bare mirror for each origin, in a directory that the
 //! caller of [`Workspaces::with_mirrors`](crate::Workspaces::with_mirrors)
-//! names. A mirror's path below that directory is its origin's
-//! [`key`], so an `https` URL and an `ssh` URL of the same
-//! repository share one mirror. Each workspace's checkout is a
-//! `git clone --shared` of the mirror, which reads the mirror's objects
-//! through `.git/objects/info/alternates` and writes its own objects into
-//! its own `.git`. The mirror must therefore never lose an object: mxv
+//! names. A mirror's path below that directory is its origin's [`key`], so an
+//! `https` URL and an `ssh` URL of the same repository share one mirror. Each
+//! workspace's checkout is a `git clone --shared` of the mirror, which reads
+//! the mirror's objects through `.git/objects/info/alternates` and writes its
+//! own into its own `.git`. The mirror must therefore never lose an object: mxv
 //! sets `gc.auto=0` and `gc.pruneExpire=never` on it, never runs `git gc`
 //! or `git prune` in it, and never deletes it.
 
@@ -18,6 +17,8 @@ use std::path::{Path, PathBuf};
 use crate::paths::lexical;
 use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError, scp_like};
 
+mod short_form;
+mod ssh_user;
 #[cfg(test)]
 mod tests;
 
@@ -127,11 +128,10 @@ pub(crate) fn key(url: &str, repository: &Path) -> Option<PathBuf> {
 /// repository: see [`RepoOrigin::origin_key`].
 const HOSTED_SCHEMES: [&str; 4] = ["ssh", "git", "http", "https"];
 
-/// An origin that a person names in place of a repository on this
-/// machine, such as `--repo https://github.com/acme/dispatcher` or a
-/// need's `repo`, which mxv fetches into its mirror and clones from there.
-/// It prints as the person gave it, which [`RepoOrigin::parse`] has checked
-/// holds no credential.
+/// An origin that a person names in place of a repository on this machine, such
+/// as `--repo https://github.com/acme/dispatcher` or a need's `repo`, which mxv
+/// fetches into its mirror and clones from there. It prints as the person gave
+/// it, which [`RepoOrigin::parse`] has checked holds no credential.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoOrigin {
     /// The URL that the text names, or, for the short form, the SSH URL
@@ -246,8 +246,8 @@ impl RepoOrigin {
     }
 
     /// Returns the URL to fetch: the URL that the person gave, or, for the
-    /// short form, `recorded`, the URL that the mirror's config records from
-    /// its last fetch, with its SSH user name, or else the SSH URL of the
+    /// short form, `recorded`, the URL that the mirror's config records as
+    /// the person's, with its SSH user name, or else the SSH URL of the
     /// host and path. A recorded URL that [`RepoUrl::parse`] refuses is
     /// passed over.
     pub(crate) fn url(&self, recorded: Option<String>) -> RepoUrl {

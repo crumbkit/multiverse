@@ -10,18 +10,20 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use crate::host_binary::HostServer;
 use crate::manifest::Manifest;
 use crate::provision::resources::create_table_body;
 use crate::provision::{ProvisionError, Spec, provision};
 
 /// One request that the fake backend received: the method and path, the
-/// `X-Amz-Target` header, whether it carried an `Authorization` header
-/// and an `X-Amz-Date` header, and the body.
+/// `X-Amz-Target` header, the `Authorization` header, which is empty when
+/// the request had none, whether it carried an `X-Amz-Date` header, and
+/// the body.
 #[derive(Clone, Debug)]
 struct Received {
     line: String,
     target: String,
-    authorized: bool,
+    authorization: String,
     dated: bool,
     body: String,
 }
@@ -47,7 +49,7 @@ impl FakeBackend {
                 reader.read_line(&mut line).unwrap();
                 let mut length = 0;
                 let mut target = String::new();
-                let mut authorized = false;
+                let mut authorization = String::new();
                 let mut dated = false;
                 loop {
                     let mut header = String::new();
@@ -60,7 +62,7 @@ impl FakeBackend {
                     match name.to_ascii_lowercase().as_str() {
                         "content-length" => length = value.parse().unwrap(),
                         "x-amz-target" => target = value.to_owned(),
-                        "authorization" => authorized = true,
+                        "authorization" => authorization = value.to_owned(),
                         "x-amz-date" => dated = true,
                         _ => {}
                     }
@@ -70,7 +72,7 @@ impl FakeBackend {
                 let request = Received {
                     line: line.trim_end().to_owned(),
                     target,
-                    authorized,
+                    authorization,
                     dated,
                     body: String::from_utf8(body).unwrap(),
                 };
@@ -198,6 +200,24 @@ fn spec(dynamodb: u16, aws: u16) -> Spec {
         &ports,
         Path::new("/bin/psql"),
         (Path::new("/bin/mysql"), None),
+        HostServer::Rustack,
+    )
+}
+
+/// Returns the spec of a workspace whose one resource is the role
+/// `orders-account`, on the server at `port`.
+fn role_spec(port: u16) -> Spec {
+    Spec {
+        aws: Some(port),
+        roles: ["orders-account".to_owned()].into(),
+        ..Spec::default()
+    }
+}
+
+/// Returns IAM's answer of the error `code` with `message`.
+fn iam_error(code: &str, message: &str) -> String {
+    format!(
+        "<ErrorResponse xmlns=\"https://iam.amazonaws.com/doc/2010-05-08/\"><Error><Type>Sender</Type><Code>{code}</Code><Message>{message}</Message></Error></ErrorResponse>"
     )
 }
 
@@ -215,6 +235,24 @@ fn the_spec_holds_every_services_resources_and_the_backends_ports_and_reads_back
     assert_eq!(spec.queues["jobs"].visibility_timeout_seconds, Some(120));
     assert_eq!(spec.keys.iter().collect::<Vec<_>>(), ["inbox-mail"]);
     assert_eq!(Spec::parse(&spec.to_argument()).unwrap(), spec);
+}
+
+#[test]
+fn the_argument_of_mxv_provision_holds_a_declared_role_on_floci_and_no_trace_of_it_on_rustack() {
+    let argument = |roles: &str, server: HostServer| {
+        let text = format!("[service.identity]\nkind = \"sts\"\n{roles}");
+        let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+        let ports = BTreeMap::from([("mxv-aws".to_owned(), 41_001)]);
+        let programs = (Path::new("/bin/mysql"), None);
+        Spec::of(&manifest, &ports, Path::new("/bin/psql"), programs, server).to_argument()
+    };
+    let role = "roles.orders-account = {}\n";
+    let without = r#"{"dynamodb":null,"aws":41001,"tables":{},"buckets":[],"queues":{},"keys":[],"postgres":null,"mysql":null}"#;
+    assert_eq!(argument(role, HostServer::Rustack), without);
+    assert_eq!(argument("", HostServer::Rustack), without);
+    assert_eq!(argument("", HostServer::Floci), without);
+    let spec = Spec::parse(&argument(role, HostServer::Floci)).unwrap();
+    assert_eq!(spec, role_spec(41_001));
 }
 
 #[test]
@@ -317,18 +355,30 @@ fn provisioning_an_empty_backend_creates_each_resource_and_turns_on_the_tables_e
 }
 
 #[test]
-fn only_dynamodb_requests_carry_an_authorization_header_and_a_date_and_none_is_signed() {
+fn only_dynamodb_requests_carry_a_date_only_they_and_iams_are_authorized_and_none_is_signed() {
     let backend = FakeBackend::start(creates_everything);
-    provision(
-        &spec(backend.port, backend.port),
-        None,
-        deadline(),
-        &mut |_| {},
-    )
-    .unwrap();
+    let mut spec = spec(backend.port, backend.port);
+    spec.roles = role_spec(backend.port).roles;
+    provision(&spec, None, deadline(), &mut |_| {}).unwrap();
     for request in backend.received() {
         let dynamodb = request.target.starts_with("DynamoDB_");
-        assert_eq!(request.authorized, dynamodb, "{request:?}");
+        let service = if dynamodb {
+            "dynamodb"
+        } else if request.body.starts_with("Action=CreateRole&") {
+            "iam"
+        } else {
+            ""
+        };
+        if service.is_empty() {
+            assert_eq!(request.authorization, "", "{request:?}");
+        } else {
+            assert_eq!(
+                request.authorization,
+                format!(
+                    "AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/{service}/aws4_request, SignedHeaders=host, Signature=0"
+                )
+            );
+        }
         assert_eq!(request.dated, dynamodb, "{request:?}");
     }
 }
@@ -478,4 +528,77 @@ fn a_resource_whose_backend_has_no_port_fails_without_a_request() {
     spec.dynamodb = None;
     let error = provision(&spec, None, deadline(), &mut |_| {}).unwrap_err();
     assert!(matches!(error, ProvisionError::NoBackend { .. }));
+}
+
+#[test]
+fn a_role_is_created_with_a_trust_policy_that_lets_the_local_account_assume_it_and_pass_tags() {
+    let backend = FakeBackend::start(|_| (200, "<CreateRoleResponse/>".to_owned()));
+    let mut lines = Vec::new();
+    provision(&role_spec(backend.port), None, deadline(), &mut |line| {
+        lines.push(line.to_owned());
+    })
+    .unwrap();
+    assert_eq!(lines, ["created the role orders-account"]);
+    let received = backend.received();
+    assert_eq!(received.len(), 1, "{received:?}");
+    assert_eq!(received[0].line, "POST / HTTP/1.0");
+    let (fields, policy) = received[0]
+        .body
+        .split_once("&AssumeRolePolicyDocument=")
+        .unwrap();
+    assert_eq!(
+        fields,
+        "Action=CreateRole&Version=2010-05-08&RoleName=orders-account"
+    );
+    let decoded = policy
+        .replace("%7B", "{")
+        .replace("%7D", "}")
+        .replace("%5B", "[")
+        .replace("%5D", "]")
+        .replace("%22", "\"")
+        .replace("%3A", ":")
+        .replace("%2C", ",");
+    let policy: serde_json::Value = serde_json::from_str(&decoded).unwrap();
+    assert_eq!(
+        policy,
+        json!({
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Principal": {"AWS": "000000000000"},
+                "Action": ["sts:AssumeRole", "sts:TagSession"],
+            }],
+        })
+    );
+}
+
+#[test]
+fn a_role_that_exists_already_counts_as_created() {
+    let backend = FakeBackend::start(|_| {
+        (
+            409,
+            iam_error("EntityAlreadyExists", "The role already exists."),
+        )
+    });
+    let mut lines = Vec::new();
+    provision(&role_spec(backend.port), None, deadline(), &mut |line| {
+        lines.push(line.to_owned());
+    })
+    .unwrap();
+    assert_eq!(lines, ["the role orders-account exists already"]);
+}
+
+#[test]
+fn any_other_refusal_of_a_role_fails_with_the_role_and_the_backends_error() {
+    let backend = FakeBackend::start(|_| {
+        (
+            409,
+            iam_error("ConcurrentModification", "Another request changes it."),
+        )
+    });
+    let error = provision(&role_spec(backend.port), None, deadline(), &mut |_| {}).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the backend refused to create the role orders-account with HTTP status 409: \"ConcurrentModification\": \"Another request changes it.\""
+    );
 }

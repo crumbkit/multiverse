@@ -62,7 +62,7 @@
     {
       "rule": "examples/run",
       "applies_to": "mxv add",
-      "reason": "The example adds a checkout to a workspace of clones, and the fixture's only workspace holds a git worktree under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
+      "reason": "The example adds a checkout to a workspace of clones, and the fixture's two workspaces hold git worktrees under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
       "costs": [
         "The examples are not run, so help can show an example that fails.",
         "The command's output weight counts 0 bytes, so its path weight is too low."
@@ -281,6 +281,86 @@
       "budget": null
     },
     {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv status",
+      "reason": "The rows are the units of the one workspace that the caller names, so its manifest bounds them, and a unit that is left out could be the one that failed.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv run",
+      "reason": "Without a task it lists the tasks of the one workspace that the caller names, so its manifests and its mise tasks bound the rows.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv ports reset",
+      "reason": "The rows are the ports of the one workspace that the caller names, so its manifest bounds them.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv proxy check",
+      "reason": "It prints one row for each thing that the proxy needs.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv proxy status",
+      "reason": "The rows are the routes that live workspaces declare, and flightdeck reads every one from its JSON, which default paging would cut to 25.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv proxy start",
+      "reason": "It reports the state of the proxy once it runs, in the rows of `proxy status`.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv proxy stop",
+      "reason": "It reports the state of the proxy once it has stopped, in the rows of `proxy status`.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "screen/one-screen",
+      "applies_to": "mxv sweep",
+      "reason": "It reports each workspace that it archives or keeps, and a person reads every row of the dry run before they say yes.",
+      "costs": [
+        "A person at an 80 by 24 terminal must scroll back to read the start of the output.",
+        "An agent reads every row into its context, and a list cut short without its count line makes a missing row look absent."
+      ],
+      "budget": null
+    },
+    {
       "rule": "twins/no-twin",
       "applies_to": "mxv show reading-list",
       "reason": "The record that a newer mxv wrote causes the failure, and every word of the command line that names it reads the same record.",
@@ -399,6 +479,16 @@
       "reason": "Workspaces are mxv's everyday resource, and people type these verbs many times a day."
     },
     {
+      "declaration": "refusal-alternatives",
+      "applies_to": "mxv new",
+      "declares": "A refused command line for this command also offers the tool's own alternatives."
+    },
+    {
+      "declaration": "refusal-hint",
+      "applies_to": "mxv new",
+      "declares": "A refused command line for this command may recover with the tool's own hint."
+    },
+    {
       "declaration": "children",
       "applies_to": "mxv new",
       "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
@@ -427,6 +517,11 @@
       "declaration": "children",
       "applies_to": "mxv restart",
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`."
+    },
+    {
+      "declaration": "refusal-alternatives",
+      "applies_to": "mxv status",
+      "declares": "A refused command line for this command also offers the tool's own alternatives."
     },
     {
       "declaration": "children",
@@ -472,6 +567,16 @@
       "declaration": "children",
       "applies_to": "mxv proxy check",
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine."
+    },
+    {
+      "declaration": "refusal-alternatives",
+      "applies_to": "mxv archive",
+      "declares": "A refused command line for this command also offers the tool's own alternatives."
+    },
+    {
+      "declaration": "text-line",
+      "applies_to": "mxv schemas list",
+      "declares": "The text prints each row as the line <ID> in place of a table row."
     },
     {
       "declaration": "text-line",

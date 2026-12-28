@@ -19,9 +19,20 @@ pub(super) fn repository(path: &Path) -> Result<Repository, Error> {
     if !path.is_dir() {
         return Err(not_found());
     }
+    // A repository is one with a `.git`, or a git worktree or a submodule of
+    // one. Tracked files can have the layout of a git directory, and git takes
+    // a directory of them for a repository unless this setting is `explicit`.
+    // git before 2.38 does not know the setting, so the top level that it
+    // prints must hold a `.git` too. Every later command runs in that top
+    // level, where git reads the `.git` before anything else.
     let toplevel = run(
         path,
-        ["rev-parse", "--show-toplevel"],
+        [
+            "-c",
+            "safe.bareRepository=explicit",
+            "rev-parse",
+            "--show-toplevel",
+        ],
         "rev-parse",
         LOCAL_DEADLINE,
     )?;
@@ -29,7 +40,7 @@ pub(super) fn repository(path: &Path) -> Result<Repository, Error> {
         return Err(not_found());
     }
     let root = PathBuf::from(trimmed(&toplevel.stdout));
-    if root.as_os_str().is_empty() {
+    if root.as_os_str().is_empty() || root.join(".git").symlink_metadata().is_err() {
         return Err(not_found());
     }
     let origin = run(
@@ -256,6 +267,17 @@ pub(super) fn prune_checkouts(repository: &Path) -> Result<(), Error> {
         LOCAL_DEADLINE,
     )
     .map(drop)
+}
+
+pub(super) fn superproject(repository: &Path) -> Result<Option<PathBuf>, Error> {
+    let shown = run_ok(
+        repository,
+        ["rev-parse", "--show-superproject-working-tree"],
+        "rev-parse",
+        LOCAL_DEADLINE,
+    )?;
+    let holder = trimmed(&shown);
+    Ok((!holder.is_empty()).then(|| PathBuf::from(holder)))
 }
 
 pub(super) fn exclude_file(repository: &Path) -> Result<PathBuf, Error> {

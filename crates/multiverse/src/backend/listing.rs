@@ -1,5 +1,5 @@
-//! What a repository says about the checkouts that it lists, and about what
-//! its `origin` holds.
+//! What a repository says about the checkouts that it lists, about the
+//! repository that holds it, and about what its `origin` holds.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +7,8 @@ use super::{Listed, RefHolder};
 use crate::error::Error;
 
 /// The operations of a [`Backend`](super::Backend) that read a repository's
-/// list of checkouts and change nothing.
+/// list of checkouts, or the repository that holds it as a submodule, and
+/// change nothing.
 pub trait ListsCheckouts {
     /// Returns the checkout at `checkout` as the repository lists it, or
     /// `None` when the repository does not list it. A checkout whose
@@ -26,6 +27,14 @@ pub trait ListsCheckouts {
     ///
     /// Returns the failure of the listing.
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error>;
+
+    /// Returns the working tree of the repository that holds the one at
+    /// `repository` as a submodule, or `None` when none does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the lookup.
+    fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error>;
 }
 
 /// The operations of a backend that compare objects with what a repository

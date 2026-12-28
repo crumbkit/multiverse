@@ -4,7 +4,8 @@ use std::path::Path;
 
 use crumbkit::Run;
 use multiverse::{
-    AddOutcome, Cloned, Git, Manifest, ManifestCopy, Mode, Workspace, Workspaces, in_quotes,
+    AddOutcome, ChosenBy, Cloned, Git, Manifest, ManifestCopy, Mode, Repo, RepoOrigin, RepoSource,
+    Workspace, Workspaces, in_quotes,
 };
 
 use super::ignored::clone_into;
@@ -15,9 +16,35 @@ use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::add::{Given, unfinished};
 use crate::failures::start::{Given as StartGiven, StartFailure};
+use crate::misplaced;
 use crate::processes;
 use crate::rows::NewRow;
 use crate::run_failures::RunFailure;
+
+/// Who named the repository that an `mxv add` adds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NamedBy<'a> {
+    /// The person, with the `--repo` of the command.
+    Argument,
+    /// A need of a checkout, whose `repo` a committed file holds.
+    Need(&'a RepoOrigin),
+}
+
+impl NamedBy<'_> {
+    /// Returns the repository to add, where `args` hold the `--repo` and the
+    /// `--as` of the person. The `repo` of a need always names an origin, also
+    /// when a directory has its name, so the add takes the repository whose
+    /// needs the walk read.
+    fn repo(self, args: &AddArgs) -> Result<Repo, MxvFailure> {
+        match self {
+            Self::Argument => repo_of(args.repo.as_deref(), args.folder.as_deref()),
+            Self::Need(origin) => Ok(Repo::of(
+                RepoSource::Origin(origin.clone()),
+                ChosenBy::Committed,
+            )),
+        }
+    }
+}
 
 /// Adds the checkout that `args` names to a workspace, or plans it on a
 /// dry run. It holds the workspace's lock, which `up` and `down` take,
@@ -30,16 +57,18 @@ pub(crate) fn add(
     environment: &Environment,
     args: &AddArgs,
 ) -> Result<NewRow, crumbkit::Error> {
-    let (row, warnings) = add_with_warnings(output, environment, args)?;
+    let (row, warnings) = add_with_warnings(output, environment, args, NamedBy::Argument)?;
     Ok(row.with_warnings(&warnings))
 }
 
-/// Adds the checkout as [`add`] does, and returns its warnings beside the
-/// row, for a caller that prints another document.
+/// Adds the checkout of the repository that `named` gives, as [`add`] does,
+/// and returns its warnings beside the row, for a caller that prints another
+/// document.
 pub(crate) fn add_with_warnings(
     output: &Run,
     environment: &Environment,
     args: &AddArgs,
+    named: NamedBy<'_>,
 ) -> Result<(NewRow, Vec<String>), crumbkit::Error> {
     let mode = if output.is_dry_run() {
         Mode::DryRun
@@ -69,7 +98,7 @@ pub(crate) fn add_with_warnings(
     }
     let given = Given::new(args, name.as_str(), output.is_dry_run());
     let started = || StartGiven::Add(Box::new(given.clone()));
-    let repo = repo_of(args.repo.as_deref(), args.folder.as_deref())?;
+    let repo = named.repo(args)?;
     let repo = starting(repo, args.start().as_ref(), 0, started)?;
     let manifest = copied(environment, &workspaces, args, &root.path)?;
     // The record under the lock may differ from the one read before the
@@ -100,7 +129,9 @@ pub(crate) fn add_with_warnings(
     }
     let outcome = workspaces
         .add(&name, &repo, mode, manifest.as_ref())
-        .map_err(MxvFailure::from)?;
+        .map_err(|error| {
+            misplaced::value::of_add(MxvFailure::from(error).into(), environment, args, &given)
+        })?;
     let mut not_listed = None;
     let workspace = match outcome {
         AddOutcome::Added(workspace) | AddOutcome::Planned(workspace) => workspace,

@@ -56,6 +56,30 @@ pub trait EnvironmentSource {
         process: &ProcessName,
         deadline: Instant,
     ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError>;
+
+    /// Resolves the variables of `process` of `app` that its plan names in
+    /// [`ProcessPlan::compared`](crate::ProcessPlan::compared), before
+    /// `deadline`. phase digests their values when it launches a host
+    /// process, and digests them again at a later `up`, which restarts the
+    /// process when one changed. phase ignores any other variable that the
+    /// environment holds, and gives this environment to no process.
+    ///
+    /// phase also calls it for a process that it then leaves running. The
+    /// provided method calls [`EnvironmentSource::resolve`], so a source
+    /// that reads secrets must override it with one that reads none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`EnvironmentSource::resolve`]. phase then
+    /// leaves a running process as it is.
+    fn resolve_compared(
+        &self,
+        app: &AppName,
+        process: &ProcessName,
+        deadline: Instant,
+    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
+        self.resolve(app, process, deadline)
+    }
 }
 
 /// The resolved environment of one process, which can list its variables' names
@@ -118,9 +142,11 @@ pub trait AppliedEnvironment: Send {
 
     /// Returns phase's keyed digest of the variables `names` and their
     /// values, which phase keeps in place of the values to notice that one
-    /// changed. phase passes the names of a process's variables that its
-    /// app's permissions do not name as secrets, so a secret never reaches
-    /// the digest. A name that [`AppliedEnvironment::names`] lacks counts
+    /// changed. For a container phase passes the names of a process's
+    /// variables that its app's permissions do not name as secrets, and for
+    /// a host process those of
+    /// [`ProcessPlan::compared`](crate::ProcessPlan::compared), so a secret
+    /// never reaches the digest. A name that [`AppliedEnvironment::names`] lacks counts
     /// as absent, which differs from an empty value.
     ///
     /// The digest is HMAC-SHA-256 under `key` over an encoding that phase
@@ -264,6 +290,26 @@ pub(crate) fn resolve_required(
     let environment = source.resolve(app, &process.name, deadline)?;
     require(process.required_env(), environment.as_ref())?;
     Ok(environment)
+}
+
+/// Returns phase's keyed digest of the variables `names` of `environment`
+/// under `key`, or `None` when the environment cannot write a value, as one
+/// that predates [`AppliedEnvironment::write_value`] cannot.
+///
+/// # Errors
+///
+/// Returns why the environment could not write a value, which names the
+/// variable and holds no value.
+pub(crate) fn digest_values(
+    environment: &dyn AppliedEnvironment,
+    names: &BTreeSet<String>,
+    key: &DigestKey,
+) -> Result<Option<EnvDigest>, String> {
+    match environment.digest_of(names, key) {
+        Ok(digest) => Ok(Some(digest)),
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// A resolver could not supply the value of a variable. The error names the

@@ -214,7 +214,7 @@ fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
         .value("process", process);
     let steps = Steps::from(Recovery::Run(logs));
     let steps = if process == ServiceBackend::Rustack.app() {
-        steps.or(retry_after("install a Rustack that has every service that mxv starts, `s3`, `sqs`, `kms`, `ses` and `sts`, with `cargo install --force rustack-cli`, when the log says that one is not compiled in"))
+        steps.or(retry_after("install a Rustack that has every service that mxv starts, `s3`, `sqs`, `kms`, `ses` and `sts`, with `cargo install --force rustack-cli`, when it runs Rustack and the log says that one is not compiled in"))
     } else {
         steps
     };

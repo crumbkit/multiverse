@@ -15,17 +15,19 @@ use std::process::ExitCode;
 
 use clap::{ArgGroup, Args};
 use crumbkit::{Document, Prose, Run};
-use multiverse::{Error, Runs, Store, WorkspaceName};
+use multiverse::{Error, GrantRepository, Runs, Store, WorkspaceName};
 
 use crate::caller::Caller;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::question::Question;
 use crate::question::ending::Screen;
 use crate::run_failures::{GrantCall, GrantFailure, Unfinished};
 use crate::verbs::parse_name;
 
 #[cfg(test)]
 mod agreement_tests;
+mod details;
 mod entries;
 mod list;
 #[cfg(test)]
@@ -40,11 +42,13 @@ mod stopped_tests;
 mod task_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_tests;
 mod units;
 mod waiting;
 mod waits;
 
-use list::GrantList;
+use list::{GrantList, RoutineAs};
 /// The form in which mxv shows a repository's name and paths, which come
 /// from its folder, which nothing checks.
 pub(crate) use multiverse::{in_quotes, printable};
@@ -55,12 +59,36 @@ use waiting::waiting;
 use waits::Unwritten;
 pub(crate) use waits::{Asked, Waits};
 
+/// Returns the word for `count` workspaces.
+const fn workspaces_noun(count: usize) -> &'static str {
+    if count == 1 {
+        "workspace"
+    } else {
+        "workspaces"
+    }
+}
+
+/// Returns the name of `repository` in quotation marks, with its paths when
+/// another repository of `all` has the same name.
+fn named_apart<'a>(
+    repository: &GrantRepository,
+    all: impl Iterator<Item = &'a GrantRepository>,
+) -> String {
+    let name = in_quotes(repository.repository());
+    let same = all.filter(|other| other.repository() == repository.repository());
+    if same.count() > 1 {
+        format!("{name} ({})", details::listed(repository.paths()))
+    } else {
+        name
+    }
+}
+
 /// The document that `mxv grant` prints, with or without `--list`.
 pub(crate) const GRANT: Document<Prose<GrantList>> = Document::new(
     "mxv",
     "grant-list",
     1,
-    "Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.",
+    "Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, the routine access that needs no grant, each workspace left out and why, and whether the run granted them.",
 );
 
 /// The arguments of `mxv grant`.
@@ -83,6 +111,10 @@ pub(crate) struct GrantArgs {
     /// Print the repositories that wait for a grant, of the named workspaces or of every live workspace, and grant nothing
     #[arg(long)]
     pub(crate) list: bool,
+
+    /// With --list, print every detail of each repository, with its routine access too
+    #[arg(long, requires = "list", conflicts_with = "all")]
+    pub(crate) verbose: bool,
 }
 
 /// The workspaces whose repositories `mxv grant` covers.
@@ -160,11 +192,17 @@ pub(crate) fn grant(
     let selected = Selected::of(args)?;
     if args.list {
         let waiting = waiting(&runs, &store, &selected, false)?;
-        return Ok(Prose::new(GrantList::new(waiting, false, &selected)));
+        let list = GrantList::new(waiting, false, &selected);
+        let routine_as = if args.verbose {
+            RoutineAs::Details
+        } else {
+            RoutineAs::Count
+        };
+        return Ok(Prose::new(list.showing(routine_as)));
     }
     let can_answer = !output.no_input() && crate::person_can_answer();
     grant_with(
-        &mut |text| crate::ask(output, text),
+        &mut |question| crate::ask(output, question),
         crate::screen(),
         &mut crate::stderr_writer(),
         can_answer,
@@ -206,7 +244,7 @@ pub(crate) fn finish_grant(
 /// when a grant cannot be written for another reason, and the failures of
 /// reading the workspaces.
 fn grant_with(
-    ask: &mut dyn FnMut(&str) -> bool,
+    ask: &mut dyn FnMut(&Question) -> bool,
     screen: Screen,
     prompt: &mut dyn Write,
     can_answer: bool,
@@ -217,7 +255,8 @@ fn grant_with(
     // Without a person, no id is saved and nothing is asked or written.
     let waiting = waiting(runs, store, selected, can_answer)?;
     let Some(asked) = Asked::of(&waiting.repositories) else {
-        return Ok(Prose::new(GrantList::new(waiting, false, selected)));
+        let list = GrantList::new(waiting, false, selected);
+        return Ok(Prose::new(list.showing(RoutineAs::Nothing)));
     };
     if !can_answer {
         return Err(GrantFailure::NeedsPerson {

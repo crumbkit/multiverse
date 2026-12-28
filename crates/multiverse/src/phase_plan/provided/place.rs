@@ -32,6 +32,8 @@ pub(crate) struct Place {
     needs: Vec<Need>,
     /// The manifest file that declares the process's needs.
     pub(super) needs_file: PathBuf,
+    /// Whether that file is the workspace manifest, and not a checkout's own.
+    pub(super) needs_of_workspace: bool,
     /// Each checkout of the workspace with its mirror, which a need's
     /// repository is matched against.
     origins: Vec<CheckoutOrigin>,
@@ -80,6 +82,7 @@ impl Place {
                 .flatten()
                 .map(|declared| (declared, workspace_file.clone()))
         };
+        let needs_of_workspace = own_needs.is_none() && inputs.workspace_dir.is_some();
         let (needs, needs_file) = match own_needs.or_else(workspace_needs) {
             Some((declared, file)) => (declared.needs.clone(), file),
             None => (
@@ -92,6 +95,7 @@ impl Place {
             own,
             needs,
             needs_file,
+            needs_of_workspace,
             origins: inputs.origins.clone(),
             deployed: inputs.manifest.deployed.clone(),
             consumers: Vec::new(),
@@ -159,7 +163,7 @@ impl Place {
                     "the need `{}` of {} names the repository {}",
                     need.name,
                     in_quotes(&self.needs_file.display()),
-                    in_quotes(&origin)
+                    in_quotes(&origin.without_another_user())
                 );
                 Some(match self.checkout_of(origin) {
                     Some(folder) => {

@@ -118,6 +118,16 @@ pub(super) fn check_process(app: &AppPlan, process: &ProcessPlan) -> Result<(), 
     {
         return Err(ProcessProblem::UndeclaredOptional(name.clone()));
     }
+    if let Some(name) = process
+        .compared
+        .iter()
+        .find(|name| !process.env.contains(*name))
+    {
+        return Err(ProcessProblem::UndeclaredCompared(name.clone()));
+    }
+    if let Some(name) = process.compared.iter().find(|name| app.is_secret(name)) {
+        return Err(ProcessProblem::SecretCompared(name.clone()));
+    }
     if let Some(owner) = process
         .secret_owner
         .as_ref()

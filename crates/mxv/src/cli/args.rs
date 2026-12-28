@@ -24,7 +24,7 @@ pub(crate) struct PortsResetArgs {
 /// The arguments of `mxv new`.
 #[derive(Debug, Args)]
 pub(crate) struct NewArgs {
-    /// The workspace's name, which also names its directory and each new branch
+    /// The name of the workspace, its directory and each new branch
     pub(crate) name: String,
 
     /// The repositories to check out, each with the folder that an --as gives it and the branch that a --branch or --pr names.
@@ -50,8 +50,11 @@ pub(crate) struct NewArgs {
     #[arg(long, value_name = "MOUNT", value_parser = board_mount, action = clap::ArgAction::Append, value_delimiter = ',')]
     pub(crate) board_mount: Vec<multiverse::BoardMount>,
 
-    /// Archive no merged workspace first
-    #[arg(long)]
+    /// Without it, a real run archives merged workspaces and deletes docker volumes
+    #[arg(
+        long,
+        long_help = "Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them"
+    )]
     pub(crate) no_sweep: bool,
 
     /// Print the workspace that the command would create, and create nothing.
@@ -80,7 +83,7 @@ pub(crate) struct AddArgs {
     #[arg(short, long, value_name = "WORKSPACE")]
     pub(crate) workspace: Option<String>,
 
-    /// The git repository to check out, any directory inside it, or an origin URL
+    /// A path in a git repository or an origin such as github.com/acme/web
     #[arg(long, value_name = "PATH|ORIGIN", required_unless_present = "needed")]
     pub(crate) repo: Option<PathBuf>,
 

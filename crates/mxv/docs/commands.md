@@ -58,7 +58,9 @@ Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where th
 
 Unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them. It asks no question first. A dry run names each of these workspaces and archives none.
 
-A --repo that names no directory may name an origin instead: a git URL, such as https://github.com/acme/dispatcher or git@github.com:acme/dispatcher.git, or the short form github.com/acme/dispatcher, which mxv fetches from the URL that its mirror last fetched from, or else from ssh://git@github.com/acme/dispatcher. mxv fetches the origin into its mirror, starts the clone from the origin's default branch, names the folder after the last part of the origin's path, and copies no ignored directories and no .git/info/exclude, because no repository on this machine holds them.
+A --repo that names no directory may name an origin instead: a git URL, such as https://github.com/acme/dispatcher or git@github.com:acme/dispatcher.git, or the short form github.com/acme/dispatcher, which mxv fetches from the URL that its mirror records, or else from ssh://git@github.com/acme/dispatcher. mxv fetches the origin into its mirror, starts the clone from the origin's default branch, names the folder after the last part of the origin's path, and copies no ignored directories and no .git/info/exclude, because no repository on this machine holds them.
+
+The flag --from takes the place of --repo. It checks out one repository, and then each origin that the `[workspace]` table of its committed mxv.toml lists, such as `repos = ["github.com/acme/auth"]`, in the folder that a --repo of the origin gets. mxv reads the table from the origin's default branch, or for a path from the default branch that the repository last recorded, so an edit counts once it is pushed, and `listed_by` names the commit. The table lists at most 32 origins, each in the short form or as an https or ssh URL, and gives them no trust. mxv fetches each from the URL that its mirror records, or else from the URL in the table, which it does not record. mxv does not follow the table of a listed repository. A dry run fetches the first repository into its mirror and asks no listed origin for anything, so `unchecked` names each one. The sweep before it still contacts the origins of existing workspaces, unless --no-sweep is given.
 
 The workspace's directory is \<ROOT\>/\<NAME\>. The root is $MXV\_ROOT when it is set, or else the `root` that the config file $XDG\_CONFIG\_HOME/mxv/config.toml sets, such as `root = "~/work"`, or else $XDG\_DATA\_HOME/mxv/workspaces, which is \~/.local/share/mxv/workspaces when XDG\_DATA\_HOME is unset. The result names the root and where it came from. Each record keeps its workspace's own directory, so changing the root later moves no workspace.
 
@@ -66,29 +68,24 @@ New holds the workspace's lock from before it writes the record until it has cop
 
 ### Arguments
 
-- `<NAME>`: The workspace's name, which also names its directory and each new branch. Required.
-- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin URL; repeat it or use commas. Required. Takes more than one value.
-- `--as <FOLDER>`: The folder of the --repo before it, which defaults to the repository's name. Takes more than one value.
+- `<NAME>`: The name of the workspace, its directory and each new branch. Required.
+- `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin, as a URL or in the short form, such as github.com/acme/app. The command needs it or --from. Repeat it or use commas. Takes more than one value.
+- `--as <FOLDER>`: The folder of the --repo before it, by default the repository's name. Takes more than one value.
 - `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
 - `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
+- `--from <PATH|ORIGIN>`: Check out the repository, then each repository that the `[workspace]` table of its `mxv.toml` lists, in the order listed
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
-- `--no-sweep`: Archive no merged workspace first
+- `--no-sweep`: Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them
 - `--dry-run`: Report what the command would change, and change nothing
 
 ### Examples
 
-Print the workspace that a checkout of the repository app would get.
+Print the workspace that a checkout of the origin github.com/acme/app would get.
 
 ```sh
-mxv new triage --repo app --dry-run
-```
-
-Print the workspace that checkouts of the repositories app and web would get.
-
-```sh
-mxv new triage --repo app --repo web --dry-run
+mxv new triage --repo github.com/acme/app --dry-run
 ```
 
 ### Columns
@@ -103,6 +100,8 @@ mxv new triage --repo app --repo web --dry-run
 - `clone_warning`: Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
+- `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
+- `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
@@ -125,7 +124,7 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `--repo <PATH|ORIGIN>`: The git repository to check out, any directory inside it, or an origin URL
+- `--repo <PATH|ORIGIN>`: A path in a git repository or an origin such as github.com/acme/web
 - `--as <FOLDER>`: The checkout's folder, which defaults to the repository's name
 - `--branch <BRANCH>`: Start on this branch of the origin of --repo, instead of on a new branch
 - `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of --repo
@@ -140,10 +139,10 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
 
 ### Examples
 
-Print the checkout that adding the repository web to the workspace triage would make.
+Print the checkout that adding the origin github.com/acme/web to the workspace triage would make.
 
 ```sh
-mxv add -w triage --repo web --dry-run
+mxv add -w triage --repo github.com/acme/web --dry-run
 ```
 
 ### Columns
@@ -158,6 +157,8 @@ mxv add -w triage --repo web --dry-run
 - `clone_warning`: Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
+- `listed_by`: The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
+- `unchecked`: The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
@@ -177,7 +178,7 @@ List the workspaces
 
 ### Arguments
 
-- `--limit <N>`: Print at most this many rows, up to 100. Default: `25`.
+- `--limit <N>`: Print at most this many rows, up to 100; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 - `--sizes`: Measure each workspace's size on disk and its disposable size, which reads every file of every workspace on the page
 - `--archived`: List the archived workspaces instead
@@ -356,7 +357,7 @@ Effects: read-only, closed-world.
 
 Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
 
-Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. The question also names each secret that no person approved. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant. mxv then reads the units' secrets, before the first build, and names each one that no person approved. When every named unit lacks one, it builds and starts nothing. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a \[service.\<name\>\] key starts every backend of the manifest, but for another one that this machine cannot start, and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
+Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit needs a person's yes to run outside the sandbox, to receive a secret and to write to anything but a build folder that git ignores: `target`, `node_modules`, `dist`, `build` or `.cache`. Its other permissions are routine and need none. When a person runs it at a terminal, mxv names what no person granted and asks before it goes on, `d` prints every detail, and a yes adds what the question named to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant. mxv then reads the units' secrets, before the first build, and names each one that no person approved. When every named unit lacks one, it builds and starts nothing. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a \[service.\<name\>\] key starts every backend of the manifest, but for another one that this machine cannot start, and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
 
 ### Arguments
 
@@ -521,13 +522,14 @@ Children: one indented line under a unit for each note of `up` or `restart`, whi
 
 Grant, at one yes, the permissions and the secrets that the units of many workspaces' repositories wait for, or list them with --list.
 
-mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and the permissions and secrets that each unit and task asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grants with exactly what the question printed, so a repository created later, or a unit that asks for more or reads another reference later, asks again at `mxv up`, and a task at `mxv run`. The command reads no secret. A workspace whose manifest, starmap file or grant file cannot be read or run is left out with its reason, and so is a single task whose secrets mxv cannot work out. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted, or with mxv::secret::not\_granted when only secrets wait, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
+mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and the access that each unit and task needs a yes for, as the question of `mxv up` words it, and asks a person at a terminal one question. `d` prints every detail and asks again. A yes writes each repository's grants with exactly what the question named, so a repository created later, or a unit that asks for more or reads another reference later, asks again at `mxv up`, and a task at `mxv run`. The command reads no secret. A workspace whose manifest, starmap file or grant file cannot be read or run is left out with its reason, and so is a single task whose secrets mxv cannot work out. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted, or with mxv::secret::not\_granted when only secrets wait, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories and the number of the routine permissions, which need no yes, writes nothing and needs no terminal. With --verbose it prints every detail, and the routine permissions of each repository too.
 
 ### Arguments
 
 - `<WORKSPACE>`: The workspaces whose repositories to grant, separated by spaces. Required, or give one of `--all` and `--list` in its place. Takes more than one value.
 - `--all`: Grant the repositories of every live workspace. Required, or give one of `<WORKSPACE>` and `--list` in its place.
 - `--list`: Print the repositories that wait for a grant, of the named workspaces or of every live workspace, and grant nothing. Required, or give one of `<WORKSPACE>` and `--all` in its place.
+- `--verbose`: With --list, print every detail of each repository, with its routine access too
 
 ### Examples
 
@@ -545,7 +547,7 @@ Writes: reports each item and exits 1 when any item fails.
 
 Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts.
 
-A grant belongs to a workspace's current set of checkouts, and every workspace with the same set shares it, so a revoke covers them all. A grant of another set, such as one checkout of the same repository without the others, stays. Units that run keep running, and the next `mxv up` or `mxv restart` asks again. mxv asks before it removes anything, and --yes revokes without asking. When no named workspace's checkouts hold a grant, mxv asks nothing and removes nothing. When another grant holds a lock, mxv stops with mxv::grants::busy and names the repositories it revoked and those left.
+A grant belongs to a workspace's current set of checkouts, and every workspace with the same set shares it, so a revoke covers them all. A grant of another set, such as one checkout of the same repository without the others, stays. Units that run keep running, and the next `mxv up` or `mxv restart` asks again, except for routine access, which needs no yes. mxv asks before it removes anything, and --yes revokes without asking. When no named workspace's checkouts hold a grant, mxv asks nothing and removes nothing. When another grant holds a lock, mxv stops with mxv::grants::busy and names the repositories it revoked and those left.
 
 ### Arguments
 
@@ -1164,7 +1166,7 @@ List a branch of mxv's commands with their arguments, examples and columns
 ### Arguments
 
 - `<PATH>`: The names of the commands below the root that lead to the branch, such as `books list`. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -1197,7 +1199,7 @@ List the JSON documents that mxv prints, with a description of each
 
 ### Arguments
 
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -1220,6 +1222,8 @@ mxv schemas list
 - `commands`: The command lines that print the document. It is empty for the failure document, which every command prints when it fails with --json, and for a file format.
 
 Effects: read-only, closed-world.
+
+Text: one line per row, `<ID>`; --fields and --long print a table.
 
 ## `mxv schemas show`
 
@@ -1263,6 +1267,8 @@ Report the patterns in mxv's usage log where callers waste effort
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
+- `--all`: Print every row
 
 ### Examples
 
@@ -1299,7 +1305,7 @@ List the figures of each command in mxv's usage log
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -1351,7 +1357,7 @@ List each run in mxv's usage log, grouped by session
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples

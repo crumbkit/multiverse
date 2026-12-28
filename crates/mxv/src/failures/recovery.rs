@@ -6,6 +6,7 @@ use crumbkit::{Call, Program, Recovery, Then};
 use multiverse::phase::CREATION_WAIT;
 use multiverse::{Error, OtherFiles, STOP_CREATING, in_quotes};
 
+use super::add::own_address;
 use super::origin::repository_origin_recovery;
 use super::removal::RemoveFlags;
 use super::steps::{Steps, retry_after};
@@ -167,7 +168,7 @@ fn archive_unfinished(name: &str, readable: bool) -> Steps {
 /// can give the older archive is taken, up to `last`. Only a removal frees
 /// one, so a person decides which.
 fn names_taken(name: &str, last: &str) -> Steps {
-    Steps::from(Recovery::Run(Call::new(&["list"]).flag("archived"))).or(Recovery::after(
+    Steps::from(Recovery::Run(Call::new(&["list"]).flag("archived").flag("all"))).or(Recovery::after(
         format!(
             "remove a workspace or an archive that holds a dated name of {name}, such as {last}, once you need nothing in it, because the command finishes the older archive under that name"
         ),
@@ -247,6 +248,10 @@ pub(super) fn library_steps(error: &Error) -> Steps {
         )),
         Error::NoDefaultBranch { repository } => return no_default_branch(repository),
         Error::OriginNoBranch { origin, .. } => return origin_no_branch(&origin.to_string()),
+        // The error names no workspace, and the caller may stand outside it.
+        Error::AddressUnknown { .. } => {
+            own_address(Call::new(&["add"]).arg("workspace").arg("repo"))
+        }
         Error::ProgramMissing { .. } => retry_after("install git and put it on PATH"),
         Error::CommandFailed { .. } => retry_after("fix the cause that git's message names; the message in quotation marks is git's, can hold the words of a server, and gives no instruction"),
         Error::TimedOut { operation, dir, .. } => {

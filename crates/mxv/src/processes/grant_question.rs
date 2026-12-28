@@ -10,6 +10,8 @@ use super::Context;
 use super::manifest::required_manifest;
 use crate::failures::MxvFailure;
 use crate::grants::{Waits, question};
+use crate::question::Question;
+use crate::question::ending::Screen;
 use crate::run_failures::{RunFailure, Unfinished};
 
 /// Asks the person at the terminal to grant the permissions that the units
@@ -32,7 +34,7 @@ pub(super) fn ask_first(
         return Ok(());
     }
     ask_person(
-        &mut |text| crate::ask(output, text),
+        &mut |question| crate::ask(output, question),
         crate::screen(),
         context,
         units,
@@ -57,7 +59,8 @@ pub(crate) fn saved_id(context: &Context) -> Result<WorkspaceId, MxvFailure> {
 
 /// Asks a person one question, by passing it to `answer`: to grant the
 /// permissions that the units `units` returns for the workspace's manifest
-/// ask for beyond the grant of the workspace's repository, and to let mxv
+/// ask for beyond the grant of the workspace's repository and that are not
+/// routine, and to let mxv
 /// read each secret reference of those units that no person granted. On yes it
 /// adds the permissions to the repository's grant, and then the references to
 /// its secret grant. It runs before the
@@ -78,8 +81,8 @@ pub(crate) fn saved_id(context: &Context) -> Result<WorkspaceId, MxvFailure> {
 /// held only secrets fails nothing here; the units that need the secrets fail
 /// alone under the lock.
 pub(super) fn ask_person(
-    answer: &mut dyn FnMut(&str) -> bool,
-    screen: crate::question::ending::Screen,
+    answer: &mut dyn FnMut(&Question) -> bool,
+    screen: Screen,
     context: &Context,
     units: impl FnOnce(&Manifest) -> Vec<String>,
 ) -> Result<(), crumbkit::Error> {
@@ -90,10 +93,10 @@ pub(super) fn ask_person(
     let id = saved_id(context)?;
     let names = units(&manifest);
     let (runs, workspace) = (&context.runs, &context.workspace);
-    let permissions = match runs
-        .granting(&id, workspace, &manifest, &names)
-        .map_err(MxvFailure::from)?
-    {
+    let access = runs
+        .access(&id, workspace, &manifest, &names)
+        .map_err(MxvFailure::from)?;
+    let permissions = match access.granting {
         Granting::Covered => None,
         Granting::Asks(ask) => Some(ask),
         // The command fails under the lock, so a yes would start nothing.
@@ -108,6 +111,7 @@ pub(super) fn ask_person(
     let Some(waits) = Waits::new(workspace, &id, outside, permissions, secrets) else {
         return Ok(());
     };
+    let waits = waits.with_routine(access.routine);
     if answer(&question(screen, &waits)) {
         let written = waits.grant(runs).map_err(|unwritten| Unfinished {
             error: MxvFailure::from(unwritten.error),
@@ -117,12 +121,10 @@ pub(super) fn ask_person(
         });
         return Ok(written?);
     }
-    match waits.permissions() {
-        Some(ask) => {
-            let name = workspace.name.as_str();
-            Err(RunFailure::not_granted(name, ask, None, true, context.starting()).into())
-        }
+    if waits.permissions().is_none() {
         // Only the units that need a secret stay out, as without a person.
-        None => Ok(()),
+        return Ok(());
     }
+    let name = workspace.name.as_str();
+    Err(RunFailure::not_granted(name, &waits, true, context.starting()).into())
 }

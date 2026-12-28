@@ -12,6 +12,7 @@ use secrecy::ExposeSecret;
 
 use super::kept::{
     Kept, MOST_NAMED, OBJECTS, Object, kept, kept_accounts, kept_line, kept_warning,
+    remove_left_dirs,
 };
 use super::{MysqlSpec, drops, locks, provision};
 use crate::disk::service_data::{ServiceData, ServiceSecret};
@@ -934,13 +935,13 @@ fn the_provision_log_escapes_a_trigger_name_that_reorders_or_rewrites_the_termin
 }
 
 #[test]
-fn ups_query_removes_a_leftover_up_directory() {
+fn a_leftover_up_directory_is_removed_and_a_file_of_such_a_name_stays() {
     let query = UpQuery::new(true);
     let left = query.spec.run.join("up-abc123");
     std::fs::create_dir(&left).unwrap();
     std::fs::write(left.join("client.cnf"), "[client]\npassword=old\n").unwrap();
     std::fs::write(query.spec.run.join("up-file"), "kept").unwrap();
-    query.run();
+    remove_left_dirs(&query.spec.run);
     assert_eq!(query.left(), ["up-file"]);
 }
 
