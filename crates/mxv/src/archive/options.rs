@@ -23,9 +23,10 @@ use crate::units::Size;
 ///
 /// The question of `mxv archive` names each path that only a repository's
 /// `mxv.toml` declares disposable, so a yes deletes those and no
-/// browser-test output for its name. An archive that asks nothing, because
-/// its plan holds nothing to ask about, has the same options, so it keeps
-/// browser-test output that nobody was told of. With `--yes` and in a sweep,
+/// browser-test output for its name. An archive that asks nothing has the same
+/// options. The only paths that it deletes because `mxv.toml` alone declares
+/// them are browser-test output, which its result names, and it keeps
+/// browser-test output that no `mxv.toml` declares. With `--yes` and in a sweep,
 /// where no question names the paths, the archive keeps them, or loses them
 /// with `--force`, and deletes browser-test output, which `mxv reclaim` alone
 /// keeps.

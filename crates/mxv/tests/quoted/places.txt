@@ -1216,7 +1216,8 @@ mxv/src/failures/message.rs | words | 1 | if changes.len() == 1 { "change" } els
 mxv/src/failures/message.rs | words | 1 | if paths.len() == 1 { "path" } else { "paths" }
 mxv/src/failures/message.rs | words | 1 | if reason.is_empty() { "git gives no reason".to_owned() } else { in_quotes(reason) }
 mxv/src/failures/message.rs | name | 21 | name
-mxv/src/failures/message.rs | words | 3 | kept_clause(*archives)
+mxv/src/failures/message.rs | words | 1 | &kept_clause(archives.as_deref())
+mxv/src/failures/message.rs | words | 2 | kept_clause(archives.as_deref())
 mxv/src/failures/message.rs | words | 4 | printable(reason)
 mxv/src/failures/message.rs | system | 1 | source
 mxv/src/failures/origin.rs | words | 1 | crate::command::git_in( repository, &[&"remote", &"set-url", &"origin"], "<url>", "remote set-url origin" )

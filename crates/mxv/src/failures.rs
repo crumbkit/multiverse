@@ -122,8 +122,8 @@ pub(crate) enum MxvFailure {
         changes: Vec<String>,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// Whether `mxv archive` would keep all of it, and ask nothing.
-        archives: bool,
+        /// The test output that the offered `mxv archive` deletes; `None` offers none.
+        archives: Option<Vec<String>>,
     },
     /// A checkout holds ignored files outside the disposable set.
     IgnoredFiles {
@@ -136,8 +136,8 @@ pub(crate) enum MxvFailure {
         warnings: Vec<String>,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// Whether `mxv archive` would keep all of it, and ask nothing.
-        archives: bool,
+        /// The test output that the offered `mxv archive` deletes; `None` offers none.
+        archives: Option<Vec<String>>,
     },
     /// The removal would delete paths that only the repository's own
     /// `mxv.toml` declares disposable, and `--yes` without `--force` gave
@@ -212,8 +212,8 @@ pub(crate) enum MxvFailure {
         fetched_ago: Option<crumbkit::Age>,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// Whether `mxv archive` would keep all of it, and ask nothing.
-        archives: bool,
+        /// The test output that the offered `mxv archive` deletes; `None` offers none.
+        archives: Option<Vec<String>>,
     },
     /// A clone holds stash entries.
     Stashed {
@@ -225,8 +225,8 @@ pub(crate) enum MxvFailure {
         stashes: u32,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// Whether `mxv archive` would keep all of it, and ask nothing.
-        archives: bool,
+        /// The test output that the offered `mxv archive` deletes; `None` offers none.
+        archives: Option<Vec<String>>,
     },
     /// A checkout is locked for a reason other than `initializing`.
     Locked {

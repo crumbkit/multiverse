@@ -110,14 +110,14 @@ impl fmt::Display for MxvFailure {
                 } else {
                     "changes"
                 },
-                kept_clause(*archives)
+                kept_clause(archives.as_deref())
             ),
             Self::IgnoredFiles { name, paths, archives, .. } => write!(
                 formatter,
                 "the workspace {name} has {} ignored {} that mxv does not treat as disposable{}",
                 paths.len(),
                 if paths.len() == 1 { "path" } else { "paths" },
-                kept_clause(*archives)
+                kept_clause(archives.as_deref())
             ),
             Self::ManifestDisposable { name, paths, .. } => write!(
                 formatter,
@@ -167,7 +167,7 @@ impl fmt::Display for MxvFailure {
                 ..
             } => {
                 unpushed_text(formatter, name, path, *commits, fetched_ago.as_ref())?;
-                formatter.write_str(kept_clause(*archives))
+                formatter.write_str(&kept_clause(archives.as_deref()))
             }
             Self::Stashed {
                 name,
@@ -175,7 +175,7 @@ impl fmt::Display for MxvFailure {
                 stashes,
                 archives,
                 ..
-            } => stashed_text(formatter, name, path, *stashes, *archives),
+            } => stashed_text(formatter, name, path, *stashes, archives.as_deref()),
             Self::DirectoryTaken { path } => {
                 write!(formatter, "the directory {} already exists", seen(path))
             }

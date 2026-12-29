@@ -601,7 +601,7 @@ fn repairable_refusals(
                 name: name(),
                 changes: vec!["notes.md".to_owned()],
                 flags,
-                archives: false,
+                archives: None,
             },
             "commit each change, or move it out",
             Some("--force"),
@@ -612,7 +612,7 @@ fn repairable_refusals(
                 paths: vec![".env".to_owned()],
                 warnings: Vec::new(),
                 flags,
-                archives: false,
+                archives: None,
             },
             "move each ignored file",
             Some("--force"),
@@ -644,7 +644,7 @@ fn repairable_refusals(
                 commits: 1,
                 fetched_ago: None,
                 flags,
-                archives: false,
+                archives: None,
             },
             "with `git -C /w/app push origin HEAD`",
             Some("--delete-unmerged"),
@@ -655,7 +655,7 @@ fn repairable_refusals(
                 path: "/w/app".into(),
                 stashes: 1,
                 flags,
-                archives: false,
+                archives: None,
             },
             "with `git -C /w/app stash pop --index`",
             Some("--force"),
@@ -665,22 +665,24 @@ fn repairable_refusals(
 
 #[test]
 fn a_refused_removal_offers_the_archive_first_only_when_it_would_run() {
-    for archives in [false, true] {
+    let output = vec!["app: test-results/".to_owned()];
+    for archives in [None, Some(Vec::new()), Some(output)] {
         let failure = MxvFailure::IgnoredFiles {
             name: "triage".to_owned(),
             paths: vec![".env".to_owned()],
             warnings: Vec::new(),
             flags: flags(false, false, false),
-            archives,
+            archives: archives.clone(),
         };
         let archive = Recovery::Run(crate::calls::archive("triage"));
-        assert_eq!(failure.recovery() == archive, archives);
-        assert_eq!(
-            failure
-                .to_string()
-                .contains("an archive of the workspace keeps"),
-            archives
-        );
+        assert_eq!(failure.recovery() == archive, archives.is_some());
+        let message = failure.to_string();
+        let offers = message.contains("an archive of the workspace keeps");
+        assert_eq!(offers, archives.is_some(), "{message}");
+        let all = message.contains("keeps all of it");
+        assert_eq!(all, archives == Some(Vec::new()), "{message}");
+        let deletes = message.contains("deletes the browser-test output \"app: test-results/\"");
+        assert_eq!(deletes, archives.is_some() && !all, "{message}");
     }
 }
 

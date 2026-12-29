@@ -224,7 +224,7 @@ const SAFE: &[Safe] = &[
     safe(
         BOTH,
         "mxv archive --workspace * [--yes]",
-        "without --force it refuses what it cannot keep, without --delete-volumes the volumes stay, and with --yes it refuses the paths that only a repository declares disposable; it deletes only build output that a build makes again",
+        "without --force it refuses what it cannot keep, without --delete-volumes the volumes stay, and it asks before it deletes a path that only a repository declares disposable, or keeps it with --yes; without a question it deletes only build output and browser-test output, which the next build or test run makes again",
     ),
     safe(
         &[Place::Retry],

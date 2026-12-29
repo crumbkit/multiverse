@@ -31,7 +31,8 @@ pub enum TestOutput {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeclaredPaths {
     /// The archive deletes it. The caller names it in a question, or lists it
-    /// as lost with `force`.
+    /// as lost with `force`. `mxv archive` asks nothing about a directory that
+    /// [`DisposableSet::test_output`] matches, and names it in its result.
     #[default]
     Delete,
     /// The archive keeps it with the ignored files, and a restore writes it

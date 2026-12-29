@@ -60,9 +60,9 @@ workspace may need to act on.
     are gone.
 - `mxv archive` deletes browser-test output (`test-results/`,
   `playwright-report/` and `blob-report/`) that the repository's `mxv.toml`
-  declares disposable without asking, and the result names it. It still asks
-  before it deletes any other path that only `mxv.toml` declares. Run `mxv
-  skills install` after the upgrade.
+  declares disposable without asking. The result of an archive that finishes in
+  one run names it. It still asks before it deletes any other path that only
+  `mxv.toml` declares. Run `mxv skills install` after the upgrade.
 
 ## [0.27.1] - 2026-12-29
 
