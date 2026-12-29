@@ -268,7 +268,11 @@ impl Runs {
             started: clock::now(),
         };
         for step in &steps {
-            match builds.run(step) {
+            let ended = builds.run(step);
+            // A build can install another version of a service's program, so
+            // the next plan looks each one up again.
+            self.looked_up.forget();
+            match ended {
                 Ok(None) => {}
                 Ok(Some(why)) => {
                     place.end(why.exit_code());

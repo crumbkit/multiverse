@@ -6,8 +6,9 @@
 //! the host's `floci-aws`, or its `rustack` without one, for every s3, sqs,
 //! kms, ses and sts service.
 //!
-//! Each server is looked up while the plan is built, before any unit
-//! starts, with the PATH and the other variables that host processes
+//! Each server is looked up while the first plan of a command is built, before
+//! any unit starts, and `looked_up` keeps it for the command's later plans. The
+//! lookup runs with the PATH and the other variables that host processes
 //! receive, in the checkout's directory, so a version manager such as mise
 //! picks the checkout's version. A server that is missing or older than its
 //! floor makes the plan unrunnable with its code, and so does a PostgreSQL
@@ -17,7 +18,7 @@
 //! process's, so a server that moves or changes version restarts the app
 //! at the next `up`, also when `brew upgrade` keeps its path.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use phase::{AppPlan, Probe, ProbeCheck, ProcessPlan, RunnerKind, Source, StopSignal};
@@ -30,19 +31,20 @@ use super::{
 };
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostServer};
-use crate::manifest::Manifest;
 use crate::runs::ProcessNote;
 use crate::service::native::{redis, smtp};
 use crate::service::{Backend, Extension, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
 mod aws;
 mod extensions;
+mod looked_up;
 mod mysql;
 mod postgres;
 #[cfg(test)]
 mod tests;
 
 pub(super) use aws::{aws_app, aws_server};
+pub(crate) use looked_up::LookedUp;
 pub(super) use mysql::mysql_app;
 pub(crate) use mysql::mysql_client;
 pub(super) use postgres::postgres_app;
@@ -97,16 +99,16 @@ pub(crate) struct Native {
 }
 
 impl Native {
-    /// Returns what a plan of `manifest` needs of the host and the service
-    /// data `data`: each server that its services need, looked up with the
-    /// environment of `caller` in `cwd`, and the secret that `data` holds.
-    pub(crate) fn of(
-        manifest: &Manifest,
+    /// Returns the server of each of `backends`, looked up with the
+    /// environment of `caller` in `cwd`, and which of `extensions` the
+    /// PostgreSQL lacks or has with a known fault. It holds no service data
+    /// and no secret, which [`Self::with_data`] adds.
+    fn servers(
+        backends: &BTreeSet<Backend>,
+        extensions: &BTreeSet<Extension>,
         caller: &CallerEnvironment,
         cwd: &Path,
-        data: Option<ServiceData>,
     ) -> Self {
-        let backends = manifest.backends();
         let env: Vec<(String, String)> = caller
             .inherited()
             .into_iter()
@@ -122,14 +124,9 @@ impl Native {
                 .contains(&backend)
                 .then(|| host_binary::find_in(server, &caller.path_dirs(), Some(&env), cwd))
         };
-        let needs_secret = backends.iter().any(Backend::has_secret);
-        let secret = data
-            .as_ref()
-            .filter(|_| needs_secret)
-            .and_then(|data| data.secret().ok().flatten());
         let postgres = look(Backend::Postgres);
         let looked = match &postgres {
-            Some(Ok(found)) => extensions::look(manifest, found, &env, cwd),
+            Some(Ok(found)) => extensions::look(extensions, found, &env, cwd),
             Some(Err(_)) | None => extensions::Looked::default(),
         };
         Self {
@@ -142,8 +139,36 @@ impl Native {
             mysql: look(Backend::Mysql),
             missing_extensions: looked.missing,
             outdated_extensions: looked.outdated,
+            data: None,
+            secret: None,
+        }
+    }
+
+    /// Reports whether no server that the plan looked for was refused.
+    fn refuses_none(&self) -> bool {
+        [
+            &self.postgres,
+            &self.redis,
+            &self.mailpit,
+            &self.aws,
+            &self.mysql,
+        ]
+        .into_iter()
+        .all(|lookup| !matches!(lookup, Some(Err(_))))
+    }
+
+    /// Returns these servers with the service data `data` and the secret that
+    /// it holds now, when one of `backends` has one.
+    fn with_data(self, backends: &BTreeSet<Backend>, data: Option<ServiceData>) -> Self {
+        let needs_secret = backends.iter().any(Backend::has_secret);
+        let secret = data
+            .as_ref()
+            .filter(|_| needs_secret)
+            .and_then(|data| data.secret().ok().flatten());
+        Self {
             data,
             secret,
+            ..self
         }
     }
 

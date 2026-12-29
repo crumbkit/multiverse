@@ -178,7 +178,9 @@ impl Runs {
             .flatten()
     }
 
-    /// Returns what the plan of `workspace`'s `manifest` is built from.
+    /// Returns what the plan of `workspace`'s `manifest` is built from. It
+    /// runs the version command of a service's program only when no earlier
+    /// plan of these runs found the program.
     fn inputs<'a>(
         &'a self,
         workspace: &'a Workspace,
@@ -199,7 +201,7 @@ impl Runs {
             urls: self.proxy_urls_of(workspace),
             read_starmaps: true,
             origins: phase_plan::origins(workspace, self.mirrors.as_deref()),
-            native: phase_plan::Native::of(
+            native: self.looked_up.native(
                 manifest,
                 &self.caller,
                 checkout(workspace),
