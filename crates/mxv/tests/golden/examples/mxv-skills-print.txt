@@ -22,8 +22,7 @@ repository. Each is a folder in the workspace. PATH can be
 To fix or review work already on origin, run
 `mxv new NAME --repo PATH --branch BRANCH`, or `--pr NUMBER` for a pull request.
 The clone is on that branch, and `git push` updates it. Finish a review
-workspace with `mxv archive NAME`; the sweep keeps one without commits
-of its own.
+workspace too; the sweep keeps one without commits of its own.
 
 `mxv up`, `mxv run`, `mxv exec`, `mxv status` and `mxv logs` act on the
 workspace that holds the current directory. Pass `-w NAME` elsewhere.
@@ -66,11 +65,10 @@ after they sign in. Only a person approves checks, at a terminal.
 ## Finish with a workspace
 
 Run `mxv down -w NAME && mxv archive NAME`, with no dry run first.
-`mxv restore NAME` brings back all but build output. When more would go, the
-archive changes nothing and asks: `--dry-run` then names it. Run it with `--yes`
-if that is only browser-test output, else ask the person.
-If it stops, run `mxv archive NAME` again. Use `mxv remove NAME` only for work
-to throw away.
+`mxv restore NAME` brings back all but build output. If more would go, archive
+changes nothing and asks: `--dry-run` names it. Pass `--yes` for only
+browser-test output, else ask a person. If it stops, repeat `mxv archive NAME`.
+Use `mxv remove NAME` only to delete work.
 
 ## Run heavy jobs through deadband
 
