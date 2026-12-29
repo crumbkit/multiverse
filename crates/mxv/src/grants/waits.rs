@@ -1,17 +1,17 @@
-//! What one set of repositories waits for: the permissions and the secrets
-//! that its units and tasks ask for and no person granted.
+//! What one repository waits for: the permissions and the secrets that its
+//! units and tasks ask for and no person granted. A workspace whose own units
+//! belong to no repository waits in the same way.
 
 use std::path::PathBuf;
 
-use multiverse::phase::{GrantPlace, Growth, WorkspaceId};
+use multiverse::phase::Growth;
 use multiverse::{
     AskedSecret, Error, GrantRepository, Manifest, Outside, PermissionAsk, Routine, Runs,
-    SecretAsk, Workspace, in_quotes,
+    SecretAsk, Workspace,
 };
 
-use super::entries::reads;
-use crate::failures::shown;
-use crate::run_failures::Partly;
+use crate::failures::MxvFailure;
+use crate::run_failures::{Partly, Unfinished};
 
 mod entry;
 
@@ -46,18 +46,16 @@ impl Asked {
     }
 }
 
-/// One set of repositories that waits, with the workspaces that wait on it.
-/// It holds at least one permission or one secret.
+/// One repository that waits, with the workspaces that wait on it. It holds at
+/// least one permission or one secret.
 #[derive(Debug)]
 pub(crate) struct Waits {
-    /// The repositories, whose grants the units share.
+    /// The repository, whose grant the units share.
     repository: GrantRepository,
     /// The permissions that the units of every listed workspace ask for.
     permissions: Option<PermissionAsk>,
-    /// The secrets that they ask for. An ask that names a unit from another
-    /// checkout than the same unit here stands beside it, because one request
-    /// names one checkout. Each read stands in one of them.
-    secrets: Vec<SecretAsk>,
+    /// The secrets that the units and tasks of every listed workspace ask for.
+    secrets: Option<SecretAsk>,
     /// The workspaces, in name order.
     pub(super) workspaces: Vec<String>,
     /// The entries of which a manifest that the command read, or the
@@ -75,55 +73,132 @@ pub(super) enum Approval<'a> {
     Secrets(&'a SecretAsk),
 }
 
-/// The grant that [`Waits::grant`] could not write.
+/// A yes to several repositories whose grants stopped at one of them.
 #[derive(Debug)]
-pub(crate) struct Unwritten {
-    /// What was granted before it, and what is left.
-    pub(crate) first: Box<Partly>,
+pub(crate) struct Stopped {
+    /// The repositories that were granted all that they wait for.
+    pub(super) granted: Vec<String>,
+    /// The others, the one whose grant stopped first.
+    pub(super) left: Vec<String>,
+    /// What was granted of the one whose grant stopped.
+    pub(super) first: Partly,
     /// Why.
-    pub(crate) error: Error,
+    pub(super) error: Error,
 }
 
-/// Adds `ask` to `asks`, each read of which stands in one of them: to the first
-/// one that takes it, or beside them.
-fn add(asks: &mut Vec<SecretAsk>, ask: SecretAsk) {
-    let mut held = asks.iter_mut();
-    let left = held.try_fold(ask, |ask, mine| mine.take_held(ask));
-    let Some(ask) = left else {
-        return;
-    };
-    if !asks.iter_mut().any(|mine| mine.merge(&ask)) {
-        asks.push(ask);
+impl From<Stopped> for Unfinished {
+    fn from(stopped: Stopped) -> Self {
+        Self {
+            error: MxvFailure::from(stopped.error),
+            granted: stopped.granted,
+            left: stopped.left,
+            first: stopped.first,
+        }
     }
 }
 
+/// Writes the grants of each of `repositories`, one after another, with exactly
+/// what they hold, which the question printed.
+///
+/// # Errors
+///
+/// Returns the first repository whose grant could not be written. The
+/// repositories before it are granted.
+pub(crate) fn grant(runs: &Runs, repositories: &[Waits]) -> Result<(), Stopped> {
+    grant_with(repositories, &mut |approval| match approval {
+        Approval::Permissions(ask) => runs.grant(ask),
+        Approval::Secrets(ask) => runs.grant_secrets(ask),
+    })
+}
+
+/// Passes each approval of `repositories` to `write`, as [`grant`] writes them:
+/// for each repository the permissions and then the secrets.
+///
+/// # Errors
+///
+/// Returns the first one that `write` refuses.
+pub(super) fn grant_with(
+    repositories: &[Waits],
+    write: &mut dyn FnMut(Approval<'_>) -> Result<(), Error>,
+) -> Result<(), Stopped> {
+    let names = |waits: &[Waits]| -> Vec<String> {
+        let names = waits.iter().map(Waits::repository);
+        names.map(str::to_owned).collect()
+    };
+    for (index, waits) in repositories.iter().enumerate() {
+        let (granted, left) = repositories.split_at(index);
+        let stopped = |first| {
+            move |error| Stopped {
+                granted: names(granted),
+                left: names(left),
+                first,
+                error,
+            }
+        };
+        if let Some(ask) = &waits.permissions {
+            write(Approval::Permissions(ask)).map_err(stopped(Partly::default()))?;
+        }
+        if let Some(ask) = &waits.secrets {
+            write(Approval::Secrets(ask)).map_err(stopped(Partly {
+                permissions: waits.permissions.is_some(),
+                secrets: true,
+            }))?;
+        }
+    }
+    Ok(())
+}
+
 impl Waits {
-    /// Returns what the units of `workspace`, whose stable id is `id`, wait
-    /// for: `permissions` and `secrets`, or `None` when there are none. `outside` are
-    /// the entries of which the workspace's manifest or the grant on disk runs a
-    /// unit outside the sandbox.
-    pub(crate) fn new(
+    /// Returns what the units and tasks of `workspace` wait for, by repository in
+    /// the order of a question: `permissions` and `secrets`. `outside` are the
+    /// entries of each repository of which the workspace's manifest or the grant
+    /// on disk runs a unit outside the sandbox.
+    pub(crate) fn of(
         workspace: &Workspace,
-        id: &WorkspaceId,
-        outside: Outside,
-        permissions: Option<PermissionAsk>,
+        permissions: Vec<PermissionAsk>,
         secrets: impl IntoIterator<Item = SecretAsk>,
-    ) -> Option<Self> {
-        let mut asks = Vec::new();
+        outside: &[(GrantRepository, Outside)],
+    ) -> Vec<Self> {
+        let mut all: Vec<Self> = Vec::new();
+        for ask in permissions {
+            let mut waits = Self::nothing(workspace, ask.grant_repository());
+            waits.permissions = Some(ask);
+            waits.add_to(&mut all);
+        }
         for ask in secrets {
-            add(&mut asks, ask);
+            let mut waits = Self::nothing(workspace, ask.grant_repository());
+            waits.secrets = Some(ask);
+            waits.add_to(&mut all);
         }
-        if permissions.is_none() && asks.is_empty() {
-            return None;
+        for waits in &mut all {
+            for (repository, outside) in outside {
+                waits.know(repository, outside);
+            }
         }
-        Some(Self {
-            repository: GrantRepository::with_id(workspace, id),
-            permissions,
-            secrets: asks,
+        all.sort_by(|left, right| left.repository.order().cmp(&right.repository.order()));
+        all
+    }
+
+    /// Returns `repository` of `workspace`, which waits for nothing yet.
+    fn nothing(workspace: &Workspace, repository: &GrantRepository) -> Self {
+        Self {
+            repository: repository.clone(),
+            permissions: None,
+            secrets: None,
             workspaces: vec![workspace.name.to_string()],
-            outside,
+            outside: Outside::default(),
             routine: Routine::default(),
-        })
+        }
+    }
+
+    /// Adds `self` to what the same repository waits for in `all`, or beside
+    /// them.
+    pub(super) fn add_to(self, all: &mut Vec<Self>) {
+        let mut listed = all.iter_mut();
+        match listed.find(|waits| waits.repository.same_grant(&self.repository)) {
+            Some(waits) => waits.merge(self),
+            None => all.push(self),
+        }
     }
 
     /// Returns what a command that mxv refuses waits for in `workspace`, whose
@@ -133,22 +208,15 @@ impl Waits {
         runs: &Runs,
         workspace: &Workspace,
         manifest: &Manifest,
-        permissions: PermissionAsk,
-        secrets: Option<SecretAsk>,
-    ) -> Self {
-        let repository = permissions.grant_repository();
-        Self {
-            outside: runs.outside(&repository, workspace, manifest),
-            repository,
-            permissions: Some(permissions),
-            secrets: secrets.into_iter().collect(),
-            workspaces: vec![workspace.name.to_string()],
-            routine: Routine::default(),
-        }
+        permissions: Vec<PermissionAsk>,
+        secrets: Vec<SecretAsk>,
+    ) -> Vec<Self> {
+        let outside = runs.outside(workspace, workspace.id.as_ref(), manifest);
+        Self::of(workspace, permissions, secrets, &outside)
     }
 
     /// Returns these waits with `routine`, the routine access of the units of
-    /// the same repositories, less what the waits name themselves.
+    /// the same repository, less what the waits name themselves.
     #[must_use]
     pub(crate) fn with_routine(mut self, routine: Routine) -> Self {
         self.routine = match &self.permissions {
@@ -158,30 +226,36 @@ impl Waits {
         self
     }
 
+    /// Returns these waits with the routine access that `routine` gives their
+    /// repository, as [`Waits::with_routine`] does.
+    pub(crate) fn with_routine_of(self, routine: &[(GrantRepository, Routine)]) -> Self {
+        let mut listed = routine.iter();
+        match listed.find(|(repository, _)| repository.same_grant(&self.repository)) {
+            Some((_, routine)) => self.with_routine(routine.clone()),
+            None => self,
+        }
+    }
+
     /// Returns the routine access of the units.
     pub(super) const fn routine(&self) -> &Routine {
         &self.routine
     }
 
-    /// Returns the repositories whose grants the units share.
+    /// Returns the repository whose grant the units share.
     pub(super) const fn grants(&self) -> &GrantRepository {
         &self.repository
     }
 
     /// Adds the entries `outside` of a workspace that the command read, when it
-    /// is of the same repositories. The workspace may wait for nothing itself.
+    /// contains the same repository. The workspace may wait for nothing itself.
     pub(super) fn know(&mut self, repository: &GrantRepository, outside: &Outside) {
         if self.repository.same_grant(repository) {
             self.outside.extend(outside.clone());
         }
     }
 
-    /// Adds what `other` waits for when it is of the same repositories, and
-    /// returns `other` when it is not.
-    pub(super) fn merge(&mut self, other: Self) -> Option<Self> {
-        if !self.repository.same_grant(&other.repository) {
-            return Some(other);
-        }
+    /// Adds what `other` of the same repository waits for.
+    fn merge(&mut self, other: Self) {
         match (&mut self.permissions, other.permissions) {
             (Some(mine), Some(theirs)) => {
                 mine.merge(&theirs);
@@ -189,22 +263,42 @@ impl Waits {
             (mine @ None, theirs) => *mine = theirs,
             (Some(_), None) => {}
         }
-        for ask in other.secrets {
-            add(&mut self.secrets, ask);
+        match (&mut self.secrets, other.secrets) {
+            (Some(mine), Some(theirs)) => {
+                mine.merge(&theirs);
+            }
+            (mine @ None, theirs) => *mine = theirs,
+            (Some(_), None) => {}
         }
-        self.workspaces.extend(other.workspaces);
+        for workspace in other.workspaces {
+            if !self.workspaces.contains(&workspace) {
+                self.workspaces.push(workspace);
+            }
+        }
         self.outside.extend(other.outside);
-        None
     }
 
-    /// Returns the repositories' name, such as `shop+billing`.
+    /// Returns the repository's name, such as `shop`.
     pub(crate) fn repository(&self) -> &str {
         self.repository.repository()
     }
 
-    /// Returns the source directories of the repositories, sorted.
+    /// Returns the source directory of the repository, or the stable id of a
+    /// workspace.
     pub(crate) fn paths(&self) -> &[PathBuf] {
         self.repository.paths()
+    }
+
+    /// Reports whether the waits are of a workspace's own units and tasks, which
+    /// belong to no repository.
+    pub(crate) const fn is_workspace(&self) -> bool {
+        self.repository.is_workspace()
+    }
+
+    /// Returns the repository's name in quotation marks, told apart from another
+    /// one of `all` with the same name.
+    pub(crate) fn named_among(&self, all: &[Self]) -> String {
+        super::named_apart(&self.repository, all.iter().map(Self::grants))
     }
 
     /// Returns the permissions that the units ask for.
@@ -230,109 +324,34 @@ impl Waits {
     /// Reports whether a unit that the approval of `asked` covers runs outside
     /// the sandbox, as [`Waits::runs_outside`] says. A task always does.
     pub(super) fn reads_outside(&self, asked: &AskedSecret) -> bool {
-        match asked.consumer.unit() {
-            Some(unit) => self.runs_outside(unit, asked.from.as_ref()),
-            None => true,
-        }
+        asked
+            .consumer
+            .unit()
+            .is_none_or(|unit| self.runs_outside(unit))
     }
 
     /// Reports whether any unit that mxv knows of and that the entry of `unit`
-    /// and `from` covers runs outside the sandbox: in a manifest that the
+    /// covers runs outside the sandbox: in a manifest that the
     /// command read, by the permissions that this list holds, or by the
     /// permission grant on disk. Each place that prints the mark reads it here.
-    fn runs_outside(&self, unit: &str, from: Option<&GrantPlace>) -> bool {
-        self.outside.covers(unit, from) || self.leaves(unit, from)
+    fn runs_outside(&self, unit: &str) -> bool {
+        self.outside.covers(unit) || self.leaves(unit)
     }
 
     /// Reports whether a yes to this list lets the unit of the entry of `unit`
-    /// and `from` run outside the sandbox.
-    fn leaves(&self, unit: &str, from: Option<&GrantPlace>) -> bool {
+    /// run outside the sandbox.
+    fn leaves(&self, unit: &str) -> bool {
         let asked = self.permissions.iter().flat_map(PermissionAsk::units);
         let mut asked = asked.filter(|asked| asked.outside);
-        asked.any(|asked| asked.unit == unit && asked.from.as_ref() == from)
+        asked.any(|asked| asked.unit == unit)
     }
 
     /// Returns what the units ask for.
     pub(super) const fn asked(&self) -> Asked {
-        match (&self.permissions, self.secrets.is_empty()) {
-            (Some(_), true) => Asked::Permissions,
-            (Some(_), false) => Asked::Both,
+        match (&self.permissions, &self.secrets) {
+            (Some(_), None) => Asked::Permissions,
+            (Some(_), Some(_)) => Asked::Both,
             (None, _) => Asked::Secrets,
         }
-    }
-
-    /// Writes the permission grant and then the secret grant of the
-    /// repositories, with exactly what they hold, which the question printed.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first grant that could not be written. The grants before
-    /// it are written.
-    pub(crate) fn grant(&self, runs: &Runs) -> Result<(), Unwritten> {
-        self.grant_with(&mut |approval| match approval {
-            Approval::Permissions(ask) => runs.grant(ask),
-            Approval::Secrets(ask) => runs.grant_secrets(ask),
-        })
-    }
-
-    /// Passes each approval to `write`, as [`Waits::grant`] writes them.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first one that `write` refuses.
-    pub(super) fn grant_with(
-        &self,
-        write: &mut dyn FnMut(Approval<'_>) -> Result<(), Error>,
-    ) -> Result<(), Unwritten> {
-        let mut written: usize = 0;
-        if let Some(ask) = &self.permissions {
-            write(Approval::Permissions(ask)).map_err(|error| Unwritten {
-                first: Box::default(),
-                error,
-            })?;
-        }
-        for ask in &self.secrets {
-            write(Approval::Secrets(ask)).map_err(|error| Unwritten {
-                first: Box::new(self.partly(written)),
-                error,
-            })?;
-            written = written.saturating_add(ask.secrets().len());
-        }
-        Ok(())
-    }
-
-    /// Returns what was granted once the permissions and the first `written`
-    /// secrets were, and what is left.
-    fn partly(&self, written: usize) -> Partly {
-        let mut granted = Vec::new();
-        let mut left = Vec::new();
-        for (index, asked) in self.secrets().enumerate() {
-            // Two units of one name can read one variable, each from a file of
-            // its own, and only the file then tells them apart.
-            let words = self.reads_words(asked);
-            let same = self.secrets().filter(|one| self.reads_words(one) == words);
-            let words = if same.count() > 1 {
-                format!("{words}, as {} says", in_quotes(&shown(&asked.file)))
-            } else {
-                words
-            };
-            if index < written {
-                granted.push((words, self.reads_outside(asked)));
-            } else {
-                left.push((words, self.reads_outside(asked)));
-            }
-        }
-        Partly {
-            permissions: self.permissions.is_some(),
-            granted,
-            left,
-        }
-    }
-
-    /// Returns the unit and the variable of `asked`, as the line of the
-    /// question names them, without the reference.
-    fn reads_words(&self, asked: &AskedSecret) -> String {
-        let outside = self.reads_outside(asked);
-        format!("{} {}", reads(asked, outside), asked.variable)
     }
 }

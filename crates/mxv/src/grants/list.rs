@@ -1,6 +1,7 @@
 //! The result of `mxv grant`: the repositories that wait, or that it
 //! granted, as a document and as text.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use multiverse::{AskedSecret, GrantRepository};
@@ -10,7 +11,7 @@ use serde::Serialize;
 use super::entries::Entries;
 use super::waiting::{Known, Skipped, Waiting};
 use super::waits::Waits;
-use super::{Selected, details, named_apart, workspaces_noun};
+use super::{Selected, counts, details, named_apart, workspaces_noun};
 use crate::archive::counted;
 use crate::failures::shown;
 
@@ -112,6 +113,10 @@ pub(super) struct RepositoryRow {
     /// repository of the list has the same name.
     #[serde(skip)]
     head: String,
+    /// Whether the row is of a workspace's own units, which belong to no
+    /// repository.
+    #[serde(skip)]
+    of_workspace: bool,
     /// The lines that the text prints for the units.
     #[serde(skip)]
     lines: Vec<String>,
@@ -202,6 +207,7 @@ impl GrantList {
                         let row = |asked| SecretRow::of(asked, waits.reads_outside(asked));
                         waits.secrets().map(row).collect()
                     },
+                    of_workspace: waits.is_workspace(),
                     workspaces: waits.workspaces,
                     head,
                     lines,
@@ -217,6 +223,11 @@ impl GrantList {
     pub(super) const fn showing(mut self, routine_as: RoutineAs) -> Self {
         self.routine_as = routine_as;
         self
+    }
+
+    /// Returns the number of repositories and of workspaces of the list in words.
+    fn counted(&self) -> String {
+        counts(self.repositories.iter().map(|row| row.of_workspace))
     }
 
     /// Reports whether the text prints every detail.
@@ -250,13 +261,17 @@ impl GrantList {
             return writeln!(formatter, "{}", self.details.join("\n\n"));
         }
         for row in &self.repositories {
-            writeln!(
-                formatter,
-                "  {}, {} {}",
-                row.head,
-                workspaces_noun(row.workspaces.len()),
-                row.workspaces.join(", ")
-            )?;
+            if row.of_workspace {
+                writeln!(formatter, "  {}", row.head)?;
+            } else {
+                writeln!(
+                    formatter,
+                    "  {}, {} {}",
+                    row.head,
+                    workspaces_noun(row.workspaces.len()),
+                    row.workspaces.join(", ")
+                )?;
+            }
             for line in &row.lines {
                 writeln!(formatter, "    {line}")?;
             }
@@ -312,9 +327,7 @@ fn every_detail(waiting: &Waiting) -> Vec<String> {
             blocks.push((repository, block));
         }
     }
-    blocks.sort_by(|(left, _), (right, _)| {
-        (left.repository(), left.paths()).cmp(&(right.repository(), right.paths()))
-    });
+    blocks.sort_by(|(left, _), (right, _)| left.order().cmp(&right.order()));
     blocks.into_iter().map(|(_, block)| block).collect()
 }
 
@@ -349,27 +362,24 @@ impl fmt::Display for GrantList {
             }
             (true, 1) => write!(
                 formatter,
-                "Granted 1 repository. `mxv up -w <name>` starts each of its workspaces without asking."
+                "Granted {}. `mxv up -w <name>` starts each of its workspaces without asking.",
+                self.counted()
             ),
-            (true, count) => write!(
+            (true, _) => write!(
                 formatter,
-                "Granted {count} repositories. `mxv up -w <name>` starts each workspace without asking."
+                "Granted {}. `mxv up -w <name>` starts each workspace without asking.",
+                self.counted()
             ),
             (false, count) => {
-                let workspaces: usize = self
-                    .repositories
-                    .iter()
-                    .map(|row| row.workspaces.len())
-                    .sum();
-                let (noun, verb) = if count == 1 {
-                    ("repository", "waits")
-                } else {
-                    ("repositories", "wait")
-                };
+                // One workspace can wait on several repositories.
+                let workspaces = self.repositories.iter().flat_map(|row| &row.workspaces);
+                let workspaces = workspaces.collect::<BTreeSet<_>>().len();
+                let waiting = self.counted();
+                let verb = if count == 1 { "waits" } else { "wait" };
                 let spaces = workspaces_noun(workspaces);
                 writeln!(
                     formatter,
-                    "{count} {noun} {verb} for a person's grant ({workspaces} {spaces}):\n"
+                    "{waiting} {verb} for a person's grant ({workspaces} {spaces}):\n"
                 )?;
                 self.fmt_repositories(formatter)?;
                 if let (false, Some(words)) = (self.is_verbose(), self.routine_words()) {

@@ -38,7 +38,7 @@ use crate::preflight::ApprovalsBusy;
 use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{
-    GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, RunFailure, Unfinished,
+    Asking, GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, RunFailure, Unfinished,
 };
 
 /// A name with a line feed, a line separator, two format characters, a
@@ -137,7 +137,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         structs {
             Unreachable { origin, consumer, need, reason = told(), address_unknown = false, given = given(&["--needed"]) }
             SharedFolder { folder, first, second, repo = Some(unusual()), given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
-            Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] } }
+            Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, secrets: true } }
             StartFailure { index = 0, origin = none(), reason = named(UNUSUAL), given = given_new(&["--repo", UNUSUAL]) }
             NoTable { origin, commit = made("0123"), empty = false, given = given_listed(&[UNUSUAL], &[]) }
             ListedFolder { refused = MxvFailure::BadFolder { folder: unusual(), reason: told() }, index = 0, given = given_listed(&[UNUSUAL], &[]) }
@@ -180,7 +180,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
             Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned(), mise_task = None }
-            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], lacking = Box::new(Lacking { lines: vec![told()], asks: vec![told()], secrets: vec![told()] }), declined = false, units = vec![checked::<AppName>()], restart = false }
+            PermissionsNotGranted { workspace: WorkspaceName, asking = vec![Asking { name: unusual(), paths: vec![unusual()], workspace: false }, Asking { name: unusual(), paths: Vec::new(), workspace: true }], lacking = Box::new(Lacking { lines: vec![told()], asks: vec![told()], secrets: vec![told()] }), declined = false, units = vec![checked::<AppName>()], restart = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
             Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { error, workspace }
             ; VolumeRenamed { workspace, volumes, given } ; Secret { workspace, failure }
@@ -209,7 +209,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         GrantFailure {
             NeedsPerson { repositories = vec![unusual()], asked = Asked::Both, call = GrantCall::All }
             Declined { repositories = vec![unusual()], asked = Asked::Secrets, call = GrantCall::All }
-            Busy { granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] }, path, call = GrantCall::All }
+            Busy { granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, secrets: true }, path, call = GrantCall::All }
         }
         NeededFolder {
             Checkout { repository, repo = Some(unusual()), folder, given = given(&["--needed"]) }

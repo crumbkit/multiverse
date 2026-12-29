@@ -51,7 +51,6 @@ pub use build::{
 pub(crate) use exec::AI_AGENT;
 pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 pub(crate) use forget::Forgotten;
-use grants::grant_scope;
 pub use grants::{
     Access, AskedUnit, AskedWrite, GrantRepository, Granting, Outside, PermissionAsk, Routine,
     WriteReason,

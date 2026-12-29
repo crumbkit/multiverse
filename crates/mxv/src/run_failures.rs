@@ -27,7 +27,8 @@ pub use codes::{
     TASK_AMBIGUOUS, TASK_UNKNOWN, VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
     WORKSPACE_VOLUMES,
 };
-pub(crate) use grants::{GrantCall, GrantFailure, Lacking, RevokeFailure, Start};
+pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
+pub(crate) use lacking::{Asking, Lacking, Start};
 use secrets::Withheld;
 
 mod binds;
@@ -35,6 +36,7 @@ mod codes;
 mod fields;
 mod grants;
 pub(crate) mod hints;
+mod lacking;
 mod manifest;
 mod message;
 mod ready;
@@ -254,10 +256,9 @@ pub(crate) enum RunFailure {
     PermissionsNotGranted {
         /// The workspace's name.
         workspace: String,
-        /// The repository's name, such as its folder.
-        repository: String,
-        /// The repository's source directories.
-        paths: Vec<PathBuf>,
+        /// The repositories that ask, and the workspace when units that belong to
+        /// no repository do.
+        asking: Vec<Asking>,
         /// What no person granted, boxed so that the failure stays small.
         lacking: Box<Lacking>,
         /// Whether a person at a terminal answered something other than

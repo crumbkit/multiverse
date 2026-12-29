@@ -1,19 +1,21 @@
 //! The verb `revoke` and its result.
 //!
-//! `mxv revoke` removes the permission grant and the secret grant of a
-//! workspace's current set of checkouts after a question that `--yes`
-//! answers, so an agent can revoke but never grant.
+//! `mxv revoke` removes the permission grant and the secret grant of each
+//! repository of a workspace, in every workspace that contains the repository,
+//! after a question that `--yes` answers, so an agent can revoke but never
+//! grant.
 
 use std::fmt;
 use std::process::ExitCode;
 
 use clap::Args;
 use crumbkit::{Document, Prose, Run, Yes};
+use multiverse::phase::Revoked;
 use multiverse::{Error, GrantRepository, Runs, Store, WorkspaceName};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::{and_list, in_quotes};
+use super::{and_list, called, in_quotes, named_apart};
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, shown};
 use crate::run_failures::RevokeFailure;
@@ -50,8 +52,8 @@ pub(crate) fn finish_revoke(
     crumbkit::finish(output, REVOKE, result)
 }
 
-/// Removes the permission grant and the secret grant of the current set of
-/// checkouts of each workspace that `args` names, after the person
+/// Removes the permission grant and the secret grant of each repository of each
+/// workspace that `args` names, and the workspace's own, after the person
 /// confirms or with `--yes`. When none of them holds a grant, it asks
 /// nothing. Units that run keep running.
 ///
@@ -82,6 +84,25 @@ pub(crate) fn revoke(
     )
 }
 
+/// A repository whose grants a run revokes, or a workspace.
+struct Target {
+    /// The repository.
+    repository: GrantRepository,
+    /// The named workspaces that contain it.
+    workspaces: Vec<String>,
+    /// The grants that it held before the run removed any. A combined file of an
+    /// earlier mxv can hold the grants of several repositories, and the first of
+    /// them removes it.
+    held: Revoked,
+}
+
+impl Target {
+    /// Reports whether the repository held a grant.
+    const fn holds(&self) -> bool {
+        self.held.permissions || self.held.secrets
+    }
+}
+
 /// Revokes the grants of the repositories of the workspaces `names`, after
 /// `confirm` accepts the question. When none of those repositories holds a
 /// grant, it asks nothing and removes nothing.
@@ -97,7 +118,7 @@ pub(super) fn revoke_with(
     store: &Store,
     names: &[WorkspaceName],
 ) -> Result<Prose<RevokeList>, crumbkit::Error> {
-    let mut targets: Vec<(GrantRepository, Vec<String>)> = Vec::new();
+    let mut targets: Vec<Target> = Vec::new();
     for name in names {
         let workspace =
             store
@@ -106,62 +127,58 @@ pub(super) fn revoke_with(
                 .ok_or_else(|| MxvFailure::NotFound {
                     name: name.to_string(),
                 })?;
-        // A workspace without a checkout and without a stable id has no
-        // grant to remove.
-        let Some(repository) = GrantRepository::of(&workspace) else {
-            continue;
-        };
-        match targets
-            .iter_mut()
-            .find(|(target, _)| target.same_grant(&repository))
-        {
-            Some((_, workspaces)) => {
-                if !workspaces.contains(&name.to_string()) {
-                    workspaces.push(name.to_string());
+        for repository in GrantRepository::of(&workspace) {
+            let mut listed = targets.iter_mut();
+            if let Some(target) = listed.find(|target| target.repository.same_grant(&repository)) {
+                if !target.workspaces.contains(&name.to_string()) {
+                    target.workspaces.push(name.to_string());
                 }
+                continue;
             }
-            None => targets.push((repository, vec![name.to_string()])),
+            let target = Target {
+                held: runs.held(&repository),
+                repository,
+                workspaces: vec![name.to_string()],
+            };
+            // Few workspaces hold a grant of their own, so one without it is
+            // not worth a line.
+            if target.holds() || !target.repository.is_workspace() {
+                targets.push(target);
+            }
         }
     }
     // Nothing to remove needs no question. A grant written after this
     // check is left, and the report says the repository held none.
-    if !targets.iter().any(|(repository, _)| runs.holds(repository)) {
+    if !targets.iter().any(Target::holds) {
+        let rows = targets.into_iter().map(RevokedRow::of);
         return Ok(Prose::new(RevokeList {
-            repositories: targets
-                .into_iter()
-                .map(|(repository, workspaces)| {
-                    RevokedRow::of(&repository, workspaces, false, false)
-                })
-                .collect(),
+            repositories: rows.collect(),
         }));
     }
     confirm(&revoke_question(&targets))?;
     let mut repositories = Vec::new();
     let mut rest = targets.into_iter();
-    while let Some((repository, workspaces)) = rest.next() {
-        match runs.revoke(&repository) {
-            Ok(revoked) => repositories.push(RevokedRow::of(
-                &repository,
-                workspaces,
-                revoked.permissions,
-                revoked.secrets,
-            )),
+    while let Some(mut target) = rest.next() {
+        match runs.revoke(&target.repository) {
+            Ok(revoked) => {
+                target.held.permissions |= revoked.permissions;
+                target.held.secrets |= revoked.secrets;
+                repositories.push(RevokedRow::of(target));
+            }
             Err(Error::GrantsBusy { path }) => {
-                let left: Vec<(GrantRepository, Vec<String>)> =
-                    std::iter::once((repository, workspaces))
-                        .chain(rest)
-                        .collect();
+                let left: Vec<Target> = std::iter::once(target).chain(rest).collect();
+                let mut workspaces: Vec<String> = Vec::new();
+                for name in left.iter().flat_map(|target| &target.workspaces) {
+                    if !workspaces.contains(name) {
+                        workspaces.push(name.clone());
+                    }
+                }
+                let name = |target: &Target| target.repository.repository().to_owned();
                 return Err(RevokeFailure::Busy {
                     revoked: repositories.into_iter().map(|row| row.repository).collect(),
-                    left: left
-                        .iter()
-                        .map(|(repository, _)| repository.repository().to_owned())
-                        .collect(),
+                    left: left.iter().map(name).collect(),
                     path,
-                    workspaces: left
-                        .into_iter()
-                        .flat_map(|(_, workspaces)| workspaces)
-                        .collect(),
+                    workspaces,
                 }
                 .into());
             }
@@ -173,44 +190,62 @@ pub(super) fn revoke_with(
 
 /// Returns the question that asks a person to revoke the grants of
 /// `targets`, without the `[y/N]` that `confirm` adds.
-fn revoke_question(targets: &[(GrantRepository, Vec<String>)]) -> String {
+fn revoke_question(targets: &[Target]) -> String {
     let after = "Units that run keep running; the next `mxv up` or `mxv restart` asks again, except for routine access, which needs no yes.";
-    match targets {
-        [(repository, workspaces)] => {
-            let noun = if workspaces.len() == 1 {
-                "workspace"
-            } else {
-                "workspaces"
-            };
-            format!(
-                "Revoke what a person granted the repository {} ({})?\nIt covers the {noun} {}. {after}\nRevoke it?",
-                in_quotes(repository.repository()),
-                repository
-                    .paths()
-                    .iter()
-                    .map(|path| in_quotes(&shown(path)))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                and_list(workspaces)
+    if let [target] = targets {
+        let name = in_quotes(target.repository.repository());
+        let (of, covers) = if target.repository.is_workspace() {
+            (
+                format!("the workspace {name}"),
+                "This covers this workspace only.".to_owned(),
             )
-        }
-        targets => {
-            let mut text = format!(
-                "Revoke what a person granted these {} repositories?\n",
-                targets.len()
-            );
-            for (repository, workspaces) in targets {
-                text.push_str(&format!(
-                    "  {}, for {}\n",
-                    in_quotes(repository.repository()),
-                    and_list(workspaces)
-                ));
-            }
-            text.push_str(after);
-            text.push_str("\nRevoke them?");
-            text
-        }
+        } else {
+            let paths = target.repository.paths().iter();
+            let paths: Vec<String> = paths.map(|path| in_quotes(&shown(path))).collect();
+            (
+                format!("the repository {name} ({})", paths.join(", ")),
+                format!(
+                    "This covers every workspace that contains it, not only {}.",
+                    and_list(&target.workspaces)
+                ),
+            )
+        };
+        return format!("Revoke what a person granted {of}?\n{covers} {after}\nRevoke it?");
     }
+    let own = targets.iter();
+    let own = own
+        .filter(|target| target.repository.is_workspace())
+        .count();
+    let these = |count: usize, one: &str, many: &str| match count {
+        0 => None,
+        1 => Some(format!("this {one}")),
+        count => Some(format!("these {count} {many}")),
+    };
+    let repositories = these(
+        targets.len().saturating_sub(own),
+        "repository",
+        "repositories",
+    );
+    let workspaces = these(own, "workspace", "workspaces");
+    let covers = match (&repositories, &workspaces) {
+        (Some(_), None) => "This covers every workspace that contains one of them.",
+        (Some(_), Some(_)) => {
+            "This covers every workspace that contains one of them. For a workspace, it covers that workspace only."
+        }
+        (None, _) => "This covers these workspaces only.",
+    };
+    let of: Vec<String> = repositories.into_iter().chain(workspaces).collect();
+    let mut text = format!("Revoke what a person granted {}?\n", and_list(&of));
+    for target in targets {
+        let all = targets.iter().map(|target| &target.repository);
+        let name = named_apart(&target.repository, all);
+        text.push_str(&if target.repository.is_workspace() {
+            format!("  {name}\n")
+        } else {
+            format!("  {name}, for {}\n", and_list(&target.workspaces))
+        });
+    }
+    format!("{text}{covers} {after}\nRevoke them?")
 }
 
 /// What `mxv revoke` removed.
@@ -233,23 +268,22 @@ struct RevokedRow {
     permissions: bool,
     /// Whether the run removed a secret grant.
     secrets: bool,
+    /// How the text names the repository.
+    #[serde(skip)]
+    name: String,
 }
 
 impl RevokedRow {
-    /// Returns the row of `repository` and its named `workspaces`, with
-    /// whether the run removed its permission grant and its secret grant.
-    fn of(
-        repository: &GrantRepository,
-        workspaces: Vec<String>,
-        permissions: bool,
-        secrets: bool,
-    ) -> Self {
+    /// Returns the row of `target`, whose grants the run removed.
+    fn of(target: Target) -> Self {
+        let paths = target.repository.paths().iter();
         Self {
-            repository: repository.repository().to_owned(),
-            paths: repository.paths().iter().map(|path| shown(path)).collect(),
-            workspaces,
-            permissions,
-            secrets,
+            repository: target.repository.repository().to_owned(),
+            paths: paths.map(|path| shown(path)).collect(),
+            permissions: target.held.permissions,
+            secrets: target.held.secrets,
+            name: called(&target.repository, &|name| in_quotes(name)),
+            workspaces: target.workspaces,
         }
     }
 }
@@ -262,7 +296,7 @@ impl fmt::Display for RevokeList {
         }
         let mut lines = Vec::new();
         for row in &self.repositories {
-            let name = in_quotes(&row.repository);
+            let name = &row.name;
             lines.push(match (row.permissions, row.secrets) {
                 (true, true) => {
                     format!("Revoked the permission grant and the secret grant of {name}.")

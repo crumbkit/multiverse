@@ -1,7 +1,6 @@
-//! The failures of the grant of wider permissions: the refusal of `mxv up`
-//! and `mxv restart`, which [`RunFailure::PermissionsNotGranted`] holds,
-//! the failures of `mxv grant`, which grants many repositories at one
-//! yes, and the failure of `mxv revoke`.
+//! The failures of `mxv grant`, which grants many repositories at one yes, and
+//! the failure of `mxv revoke`. [`lacking`](super::lacking) holds the refusal of
+//! `mxv up` and `mxv restart`.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -9,95 +8,11 @@ use std::path::PathBuf;
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 
 use super::unfinished::{Partly, list_left, parts};
-use super::{PERMISSIONS_NOT_GRANTED, RunFailure, SECRET_NOT_GRANTED};
+use super::{PERMISSIONS_NOT_GRANTED, SECRET_NOT_GRANTED};
 use crate::caller::grant_allows;
 use crate::failures::{GRANTS_BUSY, shown};
-use crate::grants::{Asked, Waits, in_quotes};
-use crate::processes::before_builds::wanted;
+use crate::grants::Asked;
 use crate::question::seen;
-
-/// The command that a person runs to grant what units ask for: the `mxv up`
-/// or `mxv restart` of the caller.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Start<'a> {
-    /// The units that the caller named, or none for all of them.
-    pub(crate) units: &'a [String],
-    /// Whether the caller ran `mxv restart`.
-    pub(crate) restart: bool,
-}
-
-/// What the units of a refused command need and no person granted.
-#[derive(Debug)]
-pub(crate) struct Lacking {
-    /// One short line for each thing that no person granted, as the question
-    /// prints them, which the message holds.
-    pub(crate) lines: Vec<String>,
-    /// One sentence for each unit that asks for more permissions, in plain
-    /// words.
-    pub(crate) asks: Vec<String>,
-    /// One text for each secret of the same units that no person approved
-    /// either, with the unit, the variable and where the value comes from.
-    pub(crate) secrets: Vec<String>,
-}
-
-impl RunFailure {
-    /// Returns the failure of the workspace `workspace`, whose units wait for
-    /// the permissions and secrets of `waits`, which no person granted.
-    /// `declined` says that
-    /// a person at a terminal answered something other than yes, and
-    /// `start` is the command that asks again. The person who declined read the
-    /// secrets in the question, so the failure names none then.
-    pub(crate) fn not_granted(
-        workspace: &str,
-        waits: &Waits,
-        declined: bool,
-        start: Start<'_>,
-    ) -> Self {
-        Self::PermissionsNotGranted {
-            workspace: workspace.to_owned(),
-            repository: waits.repository().to_owned(),
-            paths: waits.paths().to_vec(),
-            lacking: Box::new(Lacking {
-                lines: waits.lines(),
-                asks: waits.sentences(),
-                secrets: waits
-                    .secrets()
-                    .filter(|_| !declined)
-                    .map(|asked| format!("{} reads {}", asked.consumer, wanted(asked)))
-                    .collect(),
-            }),
-            declined,
-            units: start.units.to_vec(),
-            restart: start.restart,
-        }
-    }
-}
-
-/// Writes the message of [`RunFailure::PermissionsNotGranted`].
-pub(super) fn fmt_not_granted(
-    formatter: &mut fmt::Formatter<'_>,
-    repository: &str,
-    paths: &[PathBuf],
-    lacking: &Lacking,
-    declined: bool,
-) -> fmt::Result {
-    let repository = in_quotes(repository);
-    let paths: Vec<String> = paths.iter().map(|path| seen(path)).collect();
-    if declined {
-        write!(
-            formatter,
-            "the answer was not yes, so mxv granted nothing to the repository {repository} ({}) and started, stopped and ran nothing",
-            paths.join(", ")
-        )
-    } else {
-        write!(
-            formatter,
-            "the repository {repository} ({}) asks for access that only a person can grant, so mxv started, stopped and ran nothing: {}",
-            paths.join(", "),
-            crate::question::joined(&lacking.lines, "; ")
-        )
-    }
-}
 
 /// The workspaces that a run of `mxv grant` named, which its recovery runs
 /// again: every live workspace, or the named ones.
@@ -208,7 +123,7 @@ impl fmt::Display for GrantFailure {
                 path,
                 ..
             } => {
-                let (done, not) = parts(granted, left, first);
+                let (done, not) = parts(granted, left, *first);
                 write!(
                     formatter,
                     "another grant held the lock {} for the whole wait, so mxv granted {done} and not {not}",

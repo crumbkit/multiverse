@@ -47,8 +47,7 @@ pub struct TaskConsumer {
 impl TaskConsumer {
     /// Returns the task `name` of the checkout in the folder `checkout`, or of
     /// the workspace manifest when it is `None`. `several` says that the
-    /// workspace has several checkouts, and `shared` that another one of them is
-    /// of the same repository, whose entries name the same source.
+    /// workspace has several checkouts.
     ///
     /// # Errors
     ///
@@ -58,10 +57,8 @@ impl TaskConsumer {
         name: TaskName,
         checkout: Option<String>,
         several: bool,
-        shared: bool,
     ) -> Result<Self, Unrunnable> {
-        let folder = checkout.as_deref().filter(|_| shared);
-        let entry = task_app_name(&name, folder)?;
+        let entry = task_app_name(&name)?;
         Ok(Self {
             name,
             checkout,
@@ -136,6 +133,13 @@ impl Consumer {
         }
     }
 
+    /// Reports whether one approval covers this and `other`, both of one
+    /// repository: their entries have the same name.
+    #[must_use]
+    pub fn same_entry(&self, other: &Self) -> bool {
+        self.entry() == other.entry()
+    }
+
     /// Returns it for a sentence, such as `the unit api` or `the task report`.
     #[must_use]
     pub fn described(&self) -> String {
@@ -170,21 +174,18 @@ impl fmt::Display for TaskConsumer {
 /// name that phase does not take, with an upper-case letter or too long, is
 /// written in lower case and cut, and then gets [`DIGITS`] hex digits of its
 /// SHA-256. So does a name that ends as such a name does, so that it is none
-/// of another task, and the task of a checkout in the folder `folder`, which
-/// the digits then cover too.
-fn task_app_name(task: &TaskName, folder: Option<&str>) -> Result<AppName, Unrunnable> {
+/// of another task. The checkout's folder has no part in it, because an approval
+/// belongs to the repository, whatever folder a workspace gives its checkout.
+fn task_app_name(task: &TaskName) -> Result<AppName, Unrunnable> {
     let name = task.as_str();
     let plain = format!("{TASK_APP}-{name}");
-    let changed = folder.is_some()
-        || plain.len() > MOST_NAME_BYTES
+    let changed = plain.len() > MOST_NAME_BYTES
         || name.chars().any(|letter| letter.is_ascii_uppercase())
         || ends_in_digits(name);
     if !changed {
         return app_name(&plain);
     }
-    // No task's name holds a slash, so no folder makes another task's text.
-    let hashed = folder.map_or_else(|| name.to_owned(), |folder| format!("{folder}/{name}"));
-    let digest = Sha256::digest(hashed.as_bytes());
+    let digest = Sha256::digest(name.as_bytes());
     let digits: String = digest
         .iter()
         .take(DIGITS / 2)
@@ -210,10 +211,10 @@ mod tests {
     use crate::manifest::TaskName;
 
     /// Returns the name of the entries of the task `name` in the folder
-    /// `folder` of a workspace whose checkouts are of one repository.
+    /// `folder` of a workspace with several checkouts.
     fn entry(name: &str, folder: Option<&str>) -> String {
         let name = TaskName::new(name).unwrap();
-        let task = TaskConsumer::new(name, folder.map(str::to_owned), true, true).unwrap();
+        let task = TaskConsumer::new(name, folder.map(str::to_owned), true).unwrap();
         Consumer::Task(Box::new(task)).entry().to_owned()
     }
 
@@ -234,12 +235,13 @@ mod tests {
         // A task that is named as another task's entry has another entry.
         let taken = upper.strip_prefix("mxv-task-").unwrap();
         names.push(taken);
-        let mut entries: BTreeSet<String> = names.iter().map(|name| entry(name, None)).collect();
+        let entries: BTreeSet<String> = names.iter().map(|name| entry(name, None)).collect();
         assert!(entries.iter().all(|entry| entry.len() <= 64), "{entries:?}");
         assert_eq!(entries.len(), names.len(), "{entries:?}");
 
+        // The approval is the repository's in every folder.
         for folder in ["app", "second", "App"] {
-            assert!(entries.insert(entry("report", Some(folder))), "{folder}");
+            assert_eq!(entry("report", Some(folder)), "mxv-task-report", "{folder}");
         }
     }
 
@@ -247,8 +249,7 @@ mod tests {
     fn a_task_names_its_file_only_among_several_checkouts() {
         let task = |checkout: Option<&str>, several: bool| {
             let name = TaskName::new("report").unwrap();
-            let task =
-                TaskConsumer::new(name, checkout.map(str::to_owned), several, false).unwrap();
+            let task = TaskConsumer::new(name, checkout.map(str::to_owned), several).unwrap();
             Consumer::Task(Box::new(task))
         };
         assert_eq!(task(Some("app"), false).described(), "the task report");

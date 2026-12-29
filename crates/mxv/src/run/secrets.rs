@@ -3,11 +3,11 @@
 //! any service starts.
 
 use crumbkit::Run;
-use multiverse::{Outside, TaskSecrets, printable};
+use multiverse::{TaskSecrets, printable};
 
 use super::Ready;
 use crate::failures::MxvFailure;
-use crate::grants::{Waits, question};
+use crate::grants::{Waits, grant_all, question};
 use crate::processes::before_builds::tell;
 use crate::processes::{self, Context};
 use crate::run_failures::{TaskCall, Unfinished};
@@ -38,16 +38,9 @@ pub(super) fn ask_first(
     let tasks = std::slice::from_ref(task);
     let asks = runs.task_secret_granting(&id, workspace, &manifest.unwrap_or_default(), tasks);
     let asks = asks.map(|(asks, _)| asks).unwrap_or_default();
-    let Some(waits) = Waits::new(workspace, &id, Outside::default(), None, asks) else {
-        return Ok(());
-    };
-    if crate::ask(output, question(crate::screen(), &waits)) {
-        waits.grant(runs).map_err(|unwritten| Unfinished {
-            error: MxvFailure::from(unwritten.error),
-            granted: Vec::new(),
-            left: vec![waits.repository().to_owned()],
-            first: *unwritten.first,
-        })?;
+    let waits = Waits::of(workspace, Vec::new(), asks, &[]);
+    if !waits.is_empty() && crate::ask(output, question(crate::screen(), &waits)) {
+        grant_all(runs, &waits).map_err(Unfinished::from)?;
     }
     Ok(())
 }

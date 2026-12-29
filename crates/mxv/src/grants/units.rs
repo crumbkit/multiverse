@@ -1,9 +1,9 @@
 //! The short summary of a question that is longer than a screen: the units that
 //! run outside the sandbox and the numbers of everything else.
 
-use super::and_list;
 use super::entries::Entries;
 use super::waits::Waits;
+use super::{and_list, called};
 use crate::archive::counted;
 use crate::question::ending::{self, Screen, most_of};
 
@@ -28,7 +28,7 @@ impl Units {
         let mut units = Self::default();
         for waits in repositories {
             let of = if repositories.len() > 1 {
-                format!(" of {}", ending::brief(waits.repository()))
+                format!(" of {}", called(waits.grants(), &ending::brief))
             } else {
                 String::new()
             };

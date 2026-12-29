@@ -19,6 +19,8 @@ use super::Context;
 use super::grant_question::ask_person;
 use super::up::selection;
 use crate::failures::WORKSPACE_NOT_FOUND;
+use crate::grants::Waits;
+use crate::run_failures::RunFailure;
 use crate::testing::{Answers, write};
 
 /// Returns what a person's reply `reply` to `Grant this?` reports, and
@@ -334,6 +336,7 @@ fn secret_asks(context: &Context) -> bool {
         .secret_granting(&id, &context.workspace, &manifest, &[])
         .unwrap()
         .unwrap()
+        .first()
         .is_some()
 }
 
@@ -372,10 +375,10 @@ fn grant_permissions(context: &Context) {
     let granting = context
         .runs
         .granting(&id, &context.workspace, &manifest, &[]);
-    let Granting::Asks(ask) = granting.unwrap() else {
+    let Granting::Asks(asks) = granting.unwrap() else {
         panic!("the unit asks for no permission");
     };
-    context.runs.grant(&ask).unwrap();
+    context.runs.grant(&asks[0]).unwrap();
 }
 
 #[test]
@@ -386,13 +389,13 @@ fn up_asks_one_question_for_both_kinds() {
 
     assert_eq!(code, None, "{prompt}");
     let (_, rest) = prompt
-        .split_once("asks for access that leaves its workspace:\n\n")
+        .split_once("asks for access that leaves it:\n\n")
         .unwrap_or_else(|| panic!("no question: {prompt}"));
     assert_eq!(
         rest,
         "  api would run outside the sandbox, with everything your account can reach\n\
          \x20 api, outside the sandbox, reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password\n\n\
-         A yes covers every workspace of \"triage\", later ones too. Type d for details.\n\
+         A yes covers this workspace only. Type d for details.\n\
          Grant this? [y/N] "
     );
     assert!(!permissions_ask(&context));
@@ -408,7 +411,7 @@ fn a_question_about_secrets_alone_names_them_and_the_unit_outside_the_sandbox() 
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.contains(" asks for access that leaves its workspace:\n\n  api, outside the sandbox, reads CLIENT_SECRET from "),
+        prompt.contains(" asks for access that leaves it:\n\n  api, outside the sandbox, reads CLIENT_SECRET from "),
         "{prompt}"
     );
     assert!(!prompt.contains("would run"), "{prompt}");
@@ -621,20 +624,53 @@ fn up_names_what_it_granted_when_another_grant_holds_the_lock_of_the_secrets() {
 /// Returns the question that `mxv up` asks about `workspace`, whose person
 /// answers no.
 pub(crate) fn question_of_up(runs: Runs, store: Store, workspace: Workspace) -> String {
-    let context = Context {
+    up_answers(runs, store, workspace, false).0
+}
+
+/// Returns the context of `mxv up` in `workspace`.
+fn context_of_up(runs: Runs, store: Store, workspace: Workspace) -> Context {
+    Context {
         store,
         runs,
         workspace,
         processes: Vec::new(),
         restart: false,
         approvals: multiverse::Approvals::none(),
-    };
+    }
+}
+
+/// Returns the question that `mxv up` asks about `workspace`, whose person
+/// answers yes or no, and its failure.
+pub(crate) fn up_answers(
+    runs: Runs,
+    store: Store,
+    workspace: Workspace,
+    yes: bool,
+) -> (String, Option<crumbkit::Error>) {
+    let context = context_of_up(runs, store, workspace);
     let mut asked = Vec::new();
     let answer = &mut |question: &Question| {
         asked.push(question.text.clone());
-        false
+        yes
     };
-    let _ = ask_person(answer, Screen::TESTED, &context, |_| Vec::new());
+    let failure = ask_person(answer, Screen::TESTED, &context, |_| Vec::new()).err();
     assert_eq!(asked.len(), 1, "{asked:?}");
-    asked.remove(0)
+    (asked.remove(0), failure)
+}
+
+/// Returns the failure of `mxv up` in `workspace` without a person, for every
+/// unit.
+pub(crate) fn up_refused(runs: Runs, store: Store, workspace: Workspace) -> RunFailure {
+    let context = context_of_up(runs, store, workspace);
+    let id = context.workspace.id.clone().unwrap();
+    let manifest = context.workspace.manifest().unwrap().unwrap();
+    let (runs, workspace) = (&context.runs, &context.workspace);
+    let granting = runs.granting(&id, workspace, &manifest, &[]).unwrap();
+    let Granting::Asks(permissions) = granting else {
+        panic!("no unit asks for a permission");
+    };
+    let secrets = runs.secret_granting(&id, workspace, &manifest, &[]);
+    let secrets = secrets.unwrap().unwrap();
+    let waits = Waits::refused(runs, workspace, &manifest, permissions, secrets);
+    RunFailure::not_granted(workspace.name.as_str(), &waits, false, context.starting())
 }

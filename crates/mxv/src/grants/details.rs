@@ -1,4 +1,4 @@
-//! Every detail of what a set of repositories waits for and of its routine
+//! Every detail of what a repository waits for and of its routine
 //! access: what `d` prints at a question, what a question longer than a screen
 //! prints first, and what `mxv grant --list --verbose` prints.
 
@@ -33,22 +33,26 @@ pub(super) fn of_all(repositories: &[Waits]) -> String {
     blocks.join("\n\n")
 }
 
-/// Returns the details of one set of repositories, whose `workspaces` it names:
-/// what it `waits` for, if anything, and its `routine` access. It names no value
-/// and shows no hash.
+/// Returns the details of one repository, whose `workspaces` it names, or of a
+/// workspace: what it `waits` for, if anything, and its `routine` access. It
+/// names no value and shows no hash.
 pub(super) fn block(
     repository: &GrantRepository,
     workspaces: &[String],
     waits: Option<&Waits>,
     routine: &Routine,
 ) -> String {
-    let mut lines = vec![format!(
-        "Repository {} ({}), {} {}",
-        in_quotes(repository.repository()),
-        listed(repository.paths()),
-        workspaces_noun(workspaces.len()),
-        and_list(workspaces)
-    )];
+    let name = in_quotes(repository.repository());
+    let mut lines = vec![if repository.is_workspace() {
+        format!("Workspace {name}, for what belongs to no repository")
+    } else {
+        format!(
+            "Repository {name} ({}), {} {}",
+            listed(repository.paths()),
+            workspaces_noun(workspaces.len()),
+            and_list(workspaces)
+        )
+    }];
     if let Some(waits) = waits {
         lines.push(String::new());
         lines.push("Needs your yes:".to_owned());
@@ -73,7 +77,7 @@ fn asked(waits: &Waits, entry: &Entry) -> Vec<String> {
     let unit = waits
         .asked_units()
         .into_iter()
-        .find(|unit| entry.consumer.is_unit(&unit.unit) && unit.from == entry.from);
+        .find(|unit| entry.consumer.is_unit(&unit.unit));
     // The first line of a unit that leaves the sandbox says so itself.
     let mark = if entry.outside && !entry.leaves {
         ", outside the sandbox"
@@ -99,7 +103,7 @@ fn asked(waits: &Waits, entry: &Entry) -> Vec<String> {
         lines.extend(received.map(|name| format!("    receive the secret {name}")));
     }
     for asked in waits.secrets() {
-        if asked.consumer == entry.consumer && asked.from == entry.from {
+        if asked.consumer.same_entry(&entry.consumer) {
             lines.extend(read(asked));
         }
     }

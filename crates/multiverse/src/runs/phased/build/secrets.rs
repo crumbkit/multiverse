@@ -1,10 +1,9 @@
 //! Finds the secrets that a start needs and that no person has granted, asks
 //! for them, and records the yes.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use phase::{AppName, SecretRequest, WorkspaceId};
+use phase::{AppName, PhaseError, WorkspaceId};
 
 use super::Unapproved;
 use crate::clock;
@@ -14,8 +13,8 @@ use crate::phase_plan::secrets::{AskedSecret, SecretFailure, UnitSecrets};
 use crate::phase_plan::{self, Unrunnable};
 use crate::record::Workspace;
 use crate::runs::Runs;
-use crate::runs::phased::grants::place_of;
-use crate::runs::phased::{app, grant_scope};
+use crate::runs::phased::app;
+use crate::runs::phased::grants::{Granted, Holding};
 
 mod ask;
 #[cfg(test)]
@@ -90,61 +89,51 @@ impl Runs {
 
     /// Returns the secrets that the host units `names` of `workspace`'s
     /// `manifest` select, with their dependencies, or every unit when
-    /// `names` is empty, read and no person has granted, or `None` when
-    /// the grant covers them, or the reason that the secrets of a unit
-    /// cannot be planned. `id` is the workspace's stable id. It writes
+    /// `names` is empty, read and no person has granted, one ask for each
+    /// repository that they belong to, in name order, or the reason that the
+    /// secrets of a unit cannot be planned. There is no ask when the grants cover
+    /// them. `id` is the workspace's stable id. It writes
     /// nothing and reads no secret. A manifest whose unit names are unknown
     /// asks nothing here, because [`Runs::granting`] names the unknown one.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Phase`] when a unit reads a reference and the
-    /// secret grant file cannot be read.
+    /// secret grant file of its repository cannot be read.
     pub fn secret_granting(
         &self,
         id: &WorkspaceId,
         workspace: &Workspace,
         manifest: &Manifest,
         names: &[String],
-    ) -> Result<Result<Option<SecretAsk>, Unrunnable>, Error> {
+    ) -> Result<Result<Vec<SecretAsk>, Unrunnable>, Error> {
+        let mut asks: Vec<SecretAsk> = Vec::new();
         let Ok(selected) = manifest.selection(names) else {
-            return Ok(Ok(None));
+            return Ok(Ok(asks));
         };
         let planned = self.planned_secrets(workspace, id, manifest, &selected.units);
         let units: Vec<UnitSecrets> = match planned.into_iter().collect() {
             Ok(units) => units,
             Err(unrunnable) => return Ok(Err(unrunnable)),
         };
-        if units.iter().all(|unit| unit.reads().is_empty()) {
-            return Ok(Ok(None));
-        }
-        let (scope, repository) = grant_scope(workspace, id);
-        let granted = self
-            .phase
-            .secrets_granted(&scope)
-            .map_err(|error| self.phase_error(id, error))?
-            .unwrap_or_default();
-        let mut reads = BTreeMap::new();
-        let mut secrets = Vec::new();
-        for unit in &units {
+        let mut granted = Granted::new(self);
+        for unit in units.iter().filter(|unit| !unit.reads().is_empty()) {
             let Some(app) = app(unit.unit()) else {
                 continue;
             };
-            // The ask names the file that the entry will name, so two units of
-            // one name whose approval is one are one in the ask too.
-            let from = scope.entry_place(place_of(workspace, manifest, unit.unit()));
-            let requested = BTreeMap::from([(app.clone(), SecretRequest::new(unit.reads(), from))]);
-            if let Some(missing) = granted.missing(&requested).remove(&app) {
-                secrets.extend(unit.asked(&missing));
-                reads.insert(app, missing);
+            let holding = Holding::of_unit(workspace, id, manifest, &app);
+            let missing = granted
+                .missing(&holding, unit.reads())
+                .map_err(|error| self.phase_error(id, error))?;
+            if let Some(missing) = missing {
+                SecretAsk::of(holding, unit, missing).add_to(&mut asks);
             }
         }
-        Ok(Ok((!reads.is_empty()).then_some(SecretAsk {
-            scope,
-            repository,
-            reads,
-            secrets,
-        })))
+        asks.sort_by(|left, right| {
+            let order = left.grant_repository().order();
+            order.cmp(&right.grant_repository().order())
+        });
+        Ok(Ok(asks))
     }
 
     /// Adds what `ask` names to the secret grant of its repository, which
@@ -159,15 +148,19 @@ impl Runs {
     /// and [`Error::Phase`] when it cannot be read.
     pub fn grant_secrets(&self, ask: &SecretAsk) -> Result<(), Error> {
         self.phase
-            .grant_secrets(&ask.scope, &ask.reads, clock::wall_now())
+            .grant_secrets(
+                ask.grant_repository().scope(),
+                &ask.reads,
+                clock::wall_now(),
+            )
             .map(drop)
             .map_err(|error| Error::of_phase(error, PathBuf::new()))
     }
 
     /// Returns the failure of each host unit of `order` whose manifest
     /// `env` writes a value for one of its secrets, then of each other
-    /// unit whose required secret no person granted, or of every other
-    /// unit that reads a reference when the secret grant file cannot be
+    /// unit whose required secret no person granted, or that reads a
+    /// reference when the secret grant file of its repository cannot be
     /// read. Beside them it returns every secret that no person granted. It
     /// writes nothing.
     pub(super) fn secrets_checked(
@@ -199,31 +192,22 @@ impl Runs {
                     .any(|failure| failure.consumer.is_unit(unit.unit()))
             })
             .collect();
-        if units.iter().all(|unit| unit.reads().is_empty()) {
-            return checked;
-        }
-        let (scope, _) = grant_scope(workspace, id);
-        let granted = match self.phase.secrets_granted(&scope) {
-            Ok(granted) => granted.unwrap_or_default(),
-            Err(error) => {
-                let reason = format!("the secret grant file cannot be read: {error}");
-                checked.withheld.extend(
-                    units
-                        .iter()
-                        .filter_map(|unit| unit.unreadable(&reason, manifest)),
-                );
-                return checked;
-            }
-        };
-        for unit in &units {
+        let mut granted = Granted::new(self);
+        for unit in units.iter().filter(|unit| !unit.reads().is_empty()) {
             let Some(app) = app(unit.unit()) else {
                 continue;
             };
-            let from = place_of(workspace, manifest, unit.unit());
-            let requested = BTreeMap::from([(app.clone(), SecretRequest::new(unit.reads(), from))]);
-            let Some(missing) = granted.missing(&requested).remove(&app) else {
-                continue;
+            let holding = Holding::of_unit(workspace, id, manifest, &app);
+            let missing = match granted.missing(&holding, unit.reads()) {
+                Ok(Some(missing)) => missing,
+                Ok(None) => continue,
+                Err(error) => {
+                    let failure = unit.unreadable(&unreadable(&error), manifest);
+                    checked.withheld.extend(failure);
+                    continue;
+                }
             };
+            // A warning names the unit as the workspace does.
             let missing = unit.asked(&missing);
             let failure = unit.not_granted(&missing, manifest);
             checked.withheld.extend(failure);
@@ -231,4 +215,10 @@ impl Runs {
         }
         checked
     }
+}
+
+/// Returns the reason of a secret whose grant file phase could not read, for
+/// `error`.
+pub(in crate::runs::phased) fn unreadable(error: &PhaseError) -> String {
+    format!("the secret grant file cannot be read: {error}")
 }

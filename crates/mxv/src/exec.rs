@@ -232,12 +232,18 @@ fn run_in_process(
         ExecTarget::Unrunnable(unrunnable) => {
             return Err(RunFailure::unrunnable(workspace, unrunnable).into());
         }
-        ExecTarget::NotGranted(ask) => {
+        ExecTarget::NotGranted(asks) => {
             let start = Start {
                 units: &[process.to_owned()],
                 restart: false,
             };
-            let waits = Waits::refused(&context.runs, &context.workspace, &manifest, ask, None);
+            let waits = Waits::refused(
+                &context.runs,
+                &context.workspace,
+                &manifest,
+                asks,
+                Vec::new(),
+            );
             return Err(RunFailure::not_granted(&workspace, &waits, false, start).into());
         }
     };

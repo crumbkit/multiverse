@@ -1,29 +1,29 @@
-//! The grant of the permissions that the host units of a workspace's
-//! repository ask for: what they ask for beyond it, the person's yes that
+//! The grants of the permissions that the host units of a workspace's
+//! repositories ask for: what they ask for beyond it, the person's yes that
 //! widens it, and the revoke that removes it.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use phase::{AppName, GrantPlace, GrantRequest, GrantScope, Growth, Revoked, WorkspaceId};
+use phase::{AppName, GrantRequest, Growth, Revoked, WorkspaceId};
 
 use super::id_of_record;
 use crate::error::Error;
-use crate::lookup::checkout_prefix;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
-use crate::needs::Holder;
 use crate::phase_plan::{self, Unrunnable};
 use crate::record::Workspace;
 use crate::runs::{Runs, WorkspaceLock};
 use crate::store::Store;
 
+mod holding;
 mod outside;
 mod repository;
 mod routine;
 #[cfg(test)]
 mod tests;
 
+pub(super) use holding::{Granted, Holding};
 pub use outside::{AskedUnit, Outside};
 pub use repository::GrantRepository;
 use routine::Judge;
@@ -35,30 +35,16 @@ pub use routine::{AskedWrite, Routine, WriteReason};
 /// repository's grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionAsk {
-    /// The repositories whose grant the units share.
-    scope: GrantScope,
-    /// What each unit asks for beyond the grant.
+    /// The repository, whose grant the units share.
+    repository: GrantRepository,
+    /// What each unit asks for beyond the grant, under the name that the
+    /// repository gives it.
     growth: Growth,
     /// Why each write path of `growth` is not routine, by unit and path.
     reasons: BTreeMap<(AppName, String), WriteReason>,
-    /// The repository's name as a person knows it, such as its folder.
-    repository: String,
 }
 
 impl PermissionAsk {
-    /// Returns the repository's name, such as its folder name, or the
-    /// folder names of a workspace's several checkouts joined by `+`.
-    #[must_use]
-    pub fn repository(&self) -> &str {
-        &self.repository
-    }
-
-    /// Returns the source directories of the repositories, sorted.
-    #[must_use]
-    pub fn paths(&self) -> &[PathBuf] {
-        self.scope.paths()
-    }
-
     /// Returns what each unit asks for, whose [`Growth::sentences`] the JSON
     /// documents of a list and of a refusal hold.
     #[must_use]
@@ -67,11 +53,11 @@ impl PermissionAsk {
     }
 
     /// Adds what `other` asks for when it is the ask of the same
-    /// repositories, such as that of another workspace of the repository,
-    /// and reports whether it did. The ask of other repositories changes
-    /// nothing.
+    /// repository, such as that of another workspace that contains it,
+    /// and reports whether it did. The ask of another repository changes
+    /// nothing. Two units that share one approval ask for what either asks for.
     pub fn merge(&mut self, other: &Self) -> bool {
-        if self.scope != other.scope {
+        if !self.repository.same_grant(&other.repository) {
             return false;
         }
         self.growth.merge(&other.growth);
@@ -82,16 +68,16 @@ impl PermissionAsk {
     }
 }
 
-/// Whether the grant of a workspace's repository covers the permissions of
+/// Whether the grants of a workspace's repositories cover the permissions of
 /// the units that a command selects, as [`Runs::granting`] finds it.
 #[derive(Debug)]
 pub enum Granting {
-    /// The grant covers every selected host unit, or the selection has
+    /// The grants cover every selected host unit, or the selection has
     /// none.
     Covered,
     /// Some selected host unit asks for access that is not routine and that its
-    /// grant lacks.
-    Asks(PermissionAsk),
+    /// grant lacks: one ask for each repository, at least one, in name order.
+    Asks(Vec<PermissionAsk>),
     /// The manifest declares no unit with the name.
     UnknownProcess(String),
     /// phase cannot run the manifest.
@@ -103,124 +89,66 @@ pub enum Granting {
 pub struct Access {
     /// Whether a person's yes is missing.
     pub granting: Granting,
-    /// The routine access of the units, which needs no yes. It is empty when
-    /// the manifest cannot be compared.
-    pub routine: Routine,
+    /// The routine access of the units, which needs no yes, by repository. It is
+    /// empty when the manifest cannot be compared.
+    pub routine: Vec<(GrantRepository, Routine)>,
 }
 
-/// Returns the grant scope of `workspace`, whose stable id is `id`: the
-/// sorted source directories of its checkouts, labelled with their folder
-/// names, or its own stable id when it has no checkout. A workspace of
-/// several checkouts also names each checkout's source and folder prefix.
-/// Every workspace of the same repositories in the same folders shares the
-/// scope, and so its grant.
-pub(super) fn grant_scope(workspace: &Workspace, id: &WorkspaceId) -> (GrantScope, String) {
-    checkouts_scope(workspace).unwrap_or_else(|| {
-        let name = workspace.name.as_str().to_owned();
-        (GrantScope::new(&name, [PathBuf::from(id.as_str())]), name)
-    })
-}
+/// What the units of a command ask for beyond the grants, one ask for each
+/// repository, and their routine access.
+pub(super) type Compared = (Vec<PermissionAsk>, Vec<(GrantRepository, Routine)>);
 
-/// Returns the grant scope of `workspace`'s checkouts, as [`grant_scope`]
-/// does, or `None` when it has no checkout.
-fn checkouts_scope(workspace: &Workspace) -> Option<(GrantScope, String)> {
-    let mut sources: Vec<&Path> = workspace
-        .checkouts
-        .iter()
-        .map(|checkout| checkout.source.as_path())
-        .collect();
-    sources.sort();
-    sources.dedup();
-    if sources.is_empty() {
-        return None;
+/// Adds `ask` to the ask of the same repository in `asks`, or beside them.
+fn add_ask(asks: &mut Vec<PermissionAsk>, ask: PermissionAsk) {
+    if !asks.iter_mut().any(|mine| mine.merge(&ask)) {
+        asks.push(ask);
     }
-    let names: Vec<String> = sources
-        .iter()
-        .map(|source| {
-            source.file_name().map_or_else(
-                || source.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        })
-        .collect();
-    // A unit's merged name comes from its checkout's folder, so the scope
-    // names the folder.
-    let checkouts = workspace
-        .has_several_checkouts()
-        .then(|| {
-            workspace
-                .checkouts
-                .iter()
-                .map(|checkout| (checkout.source.clone(), checkout_prefix(&checkout.name)))
-        })
-        .into_iter()
-        .flatten();
-    Some((
-        GrantScope::new(
-            &names.join("-"),
-            sources.iter().map(|source| source.to_path_buf()),
-        )
-        .with_checkouts(checkouts),
-        names.join("+"),
-    ))
 }
 
-/// Returns the checkout of the unit `unit` of `workspace`'s merged
-/// `manifest`, which a grant entry names: the source directory of the
-/// checkout whose `mxv.toml` declares it, or the workspace manifest. It is
-/// `None` when the manifest names no file for the unit, such as a manifest
-/// read from one file, or when no checkout of the workspace is in the
-/// folder that it names.
-pub(super) fn place_of(
-    workspace: &Workspace,
-    manifest: &Manifest,
-    unit: &str,
-) -> Option<GrantPlace> {
-    match manifest.declared_by.get(unit)? {
-        Holder::Workspace => Some(GrantPlace::Workspace),
-        Holder::Checkout(folder) => workspace
-            .checkouts
-            .iter()
-            .find(|checkout| {
-                checkout.path.file_name().map_or_else(
-                    || checkout.name == *folder,
-                    |name| name.to_string_lossy() == folder.as_str(),
-                )
-            })
-            .map(|checkout| GrantPlace::Checkout(checkout.source.clone())),
+/// Adds the routine access `allowed` of the entry of `holding` to that of the
+/// same repository in `routine`, or beside them.
+fn add_routine(
+    routine: &mut Vec<(GrantRepository, Routine)>,
+    holding: &Holding,
+    allowed: phase::Permissions,
+) {
+    let mut listed = routine.iter_mut();
+    let known = listed.find(|(repository, _)| repository.same_grant(&holding.repository));
+    if let Some((_, known)) = known {
+        known.add(holding.entry.as_str(), allowed);
+    } else {
+        let mut first = Routine::default();
+        first.add(holding.entry.as_str(), allowed);
+        routine.push((holding.repository.clone(), first));
     }
 }
 
 impl Runs {
     /// Returns what the host units `units` of `workspace`'s `manifest`, by
-    /// name, ask for beyond the grant of the workspace's repository, whose
-    /// stable id is `id`, or `None` when nothing needs a person's yes, and their
-    /// routine access beside it. Every command that starts, runs or lists units
+    /// name, ask for beyond the grants of the repositories that they belong to,
+    /// as [`Holding`] finds them, and their routine access beside it. `id` is the
+    /// workspace's stable id. Every command that starts, runs or lists units
     /// compares here, so routine access is left out in one place, each unit
     /// judged in its own checkout. A repository with no grant compares as one
-    /// that granted nothing.
+    /// that granted nothing. Two units whose entry is one are each compared, and
+    /// the ask holds what either asks for.
     pub(super) fn ask_of(
         &self,
         workspace: &Workspace,
         id: &WorkspaceId,
         manifest: &Manifest,
         units: &[AppName],
-    ) -> Result<Result<(Option<PermissionAsk>, Routine), Unrunnable>, Error> {
+    ) -> Result<Result<Compared, Unrunnable>, Error> {
         let inputs = self.inputs(workspace, id, manifest);
         let requested = match phase_plan::permissions(&inputs, units) {
             Ok(requested) => requested,
             Err(unrunnable) => return Ok(Err(unrunnable)),
         };
-        let mut routine = Routine::default();
-        if requested.is_empty() {
-            return Ok(Ok((None, routine)));
-        }
-        let (scope, repository) = grant_scope(workspace, id);
         let mut judge = Judge::new(self.caller.inherited());
-        let mut asks = BTreeMap::new();
-        let mut reasons = BTreeMap::new();
+        let mut granted = Granted::new(self);
+        let (mut asks, mut routine) = (Vec::new(), Vec::new());
         for (app, grant) in requested {
-            let from = place_of(workspace, manifest, app.as_str());
+            let holding = Holding::of_unit(workspace, id, manifest, &app);
             let process = manifest.processes.get(&app);
             let placed =
                 process.and_then(|process| phase_plan::placed(&inputs, app.as_str(), process).ok());
@@ -229,27 +157,31 @@ impl Runs {
                 placed.as_ref().map(|(checkout, _)| checkout.as_path()),
             );
             if let Some(allowed) = judged.routine {
-                routine.add(app.as_str(), scope.entry_place(from.clone()), allowed);
+                add_routine(&mut routine, &holding, allowed);
+            }
+            let Some(asked) = judged.asks else {
+                continue;
+            };
+            let request = BTreeMap::from([(holding.entry.clone(), GrantRequest::from(asked))]);
+            let growth = granted
+                .permissions(&holding)
+                .map_err(|error| self.phase_error(id, error))?
+                .growth(&request);
+            if growth.is_empty() {
+                continue;
             }
             let writes = judged.reasons.into_iter();
-            reasons.extend(writes.map(|(path, reason)| ((app.clone(), path), reason)));
-            if let Some(grant) = judged.asks {
-                asks.insert(app, GrantRequest::new(grant, from));
-            }
+            let reasons = writes.map(|(path, reason)| ((holding.entry.clone(), path), reason));
+            let ask = PermissionAsk {
+                growth,
+                reasons: reasons.collect(),
+                repository: holding.repository,
+            };
+            add_ask(&mut asks, ask);
         }
-        let growth = self
-            .phase
-            .granted(&scope)
-            .map_err(|error| self.phase_error(id, error))?
-            .unwrap_or_default()
-            .growth(&asks);
-        let ask = (!growth.is_empty()).then_some(PermissionAsk {
-            scope,
-            growth,
-            reasons,
-            repository,
-        });
-        Ok(Ok((ask, routine)))
+        asks.sort_by(|left, right| left.repository.order().cmp(&right.repository.order()));
+        routine.sort_by(|(left, _), (right, _)| left.order().cmp(&right.order()));
+        Ok(Ok((asks, routine)))
     }
 
     /// Returns the stable id of the workspace `name`, which the caller
@@ -297,7 +229,7 @@ impl Runs {
         Ok(access.granting)
     }
 
-    /// Returns whether the grant of `workspace`'s repository covers the
+    /// Returns whether the grants of `workspace`'s repositories cover the
     /// permissions of the host units that `names` select in `manifest`,
     /// with their dependencies, or of every unit when `names` is empty, and the
     /// routine access of those units, which needs no grant. A unit asks for a
@@ -309,7 +241,8 @@ impl Runs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Phase`] when the grant file cannot be read.
+    /// Returns [`Error::Phase`] when the grant file of a repository whose unit
+    /// asks for more than routine access cannot be read.
     pub fn access(
         &self,
         id: &WorkspaceId,
@@ -319,15 +252,19 @@ impl Runs {
     ) -> Result<Access, Error> {
         let without = |granting| Access {
             granting,
-            routine: Routine::default(),
+            routine: Vec::new(),
         };
         let order = match manifest.selection(names) {
             Ok(selected) => selected.units,
             Err(unknown) => return Ok(without(Granting::UnknownProcess(unknown.into_name()))),
         };
         Ok(match self.ask_of(workspace, id, manifest, &order)? {
-            Ok((ask, routine)) => Access {
-                granting: ask.map_or(Granting::Covered, Granting::Asks),
+            Ok((asks, routine)) => Access {
+                granting: if asks.is_empty() {
+                    Granting::Covered
+                } else {
+                    Granting::Asks(asks)
+                },
                 routine,
             },
             Err(unrunnable) => without(Granting::Unrunnable(unrunnable)),
@@ -336,7 +273,7 @@ impl Runs {
 
     /// Adds what `ask` names to the grant of its repository, which mxv
     /// calls only after a person at a terminal answered yes. The grant only
-    /// grows, and every workspace of the repository shares it.
+    /// grows, and every workspace that contains the repository shares it.
     ///
     /// # Errors
     ///
@@ -345,41 +282,35 @@ impl Runs {
     /// [`Error::Phase`] when it cannot be read.
     pub fn grant(&self, ask: &PermissionAsk) -> Result<(), Error> {
         self.phase
-            .grant(&ask.scope, &ask.growth)
+            .grant(ask.repository.scope(), &ask.growth)
             .map(drop)
             .map_err(|error| Error::of_phase(error, PathBuf::new()))
     }
 
-    /// Reports whether `repository` holds a permission grant or a secret
-    /// grant, counting one that an mxv before checkout folders wrote for
-    /// the same repositories. It takes no lock and writes nothing.
+    /// Reports which grants `repository` holds: a permission grant or a secret
+    /// grant, in its own files or in a combined file that an earlier mxv wrote
+    /// for several checkouts, one of them of this repository. It takes no lock
+    /// and writes nothing.
     #[must_use]
-    pub fn holds(&self, repository: &GrantRepository) -> bool {
-        repository.scopes().any(|scope| self.phase.holds(scope))
+    pub fn held(&self, repository: &GrantRepository) -> Revoked {
+        self.phase.held(repository.scope())
     }
 
     /// Removes the permission grant and the secret grant of `repository`,
     /// which mxv calls only when a person asked for it, and reports which
-    /// of the two existed. For a workspace of several checkouts it also
-    /// removes the grants that an mxv before checkout folders wrote for the
-    /// same repositories, which no `up` reads any more. Units that run keep
-    /// running, and the next `up` or `restart` asks again.
+    /// of the two existed. It first removes each combined file that names the
+    /// repository. Units that run keep running, and the next `up` or `restart`
+    /// asks again, in every workspace that contains the repository.
     ///
     /// # Errors
     ///
     /// Returns [`Error::GrantsBusy`] when another grant holds a grant
-    /// file's lock, and [`Error::Unwritable`] when a file cannot be
-    /// removed.
+    /// file's lock, [`Error::Unwritable`] when a file cannot be removed, and
+    /// [`Error::Phase`] when a file that may name the repository cannot be
+    /// opened.
     pub fn revoke(&self, repository: &GrantRepository) -> Result<Revoked, Error> {
-        let mut revoked = Revoked::default();
-        for scope in repository.scopes() {
-            let removed = self
-                .phase
-                .revoke(scope)
-                .map_err(|error| Error::of_phase(error, PathBuf::new()))?;
-            revoked.permissions |= removed.permissions;
-            revoked.secrets |= removed.secrets;
-        }
-        Ok(revoked)
+        self.phase
+            .revoke(repository.scope())
+            .map_err(|error| Error::of_phase(error, PathBuf::new()))
     }
 }

@@ -501,7 +501,7 @@ fn only_a_person_grants_and_the_step_keeps_the_verb_and_the_units_of_the_caller(
         for named in [
             "let a person",
             "the repository \"app\"",
-            "in every workspace of that repository, later ones included",
+            "in every workspace that contains that repository, later ones included",
             "starts the units in the workspace triage",
             "and to let mxv read each secret that its question names",
         ] {

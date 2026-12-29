@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use phase::{Grant, GrantPlace, Permissions};
+use phase::{Grant, Permissions};
 
 use super::{BUILD_FOLDERS, Judge, Judged, Routine, WriteReason, is_git};
 use crate::testing::{Fixture, fixture, git, own_path, write};
@@ -352,7 +352,7 @@ fn a_unit_outside_the_sandbox_asks_and_one_without_permissions_is_routine() {
     let bare = judged(&fixture.clone, &Permissions::default());
     assert_eq!(bare.asks, None);
     let mut routine = Routine::default();
-    routine.add("api", None, bare.routine.unwrap());
+    routine.add("api", bare.routine.unwrap());
     assert_eq!(routine.count(), 1);
     let (_, words) = routine.units().next().unwrap();
     assert_eq!(
@@ -362,18 +362,17 @@ fn a_unit_outside_the_sandbox_asks_and_one_without_permissions_is_routine() {
 }
 
 #[test]
-fn units_of_one_name_from_two_files_keep_their_routine_access_apart() {
+fn units_that_share_a_name_in_one_repository_have_their_routine_access_together() {
     let mut routine = Routine::default();
-    routine.add("api", Some(GrantPlace::Workspace), writes(&["target"]));
+    routine.add("api", writes(&["target"]));
     let mut other = Routine::default();
-    let checkout = Some(GrantPlace::Checkout("/nowhere/shop".into()));
-    other.add("api", checkout.clone(), writes(&["target"]));
-    other.add("api", checkout, writes(&["dist"]));
+    other.add("api", writes(&["target"]));
+    other.add("api", writes(&["dist"]));
 
     routine.merge(other);
 
-    assert_eq!(routine.count(), 3);
-    assert_eq!(routine.units().count(), 2);
+    assert_eq!(routine.count(), 2);
+    assert_eq!(routine.units().count(), 1);
 }
 
 #[test]

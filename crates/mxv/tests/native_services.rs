@@ -3695,7 +3695,7 @@ fn up_of_a_process_with_a_service_unit_asks_what_up_of_the_process_alone_asks() 
         let asked = runs.secret_granting(&id, &workspace, &manifest, names);
         asked.unwrap().unwrap()
     };
-    assert!(secrets(&alone).is_some());
+    assert_eq!(secrets(&alone).len(), 1);
     assert_eq!(secrets(&mixed), secrets(&alone));
 }
 

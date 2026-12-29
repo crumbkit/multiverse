@@ -153,14 +153,14 @@ pub enum BuildEnd<'lock> {
     UnknownProcess(String),
     /// phase cannot run the manifest.
     Unrunnable(Unrunnable),
-    /// A selected host unit is new or asks for more than the grant of the
-    /// workspace's repository, so nothing was built, stopped or started.
+    /// A selected host unit is new or asks for more than the grant of its
+    /// repository, so nothing was built, stopped or started.
     NotGranted {
-        /// What the units ask for.
-        permissions: PermissionAsk,
+        /// What the units ask for, one ask for each repository, at least one.
+        permissions: Vec<PermissionAsk>,
         /// The secrets of the selected units that no person granted either,
-        /// or `None` when there is none or they cannot be compared.
-        secrets: Option<SecretAsk>,
+        /// by repository, or none when they cannot be compared.
+        secrets: Vec<SecretAsk>,
     },
     /// Every unit that the command names lacks a secret or depends on a unit
     /// that does, so nothing was built, stopped or started.

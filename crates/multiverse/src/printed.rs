@@ -55,7 +55,7 @@ impl TaskConsumer {
     #[doc(hidden)]
     #[must_use]
     pub fn named(name: &str, checkout: Option<String>) -> Option<Self> {
-        Self::new(TaskName::new(name).ok()?, checkout, false, false).ok()
+        Self::new(TaskName::new(name).ok()?, checkout, false).ok()
     }
 }
 

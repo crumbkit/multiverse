@@ -23,7 +23,8 @@ use crate::phase_plan::secrets::{
     Allowed, HostReader, ReadAs, SECRET_WAIT, SecretFailure, UnitSecrets, renew,
 };
 use crate::record::Workspace;
-use crate::runs::phased::{app, grant_scope};
+use crate::runs::phased::app;
+use crate::runs::phased::grants::Granted;
 use crate::runs::{ProcessNote, Runs};
 use crate::store::Store;
 
@@ -117,8 +118,7 @@ impl Runs {
             withheld: lacking,
             mut missing,
         } = self.secrets_checked(reading.workspace, reading.id, reading.manifest, &starts);
-        let (scope, _) = grant_scope(reading.workspace, reading.id);
-        let granted = self.phase.secrets_granted(&scope).ok().flatten();
+        let mut grants = Granted::new(self);
         let (mut same, mut changed) = (Vec::new(), Vec::new());
         for unit in self.declared_now(reading, &reading.startable(withheld)) {
             let Some(app) = app(unit.unit()) else {
@@ -130,7 +130,8 @@ impl Runs {
             }
             secrets.unread.remove(&app);
             let before = secrets.read_as.get(&app);
-            let granted = granted_reads(reading, granted.as_ref(), &app, &unit);
+            // A file that cannot be read grants nothing, and `lacking` says so.
+            let granted = granted_reads(reading, &mut grants, &app, &unit).unwrap_or_default();
             let now = ReadAs::of(&unit, &granted);
             let held = before.map(|before| before.still_held(&now, secrets.values.of(&app)));
             let units = if before == Some(&now) {
@@ -210,8 +211,7 @@ impl Runs {
         let checked =
             self.secrets_checked(reading.workspace, reading.id, reading.manifest, &starts);
         withheld.extend(checked.withheld);
-        let (scope, _) = grant_scope(reading.workspace, reading.id);
-        let granted = self.phase.secrets_granted(&scope).ok().flatten();
+        let mut grants = Granted::new(self);
         let mut holds = Vec::new();
         for unit in self.declared_now(reading, &starts) {
             let Some(app) = app(unit.unit()) else {
@@ -223,7 +223,8 @@ impl Runs {
             {
                 continue;
             }
-            let granted = granted_reads(reading, granted.as_ref(), &app, &unit);
+            // A file that cannot be read grants nothing, and `withheld` says so.
+            let granted = granted_reads(reading, &mut grants, &app, &unit).unwrap_or_default();
             let now = ReadAs::of(&unit, &granted);
             if secrets
                 .read_as

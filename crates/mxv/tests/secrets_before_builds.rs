@@ -234,6 +234,7 @@ impl Setup {
             .secret_granting(&id, &workspace, &manifest, &names)
             .unwrap()
             .unwrap()
+            .pop()
             .expect("the units read a secret that no person approved");
         runs.grant_secrets(&ask).unwrap();
     }

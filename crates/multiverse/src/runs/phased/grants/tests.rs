@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 
 use phase::WorkspaceId;
 
-use super::{Access, GrantRepository, Granting, PermissionAsk, WriteReason};
+use super::{Access, GrantRepository, Granting, PermissionAsk, Routine, WriteReason};
 use crate::manifest::Manifest;
-use crate::needs::Holder;
 use crate::record::{Checkout, Workspace};
 use crate::runs::{Runs, SecretAsk};
 use crate::testing::{git, unmade_clone, write};
@@ -26,11 +25,6 @@ const WRITES_OUT_AND_CACHE: &str =
 
 /// The unit of [`WRITES_OUT`] with no write path.
 const WRITES_NOTHING: &str = "[processes.worker]\nargv = [\"true\"]\npermissions = {}\n";
-
-/// The units of a merged manifest of a workspace with the checkouts `auth`
-/// and `web`, whose unit `api` runs outside the sandbox. [`ask_from`] names
-/// the checkout folder whose file declares it.
-const AUTH_API_UNSANDBOXED: &str = "[processes.auth-api]\nargv = [\"true\"]\n";
 
 /// A state directory and the workspaces whose grants the tests compare.
 struct Place {
@@ -88,14 +82,21 @@ impl Place {
     }
 }
 
+/// Returns the one ask of `asks`, or `None` when it is empty.
+fn only<T: std::fmt::Debug>(mut asks: Vec<T>) -> Option<T> {
+    assert!(asks.len() < 2, "{asks:?}");
+    asks.pop()
+}
+
 /// Returns what `workspace`'s `manifest` asks for beyond its repository's
-/// grant, or `None` when the grant covers it.
+/// grant, or `None` when the grant covers it. The units of one checkout belong to
+/// one repository.
 fn ask(runs: &Runs, workspace: &Workspace, manifest: &str) -> Option<PermissionAsk> {
     let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
     let id = WorkspaceId::mint().unwrap();
     match runs.granting(&id, workspace, &manifest, &[]).unwrap() {
         Granting::Covered => None,
-        Granting::Asks(ask) => Some(ask),
+        Granting::Asks(asks) => only(asks),
         other @ (Granting::UnknownProcess(_) | Granting::Unrunnable(_)) => panic!("{other:?}"),
     }
 }
@@ -109,30 +110,18 @@ fn secrets(runs: &Runs, workspace: &Workspace, manifest: &str) -> Option<SecretA
     let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
     let id = WorkspaceId::mint().unwrap();
     let asked = runs.secret_granting(&id, workspace, &manifest, &[]);
-    asked.unwrap().unwrap()
+    only(asked.unwrap().unwrap())
 }
 
-/// Returns what the units of `manifest` ask of `workspace`, as [`ask`]
-/// does, with each unit declared by the `mxv.toml` of the checkout in
-/// `folder`.
-fn ask_from(
-    runs: &Runs,
-    workspace: &Workspace,
-    manifest: &str,
-    folder: &str,
-) -> Option<PermissionAsk> {
-    let mut manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
-    manifest.declared_by = manifest
-        .processes
-        .keys()
-        .map(|name| (name.clone(), Holder::Checkout(folder.to_owned())))
-        .collect();
-    let id = WorkspaceId::mint().unwrap();
-    match runs.granting(&id, workspace, &manifest, &[]).unwrap() {
-        Granting::Covered => None,
-        Granting::Asks(ask) => Some(ask),
-        other @ (Granting::UnknownProcess(_) | Granting::Unrunnable(_)) => panic!("{other:?}"),
-    }
+/// Returns the first repository of `workspace`.
+fn repository_of(workspace: &Workspace) -> GrantRepository {
+    GrantRepository::of(workspace).remove(0)
+}
+
+/// Reports whether `repository` holds a grant.
+fn holds(runs: &Runs, repository: &GrantRepository) -> bool {
+    let held = runs.held(repository);
+    held.permissions || held.secrets
 }
 
 #[test]
@@ -143,7 +132,11 @@ fn two_workspaces_of_one_repository_share_one_scope_and_merge_their_asks() {
     let shop_2 = place.workspace("shop-2", "web");
     let mut first = ask(&runs, &shop, UNSANDBOXED).unwrap();
     let second = ask(&runs, &shop_2, WRITES_OUT).unwrap();
-    assert_eq!(first.paths(), second.paths());
+    assert!(
+        first
+            .grant_repository()
+            .same_grant(second.grant_repository())
+    );
 
     assert!(first.merge(&second));
 
@@ -248,7 +241,7 @@ fn revoke_removes_the_grant_of_the_workspaces_repository_and_granting_asks_again
     let runs = place.runs();
     let web = place.workspace("shop", "web");
     runs.grant(&ask(&runs, &web, UNSANDBOXED).unwrap()).unwrap();
-    let repository = GrantRepository::of(&web).unwrap();
+    let repository = repository_of(&web);
     assert_eq!(repository.repository(), "web");
 
     let revoked = runs.revoke(&repository).unwrap();
@@ -267,59 +260,10 @@ fn revoke_of_one_repository_leaves_another_repositorys_grant() {
     runs.grant(&ask(&runs, &mail, UNSANDBOXED).unwrap())
         .unwrap();
 
-    runs.revoke(&GrantRepository::of(&web).unwrap()).unwrap();
+    runs.revoke(&repository_of(&web)).unwrap();
 
     assert!(ask(&runs, &web, UNSANDBOXED).is_some());
     assert_eq!(ask(&runs, &mail, UNSANDBOXED), None);
-}
-
-#[test]
-fn a_workspace_whose_checkouts_sit_in_other_folders_asks_again() {
-    let place = Place::new();
-    let runs = place.runs();
-    let first = place.workspace_of("first", &[("x", "auth"), ("y", "web")]);
-    let second = place.workspace_of("second", &[("x", "web"), ("y", "auth")]);
-    runs.grant(&ask_from(&runs, &first, AUTH_API_UNSANDBOXED, "auth").unwrap())
-        .unwrap();
-    assert_eq!(ask_from(&runs, &first, AUTH_API_UNSANDBOXED, "auth"), None);
-
-    let again = ask_from(&runs, &second, AUTH_API_UNSANDBOXED, "auth");
-
-    assert!(
-        again.is_some(),
-        "the second workspace found the first's grant"
-    );
-}
-
-#[test]
-fn two_workspaces_of_the_same_repositories_in_the_same_folders_share_one_grant() {
-    let place = Place::new();
-    let runs = place.runs();
-    let first = place.workspace_of("first", &[("x", "auth"), ("y", "web")]);
-    let second = place.workspace_of("second", &[("y", "web"), ("x", "auth")]);
-    runs.grant(&ask_from(&runs, &first, AUTH_API_UNSANDBOXED, "auth").unwrap())
-        .unwrap();
-
-    assert_eq!(ask_from(&runs, &second, AUTH_API_UNSANDBOXED, "auth"), None);
-}
-
-#[test]
-fn a_grant_entry_covers_a_unit_only_from_the_checkout_it_names() {
-    let place = Place::new();
-    let runs = place.runs();
-    let workspace = place.workspace_of("first", &[("x", "auth"), ("y", "web")]);
-    runs.grant(&ask_from(&runs, &workspace, AUTH_API_UNSANDBOXED, "auth").unwrap())
-        .unwrap();
-
-    let from_web = ask_from(&runs, &workspace, AUTH_API_UNSANDBOXED, "web");
-    let from_nowhere = ask(&runs, &workspace, AUTH_API_UNSANDBOXED);
-
-    assert!(from_web.is_some());
-    assert!(from_nowhere.is_some());
-    assert_eq!(
-        ask_from(&runs, &workspace, AUTH_API_UNSANDBOXED, "auth"),
-        None
-    );
 }
 
 #[test]
@@ -351,13 +295,13 @@ fn revoke_of_a_workspace_of_several_checkouts_removes_the_grant_written_before_f
     phase::Phase::new(place.dir.path().join("phase"))
         .grant(&before, &growth)
         .unwrap();
-    let repository = GrantRepository::of(&workspace).unwrap();
-    assert!(runs.holds(&repository));
+    let repository = repository_of(&workspace);
+    assert!(holds(&runs, &repository));
 
     let revoked = runs.revoke(&repository).unwrap();
 
     assert!(revoked.permissions);
-    assert!(!runs.holds(&repository));
+    assert!(!holds(&runs, &repository));
     assert!(
         phase::Phase::new(place.dir.path().join("phase"))
             .granted(&before)
@@ -394,7 +338,9 @@ fn a_workspace_with_only_routine_access_is_covered_without_a_grant_and_lists_it(
     let access = access(&runs, &shop, ROUTINE);
 
     assert!(matches!(access.granting, Granting::Covered));
-    let units: Vec<_> = access.routine.units().collect();
+    let (repository, routine) = &access.routine[0];
+    assert_eq!(repository.repository(), "web");
+    let units: Vec<_> = routine.units().collect();
     assert_eq!(
         units,
         [
@@ -414,8 +360,8 @@ fn a_workspace_with_only_routine_access_is_covered_without_a_grant_and_lists_it(
             ),
         ]
     );
-    assert_eq!(access.routine.count(), 3);
-    assert!(!runs.holds(&GrantRepository::of(&shop).unwrap()));
+    assert_eq!(routine.count(), 3);
+    assert!(!holds(&runs, &repository_of(&shop)));
 }
 
 #[test]
@@ -430,17 +376,20 @@ fn of_two_checkouts_only_the_one_that_does_not_ignore_target_asks() {
     assert_eq!(ask(&runs, &ignores, ROUTINE), None);
     let asked = access(&runs, &other, ROUTINE);
 
-    let Granting::Asks(ask) = asked.granting else {
+    let Granting::Asks(asks) = asked.granting else {
         panic!("{asked:?}");
     };
+    let ask = only(asks).unwrap();
     let units = ask.units();
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].unit, "api");
     assert_eq!(units[0].writes[0].path, "target");
     assert_eq!(units[0].writes[0].reason, WriteReason::NotIgnored);
     // The routine access of both leaves out what the question names.
-    let mut routine = access(&runs, &ignores, ROUTINE).routine;
-    routine.merge(asked.routine);
+    let routine = |mut access: Vec<(GrantRepository, _)>| access.remove(0).1;
+    let theirs: Routine = routine(asked.routine);
+    let mut routine = routine(access(&runs, &ignores, ROUTINE).routine);
+    routine.merge(theirs);
     assert_eq!(routine.count(), 3);
     assert_eq!(routine.without(&ask).count(), 2);
 }
@@ -455,7 +404,7 @@ fn a_grant_holds_only_what_the_question_named_and_a_revoke_leaves_routine_units_
 
     runs.grant(&ask(&runs, &shop, &both).unwrap()).unwrap();
 
-    let scope = super::checkouts_scope(&shop).unwrap().0;
+    let scope = repository_of(&shop).scope().clone();
     let phase = phase::Phase::new(place.dir.path().join("phase"));
     let granted = phase.granted(&scope).unwrap().unwrap();
     let phase::Grant::Sandboxed(api) = granted.get(&"api".parse().unwrap()).unwrap() else {
@@ -466,7 +415,7 @@ fn a_grant_holds_only_what_the_question_named_and_a_revoke_leaves_routine_units_
     assert_eq!(granted.get(&"worker".parse().unwrap()), None);
     assert_eq!(ask(&runs, &shop, &both), None);
 
-    runs.revoke(&GrantRepository::of(&shop).unwrap()).unwrap();
+    runs.revoke(&repository_of(&shop)).unwrap();
 
     assert_eq!(ask(&runs, &shop, ROUTINE), None);
     assert!(ask(&runs, &shop, &both).is_some());
@@ -485,7 +434,7 @@ fn a_grant_that_an_earlier_mxv_wrote_with_routine_access_still_covers_its_units(
         "api".parse().unwrap(),
         phase::GrantRequest::from(phase::Grant::of(Some(&permissions))),
     )]));
-    let scope = super::checkouts_scope(&shop).unwrap().0;
+    let scope = repository_of(&shop).scope().clone();
     phase::Phase::new(place.dir.path().join("phase"))
         .grant(&scope, &growth)
         .unwrap();

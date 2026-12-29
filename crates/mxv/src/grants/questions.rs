@@ -1,5 +1,5 @@
-//! The question that `mxv up`, `mxv restart` and `mxv run` ask about one set of
-//! repositories, and the one that `mxv grant` asks about many.
+//! The question that `mxv up`, `mxv restart`, `mxv run` and `mxv grant` ask
+//! about the repositories that wait.
 //!
 //! The question names only what a yes grants, in one line each, and gives the
 //! number of the routine permissions beside it. When it does not fit the person's
@@ -12,14 +12,14 @@ use super::entries::Entries;
 use super::units::Units;
 use super::waiting::{Skipped, Waiting};
 use super::waits::Waits;
-use super::{and_list, details, named_apart};
+use super::{and_list, counts, details, named_apart};
 use crate::question::Question;
 use crate::question::ending::{self, Screen};
 
-/// Returns the question that asks a person to grant what the units of `waits`
-/// ask for. It names no value and shows no hash.
-pub(crate) fn question(screen: Screen, waits: &Waits) -> Question {
-    asking(screen, &[], std::slice::from_ref(waits))
+/// Returns the question that asks a person to grant what the units and tasks of
+/// `repositories` ask for. It names no value and shows no hash.
+pub(crate) fn question(screen: Screen, repositories: &[Waits]) -> Question {
+    asking(screen, &[], repositories)
 }
 
 /// Returns the question that asks a person to grant everything that
@@ -36,24 +36,18 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
         .map(|skipped| format!("{}\n", skipped.line()))
         .collect();
     let entries = Entries::of(repositories);
-    let name = |shown: &dyn Fn(&str) -> String| match repositories {
-        [one] => Some(shown(one.repository())),
-        _ => None,
-    };
-    let whole = name(&|name| in_quotes(name));
-    let mut short = format!(
-        "{skipped}{}\n\n",
-        heading(screen, whole.as_deref(), repositories.len(), ":")
-    );
+    let whole: Shown<'_> = &|name| in_quotes(name);
+    let mut short = format!("{skipped}{}\n\n", heading(screen, repositories, whole, ":"));
     for (waits, lines) in repositories.iter().zip(&entries.lines) {
-        let indent = if whole.is_some() {
+        let indent = if repositories.len() == 1 {
             "  "
         } else {
-            short.push_str(&format!(
-                "  {}, for {}\n",
-                named_apart(waits.grants(), repositories.iter().map(Waits::grants)),
-                and_list(&waits.workspaces)
-            ));
+            let name = named_apart(waits.grants(), repositories.iter().map(Waits::grants));
+            short.push_str(&if waits.is_workspace() {
+                format!("  {name}\n")
+            } else {
+                format!("  {name}, for {}\n", and_list(&waits.workspaces))
+            });
             "    "
         };
         for line in lines {
@@ -65,7 +59,7 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
         .map(|waits| waits.routine().count())
         .sum();
     short.push('\n');
-    short.push_str(&last(screen, whole.as_deref(), routine, true));
+    short.push_str(&last(screen, repositories, whole, routine, true));
     let details = details::of_all(repositories);
     if ending::fits(screen, &short) {
         return Question {
@@ -74,13 +68,13 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
         };
     }
     let units = Units::of(repositories);
-    let brief = name(&ending::brief);
+    let brief: Shown<'_> = &ending::brief;
     let end = |shown: usize| {
         format!(
             "{}\n{}\n\n{}",
-            heading(screen, brief.as_deref(), repositories.len(), ". In short:"),
+            heading(screen, repositories, brief, ". In short:"),
             units.summary(screen, &entries, shown),
-            last(screen, brief.as_deref(), routine, false)
+            last(screen, repositories, brief, routine, false)
         )
     };
     let mut shown = units.most();
@@ -95,56 +89,96 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
     }
 }
 
-/// Returns the first words of the question, broken between words at `screen`: the
-/// one repository `name`, or the number `count` of the repositories, and then
-/// `end`.
-fn heading(screen: Screen, name: Option<&str>, count: usize, end: &str) -> String {
-    let words = match name {
-        Some(name) => format!("{name} asks for access that leaves its workspace{end}"),
-        None => {
-            format!("{count} repositories ask for access that leaves their workspaces{end}")
+/// How a line shows a name: whole, or its start and its end.
+type Shown<'a> = &'a dyn Fn(&str) -> String;
+
+/// Returns the first words of the question about `repositories`, broken between
+/// words at `screen`: the name of the only one as `shown` gives it, or how many
+/// there are, and then `end`.
+fn heading(screen: Screen, repositories: &[Waits], shown: Shown<'_>, end: &str) -> String {
+    let words = match repositories {
+        [one] if one.is_workspace() => format!(
+            "The workspace {} asks for access that leaves it{end}",
+            shown(one.repository())
+        ),
+        [one] => format!(
+            "{} asks for access that leaves its workspace{end}",
+            shown(one.repository())
+        ),
+        all => {
+            let own = all.iter().all(Waits::is_workspace);
+            let left = if own { "them" } else { "their workspaces" };
+            let count = counts(all.iter().map(Waits::is_workspace));
+            format!("{count} ask for access that leaves {left}{end}")
         }
     };
     ending::wrapped(screen, &words, "")
 }
 
-/// Returns the last lines of the question: the number `routine` of permissions
-/// that need no yes, unless there are none, what a yes to the one repository
-/// `name`, or to each of several, covers, the offer of the `details`, and the
-/// words that ask.
-fn last(screen: Screen, name: Option<&str>, routine: usize, details: bool) -> String {
-    let inside = if name.is_some() {
-        "workspace"
+/// Returns the sentences that say what a yes to `repositories` covers, one for
+/// each line, with a name as `shown` gives it.
+fn covers(repositories: &[Waits], shown: Shown<'_>) -> Vec<String> {
+    match repositories {
+        [one] if one.is_workspace() => vec!["A yes covers this workspace only.".to_owned()],
+        [one] => vec![format!(
+            "A yes covers every workspace that contains {}, later ones too.",
+            shown(one.repository())
+        )],
+        all if all.iter().all(Waits::is_workspace) => {
+            vec!["A yes covers these workspaces only.".to_owned()]
+        }
+        all => {
+            let mut lines = vec![
+                "A yes covers every workspace that contains one of these repositories, later ones too."
+                    .to_owned(),
+            ];
+            if all.iter().any(Waits::is_workspace) {
+                lines.push("For a workspace, it covers that workspace only.".to_owned());
+            }
+            lines
+        }
+    }
+}
+
+/// Returns the last lines of the question about `repositories`: the number
+/// `routine` of permissions that need no yes, unless there are none, what a yes
+/// covers, the offer of the `details`, and the words that ask.
+fn last(
+    screen: Screen,
+    repositories: &[Waits],
+    shown: Shown<'_>,
+    routine: usize,
+    details: bool,
+) -> String {
+    let (inside, asks) = if repositories.len() == 1 {
+        ("workspace", "Grant this?")
     } else {
-        "workspaces"
+        ("workspaces", "Grant all of this?")
     };
-    let count = match routine {
-        0 => String::new(),
-        1 => format!("1 routine permission inside the {inside} needs no yes."),
-        count => format!("{count} routine permissions inside the {inside} need no yes."),
+    let mut lines = match routine {
+        0 => Vec::new(),
+        1 => vec![format!(
+            "1 routine permission inside the {inside} needs no yes."
+        )],
+        count => vec![format!(
+            "{count} routine permissions inside the {inside} need no yes."
+        )],
     };
-    let (covers, asks) = match name {
-        Some(name) => (
-            format!("A yes covers every workspace of {name}, later ones too."),
-            "Grant this?",
-        ),
-        None => (
-            "A yes covers every workspace of each repository, later ones too.".to_owned(),
-            "Grant all of this?",
-        ),
-    };
-    let offer = "Type d for details.";
-    let one = format!("{covers} {offer}");
-    let mut lines = vec![count];
-    if details && ending::on_one_row(screen, &one) {
-        lines.push(one);
-    } else {
-        lines.push(covers);
-        lines.extend(details.then(|| offer.to_owned()));
+    lines.extend(covers(repositories, shown));
+    if details {
+        let offer = "Type d for details.";
+        let one = lines.last().map(|covers| format!("{covers} {offer}"));
+        match one {
+            Some(one) if ending::on_one_row(screen, &one) => {
+                lines.pop();
+                lines.push(one);
+            }
+            _ => lines.push(offer.to_owned()),
+        }
     }
     lines.push(asks.to_owned());
-    let lines = lines.iter().filter(|line| !line.is_empty());
     let lines: Vec<String> = lines
+        .iter()
         .map(|line| ending::wrapped(screen, line, ""))
         .collect();
     lines.join("\n")

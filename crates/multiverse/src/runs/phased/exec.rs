@@ -79,10 +79,10 @@ pub enum ExecTarget<'a> {
     NotRunning,
     /// phase cannot run the manifest.
     Unrunnable(Unrunnable),
-    /// The unit is a host process whose permissions the grant of the
-    /// workspace's repository does not cover, so `exec` runs nothing and
-    /// asks no question.
-    NotGranted(super::PermissionAsk),
+    /// The unit is a host process whose permissions the grant of its
+    /// repository does not cover, so `exec` runs nothing and
+    /// asks no question. The ask of the unit is the only one.
+    NotGranted(Vec<super::PermissionAsk>),
 }
 
 /// A command's context: the running unit of a workspace and the plan that
@@ -224,8 +224,8 @@ impl Runs {
         // permissions grew since a person granted them runs no command.
         if manifest.processes.contains_key(unit) {
             match self.ask_of(workspace, &id, manifest, std::slice::from_ref(&app))? {
-                Ok((None, _)) => {}
-                Ok((Some(ask), _)) => return Ok(ExecTarget::NotGranted(ask)),
+                Ok((asks, _)) if asks.is_empty() => {}
+                Ok((asks, _)) => return Ok(ExecTarget::NotGranted(asks)),
                 Err(unrunnable) => return Ok(ExecTarget::Unrunnable(unrunnable)),
             }
         }

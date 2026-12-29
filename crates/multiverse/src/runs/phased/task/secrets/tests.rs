@@ -325,7 +325,7 @@ fn an_approval_revoked_while_the_task_waits_for_its_place_starts_nothing() {
         let ended = Arc::new(Mutex::new(Vec::new()));
         let mut revoking = Revoking {
             runs: &runs,
-            repository: GrantRepository::of(&workspace).unwrap(),
+            repository: GrantRepository::of(&workspace).remove(0),
             ended: Arc::clone(&ended),
         };
 

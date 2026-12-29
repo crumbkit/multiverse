@@ -185,10 +185,10 @@ impl World {
         let lock = runs.lock(&self.workspace.name).unwrap();
         let id = runs.stable_id(&lock, &store, &self.workspace.name).unwrap();
         if !self.ungranted
-            && let Granting::Asks(ask) =
+            && let Granting::Asks(asks) =
                 runs.granting(&id, &self.workspace, &manifest, &[]).unwrap()
         {
-            runs.grant(&ask).unwrap();
+            runs.grant(&asks[0]).unwrap();
         }
         let end = runs
             .build(
@@ -779,7 +779,7 @@ fn a_grant_that_another_grant_holds_the_lock_of_is_grants_busy_with_the_lock_fil
     let world = World::new();
     let runs = world.runs().with_lock_wait(Duration::from_millis(50));
     let manifest = Manifest::parse(UNSANDBOXED, Path::new("mxv.toml")).unwrap();
-    let Granting::Asks(ask) = runs
+    let Granting::Asks(asks) = runs
         .granting(
             &WorkspaceId::mint().unwrap(),
             &world.workspace,
@@ -790,12 +790,12 @@ fn a_grant_that_another_grant_holds_the_lock_of_is_grants_busy_with_the_lock_fil
     else {
         panic!("the unsandboxed unit asks for nothing");
     };
-    runs.grant(&ask).unwrap();
+    runs.grant(&asks[0]).unwrap();
     let locks = grant_locks(world.dir.path());
     assert_eq!(locks.len(), 1, "{locks:?}");
     let _held = crate::store::lock(&locks[0], Duration::ZERO).unwrap();
 
-    let busy = runs.grant(&ask);
+    let busy = runs.grant(&asks[0]);
 
     assert!(
         matches!(&busy, Err(Error::GrantsBusy { path }) if path == &locks[0]),

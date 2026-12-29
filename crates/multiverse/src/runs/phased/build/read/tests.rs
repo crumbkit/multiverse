@@ -124,12 +124,11 @@ fn built_in<T>(
     let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
     let lock = runs.lock(&workspace.name).unwrap();
     let id = runs.stable_id(&lock, &store, &workspace.name).unwrap();
-    if let Granting::Asks(ask) = runs.granting(&id, &workspace, &manifest, &[]).unwrap() {
-        runs.grant(&ask).unwrap();
+    if let Granting::Asks(asks) = runs.granting(&id, &workspace, &manifest, &[]).unwrap() {
+        runs.grant(&asks[0]).unwrap();
     }
     let secrets = runs.secret_granting(&id, &workspace, &manifest, &[]);
-    runs.grant_secrets(&secrets.unwrap().unwrap().unwrap())
-        .unwrap();
+    runs.grant_secrets(&secrets.unwrap().unwrap()[0]).unwrap();
     let starting = Starting::up(&[]);
     let end = runs.build(
         &lock,

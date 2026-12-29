@@ -200,6 +200,17 @@ pub(crate) fn roots(workspace: &Workspace) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Returns the first of `roots` that holds the absolute directory `cwd`, and the
+/// rest of the path below it. `api/../web` in the workspace manifest runs in the
+/// checkout `web`, so the path is resolved before its root is chosen.
+pub(crate) fn root_of<'r>(roots: &'r [PathBuf], cwd: &Path) -> Option<(&'r Path, PathBuf)> {
+    let cwd = lexical(cwd);
+    roots.iter().find_map(|root| {
+        let rest = cwd.strip_prefix(lexical(root)).ok()?;
+        Some((root.as_path(), rest.to_path_buf()))
+    })
+}
+
 /// Returns the source directory of `process`, named `name`, and the
 /// directory it runs in relative to that source, or `None` when it runs at
 /// the source's top.
@@ -218,17 +229,8 @@ pub(crate) fn placed(
     if !process.cwd.is_absolute() {
         return Ok((inputs.checkout.to_path_buf(), relative(&process.cwd)));
     }
-    // `api/../web` in the workspace manifest runs in the checkout `web`, so
-    // the path is resolved before its root is chosen.
-    let cwd = lexical(&process.cwd);
-    inputs
-        .roots
-        .iter()
-        .find_map(|root| {
-            cwd.strip_prefix(lexical(root))
-                .ok()
-                .map(|rest| (root.clone(), relative(rest)))
-        })
+    root_of(&inputs.roots, &process.cwd)
+        .map(|(root, rest)| (root.to_path_buf(), relative(&rest)))
         .ok_or_else(|| Unrunnable {
             kind: UnrunnableKind::Plan,
             unit: Some(name.to_owned()),

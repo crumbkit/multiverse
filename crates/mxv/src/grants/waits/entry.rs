@@ -1,7 +1,6 @@
-//! The units and tasks of a set of repositories that waits, as the lines and the
+//! The units and tasks of a repository that waits, as the lines and the
 //! details of a question name them.
 
-use multiverse::phase::GrantPlace;
 use multiverse::{AskedUnit, Consumer, PermissionAsk};
 
 use super::Waits;
@@ -12,8 +11,6 @@ use crate::grants::entries::Entries;
 pub(in crate::grants) struct Entry {
     /// The unit or the task.
     pub(in crate::grants) consumer: Consumer,
-    /// The file that the entry names.
-    pub(in crate::grants) from: Option<GrantPlace>,
     /// Whether a unit that it covers runs outside the sandbox, as every task
     /// does.
     pub(in crate::grants) outside: bool,
@@ -40,11 +37,8 @@ impl Waits {
     /// itself.
     pub(in crate::grants) fn received(&self, unit: &AskedUnit) -> Vec<String> {
         let named = |name: &&String| {
-            self.secrets().any(|asked| {
-                asked.consumer.is_unit(&unit.unit)
-                    && asked.from == unit.from
-                    && asked.variable == **name
-            })
+            self.secrets()
+                .any(|asked| asked.consumer.is_unit(&unit.unit) && asked.variable == **name)
         };
         let names = unit.receives.iter();
         names.filter(|name| !named(name)).cloned().collect()
@@ -67,25 +61,24 @@ impl Waits {
     pub(in crate::grants) fn units(&self) -> Vec<Entry> {
         let mut entries: Vec<Entry> = Vec::new();
         for asked in self.asked_units() {
-            entries.push(self.entry(Consumer::Unit(asked.unit), asked.from));
+            entries.push(self.entry(Consumer::Unit(asked.unit)));
         }
         for asked in self.secrets() {
             let mut listed = entries.iter();
-            if !listed.any(|entry| entry.consumer == asked.consumer && entry.from == asked.from) {
-                entries.push(self.entry(asked.consumer.clone(), asked.from.clone()));
+            if !listed.any(|entry| entry.consumer.same_entry(&asked.consumer)) {
+                entries.push(self.entry(asked.consumer.clone()));
             }
         }
         entries
     }
 
-    /// Returns the entry of `consumer` and `from`.
-    fn entry(&self, consumer: Consumer, from: Option<GrantPlace>) -> Entry {
+    /// Returns the entry of `consumer`.
+    fn entry(&self, consumer: Consumer) -> Entry {
         let unit = consumer.unit();
         Entry {
-            outside: unit.is_none_or(|unit| self.runs_outside(unit, from.as_ref())),
-            leaves: unit.is_some_and(|unit| self.leaves(unit, from.as_ref())),
+            outside: unit.is_none_or(|unit| self.runs_outside(unit)),
+            leaves: unit.is_some_and(|unit| self.leaves(unit)),
             consumer,
-            from,
         }
     }
 }

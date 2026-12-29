@@ -4,19 +4,19 @@
 
 use crumbkit::Run;
 use multiverse::phase::WorkspaceId;
-use multiverse::{GrantRepository, Granting, Manifest};
+use multiverse::{Granting, Manifest};
 
 use super::Context;
 use super::manifest::required_manifest;
 use crate::failures::MxvFailure;
-use crate::grants::{Waits, question};
+use crate::grants::{Waits, grant_all, question};
 use crate::question::Question;
 use crate::question::ending::Screen;
 use crate::run_failures::{RunFailure, Unfinished};
 
 /// Asks the person at the terminal to grant the permissions that the units
-/// `units` returns for the workspace's manifest ask for beyond the grant of
-/// the workspace's repository, and the secret references they read, as
+/// `units` returns for the workspace's manifest ask for beyond the grants of
+/// the workspace's repositories, and the secret references they read, as
 /// [`ask_person`] does. Without a terminal, with `--no-input`, or when a
 /// coding agent runs mxv, it asks nothing, and the check under the lock
 /// refuses the permissions and leaves out each unit whose required secret
@@ -59,11 +59,11 @@ pub(crate) fn saved_id(context: &Context) -> Result<WorkspaceId, MxvFailure> {
 
 /// Asks a person one question, by passing it to `answer`: to grant the
 /// permissions that the units `units` returns for the workspace's manifest
-/// ask for beyond the grant of the workspace's repository and that are not
-/// routine, and to let mxv
-/// read each secret reference of those units that no person granted. On yes it
-/// adds the permissions to the repository's grant, and then the references to
-/// its secret grant. It runs before the
+/// ask for beyond the grants of the workspace's repositories and that are not
+/// routine, and to let mxv read each secret reference of those units that no
+/// person granted. The question names only the repositories that ask. On yes it
+/// adds, for one repository after another, the permissions to the repository's
+/// grant, and then the references to its secret grant. It runs before the
 /// command takes the workspace's lock for its builds and starts, so a
 /// person who walks away from the question keeps no other command of the
 /// workspace waiting. A workspace whose record holds no stable id gets one
@@ -97,31 +97,29 @@ pub(super) fn ask_person(
         .access(&id, workspace, &manifest, &names)
         .map_err(MxvFailure::from)?;
     let permissions = match access.granting {
-        Granting::Covered => None,
-        Granting::Asks(ask) => Some(ask),
+        Granting::Covered => Vec::new(),
+        Granting::Asks(asks) => asks,
         // The command fails under the lock, so a yes would start nothing.
         Granting::Unrunnable(_) | Granting::UnknownProcess(_) => return Ok(()),
     };
     // Secrets that mxv cannot compare fail under the lock too, for the units
     // that read them, so the question leaves them out.
     let secrets = runs.secret_granting(&id, workspace, &manifest, &names);
-    let secrets = secrets.ok().and_then(Result::ok).flatten();
-    let repository = GrantRepository::with_id(workspace, &id);
-    let outside = runs.outside(&repository, workspace, &manifest);
-    let Some(waits) = Waits::new(workspace, &id, outside, permissions, secrets) else {
+    let secrets = secrets.ok().and_then(Result::ok).unwrap_or_default();
+    let outside = runs.outside(workspace, Some(&id), &manifest);
+    let waits = Waits::of(workspace, permissions, secrets, &outside);
+    if waits.is_empty() {
         return Ok(());
-    };
-    let waits = waits.with_routine(access.routine);
-    if answer(&question(screen, &waits)) {
-        let written = waits.grant(runs).map_err(|unwritten| Unfinished {
-            error: MxvFailure::from(unwritten.error),
-            granted: Vec::new(),
-            left: vec![waits.repository().to_owned()],
-            first: *unwritten.first,
-        });
-        return Ok(written?);
     }
-    if waits.permissions().is_none() {
+    let routine = access.routine;
+    let waits: Vec<Waits> = waits
+        .into_iter()
+        .map(|waits| waits.with_routine_of(&routine))
+        .collect();
+    if answer(&question(screen, &waits)) {
+        return Ok(grant_all(runs, &waits).map_err(Unfinished::from)?);
+    }
+    if waits.iter().all(|waits| waits.permissions().is_none()) {
         // Only the units that need a secret stay out, as without a person.
         return Ok(());
     }

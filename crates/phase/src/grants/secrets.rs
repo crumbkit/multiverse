@@ -105,7 +105,7 @@ impl From<Vec<SecretRead>> for SecretRequest {
 /// in a scope with checkouts, the checkout of its app.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SecretEntry {
+pub(super) struct SecretEntry {
     /// The variable that receives the secret.
     variable: String,
     /// The store that holds it.
@@ -118,7 +118,7 @@ struct SecretEntry {
     /// The checkout of the app, left out of the file in a scope without
     /// checkouts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    from: Option<GrantPlace>,
+    pub(super) from: Option<GrantPlace>,
 }
 
 impl SecretEntry {
@@ -135,9 +135,9 @@ impl SecretEntry {
 pub struct SecretGrants {
     /// Whether the scope has checkouts, so each entry covers a read only
     /// from the checkout it names.
-    placed: bool,
+    pub(super) placed: bool,
     /// Each app's entries, in the order they were granted.
-    apps: BTreeMap<AppName, Vec<SecretEntry>>,
+    pub(super) apps: BTreeMap<AppName, Vec<SecretEntry>>,
 }
 
 impl SecretGrants {
@@ -205,8 +205,8 @@ pub(crate) fn secrets_path(state_dir: &Path, scope: &GrantScope) -> PathBuf {
         .join(format!("{}.{SECRETS_EXTENSION}", scope.stem()))
 }
 
-/// Returns the secret grants of `scope` under `state_dir`, or `None` when
-/// it has no secret grant file.
+/// Returns the secret grants that the file of `scope` under `state_dir`
+/// holds, or `None` when it has no secret grant file.
 ///
 /// # Errors
 ///

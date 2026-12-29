@@ -245,19 +245,17 @@ impl RunFailure {
         match self {
             Self::PermissionsNotGranted {
                 workspace,
-                repository,
-                paths,
+                asking,
                 lacking,
                 declined,
                 ..
             } => {
+                let names: Vec<&str> = asking.iter().map(|asking| asking.name.as_str()).collect();
+                let paths = asking.iter().flat_map(|asking| &asking.paths);
                 let mut fields = vec![
                     Field::new("workspace", workspace),
-                    Field::new("repository", repository),
-                    Field::new(
-                        "paths",
-                        FieldValue::list(paths.iter().map(|path| shown(path))),
-                    ),
+                    Field::new("repository", names.join("+")),
+                    Field::new("paths", FieldValue::list(paths.map(|path| shown(path)))),
                     Field::new("asks", FieldValue::list(lacking.asks.iter())),
                     Field::new("declined", *declined),
                 ];

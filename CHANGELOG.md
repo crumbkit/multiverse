@@ -63,6 +63,27 @@ workspace may need to act on.
   declares disposable without asking. The result of an archive that finishes in
   one run names it. It still asks before it deletes any other path that only
   `mxv.toml` declares. Run `mxv skills install` after the upgrade.
+- A person approves a repository once, and the approval holds in every workspace
+  that contains it, whatever else the workspace contains and whatever folder the
+  checkout has. Until now each combination of repositories asked again.
+  - The questions and refusals of `mxv up`, `restart`, `run` and `grant` name each
+    repository on its own, and only those with something new.
+  - An approval belongs to a name in a repository, whichever command has that name.
+    A unit of the workspace manifest belongs to the repository that its `cwd` is
+    in, or to its workspace alone when that is no repository. SECURITY.md says
+    which.
+  - Approvals given with an earlier version still count for the repository that
+    they name. Units of a workspace manifest ask once more in a new combination.
+  - `mxv revoke` removes the approval of each repository of the workspace, in every
+    workspace that contains it.
+  - After a downgrade, a workspace with several checkouts asks again for what was
+    approved since the upgrade, and an `mxv revoke` there does not remove the
+    approvals of its single repositories. Run `mxv revoke` again after the next
+    upgrade.
+  - multiverse: an ask, a routine access and `GrantRepository::of` now come as a
+    list with one entry for each repository, and `Runs::held` replaces
+    `Runs::holds`. phase: `Phase::held` and `with_workspace_entry` of `Grants` and
+    `SecretGrants` are new.
 
 ## [0.27.1] - 2026-12-29
 

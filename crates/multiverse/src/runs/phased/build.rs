@@ -90,6 +90,7 @@ pub use admission::{
 use commands::{Builds, Step, job_text};
 pub(super) use read::{ReadSecrets, Reading};
 pub use secrets::SecretAsk;
+pub(super) use secrets::unreadable;
 use secrets::{Checked, unapproved};
 
 /// The proof that every build of one command passed, while it holds the
@@ -183,12 +184,12 @@ impl Runs {
         let id = super::saved_workspace_id(store, &workspace.name)?;
         workspace.id = Some(id.clone());
         match self.ask_of(workspace, &id, manifest, &selected.units)? {
-            Ok((None, _)) => {}
-            Ok((Some(permissions), _)) => {
+            Ok((permissions, _)) if permissions.is_empty() => {}
+            Ok((permissions, _)) => {
                 let secrets = self.secret_granting(&id, workspace, manifest, starting.names);
                 return Ok(BuildEnd::NotGranted {
                     permissions,
-                    secrets: secrets.ok().and_then(Result::ok).flatten(),
+                    secrets: secrets.ok().and_then(Result::ok).unwrap_or_default(),
                 });
             }
             Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),

@@ -222,12 +222,17 @@ impl Setup {
         let workspace = store.read(&name).unwrap().unwrap();
         let id = workspace.id.clone().unwrap();
         let manifest = workspace.manifest().unwrap().unwrap();
-        let ask = runs
+        let asks = runs
             .secret_granting(&id, &workspace, &manifest, &[])
             .unwrap()
-            .unwrap()
-            .expect("a unit reads a reference that no person granted");
-        runs.grant_secrets(&ask).unwrap();
+            .unwrap();
+        assert!(
+            !asks.is_empty(),
+            "a unit reads a reference that no person granted"
+        );
+        for ask in asks {
+            runs.grant_secrets(&ask).unwrap();
+        }
     }
 
     /// The directory of the fake `op`, first on `PATH`.
@@ -580,34 +585,59 @@ fn a_revoked_repository_keeps_its_running_units_and_the_next_up_asks_again() {
 }
 
 #[test]
-fn up_in_a_workspace_of_the_same_repositories_in_other_folders_asks_again() {
+fn up_in_a_workspace_of_the_same_repositories_in_other_folders_asks_nothing() {
     let setup = Setup::empty();
     setup.two_repositories();
     setup.swapped("first", "auth", "web");
     grants::grant_all(&setup.state());
+    let before = setup.grant_files();
     setup.swapped("second", "web", "auth");
 
     let (exit, document) = setup.json(&["up", "-w", "second"]);
-    // A failing run started the units, which the test stops.
     let (down, stopped) = setup.json(&["down", "-w", "second"]);
 
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(down, 0, "{stopped}");
+    assert_eq!(setup.grant_files(), before);
+    assert_eq!(before.len(), 2, "{:?}", shown(&before));
+    let (listed, list) = setup.json(&["grant", "--list"]);
+    assert_eq!(listed, 0, "{list}");
     assert_eq!(
-        exit, 1,
-        "the second workspace started under the first's grant: {document}"
+        list["data"]["repositories"],
+        serde_json::json!([]),
+        "{list}"
     );
+}
+
+#[test]
+fn up_refuses_only_the_repository_that_no_person_approved_yet() {
+    let setup = Setup::empty();
+    setup.two_repositories();
+    setup.swapped("first", "auth", "web");
+    setup.declare("first", "web", &[]);
+    grants::grant_all(&setup.state());
+    setup.declare("first", "web", &["api"]);
+
+    let (exit, document) = setup.json(&["up", "-w", "first"]);
+
+    assert_eq!(exit, 1, "{document}");
     assert_eq!(
         document["code"], "mxv::permissions::not_granted",
         "{document}"
     );
-    assert_eq!(down, 0, "{stopped}");
-    let (listed, list) = setup.json(&["grant", "--list"]);
-    assert_eq!(listed, 0, "{list}");
-    let repositories = list["data"]["repositories"].as_array().unwrap();
-    assert_eq!(repositories.len(), 1, "{list}");
+    let fields = &document["fields"];
+    assert_eq!(fields["repository"], "app", "{document}");
     assert_eq!(
-        repositories[0]["workspaces"],
-        serde_json::json!(["second"]),
-        "{list}"
+        fields["paths"],
+        serde_json::json!([setup.repo("y")]),
+        "{document}"
+    );
+    assert_eq!(
+        fields["asks"],
+        serde_json::json!([
+            "api, nothing granted before, asks to run outside the sandbox, with everything your account can reach"
+        ]),
+        "{document}"
     );
 }
 
@@ -692,8 +722,10 @@ fn revoke_removes_the_grant_written_before_folders_were_recorded() {
     let (exit, document) = setup.json(&["revoke", "first", "--yes"]);
 
     assert_eq!(exit, 0, "{document}");
-    let revoked = &document["data"]["repositories"][0];
-    assert_eq!(revoked["permissions"], true, "{document}");
+    // The one old file held the grants of both.
+    for revoked in document["data"]["repositories"].as_array().unwrap() {
+        assert_eq!(revoked["permissions"], true, "{document}");
+    }
     assert!(
         setup.grant_files().is_empty(),
         "{:?}",
@@ -702,7 +734,7 @@ fn revoke_removes_the_grant_written_before_folders_were_recorded() {
 }
 
 #[test]
-fn revoke_of_two_workspaces_of_the_same_repositories_in_other_folders_removes_both_grants() {
+fn revoke_of_one_workspace_removes_the_grants_of_its_repositories_for_the_other() {
     let setup = Setup::empty();
     setup.two_repositories();
     setup.swapped("first", "auth", "web");
@@ -715,9 +747,17 @@ fn revoke_of_two_workspaces_of_the_same_repositories_in_other_folders_removes_bo
         shown(&setup.grant_files())
     );
 
-    let (exit, document) = setup.json(&["revoke", "first", "second", "--yes"]);
+    let (exit, document) = setup.json(&["revoke", "first", "--yes"]);
+    let (up, refused) = setup.json(&["up", "-w", "second"]);
 
     assert_eq!(exit, 0, "{document}");
+    let rows = document["data"]["repositories"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{document}");
+    assert!(
+        rows.iter().all(|row| row["permissions"] == true),
+        "{document}"
+    );
+    assert_eq!(up, 1, "{refused}");
     assert!(
         setup.grant_files().is_empty(),
         "{document} {:?}",

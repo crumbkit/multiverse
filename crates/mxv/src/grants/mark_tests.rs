@@ -4,7 +4,6 @@
 //! place that prints the mark is read: `mxv grant NAME`, `mxv grant --all`,
 //! `mxv grant --list` and `mxv up`.
 
-use super::stopped_tests::stopped;
 use super::tests::Place;
 use super::{GrantList, Selected, batch_question, waiting};
 use crate::processes::tests::question_of_up;
@@ -14,11 +13,11 @@ use crate::testing::write;
 /// The reference that the units read.
 const KEY: &str = "op://acme-staging/app/key";
 
-/// Two workspaces of one set of repositories, whose unit `api` one of them
+/// Two workspaces of one repository, whose unit `api` one of them
 /// runs inside the sandbox and the other outside it.
 #[derive(Clone, Copy)]
 struct Case {
-    /// Whether the set has a second repository.
+    /// Whether the workspaces have a second repository.
     several: bool,
     /// The workspace that runs the unit inside the sandbox. It reads KEY.
     inside: &'static str,
@@ -50,11 +49,6 @@ impl Case {
         cases
     }
 
-    /// Returns the unit's name in the question.
-    fn unit(self) -> &'static str {
-        if self.several { "app-api" } else { "api" }
-    }
-
     /// Creates the two workspaces.
     fn place(self) -> Place {
         let place = Place::new();
@@ -72,7 +66,7 @@ impl Case {
                 let cwd = if self.several { "cwd = \"app\"\n" } else { "" };
                 write(
                     place.dir.path().join("mxv").join(name).join("mxv.toml"),
-                    format!("[processes.{}]\nargv = [\"true\"]\n{cwd}", self.unit()),
+                    format!("[processes.api]\nargv = [\"true\"]\n{cwd}"),
                 );
             }
         }
@@ -104,16 +98,16 @@ impl Case {
             self.several, self.outside
         );
         let mark = if marked { ", outside the sandbox," } else { "" };
-        let line = format!("{}{mark} reads KEY from ", self.unit());
+        let line = format!("api{mark} reads KEY from ");
         assert_eq!(text.matches(&line).count(), 1, "{case}");
         assert_eq!(text.matches(" reads KEY from ").count(), 1, "{case}");
     }
 
     /// Checks whether `text` says that a yes lets the unit leave the sandbox.
     fn check_leaves(self, text: &str, leaves: bool, at: &str) {
-        let line = format!("  {} would run outside the sandbox, ", self.unit());
+        let line = "  api would run outside the sandbox, ";
         assert_eq!(
-            text.matches(&line).count(),
+            text.matches(line).count(),
             usize::from(leaves),
             "{at}, several {}, outside in {}: {text}",
             self.several,
@@ -155,10 +149,6 @@ fn list(place: &Place, selected: &Selected) -> (String, bool) {
 fn a_permission_granted_before_marks_the_approval_in_all_four_places() {
     for (own, reads) in [(false, true), (false, false), (true, true), (true, false)] {
         for case in Case::each(own, reads) {
-            if own && case.several {
-                // The entry on disk names another file.
-                continue;
-            }
             let place = case.granted_before();
             let named = selected(case.inside);
             for (text, at) in [
@@ -179,72 +169,9 @@ fn a_permission_granted_before_marks_the_approval_in_all_four_places() {
 }
 
 #[test]
-fn a_permission_granted_before_marks_the_secret_in_the_failure() {
-    for (first, second) in [("a", "c"), ("c", "a")] {
-        let case = Case {
-            several: true,
-            inside: first,
-            outside: "b",
-            own: false,
-            reads: false,
-        };
-        let place = case.granted_before();
-        // Another file declares a second unit of the name, inside the sandbox,
-        // so the set has two secret grants. No command reads the workspace b.
-        place.workspace_of(second, &[("app", "app", ""), ("lib", "lib", "")]);
-        place.secrets(second, "app", &[("KEY", KEY, true)]);
-        write(
-            place.dir.path().join("mxv").join(second).join("mxv.toml"),
-            "[processes.app-api]\nargv = [\"true\"]\ncwd = \"app\"\npermissions = {}\n",
-        );
-        let named = Selected::Named(vec![first.parse().unwrap(), second.parse().unwrap()]);
-        let waiting = waiting(&place.runs(), &place.store(), &named, true).unwrap();
-
-        let failure = stopped(&place, &waiting.repositories[0], 3).unwrap();
-
-        let message = failure.to_string();
-        let marked = "1 secret of \"app+lib\" (app-api, outside the sandbox, reads KEY)";
-        let plain = "1 secret of \"app+lib\" (app-api reads KEY)";
-        let (granted, left) = if first == "a" {
-            (marked, plain)
-        } else {
-            (plain, marked)
-        };
-        let words = format!("{granted} and did not finish granting {left}");
-        assert!(message.ends_with(&words), "{message}");
-    }
-}
-
-#[test]
-fn a_permission_granted_before_to_a_unit_of_another_file_gives_no_mark() {
-    for case in Case::each(true, true) {
-        if !case.several {
-            continue;
-        }
-        let place = case.granted_before();
-        let named = selected(case.inside);
-
-        for (text, at) in [
-            (grant(&place, &named), "mxv grant NAME"),
-            (up(&place, case.inside), "mxv up"),
-        ] {
-            case.check(&text, false, at);
-            case.check_leaves(&text, false, at);
-        }
-        let (text, outside) = list(&place, &named);
-        case.check(&text, false, "mxv grant --list");
-        assert!(!outside, "{text}");
-    }
-}
-
-#[test]
 fn a_unit_that_a_manifest_runs_outside_marks_the_approval_without_reading_a_secret() {
     for own in [false, true] {
         for case in Case::each(own, false) {
-            if own && case.several {
-                // The two files have an approval each.
-                continue;
-            }
             let place = case.place();
             case.add_secrets(&place);
 
@@ -252,10 +179,7 @@ fn a_unit_that_a_manifest_runs_outside_marks_the_approval_without_reading_a_secr
             let (listed, outside) = list(&place, &Selected::All);
 
             case.check(&text, true, "mxv grant --all");
-            // The merge keeps the request of the first file, so the yes lets
-            // the unit leave the sandbox only when that is the one outside.
-            let kept = !own || case.outside == "a";
-            case.check_leaves(&text, kept, "mxv grant --all");
+            case.check_leaves(&text, true, "mxv grant --all");
             case.check(&listed, true, "mxv grant --list");
             assert!(outside, "{listed}");
         }
@@ -299,27 +223,5 @@ fn a_permission_that_the_question_asks_for_marks_the_approval() {
                 case.check_leaves(&text, true, at);
             }
         }
-    }
-}
-
-#[test]
-fn two_files_of_a_set_with_several_checkouts_keep_an_entry_each() {
-    for case in Case::each(true, true) {
-        if !case.several {
-            continue;
-        }
-        let place = case.place();
-        case.add_secrets(&place);
-
-        let text = grant(&place, &Selected::All);
-
-        for entry in [
-            "  app-api, outside the sandbox, reads KEY from ",
-            "  app-api reads KEY from ",
-        ] {
-            assert_eq!(text.matches(entry).count(), 1, "{text}");
-        }
-        // Only the request of the first file stands in the question.
-        case.check_leaves(&text, case.outside == "a", "mxv grant --all");
     }
 }
