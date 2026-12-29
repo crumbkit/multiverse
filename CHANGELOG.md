@@ -21,6 +21,8 @@ workspace may need to act on.
     not ready yet. A running unit that `mxv up` replaced, because its part of
     the manifest changed, keeps running, and the next `mxv up` waits until that
     unit is ready.
+- `mxv status` reads up to eight checkouts at the same time, so it answers sooner
+  in a workspace with several. Its output does not change.
 
 ## [0.27.1] - 2026-12-29
 
