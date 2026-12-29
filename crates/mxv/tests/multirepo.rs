@@ -703,6 +703,70 @@ fn status_reports_the_branch_commit_and_changes_of_every_checkout() {
 }
 
 #[test]
+fn status_reads_its_checkouts_at_the_same_time() {
+    let setup = Setup::new();
+    setup.created("triage", &["api", "web"]);
+    // This git answers the status of `web` only once that of `api` has begun,
+    // and the status of `api` only once that of `web` has ended, so the reads
+    // end in another order than the checkouts have. It fails when it waited 5
+    // seconds for the other one.
+    let root = setup.root();
+    let (bin, begun) = (root.join("fake-bin"), root.join("begun"));
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&begun).unwrap();
+    let script = r#"#!/bin/sh
+PATH=REAL_PATH
+wait_for() {
+  tries=0
+  until [ -e "$1" ]; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 100 ]; then
+      echo 'the other checkout is not being read' >&2
+      exit 1
+    fi
+    sleep 0.05
+  done
+}
+for word in "$@"; do
+  if [ "$word" = status ]; then
+    checkout=$(basename "$2")
+    : >"BEGUN/$checkout"
+    if [ "$checkout" = web ]; then
+      wait_for "BEGUN/api"
+      git "$@"
+      code=$?
+      : >"BEGUN/web-ended"
+      exit "$code"
+    fi
+    wait_for "BEGUN/web-ended"
+  fi
+done
+exec git "$@"
+"#
+    .replace("REAL_PATH", PATH)
+    .replace("BEGUN", &begun.display().to_string());
+    write_with(&bin.join("git"), &script, 0o755);
+    let output = setup
+        .command(&["status", "-w", "triage", "--json"])
+        .env("PATH", format!("{}:{PATH}", bin.display()))
+        .output()
+        .unwrap();
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{status}");
+    let checkouts = status["summary"]["checkouts"].as_array().unwrap();
+    assert_eq!(checkouts.len(), 2, "{status}");
+    for (checkout, folder) in checkouts.iter().zip(["api", "web"]) {
+        assert_eq!(checkout["name"], folder, "{status}");
+        assert!(checkout["problem"].is_null(), "{status}");
+        assert_eq!(checkout["branch"], "triage", "{status}");
+        assert_eq!(checkout["changes"], 0, "{status}");
+    }
+    for folder in ["api", "web"] {
+        assert!(begun.join(folder).exists(), "the fake git read no {folder}");
+    }
+}
+
+#[test]
 fn remove_refuses_unpushed_work_in_the_second_checkout_and_names_it() {
     let setup = Setup::new();
     let workspace = setup.created("triage", &["api", "web"]);

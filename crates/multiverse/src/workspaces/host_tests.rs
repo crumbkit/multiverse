@@ -176,7 +176,11 @@ fn a_workspace_created_archived_and_restored_under_a_second_profile_holds_no_mxv
     let mirrors = base.join("mirrors");
     let example = hosted(&base.join("example"), &mirrors, &example());
     example.create(&fixture);
-    let agents = fs::read_to_string(example.root.join("triage/AGENTS.md")).unwrap();
+    // The text names the origin, whose directory has a random name that can
+    // hold any letters.
+    let agents = fs::read_to_string(example.root.join("triage/AGENTS.md"))
+        .unwrap()
+        .replace(fixture.origin.to_str().unwrap(), "ORIGIN");
     assert!(!agents.contains("mxv"), "{agents}");
     leave_work(&example.checkout());
 
