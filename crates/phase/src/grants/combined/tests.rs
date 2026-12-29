@@ -355,6 +355,9 @@ fn a_yes_after_a_revoke_holds_only_what_its_question_named() {
     assert!(!covers_secret(state, &shop, "api"));
 }
 
+// Without the sandbox, serde_json writes the keys of an entry in another order,
+// as that build of 0.27.0 did. mxv is always built with it.
+#[cfg(feature = "sandbox")]
 #[test]
 #[expect(
     clippy::disallowed_methods,
@@ -383,9 +386,11 @@ fn the_file_of_one_repository_is_byte_for_byte_what_the_last_version_wrote() {
 }
 
 /// The name of the file of the repository `/src/shop`, as mxv 0.27.0 gave it.
+#[cfg(feature = "sandbox")]
 const SHOP_FILE: &str = "shop-fc23538a3106e401.json";
 
 /// The permission grant of the test above, as mxv 0.27.0 wrote it.
+#[cfg(feature = "sandbox")]
 const SHOP_PERMISSIONS: &str = r#"{
   "schema": "phase/grants/v1",
   "paths": [
@@ -405,6 +410,7 @@ const SHOP_PERMISSIONS: &str = r#"{
 "#;
 
 /// The secret grant of the test above, as mxv 0.27.0 wrote it.
+#[cfg(feature = "sandbox")]
 const SHOP_SECRETS: &str = r#"{
   "schema": "phase/secret-grants/v1",
   "paths": [
