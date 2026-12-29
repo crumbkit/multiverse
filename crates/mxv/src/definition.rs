@@ -166,7 +166,8 @@ pub(crate) struct Read {
     pub(crate) declared: needs::Declared,
     /// The tables that the parser refused.
     pub(crate) refusals: Vec<Refusal>,
-    /// The tables of mxv.toml that mxv ignores.
+    /// The tables of mxv.toml that mxv ignores and the mistakes that it
+    /// accepts.
     pub(crate) warnings: Vec<WarningRow>,
     /// The variables of each unit, by its name.
     pub(crate) units: std::collections::BTreeMap<String, UnitVariables>,
@@ -185,7 +186,7 @@ fn read_checkout(root: &Path, shown: &str, mode: Mode) -> Result<Read, crumbkit:
     let parsed = needs::parse(&text, &|unit| manifest.unit(unit).is_some());
     let units = unit_variables(&manifest, root, mode.starmap())
         .map_err(|unrunnable| starmap_invalid(shown, unrunnable))?;
-    let warnings = manifest_warnings(&text, &manifest);
+    let warnings = manifest_warnings(&text, &manifest, root);
     Ok(Read {
         manifest: Some(manifest),
         declared: parsed.declared,

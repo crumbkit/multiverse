@@ -393,7 +393,7 @@
           ]
         },
         "warnings": {
-          "description": "One sentence for each table of the manifest that mxv ignores\nalthough its name is close to one of mxv's own, such as\n`[proceses.web]`.",
+          "description": "One sentence for each table of the manifest that mxv ignores\nalthough its name is close to one of mxv's own, such as\n`[proceses.web]`, and for each mistake that mxv accepts, such as a\nroute that no unit can serve.",
           "type": "array",
           "items": {
             "type": "string"

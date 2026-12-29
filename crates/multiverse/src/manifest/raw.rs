@@ -209,7 +209,8 @@ pub(super) struct RawManifest {
 #[serde(deny_unknown_fields)]
 pub(super) struct RawProcess {
     /// The program and its arguments, one string each. No shell reads them,
-    /// so "$PORT" is not replaced.
+    /// so "$PORT" is not replaced, and neither is `{port.<name>}`. mxv warns
+    /// about both.
     #[schemars(with = "Vec<String>", length(min = 1))]
     pub(super) argv: Spanned<Vec<String>>,
     /// The command that `mxv up` and `mxv restart` run first to build the
@@ -280,8 +281,9 @@ pub(super) struct RawProcess {
     #[schemars(with = "Option<String>")]
     pub(super) starmap: Option<Spanned<String>>,
     /// Whether it runs to its end, such as a migration. It is ready when it
-    /// exits with status 0, and it takes no `listen`, `hosts` or `ready`.
-    /// The default is false.
+    /// exits with status 0. It must exit within 60 seconds, or mxv stops it
+    /// and `mxv up` fails, and no key changes that limit. It takes no
+    /// `listen`, `hosts` or `ready`. The default is false.
     #[schemars(with = "Option<bool>")]
     pub(super) oneshot: Option<Spanned<bool>>,
 }

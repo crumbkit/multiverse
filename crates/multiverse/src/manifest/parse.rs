@@ -8,6 +8,8 @@ use toml::Spanned;
 
 use super::check_task::check_task;
 use super::container::{Shared, check_containers};
+use super::error::place;
+use super::mistakes::unread_words;
 use super::not_parsed::Stage;
 use super::order::check_cycle;
 use super::permissions::check_listen_grants;
@@ -18,7 +20,8 @@ use super::runnable::check_runnable;
 use super::secret_source::check_secrets;
 use super::top_level::{check_reserved_names, check_top_level, check_version_and_reserved};
 use super::{
-    Errors, Joined, Manifest, ManifestError, deployed, other_units, services, workspace_table,
+    Errors, Joined, Manifest, ManifestError, Mistake, deployed, other_units, services,
+    workspace_table,
 };
 use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
@@ -110,7 +113,8 @@ impl Manifest {
     ) -> Result<Self, ManifestError> {
         let errors = Errors { path, text, names };
         let mut warnings = check_top_level(&errors, text)?;
-        warnings.extend(workspace_table::warning(&errors));
+        let told = |mistake: Mistake| format!("{}: {}", place(path, mistake.line), mistake.message);
+        warnings.extend(workspace_table::mistake(&errors).map(told));
         let raw: RawManifest =
             toml::from_str(text).map_err(|error| errors.of_toml(Stage::Schema, &error))?;
         check_version_and_reserved(&errors, &raw)?;
@@ -236,7 +240,7 @@ impl Manifest {
                     })
                     .collect::<Result<Vec<_>, _>>()
         };
-        let manifest = Self {
+        let mut manifest = Self {
             ports,
             routes,
             processes,
@@ -254,6 +258,12 @@ impl Manifest {
         };
         check_cycle(&errors, &raw)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
+        // The units may name the ports and services of the joined manifests.
+        let mut whole = manifest.clone();
+        whole.ports = known;
+        whole.services.extend(joined.services.clone());
+        let words = unread_words(&errors, &raw, &whole, checkout);
+        manifest.warnings.extend(words.into_iter().map(told));
         Ok(manifest)
     }
 }

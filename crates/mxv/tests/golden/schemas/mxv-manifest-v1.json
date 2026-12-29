@@ -31,7 +31,7 @@
         "type": "object",
         "properties": {
           "argv": {
-            "description": "The program and its arguments, one string each. No shell reads them, so \"$PORT\" is not replaced.",
+            "description": "The program and its arguments, one string each. No shell reads them, so \"$PORT\" is not replaced, and neither is `{port.<name>}`. mxv warns about both.",
             "type": "array",
             "items": {
               "type": "string"
@@ -147,7 +147,7 @@
             "type": "string"
           },
           "oneshot": {
-            "description": "Whether it runs to its end, such as a migration. It is ready when it exits with status 0, and it takes no `listen`, `hosts` or `ready`. The default is false.",
+            "description": "Whether it runs to its end, such as a migration. It is ready when it exits with status 0. It must exit within 60 seconds, or mxv stops it and `mxv up` fails, and no key changes that limit. It takes no `listen`, `hosts` or `ready`. The default is false.",
             "type": "boolean"
           }
         },

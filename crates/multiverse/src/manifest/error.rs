@@ -131,13 +131,15 @@ pub enum ManifestProblem {
     },
 }
 
+/// Returns the place that a message names for `path` and its line.
+pub(super) fn place(path: &Path, line: Option<usize>) -> String {
+    let path = crate::printable::path_in_quotes(path);
+    line.map_or_else(|| path.to_string(), |line| format!("{path}:{line}"))
+}
+
 impl fmt::Display for ManifestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let path = crate::printable::path_in_quotes(&self.path);
-        let place = match self.line {
-            Some(line) => format!("{path}:{line}"),
-            None => path.to_string(),
-        };
+        let place = place(&self.path, self.line);
         match &self.problem {
             ManifestProblem::UnknownKey { key } => match key {
                 Some(key) => write!(

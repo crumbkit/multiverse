@@ -36,7 +36,8 @@ pub(crate) struct StatusSummary {
     manifest_error_code: Option<String>,
     /// One sentence for each table of the manifest that mxv ignores
     /// although its name is close to one of mxv's own, such as
-    /// `[proceses.web]`.
+    /// `[proceses.web]`, and for each mistake that mxv accepts, such as a
+    /// route that no unit can serve.
     warnings: Vec<String>,
     /// Each checkout of the workspace, with the branch and commit it has
     /// checked out and how many of its entries are uncommitted or

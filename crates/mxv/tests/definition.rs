@@ -536,6 +536,40 @@ fn a_deployed_table_and_a_near_miss_table_warn_and_the_command_exits_0() {
 }
 
 #[test]
+fn a_mistake_that_the_manifest_accepts_warns_with_its_code_and_line_and_the_command_exits_0() {
+    let setup = Setup::new();
+    setup.repository(
+        "app",
+        &[(
+            "mxv.toml",
+            "ports = [\"web\", \"ghost\"]\nroutes = [\"ghost\"]\n\n[processes.web]\nargv = [\"serve\", \"{port.web}\", \"$PORT\"]\nports = { PORT = \"web\" }\n\n[workspace]\nrepo = [\"github.com/acme/auth\"]\n",
+        )],
+        "https://github.com/acme/app",
+    );
+    let data = setup.definition(&[]);
+    let told: Vec<(&str, u64)> = data["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| {
+            (
+                warning["code"].as_str().unwrap(),
+                warning["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("mxv::manifest::unserved_route", 2),
+            ("mxv::manifest::port_placeholder", 5),
+            ("mxv::manifest::variable_word", 5),
+            ("mxv::manifest::workspace_table", 9),
+        ]
+    );
+}
+
+#[test]
 fn a_missing_starmap_file_fails_with_the_code_that_mxv_prints_for_it_today() {
     let setup = Setup::new();
     setup.repository(

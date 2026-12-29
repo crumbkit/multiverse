@@ -52,8 +52,10 @@ pub(crate) struct NewRow {
     /// The sentences, joined with `; `, for each template that `new`
     /// skipped because it cannot use it, and for each table of the copied
     /// manifest that mxv ignores although its name is close to one of
-    /// mxv's own, and the one of `add` when it left `AGENTS.md` as it is,
-    /// so that the file does not list the new checkout, or null.
+    /// mxv's own, for each mistake in it that mxv accepts, such as a
+    /// `{port.<name>}` that a program receives as text, and the one of
+    /// `add` when it left `AGENTS.md` as it is, so that the file does not
+    /// list the new checkout, or null.
     warnings: Option<String>,
     /// The notes, joined with a space, for each checkout whose origin held
     /// sign-in details, which may be a user name, a password or a token.

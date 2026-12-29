@@ -37,18 +37,13 @@ pub(crate) mod met;
 mod row;
 #[cfg(test)]
 mod tests;
+mod warnings;
 
 pub use self::failure::{NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT};
 pub(crate) use self::failure::{NeedsFailure, origin_missing, origin_not_hosted};
 pub(crate) use self::row::{NeedRow, NeedsRow, WarningRow};
 use self::row::{ProvideKind, ProvideRow, VariableRow};
-
-/// The code of the warning of a top-level table that mxv ignores although
-/// its name is close to one of mxv's own, such as `[need.x]`.
-const IGNORED_TABLE: &str = "mxv::manifest::ignored_table";
-/// The code of the warning of the `[deployed.*]` tables of a checkout's
-/// own `mxv.toml`, which mxv ignores.
-const DEPLOYED_IGNORED: &str = "mxv::deployed::ignored";
+pub(crate) use self::warnings::manifest_warnings;
 
 /// The arguments of `mxv needs`.
 #[derive(Debug, Args)]
@@ -162,39 +157,6 @@ pub(crate) fn named(dir: &Path) -> Result<Named, Unnamed> {
     }
 }
 
-/// Returns the warnings of the manifest `manifest`, whose text is `text`,
-/// that no table's parser gives: each top-level table that mxv ignores
-/// although its name is close to one of mxv's own, and the checkout's own
-/// `[deployed.*]` tables, in the order of their lines.
-pub(crate) fn manifest_warnings(text: &str, manifest: &Manifest) -> Vec<WarningRow> {
-    let mut warnings: Vec<WarningRow> = multiverse::ignored_tables(text)
-        .into_iter()
-        .map(|table| WarningRow {
-            code: IGNORED_TABLE.to_owned(),
-            file: MANIFEST_FILE.to_owned(),
-            line: Some(table.line),
-            message: table.message,
-        })
-        .collect();
-    // Only the workspace manifest marks a provider as deployed, so mxv up
-    // ignores these tables of a checkout's own file. The warning names no
-    // folder, because a folder can hold any text but a `/`.
-    if let Some(first) = manifest
-        .deployed
-        .values()
-        .min_by_key(|deployed| deployed.line)
-    {
-        warnings.push(WarningRow {
-            code: DEPLOYED_IGNORED.to_owned(),
-            file: MANIFEST_FILE.to_owned(),
-            line: Some(first.line),
-            message: "mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed".to_owned(),
-        });
-    }
-    warnings.sort_by_key(|warning| warning.line);
-    warnings
-}
-
 /// Returns the row of the directory `dir`, which is absolute.
 fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
     let shown = dir.display().to_string();
@@ -228,7 +190,8 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
     let bound = needs::need_variables(&manifest, &root)
         .map_err(|unrunnable| starmap_invalid(&shown, unrunnable))?;
     row.warnings = parsed.refusals.iter().map(warning).collect();
-    row.warnings.extend(manifest_warnings(&text, &manifest));
+    row.warnings
+        .extend(manifest_warnings(&text, &manifest, &root));
     for need in &parsed.declared.needs {
         match need_row(need, &bound) {
             Ok(need) => row.needs.push(need),

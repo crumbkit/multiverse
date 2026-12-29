@@ -5,8 +5,19 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- mxv warns about three mistakes in `mxv.toml` that it accepted silently before:
+  a `{port.<name>}` in a process's `argv` or `build` or in a container's `env`,
+  a word of `argv` that is `$NAME` for a variable the process receives when the
+  command names no shell, and a name in `routes` that no unit can serve. No manifest
+  becomes invalid.
+  - multiverse: `mistakes`, `Mistake` and `MistakeKind` are new.
+
 ### Fixed
 
+- `mxv definition` and `mxv needs` print the warning about a `[workspace]` table
+  that `mxv new --from` refuses, as `mxv up` does.
 - The proxy works with Caddy 2.8, the oldest that mxv accepts. Caddy 2.8 refused
   every request of mxv, so `mxv proxy start` failed with
   `mxv::proxy::load_failed`. A refusal by Caddy now shows Caddy's own message.

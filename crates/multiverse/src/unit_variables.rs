@@ -331,7 +331,7 @@ fn provided(manifest: &Manifest, reference: &ProvidedRef) -> Option<FedBy> {
 
 /// Returns the starmap file of the process `name` with its spec, or `None`
 /// when the process names no file and has no default one.
-fn read_starmap(
+pub(crate) fn read_starmap(
     checkout: &Path,
     name: &str,
     process: &Process,
