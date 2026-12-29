@@ -412,6 +412,47 @@ fn a_refused_server_is_looked_up_again_for_the_next_plan() {
 }
 
 #[test]
+fn an_initdb_that_failed_is_asked_again_for_the_next_plan_and_one_that_answered_is_not() {
+    let host = Host::new();
+    // The first run fails, and each later one names a directory without
+    // pgvector.
+    host.postgres_with(&format!(
+        "[ -e '{first}' ] || {{ : > '{first}'; exit 1; }}\n{shown}",
+        first = host.path("first").display(),
+        shown = shown(&host.path("share"))
+    ));
+    let manifest = Manifest::parse(&vector_app(), Path::new("/repo/mxv.toml")).unwrap();
+    let looked_up = LookedUp::default();
+    let missing = || {
+        let native = looked_up.native(&manifest, &host.caller(), &host.path("work"), None);
+        assert!(matches!(native.postgres, Some(Ok(_))));
+        native.missing_extensions.len()
+    };
+    assert_eq!([missing(), missing(), missing()], [0, 1, 1]);
+    assert_eq!(host.initdb_runs().len(), 2);
+}
+
+#[test]
+fn another_manifest_with_other_services_or_extensions_is_looked_up_for_itself() {
+    let host = Host::new();
+    host.redis("7.2.4");
+    host.mailpit("1.27.6");
+    host.postgres_with(&shown(&host.path("share")));
+    let looked_up = LookedUp::default();
+    let look = |text: &str| {
+        let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
+        looked_up.native(&manifest, &host.caller(), &host.path("work"), None)
+    };
+    assert!(look(CACHE).mailpit.is_none());
+    let both = look(CACHE_AND_MAIL);
+    assert!(matches!(both.redis, Some(Ok(_))));
+    assert!(matches!(both.mailpit, Some(Ok(_))));
+
+    assert!(look(APP).missing_extensions.is_empty());
+    assert_eq!(look(&vector_app()).missing_extensions.len(), 1);
+}
+
+#[test]
 fn a_secret_written_between_two_plans_is_seen() {
     let host = Host::new();
     host.postgres("18.6");

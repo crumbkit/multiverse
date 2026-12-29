@@ -419,6 +419,34 @@ fn a_cancel_after_the_grant_stops_the_builds_as_an_interruption() {
 }
 
 #[test]
+fn runs_with_another_environment_look_up_the_programs_of_its_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let world = World::new();
+    let caller = |version: &str| {
+        let bin = world.dir.path().join(version);
+        fs::create_dir_all(&bin).unwrap();
+        let redis = bin.join("redis-server");
+        let line = format!("Redis server v={version} sha=00000000:0 malloc=libc bits=64");
+        fs::write(&redis, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+        fs::set_permissions(&redis, fs::Permissions::from_mode(0o755)).unwrap();
+        CallerEnvironment::from_vars([(OsString::from("PATH"), bin.into_os_string())])
+    };
+    let service = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n";
+    let manifest = Manifest::parse(service, Path::new("mxv.toml")).unwrap();
+    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
+    let version = |runs: &Runs| {
+        let native = runs.inputs(&world.workspace, &id, &manifest).native;
+        native.redis.unwrap().unwrap().version.to_string()
+    };
+
+    let first = world.runs().with_caller(caller("7.2.4"));
+    assert_eq!(version(&first), "7.2.4");
+    let second = first.clone().with_caller(caller("7.4.1"));
+    assert_eq!(version(&second), "7.4.1");
+    assert_eq!(version(&first), "7.2.4");
+}
+
+#[test]
 fn a_build_makes_the_next_plan_look_up_the_services_programs_again() {
     use std::os::unix::fs::PermissionsExt as _;
     let mut world = World::new();

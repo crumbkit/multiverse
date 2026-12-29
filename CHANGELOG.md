@@ -31,8 +31,9 @@ workspace may need to act on.
     several threads.
 - mxv reads the version of each service program, such as `postgres`, once for
   each command, and once more after a command's builds. `mxv restart` read it
-  about ten times. A program that is upgraded while a command runs is noticed by
-  the next command.
+  about ten times. While one of the programs is missing or too old, mxv still
+  reads all of them for each plan that the command makes. A program that is
+  upgraded while a command runs is noticed by the next command.
   - multiverse: a `Runs` and its clones keep the versions, so a host that runs for
     longer makes a new `Runs` for each request.
 

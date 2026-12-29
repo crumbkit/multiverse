@@ -2449,8 +2449,9 @@ the service in the workspace manifest while the apps should share it.
 workspace's host processes receive, and runs `postgres --version` with
 their variables, so the PATH of mise or another version manager decides
 which PostgreSQL runs. mxv reads the version of each service program once for
-each command, and once more after the command's builds. `initdb` and `psql`
-must sit beside `postgres`. With no
+each command, and once more after the command's builds. While one of them is
+missing or too old, mxv reads all of them again for each plan that the command
+makes. `initdb` and `psql` must sit beside `postgres`. With no
 PostgreSQL, `up` fails with `mxv::service::binary_missing` before
 anything starts, and the hint names `brew install postgresql@18`; a
 version below 15 fails with `mxv::service::binary_too_old`. The plan

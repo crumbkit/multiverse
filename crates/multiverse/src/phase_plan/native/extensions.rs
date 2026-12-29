@@ -43,6 +43,9 @@ pub(super) struct Looked {
     /// Each extension whose installed version has a known fault, with that
     /// version.
     pub(super) outdated: BTreeMap<Extension, BinaryVersion>,
+    /// Whether `initdb` failed or missed its deadline, so that nothing is
+    /// known of the extensions.
+    pub(super) unanswered: bool,
 }
 
 /// Returns the extensions that the services of `manifest` name.
@@ -68,6 +71,7 @@ pub(super) fn look(
         return looked;
     }
     let Some(share) = share_path(postgres, env, cwd) else {
+        looked.unanswered = true;
         return looked;
     };
     for &extension in named {

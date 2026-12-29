@@ -101,14 +101,16 @@ pub(crate) struct Native {
 impl Native {
     /// Returns the server of each of `backends`, looked up with the
     /// environment of `caller` in `cwd`, and which of `extensions` the
-    /// PostgreSQL lacks or has with a known fault. It holds no service data
-    /// and no secret, which [`Self::with_data`] adds.
+    /// PostgreSQL lacks or has with a known fault, and reports whether each
+    /// lookup answered: no server was refused, and `initdb` said where the
+    /// PostgreSQL keeps its extensions. The result holds no service data and no
+    /// secret, which [`Self::with_data`] adds.
     fn servers(
         backends: &BTreeSet<Backend>,
         extensions: &BTreeSet<Extension>,
         caller: &CallerEnvironment,
         cwd: &Path,
-    ) -> Self {
+    ) -> (Self, bool) {
         let env: Vec<(String, String)> = caller
             .inherited()
             .into_iter()
@@ -129,7 +131,7 @@ impl Native {
             Some(Ok(found)) => extensions::look(extensions, found, &env, cwd),
             Some(Err(_)) | None => extensions::Looked::default(),
         };
-        Self {
+        let servers = Self {
             postgres,
             redis: look(Backend::Redis),
             mailpit: look(Backend::Smtp),
@@ -141,7 +143,9 @@ impl Native {
             outdated_extensions: looked.outdated,
             data: None,
             secret: None,
-        }
+        };
+        let answered = servers.refuses_none() && !looked.unanswered;
+        (servers, answered)
     }
 
     /// Reports whether no server that the plan looked for was refused.

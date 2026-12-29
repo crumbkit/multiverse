@@ -32,8 +32,8 @@ impl LookedUp {
     /// the secret that `data` holds now. An `up` can write the secret between
     /// two plans, so this reads it each time and keeps it nowhere.
     ///
-    /// It keeps a lookup only when it refused no server, so a version command
-    /// that failed once runs again for the next plan.
+    /// It keeps a lookup only when it refused no server and `initdb` answered,
+    /// so a command that failed once runs again for the next plan.
     pub(crate) fn native(
         &self,
         manifest: &Manifest,
@@ -46,8 +46,8 @@ impl LookedUp {
         let asked = (cwd.to_path_buf(), backends.clone(), extensions);
         let found = self.held().get(&asked).cloned();
         let servers = found.unwrap_or_else(|| {
-            let servers = Native::servers(&backends, &asked.2, caller, cwd);
-            if servers.refuses_none() {
+            let (servers, answered) = Native::servers(&backends, &asked.2, caller, cwd);
+            if answered {
                 self.held().insert(asked, servers.clone());
             }
             servers
