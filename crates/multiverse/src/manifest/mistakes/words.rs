@@ -1,0 +1,53 @@
+//! What a word of a command means to the program that receives it: whether
+//! a shell reads it, and which port placeholders it holds.
+
+use std::path::Path;
+
+/// The programs that read `$NAME` themselves: the shells, and `envsubst`,
+/// whose argument names the variables that it replaces.
+const READERS: &[&str] = &[
+    "sh", "ash", "bash", "csh", "dash", "fish", "ksh", "mksh", "nu", "tcsh", "zsh", "envsubst",
+];
+
+/// The start of a port placeholder.
+const PLACEHOLDER: &str = "{port.";
+
+/// Returns the place in `words` of the first program that reads `$NAME`
+/// itself, which can follow a launcher, as in `env sh -c <script>`.
+pub(super) fn shell_at(words: &[String]) -> Option<usize> {
+    words.iter().position(|word| {
+        Path::new(word)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| READERS.contains(&name))
+    })
+}
+
+/// Returns the place in `words` of the script that a shell takes after its
+/// `-c`, which can stand with other letters, as in `-ec`.
+pub(super) fn script_at(words: &[String]) -> Option<usize> {
+    let mut rest = words.iter().enumerate().skip(shell_at(words)?).skip(1);
+    rest.by_ref().find(|(_, word)| {
+        word.strip_prefix('-')
+            .is_some_and(|letters| !letters.starts_with('-') && letters.contains('c'))
+    })?;
+    rest.find(|(_, word)| !word.starts_with(['-', '+']))
+        .map(|(index, _)| index)
+}
+
+/// Returns each port of `ports` that `text` names as `{port.<name>}`. A
+/// doubled brace is a literal one, as in a process's `env`, and `${` starts
+/// a placeholder of the program's own.
+pub(super) fn named_ports<'a>(text: &'a str, ports: &[String]) -> impl Iterator<Item = &'a str> {
+    text.match_indices(PLACEHOLDER)
+        .filter_map(move |(start, opening)| {
+            let (before, rest) = text.split_at(start);
+            let outside = before.trim_end_matches('{');
+            let doubled = before.len().saturating_sub(outside.len()) % 2 == 1;
+            if doubled || before.ends_with('$') {
+                return None;
+            }
+            let (name, _) = rest.strip_prefix(opening)?.split_once('}')?;
+            ports.iter().any(|port| port == name).then_some(name)
+        })
+}

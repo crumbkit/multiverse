@@ -5,8 +5,19 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- mxv warns about four mistakes in `mxv.toml` that it accepted without a word:
+  a `{port.<name>}` in a process's `argv` or `build` or in a container's `env`,
+  a word of `argv` that is `$NAME` for a variable the process receives when no
+  shell reads it, and a name in `routes` that no unit can serve. No manifest
+  becomes invalid.
+  - multiverse: `mistakes`, `Mistake` and `MistakeKind` are new.
+
 ### Fixed
 
+- `mxv definition` and `mxv needs` print the warning about a `[workspace]` table
+  that `mxv new --from` refuses, as `mxv up` does.
 - Undoing a stopped or failed restore keeps a reference below `refs/mxv/kept/`
   while another workspace or archive has a worktree of the repository, or while
   mxv cannot read one of their records. Once the undo has finished, mxv does not

@@ -112,6 +112,7 @@ use phase::AppName;
 pub use phase::LogPattern;
 
 pub use self::ignored::{IgnoredTable, ignored_tables};
+pub use self::mistakes::{Mistake, MistakeKind, mistakes};
 pub use self::renamed::{FormerDatabases, SharedDatabase};
 pub use self::starmap_found::StarmapFound;
 
@@ -129,6 +130,7 @@ mod error;
 mod held;
 mod ignored;
 mod joined;
+mod mistakes;
 mod not_parsed;
 mod order;
 mod other_units;
@@ -236,9 +238,13 @@ pub struct Manifest {
     pub secret_sources: BTreeMap<Holder, BTreeMap<String, HostSource>>,
     /// One sentence for each top-level table that mxv ignores although
     /// its name is close to one of mxv's own, such as `[proceses.web]`,
-    /// or is phase's `[process.*]`, and for each `[needs.*]` or
-    /// `[provides.*]` table that [`crate::needs::parse`] refuses, with the
-    /// file and line in front.
+    /// or is phase's `[process.*]`, for each `[needs.*]` or
+    /// `[provides.*]` table that [`crate::needs::parse`] refuses, and each
+    /// [`Mistake`], with the file and line in front. Only the manifest that
+    /// [`Workspace::manifest`] returns has the sentence of a route that no
+    /// unit can serve, which has no file or line.
+    ///
+    /// [`Workspace::manifest`]: crate::Workspace::manifest
     pub warnings: Vec<String>,
     /// The `[needs.*]` and `[provides.*]` tables, by the file that
     /// declares them. A manifest read from one file holds them under

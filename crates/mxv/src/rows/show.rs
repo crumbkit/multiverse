@@ -37,7 +37,9 @@ pub(crate) struct ShowRow {
     /// Why a checkout's disposable set holds fewer globs than its
     /// `mxv.toml` declares, such as an invalid manifest, or why its paths
     /// wait for a confirmation, and each table of the manifest that mxv
-    /// ignores although its name is close to one of mxv's own, or null.
+    /// ignores although its name is close to one of mxv's own, and each
+    /// mistake that mxv accepts, such as a route that no unit can serve, or
+    /// null.
     warnings: Option<String>,
     /// Each service of the workspace's manifest, by name, with the
     /// variables that a process that needs it receives, such as

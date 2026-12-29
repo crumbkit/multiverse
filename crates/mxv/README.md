@@ -569,7 +569,7 @@ explain the others:
 | `processes.<name>.listen` | The port that the process listens on, which must be one of the ports it receives through `ports` or an `env` placeholder. A port has at most one listener. |
 | `processes.<name>.ready` | `port` or `log`, and `timeout_seconds`, from 1 to 3600 with a default of 60. `port` defaults to the listen port, and it must be the listen port or a port the process receives; the process is ready when a TCP connection to 127.0.0.1 or `::1` on that port succeeds. `log` is a regular expression; the process is ready when it writes a log line that matches, after this `up` started it. An empty `log` pattern fails with `mxv::manifest::invalid` and the line of the key. A table may not set both. |
 | `processes.<name>.depends_on` | Units that start, and are ready, before this one. Units that do not depend on each other start together, and processes start before containers, so a process that needs a migration or a container, or shares a file with another unit at start, must list that unit. A cycle fails. In a workspace with several checkouts it may name a unit of another checkout as `<checkout>/<unit>`, as [Manifests of several checkouts](#manifests-of-several-checkouts) describes. |
-| `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. A unit that does not list it in `depends_on` can start before it has finished. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. When another unit fails, `mxv up` stops a oneshot that still runs, so a migration must also survive a run that was cut off, and complete on the next one. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
+| `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. A unit that does not list it in `depends_on` can start before it has finished. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table, and no key changes that limit. When it runs longer, `mxv up` stops it and fails with `mxv::process::not_ready`, so a longer job cannot be a oneshot. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. When another unit fails, `mxv up` stops a oneshot that still runs, so a migration must also survive a run that was cut off, and complete on the next one. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
 | `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. Containers do not take the key, and [Tasks](#tasks) says what it does for a task. |
 | `processes.<name>.permissions` | Runs the process under phase's sandbox, with the grants of `write`, `listen` and `connect`. An empty table runs it sandboxed with no grants, and a process without the table runs unsandboxed. [Sandboxed processes](#sandboxed-processes) describes it. |
 | `processes.<name>.permissions.write` | Paths that the process may write: `$STATE`, the process's own state directory, or a path relative to the repository root without `..`, such as `target`. An absolute path, a path with `..`, the root itself, a path inside `.git` in any case, and any other `$` name fail with `mxv::manifest::invalid` and the path's line. |
@@ -690,16 +690,57 @@ with `mxv::manifest::invalid`.
 
 Another tool may keep its own tables in the same file. mxv checks that the
 whole file is valid TOML, reads only its own top-level keys (`version`,
-`ports`, `disposable`, `clone_on_new`, `processes`, `containers`,
-`service`, `needs`, `provides` and `workspace`), and leaves every other top-level table
+`ports`, `routes`, `processes`, `containers`, `disposable`, `clone_on_new`,
+`service`, `tasks`, `secrets`, `needs`, `provides`, `deployed` and
+`workspace`), and leaves every other top-level table
 alone, such as `[app]`, `[release]` or `[[steps]]`. An unknown
 top-level key that is not a table, such as `port = ["api"]`, fails with
-`mxv::manifest::unknown_key`. A table named like one of mxv's own, such as
-`[process.api]`, belongs to another tool and is left alone, so a
-misspelling of `[processes.api]` declares no process. Inside mxv's own
-tables, such as
-`[processes.api]`, an unknown key still fails with
+`mxv::manifest::unknown_key`. A misspelt table, such as `[proceses.api]`,
+declares nothing, and mxv warns about a table whose name is close to one of
+its own and about phase's `[process.*]`, as
+[The workspace manifest](#the-workspace-manifest) describes. Inside mxv's own
+tables, such as `[processes.api]`, an unknown key fails with
 `mxv::manifest::unknown_key`.
+
+### Text that reaches a program unchanged
+
+mxv replaces `{port.<name>}` only in the `env` of a process, so a program can
+receive a whole URL:
+
+```toml
+[processes.worker]
+argv = ["./target/debug/worker"]
+env = { API_URL = "http://127.0.0.1:{port.api}" }
+```
+
+A program that takes a port as an argument gets it from a shell, which reads
+the variable of `ports`:
+
+```toml
+[processes.web]
+argv = ["sh", "-c", "exec serve --port \"$PORT\""]
+ports = { PORT = "web" }
+```
+
+mxv accepts these mistakes and warns about each one, naming the unit and
+what to write instead:
+
+- A word of `argv` or `build`, or a value of a container's `env`, holds
+  `{port.<name>}` for a port that `ports` declares. The program receives the
+  braces as text. The script of a shell's `-c` gets no warning.
+- A whole word of `argv` is `$NAME`, the process receives a variable of that
+  name, and the command runs no shell and no `envsubst`. The program receives
+  the dollar sign as text.
+- A name in `routes` is a port that no unit listens on, publishes or
+  receives, so the route leads nowhere.
+- The `[workspace]` table has a key or a type that `mxv new --from` refuses.
+
+`up` and `restart` print the warnings on standard error, `status` puts them
+in the summary's `warnings`, `show` puts them in the row's `warnings`, and
+`mxv definition` and `mxv needs` print them for a checkout that is in no
+workspace. `new` gives those of the manifest that it copies, except the one
+about `routes`, because only the whole workspace shows which unit serves a
+port.
 
 ### Needs and provides
 
@@ -761,7 +802,8 @@ names it, each with its process, its file and whether local mode requires
 it. The provides list each port, route and unit of the manifest and each
 socket of a `[provides.*]` table, which are what another checkout's need
 can name with `from`. Each refused table is a warning with its code, file
-and line. With `--json` the result is the document `mxv/needs/v1`:
+and line, and so is each
+[mistake that `mxv up` warns about](#text-that-reaches-a-program-unchanged). With `--json` the result is the document `mxv/needs/v1`:
 
 ```json
 {"schema": "mxv/needs/v1",
@@ -893,7 +935,8 @@ starmap bind to a need that mxv.toml does not declare, with
 `mxv::definition::incomplete`, which names each table and bind as a cause.
 An empty `--unit` value, such as the one that `--unit server,` leaves, and a
 `--mode` other than `local` or `production` are usage errors that exit 2. A
-`[deployed.*]` table or a table whose name is close to one of mxv's own is
+`[deployed.*]` table, a table whose name is close to one of mxv's own, and each
+[mistake that `mxv up` warns about](#text-that-reaches-a-program-unchanged) is
 a warning. The command starts nothing and writes nothing. It prints no
 variable's value, secret reference or `[secrets.*]` table, and no password
 of the origin. It prints each command, image and `ready.log` pattern as
@@ -1115,7 +1158,7 @@ depends_on = ["dynamodb", "localstack"]
 | --- | --- |
 | `containers.<name>.image` | The image. It is required, and it must be pinned by a tag other than `latest` or by a digest. |
 | `containers.<name>.command` | Arguments that replace the image's command. It is optional. |
-| `containers.<name>.env` | Variables that the container receives. |
+| `containers.<name>.env` | Variables that the container receives, as they are written. A value takes no `{port.<name>}`, and mxv warns about one. Inside the container, a program listens on the container port that `ports` maps, which is the same in every workspace. |
 | `containers.<name>.ports` | The TCP ports that mxv publishes: each key is a container port from 1 to 65535, and each value names a port of `ports`. A container that publishes a port is that port's listener, and a port has at most one listener, process or container. |
 | `containers.<name>.volumes` | Named volumes: each key names a volume, and each value is the absolute path it mounts at inside the container. mxv mounts no directory of the host. |
 | `containers.<name>.owner` | The owner that `mxv up` gives the root directory of each of the container's volumes: a numeric `uid` or `uid:gid`, such as `"999:999"`, or `"keep"` to leave each volume as it is. It is optional. Without it, mxv gives the volumes to the user that the container runs as, and leaves them alone when that user is root. Use it for an image that names a `USER` and has no `id` program, or with `"keep"` on a machine that cannot pull the helper image. A name, the id 4294967295 and an `owner` on a container with no `volumes` are invalid. A changed `owner` replaces the container on the next `up`. |
@@ -1416,6 +1459,23 @@ the workspace. A merged name, such as `catalogue-api`, names no unit.
 route of it, and `http://127.0.0.1:<port>` otherwise. A variable that the
 manifest sets through `env`, `ports` or a service replaces a provided one of
 the same name, and a provided one replaces a variable of mxv's environment.
+A `multiverse/url` bind to a process's own checkout is how a program gets its
+own URL under a name that never changes:
+
+```toml
+[variables.PUBLIC_URL]
+purpose = "The URL that a browser opens for this app."
+type = "url"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", process = "web" }
+```
+
+`MXV_URL_WEB` holds the same URL only while the workspace has one checkout.
+Once a second one joins, mxv names it after the merged port, such as
+`MXV_URL_APP_WEB` for the checkout `app`.
+
 mxv resolves only these two kinds. Every other variable of the file reaches
 the process as it did before, and a provided variable of another kind does
 not reach it.

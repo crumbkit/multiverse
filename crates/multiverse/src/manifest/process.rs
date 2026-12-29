@@ -28,10 +28,10 @@ pub(super) struct Root<'a> {
     pub(super) checkout: Option<&'a Path>,
 }
 
-/// Returns the port placeholder of an `env` value that a hint names for
+/// Returns the port placeholder that a hint or a warning names for
 /// the port `port`: `{port.<port>}` when a message may quote the port, and
 /// otherwise `{port.<name>}`, which shows the form without the name.
-fn port_placeholder(port: &str) -> String {
+pub(super) fn port_placeholder(port: &str) -> String {
     if is_quotable(port) {
         format!("`{{port.{port}}}`")
     } else {

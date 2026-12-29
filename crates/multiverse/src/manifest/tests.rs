@@ -41,7 +41,7 @@ argv = ["cargo", "run", "--bin", "worker"]
 depends_on = ["api"]
 
 [processes.web]
-argv = ["npm", "run", "dev", "--", "--port", "$PORT"]
+argv = ["sh", "-c", "exec npm run dev -- --port \"$PORT\""]
 cwd = "web"
 ports = { PORT = "web", API_PORT = "api" }
 listen = "web"
@@ -65,6 +65,7 @@ fn a_manifest_of_three_processes_parses_with_its_defaults() {
     assert_eq!(web.cwd, PathBuf::from("web"));
     assert_eq!(web.ready.as_ref().unwrap().timeout, DEFAULT_READY_TIMEOUT);
     assert_eq!(texts(&web.depends_on), ["api"]);
+    assert_eq!(manifest.warnings, Vec::<String>::new());
 }
 
 #[test]

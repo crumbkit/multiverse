@@ -1439,6 +1439,29 @@ fn a_misspelt_top_level_table_and_a_checkout_s_own_deployed_table_are_warnings_o
 }
 
 #[test]
+fn a_workspace_table_that_new_from_refuses_warns_as_up_does() {
+    let setup = Setup::new();
+    let manifest = single("[workspace]\nrepo = [\"github.com/acme/auth\"]\n");
+    setup.repository("shelf", &[("mxv.toml", &manifest)]);
+    setup.origin("shelf", "https://github.com/acme/shelf");
+    let (exit, document, said) = streams(&setup, &["needs", "--repo", "shelf"]);
+    assert_eq!(exit, 0, "{document}");
+    let row = setup.row(&document, "shelf");
+    let [warning] = &row["warnings"].as_array().unwrap()[..] else {
+        panic!("{document}");
+    };
+    assert_eq!(warning["code"], "mxv::manifest::workspace_table");
+    let message = "the manifest has the unknown key `repo`; only `mxv new --from` reads `[workspace]`, and it refuses this table";
+    assert_eq!(warning["message"], message);
+    let (_, text_stdout) = &said[2];
+    let line = format!(
+        "warning: \"mxv.toml\":{}: mxv::manifest::workspace_table: {message}",
+        warning["line"]
+    );
+    assert!(text_stdout.contains(&line), "{text_stdout}");
+}
+
+#[test]
 fn a_checkout_with_no_origin_is_told_to_add_one_and_one_with_a_refused_origin_to_change_it() {
     let setup = Setup::new();
     setup.repository("bare-shelf", &[("README.md", "Notes.\n")]);

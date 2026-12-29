@@ -46,7 +46,8 @@ pub(crate) struct Definition {
     /// The needs that only tasks list, or none with `--unit`.
     pub(crate) checkout_needs: Vec<String>,
     /// Each table of mxv.toml that mxv ignores, such as a `[deployed.*]`
-    /// table or a table whose name is close to one of mxv's own.
+    /// table or a table whose name is close to one of mxv's own, and each
+    /// mistake that mxv accepts, such as a route that no unit can serve.
     pub(crate) warnings: Vec<WarningRow>,
     /// The SHA-256 digest of the canonical JSON (RFC 8785) of every other
     /// field except `commit`, `dirty` and `warnings`, as `sha256:` and

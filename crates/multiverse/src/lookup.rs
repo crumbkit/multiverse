@@ -224,20 +224,18 @@ impl Workspace {
                 Ok(manifest)
             })
             .transpose()?;
-        self.check_deployed(manifest)
+        self.finish(manifest)
     }
 
-    /// Returns `manifest` once no deployed table of it names the folder of
-    /// one of the workspace's checkouts, with a warning for each consumer
-    /// key of a table that names no process.
+    /// Returns `manifest`, the whole manifest that the workspace runs, once
+    /// no deployed table of it names the folder of one of the workspace's
+    /// checkouts, with a warning for each consumer key of a table that names
+    /// no process and for each route that no unit can serve.
     ///
     /// # Errors
     ///
     /// Returns the error of [`crate::manifest::deployed::check_folders`].
-    fn check_deployed(
-        &self,
-        mut manifest: Option<Manifest>,
-    ) -> Result<Option<Manifest>, ManifestError> {
+    fn finish(&self, mut manifest: Option<Manifest>) -> Result<Option<Manifest>, ManifestError> {
         if let Some(manifest) = &mut manifest {
             let checkouts: Vec<(String, std::path::PathBuf)> = self
                 .checkouts
@@ -251,6 +249,7 @@ impl Workspace {
             let folders: Vec<String> = checkouts.iter().map(|(folder, _)| folder.clone()).collect();
             crate::manifest::deployed::check_folders(manifest, &folders)?;
             crate::manifest::deployed::warn_unknown_consumers(manifest, &checkouts);
+            manifest.warn_unserved_routes();
         }
         Ok(manifest)
     }

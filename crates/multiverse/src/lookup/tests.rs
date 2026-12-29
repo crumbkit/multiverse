@@ -9,6 +9,7 @@ use crate::record::{Checkout, Workspace};
 use crate::testing::{texts, unmade_clone, write};
 
 mod merged_names;
+mod served_routes;
 
 fn workspace(dir: &Path) -> Workspace {
     let path = dir.join("reading-list");

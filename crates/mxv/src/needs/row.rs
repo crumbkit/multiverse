@@ -23,8 +23,9 @@ pub(crate) struct NeedsRow {
     pub(super) provides: Vec<ProvideRow>,
     /// Each `[needs.*]` or `[provides.*]` table that the parser refused,
     /// each top-level table that mxv ignores although its name is close to
-    /// one of mxv's own, and the checkout's own `[deployed.*]` tables,
-    /// which mxv ignores, in the order of their lines.
+    /// one of mxv's own, the checkout's own `[deployed.*]` tables, which mxv
+    /// ignores, and each mistake that mxv accepts, such as a `[workspace]`
+    /// table that `mxv new --from` refuses, in the order of their lines.
     pub(super) warnings: Vec<WarningRow>,
 }
 
@@ -101,16 +102,17 @@ pub(super) struct ProvideRow {
     pub(super) line: Option<usize>,
 }
 
-/// A table that the parser refused or that mxv ignores.
+/// A table that the parser refused or that mxv ignores, or a mistake that
+/// mxv accepts.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct WarningRow {
-    /// Why it was refused or ignored, such as `mxv::needs::service_keys`
-    /// or `mxv::manifest::ignored_table`.
+    /// Why mxv warns, such as `mxv::needs::service_keys`,
+    /// `mxv::manifest::ignored_table` or `mxv::manifest::unserved_route`.
     pub(crate) code: String,
-    /// The file of the table, relative to the checkout.
+    /// The file that holds it, relative to the checkout.
     pub(crate) file: String,
-    /// The line, counted from 1, of the table's name, or null when the
-    /// refusal has none.
+    /// The line, counted from 1, of the table's name or of the mistake, or
+    /// null when it has none.
     pub(crate) line: Option<usize>,
     /// What is wrong and how to fix it, in a sentence.
     pub(crate) message: String,
@@ -143,7 +145,7 @@ impl Row for NeedsRow {
     const COLUMNS: &'static [&'static str] = &["dir", "origin", "needs", "provides"];
     const CHILDREN: Option<Children<Self>> = Some(
         Children::field("warnings").lines(Self::child_lines).help(
-            "one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.",
+            "one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores and for each mistake that mxv accepts, which starts with `warning:` and names the file, line and code.",
         ),
     );
     // A person copies the directory into the next command.

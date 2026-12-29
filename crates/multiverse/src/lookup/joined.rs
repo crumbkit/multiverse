@@ -330,7 +330,7 @@ impl Workspace {
         let merged = merged
             .map(|merged| mysql::named(merged, &self.manifest_file()))
             .transpose()?;
-        self.check_deployed(merged)
+        self.finish(merged)
     }
 }
 

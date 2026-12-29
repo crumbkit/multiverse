@@ -21,8 +21,9 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml::de::DeTable;
 
+use super::error::place;
 use super::not_parsed::Stage;
-use super::{Errors, MOST_MANIFEST_BYTES, ManifestError, ManifestProblem};
+use super::{Errors, MOST_MANIFEST_BYTES, ManifestError, ManifestProblem, Mistake, MistakeKind};
 use crate::host::ManifestNames;
 use crate::mirror::RepoOrigin;
 use crate::printable::{in_quotes, printable};
@@ -64,14 +65,21 @@ fn table(errors: &Errors<'_>) -> Result<Option<RawWorkspace>, ManifestError> {
     Ok(file.workspace)
 }
 
-/// Returns the warning of a `[workspace]` table whose keys or value types
+/// Returns the mistake of a `[workspace]` table whose keys or value types
 /// `mxv new --from` refuses, or `None`. Every other command goes on without
 /// the table, so a mistake in it stops no app.
-pub(super) fn warning(errors: &Errors<'_>) -> Option<String> {
+pub(super) fn mistake(errors: &Errors<'_>) -> Option<Mistake> {
     let refused = table(errors).err()?;
-    Some(format!(
-        "{refused}; only `mxv new --from` reads `[workspace]`, and it refuses this table"
-    ))
+    let told = refused.to_string();
+    let place = format!("{}: ", place(&refused.path, refused.line));
+    let why = told.strip_prefix(&place).unwrap_or(&told);
+    Some(Mistake {
+        kind: MistakeKind::WorkspaceTable,
+        line: refused.line,
+        message: format!(
+            "{why}; only `mxv new --from` reads `[workspace]`, and it refuses this table"
+        ),
+    })
 }
 
 /// Returns the origins that the `[workspace]` table of the manifest `text`

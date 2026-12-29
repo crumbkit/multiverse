@@ -62,7 +62,7 @@ fn cargo_run_warnings(manifest: &Manifest) -> impl Iterator<Item = String> + '_ 
 
 /// Returns the warnings that `up` and `restart` print for `manifest`, the
 /// manifest of `workspace`: each table that mxv ignores although its name
-/// is close to one of its own, each process whose `argv` is `cargo run`,
+/// is close to one of its own, each mistake that mxv accepts, each process whose `argv` is `cargo run`,
 /// and a manifest that declares nothing to start. A manifest of services
 /// alone starts their backends.
 pub(super) fn start_warnings(workspace: &Workspace, manifest: &Manifest) -> Vec<String> {
