@@ -4340,7 +4340,10 @@ what the mark lists before it deletes the archive. Its question, its dry run
 and its result name the directory and each branch that the stopped restore
 created for a worktree, and the JSON result gives them as `directory`, which
 is `removed`, and `branches_deleted`. A branch that moved after the stopped
-restore stays and is not named. A restore, a repair or a
+restore stays and is not named. A kept reference below `refs/mxv/kept/` also
+stays while another workspace or archive can count on it, or while mxv cannot
+read one of their records. mxv does not delete it later; to delete it yourself,
+run `git update-ref -d REFERENCE` in the repository. A restore, a repair or a
 removal that cannot delete something the mark lists fails and keeps the mark,
 so the next one tries again. When the archive holds a mark, the question and
 the dry run of `mxv restore` say what the run first deletes of the stopped

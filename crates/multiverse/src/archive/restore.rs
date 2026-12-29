@@ -12,6 +12,7 @@ use lost::lost_items;
 use mirror::missing_commit;
 
 mod delete;
+mod kept_refs;
 mod lost;
 mod mirror;
 mod outcome;
@@ -258,13 +259,13 @@ impl<B: Backend> Workspaces<B> {
         let ports = match built {
             Ok(Ok(ports)) => ports,
             Ok(Err(refusal)) => {
-                if self.unmake(&archive, &workspace, &made) {
+                if self.unmake(archives, &archive, &workspace, &made) {
                     self.clear_mark(archives, &archive.name);
                 }
                 return Ok(RestoreOutcome::Refused(refusal));
             }
             Err(error) => {
-                if self.unmake(&archive, &workspace, &made) {
+                if self.unmake(archives, &archive, &workspace, &made) {
                     self.clear_mark(archives, &archive.name);
                 }
                 return Err(error);
@@ -302,13 +303,26 @@ impl<B: Backend> Workspaces<B> {
     }
 
     /// Deletes what a failed restore made, as `made` records it, and the
-    /// root files that it wrote back.
+    /// root files that it wrote back. A reference that another workspace or
+    /// archive can count on stays, as [`Workspaces::refs_to_delete`] says.
     /// Returns whether every step succeeded.
-    fn unmake(&self, archive: &Archive, workspace: &Workspace, made: &MadeSoFar) -> bool {
+    fn unmake(
+        &self,
+        archives: &Archives,
+        archive: &Archive,
+        workspace: &Workspace,
+        made: &MadeSoFar,
+    ) -> bool {
+        let refs = self.refs_to_delete(archives, archive, made);
+        let known = refs.is_ok();
         if made.directory {
             let _ = root::delete_entries(&archive.root, &archive.path);
         }
-        self.undo(workspace, made)
+        let made = MadeSoFar {
+            refs: refs.unwrap_or_default(),
+            ..made.clone()
+        };
+        self.undo(workspace, &made) && known
     }
 
     /// Writes the record of `name` without its mark after a failed restore

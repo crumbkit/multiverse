@@ -176,20 +176,113 @@ fn no_undo_deletes_a_kept_reference_that_the_archive_of_a_restored_workspace_rel
     }
 }
 
+/// Leaves a [`Stopped`] whose newer workspace is gone, so nothing but what
+/// the test adds counts on the kept reference.
+fn alone() -> Stopped {
+    let stopped = stopped(false);
+    let setup = &stopped.setup;
+    setup
+        .lifecycle()
+        .remove(setup.removal(), &RemoveAsked::default())
+        .unwrap();
+    stopped
+}
+
 #[test]
-fn an_undo_keeps_a_kept_reference_while_an_archive_record_cannot_be_read() {
-    let stopped = stopped(true);
-    let newer = stopped.setup.archive_again();
-    let record = stopped
-        .setup
-        .archives
-        .dir_of(&newer.name)
-        .join("archive.json");
-    assert!(record.is_file());
-    write(record, "{");
-    // A removal refuses before it undoes anything, as it reads every record.
-    stopped.undo(Undo::Repair);
-    assert!(stopped.keeps_the_commit());
+fn an_undo_keeps_a_kept_reference_while_a_record_cannot_be_read() {
+    for (way, record) in [
+        (Undo::Repair, "archives/billing/archive.json"),
+        (Undo::Removal, "archives/billing/archive.json"),
+        (Undo::Repair, "state/billing.json"),
+        (Undo::Removal, "state/billing.json"),
+    ] {
+        let stopped = alone();
+        let record = stopped.setup.base.join(record);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        write(&record, "{");
+        stopped.undo(way);
+        assert!(stopped.keeps_the_commit(), "{way:?} {}", record.display());
+    }
+}
+
+/// Writes the archive `billing` as a copy of `archive` whose worktrees are of
+/// `source`. It stands for the archive of a workspace whose restore counted
+/// on a kept reference.
+fn write_other_archive(archives: &Archives, archive: &Archive, source: &Path) {
+    let mut other = serde_json::to_value(archive).unwrap();
+    other["name"] = "billing".into();
+    other["id"] = "0123456789abcdef0123456789abcdef".into();
+    other.as_object_mut().unwrap().remove("restoring");
+    for checkout in other["checkouts"].as_array_mut().unwrap() {
+        checkout["source"] = source.to_str().unwrap().into();
+    }
+    let dir = archives.dir_of(&"billing".parse().unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    write(dir.join("archive.json"), other.to_string());
+    let read = archives.read(&"billing".parse().unwrap()).unwrap().unwrap();
+    assert_eq!(read.checkouts[0].source, source);
+}
+
+#[test]
+fn an_undo_asks_git_whether_the_repository_of_another_archive_holds_the_kept_reference() {
+    for (other, kept) in [("linked", true), ("gone", true), ("unrelated", false)] {
+        let stopped = alone();
+        let setup = &stopped.setup;
+        let source = setup.base.join(other);
+        let path = source.to_str().unwrap();
+        match other {
+            "linked" => {
+                git(
+                    &setup.fixture.clone,
+                    &["worktree", "add", "--quiet", "--detach", path],
+                );
+            }
+            "unrelated" => {
+                git(&setup.base, &["init", "--quiet", path]);
+                git(
+                    &source,
+                    &["commit", "--quiet", "--allow-empty", "-m", "One"],
+                );
+            }
+            _ => {}
+        }
+        let archive = setup.archives.read(&stopped.dated).unwrap().unwrap();
+        write_other_archive(&setup.archives, &archive, &source);
+        stopped.undo(Undo::Repair);
+        assert_eq!(stopped.keeps_the_commit(), kept, "{other}");
+    }
+}
+
+#[test]
+fn a_restore_that_fails_keeps_a_kept_reference_that_another_archive_can_count_on() {
+    for counted_on in [false, true] {
+        let setup = fresh();
+        let workspace = setup.create();
+        let commit = detached(&workspace.checkouts[0].path, None);
+        let archive = setup.archive();
+        git(&setup.fixture.clone, &["branch", "-D", "triage"]);
+        let plan = setup.restore_plan();
+        let (archives, source) = (setup.archives.clone(), setup.fixture.clone.clone());
+        set_hook(move |step| {
+            if step != "marker" {
+                return Ok(());
+            }
+            if counted_on {
+                write_other_archive(&archives, &archive, &source);
+            }
+            Err(Error::Unwritable {
+                path: PathBuf::from(step),
+                source: io::Error::other("stopped by the test"),
+            })
+        });
+        let failed = setup.lifecycle().restore(&plan);
+        HOOK.with(|hook| *hook.borrow_mut() = None);
+        assert!(failed.is_err(), "{failed:?}");
+        assert!(setup.archive_record().unwrap().restoring.is_none());
+        let reference = format!("refs/mxv/kept/{commit}");
+        let left = git(&setup.fixture.clone, &["for-each-ref", &reference]);
+        assert_eq!(!left.is_empty(), counted_on);
+    }
 }
 
 #[test]

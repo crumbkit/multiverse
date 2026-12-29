@@ -7,9 +7,10 @@ workspace may need to act on.
 
 ### Fixed
 
-- Undoing a stopped restore keeps a reference below `refs/mxv/kept/` while
-  another archive has a worktree of the same repository, as it already did for
-  a live workspace.
+- Undoing a stopped or failed restore keeps a reference below `refs/mxv/kept/`
+  that another archive can count on, as it already did for a live workspace. It
+  also keeps it while mxv cannot read a record of a workspace or an archive.
+  Such a reference stays until you delete it with `git update-ref -d`.
 
 ## [0.28.0] - 2026-12-29
 
