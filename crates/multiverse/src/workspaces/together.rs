@@ -59,7 +59,7 @@ pub(super) fn together<R: Send>(
         // This thread takes the groups of each helper that the machine
         // refuses to start.
         let helpers: Vec<_> = (1..groups.len().min(MOST_AT_ONCE))
-            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, &worker).ok())
+            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, worker).ok())
             .collect();
         let mut done = worker();
         for helper in helpers {
