@@ -2382,12 +2382,15 @@ fn a_build_under_an_ignored_sighup_is_not_cancelled_by_sighup() {
     assert!(setup.started("api"));
 }
 
-/// Sends `signal` to an `mxv up` during its build, and checks that the
-/// build's group ended, nothing started and mxv exited with `code`.
-fn a_signal_during_a_build_cancels_it(signal: &str, code: i32) {
+/// Sends `signal` to an `mxv up` during its build, whose process has the
+/// line `more` too, and checks that the build's group ended, nothing started
+/// and mxv exited with `code`.
+fn a_signal_during_a_build_cancels_it(signal: &str, code: i32, more: &str) {
     let setup = Setup::new();
-    let manifest = "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"echo $$ > group; touch started; sleep 60\"]\n";
-    let checkout = setup.workspace("triage", manifest);
+    let manifest = format!(
+        "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"echo $$ > group; touch started; sleep 60\"]\n{more}"
+    );
+    let checkout = setup.workspace("triage", &manifest);
     let mut up = setup.spawn_up("triage");
     wait_for(&checkout.join("started"));
     let group: u64 = fs::read_to_string(checkout.join("group"))
@@ -2406,17 +2409,22 @@ fn a_signal_during_a_build_cancels_it(signal: &str, code: i32) {
 
 #[test]
 fn sighup_during_a_build_ends_its_group_and_exits_with_129() {
-    a_signal_during_a_build_cancels_it("HUP", 129);
+    a_signal_during_a_build_cancels_it("HUP", 129, "");
 }
 
 #[test]
 fn sigquit_during_a_build_ends_its_group_and_exits_with_131() {
-    a_signal_during_a_build_cancels_it("QUIT", 131);
+    a_signal_during_a_build_cancels_it("QUIT", 131, "");
 }
 
 #[test]
 fn sigterm_during_a_build_ends_its_group_and_exits_with_143() {
-    a_signal_during_a_build_cancels_it("TERM", 143);
+    a_signal_during_a_build_cancels_it("TERM", 143, "");
+}
+
+#[test]
+fn sigint_during_a_build_that_needs_no_place_ends_its_group_and_exits_with_130() {
+    a_signal_during_a_build_cancels_it("INT", 130, "gate = false\n");
 }
 
 #[test]
@@ -2707,6 +2715,37 @@ fn a_gated_task_waits_for_a_place_and_a_task_with_gate_false_does_not() {
         .parse()
         .unwrap();
     assert_eq!(niceness, own_niceness().max(5));
+}
+
+#[test]
+fn up_whose_builds_all_need_no_place_does_not_wait_while_the_only_place_is_held() {
+    let setup = Setup::new();
+    let unit = |name: &str| {
+        format!(
+            "[processes.{name}]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"echo ${{DEADBAND_HELD:-none}} ${{MISE_JOBS:-none}} > {name}-built\"]\ngate = false\n"
+        )
+    };
+    let checkout = setup.workspace("triage", &format!("{}\n{}", unit("api"), unit("web")));
+    let socket = setup.root().join("d.sock");
+    start_daemon(&socket);
+    let deadband::client::Admission::Granted(lease) =
+        deadband::client::ask(&socket, &holder(), Duration::from_secs(10), |_, _| {
+            panic!("the first job waits")
+        })
+    else {
+        panic!("the daemon did not grant the first job");
+    };
+
+    // The only place is held, so `up` ends only because it never asks.
+    wait_for_exit(setup.spawn_up_on("triage", &socket));
+
+    for name in ["api", "web"] {
+        let built = fs::read_to_string(checkout.join(format!("{name}-built"))).unwrap();
+        assert_eq!(built.trim(), "none none");
+        assert!(setup.started(name), "{name} did not start");
+    }
+    lease.end(Some(0));
+    setup.json(&["down", "-w", "triage"]);
 }
 
 /// Returns the nice value of this test's process.

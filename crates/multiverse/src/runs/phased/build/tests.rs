@@ -36,6 +36,8 @@ struct Log {
     asked: Vec<(PathBuf, String)>,
     /// The workspace name of each admission.
     workspaces: Vec<String>,
+    /// Whether each admission was told that the builds need a place.
+    needs_place: Vec<bool>,
     /// The exit code of each end of a place.
     ended: Vec<Option<i32>>,
 }
@@ -112,6 +114,7 @@ impl Admission for Recording {
         log.asked
             .push((asked.cwd.to_path_buf(), asked.label.to_owned()));
         log.workspaces.push(asked.workspace.to_string());
+        log.needs_place.push(asked.needs_place);
         if self.interrupt {
             asked.cancel.cancel();
         }
@@ -265,6 +268,48 @@ fn every_build_runs_under_one_place_in_start_order_with_the_places_variables() {
     assert!(log.admitted[0].starts_with("api: sh -c"));
     assert_eq!(log.asked, [(world.checkout(), "triage".to_owned())]);
     assert_eq!(log.ended, [Some(0)]);
+}
+
+#[test]
+fn builds_that_all_need_no_place_ask_for_none() {
+    let mut world = World::new();
+    let mut admission = Recording::default();
+    let runs = world.runs();
+    let manifest = format!(
+        "{}\n{}",
+        process("api", "echo api >> built", "gate = false\n"),
+        process("web", "echo web >> built", "gate = false\n"),
+    );
+
+    let ended = world.build(&runs, &manifest, &mut admission);
+
+    assert_eq!(ended, BuildEnded::Passed);
+    assert_eq!(
+        fs::read_to_string(world.checkout().join("built")).unwrap(),
+        "api\nweb\n"
+    );
+    assert_eq!(admission.log.borrow().needs_place, [false]);
+}
+
+#[test]
+fn one_build_that_needs_a_place_puts_every_build_of_the_command_under_it() {
+    let mut world = World::new();
+    let mut admission = Recording::default();
+    let runs = world.runs();
+    let manifest = format!(
+        "{}\n{}",
+        process("api", "echo api=$JOB >> built", "gate = false\n"),
+        process("web", "echo web=$JOB >> built", ""),
+    );
+
+    let ended = world.build(&runs, &manifest, &mut admission);
+
+    assert_eq!(ended, BuildEnded::Passed);
+    assert_eq!(
+        fs::read_to_string(world.checkout().join("built")).unwrap(),
+        "api=7\nweb=7\n"
+    );
+    assert_eq!(admission.log.borrow().needs_place, [true]);
 }
 
 #[test]

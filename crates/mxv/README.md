@@ -562,6 +562,7 @@ explain the others:
 | `ports` | The port names, each 1 to 64 letters, digits, `-` and `_`. |
 | `processes.<name>.argv` | The program and its arguments, as separate strings. It is required and not empty. |
 | `processes.<name>.build` | A command that builds the process, as separate strings that no shell reads. It is optional and not empty. See [Builds](#builds). |
+| `processes.<name>.gate` | Whether the `build` waits for a place from deadband, which defaults to `true`. `gate = false` without a `build` fails with `mxv::manifest::invalid` and its line. See [Builds](#builds). |
 | `processes.<name>.cwd` | The starting directory, relative to the repository root, which defaults to `.`. It may not leave the repository, also through a symbolic link. |
 | `processes.<name>.env` | Variables that the process receives beside the ones that [The environment of a host process](#the-environment-of-a-host-process) lists. A value may name a host port as `{port.<name>}`, where the name is a port of `ports`, and writes a literal brace as `{{` or `}}`. Any other brace, or a placeholder of an undeclared port, fails with `mxv::manifest::invalid` and the value's line. `status` lists such a port as `{port.api}=<number>`. |
 | `processes.<name>.ports` | Variables that receive a host port, each naming a port of `ports`. |
@@ -614,6 +615,23 @@ Each selected process with a `build` is built, whether or not it runs, because
 phase decides which running units `up` replaces only once `up` runs. `up` and
 `restart` therefore ask for a place even when each build would do nothing, so an
 `up` of a running workspace can wait on a busy machine.
+
+`gate = false` beside a `build` says that the build needs no place:
+
+```toml
+[processes.web]
+argv = ["npm", "run", "dev"]
+build = ["npm", "install"]
+gate = false
+```
+
+When every build of the command has it, mxv asks deadband nothing and starts
+them at once, one after another, without the variables that a place gives. When
+one build needs a place, all the builds of the command wait for it and run in
+it. Mark only a check or an install that compiles nothing, because deadband
+neither counts nor limits such a build. An mxv from before this key refuses the
+whole manifest with `mxv::manifest::unknown_key`, so add it only once everyone
+who works in the repository has a version that knows it.
 
 A build runs in its process's directory, with its process's variables and
 sandbox, and with the thread counts that deadband gives it in

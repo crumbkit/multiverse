@@ -402,6 +402,38 @@ fn a_process_without_a_build_has_none() {
 }
 
 #[test]
+fn a_build_waits_for_a_place_unless_its_process_says_gate_false() {
+    let gate = |more: &str| {
+        let text = format!("[processes.a]\nargv = [\"./a\"]\n{more}");
+        let manifest = parse(&text).unwrap();
+        // A workspace of several checkouts renames each process.
+        let renamed = manifest
+            .units_renamed(&|name| format!("app-{name}"))
+            .unwrap();
+        assert_eq!(
+            renamed.processes["app-a"].gate,
+            manifest.processes["a"].gate
+        );
+        manifest.processes["a"].gate
+    };
+    assert!(gate(""));
+    assert!(gate("gate = true\n"));
+    assert!(gate("build = [\"make\"]\n"));
+    assert!(gate("build = [\"make\"]\ngate = true\n"));
+    assert!(!gate("build = [\"make\"]\ngate = false\n"));
+}
+
+#[test]
+fn gate_false_without_a_build_fails_with_its_line() {
+    let (line, problem) = problem("[processes.a]\nargv = [\"true\"]\ngate = false\n");
+    assert_eq!(line, Some(3));
+    assert!(matches!(
+        problem,
+        ManifestProblem::Invalid { message } if message.contains("has no `build`")
+    ));
+}
+
+#[test]
 fn an_empty_build_fails_as_invalid_with_its_line() {
     let (line, problem) = problem("[processes.a]\nargv = [\"true\"]\nbuild = []\n");
     assert_eq!(line, Some(3));

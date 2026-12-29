@@ -265,6 +265,7 @@ impl PreparedTask<'_> {
             label: self.workspace.as_str(),
             workspace: &self.workspace,
             command: &self.argv.join(" "),
+            needs_place: true,
             cancel: &cancel,
         });
         if let Some(failure) = self.secrets.withdrawn(self.runs) {

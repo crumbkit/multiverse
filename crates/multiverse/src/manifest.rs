@@ -71,7 +71,8 @@
 //!
 //! A process's `build` is a command that `mxv up` and `mxv restart` run
 //! before the process starts, under a place from the machine's job limiter,
-//! as [`crate::Runs::build`] describes. No shell reads it.
+//! as [`crate::Runs::build`] describes. No shell reads it. `gate = false`
+//! beside it says that the build needs no place.
 //!
 //! `routes` names ports of `ports` that the proxy serves at the host name
 //! `<port>.<workspace>.mxv.localhost`.
