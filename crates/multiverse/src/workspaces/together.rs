@@ -18,6 +18,9 @@ use crate::error::Error;
 use crate::mirror::Origin;
 use crate::record::Checkout;
 
+#[cfg(test)]
+mod tests;
+
 /// How many origins one creation contacts at the same time.
 const MOST_AT_ONCE: usize = 4;
 
@@ -165,64 +168,5 @@ impl<B: Backend> Workspaces<B> {
         self.backend.prepare_mirror(mirror)?;
         let default = default_branch(&checkout.base);
         self.backend.fetch_mirror(mirror, &fetch.address, &default)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use super::{grouped, together};
-
-    #[test]
-    fn every_result_has_the_place_of_its_number() {
-        let groups = [vec![0, 3], vec![1], vec![2], vec![4], vec![5], vec![6]];
-        let results = together(8, &groups, |index| index * 10, |_| false);
-        let expected: Vec<Option<usize>> = (0..7).map(|index| Some(index * 10)).collect();
-        assert_eq!(results[..7], expected);
-        assert_eq!(results[7], None);
-    }
-
-    #[test]
-    fn a_failure_stops_the_higher_numbers_of_its_group_and_no_lower_number() {
-        // The one group runs in this thread, so the order is fixed.
-        let ran = AtomicUsize::new(0);
-        let work = |index: usize| {
-            ran.fetch_add(1, Ordering::SeqCst);
-            index != 1
-        };
-        let results = together(3, &[vec![0, 1, 2]], work, |succeeded| !succeeded);
-        assert_eq!(results, [Some(true), Some(false), None]);
-        assert_eq!(ran.load(Ordering::SeqCst), 2);
-        // Every number below the lowest failure has a result, in whatever
-        // order the groups end.
-        let groups: Vec<Vec<usize>> = (0..9).map(|index| vec![index]).collect();
-        let results = together(9, &groups, |index| index < 6, |succeeded| !succeeded);
-        assert_eq!(
-            results[..7],
-            [
-                Some(true),
-                Some(true),
-                Some(true),
-                Some(true),
-                Some(true),
-                Some(true),
-                Some(false)
-            ]
-        );
-    }
-
-    #[test]
-    fn the_places_of_one_mirror_are_one_group() {
-        let mirrors = [
-            Some("/m/github.com/acme/api.git"),
-            None,
-            Some("/m/github.com/acme/web.git"),
-            Some("/m/github.com/Acme/API.git"),
-            None,
-        ];
-        let groups = grouped(mirrors.into_iter().map(|path| path.map(PathBuf::from)));
-        assert_eq!(groups, [vec![0, 3], vec![1], vec![2], vec![4]]);
     }
 }

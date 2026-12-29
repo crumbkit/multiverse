@@ -19,7 +19,7 @@ use crate::name::WorkspaceName;
 use crate::needs::follow::Holder;
 use crate::record::{MULTI_CHECKOUT_RECORD_VERSION, Made, Workspace, WorkspaceState};
 use crate::store::Store;
-use crate::testing::{Fixture, fixture_named, git, write};
+use crate::testing::{Fixture, fixture_named, git, push_branch, write};
 use crate::workspaces::tests::Scripted;
 use crate::workspaces::{
     AddOutcome, Allow, Mode, NewOutcome, RemovalOutcome, RemovalPlan, Repo, RepoSource, Workspaces,
@@ -260,7 +260,9 @@ fn of_two_origins_that_fail_the_first_one_given_is_reported_and_nothing_is_left(
     /// The directory that holds the origin of the first repository, which is
     /// part of the path of its mirror.
     static FIRST: OnceLock<String> = OnceLock::new();
-    static SECOND_BEGUN: Begun = Begun::none();
+    /// The mirror of the second repository, once its fetch has begun.
+    static SECOND: Mutex<Option<PathBuf>> = Mutex::new(None);
+    static SECOND_BEGUN: Condvar = Condvar::new();
     let setup = setup();
     let directory = setup.api.origin.parent().unwrap().file_name().unwrap();
     // A mirror's path encodes the dot that a temporary directory starts with.
@@ -268,16 +270,25 @@ fn of_two_origins_that_fail_the_first_one_given_is_reported_and_nothing_is_left(
     FIRST.set(first.to_owned()).unwrap();
     let workspaces = before_each_fetch(&setup, |mirror| {
         if mirror.to_str().unwrap().contains(FIRST.get().unwrap()) {
-            // The second origin fails first.
-            SECOND_BEGUN.wait_for(1, mirror);
+            // The second origin fails first: its thread holds the lock of its
+            // mirror until its fetch has failed.
+            let wait = Duration::from_secs(5);
+            let (second, _) = SECOND_BEGUN
+                .wait_timeout_while(SECOND.lock().unwrap(), wait, |second| second.is_none())
+                .unwrap();
+            let mut lock = second.clone().unwrap().into_os_string();
+            lock.push(".lock");
+            drop(crate::store::lock(Path::new(&lock), wait).unwrap());
         } else {
-            SECOND_BEGUN.note();
+            *SECOND.lock().unwrap() = Some(mirror.to_path_buf());
+            SECOND_BEGUN.notify_all();
         }
         Some(fetch_failed(mirror))
     });
     let folder = |fixture: &Fixture, folder: &str| origin_of(fixture).with_folder(folder).unwrap();
     let origins = vec![folder(&setup.api, "api"), folder(&setup.web, "web")];
     for repos in [both(&setup), origins] {
+        *SECOND.lock().unwrap() = None;
         let error = workspaces
             .create_repos(&setup.root, &name("triage"), &repos, Mode::Change, None)
             .unwrap_err();
@@ -291,11 +302,18 @@ fn of_two_origins_that_fail_the_first_one_given_is_reported_and_nothing_is_left(
 }
 
 #[test]
-fn two_checkouts_of_one_origin_are_made_beside_a_third_of_another() {
+fn two_checkouts_of_one_origin_each_keep_their_own_default_branch_beside_a_third_of_another() {
     let setup = setup();
+    // A fetch points the mirror's `HEAD` at the default branch that the
+    // person's repository names, and these two name different ones.
+    push_branch(&setup.api, "develop");
+    let parent = setup.api.clone.parent().unwrap();
+    git(parent, &["clone", "--quiet", "origin.git", "second"]);
+    let second = parent.join("second");
+    git(&second, &["remote", "set-head", "origin", "develop"]);
     let repos = [
         Repo::new(&setup.api.clone),
-        Repo::named(&setup.api.clone, "api-two").unwrap(),
+        Repo::named(&second, "api-two").unwrap(),
         Repo::new(&setup.web.clone),
     ];
     let workspace = created(&setup, "triage", &repos);
@@ -306,9 +324,14 @@ fn two_checkouts_of_one_origin_are_made_beside_a_third_of_another() {
         .collect();
     assert_eq!(mirrors[0], mirrors[1]);
     assert_ne!(mirrors[0], mirrors[2]);
-    for checkout in &workspace.checkouts {
+    for (checkout, default) in workspace.checkouts.iter().zip(["main", "develop", "main"]) {
         assert!(checkout.commit.is_some(), "{checkout:?}");
         assert_eq!(branch(&checkout.path), "triage");
+        let head = git(
+            &checkout.path,
+            &["symbolic-ref", "refs/remotes/origin/HEAD"],
+        );
+        assert_eq!(head.trim(), format!("refs/remotes/origin/{default}"));
     }
 }
 
