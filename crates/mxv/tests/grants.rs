@@ -225,7 +225,7 @@ impl Setup {
         let asks = runs
             .secret_granting(&id, &workspace, &manifest, &[])
             .unwrap()
-            .unwrap();
+            .asks;
         assert!(
             !asks.is_empty(),
             "a unit reads a reference that no person granted"

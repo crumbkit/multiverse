@@ -369,7 +369,7 @@ fn the_list_names_a_workspace_whose_record_cannot_be_read() {
 }
 
 #[test]
-fn the_list_names_a_workspace_whose_secret_grant_file_cannot_be_read() {
+fn the_list_names_a_repository_whose_secret_grant_file_cannot_be_read() {
     let place = Place::new();
     place.workspace("cart", "shop", SANDBOXED);
     place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
@@ -382,12 +382,15 @@ fn the_list_names_a_workspace_whose_secret_grant_file_cannot_be_read() {
 
     assert!(
         text.starts_with(&format!(
-            "Skipped cart: phase failed with phase::grants::unreadable: the grant file \"{}\" cannot be read: ",
+            "Skipped the secrets of \"shop\" in cart: phase failed with phase::grants::unreadable: the grant file \"{}\" cannot be read: ",
             file.display()
         )),
         "{text}"
     );
-    assert!(text.contains("It left out 1 workspace"), "{text}");
+    assert!(
+        text.contains("It left out the secrets of 1 repository"),
+        "{text}"
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), "{");
 }
 

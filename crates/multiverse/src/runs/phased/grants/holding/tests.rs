@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::thread;
 
 use phase::{
     AppName, Grant, GrantPlace, GrantRequest, GrantScope, Grants, Phase, SecretRead, SecretRequest,
@@ -146,11 +145,9 @@ impl Place {
         let homes = workspace.task_homes().unwrap();
         let tasks = TaskSecrets::declared(workspace, &homes).unwrap();
         let units = runs.secret_granting(id, workspace, &manifest, &[]);
-        let (of_tasks, refused) = runs
-            .task_secret_granting(id, workspace, &manifest, &tasks)
-            .unwrap();
+        let (of_tasks, refused) = runs.task_secret_granting(id, workspace, &manifest, &tasks);
         assert!(refused.is_empty(), "{refused:?}");
-        for ask in units.unwrap().unwrap().into_iter().chain(of_tasks) {
+        for ask in units.unwrap().asks.into_iter().chain(of_tasks.asks) {
             let secrets = ask.secrets().iter();
             let words = secrets.map(|asked| {
                 assert_eq!(asked.variable, "TOKEN");
@@ -596,7 +593,7 @@ fn a_revoke_through_one_combination_holds_in_every_other_and_removes_the_old_fil
     assert_eq!(place.asks(&first), all(&["billing", "shop"], &API));
     assert_eq!(place.asks(&second), all(&["shop"], &API));
     let old = combined_scope(&first).unwrap();
-    assert!(!place.phase().holds(&old));
+    assert_eq!(place.phase().held(&old), phase::Revoked::default());
 }
 
 #[test]
@@ -608,15 +605,59 @@ fn two_yeses_for_one_repository_from_two_combinations_keep_both_additions() {
     let second = [("shop", "store", &*worker), ("cart", "cart", "")];
     let second = place.workspace("second", &second, None);
 
-    thread::scope(|scope| {
-        for workspace in [&first, &second] {
-            scope.spawn(|| place.asked(workspace, true));
-        }
+    // Both are compared before either yes, so the second one is stale when mxv
+    // records it.
+    let runs = place.runs();
+    let compared = [&first, &second].map(|workspace| {
+        let id = workspace.id.as_ref().unwrap();
+        let manifest = workspace.manifest().unwrap().unwrap();
+        let Granting::Asks(permissions) = runs.granting(id, workspace, &manifest, &[]).unwrap()
+        else {
+            panic!("{workspace:?} asks for nothing")
+        };
+        let secrets = runs.secret_granting(id, workspace, &manifest, &[]);
+        (permissions, secrets.unwrap().asks)
     });
+    for (permissions, secrets) in &compared {
+        assert_eq!((permissions.len(), secrets.len()), (1, 1));
+        runs.grant(&permissions[0]).unwrap();
+        runs.grant_secrets(&secrets[0]).unwrap();
+    }
 
     let both = format!("{OUTSIDE}{worker}");
     let third = place.workspace("third", &[("shop", "shop", &*both)], None);
     assert_eq!(place.asks(&third), []);
+}
+
+#[test]
+fn an_unreadable_secret_file_keeps_no_other_repository_from_its_ask() {
+    let place = Place::new();
+    let alone = place.workspace("alone", &[("shop", "shop", INSIDE)], None);
+    place.yes(&alone);
+    let mut files = place.files();
+    files.retain(|file| file.to_string_lossy().ends_with(".secrets.json"));
+    write(files.remove(0), "{");
+    let manifest = format!("{INSIDE}{REPORT}");
+    let checkouts = ["shop", "billing"].map(|name| (name, name, &*manifest));
+    let both = place.workspace("both", &checkouts, None);
+    let runs = place.runs();
+    let id = both.id.as_ref().unwrap();
+    let merged = both.manifest().unwrap().unwrap();
+    let tasks = TaskSecrets::declared(&both, &both.task_homes().unwrap()).unwrap();
+
+    let units = runs.secret_granting(id, &both, &merged, &[]).unwrap();
+    let (of_tasks, refused) = runs.task_secret_granting(id, &both, &merged, &tasks);
+
+    assert!(refused.is_empty(), "{refused:?}");
+    for found in [units, of_tasks] {
+        let asks = found.asks.iter().map(|ask| ask.grant_repository());
+        let unread = found.unread.iter().map(|(repository, _)| repository);
+        let names = |of: Vec<&GrantRepository>| -> Vec<String> {
+            of.iter().map(|one| one.repository().to_owned()).collect()
+        };
+        assert_eq!(names(asks.collect()), ["billing"]);
+        assert_eq!(names(unread.collect()), ["shop"]);
+    }
 }
 
 #[test]

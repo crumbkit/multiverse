@@ -9,10 +9,10 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::entries::Entries;
-use super::waiting::{Known, Skipped, Waiting};
+use super::skipped::{Skipped, left_out};
+use super::waiting::{Known, Waiting};
 use super::waits::Waits;
 use super::{Selected, counts, details, named_apart, workspaces_noun};
-use crate::archive::counted;
 use crate::failures::shown;
 
 /// What `mxv grant` printed: the repositories that wait, or that it
@@ -26,7 +26,7 @@ pub(crate) struct GrantList {
     /// Each repository once, in name order.
     pub(super) repositories: Vec<RepositoryRow>,
     /// Each workspace left out, with why, such as a manifest that cannot
-    /// be read, and each task left out alone.
+    /// be read, and each task and each repository's secrets left out alone.
     skipped: Vec<Skipped>,
     /// Each repository whose units have routine access, which needs no person's
     /// yes, once, in name order. A repository can stand here and in
@@ -241,19 +241,6 @@ impl GrantList {
         units.map(|unit| unit.permissions.len()).sum()
     }
 
-    /// Returns how many whole workspaces were left out, and the number of them
-    /// and of single tasks in words, such as `1 workspace and 2 tasks`.
-    fn left_out(&self) -> (usize, String) {
-        let tasks = self.skipped.iter().filter(|skipped| skipped.task.is_some());
-        let tasks = tasks.count();
-        let whole = self.skipped.len().saturating_sub(tasks);
-        let words = [(whole, "workspace", "workspaces"), (tasks, "task", "tasks")]
-            .into_iter()
-            .filter(|(count, ..)| *count > 0)
-            .map(|(count, one, many)| counted(count, one, many));
-        (whole, words.collect::<Vec<_>>().join(" and "))
-    }
-
     /// Writes the repositories that wait and what for, or every detail of each
     /// repository.
     fn fmt_repositories(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -351,23 +338,18 @@ impl fmt::Display for GrantList {
                 write!(
                     formatter,
                     "No repository waits among the {} that mxv could check. It left out {}, which the lines above name.",
-                    if self.left_out().0 == 0 {
+                    if left_out(&self.skipped).0 == 0 {
                         "tasks and units"
                     } else {
                         "workspaces"
                     },
-                    self.left_out().1
+                    left_out(&self.skipped).1
                 )?;
                 self.fmt_routine(formatter)
             }
-            (true, 1) => write!(
-                formatter,
-                "Granted {}. `mxv up -w <name>` starts each of its workspaces without asking.",
-                self.counted()
-            ),
             (true, _) => write!(
                 formatter,
-                "Granted {}. `mxv up -w <name>` starts each workspace without asking.",
+                "Granted {}. mxv does not ask about this access again.",
                 self.counted()
             ),
             (false, count) => {

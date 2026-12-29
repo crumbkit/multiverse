@@ -37,6 +37,7 @@ mod questions;
 mod revoke;
 #[cfg(test)]
 mod secret_tests;
+mod skipped;
 #[cfg(test)]
 mod stopped_tests;
 #[cfg(test)]

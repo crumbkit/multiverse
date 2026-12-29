@@ -18,7 +18,7 @@ use serde::Serialize;
 use super::{and_list, called, in_quotes, named_apart};
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, shown};
-use crate::run_failures::RevokeFailure;
+use crate::run_failures::{RevokeFailure, Revokee};
 use crate::verbs::parse_name;
 
 /// The document that `mxv revoke` prints.
@@ -62,7 +62,8 @@ pub(crate) fn finish_revoke(
 /// Returns [`MxvFailure::NotFound`] when a named workspace has no record,
 /// the failure of `confirm` when no person confirms and `--yes` is absent,
 /// with nothing removed, [`RevokeFailure::Busy`] when another grant holds a
-/// lock, and the failure of a removal.
+/// lock, and [`RevokeFailure::Unfinished`] when a grant file cannot be opened
+/// or removed.
 pub(crate) fn revoke(
     output: &mut Run,
     environment: &Environment,
@@ -101,6 +102,14 @@ impl Target {
     const fn holds(&self) -> bool {
         self.held.permissions || self.held.secrets
     }
+
+    /// Returns what a failure names.
+    fn revokee(&self) -> Revokee {
+        Revokee {
+            name: self.repository.repository().to_owned(),
+            workspace: self.repository.is_workspace(),
+        }
+    }
 }
 
 /// Revokes the grants of the repositories of the workspaces `names`, after
@@ -109,9 +118,10 @@ impl Target {
 ///
 /// # Errors
 ///
-/// Returns the errors of [`revoke`], and [`RevokeFailure::Busy`] when
-/// another grant holds a repository's lock, with the grants before it
-/// removed.
+/// Returns the errors of [`revoke`]: [`RevokeFailure::Busy`] when another grant
+/// holds a repository's lock, with the grants before it removed, and
+/// [`RevokeFailure::Unfinished`] after it went through every repository when a
+/// file of one could not be opened or removed.
 pub(super) fn revoke_with(
     confirm: &mut dyn FnMut(&str) -> Result<(), crumbkit::Error>,
     runs: &Runs,
@@ -157,35 +167,60 @@ pub(super) fn revoke_with(
     }
     confirm(&revoke_question(&targets))?;
     let mut repositories = Vec::new();
+    // The repositories of which a grant file may be left, and the first failure.
+    let mut unfinished: Vec<Target> = Vec::new();
+    let mut failed = None;
+    let mut finished = Vec::new();
     let mut rest = targets.into_iter();
     while let Some(mut target) = rest.next() {
         match runs.revoke(&target.repository) {
             Ok(revoked) => {
                 target.held.permissions |= revoked.permissions;
                 target.held.secrets |= revoked.secrets;
+                finished.push(target.revokee());
                 repositories.push(RevokedRow::of(target));
             }
             Err(Error::GrantsBusy { path }) => {
-                let left: Vec<Target> = std::iter::once(target).chain(rest).collect();
-                let mut workspaces: Vec<String> = Vec::new();
-                for name in left.iter().flat_map(|target| &target.workspaces) {
-                    if !workspaces.contains(name) {
-                        workspaces.push(name.clone());
-                    }
-                }
-                let name = |target: &Target| target.repository.repository().to_owned();
+                let left = std::iter::once(target).chain(rest).chain(unfinished);
+                let (left, workspaces) = names_of(&left.collect::<Vec<_>>());
                 return Err(RevokeFailure::Busy {
                     revoked: repositories.into_iter().map(|row| row.repository).collect(),
-                    left: left.iter().map(name).collect(),
+                    left,
                     path,
                     workspaces,
                 }
                 .into());
             }
-            Err(error) => return Err(MxvFailure::from(error).into()),
+            Err(error) => {
+                failed.get_or_insert(error);
+                unfinished.push(target);
+            }
         }
     }
+    if let Some(error) = failed {
+        let (_, workspaces) = names_of(&unfinished);
+        return Err(RevokeFailure::Unfinished {
+            error: Box::new(error.into()),
+            revoked: finished,
+            left: unfinished.iter().map(Target::revokee).collect(),
+            workspaces,
+        }
+        .into());
+    }
     Ok(Prose::new(RevokeList { repositories }))
+}
+
+/// Returns the names of `targets`, and of the named workspaces that contain them.
+fn names_of(targets: &[Target]) -> (Vec<String>, Vec<String>) {
+    let mut workspaces: Vec<String> = Vec::new();
+    for name in targets.iter().flat_map(|target| &target.workspaces) {
+        if !workspaces.contains(name) {
+            workspaces.push(name.clone());
+        }
+    }
+    let names = targets.iter();
+    let names = names.map(|target| target.repository.repository().to_owned());
+    (names.collect(), workspaces)
 }
 
 /// Returns the question that asks a person to revoke the grants of

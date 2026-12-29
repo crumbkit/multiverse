@@ -102,10 +102,11 @@ pub(super) fn ask_person(
         // The command fails under the lock, so a yes would start nothing.
         Granting::Unrunnable(_) | Granting::UnknownProcess(_) => return Ok(()),
     };
-    // Secrets that mxv cannot compare fail under the lock too, for the units
-    // that read them, so the question leaves them out.
+    // A secret grant file that cannot be read keeps only its own repository's
+    // secrets out of the question. The units that need them fail under the lock,
+    // and so does a plan that cannot be made.
     let secrets = runs.secret_granting(&id, workspace, &manifest, &names);
-    let secrets = secrets.ok().and_then(Result::ok).unwrap_or_default();
+    let secrets = secrets.map(|found| found.asks).unwrap_or_default();
     let outside = runs.outside(workspace, Some(&id), &manifest);
     let waits = Waits::of(workspace, permissions, secrets, &outside);
     if waits.is_empty() {

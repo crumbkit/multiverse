@@ -67,23 +67,40 @@ workspace may need to act on.
   that contains it, whatever else the workspace contains and whatever folder the
   checkout has. Until now each combination of repositories asked again.
   - The questions and refusals of `mxv up`, `restart`, `run` and `grant` name each
-    repository on its own, and only those with something new.
+    repository on its own, and only those with something new. They name a unit as
+    its repository does, such as `api` where they had `shop-api`, and so does the
+    JSON of `mxv grant --list` and of a refusal. `mxv up` still takes `shop-api`.
   - An approval belongs to a name in a repository, whichever command has that name.
     A unit of the workspace manifest belongs to the repository that its `cwd` is
     in, or to its workspace alone when that is no repository. SECURITY.md says
     which.
   - Approvals given with an earlier version still count for the repository that
-    they name. Units of a workspace manifest ask once more in a new combination.
+    they name. In a new combination, a unit of the workspace manifest asks once
+    more, and in each new workspace when it runs in no checkout or the manifest is
+    a link. A task of a repository that one workspace checks out twice asks once
+    more too.
+  - `mxv revoke` of 0.27.x and earlier took an approval away from one combination
+    only. It counts again after the upgrade when another old file names the
+    repository. `mxv grant --list` names what waits for a yes. Run `mxv revoke` for
+    each repository that you revoked before and that the list does not name.
   - `mxv revoke` removes the approval of each repository of the workspace, in every
-    workspace that contains it.
+    workspace that contains it. It removes an old file of several repositories
+    whole, so another repository of that file can ask once more. When it cannot
+    open or remove a file, it goes on with the other repositories, and then fails
+    and names the file and what is left.
+  - A secret grant file that cannot be read stops only the secrets of its
+    repository. A row of `skipped` in the JSON of `mxv grant` then has
+    `repository`.
   - After a downgrade, a workspace with several checkouts asks again for what was
-    approved since the upgrade, and an `mxv revoke` there does not remove the
-    approvals of its single repositories. Run `mxv revoke` again after the next
-    upgrade.
+    approved since the upgrade. An `mxv revoke` of the earlier version, in a
+    workspace with one checkout or several, can leave other files of the
+    repository. Run `mxv revoke` again after the next upgrade.
   - multiverse: an ask, a routine access and `GrantRepository::of` now come as a
     list with one entry for each repository, and `Runs::held` replaces
-    `Runs::holds`. phase: `Phase::held` and `with_workspace_entry` of `Grants` and
-    `SecretGrants` are new.
+    `Runs::holds`. `Runs::secret_granting` and `Runs::task_secret_granting` return
+    the new `SecretAsks`. phase: `Phase::held` replaces `Phase::holds`,
+    `with_workspace_entry` of `Grants` and `SecretGrants` is new, and
+    `Growth::place` and `SecretRequest::place` are gone.
 
 ## [0.27.1] - 2026-12-29
 

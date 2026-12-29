@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{
     Asked, Grant, GrantPlace, GrantRequest, GrantScope, Grants, Growth, Revoked, SecretGrants,
-    SecretRead, SecretRequest, grant, grant_secrets, holds, path, read, read_secrets, revoke,
+    SecretRead, SecretRequest, grant, grant_secrets, held, path, read, read_secrets, revoke,
     secrets_path,
 };
 use crate::error::PhaseError;
@@ -17,6 +17,11 @@ fn app(name: &str) -> AppName {
 
 fn scope() -> GrantScope {
     GrantScope::new("multiverse", [PathBuf::from("/src/multiverse")])
+}
+
+/// Reports whether `scope` has a grant file.
+fn holds(state: &std::path::Path, scope: &GrantScope) -> bool {
+    held(state, scope) != Revoked::default()
 }
 
 fn sandboxed(write: &[&str], connect: &[&str]) -> Grant {

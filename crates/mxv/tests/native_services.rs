@@ -3693,7 +3693,7 @@ fn up_of_a_process_with_a_service_unit_asks_what_up_of_the_process_alone_asks() 
     assert_eq!(granting(&mixed), granting(&alone));
     let secrets = |names: &[String]| {
         let asked = runs.secret_granting(&id, &workspace, &manifest, names);
-        asked.unwrap().unwrap()
+        asked.unwrap().asks
     };
     assert_eq!(secrets(&alone).len(), 1);
     assert_eq!(secrets(&mixed), secrets(&alone));

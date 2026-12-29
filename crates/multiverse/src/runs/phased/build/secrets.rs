@@ -20,7 +20,7 @@ mod ask;
 #[cfg(test)]
 mod tests;
 
-pub use ask::SecretAsk;
+pub use ask::{SecretAsk, SecretAsks};
 
 /// What the check of a start's secret grants found.
 pub(super) struct Checked {
@@ -92,53 +92,53 @@ impl Runs {
     /// `names` is empty, read and no person has granted, one ask for each
     /// repository that they belong to, in name order, or the reason that the
     /// secrets of a unit cannot be planned. There is no ask when the grants cover
-    /// them. `id` is the workspace's stable id. It writes
+    /// them. A repository whose secret grant file cannot be read stands apart
+    /// with its failure and keeps no other one from its ask. `id` is the workspace's stable id. It writes
     /// nothing and reads no secret. A manifest whose unit names are unknown
     /// asks nothing here, because [`Runs::granting`] names the unknown one.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Phase`] when a unit reads a reference and the
-    /// secret grant file of its repository cannot be read.
+    /// Returns [`Unrunnable`] when the secrets of a unit cannot be planned.
     pub fn secret_granting(
         &self,
         id: &WorkspaceId,
         workspace: &Workspace,
         manifest: &Manifest,
         names: &[String],
-    ) -> Result<Result<Vec<SecretAsk>, Unrunnable>, Error> {
-        let mut asks: Vec<SecretAsk> = Vec::new();
+    ) -> Result<SecretAsks, Unrunnable> {
+        let mut found = SecretAsks::default();
         let Ok(selected) = manifest.selection(names) else {
-            return Ok(Ok(asks));
+            return Ok(found);
         };
         let planned = self.planned_secrets(workspace, id, manifest, &selected.units);
-        let units: Vec<UnitSecrets> = match planned.into_iter().collect() {
-            Ok(units) => units,
-            Err(unrunnable) => return Ok(Err(unrunnable)),
-        };
+        let units = planned
+            .into_iter()
+            .collect::<Result<Vec<UnitSecrets>, _>>()?;
         let mut granted = Granted::new(self);
         for unit in units.iter().filter(|unit| !unit.reads().is_empty()) {
             let Some(app) = app(unit.unit()) else {
                 continue;
             };
             let holding = Holding::of_unit(workspace, id, manifest, &app);
-            let missing = granted
-                .missing(&holding, unit.reads())
-                .map_err(|error| self.phase_error(id, error))?;
-            if let Some(missing) = missing {
-                SecretAsk::of(holding, unit, missing).add_to(&mut asks);
+            match granted.missing(&holding, unit.reads()) {
+                Ok(Some(missing)) => {
+                    SecretAsk::of(holding, unit, missing).add_to(&mut found.asks);
+                }
+                Ok(None) => {}
+                Err(error) => found.add_unread(holding.repository, self.phase_error(id, error)),
             }
         }
-        asks.sort_by(|left, right| {
+        found.asks.sort_by(|left, right| {
             let order = left.grant_repository().order();
             order.cmp(&right.grant_repository().order())
         });
-        Ok(Ok(asks))
+        Ok(found)
     }
 
     /// Adds what `ask` names to the secret grant of its repository, which
     /// mxv calls only after a person at a terminal answered yes. It covers
-    /// every workspace of the repository, for the unit and the reference
+    /// every workspace that contains the repository, for the unit and the reference
     /// that each entry names.
     ///
     /// # Errors

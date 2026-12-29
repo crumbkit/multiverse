@@ -42,16 +42,10 @@ impl Phase {
         crate::grants::grant(&self.state_dir, scope, growth, self.lock_wait)
     }
 
-    /// Reports whether `scope` holds a permission grant or a secret grant.
-    /// It takes no lock and writes nothing, so a host that acts on the
-    /// answer still takes each grant's lock, as [`Phase::revoke`] does.
-    #[must_use]
-    pub fn holds(&self, scope: &GrantScope) -> bool {
-        crate::grants::holds(&self.state_dir, scope)
-    }
-
-    /// Reports which of the files that [`Phase::revoke`] removes exist, as
-    /// [`Phase::holds`] looks for them.
+    /// Reports which of the files that [`Phase::revoke`] removes exist. It takes
+    /// no lock and writes nothing, so a host that acts on the answer still takes
+    /// each grant's lock, as [`Phase::revoke`] does. A kind of which a file
+    /// cannot be opened counts as there.
     #[must_use]
     pub fn held(&self, scope: &GrantScope) -> Revoked {
         crate::grants::held(&self.state_dir, scope)
@@ -68,9 +62,10 @@ impl Phase {
     /// # Errors
     ///
     /// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock
-    /// for all of the lock wait, [`PhaseError::StateUnwritable`] when a
-    /// file cannot be removed, and [`PhaseError::GrantsUnreadable`] when a file
-    /// that may be an older one of the repository cannot be opened.
+    /// for all of the lock wait, and, with every other file removed that it
+    /// could, [`PhaseError::StateUnwritable`] when a file cannot be removed or
+    /// [`PhaseError::GrantsUnreadable`] when a file that may be an older one of
+    /// the repository cannot be opened.
     pub fn revoke(&self, scope: &GrantScope) -> Result<Revoked, PhaseError> {
         crate::grants::revoke(&self.state_dir, scope, self.lock_wait)
     }

@@ -128,7 +128,7 @@ fn built_in<T>(
         runs.grant(&asks[0]).unwrap();
     }
     let secrets = runs.secret_granting(&id, &workspace, &manifest, &[]);
-    runs.grant_secrets(&secrets.unwrap().unwrap()[0]).unwrap();
+    runs.grant_secrets(&secrets.unwrap().asks[0]).unwrap();
     let starting = Starting::up(&[]);
     let end = runs.build(
         &lock,

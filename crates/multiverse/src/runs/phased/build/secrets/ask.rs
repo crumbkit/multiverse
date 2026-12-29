@@ -4,9 +4,49 @@ use std::collections::BTreeMap;
 
 use phase::{AppName, SecretRequest};
 
+use crate::error::Error;
 use crate::phase_plan::secrets::{AskedSecret, Consumer, UnitSecrets};
 use crate::runs::GrantRepository;
 use crate::runs::phased::grants::Holding;
+
+/// What [`Runs::secret_granting`] and [`Runs::task_secret_granting`] found: what
+/// a person is asked, and the repositories that they could not compare.
+///
+/// [`Runs::secret_granting`]: crate::Runs::secret_granting
+/// [`Runs::task_secret_granting`]: crate::Runs::task_secret_granting
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct SecretAsks {
+    /// The secrets that no person granted.
+    pub asks: Vec<SecretAsk>,
+    /// Each repository whose secret grant file cannot be read, once, with the
+    /// failure. None of its secrets counts as granted, and `asks` holds none of
+    /// them.
+    pub unread: Vec<(GrantRepository, Error)>,
+}
+
+impl SecretAsks {
+    /// Adds what `other` found, such as that of the tasks beside the units. An ask
+    /// of a repository that has one stands beside it.
+    pub fn add(&mut self, other: Self) {
+        self.asks.extend(other.asks);
+        for (repository, error) in other.unread {
+            self.add_unread(repository, error);
+        }
+    }
+
+    /// Adds the failure to read the secret grant file of `repository`, once.
+    pub(in crate::runs::phased) fn add_unread(
+        &mut self,
+        repository: GrantRepository,
+        error: Error,
+    ) {
+        let mut known = self.unread.iter();
+        if !known.any(|(known, _)| known.same_grant(&repository)) {
+            self.unread.push((repository, error));
+        }
+    }
+}
 
 /// The secrets that the host units or a task of a repository read and that no
 /// person has granted, which [`Runs::secret_granting`] and

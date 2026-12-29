@@ -320,6 +320,153 @@ fn a_revoke_names_the_workspace_itself_only_when_it_holds_a_grant() {
     assert_eq!(result.lines().count(), 2, "{result}");
 }
 
+/// Returns the result of `mxv revoke` of `names` and the text of the next step,
+/// when it fails.
+fn revoke_fails(place: &Place, names: &[&str]) -> (String, String) {
+    let names: Vec<WorkspaceName> = names.iter().map(|name| name.parse().unwrap()).collect();
+    let confirm = &mut |_: &str| Ok(());
+    let failure = revoke_with(confirm, &place.runs(), &place.store(), &names).unwrap_err();
+    let failure = failure.failure();
+    (failure.to_string(), format!("{:?}", failure.recovery()))
+}
+
+#[test]
+fn a_revoke_beside_a_file_that_cannot_be_opened_goes_on_and_counts_no_repository_as_revoked() {
+    let place = Place::new();
+    place.workspace("cart", "billing", OUTSIDE);
+    place.workspace("find", "shop", OUTSIDE);
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+    // It may be a file of an earlier version that names both.
+    let unopened = place.dir.path().join("phase/grants/x.json");
+    std::fs::create_dir(&unopened).unwrap();
+
+    let (message, step) = revoke_fails(&place, &["cart", "find"]);
+
+    assert!(
+        message.contains(&format!(
+            "the grant file \"{}\" cannot be read",
+            unopened.display()
+        )),
+        "{message}"
+    );
+    assert!(
+        message.ends_with("; mxv removed every other grant file of \"billing\", the workspace \"cart\", \"shop\", the workspace \"find\" that it could, but that file may still hold their approval, so their revoke is not finished; repositories whose revoke is finished: none"),
+        "{message}"
+    );
+    assert!(
+        step.contains("\"cart\"") && step.contains("\"find\""),
+        "{step}"
+    );
+    assert_eq!(place.grant_files(), std::slice::from_ref(&unopened));
+    std::fs::remove_dir(&unopened).unwrap();
+    assert!(!place.covered("cart") && !place.covered("find"));
+    let (question, _) = revoked(&place, &["cart", "find"]);
+    assert_eq!(question, "", "nothing is left to revoke");
+}
+
+#[test]
+fn a_revoke_names_the_repository_that_it_finished_beside_one_whose_file_it_cannot_remove() {
+    let place = Place::new();
+    place.workspace("cart", "billing", OUTSIDE);
+    place.workspace("find", "shop", OUTSIDE);
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+    let mut locks = place.grant_files();
+    locks.retain(|path| path.to_string_lossy().contains("/billing-"));
+    let lock = locks.remove(0).with_extension("lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+
+    let (message, _) = revoke_fails(&place, &["cart", "find"]);
+
+    assert!(message.contains(&lock.display().to_string()), "{message}");
+    assert!(
+        message.contains("every other grant file of \"billing\" that it could")
+            && message.ends_with("; repositories whose revoke is finished: \"shop\""),
+        "{message}"
+    );
+    assert!(place.covered("cart"));
+    assert!(!place.covered("find"));
+}
+
+/// Returns what `mxv grant --all` prints after a yes.
+fn granted(place: &Place) -> String {
+    let list = super::grant_with(
+        &mut |_| true,
+        Screen::TESTED,
+        &mut Vec::new(),
+        true,
+        &place.runs(),
+        &place.store(),
+        &Selected::All,
+    );
+    list.map_err(|error| error.failure().to_string())
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+#[test]
+fn after_a_yes_mxv_says_that_it_does_not_ask_about_this_access_again() {
+    let after = "mxv does not ask about this access again.";
+    let one = Place::new();
+    one.workspace("cart", "shop", OUTSIDE);
+    assert_eq!(granted(&one), format!("Granted 1 repository. {after}"));
+
+    let own = Place::new();
+    own.workspace_of("cart", &[("billing", "billing", ""), ("shop", "shop", "")]);
+    write(own.dir.path().join("mxv/cart/mxv.toml"), TUNNEL);
+    assert_eq!(granted(&own), format!("Granted 1 workspace. {after}"));
+
+    let several = cart(Some(TUNNEL));
+    assert_eq!(
+        granted(&several),
+        format!("Granted 2 repositories and 1 workspace. {after}")
+    );
+}
+
+#[test]
+fn a_secret_file_that_cannot_be_read_stops_only_the_secrets_of_its_repository() {
+    let place = Place::new();
+    let secret = [("DATABASE_URL", URL, true)];
+    place.workspace("find", "shop", SANDBOXED);
+    place.secrets("find", "shop", &secret);
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+    let damaged = place.secret_files().remove(0);
+    write(&damaged, "{");
+    let checkouts = ["billing", "shop"].map(|name| (name, name, SANDBOXED));
+    place.workspace_of("cart", &checkouts);
+    place.secrets("cart", "billing", &secret);
+    place.secrets("cart", "shop", &secret);
+
+    let (question, _, _) = up(&place, "cart");
+    let list = place.listed().to_string();
+
+    let reads = format!("api reads DATABASE_URL from \"{URL}\" in 1password");
+    for text in [&question, &list] {
+        assert_eq!(text.matches(&reads).count(), 1, "{text}");
+        assert!(text.contains("\"billing\""), "{text}");
+    }
+    assert!(!question.contains("\"shop\""), "{question}");
+    // An unreadable file counts as no approval, and the list says so.
+    let skipped = format!(
+        "Skipped the secrets of \"shop\" in cart: phase failed with phase::grants::unreadable: the grant file \"{}\"",
+        damaged.display()
+    );
+    assert!(list.contains(&skipped), "{list}");
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+    assert_eq!(damaged.metadata().unwrap().len(), 1, "nothing wrote it");
+    let list = place.listed().to_string();
+    assert!(list.contains(&skipped), "{list}");
+    assert!(
+        list.ends_with("\nNo repository waits among the tasks and units that mxv could check. It left out the secrets of 1 repository, which the lines above name."),
+        "{list}"
+    );
+}
+
 #[test]
 fn one_workspace_that_waits_on_two_repositories_counts_once_in_the_list() {
     let list = cart(None).listed().to_string();

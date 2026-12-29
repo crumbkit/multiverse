@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::error::PhaseError;
 use crate::grants::{
-    Grant, GrantPlace, GrantRequest, GrantScope, Grants, Growth, SecretGrants, SecretRead,
-    SecretRequest, grant, grant_secrets, granted, held, holds, path, revoke, secrets_granted,
+    Grant, GrantPlace, GrantRequest, GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead,
+    SecretRequest, grant, grant_secrets, granted, held, path, revoke, secrets_granted,
     secrets_path,
 };
 use crate::name::AppName;
@@ -72,6 +72,11 @@ fn reads(name: &str, place: Option<&GrantPlace>) -> BTreeMap<AppName, SecretRequ
 fn plant_secret(state: &Path, scope: &GrantScope, name: &str, place: &GrantPlace) {
     let asked = reads(name, Some(place));
     grant_secrets(state, scope, &asked, SystemTime::UNIX_EPOCH, WAIT).unwrap();
+}
+
+/// Reports whether `scope` has a grant file.
+fn holds(state: &Path, scope: &GrantScope) -> bool {
+    held(state, scope) != Revoked::default()
 }
 
 /// Reports whether the approvals of `scope` cover the unsandboxed app `name`.
@@ -333,6 +338,68 @@ fn an_old_file_alone_makes_its_repository_hold_a_grant() {
         assert!(found.secrets && !found.permissions, "{repository}");
     }
     assert!(!holds(state, &one("search")));
+}
+
+#[test]
+fn a_revoke_beside_a_file_that_cannot_be_opened_removes_the_others_and_fails() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let shop = one("shop");
+    let old = several(&[("shop", "shop"), ("billing", "billing")]);
+    plant(state, &old, "shop-web", &from("shop"), Grant::Unsandboxed);
+    grant(state, &shop, &asks("api", None, Grant::Unsandboxed), WAIT).unwrap();
+    grant_secrets(
+        state,
+        &shop,
+        &reads("api", None),
+        SystemTime::UNIX_EPOCH,
+        WAIT,
+    )
+    .unwrap();
+    let unopened = path(state, &shop).with_file_name("x.json");
+    fs::create_dir(&unopened).unwrap();
+
+    let failure = revoke(state, &shop, WAIT).unwrap_err();
+
+    assert!(
+        matches!(&failure, PhaseError::GrantsUnreadable { path, .. } if *path == unopened),
+        "{failure:?}"
+    );
+    assert!(!path(state, &old).exists());
+    assert!(!path(state, &shop).exists());
+    assert!(!secrets_path(state, &shop).exists());
+    assert!(holds(state, &shop), "the unopened file may be of the shop");
+}
+
+#[test]
+fn a_revoke_that_cannot_remove_one_file_removes_the_later_ones_and_fails() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let shop = one("shop");
+    let old = several(&[("shop", "shop"), ("billing", "billing")]);
+    plant(state, &old, "shop-web", &from("shop"), Grant::Unsandboxed);
+    grant(state, &shop, &asks("api", None, Grant::Unsandboxed), WAIT).unwrap();
+    grant_secrets(
+        state,
+        &shop,
+        &reads("api", None),
+        SystemTime::UNIX_EPOCH,
+        WAIT,
+    )
+    .unwrap();
+    let lock = path(state, &old).with_extension("lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let failure = revoke(state, &shop, WAIT).unwrap_err();
+
+    assert!(
+        matches!(&failure, PhaseError::StateUnwritable { path, .. } if *path == lock),
+        "{failure:?}"
+    );
+    assert!(path(state, &old).exists());
+    assert!(!path(state, &shop).exists());
+    assert!(!secrets_path(state, &shop).exists());
 }
 
 #[test]

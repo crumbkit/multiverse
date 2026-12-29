@@ -1238,7 +1238,14 @@ An approval belongs to a name in a repository, whichever command has that name:
 
 A repository is the path or the origin that you gave `mxv new`. A fork, a second
 clone, and one repository used both by path and by origin each have an approval
-of their own.
+of their own. The approval belongs to that address, so a different repository
+that is later at the same path or origin keeps it. Run `mxv revoke` when you put
+another repository there.
+
+An approval that mxv 0.27 or earlier recorded for a workspace of several
+checkouts still counts, for each repository that it names. It can be one that you
+revoked, because `mxv revoke` of those versions took it away from one combination
+of repositories only. Run `mxv revoke` once more for such a repository.
 
 `mxv grant --list` prints every repository that a live workspace's units
 wait on, once, with its workspaces, the access that each unit needs a yes for and
@@ -1247,7 +1254,8 @@ routine permissions, and `--verbose` prints every detail of each repository, als
 of one that waits for nothing. In JSON, `routine` holds the routine permissions. A JSON row
 of a secret has the field `unit`, or `task` with the folder of its `checkout`,
 which is null for the workspace manifest of several checkouts. It names each workspace that it could not
-check, such as one whose manifest or grant file it cannot read, and then does
+check, such as one whose manifest it cannot read, and each repository whose
+secret grant file it cannot read, and then does
 not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
 each repository's grants with exactly what the question named. A question that
@@ -1265,6 +1273,11 @@ agent runs it, it fails with `mxv::permissions::not_granted`, or with
 repositories and writes nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
 grant of each repository of the workspace, and the workspace's own, after a question that
 `--yes` answers. It reaches every workspace that contains one of the repositories.
+An approval of mxv 0.27 or earlier can stand in one file with those of other
+repositories. `mxv revoke` removes that file whole, so another repository can lose
+its approval too, and then asks once more. When mxv cannot open or remove a file,
+it goes on with the other repositories, and then fails and names the file, the
+repositories whose revoke is finished, and those that may still have an approval.
 It asks nothing when there is no grant to remove; units
 that run keep running, and the next `mxv up` asks again, except for routine
 access, which needs no yes.

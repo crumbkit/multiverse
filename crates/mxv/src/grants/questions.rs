@@ -9,8 +9,9 @@
 use multiverse::in_quotes;
 
 use super::entries::Entries;
+use super::skipped::Skipped;
 use super::units::Units;
-use super::waiting::{Skipped, Waiting};
+use super::waiting::Waiting;
 use super::waits::Waits;
 use super::{and_list, counts, details, named_apart};
 use crate::question::Question;

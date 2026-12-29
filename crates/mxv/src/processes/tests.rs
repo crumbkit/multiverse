@@ -335,7 +335,7 @@ fn secret_asks(context: &Context) -> bool {
         .runs
         .secret_granting(&id, &context.workspace, &manifest, &[])
         .unwrap()
-        .unwrap()
+        .asks
         .is_empty()
 }
 
@@ -669,7 +669,7 @@ pub(crate) fn up_refused(runs: Runs, store: Store, workspace: Workspace) -> RunF
         panic!("no unit asks for a permission");
     };
     let secrets = runs.secret_granting(&id, workspace, &manifest, &[]);
-    let secrets = secrets.unwrap().unwrap();
+    let secrets = secrets.unwrap().asks;
     let waits = Waits::refused(runs, workspace, &manifest, permissions, secrets);
     RunFailure::not_granted(workspace.name.as_str(), &waits, false, context.starting())
 }

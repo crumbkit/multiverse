@@ -5,7 +5,7 @@ use std::path::Path;
 
 use phase::WorkspaceId;
 
-use super::SecretAsk;
+use super::{SecretAsk, SecretAsks};
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::Unrunnable;
@@ -71,10 +71,7 @@ fn spec(secrets: &[(&str, &str)], unset: &str) -> String {
 }
 
 /// Returns what `Runs::secret_granting` gives for `workspace`.
-fn granting(
-    runs: &Runs,
-    workspace: &Workspace,
-) -> Result<Result<Vec<SecretAsk>, Unrunnable>, Error> {
+fn granting(runs: &Runs, workspace: &Workspace) -> Result<SecretAsks, Unrunnable> {
     let manifest = Manifest::parse(MANIFEST, Path::new("mxv.toml")).unwrap();
     runs.secret_granting(&WorkspaceId::mint().unwrap(), workspace, &manifest, &[])
 }
@@ -82,8 +79,8 @@ fn granting(
 /// Returns the secrets that `workspace`, whose one checkout is of one repository,
 /// asks for, as [`granting`] finds them.
 fn ask(runs: &Runs, workspace: &Workspace) -> Option<SecretAsk> {
-    let mut asks = granting(runs, workspace).unwrap().unwrap();
-    assert!(asks.len() < 2, "{asks:?}");
+    let SecretAsks { mut asks, unread } = granting(runs, workspace).unwrap();
+    assert!(asks.len() < 2 && unread.is_empty(), "{asks:?} {unread:?}");
     asks.pop()
 }
 
@@ -155,7 +152,7 @@ fn merge_refuses_the_ask_of_other_repositories() {
 }
 
 #[test]
-fn secret_granting_returns_the_error_of_an_unreadable_file() {
+fn secret_granting_names_the_repository_whose_file_cannot_be_read_and_asks_nothing_of_it() {
     let place = Place::new();
     let runs = place.runs();
     let secrets = spec(&[("TOKEN", "op://library/shelf/token")], "required");
@@ -169,8 +166,13 @@ fn secret_granting_returns_the_error_of_an_unreadable_file() {
         .path;
     write(&file, "{");
 
-    let error = granting(&runs, &web).unwrap_err();
+    let found = granting(&runs, &web).unwrap();
 
+    assert!(found.asks.is_empty(), "{found:?}");
+    let [(repository, error)] = &found.unread[..] else {
+        panic!("{found:?}")
+    };
+    assert_eq!(repository.repository(), "web");
     assert!(matches!(error, Error::Phase { .. }), "{error:?}");
     let none = place.workspace("plain", &["web"], "");
     assert_eq!(
@@ -185,7 +187,7 @@ fn secret_granting_names_the_unit_whose_secrets_cannot_be_planned() {
     let place = Place::new();
     let web = place.workspace("cart", &["web"], "[variables.TOKEN\n");
 
-    let unrunnable = granting(&place.runs(), &web).unwrap().unwrap_err();
+    let unrunnable = granting(&place.runs(), &web).unwrap_err();
 
     assert_eq!(unrunnable.unit.as_deref(), Some("auth-api"));
 }

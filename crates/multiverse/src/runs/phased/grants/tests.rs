@@ -110,7 +110,7 @@ fn secrets(runs: &Runs, workspace: &Workspace, manifest: &str) -> Option<SecretA
     let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
     let id = WorkspaceId::mint().unwrap();
     let asked = runs.secret_granting(&id, workspace, &manifest, &[]);
-    only(asked.unwrap().unwrap())
+    only(asked.unwrap().asks)
 }
 
 /// Returns the first repository of `workspace`.

@@ -27,7 +27,7 @@ pub use codes::{
     TASK_AMBIGUOUS, TASK_UNKNOWN, VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
     WORKSPACE_VOLUMES,
 };
-pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
+pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure, Revokee};
 pub(crate) use lacking::{Asking, Lacking, Start};
 use secrets::Withheld;
 

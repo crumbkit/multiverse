@@ -233,7 +233,7 @@ impl Setup {
         let ask = runs
             .secret_granting(&id, &workspace, &manifest, &names)
             .unwrap()
-            .unwrap()
+            .asks
             .pop()
             .expect("the units read a secret that no person approved");
         runs.grant_secrets(&ask).unwrap();

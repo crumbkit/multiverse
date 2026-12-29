@@ -12,9 +12,9 @@ use crate::phase_plan::secrets::{
     TaskSecrets, UnitSecrets, Unlock, of_task,
 };
 use crate::record::Workspace;
-use crate::runs::phased::SecretAsk;
 use crate::runs::phased::build::unreadable;
 use crate::runs::phased::grants::{Granted, Holding};
+use crate::runs::phased::{SecretAsk, SecretAsks};
 use crate::runs::{BeforeBuilds, ProcessNote, Runs, WorkspaceLock};
 
 /// A task whose secrets cannot be planned, and why.
@@ -114,24 +114,21 @@ impl ReceivedSecrets {
 impl Runs {
     /// Returns the secrets that `tasks` of `workspace` read and that no person
     /// approved for them, one ask for each task that lacks an approval, of the
-    /// repository that the task belongs to, and each task whose secrets cannot be planned, with the reason. `manifest` is the
-    /// workspace's, and `id` its stable id. It writes nothing and reads no
-    /// secret.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Phase`] when a task lists a secret and the secret grant
-    /// file of its repository cannot be read.
+    /// repository that the task belongs to, with each repository whose secret
+    /// grant file cannot be read, and each task whose secrets cannot be planned,
+    /// with the reason. `manifest` is the workspace's, and `id` its stable id. It
+    /// writes nothing and reads no secret.
+    #[must_use]
     pub fn task_secret_granting(
         &self,
         id: &WorkspaceId,
         workspace: &Workspace,
         manifest: &Manifest,
         tasks: &[TaskSecrets],
-    ) -> Result<(Vec<SecretAsk>, Vec<RefusedTask>), Error> {
-        let (mut asks, mut refused) = (Vec::new(), Vec::new());
+    ) -> (SecretAsks, Vec<RefusedTask>) {
+        let (mut found, mut refused) = (SecretAsks::default(), Vec::new());
         if tasks.is_empty() {
-            return Ok((asks, refused));
+            return (found, refused);
         }
         let inputs = self.inputs(workspace, id, manifest);
         let mut granted = Granted::new(self);
@@ -144,14 +141,13 @@ impl Runs {
                 }
             };
             let holding = Holding::of_task(workspace, id, task);
-            let missing = granted
-                .missing(&holding, unit.reads())
-                .map_err(|error| self.phase_error(id, error))?;
-            if let Some(missing) = missing {
-                asks.push(SecretAsk::of(holding, &unit, missing));
+            match granted.missing(&holding, unit.reads()) {
+                Ok(Some(missing)) => found.asks.push(SecretAsk::of(holding, &unit, missing)),
+                Ok(None) => {}
+                Err(error) => found.add_unread(holding.repository, self.phase_error(id, error)),
             }
         }
-        Ok((asks, refused))
+        (found, refused)
     }
 
     /// Compares the secrets of `task`, which [`Runs::prepare_task`] prepared,

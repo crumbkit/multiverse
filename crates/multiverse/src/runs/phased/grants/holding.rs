@@ -153,13 +153,24 @@ impl<'w> Owner<'w> {
         }
     }
 
+    /// Returns the repository of the checkout, or `None` for the workspace
+    /// itself.
+    fn repository(&self) -> Option<GrantRepository> {
+        self.checkout
+            .map(|checkout| GrantRepository::of_source(&checkout.source))
+    }
+
     /// Returns where the approval is, in `workspace`, whose stable id is `id`.
     fn holding(self, workspace: &Workspace, id: &WorkspaceId) -> Holding {
+        let own = || GrantRepository::of_workspace(workspace, id);
+        let repository = self.repository().unwrap_or_else(own);
+        self.held_by(repository)
+    }
+
+    /// Returns the approval in the grant files of `repository`.
+    fn held_by(self, repository: GrantRepository) -> Holding {
         Holding {
-            repository: self.checkout.map_or_else(
-                || GrantRepository::of_workspace(workspace, id),
-                |checkout| GrantRepository::of_source(&checkout.source),
-            ),
+            repository,
             entry: self.entry,
             combined: self.combined,
         }
@@ -198,15 +209,9 @@ impl Holding {
         unit: &AppName,
     ) -> Option<Self> {
         let owner = Owner::of_unit(workspace, manifest, unit);
-        match (id, owner.checkout) {
-            (Some(id), _) => Some(owner.holding(workspace, id)),
-            (None, None) => None,
-            (None, Some(checkout)) => Some(Self {
-                repository: GrantRepository::of_source(&checkout.source),
-                entry: owner.entry,
-                combined: owner.combined,
-            }),
-        }
+        let own = || Some(GrantRepository::of_workspace(workspace, id?));
+        let repository = owner.repository().or_else(own)?;
+        Some(owner.held_by(repository))
     }
 }
 

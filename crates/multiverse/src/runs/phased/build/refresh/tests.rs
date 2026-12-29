@@ -98,7 +98,7 @@ fn a_build_longer_than_the_wait_takes_nothing_from_a_read_after_it() {
         runs.grant(&asks[0]).unwrap();
     }
     let secrets = runs.secret_granting(&id, &workspace, &manifest, &[]);
-    runs.grant_secrets(&secrets.unwrap().unwrap()[0]).unwrap();
+    runs.grant_secrets(&secrets.unwrap().asks[0]).unwrap();
     // `api` declares no secret until its build writes the approved one.
     write(checkout.join("api.toml"), "");
     let starting = Starting::up(&[]);

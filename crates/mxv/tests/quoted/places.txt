@@ -1323,16 +1323,16 @@ mxv/src/grants/list.rs | words | 1 | self.command
 mxv/src/grants/list.rs | words | 1 | spaces
 mxv/src/grants/list.rs | words | 1 | verb
 mxv/src/grants/list.rs | name | 1 | workspaces
-mxv/src/grants/list.rs | words | 1 | if self.left_out().0 == 0 { "tasks and units" } else { "workspaces" }
-mxv/src/grants/list.rs | words | 1 | self.left_out().1
 mxv/src/grants/list.rs | words | 1 | skipped.line()
 mxv/src/grants/list.rs | words | 1 | line
 mxv/src/grants/list.rs | words | 2 | row.head
 mxv/src/grants/list.rs | words | 2 | self.details.join("\n\n")
 mxv/src/grants/list.rs | words | 2 | words
 mxv/src/grants/list.rs | words | 1 | workspaces_noun(row.workspaces.len())
-mxv/src/grants/list.rs | words | 2 | self.counted()
+mxv/src/grants/list.rs | words | 1 | self.counted()
 mxv/src/grants/list.rs | words | 1 | waiting
+mxv/src/grants/list.rs | words | 1 | if left_out(&self.skipped).0 == 0 { "tasks and units" } else { "workspaces" }
+mxv/src/grants/list.rs | words | 1 | left_out(&self.skipped).1
 mxv/src/grants/questions.rs | words | 1 | and_list(&waits.workspaces)
 mxv/src/grants/questions.rs | number | 2 | count
 mxv/src/grants/questions.rs | words | 1 | line
@@ -1368,6 +1368,13 @@ mxv/src/grants/revoke.rs | words | 1 | of
 mxv/src/grants/revoke.rs | words | 1 | one
 mxv/src/grants/revoke.rs | words | 1 | paths.join(", ")
 mxv/src/grants/revoke.rs | words | 1 | text
+mxv/src/grants/skipped.rs | words | 1 | counted(count, one, many)
+mxv/src/grants/skipped.rs | words | 1 | name
+mxv/src/grants/skipped.rs | words | 1 | of
+mxv/src/grants/skipped.rs | words | 1 | printable(&self.reason)
+mxv/src/grants/skipped.rs | words | 1 | printable(&self.shown)
+mxv/src/grants/skipped.rs | words | 1 | task
+mxv/src/grants/skipped.rs | name | 2 | workspace
 mxv/src/grants/units.rs | words | 1 | of
 mxv/src/grants/units.rs | number | 1 | outside
 mxv/src/grants/units.rs | words | 2 | verb
@@ -1384,10 +1391,6 @@ mxv/src/grants/units.rs | words | 1 | named(&self.outside, shown)
 mxv/src/grants/units.rs | words | 1 | named(&self.tasks, shown)
 mxv/src/grants/units.rs | words | 1 | called(waits.grants(), &ending::brief)
 mxv/src/grants/waiting.rs | name | 1 | unit
-mxv/src/grants/waiting.rs | words | 1 | printable(&self.reason)
-mxv/src/grants/waiting.rs | words | 1 | printable(&self.shown)
-mxv/src/grants/waiting.rs | words | 1 | task
-mxv/src/grants/waiting.rs | name | 1 | workspace
 mxv/src/misplaced/repository.rs | number | 1 | count
 mxv/src/misplaced/repository.rs | words | 1 | more
 mxv/src/mysql.rs | words | 1 | multiverse::serve_mysql(&server)
@@ -1651,6 +1654,10 @@ mxv/src/run_failures/grants.rs | words | 2 | joined(repositories)
 mxv/src/run_failures/grants.rs | words | 1 | joined(revoked)
 mxv/src/run_failures/grants.rs | words | 1 | not
 mxv/src/run_failures/grants.rs | words | 1 | waits(repositories.len())
+mxv/src/run_failures/grants.rs | words | 1 | error
+mxv/src/run_failures/grants.rs | words | 1 | kind
+mxv/src/run_failures/grants.rs | words | 1 | told(left)
+mxv/src/run_failures/grants.rs | words | 1 | told(revoked)
 mxv/src/run_failures/hints.rs | words | 2 | change_binds(&others)
 mxv/src/run_failures/hints.rs | words | 1 | copies.join("; ")
 mxv/src/run_failures/hints.rs | words | 1 | copy
@@ -1731,7 +1738,7 @@ mxv/src/run_failures/secrets.rs | words | 3 | table
 mxv/src/run_failures/secrets.rs | words | 12 | unit
 mxv/src/run_failures/secrets.rs | name | 13 | variable
 mxv/src/run_failures/secrets.rs | words | 2 | withheld.wanted()
-mxv/src/run_failures/secrets.rs | name | 3 | workspace
+mxv/src/run_failures/secrets.rs | name | 4 | workspace
 mxv/src/run_failures/secrets.rs | words | 1 | unit.described()
 mxv/src/run_failures/secrets.rs | words | 2 | goes
 mxv/src/run_failures/transition.rs | number | 1 | code

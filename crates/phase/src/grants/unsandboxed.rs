@@ -27,13 +27,6 @@ impl Growth {
             .map(|(app, _)| app)
     }
 
-    /// Returns the checkout of `app`, or `None` when its request named none or
-    /// this growth does not hold it.
-    #[must_use]
-    pub fn place(&self, app: &AppName) -> Option<&GrantPlace> {
-        self.places.get(app)
-    }
-
     /// Returns how many apps would run outside the sandbox if this growth
     /// were granted.
     #[must_use]

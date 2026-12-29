@@ -89,9 +89,9 @@ pub use admission::{
 };
 use commands::{Builds, Step, job_text};
 pub(super) use read::{ReadSecrets, Reading};
-pub use secrets::SecretAsk;
 pub(super) use secrets::unreadable;
 use secrets::{Checked, unapproved};
+pub use secrets::{SecretAsk, SecretAsks};
 
 /// The proof that every build of one command passed, while it holds the
 /// workspace's lock. Only [`Runs::build`] makes one, and [`Runs::up`] takes
@@ -189,7 +189,7 @@ impl Runs {
                 let secrets = self.secret_granting(&id, workspace, manifest, starting.names);
                 return Ok(BuildEnd::NotGranted {
                     permissions,
-                    secrets: secrets.ok().and_then(Result::ok).unwrap_or_default(),
+                    secrets: secrets.map(|found| found.asks).unwrap_or_default(),
                 });
             }
             Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),

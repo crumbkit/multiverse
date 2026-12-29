@@ -23,9 +23,10 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::file::{self, MOST_GRANTS_BYTES, unreadable};
+use super::removal::remove_or_note;
 use super::{
     Asked, Entry, GRANTS_DIR, Grant, GrantPlace, GrantScope, Grants, Revoked, SECRETS_EXTENSION,
-    SecretGrants, remove_locked, secrets,
+    SecretGrants, secrets,
 };
 use crate::error::PhaseError;
 use crate::name::AppName;
@@ -294,22 +295,22 @@ pub(super) fn held(state_dir: &Path, scope: &GrantScope) -> Revoked {
 
 /// Removes each combined file under `state_dir` that names the repository of
 /// `scope`, each while it holds that file's lock, waiting at most `wait`. It
-/// returns which kinds it removed, and the failure of a file that could not be
-/// opened, which may hold an approval that is left.
+/// returns which kinds it removed, and the first failure of a file that could
+/// not be opened or removed, which may hold an approval that is left.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`remove_locked`]. The files before the one that
-/// failed are removed.
+/// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock. The files
+/// before that one are removed.
 pub(super) fn remove(
     state_dir: &Path,
     scope: &GrantScope,
     wait: Duration,
 ) -> Result<(Revoked, Option<PhaseError>), PhaseError> {
     let mut removed = Revoked::default();
-    let mut unread = None;
+    let mut failed = None;
     let Some(source) = only_source(scope) else {
-        return Ok((removed, unread));
+        return Ok((removed, failed));
     };
     for kind in [Kind::Permissions, Kind::Secrets] {
         let found = found(state_dir, source, kind);
@@ -322,15 +323,15 @@ pub(super) fn remove(
                     .path
                     .with_file_name(format!("{}.{SECRETS_EXTENSION}.lock", file.stem)),
             };
-            let gone = remove_locked(&file.path, &lock, wait)?;
+            let gone = remove_or_note(&file.path, &lock, wait, &mut failed)?;
             match kind {
                 Kind::Permissions => removed.permissions |= gone,
                 Kind::Secrets => removed.secrets |= gone,
             }
         }
-        unread = unread.or(found.unread);
+        failed = failed.or(found.unread);
     }
-    Ok((removed, unread))
+    Ok((removed, failed))
 }
 
 impl Grants {

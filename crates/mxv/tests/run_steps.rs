@@ -541,7 +541,7 @@ fn a_secret_that_no_person_granted_is_granted_only_at_a_terminal() {
     for named in [
         "API_TOKEN",
         "1password",
-        "the unit web in every workspace of the repository, later ones included",
+        "for the unit web, in every workspace that contains its repository, later ones included, or in the workspace triage only when the unit belongs to that workspace itself",
         "the workspace triage",
     ] {
         assert!(text.contains(named), "{text}");

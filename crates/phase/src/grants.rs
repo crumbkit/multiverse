@@ -50,12 +50,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::{Permissions, STATE};
-use crate::record::store::{sync_directory, take_lock};
 
 mod combined;
 mod entry_place;
 mod file;
 mod growth;
+mod removal;
 mod scope;
 mod secrets;
 #[cfg(test)]
@@ -65,6 +65,7 @@ mod unsandboxed;
 pub(crate) use file::grant;
 use file::{path, read};
 pub use growth::{Asked, GrantRequest, Growth};
+use removal::remove_or_note;
 use scope::same_place;
 pub use scope::{GrantPlace, GrantScope};
 use secrets::read_secrets;
@@ -300,34 +301,38 @@ pub struct Revoked {
 /// each older file of several checkouts that names it, then the permission
 /// grant and then the secret grant. It holds each file's lock while it removes
 /// the file, waiting at most `wait` for each, and syncs the directory after
-/// each removal. A file that does not exist is left absent. A crash between
+/// each removal. A file that does not exist is left absent. A file that cannot
+/// be opened or removed keeps none of the others. A crash between
 /// two removals leaves the later files, which the next revoke removes.
 ///
 /// # Errors
 ///
 /// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock for
-/// all of `wait`, [`PhaseError::StateUnwritable`] when a file cannot
-/// be removed or the directory cannot be synced, and
-/// [`PhaseError::GrantsUnreadable`], with every other file removed, when a file
-/// that may be one of several checkouts cannot be opened.
+/// all of `wait`, with the files before it removed. With every other file
+/// removed that it could, it returns the first failure:
+/// [`PhaseError::GrantsUnreadable`] when a file that may be one of several
+/// checkouts cannot be opened, and [`PhaseError::StateUnwritable`] when a file
+/// cannot be removed or the directory cannot be synced.
 pub(crate) fn revoke(
     state_dir: &Path,
     scope: &GrantScope,
     wait: Duration,
 ) -> Result<Revoked, PhaseError> {
     let dir = state_dir.join(GRANTS_DIR);
-    let (mut revoked, unread) = combined::remove(state_dir, scope, wait)?;
-    revoked.permissions |= remove_locked(
+    let (mut revoked, mut failed) = combined::remove(state_dir, scope, wait)?;
+    revoked.permissions |= remove_or_note(
         &path(state_dir, scope),
         &dir.join(format!("{}.lock", scope.stem())),
         wait,
+        &mut failed,
     )?;
-    revoked.secrets |= remove_locked(
+    revoked.secrets |= remove_or_note(
         &secrets_path(state_dir, scope),
         &dir.join(format!("{}.{SECRETS_EXTENSION}.lock", scope.stem())),
         wait,
+        &mut failed,
     )?;
-    unread.map_or(Ok(revoked), Err)
+    failed.map_or(Ok(revoked), Err)
 }
 
 /// Reports which grant files `scope` has under `state_dir`, with the older
@@ -347,41 +352,4 @@ pub(crate) fn held(state_dir: &Path, scope: &GrantScope) -> Revoked {
         permissions: old.permissions || there(path(state_dir, scope)),
         secrets: old.secrets || there(secrets_path(state_dir, scope)),
     }
-}
-
-/// Reports whether [`held`] finds a grant file of `scope`.
-pub(crate) fn holds(state_dir: &Path, scope: &GrantScope) -> bool {
-    let held = held(state_dir, scope);
-    held.permissions || held.secrets
-}
-
-/// Removes the file `target` while it holds the lock `lock_path`, waiting
-/// at most `wait`, syncs its directory, and reports whether the file
-/// existed. It takes no lock when the directory does not exist, because no
-/// grant was ever written there.
-fn remove_locked(target: &Path, lock_path: &Path, wait: Duration) -> Result<bool, PhaseError> {
-    let Some(dir) = target.parent() else {
-        return Ok(false);
-    };
-    if !dir.is_dir() {
-        return Ok(false);
-    }
-    let Some(_lock) = take_lock(lock_path, wait, &|| false)? else {
-        return Err(PhaseError::GrantsBusy {
-            path: lock_path.to_path_buf(),
-            waited: wait,
-        });
-    };
-    match std::fs::remove_file(target) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(source) => {
-            return Err(PhaseError::StateUnwritable {
-                path: target.to_path_buf(),
-                source,
-            });
-        }
-    }
-    sync_directory(dir)?;
-    Ok(true)
 }

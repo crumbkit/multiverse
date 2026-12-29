@@ -38,7 +38,8 @@ use crate::preflight::ApprovalsBusy;
 use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{
-    Asking, GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, RunFailure, Unfinished,
+    Asking, GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, Revokee, RunFailure,
+    Unfinished,
 };
 
 /// A name with a line feed, a line separator, two format characters, a
@@ -49,6 +50,14 @@ pub(super) const UNUSUAL: &str = "/x\ny\u{2028}z\u{200b}\u{202e}q\"r`s /w";
 /// with the same characters. No quotation marks stand around a sentence, and the
 /// library puts them around each name in one of its own.
 pub(super) const SENTENCE: &str = "x\ny\u{2028}z\u{200b}\u{202e}w";
+
+/// Returns a workspace whose approval a revoke is of.
+fn revokee() -> Revokee {
+    Revokee {
+        name: UNUSUAL.to_owned(),
+        workspace: true,
+    }
+}
 
 /// The parts of [`UNUSUAL`] that no refusal may show. A message may hold a
 /// line feed of its own, so the first part holds the character before it.
@@ -216,7 +225,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Path { repository, repo = Some(unusual()), folder, given = given(&["--needed"]) }
             Invalid { repository, repo = Some(unusual()), folder, reason = told(), given = given(&["--needed"]) }
         }
-        RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } }
+        RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } Unfinished { error = Box::new(MxvFailure::NotFound { name: checked::<WorkspaceName>() }), revoked = vec![revokee()], left = vec![revokee()], workspaces = vec![checked::<WorkspaceName>()] } }
         NeedsFailure { NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = none() } }
         DefinitionFailure {
             NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = Some(url) }
