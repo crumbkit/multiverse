@@ -5,6 +5,14 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.27.1] - 2026-12-29
+
+### Changed
+
+- The mxv skill finishes a workspace with one line, `mxv down -w NAME && mxv
+  archive NAME`, and names the dry run only for an archive that asks. Run
+  `mxv skills install` after the upgrade.
+
 ## [0.27.0] - 2026-12-28
 
 ### Changed
