@@ -336,7 +336,7 @@ fn a_person_types_d_reads_every_detail_and_answers_the_same_question() {
     let setup = Setup::new(&format!(
         "{TWO}\n[processes.jobs]\nargv = [\"sleep\", \"60\"]\n"
     ));
-    let question = "\"app\" asks for access that leaves its workspace:\n\n  jobs would run outside the sandbox, with everything your account can reach\n\n3 routine permissions inside the workspace need no yes.\nA yes covers every workspace of \"app\", later ones too. Type d for details.\nGrant this? [y/N] ";
+    let question = "\"app\" asks for access that leaves its workspace:\n\n  jobs would run outside the sandbox, with everything your account can reach\n\n3 routine permissions inside the workspace need no yes.\nA yes covers every workspace that contains \"app\", later ones too.\nType d for details.\nGrant this? [y/N] ";
 
     let no = setup.typed(&["grant", "triage"], &["d", "n"]);
 

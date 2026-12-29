@@ -5,10 +5,9 @@ use std::path::Path;
 
 use phase::WorkspaceId;
 
-use super::SecretAsk;
+use super::{SecretAsk, SecretAsks};
 use crate::error::Error;
 use crate::manifest::Manifest;
-use crate::needs::Holder;
 use crate::phase_plan::Unrunnable;
 use crate::record::{Checkout, Workspace};
 use crate::runs::Runs;
@@ -71,26 +70,18 @@ fn spec(secrets: &[(&str, &str)], unset: &str) -> String {
     secrets.iter().map(secret).collect()
 }
 
-/// Returns what `Runs::secret_granting` gives for `workspace`, whose unit the
-/// `mxv.toml` of the checkout `folder` declares when it names one.
-fn granting(
-    runs: &Runs,
-    workspace: &Workspace,
-    folder: Option<&str>,
-) -> Result<Result<Option<SecretAsk>, Unrunnable>, Error> {
-    let mut manifest = Manifest::parse(MANIFEST, Path::new("mxv.toml")).unwrap();
-    if let Some(folder) = folder {
-        let units = manifest.processes.keys().cloned();
-        manifest.declared_by = units
-            .map(|name| (name, Holder::Checkout(folder.to_owned())))
-            .collect();
-    }
+/// Returns what `Runs::secret_granting` gives for `workspace`.
+fn granting(runs: &Runs, workspace: &Workspace) -> Result<SecretAsks, Unrunnable> {
+    let manifest = Manifest::parse(MANIFEST, Path::new("mxv.toml")).unwrap();
     runs.secret_granting(&WorkspaceId::mint().unwrap(), workspace, &manifest, &[])
 }
 
-/// Returns the secrets that `workspace` asks for, as [`granting`] finds them.
-fn ask(runs: &Runs, workspace: &Workspace, folder: Option<&str>) -> Option<SecretAsk> {
-    granting(runs, workspace, folder).unwrap().unwrap()
+/// Returns the secrets that `workspace`, whose one checkout is of one repository,
+/// asks for, as [`granting`] finds them.
+fn ask(runs: &Runs, workspace: &Workspace) -> Option<SecretAsk> {
+    let SecretAsks { mut asks, unread } = granting(runs, workspace).unwrap();
+    assert!(asks.len() < 2 && unread.is_empty(), "{asks:?} {unread:?}");
+    asks.pop()
 }
 
 /// Returns the variable and the reference of each secret of `ask`.
@@ -109,10 +100,10 @@ fn merge_adds_each_read_that_is_not_there_yet_and_one_yes_grants_both() {
     let one = place.workspace("cart", &["web"], &spec(&[shared], "optional"));
     let both = [shared, ("KEY", "op://library/shelf/key")];
     let two = place.workspace("search", &["web"], &spec(&both, "required"));
-    let mut merged = ask(&runs, &one, None).unwrap();
+    let mut merged = ask(&runs, &one).unwrap();
     assert!(!merged.secrets()[0].required);
 
-    assert!(merged.merge(&ask(&runs, &two, None).unwrap()));
+    assert!(merged.merge(&ask(&runs, &two).unwrap()));
 
     let mut listed = reads(&merged);
     listed.sort_unstable();
@@ -126,8 +117,8 @@ fn merge_adds_each_read_that_is_not_there_yet_and_one_yes_grants_both() {
         "the second workspace requires both"
     );
     runs.grant_secrets(&merged).unwrap();
-    assert_eq!(ask(&runs, &one, None), None);
-    assert_eq!(ask(&runs, &two, None), None);
+    assert_eq!(ask(&runs, &one), None);
+    assert_eq!(ask(&runs, &two), None);
 }
 
 #[test]
@@ -138,9 +129,9 @@ fn merge_keeps_a_changed_reference_beside_the_first_one() {
     let new = ("TOKEN", "op://library/other/token");
     let one = place.workspace("cart", &["web"], &spec(&[old], "required"));
     let two = place.workspace("search", &["web"], &spec(&[new], "required"));
-    let mut merged = ask(&runs, &one, None).unwrap();
+    let mut merged = ask(&runs, &one).unwrap();
 
-    assert!(merged.merge(&ask(&runs, &two, None).unwrap()));
+    assert!(merged.merge(&ask(&runs, &two).unwrap()));
 
     assert_eq!(reads(&merged), [old, new]);
 }
@@ -152,81 +143,21 @@ fn merge_refuses_the_ask_of_other_repositories() {
     let spec = spec(&[("TOKEN", "op://library/shelf/token")], "required");
     let web = place.workspace("cart", &["web"], &spec);
     let mail = place.workspace("mail", &["mail"], &spec);
-    let mut first = ask(&runs, &web, None).unwrap();
+    let mut first = ask(&runs, &web).unwrap();
     let before = first.clone();
 
-    assert!(!first.merge(&ask(&runs, &mail, None).unwrap()));
+    assert!(!first.merge(&ask(&runs, &mail).unwrap()));
 
     assert_eq!(first, before);
 }
 
 #[test]
-fn merge_refuses_an_app_from_another_checkout() {
-    let place = Place::new();
-    let runs = place.runs();
-    let spec = spec(&[("TOKEN", "op://library/shelf/token")], "required");
-    let workspace = place.workspace("cart", &["auth", "web"], &spec);
-    let mut from_auth = ask(&runs, &workspace, Some("auth")).unwrap();
-    let from_web = ask(&runs, &workspace, Some("web")).unwrap();
-    let before = from_auth.clone();
-
-    assert!(!from_auth.merge(&from_web));
-
-    assert_eq!(from_auth, before);
-    assert!(!from_auth.secrets()[0].same_read(&from_web.secrets()[0]));
-    runs.grant_secrets(&from_auth).unwrap();
-    assert!(
-        ask(&runs, &workspace, Some("web")).is_some(),
-        "a grant of the unit of auth covers no unit of web"
-    );
-}
-
-#[test]
-fn an_ask_beside_another_gives_up_the_reads_that_the_other_holds_and_no_other() {
-    let place = Place::new();
-    let runs = place.runs();
-    let token = ("TOKEN", "op://library/shelf/token");
-    let key = ("KEY", "op://library/shelf/key");
-    let changed = ("KEY", "op://library/other/key");
-    let both = ["auth", "web"];
-    let one = place.workspace("cart", &both, &spec(&[token, key], "optional"));
-    let two = place.workspace("find", &both, &spec(&[token, changed], "required"));
-    let mut held = ask(&runs, &one, Some("auth")).unwrap();
-    let from_auth = ask(&runs, &two, Some("auth")).unwrap();
-    let from_web = ask(&runs, &two, Some("web")).unwrap();
-
-    assert_eq!(held.take_held(from_web.clone()), Some(from_web));
-    let left = held.take_held(from_auth.clone()).unwrap();
-
-    assert_eq!(reads(&left), [changed]);
-    let required = |ask: &SecretAsk| -> Vec<(String, bool)> {
-        let secrets = ask.secrets().iter();
-        secrets
-            .map(|secret| (secret.variable.clone(), secret.required))
-            .collect()
-    };
-    let mut kept = required(&held);
-    kept.sort();
-    assert_eq!(
-        kept,
-        [("KEY".to_owned(), false), ("TOKEN".to_owned(), true)]
-    );
-    runs.grant_secrets(&held).unwrap();
-    assert!(ask(&runs, &two, Some("auth")).is_some());
-    runs.grant_secrets(&left).unwrap();
-    assert_eq!(ask(&runs, &one, Some("auth")), None);
-    assert_eq!(ask(&runs, &two, Some("auth")), None);
-    assert_eq!(held.take_held(held.clone()), None);
-}
-
-#[test]
-fn secret_granting_returns_the_error_of_an_unreadable_file() {
+fn secret_granting_names_the_repository_whose_file_cannot_be_read_and_asks_nothing_of_it() {
     let place = Place::new();
     let runs = place.runs();
     let secrets = spec(&[("TOKEN", "op://library/shelf/token")], "required");
     let web = place.workspace("cart", &["web"], &secrets);
-    runs.grant_secrets(&ask(&runs, &web, None).unwrap())
-        .unwrap();
+    runs.grant_secrets(&ask(&runs, &web).unwrap()).unwrap();
     let files = crate::store::entries(&place.dir.path().join("phase/grants")).unwrap();
     let file = files
         .into_iter()
@@ -235,12 +166,17 @@ fn secret_granting_returns_the_error_of_an_unreadable_file() {
         .path;
     write(&file, "{");
 
-    let error = granting(&runs, &web, None).unwrap_err();
+    let found = granting(&runs, &web).unwrap();
 
+    assert!(found.asks.is_empty(), "{found:?}");
+    let [(repository, error)] = &found.unread[..] else {
+        panic!("{found:?}")
+    };
+    assert_eq!(repository.repository(), "web");
     assert!(matches!(error, Error::Phase { .. }), "{error:?}");
     let none = place.workspace("plain", &["web"], "");
     assert_eq!(
-        ask(&runs, &none, None),
+        ask(&runs, &none),
         None,
         "no unit reads a secret, so the file is not read"
     );
@@ -251,7 +187,7 @@ fn secret_granting_names_the_unit_whose_secrets_cannot_be_planned() {
     let place = Place::new();
     let web = place.workspace("cart", &["web"], "[variables.TOKEN\n");
 
-    let unrunnable = granting(&place.runs(), &web, None).unwrap().unwrap_err();
+    let unrunnable = granting(&place.runs(), &web).unwrap_err();
 
     assert_eq!(unrunnable.unit.as_deref(), Some("auth-api"));
 }
@@ -263,12 +199,12 @@ fn a_reference_changed_after_the_question_was_printed_asks_again_at_up() {
     let old = ("TOKEN", "op://library/shelf/token");
     let new = ("TOKEN", "op://library/other/token");
     let web = place.workspace("cart", &["web"], &spec(&[old], "required"));
-    let printed = ask(&runs, &web, None).unwrap();
+    let printed = ask(&runs, &web).unwrap();
 
     // The starmap file changes between the question and the yes, and the yes
     // writes what the question printed.
     let _changed = place.workspace("cart", &["web"], &spec(&[new], "required"));
     runs.grant_secrets(&printed).unwrap();
 
-    assert_eq!(reads(&ask(&runs, &web, None).unwrap()), [new]);
+    assert_eq!(reads(&ask(&runs, &web).unwrap()), [new]);
 }

@@ -945,9 +945,9 @@ declare a task whose `argv` is `["mise", "run", "report"]`.
 
 A person approves the secrets of each task, at the question that `mxv run TASK`
 asks at a terminal or at `mxv grant`. The approval of a unit does not cover a
-task, that of a task covers neither a unit nor a task of another checkout, and
+task, that of a task covers neither a unit nor a task of another repository, and
 `mxv up` does not ask about tasks. An approval covers every run of the task in
-every workspace of the repository, whoever starts it and with any arguments, and
+every workspace that contains the repository, whoever starts it and with any arguments, and
 it does not fix the task's `argv`. A task runs outside the sandbox, so approve
 only a task that does not print its secrets.
 
@@ -1210,19 +1210,44 @@ sandbox then runs it with your rights. Code that you do not trust at all needs
 more than this sandbox.
 
 At a terminal, `mxv up` and `mxv restart` name what leaves the workspace and
-ask once. `d` prints every detail and asks again. A yes covers every workspace
-of the repository, and mxv records only what the question named, in
+ask once. `d` prints every detail and asks again. The question names each
+repository with something new on its own. A yes covers every workspace that
+contains the repository, whatever else the workspace contains and whatever folder
+the checkout has, and mxv records only what the question named, in
 `$XDG_STATE_HOME/mxv/phase/grants/`. Without a terminal, with `--no-input` or
 for a coding agent, they fail with `mxv::permissions::not_granted` and start
 nothing. No flag approves a grant. `mxv grant --list --verbose` shows the
 routine access too.
 
 `mxv exec` asks no question, and refuses with the same code when the access of
-its unit needs a yes that nobody gave. A workspace of several checkouts has the
-grant of its repositories under its folder names, so one that holds the same
-repositories under other names needs its own. When another mxv command holds the
+its unit needs a yes that nobody gave. When another mxv command holds the
 grant for more than 5 seconds after a yes, the command fails with
 `mxv::grants::busy` and starts nothing.
+
+An approval belongs to a name in a repository, whichever command has that name:
+
+- A unit or a task of a checkout's `mxv.toml` belongs to that checkout's
+  repository, whatever other repositories the workspace contains.
+- A unit or a task of the workspace manifest belongs to the repository whose
+  checkout holds its `cwd`, or its `dir`. When you give it the name of an approved
+  unit of that repository, it receives the approval of that unit, its secrets
+  too, although its command is another one.
+- One whose directory is in no checkout belongs to the workspace alone, and a yes
+  covers that workspace only. So does each one of a workspace manifest that is a
+  link, in a workspace with several checkouts.
+
+A repository is the path or the origin that you gave `mxv new`. A fork, a second
+clone, and one repository used both by path and by origin each have an approval
+of their own. The approval belongs to that address, so a different repository
+that is later at the same path or origin keeps it. Run `mxv revoke` when you put
+another repository there.
+
+An approval that mxv 0.27 or earlier recorded for a workspace of several
+checkouts still counts, for each repository that it names. `mxv revoke` of those
+versions took an approval away from one combination of repositories only. So one
+that you revoked counts again when another old file names the repository,
+whether that file is of one checkout or of several. Run `mxv revoke` again for
+each repository that you revoked with one of those versions.
 
 `mxv grant --list` prints every repository that a live workspace's units
 wait on, once, with its workspaces, the access that each unit needs a yes for and
@@ -1231,29 +1256,31 @@ routine permissions, and `--verbose` prints every detail of each repository, als
 of one that waits for nothing. In JSON, `routine` holds the routine permissions. A JSON row
 of a secret has the field `unit`, or `task` with the folder of its `checkout`,
 which is null for the workspace manifest of several checkouts. It names each workspace that it could not
-check, such as one whose manifest or grant file it cannot read, and then does
+check, such as one whose manifest it cannot read, and each repository whose
+secret grant file it cannot read, and then does
 not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
 each repository's grants with exactly what the question named. A question that
-does not fit the terminal prints every detail first and ends with numbers. A secret that
-several sets of repositories share, read by one unit of one repository, is
-printed once, unless the unit starts without it in one set and not in the
-other. A secret is marked
+does not fit the terminal prints every detail first and ends with numbers. A secret is marked
 `outside the sandbox` when any unit that its approval covers runs there: in a
 manifest that the command read, by the permissions of the question, or by an
 earlier grant. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
 up` and `mxv restart` fail and name each repository that they granted and each
 that is left, and say whether all of the one where they stopped is left, or its
-secrets alone. They name secrets, by unit and variable, only when some secrets of that
-one were granted and others were not, and only five of more than ten.
-`mxv grant --list` shows what is left. A
+secrets alone. `mxv grant --list` shows what is left. A
 repository that the question did not list, or a unit that asks for more
 afterwards, asks again at `mxv up`. Without a terminal, or when a coding
 agent runs it, it fails with `mxv::permissions::not_granted`, or with
 `mxv::secret::not_granted` when only secrets wait, names the
 repositories and writes nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
-grant of the workspace's current set of checkouts after a question that
-`--yes` answers, and asks nothing when there is no grant to remove; units
+grant of each repository of the workspace, and the workspace's own, after a question that
+`--yes` answers. It reaches every workspace that contains one of the repositories.
+An approval of mxv 0.27 or earlier can stand in one file with those of other
+repositories. `mxv revoke` removes that file whole, so another repository can lose
+its approval too, and then asks once more. When mxv cannot open or remove a file,
+it goes on with the other repositories, and then fails and names each such file, the
+repositories whose revoke is finished, and those that may still have an approval.
+It asks nothing when there is no grant to remove; units
 that run keep running, and the next `mxv up` asks again, except for routine
 access, which needs no yes.
 
@@ -1613,10 +1640,9 @@ the grant for the repository, the unit, the variable, the store and the
 reference in
 `$XDG_STATE_HOME/mxv/phase/grants/<repository>-<hash>.secrets.json`, beside
 the permission grant. The approval of a task has the name `mxv-task-<task>`
-there, which no unit can have. A name with an upper-case letter, one that is too
-long and one that several checkouts of one repository share also has 32 hex
-digits of a hash. The file holds the references and the time of each
-yes, and never a value. The grant covers every workspace of the repository,
+there, which no unit can have. A name with an upper-case letter and one that is too
+long also have 32 hex digits of a hash. The file holds the references and the time of each
+yes, and never a value. The grant covers every workspace that contains the repository,
 and a changed reference asks again. Generated and Keychain values need no
 grant, because mxv reads no reference for them.
 

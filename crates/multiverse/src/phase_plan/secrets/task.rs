@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use phase::GrantPlace;
 use starmap::Source;
 
 use super::declared::Declared;
@@ -23,13 +22,11 @@ use crate::name::quoted;
 use crate::phase_plan::{Inputs, Unrunnable, UnrunnableKind, placed, provided};
 use crate::record::Workspace;
 
-/// A declared task that lists secrets, and the place that declares it.
+/// A declared task that lists secrets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSecrets {
     /// The task, as a question and its grant entries name it.
     consumer: TaskConsumer,
-    /// The checkout or the workspace manifest that declares it.
-    pub(crate) place: Option<GrantPlace>,
     /// The directory that the paths of `task` are relative to.
     root: PathBuf,
     /// The task.
@@ -53,24 +50,12 @@ impl TaskSecrets {
         if task.secrets.is_empty() {
             return Ok(None);
         }
-        let folder = home.checkout.as_ref();
-        let checkout =
-            folder.and_then(|folder| workspace.checkouts.iter().find(|one| one.name == *folder));
-        let shared = checkout.is_some_and(|checkout| {
-            let mut others = workspace.checkouts.iter();
-            others.any(|one| one.name != checkout.name && one.source == checkout.source)
-        });
         Ok(Some(Self {
             consumer: TaskConsumer::new(
                 name.clone(),
-                folder.cloned(),
+                home.checkout.clone(),
                 workspace.has_several_checkouts(),
-                shared,
             )?,
-            place: match folder {
-                Some(_) => checkout.map(|checkout| GrantPlace::Checkout(checkout.source.clone())),
-                None => Some(GrantPlace::Workspace),
-            },
             root: home.root.clone(),
             task: task.clone(),
         }))
@@ -99,6 +84,11 @@ impl TaskSecrets {
         &self.consumer
     }
 
+    /// Returns the directory that the task runs in.
+    pub(crate) fn directory(&self) -> PathBuf {
+        self.root.join(&self.task.dir)
+    }
+
     /// Returns the variables that the task lists.
     pub(crate) fn names(&self) -> &[String] {
         &self.task.secrets
@@ -109,7 +99,7 @@ impl TaskSecrets {
     fn as_process(&self) -> Process {
         Process {
             argv: self.task.argv.clone(),
-            cwd: self.root.join(&self.task.dir),
+            cwd: self.directory(),
             env: BTreeMap::new(),
             ports: BTreeMap::new(),
             listen: None,

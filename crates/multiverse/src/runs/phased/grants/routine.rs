@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use phase::{Grant, GrantPlace, Permissions};
+use phase::{Grant, Permissions};
 
 use super::PermissionAsk;
 use crate::git::{ignores_folders, tracks_in_any_case};
@@ -91,30 +91,28 @@ pub struct AskedWrite {
     pub reason: WriteReason,
 }
 
-/// The routine access of the units of one set of repositories, which needs no
-/// yes and which no grant file holds.
+/// The routine access of the units of one repository, which needs no yes and
+/// which no grant file holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Routine {
-    /// What each unit may do, by its name and the file that a grant entry of it
-    /// would name.
-    units: BTreeMap<(String, Option<GrantPlace>), Permissions>,
+    /// What each unit may do, by the name that the repository gives it.
+    units: BTreeMap<String, Permissions>,
 }
 
 impl Routine {
-    /// Adds `allowed` to the routine access of the unit `unit` that `from`
-    /// declares.
-    pub(super) fn add(&mut self, unit: &str, from: Option<GrantPlace>, allowed: Permissions) {
-        let held = self.units.entry((unit.to_owned(), from)).or_default();
+    /// Adds `allowed` to the routine access of the unit `unit`.
+    pub(super) fn add(&mut self, unit: &str, allowed: Permissions) {
+        let held = self.units.entry(unit.to_owned()).or_default();
         held.write.extend(allowed.write);
         held.listen.extend(allowed.listen);
         held.connect.extend(allowed.connect);
     }
 
-    /// Adds `other`, the routine access of another workspace of the same
-    /// repositories.
+    /// Adds `other`, the routine access of another workspace that contains the
+    /// repository.
     pub fn merge(&mut self, other: Self) {
-        for ((unit, from), allowed) in other.units {
-            self.add(&unit, from, allowed);
+        for (unit, allowed) in other.units {
+            self.add(&unit, allowed);
         }
     }
 
@@ -124,8 +122,7 @@ impl Routine {
     #[must_use]
     pub fn without(mut self, ask: &PermissionAsk) -> Self {
         for asked in ask.units() {
-            let key = (asked.unit, asked.from);
-            let Some(allowed) = self.units.get_mut(&key) else {
+            let Some(allowed) = self.units.get_mut(&asked.unit) else {
                 continue;
             };
             let before = allowed.write.len();
@@ -133,7 +130,7 @@ impl Routine {
                 allowed.write.remove(&write.path);
             }
             if allowed.write.len() < before && *allowed == Permissions::default() {
-                self.units.remove(&key);
+                self.units.remove(&asked.unit);
             }
         }
         self
@@ -143,7 +140,7 @@ impl Routine {
     /// order.
     pub fn units(&self) -> impl Iterator<Item = (&str, Vec<String>)> {
         let units = self.units.iter();
-        units.map(|((unit, _), allowed)| (unit.as_str(), allowed.words()))
+        units.map(|(unit, allowed)| (unit.as_str(), allowed.words()))
     }
 
     /// Returns the number of permissions, which is that of the words of

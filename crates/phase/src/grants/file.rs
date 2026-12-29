@@ -27,7 +27,7 @@ const GRANTS_VERSION: u32 = 1;
 
 /// The most bytes of a grant file that phase reads. A larger file is
 /// unreadable.
-const MOST_GRANTS_BYTES: u64 = 1024 * 1024;
+pub(super) const MOST_GRANTS_BYTES: u64 = 1024 * 1024;
 
 /// Returns the failure of the grant file `path` of `scope` when its entry
 /// names the checkout `from` and `scope` has no such checkout. A scope
@@ -138,15 +138,15 @@ pub(super) fn path(state_dir: &Path, scope: &GrantScope) -> PathBuf {
         .join(format!("{}.json", scope.stem()))
 }
 
-/// Returns the grants of `scope` under `state_dir`, or `None` when it has
-/// no file.
+/// Returns the grants that the file of `scope` under `state_dir` holds, or
+/// `None` when it has no file.
 ///
 /// # Errors
 ///
 /// Returns [`PhaseError::GrantsUnreadable`] when the file cannot be read or
 /// is no grant file of `scope`, and [`PhaseError::NewerGrants`] when a
 /// newer phase wrote it.
-pub(crate) fn read(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants>, PhaseError> {
+pub(super) fn read(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants>, PhaseError> {
     let path = path(state_dir, scope);
     let Some(bytes) = read_versioned(&path, SCHEMA_PREFIX, GRANTS_VERSION)? else {
         return Ok(None);

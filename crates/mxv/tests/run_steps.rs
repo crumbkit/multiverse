@@ -501,7 +501,7 @@ fn only_a_person_grants_and_the_step_keeps_the_verb_and_the_units_of_the_caller(
         for named in [
             "let a person",
             "the repository \"app\"",
-            "in every workspace of that repository, later ones included",
+            "in every workspace that contains that repository, later ones included",
             "starts the units in the workspace triage",
             "and to let mxv read each secret that its question names",
         ] {
@@ -541,7 +541,7 @@ fn a_secret_that_no_person_granted_is_granted_only_at_a_terminal() {
     for named in [
         "API_TOKEN",
         "1password",
-        "the unit web in every workspace of the repository, later ones included",
+        "for the unit web, in every workspace that contains its repository, later ones included, or in the workspace triage only when the unit belongs to that workspace itself",
         "the workspace triage",
     ] {
         assert!(text.contains(named), "{text}");

@@ -1,8 +1,8 @@
 //! The verb `grant`, which grants the permissions and the secrets that the
 //! units of many workspaces' repositories wait for at one yes.
 //!
-//! A grant belongs to a repository, and every workspace of it shares the
-//! grant, as `mxv up` writes it. `mxv grant` lists each repository that the
+//! A grant belongs to a repository, and every workspace that contains it shares
+//! the grant, as `mxv up` writes it. `mxv grant` lists each repository that the
 //! named workspaces, or every live workspace, wait on once, asks a person
 //! at a terminal one question, and on yes writes each repository's grants
 //! with exactly what the question printed. It reads no secret. No flag
@@ -17,6 +17,7 @@ use clap::{ArgGroup, Args};
 use crumbkit::{Document, Prose, Run};
 use multiverse::{Error, GrantRepository, Runs, Store, WorkspaceName};
 
+use crate::archive::counted;
 use crate::caller::Caller;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -36,6 +37,7 @@ mod questions;
 mod revoke;
 #[cfg(test)]
 mod secret_tests;
+mod skipped;
 #[cfg(test)]
 mod stopped_tests;
 #[cfg(test)]
@@ -47,6 +49,8 @@ mod text_tests;
 mod units;
 mod waiting;
 mod waits;
+#[cfg(test)]
+mod word_tests;
 
 use list::{GrantList, RoutineAs};
 /// The form in which mxv shows a repository's name and paths, which come
@@ -56,8 +60,8 @@ use questions::batch_question;
 pub(crate) use questions::question;
 pub(crate) use revoke::{REVOKE, RevokeArgs, finish_revoke};
 use waiting::waiting;
-use waits::Unwritten;
-pub(crate) use waits::{Asked, Waits};
+use waits::Stopped;
+pub(crate) use waits::{Asked, Waits, grant as grant_all};
 
 /// Returns the word for `count` workspaces.
 const fn workspaces_noun(count: usize) -> &'static str {
@@ -68,14 +72,46 @@ const fn workspaces_noun(count: usize) -> &'static str {
     }
 }
 
-/// Returns the name of `repository` in quotation marks, with its paths when
-/// another repository of `all` has the same name.
+/// Returns the name of `repository` as `shown` gives it, or `the workspace` and
+/// its name for a workspace.
+fn called(repository: &GrantRepository, shown: &dyn Fn(&str) -> String) -> String {
+    let name = shown(repository.repository());
+    if repository.is_workspace() {
+        format!("the workspace {name}")
+    } else {
+        name
+    }
+}
+
+/// Returns the number of repositories and of workspaces in words, such as `1
+/// repository and 1 workspace`. Each of `workspaces` says whether one is a
+/// workspace.
+fn counts(workspaces: impl Iterator<Item = bool>) -> String {
+    let (own, repositories): (Vec<bool>, Vec<bool>) = workspaces.partition(|own| *own);
+    let words = [
+        (repositories.len(), "repository", "repositories"),
+        (own.len(), "workspace", "workspaces"),
+    ];
+    let words = words.into_iter().filter(|(count, ..)| *count > 0);
+    let words: Vec<String> = words
+        .map(|(count, one, many)| counted(count, one, many))
+        .collect();
+    and_list(&words)
+}
+
+/// Returns the name of `repository` in quotation marks, with its path when
+/// another repository of `all` has the same name. A workspace is called one, and
+/// no two have one name.
 fn named_apart<'a>(
     repository: &GrantRepository,
     all: impl Iterator<Item = &'a GrantRepository>,
 ) -> String {
-    let name = in_quotes(repository.repository());
-    let same = all.filter(|other| other.repository() == repository.repository());
+    let name = called(repository, &|name| in_quotes(name));
+    if repository.is_workspace() {
+        return name;
+    }
+    let same =
+        all.filter(|other| !other.is_workspace() && other.repository() == repository.repository());
     if same.count() > 1 {
         format!("{name} ({})", details::listed(repository.paths()))
     } else {
@@ -166,7 +202,7 @@ impl Selected {
 
 /// Returns `words` joined as a sentence lists them: `a`, `a and b`, or
 /// `a, b and c`.
-fn and_list(words: &[String]) -> String {
+pub(crate) fn and_list(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [one] => one.clone(),
@@ -275,35 +311,23 @@ fn grant_with(
         }
         .into());
     }
-    let mut granted = Vec::new();
-    let mut rest = waiting.repositories.iter();
-    while let Some(waits) = rest.next() {
-        let name = |waits: &Waits| waits.repository().to_owned();
-        match waits.grant(runs) {
-            Ok(()) => granted.push(name(waits)),
-            Err(Unwritten { first, error }) => {
-                let first = *first;
-                let left = std::iter::once(waits).chain(rest).map(name).collect();
-                let Error::GrantsBusy { path } = error else {
-                    let error = MxvFailure::from(error);
-                    return Err(Unfinished {
-                        error,
-                        granted,
-                        left,
-                        first,
-                    }
-                    .into());
-                };
-                return Err(GrantFailure::Busy {
-                    granted,
-                    left,
-                    first,
-                    path,
-                    call: selected.call(),
-                }
-                .into());
+    if let Err(stopped) = grant_all(runs, &waiting.repositories) {
+        return Err(match *stopped {
+            Stopped {
+                granted,
+                left,
+                first,
+                error: Error::GrantsBusy { path },
+            } => GrantFailure::Busy {
+                granted,
+                left,
+                first,
+                path,
+                call: selected.call(),
             }
-        }
+            .into(),
+            stopped => Unfinished::from(Box::new(stopped)).into(),
+        });
     }
     Ok(Prose::new(GrantList::new(waiting, true, selected)))
 }

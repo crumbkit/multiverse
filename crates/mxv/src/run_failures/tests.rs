@@ -14,7 +14,7 @@ use multiverse::{
 use super::hints::{Missing, binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
-use super::{Lacking, RunFailure, TaskCall};
+use super::{Asking, Lacking, RunFailure, TaskCall};
 use crate::failures::add::OWN_ADDRESS;
 use crate::failures::steps::Steps;
 
@@ -379,8 +379,11 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
     ] {
         cases.push(RunFailure::PermissionsNotGranted {
             workspace: owned("triage"),
-            repository: owned(text),
-            paths: vec![text.into()],
+            asking: vec![Asking {
+                name: owned(text),
+                paths: vec![text.into()],
+                workspace: false,
+            }],
             lacking: Box::new(Lacking {
                 lines: vec![owned(
                     "web reads TOKEN from \"op://acme/web/token\" in 1password",

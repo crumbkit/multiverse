@@ -153,8 +153,8 @@ pub use crate::runs::{
     BuildStop, BuildsPassed, CommandEnd, DownOutcome, DownResult, Exec, ExecEnd, ExecTarget,
     ExitReason, Footprint, GrantRepository, Granting, Kind, LogOutput, MiseListing, MiseTaskName,
     Needed, Outside, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState, ProcessStatus,
-    RenamedVolume, Routine, Runs, STOP_GRACE, SecretAsk, Starting, StillNeeded, TaskEnd,
-    TaskServices, TaskStart, Toucher, Unapproved, Unstoppable, UpOutcome, Volumes, Waited,
+    RenamedVolume, Routine, Runs, STOP_GRACE, SecretAsk, SecretAsks, Starting, StillNeeded,
+    TaskEnd, TaskServices, TaskStart, Toucher, Unapproved, Unstoppable, UpOutcome, Volumes, Waited,
     WorkspaceLock, WriteReason,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;

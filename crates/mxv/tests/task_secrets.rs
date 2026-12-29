@@ -583,7 +583,7 @@ fn the_question_says_that_a_task_runs_outside_the_sandbox_and_what_a_yes_covers(
     // The terminal gives no size, so mxv breaks the line as for a narrow one.
     let words: Vec<&str> = question.split_whitespace().collect();
     assert!(
-        words.join(" ").contains("A yes covers every workspace of \"app\", later ones too. Type d for details. Grant this? [y/N]"),
+        words.join(" ").contains("A yes covers every workspace that contains \"app\", later ones too. Type d for details. Grant this? [y/N]"),
         "{question}"
     );
     assert_eq!(setup.asked(), "", "op ran");
@@ -661,9 +661,7 @@ fn up_does_not_ask_about_a_task() {
 }
 
 #[test]
-fn two_checkouts_with_a_task_of_one_name_have_separate_entries() {
-    // Both checkouts are of one repository, so only the folder tells their
-    // tasks apart.
+fn two_checkouts_of_one_repository_share_the_approval_of_a_task() {
     let setup = Setup::empty(&["--repo", "app", "--repo", "app", "--as", "second"]);
     for checkout in ["app", "second"] {
         setup.write(&format!("{checkout}/mxv.toml"), &report("\"DATABASE_URL\""));
@@ -672,8 +670,20 @@ fn two_checkouts_with_a_task_of_one_name_have_separate_entries() {
             &secret("DATABASE_URL", "required"),
         );
     }
+    let refused = setup.run(&["run", "-w", NAME, "--repo", "second", "report"]);
+    assert_eq!(refused.code, 1, "{}", refused.text);
+    assert!(
+        refused.text.contains(
+            "no person granted the task report of the checkout \"second\" the secret DATABASE_URL"
+        ),
+        "{}",
+        refused.text
+    );
+    assert!(!setup.file("second/seen").exists());
 
     let first = setup.at_terminal(&["run", "-w", NAME, "--repo", "app", "report"], &[], &["y"]);
+    let second = setup.run(&["run", "-w", NAME, "--repo", "second", "report"]);
+
     assert_eq!(first.code, 0, "{}", first.text);
     assert!(
         first
@@ -682,22 +692,9 @@ fn two_checkouts_with_a_task_of_one_name_have_separate_entries() {
         "{}",
         first.text
     );
-    let second = setup.run(&["run", "-w", NAME, "--repo", "second", "report"]);
-    assert_eq!(second.code, 1, "{}", second.text);
-    assert!(
-        second.text.contains(
-            "no person granted the task report of the checkout \"second\" the secret DATABASE_URL"
-        ),
-        "{}",
-        second.text
-    );
-    assert!(!setup.file("second/seen").exists());
-
-    setup.approve();
-
-    assert_eq!(setup.grant()["apps"].as_object().unwrap().len(), 2);
-    let second = setup.run(&["run", "-w", NAME, "--repo", "second", "report"]);
     assert_eq!(second.code, 0, "{}", second.text);
+    assert!(setup.file("second/seen").exists());
+    assert_eq!(setup.grant()["apps"].as_object().unwrap().len(), 1);
 }
 
 #[test]

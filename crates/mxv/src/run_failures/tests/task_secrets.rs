@@ -102,7 +102,7 @@ fn a_task_without_an_approval_leaves_mxv_grant_to_a_person_and_the_list_to_anyon
     let grant = Call::new(&["grant"]).value("workspaces", "triage");
     assert_eq!(then, Then::Terminal(grant));
     assert!(
-        repair.ends_with("because the command asks that person to let mxv read API_TOKEN from 1password for the task report, and to grant all else that the workspace triage waits for, and each grant covers every workspace of its repository, later ones included"),
+        repair.ends_with("because the command asks that person to let mxv read API_TOKEN from 1password for the task report, and to grant all else that the workspace triage waits for, and each grant covers every workspace that contains its repository, later ones included, except that the grant of a workspace's own units and tasks covers that workspace only"),
         "{repair}"
     );
     let list = Call::new(&["grant"]).flag("list");

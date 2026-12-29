@@ -46,7 +46,8 @@ pub use phased::{
     Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, BuildEnd,
     BuildStop, BuildsPassed, CommandEnd, Exec, ExecEnd, ExecTarget, GrantRepository, Granting,
     LogOutput, MiseListing, MiseTaskName, Outside, PermissionAsk, Place, PreparedTask, Routine,
-    SecretAsk, Starting, TaskEnd, TaskServices, TaskStart, Unapproved, Volumes, WriteReason,
+    SecretAsk, SecretAsks, Starting, TaskEnd, TaskServices, TaskStart, Unapproved, Volumes,
+    WriteReason,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.

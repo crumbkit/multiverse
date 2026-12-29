@@ -12,7 +12,7 @@ use std::time::Duration;
 use multiverse::{Checkout, Granting, Made, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
 
 use super::revoke::revoke_with;
-use super::waiting::Skipped;
+use super::skipped::Skipped;
 use super::{GrantList, Selected, batch_question, grant_with, question, waiting};
 use crate::testing::{Answers, write};
 
@@ -276,7 +276,7 @@ fn one_yes_grants_every_listed_repository_and_each_up_then_asks_nothing() {
         prompt.starts_with("3 repositories ask for access that leaves their workspaces:\n\n  \"mail\", for mail\n    web would run outside the sandbox, with everything your account can reach\n  \"search\", for search\n    api writes \"target\", which git could not check\n  \"web\", for shop\n"),
         "{prompt}"
     );
-    assert!(prompt.ends_with("\n\nA yes covers every workspace of each repository, later ones too.\nType d for details.\nGrant all of this? [y/N] "), "{prompt}");
+    assert!(prompt.ends_with("\n\nA yes covers every workspace that contains one of these repositories, later\nones too.\nType d for details.\nGrant all of this? [y/N] "), "{prompt}");
     assert_eq!(place.grant_files().len(), 3);
     for name in ["shop", "search", "mail"] {
         assert!(place.covered(name), "{name}");
@@ -319,7 +319,7 @@ fn two_workspaces_of_one_repository_appear_once_and_share_the_written_grant() {
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.starts_with("\"web\" asks for access that leaves its workspace:\n\n  web would run outside the sandbox, with everything your account can reach\n  api writes \"target\", which git could not check\n\nA yes covers every workspace of \"web\", later ones too. Type d for details.\nGrant this? [y/N] "),
+        prompt.starts_with("\"web\" asks for access that leaves its workspace:\n\n  web would run outside the sandbox, with everything your account can reach\n  api writes \"target\", which git could not check\n\nA yes covers every workspace that contains \"web\", later ones too.\nType d for details.\nGrant this? [y/N] "),
         "{prompt}"
     );
     assert_eq!(place.grant_files().len(), 1);
@@ -439,13 +439,13 @@ fn a_busy_scope_stops_the_batch_and_names_the_scopes_left() {
         .unwrap()
         .unwrap();
     let manifest = shop.manifest().unwrap().unwrap();
-    let Granting::Asks(ask) = runs
+    let Granting::Asks(asks) = runs
         .granting(shop.id.as_ref().unwrap(), &shop, &manifest, &[])
         .unwrap()
     else {
         panic!("web asks for nothing");
     };
-    runs.grant(&ask).unwrap();
+    runs.grant(&asks[0]).unwrap();
     let lock = place
         .grant_files()
         .into_iter()
@@ -557,7 +557,7 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
         "its manifest says \u{1b}[2J".to_owned(),
     ));
 
-    let one = detailed(question(Screen::TESTED, &listed.repositories[0]));
+    let one = detailed(question(Screen::TESTED, &listed.repositories));
     let batch = detailed(batch_question(Screen::TESTED, &listed));
 
     for text in [&one, &batch] {
@@ -575,7 +575,7 @@ fn the_questions_print_a_zero_width_space_in_a_repository_folder_as_its_code() {
     let place = Place::new();
     place.workspace_at("shop", "copy", "co\u{200b}py", UNSANDBOXED);
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    let one = detailed(question(Screen::TESTED, &listed.repositories[0]));
+    let one = detailed(question(Screen::TESTED, &listed.repositories));
     let batch = detailed(batch_question(Screen::TESTED, &listed));
 
     for text in [&one, &batch] {
@@ -601,7 +601,7 @@ fn the_questions_and_the_list_print_a_hostile_write_path_escaped_and_json_keeps_
         "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"co\\u200Bpy\", \"re\\u202Everse\"] }\n",
     );
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    let one = detailed(question(Screen::TESTED, &listed.repositories[0]));
+    let one = detailed(question(Screen::TESTED, &listed.repositories));
     let batch = detailed(batch_question(Screen::TESTED, &listed));
     let list = GrantList::new(listed, false, &Selected::All);
 
@@ -629,7 +629,7 @@ fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
         "its manifest says \"no\"".to_owned(),
     ));
 
-    let one = question(Screen::TESTED, &listed.repositories[0]).text;
+    let one = question(Screen::TESTED, &listed.repositories).text;
     let batch = batch_question(Screen::TESTED, &listed).text;
 
     assert!(one.starts_with("\"web\" asks for "), "{one}");

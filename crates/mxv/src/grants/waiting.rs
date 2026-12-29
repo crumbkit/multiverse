@@ -2,13 +2,12 @@
 //! and the workspaces left out with why.
 
 use multiverse::{
-    GrantRepository, Granting, Outside, Routine, Runs, Store, TaskConsumer, TaskSecrets, Workspace,
-    WorkspaceState, printable,
+    GrantRepository, Granting, Outside, Routine, Runs, Store, TaskSecrets, Workspace,
+    WorkspaceState,
 };
-use schemars::JsonSchema;
-use serde::Serialize;
 
 use super::Selected;
+use super::skipped::Skipped;
 use super::waits::Waits;
 use crate::clean::record_name;
 use crate::failures::MxvFailure;
@@ -20,89 +19,31 @@ use crate::processes::refuse_unfinished;
 pub(crate) struct Waiting {
     /// Each repository once, in name order, with what its units ask for.
     pub(super) repositories: Vec<Waits>,
-    /// Each workspace, and each single task, left out, with why.
+    /// Each workspace left out, and each task and each repository's secrets left
+    /// out alone, with why.
     pub(super) skipped: Vec<Skipped>,
     /// Each repository with routine access once, in name order, whether or not
     /// it waits.
     pub(super) routine: Vec<Known>,
 }
 
-/// The routine access of one set of repositories.
+/// The routine access of one repository.
 #[derive(Debug)]
 pub(crate) struct Known {
-    /// The repositories.
+    /// The repository.
     pub(super) repository: GrantRepository,
     /// The workspaces whose units have it, in name order.
     pub(super) workspaces: Vec<String>,
-    /// The access, without what the repositories wait for.
+    /// The access, without what the repository waits for.
     pub(super) routine: Routine,
 }
 
-/// What one workspace waits for, if anything, and its routine access.
-type Found = (Option<Waits>, Known);
-
-/// A workspace, or one task of it, that `mxv grant` left out, and why.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub(crate) struct Skipped {
-    /// The workspace's name.
-    pub(super) workspace: String,
-    /// The task that was left out alone, because its secrets cannot be planned.
-    /// Without it, the whole workspace was left out.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) task: Option<String>,
-    /// Why it was left out, such as the error of its manifest.
-    pub(super) reason: String,
-    /// What the text names, such as `cart` or `the task report of cart`.
-    #[serde(skip)]
-    shown: String,
-}
-
-impl Skipped {
-    /// Returns the workspace `workspace`, left out because of `reason`.
-    pub(super) fn whole(workspace: String, reason: String) -> Self {
-        Self {
-            shown: workspace.clone(),
-            workspace,
-            task: None,
-            reason,
-        }
-    }
-
-    /// Returns the task `task` of the workspace `workspace`, left out alone
-    /// because of `reason`.
-    fn of_task(workspace: String, task: &TaskConsumer, reason: String) -> Self {
-        Self {
-            shown: format!("{task} of {workspace}"),
-            workspace,
-            task: Some(task.name().to_string()),
-            reason,
-        }
-    }
-
-    /// Returns the line that names what was left out and why, with the control
-    /// characters of both escaped.
-    pub(super) fn line(&self) -> String {
-        format!(
-            "Skipped {}: {}",
-            printable(&self.shown),
-            printable(&self.reason)
-        )
-    }
-}
+/// What one workspace waits for and its routine access, each by repository.
+type Found = (Vec<Waits>, Vec<Known>);
 
 impl Waiting {
-    /// Adds `waits` to that of the same repositories, or lists it when they
-    /// are new.
-    fn add(&mut self, waits: Waits) {
-        let mut waits = Some(waits);
-        for listed in &mut self.repositories {
-            waits = waits.and_then(|waits| listed.merge(waits));
-        }
-        self.repositories.extend(waits);
-    }
-
     /// Adds `known`, the routine access of one workspace, to that of the same
-    /// repositories.
+    /// repository.
     fn learn(&mut self, known: Known) {
         if known.routine.count() == 0 {
             return;
@@ -134,14 +75,13 @@ impl Waiting {
             self.repositories.push(waits);
         }
         self.routine.retain(|known| known.routine.count() > 0);
-        let order = |repository: &GrantRepository| {
-            (
-                repository.repository().to_owned(),
-                repository.paths().to_vec(),
-            )
+        self.repositories
+            .sort_by(|left, right| left.grants().order().cmp(&right.grants().order()));
+        let order = |left: &Known, right: &Known| {
+            let left = left.repository.order();
+            left.cmp(&right.repository.order())
         };
-        self.repositories.sort_by_key(|waits| order(waits.grants()));
-        self.routine.sort_by_key(|known| order(&known.repository));
+        self.routine.sort_by(order);
     }
 
     /// Returns the names of the repositories, in order.
@@ -240,11 +180,12 @@ pub(crate) fn waiting(
         match waits_of(runs, store, &workspace, save_ids, &mut known, &mut tasks)? {
             Ok(found) => {
                 waiting.skipped.extend(tasks);
-                if let Some((waits, routine)) = found {
-                    waiting.learn(routine);
-                    if let Some(waits) = waits {
-                        waiting.add(waits);
-                    }
+                let (waits, routine) = found;
+                for known in routine {
+                    waiting.learn(known);
+                }
+                for waits in waits {
+                    waits.add_to(&mut waiting.repositories);
                 }
             }
             Err(reason) => {
@@ -263,12 +204,13 @@ pub(crate) fn waiting(
 }
 
 /// Returns the permissions and the secrets that the units and the tasks of
-/// `workspace` ask for beyond its repository's grants, `None` when the grants cover
-/// them, with the routine access of its units, or `None` when it has no manifest, or the reason it is left out, such as a secret grant file
-/// that cannot be read. It adds to `known` which units run outside the sandbox
-/// as soon as it has read the manifest, and to `left` each task whose secrets
-/// cannot be planned, which keeps nothing else from its approval. It reads no
-/// secret.
+/// `workspace` ask for beyond the grants, by repository, with the routine access
+/// of its units, which are none for a workspace without a manifest, or the reason
+/// it is left out, such as a permission grant file that cannot be read. It adds to
+/// `known` which units run outside the sandbox as soon as it has read the
+/// manifest, and to `left` each task whose secrets cannot be planned and each
+/// repository whose secret grant file cannot be read, which keep nothing else from
+/// its approval. It reads no secret.
 fn waits_of(
     runs: &Runs,
     store: &Store,
@@ -276,19 +218,16 @@ fn waits_of(
     save_ids: bool,
     known: &mut Vec<(GrantRepository, Outside)>,
     left: &mut Vec<Skipped>,
-) -> Result<Result<Option<Found>, String>, MxvFailure> {
+) -> Result<Result<Found, String>, MxvFailure> {
     if let Err(unfinished) = refuse_unfinished(workspace, runs.mirrors()) {
         return Ok(Err(unfinished.to_string()));
     }
     let manifest = match workspace.manifest() {
         Ok(Some(manifest)) => manifest,
-        Ok(None) => return Ok(Ok(None)),
+        Ok(None) => return Ok(Ok(Found::default())),
         Err(error) => return Ok(Err(error.to_string())),
     };
-    if let Some(repository) = GrantRepository::of(workspace) {
-        let outside = runs.outside(&repository, workspace, &manifest);
-        known.push((repository, outside));
-    }
+    known.extend(runs.outside(workspace, workspace.id.as_ref(), &manifest));
     let id = match &workspace.id {
         Some(id) => id.clone(),
         None if save_ids => {
@@ -307,17 +246,16 @@ fn waits_of(
         Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
     };
     let permissions = match access.granting {
-        Granting::Covered => None,
-        Granting::Asks(ask) => Some(ask),
+        Granting::Covered => Vec::new(),
+        Granting::Asks(asks) => asks,
         Granting::Unrunnable(unrunnable) => return Ok(Err(unrunnable.message)),
         Granting::UnknownProcess(unit) => {
             return Ok(Err(format!("the manifest declares no unit named {unit}")));
         }
     };
-    let secrets = match runs.secret_granting(&id, workspace, &manifest, &[]) {
-        Ok(Ok(secrets)) => secrets,
-        Ok(Err(unrunnable)) => return Ok(Err(unrunnable.message)),
-        Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
+    let mut secrets = match runs.secret_granting(&id, workspace, &manifest, &[]) {
+        Ok(secrets) => secrets,
+        Err(unrunnable) => return Ok(Err(unrunnable.message)),
     };
     let tasks = workspace.task_homes().map_err(|error| error.to_string());
     let tasks = tasks.and_then(|homes| {
@@ -327,26 +265,24 @@ fn waits_of(
         Ok(tasks) => tasks,
         Err(reason) => return Ok(Err(reason)),
     };
-    let (of_tasks, refused) = match runs.task_secret_granting(&id, workspace, &manifest, &tasks) {
-        Ok(found) => found,
-        Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
-    };
+    let (of_tasks, refused) = runs.task_secret_granting(&id, workspace, &manifest, &tasks);
+    secrets.add(of_tasks);
+    left.extend(secrets.unread.into_iter().map(|(repository, error)| {
+        let reason = MxvFailure::from(error).to_string();
+        Skipped::of_secrets(workspace.name.to_string(), &repository, reason)
+    }));
     left.extend(refused.into_iter().map(|(task, unrunnable)| {
         Skipped::of_task(workspace.name.to_string(), &task, unrunnable.message)
     }));
-    let repository = GrantRepository::with_id(workspace, &id);
-    let outside = runs.outside(&repository, workspace, &manifest);
-    let waits = Waits::new(
-        workspace,
-        &id,
-        outside,
-        permissions,
-        secrets.into_iter().chain(of_tasks),
-    );
-    let routine = Known {
-        repository,
-        workspaces: vec![workspace.name.to_string()],
-        routine: access.routine,
-    };
-    Ok(Ok(Some((waits, routine))))
+    let outside = runs.outside(workspace, Some(&id), &manifest);
+    let waits = Waits::of(workspace, permissions, secrets.asks, &outside);
+    let routine = access
+        .routine
+        .into_iter()
+        .map(|(repository, routine)| Known {
+            repository,
+            workspaces: vec![workspace.name.to_string()],
+            routine,
+        });
+    Ok(Ok((waits, routine.collect())))
 }

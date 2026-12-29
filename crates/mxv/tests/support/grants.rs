@@ -55,8 +55,10 @@ pub(crate) fn grant_all(state: &Path) {
                 id
             }
         };
-        if let Ok(Granting::Asks(ask)) = runs.granting(&id, &workspace, &manifest, &[]) {
-            runs.grant(&ask).unwrap();
+        if let Ok(Granting::Asks(asks)) = runs.granting(&id, &workspace, &manifest, &[]) {
+            for ask in asks {
+                runs.grant(&ask).unwrap();
+            }
         }
     }
 }

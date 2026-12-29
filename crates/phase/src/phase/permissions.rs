@@ -13,15 +13,17 @@ impl Phase {
     /// the scope has no grant file. A host compares it with a plan's
     /// permissions through [`Grants::growth`] before it calls
     /// [`Phase::up`], and a scope with no file compares as an empty grant.
-    /// It takes no lock.
+    /// A scope of one repository without checkouts also counts what older
+    /// files of several checkouts hold for that repository, and an older file
+    /// that cannot be read counts for nothing. It takes no lock.
     ///
     /// # Errors
     ///
-    /// Returns [`PhaseError::GrantsUnreadable`] when the file cannot be
+    /// Returns [`PhaseError::GrantsUnreadable`] when the scope's own file cannot be
     /// read or names other repositories, and [`PhaseError::NewerGrants`]
     /// when a newer phase wrote it.
     pub fn granted(&self, scope: &GrantScope) -> Result<Option<Grants>, PhaseError> {
-        crate::grants::read(&self.state_dir, scope)
+        crate::grants::granted(&self.state_dir, scope)
     }
 
     /// Adds `growth` to the grant of `scope`, which a host calls only after
@@ -40,26 +42,32 @@ impl Phase {
         crate::grants::grant(&self.state_dir, scope, growth, self.lock_wait)
     }
 
-    /// Reports whether `scope` holds a permission grant or a secret grant.
-    /// It takes no lock and writes nothing, so a host that acts on the
-    /// answer still takes each grant's lock, as [`Phase::revoke`] does.
+    /// Reports which of the files that [`Phase::revoke`] removes exist. It takes
+    /// no lock and writes nothing, so a host that acts on the answer still takes
+    /// each grant's lock, as [`Phase::revoke`] does. A kind of which a file
+    /// cannot be opened counts as there.
     #[must_use]
-    pub fn holds(&self, scope: &GrantScope) -> bool {
-        crate::grants::holds(&self.state_dir, scope)
+    pub fn held(&self, scope: &GrantScope) -> Revoked {
+        crate::grants::held(&self.state_dir, scope)
     }
 
     /// Removes the permission grant and the secret grant of `scope`, which
     /// a host calls only when a person asked for it, and reports which of
-    /// the two existed. Each removal holds its file's lock, waiting up to
+    /// the two existed. For a scope of one repository without checkouts it
+    /// first removes each older file of several checkouts that names the
+    /// repository. Each removal holds its file's lock, waiting up to
     /// the lock wait, and syncs the directory after it. Apps that run keep
     /// running; the next comparison finds no grant.
     ///
     /// # Errors
     ///
-    /// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock
-    /// for all of the lock wait, and [`PhaseError::StateUnwritable`] when a
-    /// file cannot be removed.
-    pub fn revoke(&self, scope: &GrantScope) -> Result<Revoked, PhaseError> {
+    /// The list is never empty. It holds [`PhaseError::GrantsBusy`] alone when
+    /// another grant holds a lock for all of the lock wait. Otherwise every
+    /// other file is removed that it could, and the list holds
+    /// [`PhaseError::StateUnwritable`] for each file that cannot be removed and
+    /// [`PhaseError::GrantsUnreadable`] for each file that may be an older one
+    /// of the repository and cannot be opened.
+    pub fn revoke(&self, scope: &GrantScope) -> Result<Revoked, Vec<PhaseError>> {
         crate::grants::revoke(&self.state_dir, scope, self.lock_wait)
     }
 
@@ -72,7 +80,7 @@ impl Phase {
     ///
     /// Returns the errors of [`Phase::granted`], for the secret grant file.
     pub fn secrets_granted(&self, scope: &GrantScope) -> Result<Option<SecretGrants>, PhaseError> {
-        crate::grants::read_secrets(&self.state_dir, scope)
+        crate::grants::secrets_granted(&self.state_dir, scope)
     }
 
     /// Adds each read of `asked` to the secret grants of `scope`, granted

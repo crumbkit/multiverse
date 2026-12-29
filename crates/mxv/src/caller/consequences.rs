@@ -2,13 +2,13 @@
 //! allows with one.
 
 /// Returns what a person allows with `mxv grant`, of every live workspace
-/// when `all`. A grant is of a repository, so it covers more than the
-/// workspace that asked for it.
+/// when `all`. The grant of a repository covers more than the workspace that
+/// asked for it, and a workspace's own grant does not.
 pub(crate) const fn grant_allows(all: bool) -> &'static str {
     if all {
-        "the command lists what the units and tasks of the repositories of every live workspace ask for, and asks that person to grant all of it, and each grant covers every workspace of its repository, later ones included"
+        "the command lists what the units and tasks of the repositories of every live workspace ask for, and asks that person to grant all of it, and each grant covers every workspace that contains its repository, later ones included, except that the grant of a workspace's own units and tasks covers that workspace only"
     } else {
-        "the command lists what the units and tasks of the repositories of the workspaces that it names ask for, and asks that person to grant it, and each grant covers every workspace of its repository, later ones included"
+        "the command lists what the units and tasks of the repositories of the workspaces that it names ask for, and asks that person to grant it, and each grant covers every workspace that contains its repository, later ones included, except that the grant of a workspace's own units and tasks covers that workspace only"
     }
 }
 

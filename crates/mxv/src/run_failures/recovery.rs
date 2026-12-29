@@ -15,6 +15,7 @@ use multiverse::{MANIFEST_FILE, SecretProblem, ServiceBackend, in_quotes};
 
 use super::RunFailure;
 use super::hints::volumes_renamed;
+use super::lacking::{Asking, all_of};
 use super::manifest::manifest_steps;
 use super::secrets::secret_recovery;
 use super::unfinished::list_left;
@@ -155,12 +156,12 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
         }
         RunFailure::PermissionsNotGranted {
             workspace,
-            repository,
+            asking,
             units,
             restart,
             declined,
             ..
-        } => not_granted(workspace, repository, units, *restart, *declined),
+        } => not_granted(workspace, asking, units, *restart, *declined),
         RunFailure::StillNeeded {
             workspace,
             unit,
@@ -296,11 +297,29 @@ fn unstoppable(process: &str, pid: u32, unverified: bool) -> Steps {
 /// then only the question of the command does.
 fn not_granted(
     workspace: &str,
-    repository: &str,
+    asking: &[Asking],
     units: &[String],
     restart: bool,
     declined: bool,
 ) -> Steps {
+    let repositories = asking.iter().filter(|asking| !asking.workspace).count();
+    let of_workspace = repositories < asking.len();
+    let covers = match repositories {
+        0 => "in that workspace only".to_owned(),
+        count => {
+            let contained = if count == 1 {
+                "that repository"
+            } else {
+                "one of those repositories"
+            };
+            let workspace = if of_workspace {
+                ", and for a workspace in that workspace only"
+            } else {
+                ""
+            };
+            format!("in every workspace that contains {contained}, later ones included{workspace}")
+        }
+    };
     let verb: &'static [&'static str] = if restart { &["restart"] } else { &["up"] };
     let call = Call::new(verb).value("workspace", workspace);
     let call = units
@@ -308,8 +327,8 @@ fn not_granted(
         .fold(call, |call, unit| call.value("processes", unit));
     Steps::from(Recovery::after(
         format!(
-            "let a person at a terminal read and answer it, because the command asks that person to grant the units of the repository {} the permissions that {} lists, and to let mxv read each secret that its question names, in every workspace of that repository, later ones included, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
-            in_quotes(repository),
+            "let a person at a terminal read and answer it, because the command asks that person to grant the units of {} the permissions that {} lists, and to let mxv read each secret that its question names, {covers}, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
+            all_of(asking, &|asking| in_quotes(&asking.name)),
             if declined {
                 "its question"
             } else {

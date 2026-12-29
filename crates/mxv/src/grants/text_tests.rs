@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::list::RoutineAs;
-use super::secret_tests::{spec, two_sets};
+use super::secret_tests::{spec, two_combinations};
 use super::tests::{Place, UNSANDBOXED};
 use super::{GrantList, Selected, batch_question, question, waiting};
 use crate::question::ending::Screen;
@@ -99,7 +99,7 @@ fn init(dir: &Path) {
 fn short(lines: &[&str], routine: usize) -> String {
     let lines: Vec<String> = lines.iter().map(|line| format!("  {line}\n")).collect();
     format!(
-        "\"shop\" asks for access that leaves its workspace:\n\n{}\n{routine} routine permissions inside the workspace need no yes.\nA yes covers every workspace of \"shop\", later ones too. Type d for details.\nGrant this?",
+        "\"shop\" asks for access that leaves its workspace:\n\n{}\n{routine} routine permissions inside the workspace need no yes.\nA yes covers every workspace that contains \"shop\", later ones too.\nType d for details.\nGrant this?",
         lines.concat()
     )
 }
@@ -111,7 +111,7 @@ fn the_question_names_what_leaves_the_workspace_and_counts_the_rest() {
     place.shop("cart-2");
     let waiting = place.waiting();
 
-    let one = question(Screen::TESTED, &waiting.repositories[0]);
+    let one = question(Screen::TESTED, &waiting.repositories);
     let batch = batch_question(Screen::TESTED, &waiting);
 
     assert_eq!(one.text, short(&LINES, 9));
@@ -123,7 +123,7 @@ fn a_d_prints_every_detail_with_the_routine_access_and_the_question_again() {
     let place = Place::new();
     place.shop("cart");
     place.shop("cart-2");
-    let asked = question(Screen::TESTED, &place.waiting().repositories[0]);
+    let asked = question(Screen::TESTED, &place.waiting().repositories);
 
     let file = place.file("cart", "shop", "starmap.toml");
     let details = format!(
@@ -200,7 +200,7 @@ fn a_yes_after_a_d_writes_only_what_the_question_named() {
 }
 
 #[test]
-fn two_repositories_share_one_question_and_a_wide_line_breaks_before_the_offer() {
+fn two_repositories_share_one_question_and_a_wide_line_breaks_between_words() {
     let place = Place::new();
     place.shop("cart");
     place.workspace(
@@ -216,7 +216,7 @@ fn two_repositories_share_one_question_and_a_wide_line_breaks_before_the_offer()
     assert_eq!(
         asked.text,
         format!(
-            "2 repositories ask for access that leaves their workspaces:\n\n  \"search\", for find\n    indexer writes \"data\", which is not a build folder\n  \"shop\", for cart\n{shop}\n9 routine permissions inside the workspaces need no yes.\nA yes covers every workspace of each repository, later ones too.\nType d for details.\nGrant all of this?"
+            "2 repositories ask for access that leaves their workspaces:\n\n  \"search\", for find\n    indexer writes \"data\", which is not a build folder\n  \"shop\", for cart\n{shop}\n9 routine permissions inside the workspaces need no yes.\nA yes covers every workspace that contains one of these repositories, later\nones too.\nType d for details.\nGrant all of this?"
         )
     );
     assert_eq!(
@@ -266,7 +266,7 @@ fn a_question_longer_than_the_screen_prints_every_detail_first_and_ends_with_num
     write(place.file("cart", "shop", "starmap.toml"), spec(&secrets));
     write(place.file("cart", "shop", "web.toml"), "");
 
-    let asked = question(Screen::of(Some((80, 20))), &place.waiting().repositories[0]);
+    let asked = question(Screen::of(Some((80, 20))), &place.waiting().repositories);
 
     let (above, end) = asked
         .text
@@ -274,7 +274,7 @@ fn a_question_longer_than_the_screen_prints_every_detail_first_and_ends_with_num
         .unwrap();
     assert_eq!(
         end,
-        " that leaves its workspace. In short:\n  12 of 13 units would run outside the sandbox: job-01, job-02, job-03, job-04,\n  job-05 and 7 more, which the list above names\n  a yes lets mxv read 3 secrets\n  1 write outside the build folders\n\n9 routine permissions inside the workspace need no yes.\nA yes covers every workspace of \"shop\", later ones too.\nGrant this?"
+        " that leaves its workspace. In short:\n  12 of 13 units would run outside the sandbox: job-01, job-02, job-03, job-04,\n  job-05 and 7 more, which the list above names\n  a yes lets mxv read 3 secrets\n  1 write outside the build folders\n\n9 routine permissions inside the workspace need no yes.\nA yes covers every workspace that contains \"shop\", later ones too.\nGrant this?"
     );
     for index in 1..=12 {
         let unit = format!(
@@ -305,7 +305,7 @@ fn the_end_of_a_long_question_fits_the_screen_at_every_size() {
 
     for (columns, rows) in [(80, 24), (60, 24), (40, 24), (40, 16), (200, 30)] {
         let screen = Screen::of(Some((columns, rows)));
-        let text = question(screen, &waiting.repositories[0]).text;
+        let text = question(screen, &waiting.repositories).text;
         // The end is the summary and the lines that ask, with an empty line
         // before each.
         let blocks: Vec<&str> = text.rsplitn(3, "\n\n").collect();
@@ -399,7 +399,7 @@ fn a_secret_that_mxv_keeps_itself_has_a_line_without_a_place() {
         "[variables.SESSION_KEY]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"generated\"\n",
     );
 
-    let asked = question(Screen::TESTED, &place.waiting().repositories[0]);
+    let asked = question(Screen::TESTED, &place.waiting().repositories);
 
     assert!(
         asked
@@ -449,25 +449,25 @@ fn the_summary_of_a_small_screen_counts_a_task_and_a_secret_that_a_unit_receives
     );
 
     let screen = Screen::of(Some((80, 8)));
-    let text = question(screen, &place.waiting().repositories[0]).text;
+    let text = question(screen, &place.waiting().repositories).text;
 
     assert!(
-        text.ends_with("\n\n\"search\" asks for access that leaves its workspace. In short:\n  1 task runs outside the sandbox: the task report\n  a yes lets mxv read 1 secret\n  a yes lets units receive 1 secret\n  1 write outside the build folders\n\nA yes covers every workspace of \"search\", later ones too.\nGrant this?"),
+        text.ends_with("\n\n\"search\" asks for access that leaves its workspace. In short:\n  1 task runs outside the sandbox: the task report\n  a yes lets mxv read 1 secret\n  a yes lets units receive 1 secret\n  1 write outside the build folders\n\nA yes covers every workspace that contains \"search\", later ones too.\nGrant this?"),
         "{text}"
     );
 }
 
 #[test]
-fn the_summary_counts_a_secret_that_two_sets_of_repositories_share_once() {
+fn the_summary_counts_a_secret_that_two_combinations_of_repositories_share_once() {
     let secrets = [("API_KEY", KEY, true)];
-    let place = two_sets(&secrets, &secrets);
+    let place = two_combinations(&secrets, &secrets);
 
     let screen = Screen::of(Some((80, 10)));
     let text = batch_question(screen, &place.waiting()).text;
 
     let (_, end) = text.split_once(". In short:\n").unwrap();
     assert!(
-        end.starts_with("  2 of 4 units would run outside the sandbox"),
+        end.starts_with("  2 of 3 units would run outside the sandbox"),
         "{end}"
     );
     assert!(end.contains("\n  a yes lets mxv read 1 secret\n"), "{end}");

@@ -182,7 +182,7 @@ fn a_no_to_secrets_alone_writes_nothing_and_is_secret_not_granted() {
 
     assert_eq!(code.as_deref(), Some("mxv::secret::not_granted"));
     assert!(
-        prompt.starts_with(&format!("\"shop\" asks for access that leaves its workspace:\n\n  api reads DATABASE_URL from \"{URL}\" in 1password\n\nA yes covers every workspace of \"shop\", later ones too. Type d for details.\nGrant this? [y/N] ")),
+        prompt.starts_with(&format!("\"shop\" asks for access that leaves its workspace:\n\n  api reads DATABASE_URL from \"{URL}\" in 1password\n\nA yes covers every workspace that contains \"shop\", later ones too.\nType d for details.\nGrant this? [y/N] ")),
         "{prompt}"
     );
     assert!(place.secret_files().is_empty());
@@ -218,7 +218,7 @@ fn two_workspaces_of_one_repository_with_different_references_list_both() {
 /// Returns the place with the workspaces `cart`, of the repositories `shop`
 /// and `billing`, and `find`, of `shop` and `search`. The unit `api` of `shop`
 /// reads `cart` in the first and `find` in the second.
-pub(super) fn two_sets(cart: &[(&str, &str, bool)], find: &[(&str, &str, bool)]) -> Place {
+pub(super) fn two_combinations(cart: &[(&str, &str, bool)], find: &[(&str, &str, bool)]) -> Place {
     let place = Place::new();
     for (name, second, secrets) in [("cart", "billing", cart), ("find", "search", find)] {
         place.workspace_of(
@@ -231,10 +231,10 @@ pub(super) fn two_sets(cart: &[(&str, &str, bool)], find: &[(&str, &str, bool)])
 }
 
 #[test]
-fn a_secret_that_two_sets_of_repositories_share_is_printed_once_and_written_to_both() {
+fn a_repository_in_two_combinations_is_printed_and_written_once() {
     let key = "op://acme-staging/shop/key";
     let secrets = [("API_KEY", key, true), ("DATABASE_URL", URL, true)];
-    let place = two_sets(&secrets, &secrets);
+    let place = two_combinations(&secrets, &secrets);
 
     let text = place.listed().to_string();
     let rows = serde_json::to_value(place.listed()).unwrap();
@@ -244,24 +244,26 @@ fn a_secret_that_two_sets_of_repositories_share_is_printed_once_and_written_to_b
     for text in [&text, &prompt] {
         assert_eq!(text.matches(URL).count(), 1, "{text}");
         assert_eq!(text.matches(key).count(), 1, "{text}");
-        assert!(
-            text.contains(
-                "    and the 2 secrets listed above for \"billing+shop\": 2 for shop-api\n"
-            ),
-            "{text}"
-        );
     }
-    for row in rows["repositories"].as_array().unwrap() {
-        assert_eq!(row["secrets"].as_array().unwrap().len(), 2, "{rows}");
-    }
-    assert_eq!(place.secret_files().len(), 2);
+    assert!(
+        prompt.contains("\n  \"shop\", for cart and find\n"),
+        "{prompt}"
+    );
+    let rows = rows["repositories"].as_array().unwrap();
+    let shown: Vec<_> = rows
+        .iter()
+        .map(|row| (&row["repository"], row["paths"].as_array().unwrap().len()))
+        .collect();
+    let named = ["billing", "search", "shop"].map(serde_json::Value::from);
+    assert_eq!(shown, [(&named[0], 1), (&named[1], 1), (&named[2], 1)]);
+    assert_eq!(place.secret_files().len(), 1);
     assert!(place.waiting().repositories.is_empty());
 }
 
 #[test]
-fn a_changed_reference_in_the_second_set_is_printed_in_full() {
+fn a_reference_that_differs_between_two_combinations_is_printed_beside_the_first() {
     let other = "op://acme-staging/shop/other-url";
-    let place = two_sets(
+    let place = two_combinations(
         &[("DATABASE_URL", URL, true)],
         &[("DATABASE_URL", other, true)],
     );
@@ -270,7 +272,6 @@ fn a_changed_reference_in_the_second_set_is_printed_in_full() {
 
     assert_eq!(prompt.matches(URL).count(), 1, "{prompt}");
     assert_eq!(prompt.matches(other).count(), 1, "{prompt}");
-    assert!(!prompt.contains("listed above for"), "{prompt}");
 }
 
 #[test]
@@ -284,12 +285,11 @@ fn units_of_two_repositories_with_one_name_and_one_reference_are_printed_in_full
     let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
 
     assert_eq!(prompt.matches(URL).count(), 2, "{prompt}");
-    assert!(!prompt.contains("listed above for"), "{prompt}");
 }
 
 #[test]
-fn units_of_two_workspace_manifests_with_one_name_and_one_reference_are_printed_in_full() {
-    let place = two_sets(&[], &[]);
+fn units_of_two_workspace_manifests_that_run_in_one_repository_share_one_line() {
+    let place = two_combinations(&[], &[]);
     for name in ["cart", "find"] {
         let workspace = place.dir.path().join("mxv").join(name);
         write(
@@ -306,12 +306,11 @@ fn units_of_two_workspace_manifests_with_one_name_and_one_reference_are_printed_
 
     assert_eq!(
         prompt
-            .matches("tool, outside the sandbox, reads DATABASE_URL")
+            .matches("    tool, outside the sandbox, reads DATABASE_URL")
             .count(),
-        2,
+        1,
         "{prompt}"
     );
-    assert!(!prompt.contains("listed above for"), "{prompt}");
 }
 
 #[test]
@@ -370,7 +369,7 @@ fn the_list_names_a_workspace_whose_record_cannot_be_read() {
 }
 
 #[test]
-fn the_list_names_a_workspace_whose_secret_grant_file_cannot_be_read() {
+fn the_list_names_a_repository_whose_secret_grant_file_cannot_be_read() {
     let place = Place::new();
     place.workspace("cart", "shop", SANDBOXED);
     place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
@@ -383,12 +382,15 @@ fn the_list_names_a_workspace_whose_secret_grant_file_cannot_be_read() {
 
     assert!(
         text.starts_with(&format!(
-            "Skipped cart: phase failed with phase::grants::unreadable: the grant file \"{}\" cannot be read: ",
+            "Skipped the secrets of \"shop\" in cart: phase failed with phase::grants::unreadable: the grant file \"{}\" cannot be read: ",
             file.display()
         )),
         "{text}"
     );
-    assert!(text.contains("It left out 1 workspace"), "{text}");
+    assert!(
+        text.contains("It left out the secrets of 1 repository"),
+        "{text}"
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), "{");
 }
 
@@ -423,7 +425,7 @@ fn the_question_escapes_a_reference_and_a_file_name() {
         spec(&[("DATABASE_URL", reference, true)]),
     );
     let waiting = place.waiting();
-    let one = question(Screen::TESTED, &waiting.repositories[0]);
+    let one = question(Screen::TESTED, &waiting.repositories);
     let batch = batch_question(Screen::TESTED, &waiting);
     let (one, batch) = (one.detailed.unwrap(), batch.detailed.unwrap());
     let list = place.listed().showing(RoutineAs::Details);
@@ -518,12 +520,12 @@ fn the_question_names_the_repository_and_each_unit_in_plain_words_and_holds_no_h
         &format!("{SANDBOXED}\n[processes.worker]\nargv = [\"true\"]\n"),
     );
 
-    let asked = question(Screen::TESTED, &place.waiting().repositories[0]);
+    let asked = question(Screen::TESTED, &place.waiting().repositories);
 
     let short = "\"shop\" asks for access that leaves its workspace:\n\n\
          \x20 worker would run outside the sandbox, with everything your account can reach\n\
          \x20 api writes \"target\", which git could not check\n\n\
-         A yes covers every workspace of \"shop\", later ones too. Type d for details.\n\
+         A yes covers every workspace that contains \"shop\", later ones too.\nType d for details.\n\
          Grant this?";
     assert_eq!(asked.text, short);
     let text = asked.detailed.unwrap();

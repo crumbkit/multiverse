@@ -919,7 +919,7 @@ pub(super) fn unsaid(line: &str, message: &str, text: &str) -> Vec<String> {
         ),
         (
             of(&["mxv grant "]) && !line.ends_with("--list"),
-            "every workspace of its repository",
+            "every workspace that contains its repository",
         ),
     ];
     let checks = checks.into_iter();

@@ -30,6 +30,10 @@
 //! stays granted and the new one is asked about. It is written as the grant
 //! file is, under its own `.lock` and with a rename.
 //!
+//! A scope of one repository without checkouts also counts what older files
+//! of several checkouts hold for it, which `combined.rs` reads and which
+//! [`Phase::grant`](crate::Phase::grant) never copies.
+//!
 //! phase keeps the grants under its own state directory, which the sandbox
 //! never lets a sandboxed app read or write. A process outside the sandbox
 //! runs with the person's own access and can edit the file, so a grant
@@ -37,7 +41,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::Error as _;
@@ -46,24 +50,27 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::{Permissions, STATE};
-use crate::record::store::{sync_directory, take_lock};
 
+mod combined;
 mod entry_place;
 mod file;
 mod growth;
+mod removal;
 mod scope;
 mod secrets;
 #[cfg(test)]
 mod tests;
 mod unsandboxed;
 
-use file::path;
-pub(crate) use file::{grant, read};
+pub(crate) use file::grant;
+use file::{path, read};
 pub use growth::{Asked, GrantRequest, Growth};
+use removal::remove_or_note;
 use scope::same_place;
 pub use scope::{GrantPlace, GrantScope};
+use secrets::read_secrets;
 pub use secrets::{SecretGrants, SecretRead, SecretRequest};
-pub(crate) use secrets::{grant_secrets, read_secrets, secrets_path};
+pub(crate) use secrets::{grant_secrets, secrets_path};
 
 /// The directory under phase's state directory that holds the grants.
 const GRANTS_DIR: &str = "grants";
@@ -253,91 +260,111 @@ impl Grants {
     }
 }
 
-/// What [`Phase::revoke`](crate::Phase::revoke) removed of one scope.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Revoked {
-    /// Whether a permission grant file was removed.
-    pub permissions: bool,
-    /// Whether a secret grant file was removed.
-    pub secrets: bool,
-}
-
-/// Removes the permission grant of `scope` under `state_dir`, while it
-/// holds that file's lock, then the secret grant, while it holds that
-/// file's lock, each waiting at most `wait`, and syncs the directory after
-/// each removal. A file that does not exist is left absent. A crash
-/// between the two removals leaves the secret grant, which the next revoke
-/// removes.
+/// Returns what a person granted the apps of `scope` under `state_dir`: the
+/// grants of its file and, for one repository, those of the older files of
+/// several checkouts that name it. It is `None` when there are none.
 ///
 /// # Errors
 ///
-/// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock for
-/// all of `wait`, and [`PhaseError::StateUnwritable`] when a file cannot
-/// be removed or the directory cannot be synced.
+/// Returns the errors of [`read`] for the file of `scope`. An older file of
+/// several checkouts that cannot be read adds nothing.
+pub(crate) fn granted(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants>, PhaseError> {
+    let own = read(state_dir, scope)?;
+    Ok(combined::with_permissions(state_dir, scope, own))
+}
+
+/// Returns the secrets that a person granted the apps of `scope` under
+/// `state_dir`, from the same files as [`granted`].
+///
+/// # Errors
+///
+/// Returns the errors of [`read_secrets`] for the file of `scope`.
+pub(crate) fn secrets_granted(
+    state_dir: &Path,
+    scope: &GrantScope,
+) -> Result<Option<SecretGrants>, PhaseError> {
+    let own = read_secrets(state_dir, scope)?;
+    Ok(combined::with_secrets(state_dir, scope, own))
+}
+
+/// What [`Phase::revoke`](crate::Phase::revoke) removed of one scope, or what
+/// [`Phase::held`](crate::Phase::held) found of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Revoked {
+    /// Whether a permission grant file was removed, or is there.
+    pub permissions: bool,
+    /// Whether a secret grant file was removed, or is there.
+    pub secrets: bool,
+}
+
+/// Removes the grants of `scope` under `state_dir`: for one repository first
+/// each older file of several checkouts that names it, then the permission
+/// grant and then the secret grant. It holds each file's lock while it removes
+/// the file, waiting at most `wait` for each, and syncs the directory after
+/// each removal. A file that does not exist is left absent. A file that cannot
+/// be opened or removed keeps none of the others. A crash between
+/// two removals leaves the later files, which the next revoke removes.
+///
+/// # Errors
+///
+/// Returns [`PhaseError::GrantsBusy`] alone when another grant holds a lock for
+/// all of `wait`, with the files before it removed. With every other file
+/// removed that it could, it returns each failure:
+/// [`PhaseError::GrantsUnreadable`] when a file that may be one of several
+/// checkouts cannot be opened, and [`PhaseError::StateUnwritable`] when a file
+/// cannot be removed or the directory cannot be synced.
 pub(crate) fn revoke(
     state_dir: &Path,
     scope: &GrantScope,
     wait: Duration,
+) -> Result<Revoked, Vec<PhaseError>> {
+    let mut failed = Vec::new();
+    match revoke_noting(state_dir, scope, wait, &mut failed) {
+        Ok(revoked) if failed.is_empty() => Ok(revoked),
+        Ok(_) => Err(failed),
+        Err(busy) => Err(vec![busy]),
+    }
+}
+
+/// Does what [`revoke`] does, and adds each failure but a busy lock to `failed`.
+fn revoke_noting(
+    state_dir: &Path,
+    scope: &GrantScope,
+    wait: Duration,
+    failed: &mut Vec<PhaseError>,
 ) -> Result<Revoked, PhaseError> {
     let dir = state_dir.join(GRANTS_DIR);
-    let permissions = remove_locked(
+    let mut revoked = combined::remove(state_dir, scope, wait, failed)?;
+    revoked.permissions |= remove_or_note(
         &path(state_dir, scope),
         &dir.join(format!("{}.lock", scope.stem())),
         wait,
+        failed,
     )?;
-    let secrets = remove_locked(
+    revoked.secrets |= remove_or_note(
         &secrets_path(state_dir, scope),
         &dir.join(format!("{}.{SECRETS_EXTENSION}.lock", scope.stem())),
         wait,
+        failed,
     )?;
-    Ok(Revoked {
-        permissions,
-        secrets,
-    })
+    Ok(revoked)
 }
 
-/// Reports whether `scope` under `state_dir` holds a permission grant or a
-/// secret grant file. It takes no lock and writes nothing, so a grant that
-/// another process writes or removes meanwhile may be missed. A file whose
-/// presence cannot be read counts as held, so the caller still asks.
-pub(crate) fn holds(state_dir: &Path, scope: &GrantScope) -> bool {
-    [path(state_dir, scope), secrets_path(state_dir, scope)]
-        .iter()
-        .any(|file| {
-            !matches!(
-                file.symlink_metadata(),
-                Err(error) if error.kind() == io::ErrorKind::NotFound
-            )
-        })
-}
-
-/// Removes the file `target` while it holds the lock `lock_path`, waiting
-/// at most `wait`, syncs its directory, and reports whether the file
-/// existed. It takes no lock when the directory does not exist, because no
-/// grant was ever written there.
-fn remove_locked(target: &Path, lock_path: &Path, wait: Duration) -> Result<bool, PhaseError> {
-    let Some(dir) = target.parent() else {
-        return Ok(false);
+/// Reports which grant files `scope` has under `state_dir`, with the older
+/// files of several checkouts that name its one repository. It takes no lock
+/// and writes nothing, so a grant that another process writes or removes
+/// meanwhile may be missed. A file whose presence cannot be read counts as
+/// held, so the caller still asks.
+pub(crate) fn held(state_dir: &Path, scope: &GrantScope) -> Revoked {
+    let there = |file: PathBuf| {
+        !matches!(
+            file.symlink_metadata(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        )
     };
-    if !dir.is_dir() {
-        return Ok(false);
+    let old = combined::held(state_dir, scope);
+    Revoked {
+        permissions: old.permissions || there(path(state_dir, scope)),
+        secrets: old.secrets || there(secrets_path(state_dir, scope)),
     }
-    let Some(_lock) = take_lock(lock_path, wait, &|| false)? else {
-        return Err(PhaseError::GrantsBusy {
-            path: lock_path.to_path_buf(),
-            waited: wait,
-        });
-    };
-    match std::fs::remove_file(target) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(source) => {
-            return Err(PhaseError::StateUnwritable {
-                path: target.to_path_buf(),
-                source,
-            });
-        }
-    }
-    sync_directory(dir)?;
-    Ok(true)
 }

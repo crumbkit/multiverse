@@ -21,7 +21,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv restart`](#mxv-restart): Build a workspace's units through deadband, then stop them and start them again
 - [`mxv status`](#mxv-status): Report whether each unit of a workspace is running, exited or stopped
 - [`mxv grant`](#mxv-grant): Grant, at one yes, the permissions and the secrets that the units of many workspaces' repositories wait for, or list them with --list
-- [`mxv revoke`](#mxv-revoke): Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts
+- [`mxv revoke`](#mxv-revoke): Remove the permission grant and the secret grant of each repository of the named workspaces
 - [`mxv logs`](#mxv-logs): Print the last lines of a unit's log, and follow it with --follow
 - [`mxv exec`](#mxv-exec): Run a one-off command in a workspace or in the context of a running unit, and exit with its exit code
 - [`mxv run`](#mxv-run): Run a task of a workspace through deadband, or list its tasks
@@ -362,7 +362,7 @@ Effects: read-only, closed-world.
 
 Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
 
-Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit needs a person's yes to run outside the sandbox, to receive a secret and to write to anything but a build folder that git ignores: `target`, `node_modules`, `dist`, `build` or `.cache`. Its other permissions are routine and need none. When a person runs it at a terminal, mxv names what no person granted and asks before it goes on, `d` prints every detail, and a yes adds what the question named to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant. mxv then reads the units' secrets, before the first build, and names each one that no person approved. When every named unit lacks one, it builds and starts nothing. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a \[service.\<name\>\] key starts every backend of the manifest, but for another one that this machine cannot start, and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
+Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit needs a person's yes to run outside the sandbox, to receive a secret and to write to anything but a build folder that git ignores: `target`, `node_modules`, `dist`, `build` or `.cache`. Its other permissions are routine and need none. When a person runs it at a terminal, mxv names what no person granted and asks before it goes on, `d` prints every detail, and a yes adds what the question named to the grant of its repository, which every workspace that contains the repository shares, or to the grant of the workspace itself, which covers that workspace only. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant. mxv then reads the units' secrets, before the first build, and names each one that no person approved. When every named unit lacks one, it builds and starts nothing. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a \[service.\<name\>\] key starts every backend of the manifest, but for another one that this machine cannot start, and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
 
 ### Arguments
 
@@ -551,9 +551,9 @@ Writes: reports each item and exits 1 when any item fails.
 
 ## `mxv revoke`
 
-Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts.
+Remove the permission grant and the secret grant of each repository of the named workspaces.
 
-A grant belongs to a workspace's current set of checkouts, and every workspace with the same set shares it, so a revoke covers them all. A grant of another set, such as one checkout of the same repository without the others, stays. Units that run keep running, and the next `mxv up` or `mxv restart` asks again, except for routine access, which needs no yes. mxv asks before it removes anything, and --yes revokes without asking. When no named workspace's checkouts hold a grant, mxv asks nothing and removes nothing. When another grant holds a lock, mxv stops with mxv::grants::busy and names the repositories it revoked and those left.
+A grant belongs to a repository, and every workspace that contains the repository shares it, so a revoke covers them all. To revoke one repository of several, name a workspace that contains only that one. Units that run keep running, and the next `mxv up` or `mxv restart` asks again, except for routine access, which needs no yes. mxv asks before it removes anything, and --yes revokes without asking. When no named workspace's repositories hold a grant, mxv asks nothing and removes nothing. When another grant holds a lock, mxv stops with mxv::grants::busy and names the repositories it revoked and those left.
 
 ### Arguments
 

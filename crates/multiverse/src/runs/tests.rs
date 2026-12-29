@@ -348,7 +348,7 @@ fn up_refuses_builds_that_passed_under_the_lock_of_another_workspace_and_writes_
         &mut Never,
     );
     if let Ok(crate::runs::BuildEnd::NotGranted { permissions, .. }) = &ended {
-        runs.grant(permissions).unwrap();
+        runs.grant(&permissions[0]).unwrap();
         ended = runs.build(
             &lock,
             &setup.store(),

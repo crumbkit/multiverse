@@ -175,10 +175,12 @@ impl Setup {
     fn asks(&self) -> Result<Vec<SecretAsk>, Unrunnable> {
         let manifest = self.workspace.manifest().unwrap().unwrap();
         let id = self.workspace.id.as_ref().unwrap();
-        let (asks, mut refused) = self
-            .runs
-            .task_secret_granting(id, &self.workspace, &manifest, &[self.task()])
-            .unwrap();
+        let tasks = [self.task()];
+        let runs = &self.runs;
+        let (found, mut refused) =
+            runs.task_secret_granting(id, &self.workspace, &manifest, &tasks);
+        assert!(found.unread.is_empty(), "{found:?}");
+        let asks = found.asks;
         match refused.pop() {
             Some((task, unrunnable)) => {
                 assert_eq!(task.to_string(), "the task report");
@@ -325,7 +327,7 @@ fn an_approval_revoked_while_the_task_waits_for_its_place_starts_nothing() {
         let ended = Arc::new(Mutex::new(Vec::new()));
         let mut revoking = Revoking {
             runs: &runs,
-            repository: GrantRepository::of(&workspace).unwrap(),
+            repository: GrantRepository::of(&workspace).remove(0),
             ended: Arc::clone(&ended),
         };
 

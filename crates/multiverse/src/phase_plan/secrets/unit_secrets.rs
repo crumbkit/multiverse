@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use phase::{GrantPlace, SecretRead, SecretRequest, WorkspaceId};
+use phase::{SecretRead, SecretRequest, WorkspaceId};
 use starmap::{Bindings, Bound, Mode, Secret, Spec};
 use starmap_resolve::{Context, Places, Resolver, resolve};
 
@@ -42,24 +42,18 @@ pub struct AskedSecret {
     /// Whether the unit does not start, or the task does not run, without the
     /// value.
     pub required: bool,
-    /// The checkout or the workspace manifest that declares it, as its
-    /// grant entry names it, or `None` when the entry names none, as in a set
-    /// of one checkout, or when no file is known to declare it.
-    pub from: Option<GrantPlace>,
 }
 
 impl AskedSecret {
-    /// Reports whether `other`, an ask of the same repositories, needs the same
+    /// Reports whether `other`, an ask of the same repository, needs the same
     /// approval: it reads the same reference from the same store into the same
-    /// variable of a unit or a task of the same name, whose grant entry names the same
-    /// file.
+    /// variable of a unit or a task whose entry has the same name.
     #[must_use]
     pub fn same_read(&self, other: &Self) -> bool {
-        self.consumer == other.consumer
+        self.consumer.same_entry(&other.consumer)
             && self.variable == other.variable
             && self.store == other.store
             && self.reference == other.reference
-            && self.from == other.from
     }
 }
 
@@ -133,7 +127,6 @@ impl UnitSecrets {
                     // The person reads the path without the `.` of a `cwd`.
                     file: declared.chosen_by.components().collect(),
                     required: matches!(declared.fallback, Fallback::Required),
-                    from: missing.place().cloned(),
                 })
             })
             .collect()

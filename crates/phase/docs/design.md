@@ -2210,7 +2210,8 @@ lacks it. At a terminal, mxv asks before it takes the workspace's lock:
   web writes "data", which is not a build folder
 
 9 routine permissions inside the workspace need no yes.
-A yes covers every workspace of "shop", later ones too. Type d for details.
+A yes covers every workspace that contains "shop", later ones too.
+Type d for details.
 Grant this? [y/N]
 ```
 
@@ -2239,19 +2240,17 @@ host unit asks nothing and writes no file.
 The grant lives in `<phase state>/grants/<label>-<hex>.json`, with the
 schema `phase/grants/v1` and a `.lock` file beside it. The label is the
 repository's folder name reduced to letters, digits and hyphens, and the
-hex is 16 digits of the sha256 of the sorted source paths of the
-workspace's checkouts, which the file also records. A workspace of several
-checkouts also names each checkout's source and folder prefix, which go
-into the hash and the file too, because its units' names come from its
-checkouts' folders. In such a workspace each unit's entry also names the
-checkout of its app in `from`: `{"checkout": "<source>"}`, the source
-directory of the checkout whose `mxv.toml` declares the unit, or
-`"workspace"` for a unit of the workspace manifest. An entry covers a unit
-only from the checkout it names, and an entry without `from` covers no
-unit, so mxv asks. Each entry of the secret grant names its checkout the
-same way. The entries of a grant of one checkout name no checkout. A
-workspace with no checkout uses its own name and stable id. Every workspace of the same repositories in the same folders on
-the machine shares the file. Nothing deletes it: `mxv
+hex is 16 digits of the sha256 of the repository's source path, which the
+file also records. Every workspace that contains the repository shares the
+file, whatever folder its checkout has. A unit or a task that belongs to no
+repository, such as one of the workspace manifest whose `cwd` is in no
+checkout, has its entry in a file named after the workspace and its stable
+id. An earlier mxv wrote one file for all the checkouts of a workspace, which
+records them in `checkouts`, and each entry named its checkout in `from`:
+`{"checkout": "<source>"}`, or `"workspace"` for the workspace manifest. phase
+still reads such a file beside the file of each repository that it names, so an
+approval in it holds for that repository, and `Phase::revoke` removes it. An
+entry without `from` in it covers no unit. Nothing deletes it: `mxv
 remove` and `mxv archive` leave it, and moving it away makes the next `up`
 ask about every unit again. A grant only grows. `Phase::grant` takes the
 union with the file under its lock and writes it through a rename, so two

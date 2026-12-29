@@ -196,7 +196,7 @@ fn the_last_rows_of_a_long_question_name_each_unit_outside_the_sandbox() {
             let line = words(&shown);
             assert!(
                 line.contains(
-                    "\"app\" asks for access that leaves its workspace. In short: 1 of 2 units would run outside the sandbox: api-0 30 writes outside the build folders A yes covers every workspace of \"app\", later ones too. Grant this?"
+                    "\"app\" asks for access that leaves its workspace. In short: 1 of 2 units would run outside the sandbox: api-0 30 writes outside the build folders A yes covers every workspace that contains \"app\", later ones too. Grant this?"
                 ),
                 "{columns}, {args:?}: {shown}"
             );

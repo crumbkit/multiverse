@@ -8,18 +8,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use phase::{AppName, SecretGrants, SecretRead, SecretRequest, WorkspaceId};
+use phase::{AppName, PhaseError, SecretRead, WorkspaceId};
 
-use super::{BeforeBuilds, Starting};
+use super::{BeforeBuilds, Starting, secrets::unreadable};
 use crate::manifest::Manifest;
 use crate::phase_plan::Built;
 use crate::phase_plan::secrets::{
     Allowed, HostReader, ReadAs, Resolved, SecretFailure, SecretValues, UnitSecrets, Unlock,
 };
 use crate::record::Workspace;
-use crate::runs::phased::grants::place_of;
+use crate::runs::phased::app;
+use crate::runs::phased::grants::{Granted, Holding};
 use crate::runs::phased::selection::startable;
-use crate::runs::phased::{app, grant_scope};
 use crate::runs::{ProcessNote, Runs};
 
 /// What a command read of its units' secrets.
@@ -105,8 +105,8 @@ impl Runs {
     /// Reads into `read` the secret and generated variables of `units`, in
     /// start order, as [`Runs::read_units`] does, but for a unit whose app
     /// `left_alone` names, which `read` then names as unread. A unit that needs
-    /// a reference is added to `withheld` when the secret grant file cannot be
-    /// read.
+    /// a reference is added to `withheld` when the secret grant file of its
+    /// repository cannot be read.
     pub(super) fn read_secrets(
         &self,
         reading: &Reading<'_>,
@@ -116,8 +116,7 @@ impl Runs {
         withheld: &mut Vec<SecretFailure>,
         tell: impl FnOnce(&BeforeBuilds<'_>),
     ) {
-        let (scope, _) = grant_scope(reading.workspace, reading.id);
-        let granted = self.phase.secrets_granted(&scope);
+        let mut granted = Granted::new(self);
         let mut to_read = Vec::new();
         for secrets in units {
             let Some(app) = app(secrets.unit()) else {
@@ -127,11 +126,11 @@ impl Runs {
                 read.leave_unread(app, &secrets);
                 continue;
             }
-            let granted = match &granted {
-                Ok(granted) => granted_reads(reading, granted.as_ref(), &app, &secrets),
+            let granted = match granted_reads(reading, &mut granted, &app, &secrets) {
+                Ok(granted) => granted,
                 Err(error) => {
-                    let reason = format!("the secret grant file cannot be read: {error}");
-                    if let Some(failure) = secrets.unreadable(&reason, reading.manifest) {
+                    let failure = secrets.unreadable(&unreadable(&error), reading.manifest);
+                    if let Some(failure) = failure {
                         withheld.push(failure);
                         continue;
                     }
@@ -239,24 +238,26 @@ impl Runs {
 }
 
 /// Returns the references that the unit `secrets`, whose app is `app`, reads
-/// and that a person granted, as `granted` says.
+/// and that a person granted, as `granted` reads them.
+///
+/// # Errors
+///
+/// Returns the errors of [`Granted::missing`].
 pub(super) fn granted_reads(
     reading: &Reading<'_>,
-    granted: Option<&SecretGrants>,
+    granted: &mut Granted<'_>,
     app: &AppName,
     secrets: &UnitSecrets,
-) -> Vec<SecretRead> {
-    let reads = secrets.reads();
-    let from = place_of(reading.workspace, reading.manifest, secrets.unit());
-    let requested = BTreeMap::from([(app.clone(), SecretRequest::new(reads.clone(), from))]);
-    let missing = granted
-        .map_or_else(|| requested.clone(), |granted| granted.missing(&requested))
-        .remove(app)
-        .unwrap_or_default();
-    reads
-        .into_iter()
-        .filter(|read| !missing.reads().contains(read))
-        .collect()
+) -> Result<Vec<SecretRead>, PhaseError> {
+    let mut reads = secrets.reads();
+    if reads.is_empty() {
+        return Ok(reads);
+    }
+    let holding = Holding::of_unit(reading.workspace, reading.id, reading.manifest, app);
+    if let Some(missing) = granted.missing(&holding, reads.clone())? {
+        reads.retain(|read| !missing.reads().contains(read));
+    }
+    Ok(reads)
 }
 
 #[cfg(test)]

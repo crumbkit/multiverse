@@ -135,7 +135,7 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (SecretProblem::NotGranted, ..) if unit.task().is_some() => {
             return Recovery::after(
                 format!(
-                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for {unit}, and to grant all else that the workspace {workspace} waits for, and each grant covers every workspace of its repository, later ones included",
+                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for {unit}, and to grant all else that the workspace {workspace} waits for, and each grant covers every workspace that contains its repository, later ones included, except that the grant of a workspace's own units and tasks covers that workspace only",
                     withheld.wanted()
                 ),
                 Then::Terminal(Call::new(&["grant"]).value("workspaces", workspace)),
@@ -144,7 +144,7 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (SecretProblem::NotGranted, ..) => {
             return Recovery::after(
                 format!(
-                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for the unit {unit} in every workspace of the repository, later ones included, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}",
+                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for the unit {unit}, in every workspace that contains its repository, later ones included, or in the workspace {workspace} only when the unit belongs to that workspace itself, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}",
                     withheld.wanted()
                 ),
                 Then::Terminal(up),

@@ -1,64 +1,77 @@
-//! The repositories whose units share one grant, as a revoke and a list name
-//! them.
+//! The repository, or the workspace itself, whose units share one grant, as a
+//! question, a revoke and a list name it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use phase::{GrantScope, WorkspaceId};
 
-use super::{checkouts_scope, grant_scope};
 use crate::record::Workspace;
 
-/// The repositories whose units share one grant, as a person knows them,
-/// which [`Runs::revoke`](crate::Runs::revoke) removes the grants of.
+/// A repository whose units share one grant in every workspace that contains
+/// it, or a workspace whose own units belong to no repository. A repository is
+/// the source of its checkouts, so a fork and a second clone each have a grant
+/// of their own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrantRepository {
-    /// The repositories whose grant the units share.
-    pub(super) scope: GrantScope,
-    /// The scope of the same repositories without their checkouts' folders,
-    /// under which an mxv before checkout folders wrote the grant of a
-    /// workspace of several checkouts, or `None` when the scope names no
-    /// checkout. Only a revoke reads it.
-    before_folders: Option<GrantScope>,
-    /// The repository's name as a person knows it, such as its folder.
-    repository: String,
+    /// The scope that names the grant files.
+    scope: GrantScope,
+    /// The name as a person knows it: the repository's folder, or the
+    /// workspace's name.
+    name: String,
+    /// Whether it is a workspace.
+    workspace: bool,
+}
+
+/// Returns the name of the repository at `source`, its folder.
+pub(super) fn name_of(source: &Path) -> String {
+    source.file_name().map_or_else(
+        || source.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 impl GrantRepository {
-    /// Returns the repositories of `workspace`, which every workspace of
-    /// the same repositories shares, or `None` for a workspace without a
-    /// checkout whose record holds no stable id yet, which no grant can
-    /// name.
+    /// Returns each repository of `workspace` once, in name order, and then the
+    /// workspace itself when its record holds a stable id. Without one, no grant
+    /// can name the workspace.
     #[must_use]
-    pub fn of(workspace: &Workspace) -> Option<Self> {
-        let named = match &workspace.id {
-            Some(id) => grant_scope(workspace, id),
-            None => checkouts_scope(workspace)?,
-        };
-        Some(Self::named(named))
+    pub fn of(workspace: &Workspace) -> Vec<Self> {
+        let mut all: Vec<Self> = Vec::new();
+        for checkout in &workspace.checkouts {
+            let repository = Self::of_source(&checkout.source);
+            if !all.iter().any(|known| known.same_grant(&repository)) {
+                all.push(repository);
+            }
+        }
+        all.sort_by(|left, right| left.order().cmp(&right.order()));
+        let id = workspace.id.as_ref();
+        all.extend(id.map(|id| Self::of_workspace(workspace, id)));
+        all
     }
 
-    /// Returns the repositories of `workspace`, whose stable id is `id`, as
-    /// [`GrantRepository::of`] does.
-    #[must_use]
-    pub fn with_id(workspace: &Workspace, id: &WorkspaceId) -> Self {
-        Self::named(grant_scope(workspace, id))
-    }
-
-    /// Returns the repositories of `scope`, whose name is `repository`.
-    pub(super) fn named((scope, repository): (GrantScope, String)) -> Self {
-        let before_folders = (!scope.checkouts().is_empty())
-            .then(|| GrantScope::new(scope.label(), scope.paths().iter().cloned()));
+    /// Returns the repository at `source`.
+    pub(super) fn of_source(source: &Path) -> Self {
+        let name = name_of(source);
         Self {
-            scope,
-            before_folders,
-            repository,
+            scope: GrantScope::new(&name, [source.to_path_buf()]),
+            name,
+            workspace: false,
         }
     }
 
-    /// Returns the scopes whose grants a revoke removes: the scope, then
-    /// the scope without its checkouts' folders when it names any.
-    pub(super) fn scopes(&self) -> impl Iterator<Item = &GrantScope> {
-        std::iter::once(&self.scope).chain(&self.before_folders)
+    /// Returns `workspace` itself, whose stable id is `id`.
+    pub(super) fn of_workspace(workspace: &Workspace, id: &WorkspaceId) -> Self {
+        let name = workspace.name.as_str().to_owned();
+        Self {
+            scope: GrantScope::new(&name, [PathBuf::from(id.as_str())]),
+            name,
+            workspace: true,
+        }
+    }
+
+    /// Returns the scope that names the grant files.
+    pub(in crate::runs::phased) const fn scope(&self) -> &GrantScope {
+        &self.scope
     }
 
     /// Reports whether `other` names the same grant, so a revoke of the
@@ -68,16 +81,31 @@ impl GrantRepository {
         self.scope == other.scope
     }
 
-    /// Returns the repository's name, as [`PermissionAsk::repository`](super::PermissionAsk::repository)
-    /// does.
+    /// Returns the repository's name, such as its folder name, or the
+    /// workspace's name.
     #[must_use]
     pub fn repository(&self) -> &str {
-        &self.repository
+        &self.name
     }
 
-    /// Returns the source directories of the repositories, sorted.
+    /// Reports whether this is a workspace, whose grant no other workspace
+    /// shares.
+    #[must_use]
+    pub const fn is_workspace(&self) -> bool {
+        self.workspace
+    }
+
+    /// Returns the source directory of the repository, or the stable id of the
+    /// workspace.
     #[must_use]
     pub fn paths(&self) -> &[PathBuf] {
         self.scope.paths()
+    }
+
+    /// Returns what lists and questions order repositories by: the name, and
+    /// then the path, with the workspaces after every repository.
+    #[must_use]
+    pub fn order(&self) -> (bool, &str, &[PathBuf]) {
+        (self.workspace, &self.name, self.paths())
     }
 }

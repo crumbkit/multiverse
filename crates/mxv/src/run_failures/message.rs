@@ -5,7 +5,7 @@ use std::fmt;
 use multiverse::{MANIFEST_FILE, in_quotes};
 
 use super::RunFailure;
-use super::grants::fmt_not_granted;
+use super::lacking::fmt_not_granted;
 use super::ready::{fmt_not_ready, stopped_or_running};
 use super::secrets::fmt_secret;
 use crate::question::{listed, seen};
@@ -185,12 +185,11 @@ impl fmt::Display for RunFailure {
                 in_quotes(port)
             ),
             Self::PermissionsNotGranted {
-                repository,
-                paths,
+                asking,
                 lacking,
                 declined,
                 ..
-            } => fmt_not_granted(formatter, repository, paths, lacking, *declined),
+            } => fmt_not_granted(formatter, asking, lacking, *declined),
             Self::StillNeeded {
                 unit, by, unknown, ..
             } => fmt_still_needed(formatter, unit, by, unknown),

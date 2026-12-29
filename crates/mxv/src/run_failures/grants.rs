@@ -1,103 +1,19 @@
-//! The failures of the grant of wider permissions: the refusal of `mxv up`
-//! and `mxv restart`, which [`RunFailure::PermissionsNotGranted`] holds,
-//! the failures of `mxv grant`, which grants many repositories at one
-//! yes, and the failure of `mxv revoke`.
+//! The failures of `mxv grant`, which grants many repositories at one yes, and
+//! the failure of `mxv revoke`. [`lacking`](super::lacking) holds the refusal of
+//! `mxv up` and `mxv restart`.
 
 use std::fmt;
 use std::path::PathBuf;
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
+use multiverse::in_quotes;
 
 use super::unfinished::{Partly, list_left, parts};
-use super::{PERMISSIONS_NOT_GRANTED, RunFailure, SECRET_NOT_GRANTED};
+use super::{PERMISSIONS_NOT_GRANTED, SECRET_NOT_GRANTED};
 use crate::caller::grant_allows;
-use crate::failures::{GRANTS_BUSY, shown};
-use crate::grants::{Asked, Waits, in_quotes};
-use crate::processes::before_builds::wanted;
+use crate::failures::{GRANTS_BUSY, MxvFailure, shown};
+use crate::grants::Asked;
 use crate::question::seen;
-
-/// The command that a person runs to grant what units ask for: the `mxv up`
-/// or `mxv restart` of the caller.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Start<'a> {
-    /// The units that the caller named, or none for all of them.
-    pub(crate) units: &'a [String],
-    /// Whether the caller ran `mxv restart`.
-    pub(crate) restart: bool,
-}
-
-/// What the units of a refused command need and no person granted.
-#[derive(Debug)]
-pub(crate) struct Lacking {
-    /// One short line for each thing that no person granted, as the question
-    /// prints them, which the message holds.
-    pub(crate) lines: Vec<String>,
-    /// One sentence for each unit that asks for more permissions, in plain
-    /// words.
-    pub(crate) asks: Vec<String>,
-    /// One text for each secret of the same units that no person approved
-    /// either, with the unit, the variable and where the value comes from.
-    pub(crate) secrets: Vec<String>,
-}
-
-impl RunFailure {
-    /// Returns the failure of the workspace `workspace`, whose units wait for
-    /// the permissions and secrets of `waits`, which no person granted.
-    /// `declined` says that
-    /// a person at a terminal answered something other than yes, and
-    /// `start` is the command that asks again. The person who declined read the
-    /// secrets in the question, so the failure names none then.
-    pub(crate) fn not_granted(
-        workspace: &str,
-        waits: &Waits,
-        declined: bool,
-        start: Start<'_>,
-    ) -> Self {
-        Self::PermissionsNotGranted {
-            workspace: workspace.to_owned(),
-            repository: waits.repository().to_owned(),
-            paths: waits.paths().to_vec(),
-            lacking: Box::new(Lacking {
-                lines: waits.lines(),
-                asks: waits.sentences(),
-                secrets: waits
-                    .secrets()
-                    .filter(|_| !declined)
-                    .map(|asked| format!("{} reads {}", asked.consumer, wanted(asked)))
-                    .collect(),
-            }),
-            declined,
-            units: start.units.to_vec(),
-            restart: start.restart,
-        }
-    }
-}
-
-/// Writes the message of [`RunFailure::PermissionsNotGranted`].
-pub(super) fn fmt_not_granted(
-    formatter: &mut fmt::Formatter<'_>,
-    repository: &str,
-    paths: &[PathBuf],
-    lacking: &Lacking,
-    declined: bool,
-) -> fmt::Result {
-    let repository = in_quotes(repository);
-    let paths: Vec<String> = paths.iter().map(|path| seen(path)).collect();
-    if declined {
-        write!(
-            formatter,
-            "the answer was not yes, so mxv granted nothing to the repository {repository} ({}) and started, stopped and ran nothing",
-            paths.join(", ")
-        )
-    } else {
-        write!(
-            formatter,
-            "the repository {repository} ({}) asks for access that only a person can grant, so mxv started, stopped and ran nothing: {}",
-            paths.join(", "),
-            crate::question::joined(&lacking.lines, "; ")
-        )
-    }
-}
 
 /// The workspaces that a run of `mxv grant` named, which its recovery runs
 /// again: every live workspace, or the named ones.
@@ -208,7 +124,7 @@ impl fmt::Display for GrantFailure {
                 path,
                 ..
             } => {
-                let (done, not) = parts(granted, left, first);
+                let (done, not) = parts(granted, left, *first);
                 write!(
                     formatter,
                     "another grant held the lock {} for the whole wait, so mxv granted {done} and not {not}",
@@ -278,6 +194,33 @@ impl Failure for GrantFailure {
     }
 }
 
+/// What a revoke is of.
+#[derive(Clone, Debug)]
+pub(crate) struct Revokee {
+    /// The name of the repository or of the workspace.
+    pub(crate) name: String,
+    /// Whether it is the workspace itself.
+    pub(crate) workspace: bool,
+}
+
+/// Returns `revokees` in words, or `none` when there are none.
+fn told(revokees: &[Revokee]) -> String {
+    let told = revokees.iter().map(|revokee| {
+        let kind = if revokee.workspace {
+            "the workspace "
+        } else {
+            ""
+        };
+        format!("{kind}{}", in_quotes(&revokee.name))
+    });
+    let told: Vec<String> = told.collect();
+    if told.is_empty() {
+        "none".to_owned()
+    } else {
+        told.join(", ")
+    }
+}
+
 /// A failure of `mxv revoke`.
 #[derive(Debug)]
 pub(crate) enum RevokeFailure {
@@ -296,6 +239,32 @@ pub(crate) enum RevokeFailure {
         /// recovery revokes.
         workspaces: Vec<String>,
     },
+    /// mxv could not open or remove a grant file, or take its lock, so a grant
+    /// file of the repositories left may be there. It removed every other file
+    /// that it could, of each repository.
+    Unfinished {
+        /// The first failure, which names its file.
+        error: Box<MxvFailure>,
+        /// The failures of other files, each of which names its file.
+        others: Vec<MxvFailure>,
+        /// The repositories, or workspaces, without any grant left.
+        revoked: Vec<Revokee>,
+        /// The repositories, or workspaces, that may still hold a grant.
+        left: Vec<Revokee>,
+        /// The named workspaces of the repositories left, which the
+        /// recovery revokes.
+        workspaces: Vec<String>,
+    },
+}
+
+/// Returns the call that revokes the grants of `workspaces`.
+fn revoke_again(workspaces: &[String]) -> Call {
+    let named = workspaces.iter();
+    named
+        .fold(Call::new(&["revoke"]), |call, name| {
+            call.value("workspaces", name)
+        })
+        .flag("yes")
 }
 
 impl fmt::Display for RevokeFailure {
@@ -313,29 +282,62 @@ impl fmt::Display for RevokeFailure {
                 joined(revoked),
                 joined(left)
             ),
+            Self::Unfinished {
+                error,
+                others,
+                revoked,
+                left,
+                ..
+            } => {
+                write!(formatter, "{error}")?;
+                for other in others {
+                    write!(formatter, "; {other}")?;
+                }
+                write!(
+                    formatter,
+                    "; mxv removed every grant file of {} that it could, but one or more may be left, so their revoke is not finished; repositories whose revoke is finished: {}",
+                    told(left),
+                    told(revoked)
+                )
+            }
         }
     }
 }
 
-impl std::error::Error for RevokeFailure {}
+impl std::error::Error for RevokeFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Busy { .. } => None,
+            Self::Unfinished { error, .. } => error.source(),
+        }
+    }
+}
 
 impl Failure for RevokeFailure {
     fn code(&self) -> Code<'_> {
         match self {
             Self::Busy { .. } => GRANTS_BUSY,
+            Self::Unfinished { error, .. } => error.code(),
+        }
+    }
+
+    fn causes(&self) -> Vec<String> {
+        match self {
+            Self::Busy { .. } => Vec::new(),
+            Self::Unfinished { error, others, .. } => {
+                let all = std::iter::once(&**error).chain(others);
+                all.flat_map(Failure::causes).collect()
+            }
         }
     }
 
     // A revoke grants nothing, so an agent may run it again.
     fn recovery(&self) -> Recovery {
         match self {
-            Self::Busy { workspaces, .. } => Recovery::Run(
-                workspaces
-                    .iter()
-                    .fold(Call::new(&["revoke"]), |call, name| {
-                        call.value("workspaces", name)
-                    })
-                    .flag("yes"),
+            Self::Busy { workspaces, .. } => Recovery::Run(revoke_again(workspaces)),
+            Self::Unfinished { workspaces, .. } => Recovery::after(
+                "let a person repair each file that the message names, or move it away",
+                Then::Run(revoke_again(workspaces)),
             ),
         }
     }
@@ -352,6 +354,20 @@ impl Failure for RevokeFailure {
                 Field::new("left", FieldValue::list(left.iter())),
                 Field::new("path", shown(path)),
             ],
+            Self::Unfinished {
+                error,
+                revoked,
+                left,
+                ..
+            } => {
+                let mut fields = error.fields();
+                let names = |of: &[Revokee]| -> Vec<String> {
+                    of.iter().map(|revokee| revokee.name.clone()).collect()
+                };
+                fields.push(Field::new("revoked", FieldValue::list(names(revoked))));
+                fields.push(Field::new("left", FieldValue::list(names(left))));
+                fields
+            }
         }
     }
 }

@@ -647,7 +647,7 @@
           }
         },
         "skipped": {
-          "description": "Each workspace left out, with why, such as a manifest that cannot\nbe read, and each task left out alone.",
+          "description": "Each workspace left out, with why, such as a manifest that cannot\nbe read, and each task and each repository's secrets left out alone.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Skipped"
@@ -773,7 +773,7 @@
       ]
     },
     "Skipped": {
-      "description": "A workspace, or one task of it, that `mxv grant` left out, and why.",
+      "description": "A workspace, or one task or one repository's secrets of it, that `mxv grant`\nleft out, and why.",
       "type": "object",
       "properties": {
         "workspace": {
@@ -781,7 +781,14 @@
           "type": "string"
         },
         "task": {
-          "description": "The task that was left out alone, because its secrets cannot be planned.\nWithout it, the whole workspace was left out.",
+          "description": "The task that was left out alone, because its secrets cannot be planned.\nWithout it and `repository`, the whole workspace was left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "description": "The repository, or the workspace itself, whose secrets alone were left\nout, because its secret grant file cannot be read.",
           "type": [
             "string",
             "null"
