@@ -65,11 +65,11 @@ after they sign in. Only a person approves checks, at a terminal.
 
 ## Finish with a workspace
 
-`mxv archive NAME` finishes a workspace. `mxv restore NAME` brings back all
-but build output. It asks when more would go or a unit runs: run
-`mxv down -w NAME`, then `--dry-run`, and ask about a loss.
-`--yes` also deletes browser-test output. If it stops, run it again.
-Use `mxv remove NAME` only for work to throw away.
+Run `mxv down -w NAME && mxv archive NAME`, with no dry run first.
+`mxv restore NAME` brings back all but build output. When more would go, the
+archive changes nothing and asks: `--dry-run` then names it. Run it with `--yes`
+if that is only browser-test output, else ask the person.
+If it stops, run it again. Use `mxv remove NAME` only for work to throw away.
 
 ## Run heavy jobs through deadband
 
