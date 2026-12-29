@@ -82,13 +82,15 @@ impl Runs {
     /// When an app dropped the database of its own service with `createdb`
     /// and created it again, `up` provisions once more, which repairs it.
     ///
-    /// phase starts each unit after the units it depends on are ready, and
-    /// leaves one that already runs alone. A host process with a readiness
+    /// phase starts each unit after the units it depends on are ready, starts
+    /// units that do not depend on each other together, and leaves one that
+    /// already runs alone. A host process with a readiness
     /// check counts as ready when the check passes within its timeout, and
     /// one without counts as ready once it has run for phase's start grace.
-    /// When a unit fails, `up` stops the units that it started before it,
-    /// so either every selected unit runs or this run leaves none of its
-    /// own running.
+    /// When a unit fails, `up` stops the units that it started from nothing,
+    /// also those that are not ready yet, so either every selected unit runs
+    /// or this run leaves none of its own running. A unit that `up` restarted
+    /// keeps running.
     ///
     /// # Errors
     ///

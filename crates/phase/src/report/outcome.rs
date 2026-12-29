@@ -11,13 +11,18 @@ use crate::record::{DockerCause, DockerContext};
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum AppOutcome {
-    /// phase started the app, and every process is ready.
+    /// phase started the app from nothing. Every process is ready, unless
+    /// another app of the report failed to start. phase waits for no app
+    /// after a failure, so an app that was still starting then has this
+    /// outcome too, and keeps running until the host program stops it.
     Started,
     /// The app was already running with the same inputs, so phase left it
     /// alone.
     AlreadyRunning,
     /// phase restarted the app, because its inputs changed or `restart`
-    /// asked for it.
+    /// asked for it. Like a started app, it may not be ready yet when
+    /// another app of the report failed to start, and the next `up` then
+    /// waits for it.
     Restarted,
     /// phase did not start the app because an app it depends on did not
     /// start, or because another app failed to start.

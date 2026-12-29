@@ -5,6 +5,23 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- `mxv up` and `mxv restart` start units that do not depend on each other
+  together, and wait for all of them at the same time. Until now they waited
+  until one unit was ready before they started the next, also when neither
+  depended on the other. Containers still start one at a time.
+  - A unit that needs a migration must list the migration's unit in
+    `depends_on`. Without it, the unit can now start before the migration has
+    finished, where the order of the names could hide that before. The same
+    holds for two units that write the same file when they start.
+  - A process that needs a container must list it in `depends_on`, because
+    processes now start before containers.
+  - When a unit fails, mxv also stops the units that it started and that were
+    not ready yet. A running unit that `mxv up` replaced, because its part of
+    the manifest changed, keeps running, and the next `mxv up` waits until that
+    unit is ready.
+
 ## [0.27.1] - 2026-12-29
 
 ### Changed

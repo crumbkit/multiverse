@@ -17,6 +17,7 @@ use crate::engine::keeper::AppEnd;
 use crate::engine::run::Op;
 use crate::engine::run::start_process::Step;
 use crate::engine::run::stop::target_of;
+use crate::engine::run::waiting::Waiting;
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
 use crate::plan::probe::ProbeCheck;
@@ -114,7 +115,15 @@ impl Op<'_, '_> {
         // records the end itself once this operation releases the lock, as
         // the `recorded_end` module says.
         let end = AppEnd::default();
-        let step = self.await_ready(app, process, &target, environment.as_ref(), end, lines);
+        let mut waiting = Waiting::new(
+            app,
+            process,
+            target.clone(),
+            environment,
+            (end, lines),
+            self.engine.settings.start_grace,
+        );
+        let step = self.wait_for(&mut waiting);
         if target.host.is_none() && matches!(step, Step::Failed(StartProblem::Exited { .. })) {
             return Ok(None);
         }

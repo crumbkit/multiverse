@@ -22,13 +22,30 @@ pub(crate) fn pause(interval: Duration) {
     thread::sleep(interval);
 }
 
-/// Returns the current time, against which a poll checks its deadline.
+/// Returns the current time, against which a poll checks its deadline. A
+/// test can move it ahead with [`skip`].
 #[expect(
     clippy::disallowed_methods,
     reason = "crates/phase/src/clock.rs is the clock owner, and it reads the time (BASE-5)"
 )]
 pub(crate) fn now() -> Instant {
-    Instant::now()
+    let now = Instant::now();
+    #[cfg(test)]
+    let now = now + SKIPPED.get();
+    now
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// How far [`now`] lies ahead of the real time on this thread.
+    static SKIPPED: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Moves [`now`] ahead by `by` on the calling thread, so a test of a long
+/// wait needs no pause.
+#[cfg(test)]
+pub(crate) fn skip(by: Duration) {
+    SKIPPED.set(SKIPPED.get() + by);
 }
 
 /// The furthest a deadline lies ahead, which stands in for a wait too long

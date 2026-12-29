@@ -3,13 +3,13 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use tempfile::TempDir;
@@ -20,8 +20,9 @@ mod creating;
 mod drift;
 mod oneshot;
 mod pending;
+mod together;
 use crate::cancel::Cancel;
-use crate::clock::now;
+use crate::clock::{now, skip};
 use crate::engine::containers::{
     Before, ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart, ContainerStop,
     ContainerStopped, ContainersStarted, Rewritten, StartedContainer,
@@ -114,6 +115,12 @@ struct HostState {
     leaderless: BTreeSet<u32>,
     /// The log lines that each log file's follower hands over, by file name.
     logs: BTreeMap<String, Vec<String>>,
+    /// What hands a further line to the newest follower of each log file, by
+    /// file name.
+    followers: BTreeMap<String, Sender<String>>,
+    /// The line that the launch of an `app/process` writes to a log file, as
+    /// the launched name, the file name and the line.
+    lines_at_launch: Vec<(String, String, String)>,
     /// How many looks at a process from now find every process that runs
     /// now still running, and the pids that are gone after them, or `None`
     /// when a look ends nothing.
@@ -194,6 +201,16 @@ impl FakeHost {
         self.state.borrow_mut().cancels_at_launch = Some((name.to_owned(), cancel.clone()));
     }
 
+    /// Has the launch of `launched` write `line` to the log of `writer`,
+    /// both named as `app/process`.
+    fn launch_writes(&self, launched: &str, writer: &str, line: &str) {
+        self.state.borrow_mut().lines_at_launch.push((
+            launched.to_owned(),
+            format!("{}.log", writer.replace('/', ".")),
+            line.to_owned(),
+        ));
+    }
+
     fn ends(&self, name: &str) {
         self.state.borrow_mut().ends.insert(name.to_owned());
     }
@@ -237,6 +254,14 @@ impl HostRunner for FakeHost {
         }
         state.launches.push(name.clone());
         event(format!("host start {name}"));
+        for (launched, file, line) in &state.lines_at_launch {
+            if *launched == name
+                && let Some(follower) = state.followers.get(file)
+            {
+                // The follower is gone once its process is ready.
+                let _ = follower.send(line.clone());
+            }
+        }
         state
             .specs
             .push(serde_json::to_string(launch.spec).unwrap());
@@ -356,13 +381,14 @@ impl HostRunner for FakeHost {
             follows.send(()).unwrap();
         }
         let name = log.file_name().unwrap().to_string_lossy().into_owned();
-        let lines = self
-            .state
-            .borrow_mut()
-            .logs
-            .remove(&name)
-            .unwrap_or_default();
-        Ok(Box::new(FakeLines(Some(lines))))
+        let mut state = self.state.borrow_mut();
+        let lines = state.logs.remove(&name).unwrap_or_default();
+        let (follower, later) = channel();
+        state.followers.insert(name, follower);
+        Ok(Box::new(FakeLines {
+            first: lines,
+            later,
+        }))
     }
 
     fn listener(&self, group: u32, port: u16) -> Result<Option<Holder>, PhaseError> {
@@ -412,12 +438,19 @@ fn set_mode(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// Log lines that a follower hands over on its first call.
-struct FakeLines(Option<Vec<String>>);
+/// Log lines that a follower hands over.
+struct FakeLines {
+    /// The lines that it hands over on its first call.
+    first: Vec<String>,
+    /// The lines that launches write later.
+    later: Receiver<String>,
+}
 
 impl LogLines for FakeLines {
     fn new_lines(&mut self) -> io::Result<Vec<String>> {
-        Ok(self.0.take().unwrap_or_default())
+        let mut lines = std::mem::take(&mut self.first);
+        lines.extend(self.later.try_iter());
+        Ok(lines)
     }
 }
 
@@ -464,6 +497,8 @@ struct FakeContainers {
     /// How a start ends after it creates every container, or `None` when
     /// every container becomes ready.
     start_ending: RefCell<Option<StartEnding>>,
+    /// How long each start takes on the clock of the test.
+    start_takes: Cell<Duration>,
     /// The processes whose containers each stop was asked for, in order.
     stop_order: RefCell<Vec<String>>,
     /// How the rewrite of the secret files of each `app/process` container
@@ -576,6 +611,7 @@ impl ContainerRunner for FakeContainers {
             started.failure = Some(docker_refused());
             return started;
         }
+        skip(self.start_takes.get());
         self.started.borrow_mut().push(start.app.name.to_string());
         for process in start.processes {
             event(format!("container start {}/{process}", start.app.name));

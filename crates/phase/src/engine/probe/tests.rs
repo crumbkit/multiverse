@@ -533,7 +533,7 @@ fn a_log_check_passes_once_a_line_matches_and_on_every_later_attempt() {
         Ok(vec![]),
     ]);
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("^ready$").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("^ready$").unwrap()),
         lines: &mut lines,
     };
     let timeout = Duration::from_secs(1);
@@ -549,7 +549,7 @@ fn a_log_check_passes_once_a_line_matches_and_on_every_later_attempt() {
 fn a_log_check_fails_when_the_log_cannot_be_read() {
     let mut lines = Batches::of(vec![Err(io::Error::from(io::ErrorKind::PermissionDenied))]);
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("ready").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("ready").unwrap()),
         lines: &mut lines,
     };
     assert_eq!(
@@ -704,7 +704,7 @@ fn a_liveness_wait_with_a_matched_log_keeps_its_period() {
     let mut probe = quick(ProbeCheck::log("ready".to_owned()));
     probe.period = Duration::from_millis(100);
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("ready").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("ready").unwrap()),
         lines: &mut lines,
     };
     let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -734,7 +734,7 @@ fn a_readiness_wait_attempts_a_log_check_as_soon_as_a_matching_line_arrives() {
     let mut probe = quick(ProbeCheck::log("ready".to_owned()));
     probe.period = Duration::from_secs(60);
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("ready").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("ready").unwrap()),
         lines: &mut lines,
     };
     let started = Instant::now();
@@ -1139,7 +1139,7 @@ fn a_process_that_logs_its_ready_line_and_ends_counts_as_ready() {
     let mut lines = Batches::of(vec![Ok(vec!["ready"])]);
     let probe = quick(ProbeCheck::log("ready".to_owned()));
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("ready").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("ready").unwrap()),
         lines: &mut lines,
     };
     let outcome = wait(
@@ -1158,7 +1158,7 @@ fn a_readiness_wait_makes_one_last_attempt_when_a_matching_line_arrives_at_its_d
     let mut lines = Batches::of(vec![Ok(vec!["ready"])]);
     let probe = quick(ProbeCheck::log("ready".to_owned()));
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("ready").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("ready").unwrap()),
         lines: &mut lines,
     };
     let outcome = wait(
@@ -1177,7 +1177,7 @@ fn a_readiness_wait_without_a_matching_line_at_its_deadline_is_not_ready() {
     let mut lines = Batches::of(vec![Ok(vec!["starting"])]);
     let probe = quick(ProbeCheck::log("ready".to_owned()));
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("ready").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("ready").unwrap()),
         lines: &mut lines,
     };
     let outcome = wait(
@@ -1198,7 +1198,7 @@ fn a_matched_log_reaches_the_success_threshold_without_waiting_an_interval() {
     probe.period = Duration::from_secs(60);
     probe.success_threshold = NonZeroU32::new(3).unwrap();
     let mut check = Check::Log {
-        watch: LogWatch::new(LogPattern::new("ready").unwrap()),
+        watch: &mut LogWatch::new(LogPattern::new("ready").unwrap()),
         lines: &mut lines,
     };
     let started = Instant::now();

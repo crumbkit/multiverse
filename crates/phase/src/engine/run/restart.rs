@@ -11,10 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::clock::now;
 use crate::engine::run::oneshot::{Rerun, completed_targets};
 use crate::engine::run::order::Chosen;
+use crate::engine::run::starting::{AppStep, Fresh};
 use crate::engine::run::stop::{self, Stopped, Target};
-use crate::engine::run::up::AppStep;
 use crate::engine::run::{Op, StopsByApp};
-use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
 use crate::plan::RunnerKind;
@@ -54,8 +53,7 @@ impl Op<'_, '_> {
                 running.push((choice, targets));
             }
         }
-        let mut fresh: BTreeMap<AppName, BTreeMap<ProcessName, Box<dyn AppliedEnvironment>>> =
-            BTreeMap::new();
+        let mut fresh: BTreeMap<AppName, Fresh> = BTreeMap::new();
         for (choice, targets) in &running {
             for target in targets {
                 let Some(process) = choice
@@ -126,7 +124,7 @@ impl Op<'_, '_> {
         &mut self,
         choice: &Chosen<'_>,
         targets: &[Target],
-        fresh: Option<BTreeMap<ProcessName, Box<dyn AppliedEnvironment>>>,
+        fresh: Option<Fresh>,
     ) -> Result<AppReport, PhaseError> {
         let name = choice.app.name.clone();
         let mut notes = Vec::new();
@@ -154,9 +152,8 @@ impl Op<'_, '_> {
                 .filter(|process| only.contains(&process.name))
                 .collect(),
         };
-        let mut fresh = fresh.unwrap_or_default();
         let mark = self.started.len();
-        let step = self.start_app(&again, Some(&mut fresh), Rerun::Always)?;
+        let step = self.start_app(&again, fresh.unwrap_or_default(), Rerun::Always)?;
         Ok(match step {
             AppStep::Done(
                 AppOutcome::Started | AppOutcome::Restarted | AppOutcome::AlreadyRunning,

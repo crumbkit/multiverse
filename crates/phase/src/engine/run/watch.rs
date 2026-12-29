@@ -3,18 +3,20 @@
 use std::time::Instant;
 
 use crate::cancel::Cancel;
-use crate::clock::{POLL_INTERVAL, now, pause};
+use crate::clock::now;
 use crate::engine::probe::{Check, HostExec, LogLines, LogWatch, Outcome};
 use crate::error::PhaseError;
 use crate::plan::probe::{HttpStatus, LogPattern, ProbeCheck};
 use crate::plan::{AppPlan, ProcessPlan};
 
-/// Returns the check of `probe` against `process` of `app`.
+/// Returns the check of `probe` against `process` of `app`. `log` keeps the
+/// watch of a log probe from one check to the next.
 pub(super) fn check<'a>(
     app: &AppPlan,
     process: &ProcessPlan,
     probe: &'a ProbeCheck,
     exec: &'a HostExec<'a>,
+    log: &'a mut Option<LogWatch>,
     lines: &'a mut dyn LogLines,
 ) -> Result<Check<'a>, PhaseError> {
     let unusable = |reason: String| PhaseError::ProcessUnstartable {
@@ -40,29 +42,34 @@ pub(super) fn check<'a>(
             port: port(Some(name))?,
         },
         ProbeCheck::Command { run } => Check::Command { run, exec },
-        ProbeCheck::Log { pattern } => Check::Log {
-            watch: LogWatch::new(
-                LogPattern::new(pattern).map_err(|error| unusable(error.to_string()))?,
-            ),
-            lines,
-        },
+        ProbeCheck::Log { pattern } => {
+            let watch = match log.take() {
+                Some(watch) => watch,
+                None => LogWatch::new(
+                    LogPattern::new(pattern).map_err(|error| unusable(error.to_string()))?,
+                ),
+            };
+            Check::Log {
+                watch: log.insert(watch),
+                lines,
+            }
+        }
     })
 }
 
-/// Watches a process that has no readiness probe until `until`, and
-/// returns [`Outcome::Ended`] when it ends first.
-pub(super) fn watch(until: Instant, ended: &mut dyn FnMut() -> bool, cancel: &Cancel) -> Outcome {
-    loop {
-        if cancel.is_cancelled() {
-            return Outcome::Cancelled;
-        }
-        if ended() {
-            return Outcome::Ended;
-        }
-        let left = until.saturating_duration_since(now());
-        if left.is_zero() {
-            return Outcome::Ready;
-        }
-        pause(POLL_INTERVAL.min(left));
+/// Looks once at a process that has no readiness probe, and returns
+/// [`Outcome::Ended`] when it has ended, [`Outcome::Ready`] once `until` has
+/// passed, and `None` before that.
+pub(super) fn watch(
+    until: Instant,
+    ended: &mut dyn FnMut() -> bool,
+    cancel: &Cancel,
+) -> Option<Outcome> {
+    if cancel.is_cancelled() {
+        return Some(Outcome::Cancelled);
     }
+    if ended() {
+        return Some(Outcome::Ended);
+    }
+    (now() >= until).then_some(Outcome::Ready)
 }
