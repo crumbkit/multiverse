@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
 use crate::plan::{AppPlan, Plan, ProcessPlan};
-use crate::record::run::RunRecord;
+use crate::record::run::{AppEntry, RunRecord};
 use crate::select::Selection;
 
 /// The processes of one app that an operation acts on, in dependency
@@ -184,4 +184,57 @@ pub(super) fn stopping_order(record: &RunRecord) -> Vec<AppName> {
     }
     order.reverse();
     order
+}
+
+/// Returns, for each position of `apps`, the earlier positions that have to
+/// stop before it. `apps` holds the app of each unit that an operation
+/// stops, in the order of [`stopping_order`] or in the reverse order of the
+/// starts, and a unit is one process or the containers of one app.
+///
+/// A unit waits for the earlier units of its own app, because the record
+/// does not say which process of an app needs which, and for those of each
+/// app that depends on its app, directly or through other apps, also apps
+/// that the operation does not stop. The record may lack an app in its list,
+/// as in a record of an earlier phase. Nothing says what such an app needs,
+/// so its units and the others wait for each other in the order of `apps`.
+/// A unit waits only for earlier ones, so a cycle in the record keeps no
+/// unit from stopping.
+pub(super) fn stops_after(record: Option<&RunRecord>, apps: &[&AppName]) -> Vec<Vec<usize>> {
+    let listed = record.map_or(&[][..], |record| &record.apps);
+    let known = |app: &AppName| listed.iter().any(|entry| &entry.name == app);
+    apps.iter()
+        .enumerate()
+        .map(|(at, app)| {
+            apps.iter()
+                .take(at)
+                .enumerate()
+                .filter(|(_, earlier)| {
+                    *earlier == app || !known(earlier) || !known(app) || needs(listed, earlier, app)
+                })
+                .map(|(earlier, _)| earlier)
+                .collect()
+        })
+        .collect()
+}
+
+/// Reports whether `app` depends on `other`, directly or through other apps
+/// of `listed`.
+fn needs(listed: &[AppEntry], app: &AppName, other: &AppName) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut queue = vec![app];
+    while let Some(next) = queue.pop() {
+        for depend in listed
+            .iter()
+            .filter(|entry| &entry.name == next)
+            .flat_map(|entry| &entry.depends)
+        {
+            if depend == other {
+                return true;
+            }
+            if seen.insert(depend) {
+                queue.push(depend);
+            }
+        }
+    }
+    false
 }

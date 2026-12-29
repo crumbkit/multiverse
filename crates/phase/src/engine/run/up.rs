@@ -283,8 +283,8 @@ impl Op<'_, '_> {
         Ok(planned)
     }
 
-    /// Stops everything this operation started, the last start first, and
-    /// returns the report of a cancelled operation in the order of `apps`.
+    /// Stops everything this operation started, as [`Op::stop_since`] says,
+    /// and returns the report of a cancelled operation in the order of `apps`.
     /// The apps that were started or starting are reported as stopped, and
     /// the apps that `up` did not reach did not start. Each report keeps the
     /// notes its app collected while it started.

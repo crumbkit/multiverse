@@ -6,22 +6,25 @@ use std::time::{Duration, Instant};
 use rustix::process::Signal;
 
 use super::{Identity, Processes, identify, signallable, vouched};
-use crate::clock::{POLL_INTERVAL, now, pause};
-use crate::engine::host::{HostStop, HostStopped};
+use crate::clock::now;
+use crate::engine::host::{HostStop, HostStopped, HostStopping};
 use crate::error::PhaseError;
 use crate::record::run::HostProcess;
 
-/// Stops the keeper and the app of `stop` through `processes`, as
-/// [`HostStop`] describes, and gives up the first wait at `deadline`. The
-/// app's grace and kill wait count from the signal that `stop_host` sends
-/// it, so an app whose keeper ends late still has its whole grace, up to
-/// `deadline`. After `KILL`, it waits the kill wait even when `deadline` has
-/// passed, so it returns by `deadline` plus the kill wait. A wait that does
-/// not fit in an [`Instant`] ends at `deadline`.
+/// Begins the stop of the keeper and the app of `stop` through `processes`,
+/// as [`HostStop`] describes, and sends the first signal. Each look at the
+/// returned stop goes on with it and never waits.
 ///
-/// A recorded pid or group of 0 or 1 makes it signal nothing and report
-/// [`HostStopped::NotOurs`]. A group whose leader has gone counts as ours
-/// only when [`vouched`] or [`settle`] proves it. Otherwise `stop_host`
+/// The stop gives up its first wait at `deadline`. The app's grace and kill
+/// wait count from the signal that the stop sends it, so an app whose keeper
+/// ends late still has its whole grace, up to `deadline`. After `KILL`, the
+/// stop waits the kill wait even when `deadline` has passed, so a caller
+/// that keeps looking has the end by `deadline` plus the kill wait. A wait
+/// that does not fit in an [`Instant`] ends at `deadline`.
+///
+/// A recorded pid or group of 0 or 1 makes the stop signal nothing and
+/// report [`HostStopped::NotOurs`]. A group whose leader has gone counts as
+/// ours only when [`vouched`] or [`settle`] proves it. Otherwise the stop
 /// signals nothing and reports [`HostStopped::GroupUnverified`]. It reaps
 /// each process when it is an ended child of this process, so a keeper
 /// that this process started is not kept as a zombie.
@@ -30,84 +33,154 @@ use crate::record::run::HostProcess;
 ///
 /// Returns [`PhaseError::ProcessTable`] when the process table cannot be
 /// read or a signal cannot be sent.
-pub(crate) fn stop_host(
-    processes: &dyn Processes,
-    stop: &HostStop<'_>,
+pub(crate) fn begin_stop<'a>(
+    processes: &'a dyn Processes,
+    stop: HostStop<'a>,
     deadline: Instant,
-) -> Result<HostStopped, PhaseError> {
-    let look = |host: Option<&HostProcess>| -> Result<Identity, PhaseError> {
-        match host {
-            Some(host) => {
-                processes.reap(host.pid);
-                identify(processes, host)
-            }
-            None => Ok(Identity::Gone),
-        }
-    };
+) -> Result<Box<dyn HostStopping + 'a>, PhaseError> {
+    let over = |how| Ok(Box::new(Over(how)) as Box<dyn HostStopping>);
     if [stop.keeper, stop.app]
         .into_iter()
         .flatten()
         .any(|host| !signallable(host))
     {
-        return Ok(HostStopped::NotOurs);
+        return over(HostStopped::NotOurs);
     }
-    let keeper = look(stop.keeper)?;
-    let app = vouched(keeper, look(stop.app)?);
+    let keeper = look_at(processes, stop.keeper)?;
+    let app = vouched(keeper, look_at(processes, stop.app)?);
     if keeper != Identity::Ours && app != Identity::Ours {
-        return Ok(ended(stop, keeper, app).unwrap_or(HostStopped::AlreadyGone));
+        return over(ended(&stop, keeper, app).unwrap_or(HostStopped::AlreadyGone));
     }
-    let signal = stop.signal.signal();
-    let mut app_signalled = false;
     if let (Some(host), Identity::Ours) = (stop.keeper, keeper) {
         processes.signal(host, Signal::TERM)?;
     }
-    let mut first = after(stop.grace.saturating_add(stop.kill_wait), deadline).min(deadline);
-    let (mut keeper, mut app) = (keeper, app);
-    loop {
-        keeper = settle(keeper, look(stop.keeper)?);
-        app = settle(app, vouched(keeper, look(stop.app)?));
-        if keeper != Identity::Ours && app != Identity::Ours {
-            return Ok(ended(stop, keeper, app).unwrap_or(HostStopped::Stopped));
-        }
-        if keeper != Identity::Ours && !app_signalled {
-            if let Some(host) = stop.app.filter(|_| app == Identity::Ours) {
-                processes.signal(host, signal)?;
-                // The app has its whole grace from its own signal, so a
-                // keeper that ended late does not shorten it.
-                first = first
-                    .max(after(stop.grace.saturating_add(stop.kill_wait), deadline).min(deadline));
+    Ok(Box::new(Stopping {
+        processes,
+        stop,
+        deadline,
+        keeper,
+        app,
+        app_signalled: false,
+        wait: Wait::Asked(asked_until(&stop, deadline)),
+    }))
+}
+
+/// A stop that was over as soon as it began.
+struct Over(HostStopped);
+
+impl HostStopping for Over {
+    fn look(&mut self) -> Result<Option<HostStopped>, PhaseError> {
+        Ok(Some(self.0))
+    }
+}
+
+/// What a stop waits for, and until when.
+#[derive(Clone, Copy)]
+enum Wait {
+    /// The keeper and the app were asked to stop.
+    Asked(Instant),
+    /// What was left of them was sent `KILL`.
+    Killed(Instant),
+}
+
+/// A stop in progress.
+struct Stopping<'a> {
+    /// The process table.
+    processes: &'a dyn Processes,
+    /// What to stop, and how.
+    stop: HostStop<'a>,
+    /// When the first wait ends at the latest.
+    deadline: Instant,
+    /// What the keeper was at the last look.
+    keeper: Identity,
+    /// What the app was at the last look.
+    app: Identity,
+    /// Whether the keeper was gone at a look, at which the stop signalled
+    /// the app itself when there was one left.
+    app_signalled: bool,
+    /// What the stop waits for.
+    wait: Wait,
+}
+
+impl HostStopping for Stopping<'_> {
+    fn look(&mut self) -> Result<Option<HostStopped>, PhaseError> {
+        loop {
+            self.keeper = settle(self.keeper, look_at(self.processes, self.stop.keeper)?);
+            let app = look_at(self.processes, self.stop.app)?;
+            self.app = settle(self.app, vouched(self.keeper, app));
+            if self.keeper != Identity::Ours && self.app != Identity::Ours {
+                let how = ended(&self.stop, self.keeper, self.app);
+                return Ok(Some(how.unwrap_or(HostStopped::Stopped)));
             }
-            app_signalled = true;
+            match self.wait {
+                Wait::Asked(until) => {
+                    let until = self.ask_app(until)?;
+                    self.wait = Wait::Asked(until);
+                    if now() < until {
+                        return Ok(None);
+                    }
+                    self.kill()?;
+                    self.wait = Wait::Killed(after(self.stop.kill_wait, self.deadline));
+                }
+                Wait::Killed(until) if now() < until => return Ok(None),
+                Wait::Killed(_) => {
+                    let left = if self.app == Identity::Ours {
+                        self.stop.app
+                    } else {
+                        self.stop.keeper
+                    };
+                    return Ok(Some(HostStopped::Unstoppable {
+                        group: left.map_or(0, |host| host.group),
+                    }));
+                }
+            }
         }
-        if now() >= first {
-            break;
-        }
-        pause(POLL_INTERVAL);
     }
-    for (host, identity) in [(stop.keeper, keeper), (stop.app, app)] {
-        if let (Some(host), Identity::Ours) = (host, identity) {
-            processes.signal(host, Signal::KILL)?;
+}
+
+impl Stopping<'_> {
+    /// Sends the app its stop signal once the keeper is gone, and returns
+    /// when the wait that ends at `until` ends now. The app has its whole
+    /// grace from its own signal, so a keeper that ended late does not
+    /// shorten it.
+    fn ask_app(&mut self, until: Instant) -> Result<Instant, PhaseError> {
+        if self.keeper == Identity::Ours || self.app_signalled {
+            return Ok(until);
         }
+        self.app_signalled = true;
+        let Some(host) = self.stop.app.filter(|_| self.app == Identity::Ours) else {
+            return Ok(until);
+        };
+        self.processes.signal(host, self.stop.signal.signal())?;
+        Ok(until.max(asked_until(&self.stop, self.deadline)))
     }
-    let last = after(stop.kill_wait, deadline);
-    loop {
-        keeper = settle(keeper, look(stop.keeper)?);
-        app = settle(app, vouched(keeper, look(stop.app)?));
-        if keeper != Identity::Ours && app != Identity::Ours {
-            return Ok(ended(stop, keeper, app).unwrap_or(HostStopped::Stopped));
+
+    /// Sends `KILL` to what is left of the keeper and the app.
+    fn kill(&self) -> Result<(), PhaseError> {
+        for (host, identity) in [(self.stop.keeper, self.keeper), (self.stop.app, self.app)] {
+            if let (Some(host), Identity::Ours) = (host, identity) {
+                self.processes.signal(host, Signal::KILL)?;
+            }
         }
-        if now() >= last {
-            let left = if app == Identity::Ours {
-                stop.app
-            } else {
-                stop.keeper
-            };
-            return Ok(HostStopped::Unstoppable {
-                group: left.map_or(0, |host| host.group),
-            });
-        }
-        pause(POLL_INTERVAL);
+        Ok(())
     }
+}
+
+/// Returns what the recorded process `host` is now, after reaping it when it
+/// is an ended child of this process. A missing one is gone.
+fn look_at(processes: &dyn Processes, host: Option<&HostProcess>) -> Result<Identity, PhaseError> {
+    match host {
+        Some(host) => {
+            processes.reap(host.pid);
+            identify(processes, host)
+        }
+        None => Ok(Identity::Gone),
+    }
+}
+
+/// Returns when the wait for a signal of `stop` that is sent now ends.
+fn asked_until(stop: &HostStop<'_>, deadline: Instant) -> Instant {
+    after(stop.grace.saturating_add(stop.kill_wait), deadline).min(deadline)
 }
 
 /// Returns the time `wait` from now, or `deadline` when that does not fit

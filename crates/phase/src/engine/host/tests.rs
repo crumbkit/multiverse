@@ -13,7 +13,7 @@ use rustix::process::Signal;
 use super::follow::{LogFollower, MOST_FOLLOW_BYTES};
 use super::listen::{listening_inodes, socket_descriptors, socket_listens_on};
 use super::{Holder, HostRunner as _, HostStop, HostStopped, listen_holder};
-use crate::clock::now;
+use crate::clock::{now, skip};
 use crate::engine::probe::LogLines as _;
 use crate::plan::restart::StopSignal;
 use crate::record::process::{Identity, Processes as _, Start, System};
@@ -385,6 +385,59 @@ fn a_grace_and_kill_wait_too_long_for_an_instant_stop_at_the_deadline_without_pa
 }
 
 #[test]
+fn two_stops_in_progress_each_give_the_whole_grace_from_their_own_signal() {
+    let processes =
+        FakeProcesses::default()
+            .with(200, Start::At(2), None)
+            .with(300, Start::At(3), None);
+    let (first, second) = (host_at(200, 2), host_at(300, 3));
+    let (grace, kill_wait) = (Duration::from_secs(100), Duration::from_secs(10));
+    let deadline = now() + Duration::from_secs(1000);
+    let mut early = processes
+        .begin_stop(app_stop(&first, grace, kill_wait), deadline)
+        .unwrap();
+    assert_eq!(early.look().unwrap(), None);
+    skip(Duration::from_secs(60));
+    let mut late = processes
+        .begin_stop(app_stop(&second, grace, kill_wait), deadline)
+        .unwrap();
+    assert_eq!(late.look().unwrap(), None);
+
+    skip(Duration::from_secs(60));
+    assert_eq!(early.look().unwrap(), None);
+    assert_eq!(late.look().unwrap(), None);
+    let asked = [(200, Signal::TERM), (300, Signal::TERM)];
+    assert_eq!(
+        *processes.signals.borrow(),
+        [&asked[..], &[(200, Signal::KILL)]].concat()
+    );
+
+    // The first one survives KILL, and the second is killed after it.
+    skip(Duration::from_secs(60));
+    assert_eq!(
+        early.look().unwrap(),
+        Some(HostStopped::Unstoppable { group: 200 })
+    );
+    assert_eq!(late.look().unwrap(), None);
+    assert_eq!(processes.signals.borrow()[3..], [(300, Signal::KILL)]);
+}
+
+#[test]
+fn a_late_look_reports_a_process_that_ended_meanwhile_as_stopped_and_sends_no_kill() {
+    let processes = FakeProcesses::default().with(200, Start::At(2), None);
+    let app = host_at(200, 2);
+    let mut stopping = processes
+        .begin_stop(stop(None, Some(&app)), now() + Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(stopping.look().unwrap(), None);
+    processes.processes.borrow_mut().clear();
+    skip(Duration::from_secs(60));
+
+    assert_eq!(stopping.look().unwrap(), Some(HostStopped::Stopped));
+    assert_eq!(*processes.signals.borrow(), [(200, Signal::TERM)]);
+}
+
+#[test]
 fn stopping_leaves_a_process_that_phase_may_not_read_and_reports_it_as_not_ours() {
     let processes = FakeProcesses::default().with(200, Start::Unreadable, Some(Signal::TERM));
     let app = host_at(200, 2);
@@ -578,7 +631,10 @@ impl crate::record::process::Processes for NoSignals {
 /// Stops `stop` through the real process table without signalling, and
 /// returns how the stop ended.
 fn stop_unsignalled(stop: &HostStop<'_>) -> HostStopped {
-    crate::record::process::stop_host(&NoSignals, stop, now() + Duration::from_secs(5)).unwrap()
+    let deadline = now() + Duration::from_secs(5);
+    let mut stopping = crate::record::process::begin_stop(&NoSignals, *stop, deadline).unwrap();
+    // `NoSignals` panics at a signal, so the stop ends at its first look.
+    stopping.look().unwrap().unwrap()
 }
 
 /// A shell loop that waits in short sleeps until a signal's trap ends it.

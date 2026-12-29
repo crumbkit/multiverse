@@ -1,9 +1,10 @@
-//! `down`, and the choice of what it and `restart` stop. The `target` module
-//! makes each stop, those of `up` too.
+//! `down`, and the choice of what it and `restart` stop. The `together`
+//! module makes the stops, those of `up` too, and says which overlap.
 //!
 //! `down` reads what to stop from the run record alone, so it needs no
-//! plan. It stops the selected apps in the reverse of their dependency
-//! order, and the processes of each app in the reverse of their start
+//! plan. It stops each selected app before the apps that it depends on, and
+//! apps that do not depend on each other at the same time. It stops the
+//! processes of one app one after another, in the reverse of their start
 //! order. It treats a keeper and its process as one pair, which may still
 //! run while either entry is not `stopped`: a keeper that waits to restart
 //! its app has recorded the app as stopped while the keeper itself runs.
@@ -19,21 +20,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use crate::clock::now;
 use crate::engine::run::Engine;
 use crate::engine::run::order::stopping_order;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::ProcessPlan;
 use crate::record::process::Identity;
-use crate::record::run::{ContainerEntry, EntryState, HostEntry, ObjectKey, RunRecord};
+use crate::record::run::{EntryState, HostEntry, ObjectKey, RunRecord};
 use crate::record::store::{Journal, RunStore};
 use crate::report::{AppOutcome, AppReport, Report};
 use crate::select::Selection;
 
 mod target;
+mod together;
 
-pub(super) use target::{Stopped, Target, stop_containers, stop_target};
+pub(super) use target::{Stopped, Target, stop_containers};
+pub(super) use together::{AfterFailure, End, StopBy, Unit, stop_target, stop_together};
 
 /// Returns the target of the record's `keeper` and `process` entries of
 /// one host process, naming each one that is not stopped, or `None` when
@@ -143,6 +145,8 @@ pub(super) fn down(
             }
         }
     }
+    let mut chosen_apps = Vec::new();
+    let mut units = Vec::new();
     for app in &order {
         let only = match &wanted {
             None => None,
@@ -152,8 +156,33 @@ pub(super) fn down(
             },
         };
         let chosen = |process: &ProcessName| only.is_none_or(|only| only.contains(process));
-        let report = down_app(engine, &mut journal, &record, app, &chosen, deadline)?;
-        reports.push(report);
+        chosen_apps.push(app);
+        units.extend(app_units(&record, app, &chosen));
+    }
+    let ends = stop_together(
+        engine,
+        &mut journal,
+        &units,
+        StopBy::Deadline(deadline),
+        AfterFailure::Halt,
+    );
+    let mut stops: Vec<(&Unit, End)> = Vec::new();
+    for (unit, end) in units.iter().zip(ends) {
+        match end {
+            // A container that docker cannot stop fails its own app only.
+            Some(End {
+                how: Err(error), ..
+            }) if !matches!(unit, Unit::Containers(..)) => {
+                return Err(error);
+            }
+            Some(end) => stops.push((unit, end)),
+            None => {}
+        }
+    }
+    for app in chosen_apps {
+        let (own, others) = stops.into_iter().partition(|(unit, _)| unit.app() == app);
+        stops = others;
+        reports.push(app_report(app, own, deadline));
     }
     let keeps_an_exit = wanted.as_ref().is_some_and(|wanted| {
         journal
@@ -185,61 +214,50 @@ pub(super) fn forget_completion(
     let Some(record) = journal.record().cloned() else {
         return Ok(false);
     };
-    clear_completions(&mut journal, &record, app, &|_| true)
-}
-
-/// Clears the completion of each oneshot of `app` that `record` holds as
-/// completed and `chosen` accepts, and reports whether there was one.
-fn clear_completions(
-    journal: &mut Journal<'_>,
-    record: &RunRecord,
-    app: &AppName,
-    chosen: &dyn Fn(&ProcessName) -> bool,
-) -> Result<bool, PhaseError> {
     let mut any = false;
-    let completed = record
-        .processes
-        .iter()
-        .filter(|entry| &entry.app == app && chosen(&entry.process) && entry.completed.is_some());
-    for entry in completed {
-        any |= journal.clear_completion(&ObjectKey::Process(
-            entry.app.clone(),
-            entry.process.clone(),
-        ))?;
+    for key in completions(&record, app, &|_| true) {
+        any |= journal.clear_completion(&key)?;
     }
     Ok(any)
 }
 
-/// Stops the processes of `app` that `chosen` accepts, and reports what
-/// happened to the app.
-fn down_app(
-    engine: &Engine<'_>,
-    journal: &mut Journal<'_>,
+/// Returns the key of each oneshot of `app` that `record` holds as completed
+/// and `chosen` accepts.
+fn completions(
     record: &RunRecord,
     app: &AppName,
     chosen: &dyn Fn(&ProcessName) -> bool,
-    deadline: Instant,
-) -> Result<AppReport, PhaseError> {
-    let mut notes = Vec::new();
-    let mut any = false;
-    let mut left = false;
+) -> Vec<ObjectKey> {
+    record
+        .processes
+        .iter()
+        .filter(|entry| &entry.app == app && chosen(&entry.process) && entry.completed.is_some())
+        .map(|entry| ObjectKey::Process(entry.app.clone(), entry.process.clone()))
+        .collect()
+}
+
+/// Returns what stops the processes of `app` that `chosen` accepts, in
+/// order: its host processes, the last start first, the completions of its
+/// oneshots, and its containers.
+fn app_units(
+    record: &RunRecord,
+    app: &AppName,
+    chosen: &dyn Fn(&ProcessName) -> bool,
+) -> Vec<Unit> {
     let pairs = record.host_pairs();
     let targets = pairs.iter().rev().filter_map(|(keeper, process)| {
         let target = target_of(*keeper, *process)?;
         let live = keeper.is_some_and(HostEntry::live) || process.is_some_and(HostEntry::live);
         (&target.app == app && chosen(&target.process) && live).then_some(target)
     });
-    for target in targets {
-        if target.keeper.is_some() || target.host.is_some() {
-            any = true;
-        }
-        let stopped = stop_target(engine, journal, &target, deadline, &mut notes)?;
-        left |= stopped == Stopped::Left;
-    }
+    let mut units: Vec<Unit> = targets.map(Unit::Host).collect();
     // A completed oneshot runs nothing, and `down` forgets its completion,
     // so the next `up` runs it again.
-    any |= clear_completions(journal, record, app, chosen)?;
-    let containers: Vec<ContainerEntry> = record
+    let completed = completions(record, app, chosen);
+    if !completed.is_empty() {
+        units.push(Unit::Completions(app.clone(), completed));
+    }
+    let containers: Vec<_> = record
         .containers
         .iter()
         .filter(|entry| {
@@ -248,21 +266,36 @@ fn down_app(
         .cloned()
         .collect();
     if !containers.is_empty() {
-        any = true;
-        match stop_containers(engine, journal, app, &containers, deadline) {
-            Ok(all) => left |= !all,
-            Err(error) => {
-                return Ok(
-                    AppReport::new(app.clone(), AppOutcome::errored(&error)).with_notes(notes)
-                );
-            }
+        units.push(Unit::Containers(app.clone(), containers));
+    }
+    units
+}
+
+/// Returns the report of `app` from the ends of its `stops`.
+fn app_report(app: &AppName, stops: Vec<(&Unit, End)>, deadline: Instant) -> AppReport {
+    let mut notes = Vec::new();
+    let mut any = false;
+    let mut left = false;
+    let mut late = false;
+    let mut failure = None;
+    for (unit, end) in stops {
+        // A process that never started has nothing to stop.
+        any |= match unit {
+            Unit::Host(target) => target.keeper.is_some() || target.host.is_some(),
+            Unit::Completions(..) | Unit::Containers(..) => true,
+        };
+        late |= end.at >= deadline;
+        notes.extend(end.notes);
+        match end.how {
+            Ok(stopped) => left |= stopped == Stopped::Left,
+            Err(error) => failure = Some(AppOutcome::errored(&error)),
         }
     }
-    let outcome = match (any, left) {
-        (_, true) if now() >= deadline => AppOutcome::StopUncertain,
+    let outcome = failure.unwrap_or(match (any, left) {
+        (_, true) if late => AppOutcome::StopUncertain,
         (_, true) => AppOutcome::Left,
         (true, false) => AppOutcome::Stopped,
         (false, false) => AppOutcome::NotRunning,
-    };
-    Ok(AppReport::new(app.clone(), outcome).with_notes(notes))
+    });
+    AppReport::new(app.clone(), outcome).with_notes(notes)
 }

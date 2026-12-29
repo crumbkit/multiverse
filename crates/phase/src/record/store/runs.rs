@@ -201,6 +201,8 @@ impl RunStore {
         })?;
         bytes.push(b'\n');
         secure_dir(&self.dir).map_err(Unreplaced::Unchanged)?;
+        #[cfg(test)]
+        WRITES.set(WRITES.get() + 1);
         replace_file(&target, &bytes)
     }
 
@@ -267,4 +269,10 @@ impl RunStore {
     fn sync_dir(&self) -> Result<(), PhaseError> {
         sync_directory(&self.dir)
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// How many times this thread wrote a record.
+    pub(crate) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
