@@ -7,6 +7,13 @@ workspace may need to act on.
 
 ### Fixed
 
+- The proxy works with Caddy 2.8, the oldest that mxv accepts. Caddy 2.8 refused
+  every request of mxv, so `mxv proxy start` failed with
+  `mxv::proxy::load_failed`. A refusal by Caddy now shows Caddy's own message.
+- A start of the proxy that fails stops the Caddy that it started, which kept the
+  proxy's ports. When mxv's own Caddy runs but does not answer,
+  `mxv::proxy::port_held` says so and names `mxv proxy stop`.
+  - multiverse: `ProxyError::OwnCaddySilent` is new.
 - Undoing a stopped or failed restore keeps a reference below `refs/mxv/kept/`
   while another workspace or archive has a worktree of the repository, or while
   mxv cannot read one of their records. Once the undo has finished, mxv does not

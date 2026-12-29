@@ -201,7 +201,7 @@ impl Proxy {
         let (found, mut problems) = declared(store, &self.host)?;
         let mut derived = derive_under(found, self.host.proxy_domain());
         problems.append(&mut derived.problems);
-        let mut current = self.current();
+        let current = self.current();
         if derived.served.is_empty() {
             if current.is_some() {
                 self.stop_locked()?;
@@ -212,14 +212,11 @@ impl Proxy {
             if mode == SyncMode::IfRunning {
                 return Ok(Synced::default());
             }
-            self.start_locked(&derived.served)?;
-            current = self.current();
+            self.start_serving(&derived.served)?;
+        } else {
+            self.load_changed(&derived.served, current.as_ref())?;
         }
         let mode = self.mode();
-        let config = caddy_config::render(&self.settings, &derived.served, mode.listen());
-        if current.as_ref() != Some(&config) {
-            self.load(&config)?;
-        }
         // The installed relay may take seconds to answer, and nothing below
         // reads or writes the proxy's files.
         drop(lock);
@@ -249,18 +246,16 @@ impl Proxy {
         let _lock = store::lock(&self.settings.dir().join("lock"), LOCK_WAIT)?;
         let (found, _) = declared(store, &self.host)?;
         let derived = derive_under(found, self.host.proxy_domain());
-        let mut current = self.current();
+        let current = self.current();
         let started = current.is_none();
-        if started {
-            self.start_locked(&derived.served)?;
-            current = self.current();
-        }
-        let mode = self.mode();
-        if !derived.served.is_empty() || mode.forwarded {
-            let config = caddy_config::render(&self.settings, &derived.served, mode.listen());
-            if current.as_ref() != Some(&config) {
-                self.load(&config)?;
+        let serves = !derived.served.is_empty() || self.mode().forwarded;
+        match (started, serves) {
+            (true, true) => self.start_serving(&derived.served)?,
+            (true, false) => {
+                self.start_locked(&derived.served)?;
             }
+            (false, true) => self.load_changed(&derived.served, current.as_ref())?,
+            (false, false) => {}
         }
         Ok(Ensured {
             started,

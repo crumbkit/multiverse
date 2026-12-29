@@ -126,7 +126,7 @@ pub(super) fn fail_in(
 /// the failure of a proxy command both print.
 pub(super) fn code_of(error: &ProxyError) -> Code<'static> {
     match error {
-        ProxyError::PortHeld { .. } => PROXY_PORT_HELD,
+        ProxyError::PortHeld { .. } | ProxyError::OwnCaddySilent { .. } => PROXY_PORT_HELD,
         ProxyError::PortDenied { .. } => PROXY_PORT_DENIED,
         ProxyError::CaddyMissing { .. } => PROXY_CADDY_MISSING,
         ProxyError::CaddyTooOld { .. } => PROXY_CADDY_TOO_OLD,

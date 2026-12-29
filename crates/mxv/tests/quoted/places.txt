@@ -733,24 +733,25 @@ multiverse/src/proxy/caddy_config.rs | value | 1 | route.host
 multiverse/src/proxy/caddy_config.rs | value | 1 | route.port
 multiverse/src/proxy/caddy_config.rs | value | 2 | route.workspace
 multiverse/src/proxy/caddy_config.rs | value | 1 | settings.socket().display()
-multiverse/src/proxy/check.rs | name | 7 | address
+multiverse/src/proxy/check.rs | name | 8 | address
 multiverse/src/proxy/check.rs | system | 1 | error
 multiverse/src/proxy/check.rs | name | 1 | found.detail(&name)
 multiverse/src/proxy/check.rs | words | 1 | if names.len() == 1 { "name resolves" } else { "names resolve" }
 multiverse/src/proxy/check.rs | words | 3 | key
 multiverse/src/proxy/check.rs | name | 1 | listing.join(" and ")
 multiverse/src/proxy/check.rs | words | 2 | noun
-multiverse/src/proxy/check.rs | number | 3 | pid
+multiverse/src/proxy/check.rs | number | 4 | pid
 multiverse/src/proxy/check.rs | words | 1 | reason
 multiverse/src/proxy/check.rs | words | 2 | routes
 multiverse/src/proxy/ended.rs | number | 1 | code
 multiverse/src/proxy/ended.rs | system | 1 | ended
 multiverse/src/proxy/ended.rs | number | 1 | signal
-multiverse/src/proxy/error.rs | name | 2 | address
+multiverse/src/proxy/error.rs | name | 3 | address
 multiverse/src/proxy/error.rs | number | 1 | bytes
 multiverse/src/proxy/error.rs | system | 1 | error
 multiverse/src/proxy/error.rs | words | 2 | key
 multiverse/src/proxy/error.rs | words | 2 | message
+multiverse/src/proxy/error.rs | number | 1 | pid
 multiverse/src/proxy/error.rs | words | 2 | reason
 multiverse/src/proxy/forwarding.rs | name | 1 | address
 multiverse/src/proxy/forwarding.rs | name | 3 | domain

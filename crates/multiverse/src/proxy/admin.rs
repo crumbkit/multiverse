@@ -32,9 +32,10 @@ pub(super) fn post(socket: &Path, path: &str, body: &[u8]) -> io::Result<Respons
 }
 
 /// Returns the bytes of the request for `method`, `path` and `body`. The
-/// `Host` header names a loopback host, which Caddy's origin check accepts.
+/// `Host` header is `127.0.0.1`, because Caddy 2.8 refuses `localhost` on a
+/// Unix socket.
 fn bytes(method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8> {
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
     if let Some(body) = body {
         head.push_str(&format!(
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -47,15 +48,23 @@ fn bytes(method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8> {
     request
 }
 
-/// Sends one request and reads its response.
+/// Sends one request and reads its response. Caddy may refuse a request and
+/// close the connection before it has read the body, so a write or a read
+/// that fails still returns the refusal that Caddy sent before it.
 fn request(socket: &Path, method: &str, path: &str, body: Option<&[u8]>) -> io::Result<Response> {
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    stream.write_all(&bytes(method, path, body))?;
+    let sent = stream.write_all(&bytes(method, path, body));
     let mut raw = Vec::new();
-    stream.take(MOST_RESPONSE_BYTES).read_to_end(&mut raw)?;
-    parse(&raw)
+    let read = stream.take(MOST_RESPONSE_BYTES).read_to_end(&mut raw);
+    match sent.and(read.map(drop)) {
+        Ok(()) => parse(&raw),
+        Err(error) => parse(&raw)
+            .ok()
+            .filter(|response| response.status >= 400)
+            .ok_or(error),
+    }
 }
 
 /// Parses a complete response.

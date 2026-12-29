@@ -64,6 +64,30 @@ fn a_held_address_warns_with_its_code_and_says_the_units_still_run() {
 }
 
 #[test]
+fn an_address_that_mxvs_own_silent_caddy_holds_warns_with_the_stop_that_frees_it() {
+    let lines = warning(
+        &name("reading-list"),
+        SyncMode::Start,
+        ProxyError::OwnCaddySilent {
+            address: "127.0.0.1:8080".parse().unwrap(),
+            pid: 4242,
+        },
+    );
+    assert!(
+        lines[0].contains("mxv's own Caddy, process 4242,"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].starts_with("Run `mxv proxy stop` and then `mxv proxy start`. "),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].ends_with("error code: mxv::proxy::port_held"),
+        "{lines:?}"
+    );
+}
+
+#[test]
 fn a_missing_caddy_warns_with_its_code_and_how_to_install_it() {
     let lines = warning(
         &name("reading-list"),
@@ -334,6 +358,10 @@ pub(crate) fn cases(text: &str) -> Vec<super::ProxyFailure> {
             address: address(),
             key: "proxy_http",
             config: text.into(),
+        },
+        ProxyError::OwnCaddySilent {
+            address: address(),
+            pid: 4242,
         },
         ProxyError::PortDenied {
             address: address(),

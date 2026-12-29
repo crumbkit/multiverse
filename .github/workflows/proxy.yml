@@ -41,16 +41,27 @@ concurrency:
 env:
   CARGO_BUILD_WARNINGS: deny
   CARGO_TERM_COLOR: always
-  # The Caddy release that the tests run against. The digest is the SHA-512
-  # that the release publishes in caddy_2.10.0_checksums.txt for the Linux
-  # amd64 archive.
-  CADDY_VERSION: 2.10.0
-  CADDY_SHA512: 626682d623ca04356ab3c9a93a82386cfde6d8243b11f2d0eea9e97ba630c7ada62373401e96b72c6690c98ae8dd004d61fafe477f5249690d5cb251ebbfd2d9
 
 jobs:
   caddy:
+    name: caddy ${{ matrix.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first is the oldest Caddy that mxv accepts, `OLDEST` in
+        # crates/multiverse/src/proxy/process.rs. Each digest is the SHA-512
+        # that the release publishes in its caddy_<version>_checksums.txt for
+        # the Linux amd64 archive.
+        include:
+          - version: 2.8.0
+            sha512: 90d7f2325f9f6feec22c2c84fb1bdad2e94ae08b227d3c44eaa6b82ce1ff5a31fedc047d95e4a0ec2df4c1cebf3426cf6003c9f1d665ba3e67093bc12b89606a
+          - version: 2.10.0
+            sha512: 626682d623ca04356ab3c9a93a82386cfde6d8243b11f2d0eea9e97ba630c7ada62373401e96b72c6690c98ae8dd004d61fafe477f5249690d5cb251ebbfd2d9
+    env:
+      CADDY_VERSION: ${{ matrix.version }}
+      CADDY_SHA512: ${{ matrix.sha512 }}
     permissions:
       contents: read # actions/checkout reads the repository.
     steps:
