@@ -249,8 +249,8 @@ fn the_mxv_skill_finishes_a_workspace_in_one_line_without_a_dry_run_first() {
     for words in [
         "browser-test output",
         "`mxv restore NAME`",
-        "run it again",
-        "only for work to throw away",
+        "If it stops, run `mxv archive NAME` again",
+        "Use `mxv remove NAME` only for work",
     ] {
         assert!(finish.contains(words), "{words}: {finish}");
     }

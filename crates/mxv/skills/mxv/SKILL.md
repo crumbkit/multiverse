@@ -69,7 +69,8 @@ Run `mxv down -w NAME && mxv archive NAME`, with no dry run first.
 `mxv restore NAME` brings back all but build output. When more would go, the
 archive changes nothing and asks: `--dry-run` then names it. Run it with `--yes`
 if that is only browser-test output, else ask the person.
-If it stops, run it again. Use `mxv remove NAME` only for work to throw away.
+If it stops, run `mxv archive NAME` again. Use `mxv remove NAME` only for work
+to throw away.
 
 ## Run heavy jobs through deadband
 
