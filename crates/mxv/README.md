@@ -4497,6 +4497,12 @@ the workspace it runs `board -C BOARD mount update PATH` for each one. A
 failed update does not undo the archive. It prints a warning that names the
 command to run again, and the row's `mount_failures` lists the mounts.
 
+The sweep decides up to four workspaces at the same time, and the others wait
+until one of these is decided. Workspaces of git worktrees, which an older mxv
+made, are decided one after another, because two of them can share a repository.
+The archives follow one at a time, once every workspace is decided. `mxv clean`
+decides in the same way which workspaces have merged.
+
 `mxv new` runs the same sweep first, without a question, so a person who starts
 the next task frees the last one's disk. `mxv new --no-sweep` skips it, and a
 sweep that fails only warns, so it never stops a new workspace. `mxv new
@@ -4896,8 +4902,9 @@ hook, such as this daily crontab line:
 17 3 * * * mxv clean --over-limit --yes
 ```
 
-`clean` measures every workspace it considers, and each workspace it cleans
-twice, so a run takes as long as `show` takes for each of them.
+`clean` measures every workspace it considers, up to four at the same time, and
+measures each workspace it cleans a second time right before it deletes there,
+one workspace after another.
 
 ### Freeing memory
 
