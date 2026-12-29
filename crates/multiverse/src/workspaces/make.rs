@@ -38,7 +38,10 @@ impl<B: Backend> Workspaces<B> {
     /// Makes the directory, the clones and the `AGENTS.md` of `workspace`,
     /// whose record the store already holds, and writes the record again
     /// with each checkout's commit. It notes in `made` each thing it
-    /// creates. For a workspace of several checkouts, it reads the merged
+    /// creates. It fetches different mirrors at the same time and then makes
+    /// the clones one after another, and a failed fetch ends the run when the
+    /// loop reaches its checkout, so `made` counts the clones before it. For a
+    /// workspace of several checkouts, it reads the merged
     /// manifest with `manifest` from the new clones before it writes
     /// `manifest`, and returns the merged manifest's error when it fails,
     /// because the names that `manifest` refers to are those of the clones
@@ -52,8 +55,15 @@ impl<B: Backend> Workspaces<B> {
         made: &mut MadeSoFar,
     ) -> Result<Result<(), ManifestError>, Error> {
         make_root(root, workspace, made)?;
-        for (checkout, url) in workspace.checkouts.iter_mut().zip(urls) {
-            self.make_clone(checkout, url, &mut made.clones)?;
+        let fetched = self.fetch_together(&workspace.checkouts, urls);
+        let checkouts = workspace.checkouts.iter_mut().zip(urls);
+        for ((checkout, url), fetched) in checkouts.zip(fetched) {
+            let mut url = url.clone();
+            if let Some(fetched) = fetched {
+                fetched?;
+                url.done = true;
+            }
+            self.make_clone(checkout, &url, &mut made.clones)?;
         }
         if workspace.has_several_checkouts()
             && let Some(copy) = manifest

@@ -25,11 +25,11 @@ pub use state::{
 
 /// The operations that a workspace needs from a version-control system.
 ///
-/// Each method runs one operation in one repository or checkout, and
-/// returns [`Error`] for a failure that the domain does not expect. A
-/// backend that runs a program states the program, its arguments, environment,
-/// streams and deadline, and who ends it, at its own implementation.
-pub trait Backend: ListsCheckouts + FindsRewritten {
+/// Each method runs one operation in one repository or checkout, also from
+/// several threads at once, and returns [`Error`] for a failure that the domain
+/// does not expect. A backend that runs a program states the program, its
+/// arguments, environment, streams and deadline, and who ends it, itself.
+pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
     /// Returns the repository that holds `path`, which has a remote named
     /// `origin`.
     ///

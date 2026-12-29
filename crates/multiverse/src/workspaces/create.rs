@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::make::Making;
 use super::repo::{Found, Placed, folder_name, folder_taken};
+use super::together::together;
 use super::undo::MadeSoFar;
 use super::{Entry, Mode, NewOutcome, Repo, Workspaces};
 use crate::backend::Backend;
@@ -47,7 +48,8 @@ impl<B: Backend> Workspaces<B> {
     /// is the one that the person's repository names as `origin/HEAD`, and
     /// the person's repository is only read. Without mirrors, the checkout
     /// is a git worktree of the person's repository, as mxv made them
-    /// before clones.
+    /// before clones. [`Workspaces::create_repos`] says how several
+    /// repositories are fetched.
     ///
     /// It writes the record before it makes the checkout, so a run that
     /// stops partway leaves a record that [`Workspaces::remove`] can clean
@@ -107,7 +109,10 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// A run finds each branch to start on before it writes the record, and
     /// returns [`NewOutcome::StartRefused`] for the first one that it
-    /// refuses. A mirror that it fetched by then stays.
+    /// refuses. A mirror that it fetched by then stays. It contacts up to four
+    /// different origins at the same time, and makes the checkouts one after
+    /// another. When several origins fail, it returns the failure of the first
+    /// one given, once every contact in progress has ended.
     ///
     /// # Errors
     ///
@@ -281,9 +286,20 @@ impl<B: Backend> Workspaces<B> {
         let mut checkouts = Vec::new();
         let mut urls = Vec::new();
         // Every branch to start on is checked before the record is written,
-        // so a refused one leaves no workspace.
-        for one in placed.iter().enumerate() {
-            let (checkout, fetch) = match self.planned_clone((name, &path), one, mirrors, mode)? {
+        // so a refused one leaves no workspace. Different origins are asked
+        // at the same time, and the first refusal or failure in the order
+        // given ends the creation.
+        let planned = together(
+            placed.len(),
+            &self.by_mirror(placed, mirrors),
+            |index| {
+                let one = (index, placed.get(index)?);
+                Some(self.planned_clone((name, &path), one, mirrors, mode))
+            },
+            |planned| !matches!(planned, Some(Ok(Ok(_)))),
+        );
+        for planned in planned.into_iter().flatten().flatten() {
+            let (checkout, fetch) = match planned? {
                 Ok(planned) => planned,
                 Err(refused) => return Ok(NewOutcome::StartRefused(refused)),
             };

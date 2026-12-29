@@ -201,8 +201,11 @@ and with `.git` added, so `/srv/app` and `/srv/app.git` have mirrors of
 their own. `mxv new` takes the mirror's
 lock, makes the mirror when it does not exist, fetches every branch and tag
 of the origin into it, deletes the mirror's branches that the origin no
-longer has, and clones it, all under the lock. Another `mxv new` of the same
-origin waits up to 150 seconds for the lock, which covers a whole fetch,
+longer has, and clones it, all under the lock. With several repositories, it
+fetches up to four different mirrors at the same time, each under its own lock,
+and then takes each lock again to clone, one repository after another. When
+several fetches fail, it reports the first of them in the order that you gave.
+Another `mxv new` of the same origin waits up to 150 seconds for the lock, which covers a whole fetch,
 and then fails with `mxv::mirror::locked`. A fetch that fails, such as one
 whose credentials the origin refuses or one on a machine that is offline,
 fails with `mxv::mirror::fetch_failed` and leaves no workspace behind. A

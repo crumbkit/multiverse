@@ -20,7 +20,8 @@ use crate::repo_url::GitRemote;
 pub(super) struct Fetch {
     /// The origin's address and who chose it.
     pub(super) address: Address,
-    /// Whether the mirror was fetched from `address` while the plan was made.
+    /// Whether the mirror was fetched from `address` already, while the plan
+    /// was made or together with the mirrors of the other checkouts.
     pub(super) done: bool,
     /// Whether the checkout's branch is one of the origin's that the clone
     /// tracks, and not a new one.
