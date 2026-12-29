@@ -88,8 +88,8 @@ impl Proxy {
     }
 
     /// Stops the Caddy that a failed start began itself. The caller reports
-    /// why the start failed; when this stop fails too, the next start finds
-    /// the Caddy and names `mxv proxy stop`.
+    /// why the start failed; when this stop fails too, `mxv proxy check`
+    /// finds the Caddy and names `mxv proxy stop`.
     fn stop_failed(&self, begun: Begun) {
         if begun == Begun::Now {
             let _ = self.stop_locked();
