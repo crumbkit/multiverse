@@ -706,27 +706,39 @@ fn status_reports_the_branch_commit_and_changes_of_every_checkout() {
 fn status_reads_its_checkouts_at_the_same_time() {
     let setup = Setup::new();
     setup.created("triage", &["api", "web"]);
-    // This git answers `git -C <checkout> status` only once the status of
-    // both checkouts has begun, and fails when the other one has not begun
-    // after 5 seconds.
+    // This git answers the status of `web` only once that of `api` has begun,
+    // and the status of `api` only once that of `web` has ended, so the reads
+    // end in another order than the checkouts have. It fails when it waited 5
+    // seconds for the other one.
     let root = setup.root();
     let (bin, begun) = (root.join("fake-bin"), root.join("begun"));
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&begun).unwrap();
     let script = r#"#!/bin/sh
 PATH=REAL_PATH
+wait_for() {
+  tries=0
+  until [ -e "$1" ]; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 100 ]; then
+      echo 'the other checkout is not being read' >&2
+      exit 1
+    fi
+    sleep 0.05
+  done
+}
 for word in "$@"; do
   if [ "$word" = status ]; then
-    : >"BEGUN/$(basename "$2")"
-    tries=0
-    until [ -e "BEGUN/api" ] && [ -e "BEGUN/web" ]; do
-      tries=$((tries + 1))
-      if [ "$tries" -gt 100 ]; then
-        echo 'the other checkout is not being read' >&2
-        exit 1
-      fi
-      sleep 0.05
-    done
+    checkout=$(basename "$2")
+    : >"BEGUN/$checkout"
+    if [ "$checkout" = web ]; then
+      wait_for "BEGUN/api"
+      git "$@"
+      code=$?
+      : >"BEGUN/web-ended"
+      exit "$code"
+    fi
+    wait_for "BEGUN/web-ended"
   fi
 done
 exec git "$@"

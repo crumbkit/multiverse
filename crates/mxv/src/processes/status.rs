@@ -16,8 +16,10 @@ use crate::rows::{CheckoutStateRow, StatusSummary};
 use crate::run_failures::RunFailure;
 
 /// How many checkouts one command reads at the same time. Each one runs one
-/// git process at a time, so this is also the most git processes at once. A
-/// workspace with more checkouts reads the rest once these are read.
+/// git command at a time, so this is also the most git commands at once. The
+/// `git status` of a checkout with a submodule starts another git process in
+/// the submodule. A workspace with more checkouts reads the rest once these
+/// are read.
 const MOST_AT_ONCE: usize = 8;
 
 /// Returns each process of the workspace that `args` names and its state,
