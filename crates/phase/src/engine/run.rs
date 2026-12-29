@@ -4,8 +4,9 @@
 //! Each operation takes the workspace's lifecycle lock through the run
 //! record's [`Journal`], and holds it until it returns. `up` writes every
 //! object that it will create into the record before it starts anything,
-//! then starts apps in dependency order. For each host process it checks
-//! the process's port, resolves the process's environment, starts its
+//! then starts each app once the apps that it depends on are ready, and
+//! waits for the apps that it started together. For each host process it
+//! checks the process's port, resolves the process's environment, starts its
 //! keeper through the [`HostRunner`], records the keeper and the process
 //! from the handshake, and waits for the process to be ready. A process
 //! without a readiness probe is watched for the start grace instead, and a
@@ -52,16 +53,17 @@ pub(crate) mod order;
 mod pending;
 mod ports;
 mod process_sandbox;
-mod ready;
 mod recorded_end;
 mod restart;
 mod start_containers;
 mod start_process;
+mod starting;
 mod stop;
 #[cfg(test)]
 mod tests;
 mod up;
 mod values;
+mod waiting;
 mod watch;
 
 pub(crate) use launch::process_dir;
@@ -287,10 +289,21 @@ impl Op<'_, '_> {
         by_app: &mut StopsByApp,
         notes: &mut Vec<Note>,
     ) -> Result<bool, PhaseError> {
-        let begun: Vec<Begun> = self.started.drain(mark..).rev().collect();
+        let begun = self.started.drain(mark..).collect();
+        self.stop_each(begun, by_app, notes)
+    }
+
+    /// Stops each of `begun`, which it gets in the order of the starts, as
+    /// [`Op::stop_since`] says.
+    fn stop_each(
+        &mut self,
+        begun: Vec<Begun>,
+        by_app: &mut StopsByApp,
+        notes: &mut Vec<Note>,
+    ) -> Result<bool, PhaseError> {
         let mut all = true;
         let mut first_error = None;
-        for begun in begun {
+        for begun in begun.into_iter().rev() {
             let (app_notes, app_all) = by_app
                 .entry(begun.app().clone())
                 .or_insert_with(|| (Vec::new(), true));
@@ -314,6 +327,15 @@ impl Op<'_, '_> {
             Some(error) => Err(error),
             None => Ok(all),
         }
+    }
+
+    /// Takes the host process `target` out of what this operation started,
+    /// so a later failure of the operation does not stop it.
+    fn forget_begun(&mut self, target: &Target) {
+        self.started.retain(|begun| {
+            !matches!(begun, Begun::Host(started)
+                if started.app == target.app && started.process == target.process)
+        });
     }
 
     /// Stops `begun` with a deadline that gives it its grace and twice the
@@ -341,8 +363,8 @@ impl Op<'_, '_> {
         }
     }
 
-    /// Stops what this operation started from nothing and the start in
-    /// progress, after `error`, which ends the operation, and returns
+    /// Stops what this operation started from nothing and the start that
+    /// failed, after `error`, which ends the operation, and returns
     /// `error`. What it already restarted stays running. A failure of the stops is not
     /// returned, because `error` ended the operation first and the record
     /// keeps what was not stopped.

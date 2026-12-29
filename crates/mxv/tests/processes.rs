@@ -390,6 +390,29 @@ fn up_starts_each_process_after_its_dependency_is_ready_and_passes_the_ports() {
     );
 }
 
+/// Returns the table of a process `name` that writes its ready line only
+/// once the process `other` has started too.
+fn meets(name: &str, other: &str) -> String {
+    format!(
+        "[processes.{name}]\nargv = [\"sh\", \"-c\", \"touch {name}-started; until test -e {other}-started; do sleep 0.05; done; echo ready; exec sleep 60\"]\nready = {{ log = \"^ready$\", timeout_seconds = 30 }}\n"
+    )
+}
+
+#[test]
+fn up_starts_processes_that_do_not_depend_on_each_other_together() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        &format!("{}\n{}", meets("first", "second"), meets("second", "first")),
+    );
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "first")["state"], "running", "{document}");
+    assert_eq!(row(&document, "second")["state"], "running", "{document}");
+}
+
 #[test]
 fn up_in_a_checkout_starts_that_workspaces_named_process_and_its_dependencies() {
     let setup = Setup::new();

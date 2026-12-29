@@ -1,5 +1,5 @@
-//! Starts one host process and waits until it is ready, or until it
-//! completes when it is a oneshot.
+//! Starts one host process, and records how it became ready, or how it
+//! completed when it is a oneshot. The `waiting` module waits in between.
 //!
 //! Before each launch, `up` writes the process's keeper and entry back to
 //! planned with no process, so a record that names a stopped or stale
@@ -14,6 +14,7 @@ use crate::engine::run::ports::{
     LookupFailed, PortHolder, UNREADABLE_HOLDER, listen, listener_unknown, port_holder,
 };
 use crate::engine::run::stop::Target;
+use crate::engine::run::waiting::Waiting;
 use crate::engine::run::{Begun, Op};
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
@@ -51,21 +52,30 @@ pub(super) enum Step {
     Errored(PhaseError),
 }
 
+/// How the beginning of one process's start ended.
+pub(super) enum Begin<'p> {
+    /// The start ended with this step.
+    Ended(Step),
+    /// The process runs, and `up` has to wait for it.
+    Waiting(Box<Waiting<'p>>),
+}
+
 impl Op<'_, '_> {
     /// Starts `process` of `app` with `environment`, or with an
-    /// environment it resolves, and waits until it is ready.
+    /// environment it resolves. The caller waits for the process that it
+    /// returns and then calls [`Op::finish_wait`].
     ///
     /// # Errors
     ///
     /// Returns [`PhaseError::Environment`] when the environment cannot be
     /// resolved, and the errors of writing the record.
-    pub(super) fn start_process(
+    pub(super) fn start_process<'p>(
         &mut self,
-        app: &AppPlan,
-        process: &ProcessPlan,
+        app: &'p AppPlan,
+        process: &'p ProcessPlan,
         environment: Option<Box<dyn AppliedEnvironment>>,
         notes: &mut Vec<Note>,
-    ) -> Result<Step, PhaseError> {
+    ) -> Result<Begin<'p>, PhaseError> {
         let mut environment = environment;
         let mut replaces = None;
         match self.recorded(app, process) {
@@ -74,42 +84,42 @@ impl Op<'_, '_> {
             // ended before it saw the exit, so nothing tells whether it
             // will complete, and phase leaves it.
             Ok(Recorded::Ours) if matches!(process.kind, ProcessKind::Oneshot { .. }) => {
-                return Ok(Step::Left);
+                return Ok(Begin::Ended(Step::Left));
             }
             Ok(Recorded::Ours) => match self.drift(app, process) {
-                Err(error) => return Ok(Step::Errored(error)),
+                Err(error) => return Ok(Begin::Ended(Step::Errored(error))),
                 Ok(Some(note)) => {
                     match self.stop_for_change(app, process, &mut environment, notes)? {
-                        Some(step) => return Ok(step),
+                        Some(step) => return Ok(Begin::Ended(step)),
                         None => replaces = Some(note),
                     }
                 }
                 Ok(None) => {
                     if let Some(step) = self.finish_start(app, process, notes)? {
-                        return Ok(step);
+                        return Ok(Begin::Ended(step));
                     }
                 }
             },
-            Ok(Recorded::Left) => return Ok(Step::Left),
+            Ok(Recorded::Left) => return Ok(Begin::Ended(Step::Left)),
             Ok(Recorded::Unverified(group)) => {
                 notes.push(Note::group_unverified(process.name.clone(), group));
-                return Ok(Step::Left);
+                return Ok(Begin::Ended(Step::Left));
             }
             Ok(Recorded::Unknown) => {
-                return Ok(Step::Errored(PhaseError::ProcessTable {
+                return Ok(Begin::Ended(Step::Errored(PhaseError::ProcessTable {
                     message: format!(
                         "phase may not read the process that the run record names for {}/{}, so it cannot tell whether it runs",
                         app.name, process.name
                     ),
-                }));
+                })));
             }
-            Err(error) => return Ok(Step::Errored(error)),
+            Err(error) => return Ok(Begin::Ended(Step::Errored(error))),
         }
         let listen = listen(app, process);
         if let Some(listen) = &listen
             && let Some(problem) = self.port_before_launch(process, listen, notes)
         {
-            return Ok(Step::Failed(problem));
+            return Ok(Begin::Ended(Step::Failed(problem)));
         }
         let environment = match environment {
             Some(environment) => crate::env::require(process.required_env(), environment.as_ref())
@@ -124,7 +134,7 @@ impl Op<'_, '_> {
         })?;
         let values = match self.launch_values(app, process) {
             Ok(values) => values,
-            Err(error) => return Ok(Step::Errored(error)),
+            Err(error) => return Ok(Begin::Ended(Step::Errored(error))),
         };
         self.journal.launching(
             &app.name,
@@ -148,7 +158,7 @@ impl Op<'_, '_> {
         let (keeper, started, end, lines) =
             match self.launch(app, process, environment.as_ref(), notes)? {
                 Ok(launched) => launched,
-                Err(step) => return Ok(step),
+                Err(step) => return Ok(Begin::Ended(step)),
             };
         let target = Target {
             app: app.name.clone(),
@@ -156,19 +166,46 @@ impl Op<'_, '_> {
             keeper: Some(keeper.clone()),
             host: Some(started.clone()),
             stop: process.stop,
-            listen: listen.clone(),
+            listen,
         };
         self.started.push(Begun::Host(target.clone()));
         self.journal.started(
             &ObjectKey::Process(app.name.clone(), process.name.clone()),
-            Started::Host(started.clone()),
+            Started::Host(started),
         )?;
-        let step = match process.kind {
-            ProcessKind::Oneshot { .. } => self.await_completion(process, &target, end),
-            ProcessKind::LongRunning => {
-                self.await_ready(app, process, &target, environment.as_ref(), end, lines)
-            }
-        };
+        let mut waiting = Waiting::new(
+            app,
+            process,
+            target,
+            environment,
+            (end, lines),
+            self.engine.settings.start_grace,
+        );
+        waiting.replaces = replaces;
+        Ok(Begin::Waiting(Box::new(waiting)))
+    }
+
+    /// Records what `step`, which ended the wait for `waiting`, says about
+    /// the process, and returns the step that ends its start. A process that
+    /// is ready also has to hold its own port.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of writing the record and of stopping the keeper
+    /// of a completed oneshot.
+    pub(super) fn finish_wait(
+        &mut self,
+        waiting: Waiting<'_>,
+        step: Step,
+        notes: &mut Vec<Note>,
+    ) -> Result<Step, PhaseError> {
+        let Waiting {
+            app,
+            process,
+            target,
+            replaces,
+            ..
+        } = waiting;
         if matches!(step, Step::Completed) {
             return self.complete(app, process, &target, notes);
         }
@@ -188,8 +225,8 @@ impl Op<'_, '_> {
                 Ended::by_itself(exit),
             )?;
         }
-        if let (Step::Ready, Some(listen)) = (&step, &listen)
-            && let Some(problem) = self.foreign_listener(process, listen, started.group, notes)
+        if let (Step::Ready, Some(listen), Some(host)) = (&step, &target.listen, &target.host)
+            && let Some(problem) = self.foreign_listener(process, listen, host.group, notes)
         {
             return Ok(Step::Failed(problem));
         }
@@ -205,7 +242,7 @@ impl Op<'_, '_> {
             if let Some(note) = replaces {
                 // The new process is ready, so a later failure of this
                 // operation leaves it running in place of the old one.
-                self.started.pop();
+                self.forget_begun(&target);
                 notes.push(note);
                 return Ok(Step::Restarted);
             }

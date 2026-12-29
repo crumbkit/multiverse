@@ -257,9 +257,12 @@ the same access, and phase provisions nothing.
    the command fails with `mxv::permissions::not_granted`. `Phase::up`
    itself does not check, because mxv is its only host (decision P5) and
    mxv runs the check in `Runs::build`, the only way to `Runs::up`.
-4. phase starts the apps in dependency order. For each process it resolves
-   the app's environment, generates the sandbox profile, starts a keeper,
-   and waits for the readiness probe.
+4. phase starts each app once the apps it depends on are ready, and waits
+   for the apps that do not depend on each other at the same time. For each
+   process it resolves the app's environment, generates the sandbox profile,
+   starts a keeper, and waits for the readiness probe. The processes of one
+   app start one after another. Container apps start one at a time, after
+   the host apps that can start.
    Before it starts any process or container, phase writes the run
    record with every object the plan will create, and it updates the
    record as each keeper and container starts. See
@@ -387,7 +390,9 @@ period when the period is shorter, until the passes in a row reach the
 success threshold. Decided 4 November 2026: mxv polled a starting process
 every 20 ms, and the first release must not make `up` slower, so readiness
 does not wait a whole period between attempts. Failures do not end a
-readiness wait, and the process's ready timeout bounds it. A log probe's
+readiness wait, and the process's ready timeout bounds it. The start of
+another app can keep `up` from attempting the probe, as when Docker pulls
+an image, and that time does not count towards the timeout. A log probe's
 match stays matched, so its later attempts pass at once and reach the
 success threshold without an interval between them. The wait checks the
 log for a match before it checks whether the process ended, so a process

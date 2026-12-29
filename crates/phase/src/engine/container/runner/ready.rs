@@ -92,6 +92,7 @@ impl ComposeRunner {
             Some(probe) => {
                 let exec = DockerExec { id: id.clone() };
                 let mut logs = DockerLogs::new(id.clone());
+                let mut log = None;
                 let port = |port: Option<&crate::name::PortName>| {
                     port.and_then(|port| app.ports.get(port))
                         .map(|port| port.get())
@@ -113,7 +114,7 @@ impl ComposeRunner {
                     ProbeCheck::Command { run } => Check::Command { run, exec: &exec },
                     ProbeCheck::Log { pattern } => match LogPattern::new(pattern) {
                         Ok(pattern) => Check::Log {
-                            watch: LogWatch::new(pattern),
+                            watch: log.insert(LogWatch::new(pattern)),
                             lines: &mut logs,
                         },
                         Err(_) => {

@@ -1,34 +1,105 @@
-//! `up`: starts the apps of a plan in their order.
+//! `up`: starts each app of a plan once the apps that it depends on are
+//! ready.
+//!
+//! Apps that do not depend on each other start together. One thread starts
+//! the next app that can start, in the plan's order, then looks once at each
+//! app that is not ready yet, and repeats. Docker starts a container app
+//! while the thread waits for it, so `up` first starts the host apps that
+//! can start.
 //!
 //! When a process fails to start, `up` stops what it started of that app,
-//! starts no further app, and reports which apps started. When the caller
-//! cancels, or any failure ends the operation, `up` stops everything it
-//! started, and goes on stopping after a stop fails. Those stops each get
-//! their process's grace and twice the kill wait from the moment they
-//! start. `up` then removes the record's entries of apps that it never
-//! tried to start, and removes the record when nothing in it may run.
+//! starts no further app, waits for none, and reports which apps started. An
+//! app that was not ready by then keeps running, and the report names it as
+//! started or restarted. When the caller cancels, `up` stops everything it
+//! started. When an error ends the operation, `up` stops what it started and
+//! leaves an app that replaced a running one. It goes on stopping after a stop
+//! fails. Those stops each get their process's grace and twice the kill wait
+//! from the moment they start. `up` then removes the record's entries of
+//! apps that it never tried to start, and removes the record when nothing in
+//! it may run.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
+use crate::clock::{POLL_INTERVAL, now, pause};
 use crate::engine::run::oneshot::Rerun;
 use crate::engine::run::order::Chosen;
 use crate::engine::run::ports::listen;
-use crate::engine::run::start_process::Step;
+use crate::engine::run::starting::{AppStep, Fresh, Starting};
 use crate::engine::run::{Op, StopsByApp};
-use crate::env::AppliedEnvironment;
 use crate::error::{NotRunnable, PhaseError};
-use crate::name::{AppName, ProcessName};
+use crate::name::AppName;
 use crate::plan::{AppPlan, Plan, RunnerKind};
 use crate::record::run::{PlanHash, RunRecord};
 use crate::report::{AppOutcome, AppReport, Note, Report};
 use crate::source::Source;
 
-/// How one app's start ended.
-pub(super) enum AppStep {
-    /// The app has this outcome.
-    Done(AppOutcome, Vec<Note>),
-    /// The caller cancelled the operation while the app started.
+/// Where `up` is with one app.
+enum Stage<'p> {
+    /// `up` has not started the app.
+    Waits,
+    /// The app is starting, and is not ready yet.
+    Starting(Box<Starting<'p>>),
+    /// The caller cancelled the operation while the app started, which gave
+    /// these notes.
     Cancelled(Vec<Note>),
+    /// The app's start ended with this report.
+    Done(Box<AppReport>),
+}
+
+/// One app of an `up`.
+struct Progress<'c, 'p> {
+    /// The app and its processes that `up` starts.
+    choice: &'c Chosen<'p>,
+    /// Where `up` is with it.
+    stage: Stage<'p>,
+}
+
+impl Progress<'_, '_> {
+    /// Reports whether the app is ready, so the apps that depend on it can
+    /// start.
+    fn is_ready(&self) -> bool {
+        matches!(&self.stage, Stage::Done(report) if ran(&report.outcome))
+    }
+}
+
+/// What one turn of an app's start did.
+enum Turn {
+    /// The app is not ready yet.
+    Unready,
+    /// The app is ready.
+    Ready,
+    /// The app failed to start.
+    Failed,
+    /// The caller cancelled the operation.
+    Cancelled,
+}
+
+/// Reports whether an app with `outcome` runs, as `up` wanted.
+const fn ran(outcome: &AppOutcome) -> bool {
+    matches!(
+        outcome,
+        AppOutcome::Started | AppOutcome::Restarted | AppOutcome::AlreadyRunning
+    )
+}
+
+/// Returns the position of the next app of `apps` that can start: the first
+/// host app whose dependencies are ready, or else the first such container
+/// app. Each app comes after its dependencies in `apps`.
+fn startable(apps: &[Progress<'_, '_>]) -> Option<usize> {
+    let can_start = |at: usize, app: &Progress<'_, '_>| {
+        matches!(app.stage, Stage::Waits)
+            && apps
+                .iter()
+                .take(at)
+                .filter(|other| app.choice.app.depends.contains(&other.choice.app.name))
+                .all(Progress::is_ready)
+    };
+    let next = |runner| {
+        apps.iter()
+            .enumerate()
+            .position(|(at, app)| app.choice.app.runner == runner && can_start(at, app))
+    };
+    next(RunnerKind::Host).or_else(|| next(RunnerKind::Container))
 }
 
 impl Op<'_, '_> {
@@ -48,70 +119,135 @@ impl Op<'_, '_> {
         Ok(report)
     }
 
-    /// Starts the apps of `chosen` in order, adding each app that it tries
-    /// to start to `attempted`.
+    /// Starts the apps of `chosen` as the module docs say, adding each app
+    /// that it tries to start to `attempted`.
     fn start_all(
         &mut self,
         plan: &Plan,
         chosen: &[Chosen<'_>],
         attempted: &mut BTreeSet<AppName>,
     ) -> Result<Report, PhaseError> {
-        let mut refused = BTreeMap::new();
         let mut planned = RunRecord::new(self.workspace.clone(), PlanHash::new(plan.digest()));
+        let mut apps = Vec::new();
         for choice in chosen {
-            match self.plan_app(planned.clone(), choice) {
-                Ok(record) => planned = record,
-                Err(error) => {
-                    refused.insert(choice.app.name.clone(), error);
+            let stage = match self.plan_app(planned.clone(), choice) {
+                Ok(record) => {
+                    planned = record;
+                    Stage::Waits
                 }
-            }
+                Err(error) => Stage::Done(Box::new(AppReport::new(
+                    choice.app.name.clone(),
+                    AppOutcome::errored(&error),
+                ))),
+            };
+            apps.push(Progress { choice, stage });
         }
         self.journal.plan(planned)?;
-        let mut reports: Vec<AppReport> = Vec::new();
-        let mut unready: BTreeSet<AppName> = BTreeSet::new();
-        let mut halted = false;
-        for (at, choice) in chosen.iter().enumerate() {
-            let name = &choice.app.name;
-            if let Some(error) = refused.remove(name) {
-                unready.insert(name.clone());
-                reports.push(AppReport::new(name.clone(), AppOutcome::errored(&error)));
-                continue;
+        loop {
+            let next = startable(&apps);
+            let mut turns: Vec<usize> = next.into_iter().collect();
+            turns.extend(
+                apps.iter()
+                    .enumerate()
+                    .filter(|(_, app)| matches!(app.stage, Stage::Starting(_)))
+                    .map(|(at, _)| at),
+            );
+            if turns.is_empty() {
+                break;
             }
-            if halted
-                || choice
-                    .app
-                    .depends
-                    .iter()
-                    .any(|depend| unready.contains(depend))
-            {
-                unready.insert(name.clone());
-                reports.push(AppReport::new(name.clone(), AppOutcome::NotStarted));
-                continue;
-            }
-            let rest = chosen.get(at..).unwrap_or_default();
             if self.cancel.is_cancelled() {
-                return self.cancelled(reports, Vec::new(), rest);
+                return self.cancelled(apps);
             }
-            attempted.insert(name.clone());
-            let step = match self.start_app(choice, None, Rerun::Up) {
-                Ok(step) => step,
-                Err(error) => return Err(self.abort(error)),
-            };
-            match step {
-                AppStep::Done(outcome, notes) => {
-                    if !matches!(
-                        outcome,
-                        AppOutcome::Started | AppOutcome::Restarted | AppOutcome::AlreadyRunning
-                    ) {
-                        unready.insert(name.clone());
-                        halted = true;
-                    }
-                    reports.push(AppReport::new(name.clone(), outcome).with_notes(notes));
+            if let Some(app) = next.and_then(|at| apps.get(at)) {
+                attempted.insert(app.choice.app.name.clone());
+            }
+            let mut moved = next.is_some();
+            for at in turns {
+                match self.turn(&mut apps, at)? {
+                    Turn::Unready => {}
+                    Turn::Ready => moved = true,
+                    Turn::Failed => return Ok(report(apps)),
+                    Turn::Cancelled => return self.cancelled(apps),
                 }
-                AppStep::Cancelled(notes) => return self.cancelled(reports, notes, rest),
+            }
+            if !moved {
+                pause(POLL_INTERVAL);
             }
         }
-        Ok(Report::new(reports))
+        Ok(report(apps))
+    }
+
+    /// Starts the app at position `at` of `apps`, or goes on with its start,
+    /// and leaves the time that a start took out of the ready timeouts of
+    /// the other apps.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failures that end the whole operation, after stopping
+    /// what it started. An app that replaced a running one and is not ready
+    /// yet keeps running, unless its own start failed.
+    fn turn(&mut self, apps: &mut [Progress<'_, '_>], at: usize) -> Result<Turn, PhaseError> {
+        let Some(Progress { choice, stage }) = apps.get_mut(at) else {
+            return Ok(Turn::Unready);
+        };
+        let before = now();
+        let mut only_looked = false;
+        let step = match stage {
+            Stage::Waits if choice.app.runner == RunnerKind::Container => {
+                self.start_containers(choice).map(Some)
+            }
+            Stage::Waits => {
+                let mut starting = Box::new(Starting::new(choice, Fresh::new(), Rerun::Up));
+                let step = self.advance(&mut starting);
+                *stage = Stage::Starting(starting);
+                step
+            }
+            Stage::Starting(starting) => {
+                let unreached = starting.unreached();
+                let step = self.advance(starting);
+                only_looked = starting.unreached() == unreached;
+                step
+            }
+            Stage::Cancelled(_) | Stage::Done(_) => return Ok(Turn::Unready),
+        };
+        let turn = match step {
+            Ok(None) => Turn::Unready,
+            Ok(Some(AppStep::Done(outcome, notes))) => {
+                let turn = if ran(&outcome) {
+                    Turn::Ready
+                } else {
+                    Turn::Failed
+                };
+                let report = AppReport::new(choice.app.name.clone(), outcome).with_notes(notes);
+                *stage = Stage::Done(Box::new(report));
+                turn
+            }
+            Ok(Some(AppStep::Cancelled(notes))) => {
+                *stage = Stage::Cancelled(notes);
+                Turn::Cancelled
+            }
+            Err(error) => {
+                for app in &*apps {
+                    if let Stage::Starting(starting) = &app.stage
+                        && let Some(target) = starting.replacement()
+                    {
+                        self.forget_begun(target);
+                    }
+                }
+                return Err(self.abort(error));
+            }
+        };
+        if !only_looked {
+            let took = now() - before;
+            for (other, app) in apps.iter_mut().enumerate() {
+                if let Stage::Starting(starting) = &mut app.stage
+                    && other != at
+                {
+                    starting.put_off(took);
+                }
+            }
+        }
+        Ok(turn)
     }
 
     /// Returns `planned` with the objects that starting `choice` creates,
@@ -147,127 +283,67 @@ impl Op<'_, '_> {
         Ok(planned)
     }
 
-    /// Starts the processes of `choice`, each with the environment that
-    /// `fresh` holds for it, or resolving it when `fresh` holds none. A
-    /// completed oneshot is left alone when `rerun` allows it, as the
-    /// `oneshot` module says.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failures that end the whole operation:
-    /// [`PhaseError::Environment`] and the errors of writing the record.
-    pub(super) fn start_app(
-        &mut self,
-        choice: &Chosen<'_>,
-        mut fresh: Option<&mut BTreeMap<ProcessName, Box<dyn AppliedEnvironment>>>,
-        rerun: Rerun,
-    ) -> Result<AppStep, PhaseError> {
-        let app = choice.app;
-        if app.runner == RunnerKind::Container {
-            return self.start_containers(choice);
-        }
-        let mark = self.started.len();
-        let mut notes = Vec::new();
-        let mut any = false;
-        let mut restarted = false;
-        for process in &choice.processes {
-            if self.leaves_oneshot(app, process, rerun) {
-                continue;
-            }
-            let environment = fresh
-                .as_deref_mut()
-                .and_then(|fresh| fresh.remove(&process.name));
-            let step = self.start_process(app, process, environment, &mut notes)?;
-            let outcome = match step {
-                Step::Ready | Step::Completed => {
-                    any = true;
-                    continue;
-                }
-                Step::Restarted => {
-                    restarted = true;
-                    continue;
-                }
-                Step::AlreadyRunning => continue,
-                Step::Cancelled => return Ok(AppStep::Cancelled(notes)),
-                Step::Uncertain => return Ok(AppStep::Done(AppOutcome::StartUncertain, notes)),
-                Step::Left => AppOutcome::Left,
-                Step::Failed(problem) => AppOutcome::failed(process.name.clone(), problem),
-                Step::Unready(problem) => AppOutcome::failed_earlier(process.name.clone(), problem),
-                Step::Errored(error) => AppOutcome::errored(&error),
-            };
-            self.stop_since(mark, &mut StopsByApp::new(), &mut notes)?;
-            return Ok(AppStep::Done(outcome, notes));
-        }
-        // An app that restarted a process is reported as restarted even if
-        // it also started another from nothing, so a host program that rolls
-        // back whole apps leaves the restarted process running.
-        let outcome = if restarted {
-            AppOutcome::Restarted
-        } else if any {
-            AppOutcome::Started
-        } else {
-            AppOutcome::AlreadyRunning
-        };
-        Ok(AppStep::Done(outcome, notes))
-    }
-
-    /// Stops everything this operation started, and returns the report of
-    /// a cancelled operation. The apps it reported started are stopped,
-    /// the app it was starting, the first of `rest`, is stopped with the
-    /// `notes` it collected, and the rest did not start. Each report keeps
-    /// the notes its app collected while it started.
+    /// Stops everything this operation started, the last start first, and
+    /// returns the report of a cancelled operation in the order of `apps`.
+    /// The apps that were started or starting are reported as stopped, and
+    /// the apps that `up` did not reach did not start. Each report keeps the
+    /// notes its app collected while it started.
     ///
     /// # Errors
     ///
     /// Returns the first failure of the stops, once every stop is tried.
-    fn cancelled(
-        &mut self,
-        reports: Vec<AppReport>,
-        notes: Vec<Note>,
-        rest: &[Chosen<'_>],
-    ) -> Result<Report, PhaseError> {
+    fn cancelled(&mut self, apps: Vec<Progress<'_, '_>>) -> Result<Report, PhaseError> {
         let mut by_app = StopsByApp::new();
         self.stop_since(0, &mut by_app, &mut Vec::new())?;
-        let stopped = |by_app: &mut StopsByApp, app: &AppName, mut kept: Vec<Note>| {
-            by_app.remove(app).map(|(found, all)| {
-                kept.extend(found);
+        let reports = apps
+            .into_iter()
+            .map(|app| {
+                let name = app.choice.app.name.clone();
+                let report = match app.stage {
+                    Stage::Done(report) => *report,
+                    Stage::Waits => AppReport::new(name, AppOutcome::NotStarted),
+                    Stage::Starting(starting) => AppReport::new(name, AppOutcome::NotStarted)
+                        .with_notes(starting.into_notes()),
+                    Stage::Cancelled(notes) => {
+                        AppReport::new(name, AppOutcome::NotStarted).with_notes(notes)
+                    }
+                };
+                // An app that failed was stopped then, and one that replaced
+                // a running app and became ready keeps running.
+                let Some((found, all)) = by_app.remove(&report.app) else {
+                    return report;
+                };
+                let mut notes = report.notes;
+                notes.extend(found);
                 let outcome = if all {
                     AppOutcome::Stopped
                 } else {
                     AppOutcome::Left
                 };
-                AppReport::new(app.clone(), outcome).with_notes(kept)
-            })
-        };
-        let mut apps: Vec<AppReport> = reports
-            .into_iter()
-            .map(|report| match report.outcome {
-                AppOutcome::Started | AppOutcome::Restarted => {
-                    stopped(&mut by_app, &report.app, report.notes.clone()).unwrap_or(report)
-                }
-                AppOutcome::AlreadyRunning
-                | AppOutcome::NotStarted
-                | AppOutcome::Failed { .. }
-                | AppOutcome::Stopped
-                | AppOutcome::Untouched
-                | AppOutcome::NotRunning
-                | AppOutcome::KeptRunning { .. }
-                | AppOutcome::StartUncertain
-                | AppOutcome::StopUncertain
-                | AppOutcome::Left
-                | AppOutcome::Errored { .. } => report,
+                AppReport::new(report.app, outcome).with_notes(notes)
             })
             .collect();
-        let mut current = Some(notes);
-        for choice in rest {
-            let name = choice.app.name.clone();
-            let kept = current.take().unwrap_or_default();
-            let report = stopped(&mut by_app, &name, kept.clone())
-                .unwrap_or_else(|| AppReport::new(name, AppOutcome::NotStarted).with_notes(kept));
-            apps.push(report);
-        }
-        Ok(Report::new(apps))
+        Ok(Report::new(reports))
     }
+}
+
+/// Returns the report of an `up` that ended with `apps`, in their order. An
+/// app whose start did not end keeps running.
+fn report(apps: Vec<Progress<'_, '_>>) -> Report {
+    let reports = apps
+        .into_iter()
+        .map(|app| {
+            let name = app.choice.app.name.clone();
+            let (outcome, notes) = match app.stage {
+                Stage::Done(report) => return *report,
+                Stage::Waits => (AppOutcome::NotStarted, Vec::new()),
+                Stage::Starting(starting) => starting.left_waiting(),
+                Stage::Cancelled(notes) => (AppOutcome::NotStarted, notes),
+            };
+            AppReport::new(name, outcome).with_notes(notes)
+        })
+        .collect();
+    Report::new(reports)
 }
 
 /// Returns why phase cannot run the host processes of `app` yet, if it

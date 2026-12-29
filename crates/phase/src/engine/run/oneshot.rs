@@ -1,5 +1,5 @@
-//! Oneshot host processes: whether `up` runs one again, how `up` waits for
-//! one to exit, and how it records the completion.
+//! Oneshot host processes: whether `up` runs one again, and how it records
+//! the completion. The `waiting` module waits for one to exit.
 //!
 //! A oneshot runs under a keeper like any host process, with the same
 //! sandbox and environment, and its output goes to its log. Its keeper
@@ -26,16 +26,11 @@
 //! same run that phase recorded when it launched the oneshot. `restart`
 //! runs it again either way, and `down` forgets the completion.
 
-use crate::clock::{deadline_in, now};
-use crate::engine::host::is_gone;
-use crate::engine::keeper::AppEnd;
-use crate::engine::probe::Outcome;
+use crate::clock::deadline_in;
 use crate::engine::run::Op;
 use crate::engine::run::order::sorted;
-use crate::engine::run::ready::END_LINE_WAIT;
 use crate::engine::run::start_process::Step;
 use crate::engine::run::stop::{self, Stopped, Target, target_of};
-use crate::engine::run::watch::watch;
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::{AppPlan, ProcessKind, ProcessPlan};
@@ -43,7 +38,7 @@ use crate::record::process::Identity;
 use crate::record::run::{
     DependencyRun, Ended, EntryState, Exit, ObjectKey, OneshotLaunch, PlanHash, RunRecord,
 };
-use crate::report::{Note, StartProblem};
+use crate::report::Note;
 use std::collections::BTreeSet;
 
 /// Whether `up` or `restart` may leave a completed oneshot alone.
@@ -250,48 +245,6 @@ impl Op<'_, '_> {
         Some(runs)
     }
 
-    /// Waits until the started oneshot `target` exits, within its ready
-    /// timeout and the caller's readiness deadline. An exit with status 0
-    /// completes it, and any other end fails the start with the code or
-    /// signal that `end` reads from the keeper. It reads nothing from the
-    /// log, because the failure holds nothing that the process wrote.
-    pub(super) fn await_completion(
-        &self,
-        process: &ProcessPlan,
-        target: &Target,
-        end: AppEnd,
-    ) -> Step {
-        let host = self.engine.host;
-        let began = now();
-        let own_deadline = began + process.ready_timeout;
-        let deadline = own_deadline.min(self.deadlines.ready);
-        let mut ended = || {
-            target
-                .host
-                .as_ref()
-                .is_some_and(|app| host.identity(app).is_ok_and(is_gone))
-        };
-        match watch(deadline, &mut ended, self.cancel) {
-            Outcome::Cancelled => Step::Cancelled,
-            Outcome::Ended => {
-                let exit = end.wait(now() + END_LINE_WAIT, self.cancel);
-                if exit == Some(Exit::Code(0)) {
-                    Step::Completed
-                } else {
-                    Step::Failed(StartProblem::exited(
-                        exit.and_then(Exit::code),
-                        exit.and_then(Exit::signal),
-                    ))
-                }
-            }
-            // `watch` returns ready when its deadline passes first.
-            _ if own_deadline > deadline => Step::Uncertain,
-            Outcome::Ready | Outcome::Failing { .. } | Outcome::NotReady { .. } => {
-                Step::Failed(StartProblem::not_ready(now() - began))
-            }
-        }
-    }
-
     /// Records that the oneshot `process` of `app`, started as `target`,
     /// exited with status 0, which records its completion, and stops its
     /// keeper, which waits for the lifecycle lock
@@ -327,12 +280,7 @@ impl Op<'_, '_> {
         }
         // The keeper is gone, so a later failure of this operation has
         // nothing of the oneshot left to stop.
-        if let Some(at) = self.started.iter().rposition(|begun| {
-            matches!(begun, super::Begun::Host(started)
-                if started.app == target.app && started.process == target.process)
-        }) {
-            self.started.remove(at);
-        }
+        self.forget_begun(target);
         Ok(Step::Completed)
     }
 }

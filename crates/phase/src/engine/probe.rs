@@ -15,7 +15,9 @@
 //!   attempts the check every [`READY_INTERVAL`](runner::READY_INTERVAL), or every period when the
 //!   period is shorter, so `up` learns of readiness as soon as mxv's
 //!   20 ms polling did, within one interval. A liveness wait attempts it
-//!   once each period. Every pause goes through [`crate::clock`].
+//!   once each period. Every pause goes through [`crate::clock`]. A caller
+//!   that waits for several processes at once takes the steps of a [`Wait`]
+//!   for each instead.
 //!
 //! # The checks
 //!
@@ -75,7 +77,7 @@ mod tests;
 
 pub(crate) use command::{CommandEnd, HostExec, ProbeExec, run_bounded};
 pub(crate) use log::{FollowedLog, LogLines, LogWatch};
-pub(crate) use runner::{Goal, Outcome, wait};
+pub(crate) use runner::{Goal, Outcome, Wait, wait};
 #[cfg(test)]
 pub(crate) use runner::{READY_INTERVAL, Tally, Verdict};
 
@@ -135,7 +137,7 @@ pub(crate) enum Check<'a> {
     /// The process has written a line that the pattern matches.
     Log {
         /// The pattern and whether a line has matched it.
-        watch: LogWatch,
+        watch: &'a mut LogWatch,
         /// The process's new log lines.
         lines: &'a mut dyn LogLines,
     },
