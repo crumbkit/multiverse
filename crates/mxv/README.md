@@ -3982,14 +3982,16 @@ browser-test output: each directory named `test-results`, `playwright-report`
 or `blob-report` that git ignores as a whole, as Playwright writes them.
 Restore does not bring it back. Every other path that only the repository's
 `mxv.toml` declares disposable is kept with the ignored files. Without `--yes`,
-the question names the paths that only `mxv.toml` declares, a yes deletes them,
-and other test output is kept. A dry run without `--yes` says at its end what
-`--yes` would do otherwise.
+the archive deletes the paths that only `mxv.toml` declares, and keeps other
+test output. It asks first and names those paths, unless each of them is
+browser-test output. A dry run without `--yes` says at its end what `--yes`
+would do otherwise.
 
 `mxv archive` asks a question only when it does something that `mxv restore`
 does not undo, or that you may not expect:
 
-- it deletes a path that only a repository's `mxv.toml` declares disposable;
+- it deletes a path that only a repository's `mxv.toml` declares disposable and
+  that is not browser-test output;
 - it loses something with `--force`;
 - it deletes a docker volume with `--delete-volumes`;
 - it stops a unit that runs;
@@ -4021,8 +4023,9 @@ value of the configuration:
 Otherwise it archives the workspace at once, for a person at a terminal and for
 an agent. Uncommitted work, ignored files, stashes and unpushed commits need no
 question, because the archive keeps them and `mxv restore NAME` puts them back.
-An archive that asked nothing keeps browser-test output, because nobody was told
-that it goes. mxv compares each checkout with its plan again once it has moved it
+An archive that asked nothing deletes the browser-test output that `mxv.toml`
+declares disposable, and names it in the result. It keeps other browser-test
+output, because nobody was told that it goes. mxv compares each checkout with its plan again once it has moved it
 aside, also with `--yes`, and puts it back and refuses with
 `mxv::archive::source_changed` when it holds something new.
 

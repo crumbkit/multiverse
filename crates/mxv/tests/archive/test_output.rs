@@ -5,7 +5,7 @@
 use super::*;
 
 /// The names of the folders of browser-test output.
-const NAMES: [&str; 3] = ["test-results", "playwright-report", "blob-report"];
+pub(super) const NAMES: [&str; 3] = ["test-results", "playwright-report", "blob-report"];
 
 /// Makes git ignore `rules` in the checkout of `setup`, and commits an
 /// `mxv.toml` that declares `declared` disposable.
@@ -47,7 +47,7 @@ fn names_with_size(printed: &str, before: &str, after: &str) -> bool {
 
 /// Returns the path of each disposable directory that `document` names, and
 /// fails when one has no size.
-fn deleted(document: &Value) -> Vec<String> {
+pub(super) fn deleted(document: &Value) -> Vec<String> {
     document["data"]["disposable"]
         .as_array()
         .unwrap_or_else(|| panic!("{document}"))
@@ -64,7 +64,7 @@ fn deleted(document: &Value) -> Vec<String> {
 }
 
 /// Returns each ignored file that `document` says the archive keeps.
-fn kept(document: &Value) -> Vec<String> {
+pub(super) fn kept(document: &Value) -> Vec<String> {
     document["data"]["ignored"]
         .as_array()
         .unwrap_or_else(|| panic!("{document}"))
@@ -178,13 +178,20 @@ fn the_question_names_and_counts_a_declared_test_folder_and_keeps_another() {
     );
     write(&setup.checkout().join("test-results/trace.zip"), "token");
     write(&setup.checkout().join("playwright-report/index.html"), "ok");
+    // The declared folder alone asks nothing, and the hook's warning does.
+    unasked::install_hook(&setup);
     let prompted = Prompted::start(&setup, &[]);
     let question = unwrapped(&prompted.question);
     let expected = format!(
-        "Archive the workspace triage? It keeps each checkout's commit in a pin and deletes \"{}\". It deletes \"app: test-results/\", which only the repository's mxv.toml declares disposable. It keeps 1 ignored file of \"app\" in a private file that only you can read, and restore writes them back.A yes archives the workspace triage and deletes 1 path that only a mxv.toml declares disposable. Archive it? [y/N]",
+        "Archive the workspace triage? It keeps each checkout's commit in a pin and deletes \"{}\". It deletes \"app: test-results/\", which only the repository's mxv.toml declares disposable. It keeps 1 ignored file of \"app\" in a private file that only you can read, and restore writes them back. Warning: ",
         setup.workspace().display()
     );
     assert!(question.contains(&expected), "{question}\n{expected}");
+    let (_, rest) = question.split_once(&expected).unwrap();
+    let (warning, ending) = rest.split_once("A yes ").unwrap();
+    assert!(warning.contains("pre-push"), "{question}");
+    let expected = "archives the workspace triage and deletes 1 path that only a mxv.toml declares disposable. Archive it? [y/N]";
+    assert!(ending.contains(expected), "{question}\n{expected}");
     let shown = prompted.answer("y");
     assert!(!setup.workspace().exists(), "{shown}");
     restore(&setup);
