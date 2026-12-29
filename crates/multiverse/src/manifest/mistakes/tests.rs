@@ -35,7 +35,7 @@ fn a_port_placeholder_in_argv_warns_and_names_the_variable_that_already_holds_th
     assert_eq!(
         warnings(&web("[\"serve\", \"--listen=127.0.0.1:{port.web}\"]", "")),
         [
-            "\"/repo/mxv.toml\":4: the `argv` of the process `web` holds `{port.web}`, which the program receives as that text, because mxv replaces a port placeholder only in the `env` of a process; let a shell read the variable `PORT`, which holds the port, such as `argv = [\"sh\", \"-c\", \"exec <program> \\\"$PORT\\\"\"]`"
+            "\"/repo/mxv.toml\":4: the `argv` of the process `web` passes `{port.web}` on as text, because mxv replaces it only in the `env` of a process; write `argv = [\"sh\", \"-c\", \"exec <program> \\\"$PORT\\\"\"]`"
         ]
     );
 }
@@ -49,7 +49,7 @@ fn a_port_placeholder_in_build_of_a_port_that_the_process_lacks_says_which_varia
     assert_eq!(
         warnings(&text),
         [
-            "\"/repo/mxv.toml\":6: the `build` of the process `web` holds `{port.api}`, which the program receives as that text, because mxv replaces a port placeholder only in the `env` of a process; add `PORT_API = \"api\"` to the `ports` of the process and let a shell read the variable `PORT_API`, such as `build = [\"sh\", \"-c\", \"exec <program> \\\"$PORT_API\\\"\"]`"
+            "\"/repo/mxv.toml\":6: the `build` of the process `web` passes `{port.api}` on as text, because mxv replaces it only in the `env` of a process; add `PORT_API = \"api\"` to its `ports` and write `build = [\"sh\", \"-c\", \"exec <program> \\\"$PORT_API\\\"\"]`"
         ]
     );
 }
@@ -60,8 +60,8 @@ fn a_port_placeholder_in_the_env_of_a_container_warns_and_names_the_containers_o
     assert_eq!(
         warnings(text),
         [
-            "\"/repo/mxv.toml\":8: the variable `SELF` of the container `web` holds `{port.web}`, which the container receives as that text, because mxv replaces a port placeholder only in the `env` of a process; write `80`, the port inside the container, or, for the host port, run the program that needs it as a process",
-            "\"/repo/mxv.toml\":9: the variable `API` of the container `web` holds `{port.api}`, which the container receives as that text, because mxv replaces a port placeholder only in the `env` of a process; a container cannot receive a host port, so run the program that needs it as a process",
+            "\"/repo/mxv.toml\":8: the variable `SELF` of the container `web` passes `{port.web}` on as text, because mxv replaces it only in the `env` of a process; write `80`, the port inside the container",
+            "\"/repo/mxv.toml\":9: the variable `API` of the container `web` passes `{port.api}` on as text, because mxv replaces it only in the `env` of a process; run the program that needs the port as a process",
         ]
     );
 }
@@ -104,7 +104,7 @@ fn a_word_that_is_a_received_variable_warns_when_no_shell_reads_argv() {
     assert_eq!(
         warnings(&web("[\"serve\", \"--port\", \"$PORT\", \"$PORT\"]", "")),
         [
-            "\"/repo/mxv.toml\":4: the `argv` of the process `web` holds the word `$PORT`, which the program receives as that text, because no shell reads `argv`; let a shell read it, such as `argv = [\"sh\", \"-c\", \"exec <program> \\\"$PORT\\\"\"]`, or let the program read the variable `PORT` itself"
+            "\"/repo/mxv.toml\":4: the `argv` of the process `web` passes `$PORT` on as text, because no shell reads it; write `argv = [\"sh\", \"-c\", \"exec <program> \\\"$PORT\\\"\"]`"
         ]
     );
 }
@@ -117,10 +117,7 @@ fn a_word_names_a_variable_of_env_of_a_service_or_of_the_callers_environment_too
         let [warning] = &warnings(&text)[..] else {
             panic!("{name}");
         };
-        assert!(
-            warning.contains(&format!("the word `${name}`")),
-            "{warning}"
-        );
+        assert!(warning.contains(&format!("passes `${name}`")), "{warning}");
     }
 }
 
@@ -219,7 +216,7 @@ fn the_mistakes_of_a_file_are_every_kind_in_the_order_of_their_lines() {
     );
     assert_eq!(
         told[0].2,
-        "the route `ghost` leads to no unit, because no process or container of the manifest listens on, publishes or receives the port `ghost`; name the port in the `listen` of the process or the `ports` of the container that serves it, or take it out of `routes`"
+        "the route `ghost` leads to no unit, because none listens on, publishes or receives its port; name the port in the `listen` of the process or the `ports` of the container that serves it"
     );
     assert_eq!(
         told[1].2,

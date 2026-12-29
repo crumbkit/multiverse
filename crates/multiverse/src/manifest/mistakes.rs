@@ -192,9 +192,9 @@ impl Manifest {
 
 /// Returns the sentence of the route `route` that no unit can serve.
 fn unserved_message(route: &str) -> String {
-    let route = quoted(route);
     format!(
-        "the route {route} leads to no unit, because no process or container of the manifest listens on, publishes or receives the port {route}; name the port in the `listen` of the process or the `ports` of the container that serves it, or take it out of `routes`"
+        "the route {} leads to no unit, because none listens on, publishes or receives its port; name the port in the `listen` of the process or the `ports` of the container that serves it",
+        quoted(route)
     )
 }
 
@@ -211,22 +211,17 @@ fn placeholder_message(unit: &str, key: &str, port: &str, process: &Process) -> 
         _ if is_quotable(port) => {
             let variable = format!("PORT_{}", port.to_ascii_uppercase().replace('-', "_"));
             (
-                format!("add `{variable} = \"{port}\"` to the `ports` of the process and "),
+                format!("add `{variable} = \"{port}\"` to its `ports` and "),
                 variable,
             )
         }
         _ => (
-            "give the process a variable for the port in its `ports` and ".to_owned(),
+            "name the port in its `ports`, such as under `PORT`, and ".to_owned(),
             "PORT".to_owned(),
         ),
     };
-    let holds = if add.is_empty() {
-        ", which holds the port"
-    } else {
-        ""
-    };
     format!(
-        "the `{key}` of the process {} holds {}, which the program receives as that text, because mxv replaces a port placeholder only in the `env` of a process; {add}let a shell read the variable `{variable}`{holds}, such as {}",
+        "the `{key}` of the process {} passes {} on as text, because mxv replaces it only in the `env` of a process; {add}write {}",
         quoted(unit),
         port_placeholder(port),
         shell_example(key, &variable)
@@ -236,16 +231,15 @@ fn placeholder_message(unit: &str, key: &str, port: &str, process: &Process) -> 
 /// Returns the sentence of the word `$<variable>` in the `argv` of the
 /// process `unit`.
 fn variable_message(unit: &str, variable: &str) -> String {
-    let (word, example) = if is_quotable(variable) {
-        (format!("`${variable}`"), variable)
+    let name = if is_quotable(variable) {
+        variable
     } else {
-        ("`$<NAME>`".to_owned(), "NAME")
+        "<NAME>"
     };
     format!(
-        "the `argv` of the process {} holds the word {word}, which the program receives as that text, because no shell reads `argv`; let a shell read it, such as {}, or let the program read the variable {} itself",
+        "the `argv` of the process {} passes `${name}` on as text, because no shell reads it; write {}",
         quoted(unit),
-        shell_example("argv", example),
-        quoted(variable)
+        shell_example("argv", name)
     )
 }
 
@@ -264,11 +258,11 @@ fn container_message(unit: &str, variable: &str, port: &str, container: &RawCont
         .find(|(_, published)| published.get_ref() == port)
         .map(|(number, _)| number.get_ref());
     let instead = own.map_or_else(
-        || "a container cannot receive a host port, so run the program that needs it as a process".to_owned(),
-        |number| format!("write `{number}`, the port inside the container, or, for the host port, run the program that needs it as a process"),
+        || "run the program that needs the port as a process".to_owned(),
+        |number| format!("write `{number}`, the port inside the container"),
     );
     format!(
-        "the variable {} of the container {} holds {}, which the container receives as that text, because mxv replaces a port placeholder only in the `env` of a process; {instead}",
+        "the variable {} of the container {} passes {} on as text, because mxv replaces it only in the `env` of a process; {instead}",
         quoted(variable),
         quoted(unit),
         port_placeholder(port)
