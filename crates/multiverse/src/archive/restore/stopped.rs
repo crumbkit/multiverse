@@ -187,8 +187,9 @@ impl<B: Backend> Workspaces<B> {
     /// anything when a symbolic link is at the directory's path or the
     /// directory holds an entry that the mark does not account for,
     /// [`Error::Unwritable`] before it deletes anything when
-    /// the undo would delete a directory that `decided` does not name, and
-    /// the errors of the deletions and of writing the record. The mark stays
+    /// the undo would delete a directory that `decided` does not name, the
+    /// errors of [`Workspaces::refs_to_delete`] before it deletes anything,
+    /// and the errors of the deletions and of writing the record. The mark stays
     /// after each of them.
     pub(crate) fn undo_stopped_restore(
         &self,
@@ -217,9 +218,10 @@ impl<B: Backend> Workspaces<B> {
                 *start = None;
             }
         }
+        made.refs = self.refs_to_delete(archives, archive, &made)?;
         made.record_not_ours = true;
         let workspace = archive.workspace().finished().with_host(&self.host);
-        let mut clean = self.unmake(archives, archive, &workspace, &made);
+        let mut clean = self.unmake(archive, &workspace, &made);
         if made.directory {
             // What the run left beside what the mark lists, such as a
             // half-written temporary file, goes with the directory it made,
@@ -233,7 +235,7 @@ impl<B: Backend> Workspaces<B> {
             gone.commits_in_directory = decided.commits_in_directory;
         }
         if made.directory && !clean {
-            clean = self.unmake(archives, archive, &workspace, &made);
+            clean = self.unmake(archive, &workspace, &made);
         }
         if !clean {
             return Err(kept(

@@ -259,15 +259,11 @@ impl<B: Backend> Workspaces<B> {
         let ports = match built {
             Ok(Ok(ports)) => ports,
             Ok(Err(refusal)) => {
-                if self.unmake(archives, &archive, &workspace, &made) {
-                    self.clear_mark(archives, &archive.name);
-                }
+                self.undo_failed(archives, &archive, &workspace, made);
                 return Ok(RestoreOutcome::Refused(refusal));
             }
             Err(error) => {
-                if self.unmake(archives, &archive, &workspace, &made) {
-                    self.clear_mark(archives, &archive.name);
-                }
+                self.undo_failed(archives, &archive, &workspace, made);
                 return Err(error);
             }
         };
@@ -302,27 +298,34 @@ impl<B: Backend> Workspaces<B> {
         })))
     }
 
-    /// Deletes what a failed restore made, as `made` records it, and the
-    /// root files that it wrote back. A reference that another workspace or
-    /// archive can count on stays, as [`Workspaces::refs_to_delete`] says.
-    /// Returns whether every step succeeded.
-    fn unmake(
+    /// Deletes what a failed restore made, and clears the mark when every
+    /// step succeeded. A reference that another workspace or archive can
+    /// count on stays, as [`Workspaces::refs_to_delete`] says. When mxv
+    /// cannot tell, every reference stays, and so does the mark, so the next
+    /// restore or repair decides again.
+    fn undo_failed(
         &self,
         archives: &Archives,
         archive: &Archive,
         workspace: &Workspace,
-        made: &MadeSoFar,
-    ) -> bool {
-        let refs = self.refs_to_delete(archives, archive, made);
-        let known = refs.is_ok();
+        mut made: MadeSoFar,
+    ) {
+        let refs = self.refs_to_delete(archives, archive, &made);
+        let decided = refs.is_ok();
+        made.refs = refs.unwrap_or_default();
+        if self.unmake(archive, workspace, &made) && decided {
+            self.clear_mark(archives, &archive.name);
+        }
+    }
+
+    /// Deletes what a failed restore made, as `made` records it, and the
+    /// root files that it wrote back.
+    /// Returns whether every step succeeded.
+    fn unmake(&self, archive: &Archive, workspace: &Workspace, made: &MadeSoFar) -> bool {
         if made.directory {
             let _ = root::delete_entries(&archive.root, &archive.path);
         }
-        let made = MadeSoFar {
-            refs: refs.unwrap_or_default(),
-            ..made.clone()
-        };
-        self.undo(workspace, &made) && known
+        self.undo(workspace, made)
     }
 
     /// Writes the record of `name` without its mark after a failed restore

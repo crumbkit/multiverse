@@ -4307,7 +4307,8 @@ result names a directory to change to.
 branch, writes the manifest and the extra files back, keeps each recorded host
 port that is still free and replaces any other, says which ports changed, and
 deletes the archive and its references. It starts no unit; `mxv up` does.
-A restore that fails deletes what it made and keeps the archive.
+A restore that fails deletes what it made, except a kept reference that another
+workspace or archive can count on, and keeps the archive.
 
 A clone tracks the remote branch that it tracked when it was archived, and a
 clone that tracked none comes back tracking none. A clone with no `origin`
@@ -4341,9 +4342,11 @@ and its result name the directory and each branch that the stopped restore
 created for a worktree, and the JSON result gives them as `directory`, which
 is `removed`, and `branches_deleted`. A branch that moved after the stopped
 restore stays and is not named. A kept reference below `refs/mxv/kept/` also
-stays while another workspace or archive can count on it, or while mxv cannot
-read one of their records. mxv does not delete it later; to delete it yourself,
-run `git update-ref -d REFERENCE` in the repository. A restore, a repair or a
+stays while another workspace or archive has a worktree of the repository, or
+while mxv cannot read one of their records, because it can be the only thing
+that keeps a commit of theirs. mxv does not delete it later.
+`git for-each-ref refs/mxv/kept/` lists such references; delete one with
+`git update-ref -d` only when you need its commit no longer. A restore, a repair or a
 removal that cannot delete something the mark lists fails and keeps the mark,
 so the next one tries again. When the archive holds a mark, the question and
 the dry run of `mxv restore` say what the run first deletes of the stopped

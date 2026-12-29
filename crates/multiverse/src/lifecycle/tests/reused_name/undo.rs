@@ -206,51 +206,82 @@ fn an_undo_keeps_a_kept_reference_while_a_record_cannot_be_read() {
 }
 
 /// Writes the archive `billing` as a copy of `archive` whose worktrees are of
-/// `source`. It stands for the archive of a workspace whose restore counted
-/// on a kept reference.
+/// `source`, with its pins there. It stands for the archive of a workspace
+/// whose restore counted on a kept reference.
 fn write_other_archive(archives: &Archives, archive: &Archive, source: &Path) {
-    let mut other = serde_json::to_value(archive).unwrap();
+    let id = "0123456789abcdef0123456789abcdef";
+    let text = serde_json::to_string(archive).unwrap();
+    let mut other: serde_json::Value =
+        serde_json::from_str(&text.replace(archive.id.as_str(), id)).unwrap();
     other["name"] = "billing".into();
-    other["id"] = "0123456789abcdef0123456789abcdef".into();
     other.as_object_mut().unwrap().remove("restoring");
     for checkout in other["checkouts"].as_array_mut().unwrap() {
         checkout["source"] = source.to_str().unwrap().into();
+        let pin = checkout["pin"].as_str().unwrap();
+        git(source, &["update-ref", pin, "HEAD"]);
     }
-    let dir = archives.dir_of(&"billing".parse().unwrap());
+    let name = "billing".parse().unwrap();
+    let dir = archives.dir_of(&name);
     std::fs::create_dir_all(&dir).unwrap();
     write(dir.join("archive.json"), other.to_string());
-    let read = archives.read(&"billing".parse().unwrap()).unwrap().unwrap();
+    let read = archives.read(&name).unwrap().unwrap();
     assert_eq!(read.checkouts[0].source, source);
 }
 
 #[test]
-fn an_undo_asks_git_whether_the_repository_of_another_archive_holds_the_kept_reference() {
+fn an_undo_keeps_a_kept_reference_for_an_archive_of_any_path_to_the_repository() {
     for (other, kept) in [("linked", true), ("gone", true), ("unrelated", false)] {
         let stopped = alone();
         let setup = &stopped.setup;
         let source = setup.base.join(other);
         let path = source.to_str().unwrap();
         match other {
-            "linked" => {
+            "linked" | "gone" => {
                 git(
                     &setup.fixture.clone,
                     &["worktree", "add", "--quiet", "--detach", path],
                 );
             }
-            "unrelated" => {
+            _ => {
                 git(&setup.base, &["init", "--quiet", path]);
                 git(
                     &source,
                     &["commit", "--quiet", "--allow-empty", "-m", "One"],
                 );
             }
-            _ => {}
         }
         let archive = setup.archives.read(&stopped.dated).unwrap().unwrap();
         write_other_archive(&setup.archives, &archive, &source);
+        if other == "gone" {
+            std::fs::remove_dir_all(&source).unwrap();
+        }
         stopped.undo(Undo::Repair);
         assert_eq!(stopped.keeps_the_commit(), kept, "{other}");
     }
+}
+
+#[test]
+fn an_undo_that_cannot_list_the_archives_deletes_nothing_and_keeps_the_mark() {
+    let stopped = alone();
+    let setup = &stopped.setup;
+    let mut archive = setup.archives.read(&stopped.dated).unwrap().unwrap();
+    let decided = setup.workspaces.stopped_restore(&archive).unwrap();
+    // A file stands where the directory of the archives would be.
+    let file = setup.base.join("file");
+    write(&file, "");
+    let unlisted = Archives::new(file, setup.base.join("data/archives"));
+    let undone = setup.workspaces.undo_stopped_restore(
+        &unlisted,
+        &mut archive,
+        &decided,
+        &mut StoppedRestore::default(),
+    );
+    assert!(
+        matches!(undone, Err(Error::StateUnreadable { .. })),
+        "{undone:?}"
+    );
+    assert!(archive.restoring.is_some());
+    assert!(stopped.keeps_the_commit());
 }
 
 #[test]
