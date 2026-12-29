@@ -661,7 +661,7 @@ anything, so running units keep running:
 | --- | --- |
 | `mxv::build::failed` | A build ended with a status other than 0. The later builds did not run. |
 | `mxv::build::unstartable` | A build could not start, such as a program that does not exist. A sandboxed build that exits with 78, the status of the sandbox's launcher, counts as this. |
-| `mxv::build::timed_out` | The command's builds were still running one hour after their place was granted, so phase ended the running build's process group with `TERM` and then `KILL`. |
+| `mxv::build::timed_out` | The command's builds were still running one hour after their place was granted, or after the first of them started when no build needs a place, so phase ended the running build's process group with `TERM` and then `KILL`. |
 
 Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
 process to be ready ends the build's process group and stops the processes that

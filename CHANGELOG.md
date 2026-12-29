@@ -12,7 +12,9 @@ workspace may need to act on.
   `mxv up` or `mxv restart` has it, mxv asks deadband nothing. Mark only checks
   and installs that compile nothing. An older mxv refuses a manifest with the
   key, so add it once everyone who works in the repository has this version.
-  - multiverse: `Process::gate` and `Asked::needs_place` are new.
+  - multiverse: `Process::gate` and `Asked::needs_place` are new. A host with its
+    own `Admission` must read `needs_place`, or such builds still wait for a
+    place.
 
 ### Changed
 

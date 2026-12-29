@@ -149,11 +149,12 @@ impl Runs {
     /// and variables, and with the place's variables beside them. It reads
     /// no input, and a pipe carries its output to `admission`'s stream.
     ///
-    /// The builds' deadline starts after the place is granted. A build that
-    /// outlives it, or that the person interrupts, ends with its process
-    /// group. Whichever way the builds end, nothing has stopped or started
-    /// when this returns. Builds that pass carry their cancel flag, which
-    /// [`BuildsPassed::cancel`] returns, and the secrets to [`Runs::up`].
+    /// The builds' deadline starts after the place is granted, or just before
+    /// the first build when none needs a place. A build that outlives it, or
+    /// that the person interrupts, ends with its process group. Whichever way
+    /// the builds end, nothing has stopped or started when this returns. Builds
+    /// that pass carry their cancel flag, which [`BuildsPassed::cancel`]
+    /// returns, and the secrets to [`Runs::up`].
     ///
     /// # Errors
     ///
