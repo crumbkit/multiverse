@@ -14,6 +14,8 @@
 //! - a path that a macro of another crate builds;
 //! - a macro that `#[macro_use]` brings in and that the relay calls by its bare
 //!   name;
+//! - what `include_str!`, `include_bytes!`, `env!` and `option_env!` take from
+//!   another file or from the environment of the build;
 //! - a method of a relay type whose `impl` stands in another file;
 //! - a change in the `lib.rs` of multiverse or phase, such as a `path`
 //!   attribute on a module of the relay or another function behind an exported
