@@ -290,10 +290,10 @@ impl Phase {
     /// Passes the lines of the requested log of the workspace whose stable
     /// id is `workspace` to `sink`, from the log's start or only its last
     /// `request.lines` lines, and with `request.follow` each later line
-    /// until the sink breaks or nothing can write to the log any more. A
-    /// host process's last lines come from at most the log's last
-    /// [`crate::logs::MOST_TAIL_BYTES`] bytes, so a request for more lines
-    /// than those bytes hold passes fewer. A container's log comes from
+    /// until the sink breaks or nothing can write to the log any more. It
+    /// reads a host process's log in parts, so the number of last lines has
+    /// no limit, and gives the sink [`crate::LogNote::Emptied`] when the log
+    /// is emptied before they are all read. A container's log comes from
     /// `docker logs`, after phase inspects the container with its app's
     /// labels. A container that has not started, that phase stopped, that
     /// docker no longer has, or that the record names by a name or id phase

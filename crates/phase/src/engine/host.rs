@@ -14,6 +14,7 @@
 //! which process holds a listening port, and a follower of a process's log.
 
 pub(crate) mod follow;
+mod last;
 mod listen;
 
 #[cfg(test)]

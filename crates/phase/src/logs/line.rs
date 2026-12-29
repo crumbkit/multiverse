@@ -21,12 +21,12 @@ pub struct LogRequest {
     /// How far back the log starts, or `None` for the whole log.
     pub since: Option<Duration>,
     /// How many of the log's last lines `logs` passes before it follows,
-    /// or `None` for every line from the log's start. A host process's last
-    /// lines come from at most the log's last [`MOST_TAIL_BYTES`](super::MOST_TAIL_BYTES) bytes, so
-    /// a larger count passes fewer lines. An unfinished last line counts as
-    /// one of them, and a follow passes it once it is finished. An
-    /// unfinished last line longer than those bytes loses its start, so a
-    /// follow, even one with `lines` set to 0, then starts inside it.
+    /// or `None` for every line from the log's start. Every line asked for
+    /// is passed, however long the log is. A host process's unfinished last
+    /// line counts as one of them, and a follow, even one with `lines` set
+    /// to 0, passes it once it is finished. A line longer than
+    /// [`MOST_FOLLOW_BYTES`](crate::host::MOST_FOLLOW_BYTES) is passed in
+    /// parts, each as soon as it is read.
     pub lines: Option<usize>,
     /// The flag that stops the read, or `None` for a read that only the
     /// sink ends. Once it is set, a host process's follow stops at its next
@@ -64,7 +64,8 @@ pub trait LineSink {
 }
 
 /// Something that [`crate::Phase::logs`] tells a [`LineSink`] besides the
-/// log's lines, which says why a container's log passed no lines.
+/// log's lines, which says why the log passed no lines or fewer than the
+/// request asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LogNote {
@@ -79,6 +80,9 @@ pub enum LogNote {
     /// The run record names the container by a service name or container
     /// id that phase cannot use, so phase did not ask docker for its log.
     EntryUnusable,
+    /// Something emptied a host process's log while phase read its last
+    /// lines, so it passed only those that it had read by then.
+    Emptied,
 }
 
 impl LogNote {
@@ -93,6 +97,9 @@ impl LogNote {
             Self::Stopped => "phase stopped and removed the container, so its log is gone",
             Self::EntryUnusable => {
                 "the run record names the container by a name or id that phase cannot use, so phase read no log"
+            }
+            Self::Emptied => {
+                "the log was emptied while phase read it, so some of its last lines are missing"
             }
         }
     }

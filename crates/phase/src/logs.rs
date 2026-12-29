@@ -48,67 +48,41 @@ pub(crate) fn log_path(
 /// last [`MOST_TAIL_BYTES`] bytes, or no lines when it cannot be read. An
 /// unfinished last line counts as a line, and one longer than those bytes
 /// is left out. A request for more lines than those bytes hold returns
-/// fewer.
+/// fewer. [`crate::Phase::logs`] passes every line asked for.
 #[must_use]
 pub fn tail(path: &Path, lines: usize) -> Vec<String> {
-    let length = std::fs::metadata(path).map_or(0, |metadata| metadata.len());
-    let (mut complete, partial) = tail_before(path, lines, length);
-    if lines > 0 && !partial.is_empty() {
-        complete.push(String::from_utf8_lossy(&partial).into_owned());
-    }
-    complete
+    let bytes = last_bytes(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let all: Vec<&str> = text.lines().collect();
+    let skip = all.len().saturating_sub(lines);
+    all.into_iter().skip(skip).map(str::to_owned).collect()
 }
 
-/// Returns the last lines of the file at `path` before the offset `end`,
-/// read from at most [`MOST_TAIL_BYTES`] bytes before it, as complete lines
-/// and the unfinished line that `end` cuts, which may be empty. The
-/// complete lines number at most `lines`, less one for a non-empty
-/// unfinished line, which comes back even when `lines` is 0. An unfinished
-/// line that starts before those bytes comes back empty, so it loses its
-/// start. A file that cannot be read has no lines.
-fn tail_before(path: &Path, lines: usize, end: u64) -> (Vec<String>, Vec<u8>) {
-    let Ok(mut file) = store::open(path) else {
-        return (Vec::new(), Vec::new());
-    };
+/// Returns the last [`MOST_TAIL_BYTES`] bytes of the file at `path`,
+/// without the piece of a line that they start inside.
+fn last_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = store::open(path)?;
+    let end = file.metadata()?.len();
     let start = end.saturating_sub(MOST_TAIL_BYTES);
     // The read takes the byte before `start` too, so that it can tell
     // whether `start` begins a line.
     let before = start.saturating_sub(1);
-    if file.seek(SeekFrom::Start(before)).is_err() {
-        return (Vec::new(), Vec::new());
-    }
+    file.seek(SeekFrom::Start(before))?;
     let mut bytes = Vec::new();
-    if file.take(end - before).read_to_end(&mut bytes).is_err() {
-        return (Vec::new(), Vec::new());
-    }
-    let read = if start > 0 {
+    file.take(end - before).read_to_end(&mut bytes)?;
+    if start > 0 {
         // A read that starts inside a line drops that partial line, and
         // one that starts just after a newline drops only the newline.
-        bytes
-            .iter()
-            .position(|&byte| byte == b'\n')
-            .and_then(|newline| bytes.get(newline + 1..))
-            .unwrap_or_default()
-    } else {
-        &bytes[..]
-    };
-    let cut = read
-        .iter()
-        .rposition(|&byte| byte == b'\n')
-        .map_or(0, |newline| newline + 1);
-    let (complete, partial) = read.split_at(cut);
-    let room = lines.saturating_sub(usize::from(!partial.is_empty()));
-    let text = String::from_utf8_lossy(complete);
-    let all: Vec<&str> = text.lines().collect();
-    let skip = all.len().saturating_sub(room);
-    (
-        all.into_iter().skip(skip).map(str::to_owned).collect(),
-        partial.to_vec(),
-    )
+        let cut = bytes.iter().position(|&byte| byte == b'\n');
+        bytes.drain(..cut.map_or(bytes.len(), |newline| newline + 1));
+    }
+    Ok(bytes)
 }
 
 /// Passes the lines of the log that `request` names to `sink`, from the
-/// log's start, or only its last `request.lines` lines. With
+/// log's start, or only its last `request.lines` lines. The lines are read
+/// one part of the log at a time, so their number has no limit. A log that
+/// is emptied before they are all read gives [`LogNote::Emptied`]. With
 /// `request.follow`, it then passes each new line until the sink breaks,
 /// or until the log is quiet and neither the process nor its keeper runs,
 /// so nothing can write to it any more. A container's log comes from
@@ -174,8 +148,8 @@ pub(crate) fn logs(
         source,
     };
     let opened = match request.lines {
-        // The follower opens at the log's end, and the last lines are read
-        // up to that point, so each line reaches the sink once.
+        // The follower opens at the log's end and then moves back to the
+        // last lines, so that point bounds a read that does not follow.
         Some(_) => LogFollower::at_end(&path)
             .and_then(|follower| follower.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))),
         None => LogFollower::from_start(&path),
@@ -192,22 +166,36 @@ pub(crate) fn logs(
         }
         Err(error) => return Err(unreadable(error)),
     };
+    let cancelled = || request.cancel.as_ref().is_some_and(Cancel::is_cancelled);
     if let Some(lines) = request.lines {
+        if lines == 0 && !request.follow {
+            return Ok(());
+        }
         let end = follower.position().map_err(unreadable)?;
-        let (last, partial) = tail_before(&path, lines, end);
-        for line in &last {
-            if sink.line(&LogLine::merged(line)).is_break() {
+        let mut whole = follower
+            .back_to_last(lines, &cancelled)
+            .map_err(unreadable)?;
+        while whole && follower.position().map_err(unreadable)? < end {
+            if cancelled() {
                 return Ok(());
             }
+            let Some(last) = follower.lines_before(end).map_err(unreadable)? else {
+                whole = false;
+                break;
+            };
+            for line in &last {
+                if sink.line(&LogLine::merged(line)).is_break() {
+                    return Ok(());
+                }
+            }
         }
-        // The unfinished line that the follower's position cuts waits in
-        // the follower for the rest of its bytes, so the follow never
-        // starts inside a line, even when no last lines were asked for.
-        follower.hold(partial);
+        if !whole && lines > 0 {
+            sink.note(LogNote::Emptied);
+        }
+        // The follower holds the unfinished last line, so a follow passes
+        // it once it is finished.
         if !request.follow {
-            if lines > 0
-                && let Some(rest) = follower.take_partial()
-            {
+            if whole && let Some(rest) = follower.take_partial() {
                 let _ = sink.line(&LogLine::merged(&rest));
             }
             return Ok(());
@@ -215,7 +203,7 @@ pub(crate) fn logs(
     }
     let mut ended = false;
     loop {
-        if request.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+        if cancelled() {
             return Ok(());
         }
         let lines = follower.lines().map_err(unreadable)?;
