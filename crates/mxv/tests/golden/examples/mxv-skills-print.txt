@@ -65,9 +65,9 @@ after they sign in. Only a person approves checks, at a terminal.
 ## Finish with a workspace
 
 Run `mxv down -w NAME && mxv archive NAME`, with no dry run first.
-`mxv restore NAME` brings back all but build output. If more would go, archive
-changes nothing and asks: `--dry-run` names it. Pass `--yes` for only
-browser-test output, else ask a person. If it stops, repeat `mxv archive NAME`.
+`mxv restore NAME` brings back all but build output and browser-test output that
+`mxv.toml` declares. If more would go, archive changes nothing and asks:
+`--dry-run` names it. Ask a person. If it stops, repeat `mxv archive NAME`.
 Use `mxv remove NAME` only to delete work.
 
 ## Run heavy jobs through deadband

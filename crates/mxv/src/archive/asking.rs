@@ -1,6 +1,6 @@
 //! When `mxv archive` asks a question, and the words of each question.
 
-use multiverse::{ArchivePlan, WorkspaceName, in_quotes, printable};
+use multiverse::{ArchivePlan, DisposableSet, WorkspaceName, in_quotes, printable};
 
 use super::result::IgnoredRow;
 use super::{and_list, counted, volumes_clause};
@@ -9,16 +9,26 @@ use crate::question::ending::{a_yes, declared_paths};
 /// Reports whether an archive of `plan`, which stops the units `running` and
 /// deletes the docker volumes `volumes`, does something that `mxv restore`
 /// does not undo or that the caller may not expect, so it asks first: it
-/// deletes a path that only a repository's `mxv.toml` declares disposable,
-/// loses something with `--force`, deletes a volume, stops a unit, or has a
-/// warning. What an archive keeps, such as uncommitted work, ignored files
-/// and unpushed commits, needs no question, because a restore writes it back.
+/// deletes a path that only a repository's `mxv.toml` declares disposable and
+/// that is not browser-test output, loses something with `--force`, deletes a
+/// volume, stops a unit, or has a warning. What an archive keeps, such as
+/// uncommitted work, ignored files and unpushed commits, needs no question,
+/// because a restore writes it back. Declared browser-test output, a directory
+/// that [`DisposableSet::test_output`] matches, needs none either, because the
+/// next test run writes it again.
 pub(super) fn must_ask(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> bool {
-    !(plan.removal.manifest.is_empty()
-        && plan.lost.is_empty()
-        && plan.warnings.is_empty()
-        && running.is_empty()
-        && volumes.is_empty())
+    let output = DisposableSet::test_output();
+    // An item is a checkout's folder and a path in it, such as `app: data/`.
+    let asks_of = |item: &String| {
+        !item
+            .split_once(": ")
+            .is_some_and(|(_, path)| output.matches(path))
+    };
+    plan.removal.manifest.iter().any(asks_of)
+        || !(plan.lost.is_empty()
+            && plan.warnings.is_empty()
+            && running.is_empty()
+            && volumes.is_empty())
 }
 
 /// Returns the question that an archive of `plan` asks.

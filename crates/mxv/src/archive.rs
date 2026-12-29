@@ -51,7 +51,7 @@ pub(crate) use restore::restore;
 use restore_result::RestoreResult;
 use result::ArchiveResult;
 pub(crate) use run::archive;
-pub(crate) use unasked::runs_unasked;
+pub(crate) use unasked::unasked_deletes;
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(

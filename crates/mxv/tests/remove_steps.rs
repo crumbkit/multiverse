@@ -265,6 +265,40 @@ fn a_removal_that_work_stops_offers_the_archive_that_keeps_it_and_a_restore_brin
 }
 
 #[test]
+fn a_removal_names_the_declared_browser_test_output_that_the_offered_archive_deletes() {
+    let setup = Setup::new();
+    let checkout = setup.checkout();
+    write(&checkout.join(".gitignore"), "test-results/\n");
+    write(
+        &checkout.join("mxv.toml"),
+        "disposable = [\"test-results/\"]\n",
+    );
+    git(&checkout, &["add", ".gitignore", "mxv.toml"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Manifest"]);
+    git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
+    write(&checkout.join("test-results/trace.zip"), "token");
+    write(&checkout.join("notes.md"), "mine\n");
+
+    let (_, refusal) = setup.run(REMOVE);
+
+    assert_eq!(refusal["code"], "mxv::workspace::dirty", "{refusal}");
+    let message = refusal["message"].as_str().unwrap();
+    let kept = "; an archive of the workspace keeps this work, and a restore brings it back, but the archive deletes the browser-test output \"app: test-results/\", which the repository's mxv.toml declares disposable";
+    assert!(message.ends_with(kept), "{message}");
+    assert!(!message.contains("all of it"), "{message}");
+    let steps = crate::driver::steps(&refusal);
+    assert_eq!(line(&steps[0]), ARCHIVE, "{refusal}");
+
+    let (exit, document) = setup.run(&["archive", "--workspace", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    setup.done(&["restore", "triage", "--yes"]);
+    let notes = fs::read_to_string(checkout.join("notes.md")).unwrap();
+    assert_eq!(notes, "mine\n");
+    assert!(!checkout.join("test-results").exists());
+}
+
+#[test]
 fn the_archive_step_keeps_the_work_of_a_worktree() {
     let setup = Setup::of(Kind::Worktree);
     write(&setup.checkout().join("notes.md"), "mine\n");

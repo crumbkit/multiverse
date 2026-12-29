@@ -60,6 +60,29 @@ fn a_declared_path_that_appears_after_the_plan_keeps_the_workspace() {
 }
 
 #[test]
+fn declared_browser_test_output_that_appears_after_the_plan_keeps_the_workspace() {
+    let (setup, checkout) = declared();
+    write(checkout.join(".gitignore"), "test-results/\n");
+    write(
+        checkout.join("mxv.toml"),
+        "disposable = [\"test-results/\"]\n",
+    );
+    git(&checkout, &["commit", "--quiet", "-am", "Test output"]);
+    let plan = plan(&setup, false);
+    assert!(plan.removal.manifest.is_empty());
+    let trace = checkout.join("test-results/trace.zip");
+    fs::create_dir_all(checkout.join("test-results")).unwrap();
+    write(&trace, "token");
+
+    let asked = VolumesAsked::default().as_planned(false);
+    let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
+
+    assert!(matches!(outcome, Archived::Changed), "{outcome:?}");
+    assert_eq!(fs::read_to_string(&trace).unwrap(), "token");
+    assert_eq!(setup.archive_record(), None);
+}
+
+#[test]
 fn an_item_that_force_would_lose_and_that_appears_after_the_plan_keeps_the_workspace() {
     changes_nothing(true, |checkout| {
         let nested = checkout.join("nested");

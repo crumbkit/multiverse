@@ -258,7 +258,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     } = failure
     {
         let commit = "commit each change, or move it out of the workspace, and discard nothing without asking a person; move a checkout that has no .git or that git cannot read out of the workspace whole";
-        return or_archive(*archives, commit, name, flags.forced());
+        return or_archive(archives.is_some(), commit, name, flags.forced());
     }
     if let MxvFailure::IgnoredFiles {
         name,
@@ -268,7 +268,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     } = failure
     {
         let away = "move each ignored file that this error lists out of the workspace, to a directory that you keep";
-        return or_archive(*archives, away, name, flags.forced());
+        return or_archive(archives.is_some(), away, name, flags.forced());
     }
     if let MxvFailure::Unpushed {
         name,
@@ -278,7 +278,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
         ..
     } = failure
     {
-        return or_archive(*archives, &unpushed(path), name, flags.unmerged());
+        return or_archive(archives.is_some(), &unpushed(path), name, flags.unmerged());
     }
     let MxvFailure::Stashed {
         name,
@@ -290,7 +290,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     else {
         return Recovery::Retry.into();
     };
-    or_archive(*archives, &stashed(path), name, flags.forced())
+    or_archive(archives.is_some(), &stashed(path), name, flags.forced())
 }
 
 /// Returns the steps of [`or_removal`], after the archive of the workspace when

@@ -1,7 +1,7 @@
 //! End-to-end tests of when `mxv archive` asks a question, and of what an
 //! archive that asks none keeps.
 
-use super::test_output::{ignoring, restore, text};
+use super::test_output::{NAMES, deleted, ignoring, kept, restore, text};
 use super::*;
 
 const ARCHIVE: &[&str] = &["archive", "-w", "triage"];
@@ -106,6 +106,59 @@ fn an_archive_asks_about_a_path_that_only_the_repository_manifest_declares() {
     let setup = Setup::new();
     setup.declare_manifest_disposable();
     asks(&setup, &[]);
+}
+
+#[test]
+fn an_archive_deletes_declared_browser_test_output_without_a_question() {
+    for name in NAMES {
+        for folder in [format!("{name}/"), format!("web/{name}/")] {
+            let setup = Setup::new();
+            ignoring(&setup, &format!(".env\n{name}/\n"), &[&folder]);
+            let output = setup.checkout().join(&folder);
+            write(&output.join("trace.zip"), "token");
+            write(&setup.checkout().join(".env"), "KEY=1\n");
+            let (exit, planned) = setup.run(PLAN);
+            assert_eq!(exit, 0, "{folder}: {planned}");
+            assert_eq!(planned["data"]["would_ask"], false, "{folder}: {planned}");
+
+            let (exit, document) = setup.run(ARCHIVE);
+
+            assert_eq!(exit, 0, "{folder}: {document}");
+            assert_eq!(deleted(&document), [format!("app/{folder}")]);
+            assert_eq!(kept(&document), ["app/.env"], "{folder}");
+            restore(&setup);
+            assert!(!output.exists(), "{folder}");
+            let env = fs::read_to_string(setup.checkout().join(".env")).unwrap();
+            assert_eq!(env, "KEY=1\n", "{folder}");
+        }
+    }
+}
+
+#[test]
+fn an_archive_asks_about_another_declared_path_beside_browser_test_output() {
+    let setup = Setup::new();
+    let declared = ["data/", "test-results/"];
+    ignoring(&setup, "data/\ntest-results/\n", &declared);
+    let rows = setup.checkout().join("data/rows.db");
+    let trace = setup.checkout().join("test-results/trace.zip");
+    write(&rows, "rows");
+    write(&trace, "token");
+    asks(&setup, &[]);
+    assert!(rows.is_file() && trace.is_file());
+}
+
+#[test]
+fn an_archive_asks_about_a_declared_path_inside_a_folder_named_like_test_output() {
+    let setup = Setup::new();
+    let checkout = setup.checkout();
+    write(&checkout.join("test-results/baseline.txt"), "tracked");
+    git(&checkout, &["add", "test-results/baseline.txt"]);
+    let inside = "test-results/data/";
+    ignoring(&setup, &format!("{inside}\n"), &[inside]);
+    let rows = checkout.join(inside).join("rows.db");
+    write(&rows, "rows");
+    asks(&setup, &[]);
+    assert!(rows.is_file());
 }
 
 #[test]
