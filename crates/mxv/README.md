@@ -4307,7 +4307,8 @@ result names a directory to change to.
 branch, writes the manifest and the extra files back, keeps each recorded host
 port that is still free and replaces any other, says which ports changed, and
 deletes the archive and its references. It starts no unit; `mxv up` does.
-A restore that fails deletes what it made and keeps the archive.
+A restore that fails deletes what it made, except a kept reference that another
+workspace or archive can count on, and keeps the archive.
 
 A clone tracks the remote branch that it tracked when it was archived, and a
 clone that tracked none comes back tracking none. A clone with no `origin`
@@ -4340,30 +4341,35 @@ what the mark lists before it deletes the archive. Its question, its dry run
 and its result name the directory and each branch that the stopped restore
 created for a worktree, and the JSON result gives them as `directory`, which
 is `removed`, and `branches_deleted`. A branch that moved after the stopped
-restore stays and is not named. A restore, a repair or a
-removal that cannot delete something the mark lists fails and keeps the mark,
-so the next one tries again. When the archive holds a mark, the question and
-the dry run of `mxv restore` say what the run first deletes of the stopped
-restore. They name the directory, and so does the result, which gives it as
-`directory_deleted` in JSON. A restore that deletes the directory and then
-fails says in its error that it deleted it, and the JSON error gives it as
-the field `directory_deleted`. Files that you changed in that directory, and
-commits that you made there in a clone or on a detached `HEAD` of a worktree,
-go with it. mxv deletes a directory at the workspace's path, with
-everything in it, only when the mark says the restore made it and the mark
-accounts for every entry in it. The mark accounts for each checkout folder
-that the restore started, with everything inside it, and for `AGENTS.md`,
-`mxv.toml`, `.deadband-workspace` and the archive's root files once the
-restore marked them as written. When the directory holds any other entry,
-such as a file that you put there after the restore stopped, `mxv repair`,
-`mxv restore` and `mxv remove --archived` delete nothing, keep the mark and
-fail with `mxv::restore::stopped_holds_other_files`, which names each such
-entry. Move or delete those entries and run the command again. When you moved
-the directory away and left a symbolic link at its path, `mxv repair` and
-`mxv remove --archived` fail with the same code and delete nothing through
-the link, and `mxv restore` fails with `mxv::restore::name_taken`. When the mark
-was written before the restore made the directory, only an empty directory at
-the path is deleted. A directory that you made refuses the restore with
+restore stays and is not named. A kept reference below `refs/mxv/kept/` also
+stays while another workspace or archive has a worktree of the repository, or
+while mxv cannot read one of their records, because it can be the only thing
+that keeps a commit of theirs. Once the undo has finished, mxv does not delete
+it later. `git for-each-ref refs/mxv/kept/` lists such references; delete one
+with `git update-ref -d` only when nothing needs its commit any more. A
+restore, a repair or a removal that cannot delete something the mark lists
+fails and keeps the mark, so the next one tries again. When the archive holds a
+mark, the question and the dry run of `mxv restore` say what the run first
+deletes of the stopped restore. They name the directory, and so does the
+result, which gives it as `directory_deleted` in JSON. A restore that deletes
+the directory and then fails says in its error that it deleted it, and the JSON
+error gives it as the field `directory_deleted`. Files that you changed in that
+directory, and commits that you made there in a clone or on a detached `HEAD`
+of a worktree, go with it. mxv deletes a directory at the workspace's path,
+with everything in it, only when the mark says the restore made it and the mark
+accounts for every entry in it. The mark accounts for each checkout folder that
+the restore started, with everything inside it, and for `AGENTS.md`,
+`mxv.toml`, `.deadband-workspace` and the archive's root files once the restore
+marked them as written. When the directory holds any other entry, such as a
+file that you put there after the restore stopped, `mxv repair`, `mxv restore`
+and `mxv remove --archived` delete nothing, keep the mark and fail with
+`mxv::restore::stopped_holds_other_files`, which names each such entry. Move or
+delete those entries and run the command again. When you moved the directory
+away and left a symbolic link at its path, `mxv repair` and `mxv remove
+--archived` fail with the same code and delete nothing through the link, and
+`mxv restore` fails with `mxv::restore::name_taken`. When the mark was written
+before the restore made the directory, only an empty directory at the path is
+deleted. A directory that you made refuses the restore with
 `mxv::restore::name_taken` and stays as it is.
 
 A restore refuses, and builds nothing, with these codes:

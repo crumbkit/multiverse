@@ -187,8 +187,9 @@ impl<B: Backend> Workspaces<B> {
     /// anything when a symbolic link is at the directory's path or the
     /// directory holds an entry that the mark does not account for,
     /// [`Error::Unwritable`] before it deletes anything when
-    /// the undo would delete a directory that `decided` does not name, and
-    /// the errors of the deletions and of writing the record. The mark stays
+    /// the undo would delete a directory that `decided` does not name, the
+    /// errors of [`Workspaces::refs_to_delete`] before it deletes anything,
+    /// and the errors of the deletions and of writing the record. The mark stays
     /// after each of them.
     pub(crate) fn undo_stopped_restore(
         &self,
@@ -217,16 +218,7 @@ impl<B: Backend> Workspaces<B> {
                 *start = None;
             }
         }
-        // A restore counts on a kept reference that it finds and records
-        // nothing about it, so one stays while another live workspace has a
-        // worktree of the repository.
-        let mut refs = Vec::new();
-        for (repository, reference) in std::mem::take(&mut made.refs) {
-            if self.sharing(&archive.name, &repository)?.is_empty() {
-                refs.push((repository, reference));
-            }
-        }
-        made.refs = refs;
+        made.refs = self.refs_to_delete(archives, archive, &made)?;
         made.record_not_ours = true;
         let workspace = archive.workspace().finished().with_host(&self.host);
         let mut clean = self.unmake(archive, &workspace, &made);
