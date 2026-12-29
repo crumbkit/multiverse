@@ -327,6 +327,17 @@ multiverse/src/manifest/error.rs | number | 1 | version
 multiverse/src/manifest/error.rs | words | 1 | what
 multiverse/src/manifest/ignored.rs | words | 2 | meant
 multiverse/src/manifest/ignored.rs | name | 1 | name
+multiverse/src/manifest/mistakes.rs | words | 1 | add
+multiverse/src/manifest/mistakes.rs | words | 1 | instead
+multiverse/src/manifest/mistakes.rs | words | 2 | key
+multiverse/src/manifest/mistakes.rs | name | 1 | name
+multiverse/src/manifest/mistakes.rs | number | 1 | number
+multiverse/src/manifest/mistakes.rs | name | 1 | port
+multiverse/src/manifest/mistakes.rs | name | 1 | port.to_ascii_uppercase().replace('-', "_")
+multiverse/src/manifest/mistakes.rs | words | 2 | port_placeholder(port)
+multiverse/src/manifest/mistakes.rs | words | 1 | shell_example("argv", name)
+multiverse/src/manifest/mistakes.rs | words | 1 | shell_example(key, &variable)
+multiverse/src/manifest/mistakes.rs | name | 2 | variable
 multiverse/src/manifest/not_parsed.rs | value | 1 | index
 multiverse/src/manifest/not_parsed.rs | value | 1 | key
 multiverse/src/manifest/not_parsed.rs | name | 1 | name
@@ -341,7 +352,9 @@ multiverse/src/manifest/other_units.rs | name | 1 | self.unit
 multiverse/src/manifest/parse.rs | words | 1 | elsewhere
 multiverse/src/manifest/parse.rs | words | 1 | key
 multiverse/src/manifest/parse.rs | value | 1 | line
+multiverse/src/manifest/parse.rs | words | 1 | mistake.message
 multiverse/src/manifest/parse.rs | words | 1 | place
+multiverse/src/manifest/parse.rs | words | 1 | place(path, mistake.line)
 multiverse/src/manifest/parse.rs | words | 1 | reason
 multiverse/src/manifest/parse.rs | name | 1 | refusal.code.as_str()
 multiverse/src/manifest/parse.rs | words | 1 | refusal.message
@@ -398,8 +411,9 @@ multiverse/src/manifest/top_level.rs | value | 1 | lower
 multiverse/src/manifest/top_level.rs | words | 1 | message
 multiverse/src/manifest/top_level.rs | name | 1 | own
 multiverse/src/manifest/workspace_table.rs | words | 1 | entry
+multiverse/src/manifest/workspace_table.rs | words | 1 | place(&refused.path, refused.line)
 multiverse/src/manifest/workspace_table.rs | words | 1 | refusal
-multiverse/src/manifest/workspace_table.rs | words | 1 | refused
+multiverse/src/manifest/workspace_table.rs | words | 1 | why
 multiverse/src/merged.rs | value | 1 | branch
 multiverse/src/merged.rs | words | 1 | cause
 multiverse/src/merged.rs | system | 1 | error

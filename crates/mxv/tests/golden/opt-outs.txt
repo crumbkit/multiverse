@@ -237,7 +237,7 @@ children: mxv add
   Declares: The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error.
 
 children: mxv needs
-  Declares: The text prints lines under each row for its warnings, and help describes them as: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.
+  Declares: The text prints lines under each row for its warnings, and help describes them as: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores and for each mistake that mxv accepts, which starts with `warning:` and names the file, line and code.
 
 children: mxv up
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`.

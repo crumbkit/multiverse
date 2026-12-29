@@ -55,6 +55,6 @@ fn declared(checkout: &Path, unit: &str, process: &Process, name: &str) -> bool 
             Source::Provided(reference) => {
                 [PORT_KIND, URL_KIND].contains(&reference.kind().as_str())
             }
-            _ => false,
+            Source::Setting { .. } | Source::Inherited | _ => false,
         })
 }

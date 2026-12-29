@@ -707,7 +707,7 @@
           }
         },
         "warnings": {
-          "description": "Each table of mxv.toml that mxv ignores, such as a `[deployed.*]`\ntable or a table whose name is close to one of mxv's own.",
+          "description": "Each table of mxv.toml that mxv ignores, such as a `[deployed.*]`\ntable or a table whose name is close to one of mxv's own, and each\nmistake that mxv accepts, such as a route that no unit can serve.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/WarningRow"
@@ -1443,19 +1443,19 @@
       ]
     },
     "WarningRow": {
-      "description": "A table that the parser refused or that mxv ignores.",
+      "description": "A table that the parser refused or that mxv ignores, or a mistake that\nmxv accepts.",
       "type": "object",
       "properties": {
         "code": {
-          "description": "Why it was refused or ignored, such as `mxv::needs::service_keys`\nor `mxv::manifest::ignored_table`.",
+          "description": "Why mxv warns, such as `mxv::needs::service_keys`,\n`mxv::manifest::ignored_table` or `mxv::manifest::unserved_route`.",
           "type": "string"
         },
         "file": {
-          "description": "The file of the table, relative to the checkout.",
+          "description": "The file that holds it, relative to the checkout.",
           "type": "string"
         },
         "line": {
-          "description": "The line, counted from 1, of the table's name, or null when the\nrefusal has none.",
+          "description": "The line, counted from 1, of the table's name or of the mistake, or\nnull when it has none.",
           "type": [
             "integer",
             "null"
