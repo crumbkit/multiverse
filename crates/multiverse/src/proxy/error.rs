@@ -21,6 +21,14 @@ pub enum ProxyError {
         /// The config file that holds the key.
         config: PathBuf,
     },
+    /// A listen address is in use while mxv's own Caddy runs and does not
+    /// answer on its admin socket.
+    OwnCaddySilent {
+        /// The address.
+        address: SocketAddr,
+        /// Caddy's process id.
+        pid: u32,
+    },
     /// The system does not let this person listen on the address.
     PortDenied {
         /// The address.
@@ -87,6 +95,10 @@ impl fmt::Display for ProxyError {
                 f,
                 "{address}, which `{key}` in {} sets, is held by another process, so the proxy cannot listen on it",
                 path_in_quotes(config)
+            ),
+            Self::OwnCaddySilent { address, pid } => write!(
+                f,
+                "{address} is in use, and mxv's own Caddy, process {pid}, runs but does not answer mxv, so it probably holds that address"
             ),
             Self::PortDenied {
                 address,

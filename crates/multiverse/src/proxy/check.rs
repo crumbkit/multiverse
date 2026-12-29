@@ -157,6 +157,15 @@ impl Proxy {
     /// holds is the one the workspace records give, and failed when it
     /// differs, because a route changed while Caddy ran and no sync loaded it.
     fn runs_row(&self, running: bool, served: &[super::Route]) -> CheckRow {
+        if !running && let Some(pid) = self.pid() {
+            return CheckRow::new(
+                "caddy runs",
+                CheckState::Failed,
+                format!(
+                    "pid {pid}, which does not answer mxv; `mxv proxy stop` stops it, and `mxv proxy start` then starts it again"
+                ),
+            );
+        }
         if !running {
             return if served.is_empty() {
                 CheckRow::new(
@@ -263,6 +272,15 @@ impl Proxy {
         }
         match ports::can_bind(address) {
             Ok(()) => CheckRow::new(name, CheckState::Ok, format!("{address} is free")),
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse && self.pid().is_some() => {
+                CheckRow::new(
+                    name,
+                    CheckState::Failed,
+                    format!(
+                        "{address} is in use, and mxv's own Caddy runs but does not answer mxv; `mxv proxy stop` stops it"
+                    ),
+                )
+            }
             // On a Mac only root can listen on ports 80 and 443 at a
             // loopback address, so stopping the program that holds one
             // would leave mxv refused there too.

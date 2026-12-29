@@ -3024,7 +3024,8 @@ killed comes back with the last load the next time any of those verbs runs.
 A failure to serve the routes never fails the verb. The units run, and mxv
 prints a warning that carries an error code, such as `mxv::proxy::port_held`,
 `mxv::proxy::port_denied`, `mxv::proxy::caddy_missing` or
-`mxv::proxy::caddy_too_old`. The `proxy` verbs are:
+`mxv::proxy::caddy_too_old`. A start that fails stops the Caddy that it
+started. The `proxy` verbs are:
 
 | Command | What it does |
 | --- | --- |
