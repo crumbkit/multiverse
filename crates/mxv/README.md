@@ -4011,7 +4011,8 @@ or `blob-report` that git ignores as a whole, as Playwright writes them.
 Restore does not bring it back. Every other path that only the repository's
 `mxv.toml` declares disposable is kept with the ignored files. Without `--yes`,
 the archive deletes the paths that only `mxv.toml` declares, and keeps other
-test output. It asks first and names those paths, unless each of them is
+test output, unless a glob of your config file or of a trusted workspace manifest
+declares it. It asks first and names those paths, unless each of them is
 browser-test output. A dry run without `--yes` says at its end what `--yes`
 would do otherwise.
 
@@ -4052,8 +4053,9 @@ Otherwise it archives the workspace at once, for a person at a terminal and for
 an agent. Uncommitted work, ignored files, stashes and unpushed commits need no
 question, because the archive keeps them and `mxv restore NAME` puts them back.
 An archive that asked nothing deletes the browser-test output that `mxv.toml`
-declares disposable. It keeps other browser-test output, because no `mxv.toml`
-declares it. The result of an archive that finishes in one run names each
+declares disposable. It keeps other browser-test output, unless a glob of your
+config file or of a trusted workspace manifest declares it. Every archive deletes
+what such a glob matches, as build output. The result of an archive that finishes in one run names each
 directory that it deleted. An archive that stops partway may have deleted some
 already, and neither its failure nor the result of the run that finishes it
 names those.
@@ -4904,7 +4906,8 @@ it deletes the disposable paths of idle workspaces as
 until the bytes it frees cover the need, and then it archives the
 workspaces idle for longer than `archive_idle`, unchanged longest first,
 keeping their docker volumes. Its archives keep browser-test output, because no
-person confirms the run. It skips the merged check, which fetches
+person confirms the run, but for what a glob of your config file or of a trusted
+workspace manifest declares. It skips the merged check, which fetches
 origin and asks `gh`, so a load manager gets its answer without waiting on
 the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,

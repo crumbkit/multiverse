@@ -46,6 +46,10 @@
             },
             "minItems": 1
           },
+          "gate": {
+            "description": "Whether its `build` waits for a place from deadband, the machine's job limiter. The default is true. `false` needs a `build`, and is for a check or an install that compiles nothing.",
+            "type": "boolean"
+          },
           "cwd": {
             "description": "The directory that it starts in, relative to the repository and inside it. The default is the repository's root.",
             "type": "string"

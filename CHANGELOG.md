@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.28.0] - 2026-12-29
+
 ### Added
 
 - `gate = false` beside a process's `build` in `mxv.toml` says that the build
@@ -29,9 +31,10 @@ workspace may need to act on.
   - A process that needs a container must list it in `depends_on`, because
     processes now start before containers.
   - When a unit fails, mxv also stops the units that it started and that were
-    not ready yet. A running unit that `mxv up` replaced, because its part of
-    the manifest changed, keeps running, and the next `mxv up` waits until that
-    unit is ready.
+    not ready yet. A `oneshot` that still runs, such as a migration, is stopped
+    too, so it must be able to complete on the next run. A running unit that
+    `mxv up` replaced, because its part of the manifest changed, keeps running,
+    and the next `mxv up` waits until that unit is ready.
 - `mxv status` reads up to eight checkouts at the same time, so it answers sooner
   in a workspace with several. Its output does not change.
 - `mxv new` with several repositories contacts up to four different origins at
@@ -101,7 +104,9 @@ workspace may need to act on.
     failure. `Runs::secret_granting` and `Runs::task_secret_granting` return
     the new `SecretAsks`. phase: `Phase::held` replaces `Phase::holds`,
     `with_workspace_entry` of `Grants` and `SecretGrants` is new, and
-    `Growth::place` and `SecretRequest::place` are gone.
+    `Growth::place`, `SecretRequest::place`, `GrantRepository::with_id`,
+    `SecretAsk::take_held` and the field `from` of `AskedSecret` and `AskedUnit`
+    are gone. `Outside::covers` takes one argument fewer.
 
 ## [0.27.1] - 2026-12-29
 
