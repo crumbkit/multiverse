@@ -28,6 +28,11 @@ pub struct Asked<'a> {
     pub workspace: &'a WorkspaceName,
     /// The command text that the limiter shows for the job.
     pub command: &'a str,
+    /// Whether the work needs a place. It is `false` for the builds of a
+    /// command when each of them sets `gate = false`, and the admission then
+    /// starts them without waiting and gives them no variables. A task has
+    /// `true`, and its host decides whether to ask.
+    pub needs_place: bool,
     /// The flag that the admission sets when the person interrupts the
     /// builds. The admission may watch for that only once it has a place,
     /// because the wait for a place cannot be cancelled.
@@ -106,7 +111,7 @@ pub trait Admission {
     /// holds the work for an hour. An admission may stop waiting on its own
     /// and let the work start, as mxv's deadband admission does when a
     /// deadband 0.4 daemon that queued the work sends no line for 16
-    /// seconds.
+    /// seconds. Work whose [`Asked::needs_place`] is false does not wait.
     fn admit(&mut self, asked: &Asked<'_>) -> Box<dyn Place>;
 
     /// Returns where the output of one build is copied. A build always

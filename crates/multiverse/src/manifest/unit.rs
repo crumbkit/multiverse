@@ -141,6 +141,10 @@ pub struct Process {
     /// step. It is not part of phase's plan, so a change to it alone does
     /// not restart a running process.
     pub build: Option<Command>,
+    /// Whether the build waits for a place from the machine's job limiter,
+    /// which is `true` unless the manifest says otherwise. It is `true` for a
+    /// process without a build.
+    pub gate: bool,
     /// The extra host names that the proxy serves as more hosts of the
     /// route whose port the process listens on.
     pub hosts: Vec<String>,

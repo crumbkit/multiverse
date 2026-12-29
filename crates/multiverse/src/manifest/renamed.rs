@@ -245,6 +245,7 @@ impl Manifest {
                         .transpose()?,
                     needs: process.needs.clone(),
                     build: process.build.clone(),
+                    gate: process.gate,
                     hosts: process.hosts.clone(),
                     starmap: process.starmap.clone(),
                 };

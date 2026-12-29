@@ -26,6 +26,8 @@ pub(super) struct Step<'a> {
     pub(super) process: &'a str,
     /// The build's program and arguments.
     pub(super) command: &'a Command,
+    /// Whether the build waits for a place from the job limiter.
+    pub(super) gate: bool,
 }
 
 /// What the builds of one command run with.

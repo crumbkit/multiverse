@@ -120,6 +120,7 @@ impl TaskSecrets {
             permissions: None,
             needs: Vec::new(),
             build: None,
+            gate: true,
             hosts: Vec::new(),
             starmap: self.task.starmap.as_ref().map(|file| self.root.join(file)),
         }

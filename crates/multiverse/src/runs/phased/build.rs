@@ -26,8 +26,9 @@
 //!   other commands that need it fail as busy, and `mxv reclaim` skips the
 //!   workspace. Taking the lock only around the start, with a check that
 //!   nothing changed during the build, would replace this.
-//! - `up` asks for a place even when every build has nothing to do, so an
-//!   `up` of a running workspace can wait on a busy machine. A step that asks
+//! - `up` asks for a place even when every build has nothing to do, unless
+//!   each of them sets `gate = false`, so an `up` of a running workspace can
+//!   wait on a busy machine. A step that asks
 //!   each build tool whether it has work would replace this, and no such
 //!   question exists across tools.
 //! - A build that survives a `SIGKILL` of mxv runs on, uncounted, because
@@ -142,15 +143,18 @@ impl Runs {
     ///
     /// All the builds share one place from `admission`, which ends once,
     /// after the last build. With no `build` declared, `admission` is not
-    /// asked. Each build runs in its process's context, with its sandbox
+    /// asked. When every build sets `gate = false`, `admission` hears that they
+    /// need no place. When one of them needs a place, all of them run under it.
+    /// Each build runs in its process's context, with its sandbox
     /// and variables, and with the place's variables beside them. It reads
     /// no input, and a pipe carries its output to `admission`'s stream.
     ///
-    /// The builds' deadline starts after the place is granted. A build that
-    /// outlives it, or that the person interrupts, ends with its process
-    /// group. Whichever way the builds end, nothing has stopped or started
-    /// when this returns. Builds that pass carry their cancel flag, which
-    /// [`BuildsPassed::cancel`] returns, and the secrets to [`Runs::up`].
+    /// The builds' deadline starts after the place is granted, or just before
+    /// the first build when none needs a place. A build that outlives it, or
+    /// that the person interrupts, ends with its process group. Whichever way
+    /// the builds end, nothing has stopped or started when this returns. Builds
+    /// that pass carry their cancel flag, which [`BuildsPassed::cancel`]
+    /// returns, and the secrets to [`Runs::up`].
     ///
     /// # Errors
     ///
@@ -254,6 +258,7 @@ impl Runs {
             label: workspace.name.as_str(),
             workspace: &workspace.name,
             command: &job_text(&steps),
+            needs_place: steps.iter().any(|step| step.gate),
             cancel,
         });
         let variables = place.variables();
@@ -360,10 +365,11 @@ fn steps<'a>(manifest: &'a Manifest, units: &'a [AppName]) -> Vec<Step<'a>> {
     units
         .iter()
         .filter_map(|name| {
-            let command = manifest.processes.get(name)?.build.as_ref()?;
+            let process = manifest.processes.get(name)?;
             Some(Step {
                 process: name.as_str(),
-                command,
+                command: process.build.as_ref()?,
+                gate: process.gate,
             })
         })
         .collect()

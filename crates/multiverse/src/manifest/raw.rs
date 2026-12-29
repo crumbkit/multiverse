@@ -216,6 +216,11 @@ pub(super) struct RawProcess {
     /// process, in the form of `argv`.
     #[schemars(with = "Option<Vec<String>>", length(min = 1))]
     pub(super) build: Option<Spanned<Vec<String>>>,
+    /// Whether its `build` waits for a place from deadband, the machine's
+    /// job limiter. The default is true. `false` needs a `build`, and is for
+    /// a check or an install that compiles nothing.
+    #[schemars(with = "Option<bool>")]
+    pub(super) gate: Option<Spanned<bool>>,
     /// The directory that it starts in, relative to the repository and
     /// inside it. The default is the repository's root.
     #[schemars(with = "Option<String>")]

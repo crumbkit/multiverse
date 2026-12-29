@@ -192,9 +192,27 @@ pub(super) fn check_process(
         permissions,
         needs: Vec::new(),
         build,
+        gate: check_gate(errors, process, raw)?,
         hosts: Vec::new(),
         starmap,
     })
+}
+
+/// Returns whether the build of the process `process` waits for a place, which
+/// it does unless `gate` is false. `gate = false` fails on its line when the
+/// process has no `build`, because nothing else of a process waits for one.
+fn check_gate(errors: &Errors<'_>, process: &str, raw: &RawProcess) -> Result<bool, ManifestError> {
+    match &raw.gate {
+        Some(gate) if !*gate.get_ref() && raw.build.is_none() => Err(errors.invalid(
+            &gate.span(),
+            format!(
+                "the process {process_q} sets `gate = false` and has no `build`, and only a build waits for a place",
+                process_q = quoted(process)
+            ),
+        )),
+        Some(gate) => Ok(*gate.get_ref()),
+        None => Ok(true),
+    }
 }
 
 /// Checks the `env` table of the process `process`: each variable's name,

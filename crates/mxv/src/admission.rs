@@ -18,6 +18,9 @@
 //! build in the normal lane runs at normal priority. A helper process that
 //! holds the place and runs the build would let the build alone be lowered.
 //!
+//! When every build of a command sets `gate = false`, mxv asks the daemon
+//! nothing and opens the same [`Cancelling`] at once.
+//!
 //! `mxv run` does lower its priority, through [`Deadband::for_task`],
 //! because that process ends with its task. A task with `gate = false` asks
 //! the daemon nothing. A task with a terminal shares mxv's process group
@@ -150,7 +153,7 @@ impl Deadband {
 
 impl Admission for Deadband {
     fn admit(&mut self, asked: &Asked<'_>) -> Box<dyn Place> {
-        let admitted = self.asks.then(|| self.ask(asked));
+        let admitted = (self.asks && asked.needs_place).then(|| self.ask(asked));
         if self.lowers
             && let Some(admitted) = &admitted
         {
@@ -216,7 +219,7 @@ fn socket_path(
 
 /// A place that the daemon granted, or that it could not be asked for.
 struct Held {
-    /// The lease, or `None` for a task that asks the daemon nothing.
+    /// The lease, or `None` for work that asks the daemon nothing.
     admitted: Option<Admitted>,
     /// The open work of a task or a command, with the flag that says
     /// whether a signal reached mxv while it ran, or `None` for builds,
