@@ -242,10 +242,6 @@ impl Environment {
             .with_caddy(config.caddy)
             .with_search(self.caller.path_dirs())
             .with_config(self.config_file()?);
-        let settings = match self.forward_helper() {
-            Some(helper) => settings.with_forwarder(helper),
-            None => settings,
-        };
         let mut proxy = Proxy::new(settings)
             .with_host(Host::mxv())
             .with_caller(&self.caller);

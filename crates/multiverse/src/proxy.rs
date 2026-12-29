@@ -226,7 +226,7 @@ impl Proxy {
             shadowed: derived.shadowed,
             shadowed_hosts: derived.shadowed_hosts,
             problems,
-            forwarder_stale: mode.forwarded && self.forwarder_stale(),
+            forwarder_stale: mode.forwarded && Self::forwarder_stale(),
         })
     }
 

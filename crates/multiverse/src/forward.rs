@@ -15,7 +15,8 @@
 //!
 //! This module holds what the helper and mxv share: the jobs, their plist,
 //! the paths of the installed files and the reading of launchd's state.
-//! [`relay`] holds the relay and [`install`] the install and uninstall.
+//! [`relay`] holds the relay, [`install`] the install and uninstall, and
+//! [`RELAY_CODE`] the value that tells one relay from another.
 
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -23,8 +24,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
-use crate::store;
-
+mod code;
 pub mod install;
 mod launchd;
 mod main;
@@ -32,6 +32,8 @@ pub mod relay;
 #[cfg(test)]
 mod tests;
 
+pub use code::RELAY_CODE;
+pub(crate) use code::is_current;
 pub use launchd::{Forwarder, Launchd, NoLaunchd, SystemLaunchd, forwarder};
 pub use main::run;
 
@@ -237,11 +239,4 @@ pub fn digest_of(bytes: &[u8]) -> String {
         let _ = write!(text, "{byte:02x}");
     }
     text
-}
-
-/// Returns the SHA-256 of the file at `path`, or `None` when it cannot be
-/// read.
-#[must_use]
-pub fn digest_file(path: &Path) -> Option<String> {
-    store::read(path).ok().map(|bytes| digest_of(&bytes))
 }

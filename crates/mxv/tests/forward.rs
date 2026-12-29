@@ -168,6 +168,23 @@ fn install_and_uninstall_refuse_to_run_without_root() {
 }
 
 #[test]
+fn the_built_helper_reports_the_relay_code() {
+    let output = Command::new(HELPER)
+        .arg("code")
+        .stdin(Stdio::null())
+        .envs(GIT_ENV.iter().copied())
+        .env_remove("SUDO_UID")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{}\n", multiverse::forward::RELAY_CODE)
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
 fn other_words_print_the_usage_and_exit_two() {
     let (code, stderr) = run(&["relay"], Stdio::null());
     assert_eq!(code, 2);

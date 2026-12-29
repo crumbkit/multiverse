@@ -171,19 +171,11 @@ impl Proxy {
         }
     }
 
-    /// Reports whether the installed relay's SHA-256 differs from that of
-    /// the helper this mxv ships. It is false when either cannot be read.
-    pub(super) fn forwarder_stale(&self) -> bool {
-        let Some(shipped) = &self.settings.forwarder else {
-            return false;
-        };
-        match (
-            forward::digest_file(&forward::copy_path(Path::new("/"))),
-            forward::digest_file(shipped),
-        ) {
-            (Some(installed), Some(shipped)) => installed != shipped,
-            _ => false,
-        }
+    /// Reports whether the installed relay did not report the relay code of
+    /// this mxv, which is also so when it gives no answer. The callers ask
+    /// only while launchd has all four jobs loaded.
+    pub(super) fn forwarder_stale() -> bool {
+        !forward::is_current(&forward::copy_path(Path::new("/")))
     }
 
     /// Returns the `forward` row of the check. Caddy runs when `running`.
@@ -208,7 +200,7 @@ impl Proxy {
             dir: &self.settings.dir(),
             running,
             probe: &probe,
-            stale: &|| self.forwarder_stale(),
+            stale: &Self::forwarder_stale,
         })
     }
 
@@ -384,7 +376,7 @@ pub(super) fn forward_row(facts: &Facts<'_>) -> CheckRow {
     if (facts.stale)() {
         return row(
             CheckState::Failed,
-            "out of date: the installed relay's SHA-256 differs from the one this mxv ships; `mxv proxy forward install` replaces it, with one password".to_owned(),
+            "out of date: the installed relay did not report the relay code of this mxv; `mxv proxy forward install` replaces it, with one password".to_owned(),
         );
     }
     row(
