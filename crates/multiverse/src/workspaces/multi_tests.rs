@@ -7,18 +7,22 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 use tempfile::TempDir;
 
 use crate::archive::ArchiveId;
+use crate::error::Error;
 use crate::git::Git;
 use crate::name::WorkspaceName;
 use crate::needs::follow::Holder;
 use crate::record::{MULTI_CHECKOUT_RECORD_VERSION, Made, Workspace, WorkspaceState};
 use crate::store::Store;
 use crate::testing::{Fixture, fixture_named, git, write};
+use crate::workspaces::tests::Scripted;
 use crate::workspaces::{
-    AddOutcome, Allow, Mode, NewOutcome, RemovalOutcome, RemovalPlan, Repo, Workspaces,
+    AddOutcome, Allow, Mode, NewOutcome, RemovalOutcome, RemovalPlan, Repo, RepoSource, Workspaces,
 };
 
 /// Two fixture repositories, `api` and `web`, and workspaces of clones
@@ -154,6 +158,158 @@ fn a_failed_second_clone_deletes_the_first_and_the_record() {
     );
     assert!(!setup.root.join("triage").exists());
     assert!(!setup.state.join("triage.json").exists());
+}
+
+/// Counts the fetches that have begun, and wakes the ones that wait for
+/// another.
+struct Begun(Mutex<usize>, Condvar);
+
+impl Begun {
+    const fn none() -> Self {
+        Self(Mutex::new(0), Condvar::new())
+    }
+
+    /// Notes that a fetch has begun.
+    fn note(&self) {
+        *self.0.lock().unwrap() += 1;
+        self.1.notify_all();
+    }
+
+    /// Waits until `count` fetches have begun, and returns the failure of
+    /// the fetch of `mirror` when they have not after 5 seconds.
+    fn wait_for(&self, count: usize, mirror: &Path) -> Option<Error> {
+        let begun = self.0.lock().unwrap();
+        let (_begun, waited) = self
+            .1
+            .wait_timeout_while(begun, Duration::from_secs(5), |begun| *begun < count)
+            .unwrap();
+        waited.timed_out().then(|| fetch_failed(mirror))
+    }
+}
+
+/// Returns a failure of the fetch of `mirror`.
+fn fetch_failed(mirror: &Path) -> Error {
+    Error::TimedOut {
+        operation: "fetch mirror",
+        dir: mirror.to_path_buf(),
+        deadline: Duration::from_secs(5),
+    }
+}
+
+/// Returns workspaces with the root, store and mirrors of `setup` that run
+/// `before` with each mirror before its fetch.
+fn before_each_fetch(setup: &Setup, before: fn(&Path) -> Option<Error>) -> Workspaces<Scripted> {
+    let mut backend = Scripted::plain();
+    backend.before_mirror_fetch = before;
+    let mirrors = setup.state.with_file_name("mirrors");
+    Workspaces::new(Store::new(setup.state.clone()), backend).with_mirrors(mirrors)
+}
+
+/// Returns the repository of `fixture` by the URL of its origin.
+fn origin_of(fixture: &Fixture) -> Repo {
+    let url = format!("file://{}", fixture.origin.display());
+    Repo::of(
+        RepoSource::from_argument(url).unwrap(),
+        crate::ChosenBy::Person,
+    )
+}
+
+/// Checks that `workspaces` makes `triage` of `repos`, with the checkouts in
+/// their order.
+fn makes_both(setup: &Setup, workspaces: &Workspaces<Scripted>, repos: &[Repo], order: [&str; 2]) {
+    let outcome = workspaces
+        .create_repos(&setup.root, &name("triage"), repos, Mode::Change, None)
+        .unwrap();
+    let NewOutcome::Created(workspace) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(workspace.checkouts.len(), 2);
+    for (checkout, folder) in workspace.checkouts.iter().zip(order) {
+        assert_eq!(checkout.name, folder);
+        assert!(checkout.commit.is_some(), "{checkout:?}");
+        assert_eq!(branch(&checkout.path), "triage");
+    }
+}
+
+#[test]
+fn two_origins_are_fetched_at_the_same_time() {
+    static BEGUN: Begun = Begun::none();
+    let setup = setup();
+    let workspaces = before_each_fetch(&setup, |mirror| {
+        BEGUN.note();
+        BEGUN.wait_for(2, mirror)
+    });
+    makes_both(&setup, &workspaces, &both(&setup), ["api", "web"]);
+}
+
+#[test]
+fn two_origins_that_the_plan_fetches_are_fetched_at_the_same_time() {
+    static BEGUN: Begun = Begun::none();
+    let setup = setup();
+    let workspaces = before_each_fetch(&setup, |mirror| {
+        BEGUN.note();
+        BEGUN.wait_for(2, mirror)
+    });
+    let folder = |fixture: &Fixture, folder: &str| origin_of(fixture).with_folder(folder).unwrap();
+    let repos = [folder(&setup.web, "web"), folder(&setup.api, "api")];
+    makes_both(&setup, &workspaces, &repos, ["web", "api"]);
+}
+
+#[test]
+fn of_two_origins_that_fail_the_first_one_given_is_reported_and_nothing_is_left() {
+    /// The directory that holds the origin of the first repository, which is
+    /// part of the path of its mirror.
+    static FIRST: OnceLock<String> = OnceLock::new();
+    static SECOND_BEGUN: Begun = Begun::none();
+    let setup = setup();
+    let directory = setup.api.origin.parent().unwrap().file_name().unwrap();
+    // A mirror's path encodes the dot that a temporary directory starts with.
+    let first = directory.to_str().unwrap().trim_start_matches('.');
+    FIRST.set(first.to_owned()).unwrap();
+    let workspaces = before_each_fetch(&setup, |mirror| {
+        if mirror.to_str().unwrap().contains(FIRST.get().unwrap()) {
+            // The second origin fails first.
+            SECOND_BEGUN.wait_for(1, mirror);
+        } else {
+            SECOND_BEGUN.note();
+        }
+        Some(fetch_failed(mirror))
+    });
+    let folder = |fixture: &Fixture, folder: &str| origin_of(fixture).with_folder(folder).unwrap();
+    let origins = vec![folder(&setup.api, "api"), folder(&setup.web, "web")];
+    for repos in [both(&setup), origins] {
+        let error = workspaces
+            .create_repos(&setup.root, &name("triage"), &repos, Mode::Change, None)
+            .unwrap_err();
+        let Error::TimedOut { dir, .. } = &error else {
+            panic!("{error:?}");
+        };
+        assert!(dir.to_str().unwrap().contains(first), "{error:?}");
+        assert!(!setup.root.join("triage").exists());
+        assert!(!setup.state.join("triage.json").exists());
+    }
+}
+
+#[test]
+fn two_checkouts_of_one_origin_are_made_beside_a_third_of_another() {
+    let setup = setup();
+    let repos = [
+        Repo::new(&setup.api.clone),
+        Repo::named(&setup.api.clone, "api-two").unwrap(),
+        Repo::new(&setup.web.clone),
+    ];
+    let workspace = created(&setup, "triage", &repos);
+    let mirrors: Vec<&Path> = workspace
+        .checkouts
+        .iter()
+        .map(|checkout| checkout.mirror().unwrap())
+        .collect();
+    assert_eq!(mirrors[0], mirrors[1]);
+    assert_ne!(mirrors[0], mirrors[2]);
+    for checkout in &workspace.checkouts {
+        assert!(checkout.commit.is_some(), "{checkout:?}");
+        assert_eq!(branch(&checkout.path), "triage");
+    }
 }
 
 #[test]

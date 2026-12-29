@@ -29,7 +29,10 @@ pub use state::{
 /// returns [`Error`] for a failure that the domain does not expect. A
 /// backend that runs a program states the program, its arguments, environment,
 /// streams and deadline, and who ends it, at its own implementation.
-pub trait Backend: ListsCheckouts + FindsRewritten {
+///
+/// A creation with several repositories calls one backend from several
+/// threads at once, each for another mirror.
+pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
     /// Returns the repository that holds `path`, which has a remote named
     /// `origin`.
     ///

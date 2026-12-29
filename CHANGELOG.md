@@ -23,6 +23,12 @@ workspace may need to act on.
     unit is ready.
 - `mxv status` reads up to eight checkouts at the same time, so it answers sooner
   in a workspace with several. Its output does not change.
+- `mxv new` with several repositories contacts up to four different origins at
+  the same time. It still makes the checkouts one after another, and reports the
+  failure of the first repository given. An SSH agent that asks about each
+  connection can show several questions at once.
+  - multiverse: `Backend` now requires `Sync`, because one creation calls it from
+    several threads.
 
 ## [0.27.1] - 2026-12-29
 

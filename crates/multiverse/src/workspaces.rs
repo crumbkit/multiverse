@@ -48,6 +48,7 @@ mod start;
 mod start_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+mod together;
 mod undo;
 
 pub(crate) use clone::CloneStart;
