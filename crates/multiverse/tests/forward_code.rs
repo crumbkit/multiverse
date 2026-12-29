@@ -1,12 +1,23 @@
-//! The check that [`RELAY_CODE`] is the SHA-256 of everything that decides
-//! what an installed relay does, so a relay with a fault that mxv has fixed
-//! never reports the code of the mxv that fixed it.
+//! The check that [`RELAY_CODE`] is the SHA-256 of the relay's inputs, so a
+//! relay from before a change to one of them never reports the code of the mxv
+//! that holds the change.
 //!
 //! The inputs are the source that the relay runs and the source that installs
-//! it, the versions of the crates that the relay links, the Rust version, the
-//! release profile and [`REVISION`]. A second test reads the relay's source as
-//! text and fails when it names a module or a crate that is no input. It does
-//! not see a path that a macro of another crate builds.
+//! it, the name, version, source and checksum of each crate that the relay
+//! uses, the Rust version, the release profile and [`REVISION`]. SECURITY.md
+//! names what they leave out.
+//!
+//! A second test reads the relay's source as text and fails when it names a
+//! module or a crate that is no input, or gives a module another file with a
+//! `path` attribute. It does not see:
+//!
+//! - a path that a macro of another crate builds;
+//! - a macro that `#[macro_use]` brings in and that the relay calls by its bare
+//!   name;
+//! - a method of a relay type whose `impl` stands in another file;
+//! - a change in the `lib.rs` of multiverse or phase, such as a `path`
+//!   attribute on a module of the relay or another function behind an exported
+//!   name.
 
 #![cfg(test)]
 #![expect(
@@ -199,9 +210,10 @@ fn flatten(path: &str, value: &toml::Value, settings: &mut BTreeSet<String>) {
     }
 }
 
-/// Returns the name and version in `lock` of the `rustix` that multiverse
-/// uses and of everything that it depends on, as `<name> <version>`, without
-/// the crates that only Windows builds.
+/// Returns the entry in `lock` of the `rustix` that multiverse uses and of
+/// everything that it depends on, as `<name> <version> <source> <checksum>`,
+/// without the crates that only Windows builds. A crate from a folder has no
+/// source and no checksum, and one from a git repository has no checksum.
 fn locked(lock: &str) -> BTreeSet<String> {
     let table = parsed(lock);
     let packages = table["package"].as_array().unwrap();
@@ -239,9 +251,11 @@ fn locked(lock: &str) -> BTreeSet<String> {
             continue;
         }
         let package = find(&dependency);
-        let name = package["name"].as_str().unwrap();
-        let version = package["version"].as_str().unwrap();
-        if found.insert(format!("{name} {version}")) {
+        let entry: Vec<&str> = ["name", "version", "source", "checksum"]
+            .into_iter()
+            .filter_map(|key| package.get(key)?.as_str())
+            .collect();
+        if found.insert(entry.join(" ")) {
             wanted.extend(dependencies(package));
         }
     }
@@ -315,6 +329,9 @@ fn tokens(source: &str) -> Vec<Token> {
     found
 }
 
+/// What stands for a `path` attribute among the paths of a file. It is no input.
+const PATH_ATTRIBUTE: &str = "#[path]";
+
 /// A path that a file names, as its words.
 type Words = Vec<String>;
 
@@ -360,8 +377,9 @@ fn use_tree(tokens: &[Token], at: &mut usize, prefix: &[String], found: &mut Vec
 }
 
 /// Returns each path that `source` names, as its words: the names that its
-/// `use` and `mod` items bind, and the other paths. The unit tests of the file
-/// are left out, because the relay does not hold them.
+/// `use` and `mod` items bind, and the other paths. A `path` attribute, which
+/// gives a module another file, counts as the path [`PATH_ATTRIBUTE`]. The unit
+/// tests of the file are left out, because the relay does not hold them.
 fn paths_in(source: &str) -> (Vec<(String, Words)>, Vec<Words>) {
     // Clippy refuses an item after a test module, so the rest is all tests.
     let source = source
@@ -381,6 +399,16 @@ fn paths_in(source: &str) -> (Vec<(String, Words)>, Vec<Words>) {
                     bound.push((module.clone(), vec!["self".to_owned(), module.clone()]));
                 }
                 at += 2;
+            }
+            // `#[path = ...]`, also inside a `cfg_attr`, and no `a, path == b`.
+            (Token::Word(word), Some(Token::Mark('=')))
+                if word == "path"
+                    && at > 0
+                    && matches!(tokens[at - 1], Token::Mark('[' | ','))
+                    && tokens.get(at + 2) != Some(&Token::Mark('=')) =>
+            {
+                named.push(vec![PATH_ATTRIBUTE.to_owned()]);
+                at += 1;
             }
             (Token::Word(word), Some(Token::Colons)) => {
                 let mut path = vec![word.clone()];
@@ -547,6 +575,11 @@ fn a_module_or_crate_that_is_no_input_is_found_however_the_relay_names_it() {
             "use crate::printable; fn a() { printable::read_json(1) }",
             REFUSED,
         ),
+        ("#[path = \"x.rs\"] mod other;", PATH_ATTRIBUTE),
+        (
+            "#[cfg_attr(unix, path = \"x.rs\")] mod other;",
+            PATH_ATTRIBUTE,
+        ),
         (
             "/// crate::x\nfn a<'a>(b: &'a str) { c('\"', '\\'', \"\\\"\"); tar::Builder::new() }",
             "tar::Builder::new",
@@ -569,16 +602,18 @@ fn each_kind_of_input_changes_the_digest() {
         assert_eq!(text.matches(old).count(), 1, "{old}");
         *text = text.replace(old, new);
     };
+    // Changes the value of `key` in the entry of errno alone.
+    let relock = |text: &mut String, key: &str| {
+        let (before, entry) = text.split_once("name = \"errno\"\n").unwrap();
+        let changed = entry.replacen(&format!("{key} = \""), &format!("{key} = \"9"), 1);
+        *text = format!("{before}name = \"errno\"\n{changed}");
+    };
     let digests = BTreeSet::from([
         inputs.digest(),
         change(&|inputs| inputs.sources[0].1.push('\n')),
-        change(&|inputs| {
-            replace(
-                &mut inputs.lock,
-                "name = \"errno\"\nversion = \"",
-                "name = \"errno\"\nversion = \"9",
-            );
-        }),
+        change(&|inputs| relock(&mut inputs.lock, "version")),
+        change(&|inputs| relock(&mut inputs.lock, "source")),
+        change(&|inputs| relock(&mut inputs.lock, "checksum")),
         change(&|inputs| replace(&mut inputs.toolchain, "channel = \"", "channel = \"9")),
         change(&|inputs| {
             replace(
@@ -589,5 +624,5 @@ fn each_kind_of_input_changes_the_digest() {
         }),
         change(&|inputs| inputs.revision += 1),
     ]);
-    assert_eq!(digests.len(), 6, "{digests:?}");
+    assert_eq!(digests.len(), 8, "{digests:?}");
 }

@@ -1,12 +1,14 @@
-# The binary release. It runs the advisory check, builds `mxv` for macOS and
-# Linux, checks that each binary prints the release's version, and attaches
-# the archives to a GitHub release with SHA256SUMS and a build provenance
-# attestation for each archive.
+# The binary release. It runs the advisory check and the relay-code check,
+# builds `mxv` for macOS and Linux, checks that each binary prints the
+# release's version, and attaches the archives to a GitHub release with
+# SHA256SUMS and a build provenance attestation for each archive.
 #
 # A push of the tag `v<version>` releases that tag, where <version> is the
 # workspace version in Cargo.toml. A manual run with a tag releases that
-# existing tag. A manual run without a tag, and a pull request that changes
-# this file, build the archives and release nothing.
+# existing tag. For a tag from before the relay-code check, start the manual
+# run from that tag, whose own workflow has no such job, because the check
+# fails on a commit without its test. A manual run without a tag, and a pull
+# request that changes this file, build the archives and release nothing.
 #
 # Before the pull request that moves the workspace version merges, its
 # branch runs `RELEASED_SHAPES=freeze cargo test -p mxv released` and commits

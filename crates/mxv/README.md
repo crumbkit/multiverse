@@ -3003,10 +3003,11 @@ The `forward` row of `mxv proxy check` says whether the jobs are loaded,
 switched off in Login Items, part installed or pointed at another state
 directory, and whether ports 80 and 443 on both addresses reach this Caddy.
 It says `out of date` when the installed copy does not report the relay code
-of this mxv, a value that is computed from the relay's source, the versions of
-its dependencies, the Rust version and the release profile. `mxv proxy start`
-and the lifecycle verbs then print a warning too. `mxv proxy forward install`
-replaces the copy.
+of this mxv, a value that is computed from the relay's source, the source of
+the install, the relay's dependencies, the Rust version, the release profile
+and a number that mxv's maintainers can raise. `mxv proxy start` and the
+lifecycle verbs then print a warning too. `mxv proxy forward install` replaces
+the copy.
 
 Things to know:
 

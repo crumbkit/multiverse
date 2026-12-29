@@ -1,6 +1,6 @@
-//! The relay code: a value that is computed from everything that decides what
-//! the installed relay does, so mxv asks for a new install only when one of
-//! those inputs changed.
+//! The relay code: a value that is computed from the inputs of the installed
+//! relay, so mxv asks for a new install when one of them changed and not after
+//! every release.
 //!
 //! mxv and `mxv-forward` both hold [`RELAY_CODE`]. `mxv-forward code` prints
 //! it, and mxv runs the installed copy with that word and compares the answer
@@ -14,12 +14,14 @@ use crate::process::{Ran, run_command};
 #[cfg(test)]
 mod tests;
 
-/// The SHA-256 of the relay's inputs: its source, the versions of its
-/// dependencies, the Rust version and the release profile. The test
+/// The SHA-256 of the relay's inputs: its source, the source of the install,
+/// the name, version, source and checksum of each dependency, the Rust
+/// version, the release profile and `REVISION`, a number that a person raises
+/// to ask everyone to install again. The test
 /// `the_relay_code_is_the_digest_of_its_inputs` in
 /// `crates/multiverse/tests/forward_code.rs` lists them, and fails with the
 /// value to write here when one of them changed.
-pub const RELAY_CODE: &str = "8475b8e0f379117f5f9cd4c4b9b6d014236316ba13cfe965e0869f086e103121";
+pub const RELAY_CODE: &str = "ecd47d691d7001f7338c3b21d7326b110d6f6fea2b13661149c2f7c7efdd074c";
 
 /// How long the installed relay may take to print its relay code.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);

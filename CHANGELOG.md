@@ -48,11 +48,12 @@ workspace may need to act on.
   command.
   - multiverse: a `Runs` and its clones keep the versions, so a host that runs for
     longer makes a new `Runs` for each request.
-- mxv says that the installed `mxv-forward` is out of date only when the relay's
-  source, dependencies, Rust version or release profile changed, or when the
-  installed copy cannot say which it has. Before, every release said so. The
-  first upgrade to this version asks for `mxv proxy forward install`, and its
-  password, once more.
+- mxv no longer says after every release that the installed `mxv-forward` is out
+  of date. It says so when the source of the relay or of its install, the
+  relay's dependencies, the Rust version or the release profile changed, when a
+  release asks everyone to install again, and when the installed copy cannot
+  say which relay it is. The first upgrade to this version asks for
+  `mxv proxy forward install`, and its password, once more.
   - `mxv-forward code` prints the value that mxv compares.
   - multiverse: `forward::RELAY_CODE` is new, `forward::run` takes a writer for
     standard output, and `forward::digest_file` and `Settings::with_forwarder`
