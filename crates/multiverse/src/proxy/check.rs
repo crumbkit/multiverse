@@ -157,6 +157,15 @@ impl Proxy {
     /// holds is the one the workspace records give, and failed when it
     /// differs, because a route changed while Caddy ran and no sync loaded it.
     fn runs_row(&self, running: bool, served: &[super::Route]) -> CheckRow {
+        if !running && let Some(pid) = self.pid() {
+            return CheckRow::new(
+                "caddy runs",
+                CheckState::Failed,
+                format!(
+                    "pid {pid}, which does not answer mxv; `mxv proxy stop` stops it, and `mxv proxy start` then starts it again"
+                ),
+            );
+        }
         if !running {
             return if served.is_empty() {
                 CheckRow::new(

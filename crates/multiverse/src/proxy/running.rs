@@ -34,6 +34,16 @@ const STOP_WAIT: Duration = Duration::from_secs(15);
 /// bytes.
 pub(super) const MOST_SOCKET_BYTES: usize = 103;
 
+/// Which call started the Caddy that runs after a start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Begun {
+    /// This call, which stops Caddy again when the rest of the start fails.
+    Now,
+    /// An earlier one. Caddy, or phase's keeper that waits to restart it,
+    /// ran before this call, and a failure leaves it alone.
+    Before,
+}
+
 impl Proxy {
     /// Loads `config` and keeps it as the file Caddy starts from.
     pub(super) fn load(&self, config: &serde_json::Value) -> Result<(), ProxyError> {
@@ -69,25 +79,27 @@ impl Proxy {
     }
 
     /// Starts Caddy and makes sure that it runs the configuration of
-    /// `routes`. When Caddy does not take it, stops Caddy again, so a start
-    /// that fails leaves nothing that holds the listen addresses.
+    /// `routes`. When Caddy does not take it, stops the Caddy that it
+    /// started, so a failed start leaves nothing on the listen addresses.
     pub(super) fn start_serving(&self, routes: &[Route]) -> Result<(), ProxyError> {
-        self.start_locked(routes)?;
+        let begun = self.start_locked(routes)?;
         self.load_changed(routes, self.current().as_ref())
-            .inspect_err(|_| self.stop_failed())
+            .inspect_err(|_| self.stop_failed(begun))
     }
 
-    /// Stops the Caddy of a start that failed. The caller reports why the
-    /// start failed; when this stop fails too, the next start finds the
-    /// Caddy and names `mxv proxy stop`.
-    fn stop_failed(&self) {
-        let _ = self.stop_locked();
+    /// Stops the Caddy that a failed start began itself. The caller reports
+    /// why the start failed; when this stop fails too, the next start finds
+    /// the Caddy and names `mxv proxy stop`.
+    fn stop_failed(&self, begun: Begun) {
+        if begun == Begun::Now {
+            let _ = self.stop_locked();
+        }
     }
 
     /// Starts Caddy from a file that holds the configuration of `routes`,
-    /// and waits for its admin socket. A start that fails leaves no Caddy
-    /// running.
-    pub(super) fn start_locked(&self, routes: &[Route]) -> Result<(), ProxyError> {
+    /// and waits for its admin socket. A start that fails stops the Caddy
+    /// that it started.
+    pub(super) fn start_locked(&self, routes: &[Route]) -> Result<Begun, ProxyError> {
         let socket = self.settings.socket();
         let bytes = socket.as_os_str().len();
         if bytes > MOST_SOCKET_BYTES {
@@ -173,12 +185,14 @@ impl Proxy {
         app_plan.processes = vec![process_plan];
         let plan = Plan::new(workspace, id, vec![app_plan])
             .map_err(|error| start_failed(error.to_string()))?;
-        self.run_caddy(&plan).inspect_err(|_| self.stop_failed())
+        let begun = self.run_caddy(&plan)?;
+        self.wait_for_socket()
+            .inspect_err(|_| self.stop_failed(begun))?;
+        Ok(begun)
     }
 
-    /// Starts Caddy as `plan` says and waits for its admin socket.
-    fn run_caddy(&self, plan: &Plan) -> Result<(), ProxyError> {
-        let socket = self.settings.socket();
+    /// Starts Caddy as `plan` says, unless phase already runs it.
+    fn run_caddy(&self, plan: &Plan) -> Result<Begun, ProxyError> {
         let start_failed = |message: String| ProxyError::StartFailed { message };
         let now = clock::now();
         let report = self
@@ -191,6 +205,7 @@ impl Proxy {
                 &Cancel::new(),
             )
             .map_err(|error| start_failed(error.to_string()))?;
+        let mut begun = Begun::Before;
         for app in &report.apps {
             match &app.outcome {
                 AppOutcome::Failed { problem, .. } => {
@@ -198,13 +213,13 @@ impl Proxy {
                 }
                 AppOutcome::Errored { message, .. } => return Err(start_failed(message.clone())),
                 AppOutcome::StartUncertain => {
+                    self.stop_failed(Begun::Now);
                     return Err(start_failed(
                         "phase does not know whether Caddy started".to_owned(),
                     ));
                 }
-                AppOutcome::Started
-                | AppOutcome::AlreadyRunning
-                | AppOutcome::Restarted
+                AppOutcome::Started | AppOutcome::Restarted => begun = Begun::Now,
+                AppOutcome::AlreadyRunning
                 | AppOutcome::NotStarted
                 | AppOutcome::Stopped
                 | AppOutcome::Untouched
@@ -215,14 +230,22 @@ impl Proxy {
                 _ => {}
             }
         }
+        Ok(begun)
+    }
+
+    /// Waits until Caddy listens on its admin socket.
+    fn wait_for_socket(&self) -> Result<(), ProxyError> {
+        let socket = self.settings.socket();
         let deadline = clock::now() + START_WAIT;
         while UnixStream::connect(&socket).is_err() {
             if clock::now() >= deadline {
-                return Err(start_failed(format!(
-                    "the admin socket {} did not appear within {} seconds",
-                    in_quotes(&socket.display()),
-                    in_quotes(&START_WAIT.as_secs())
-                )));
+                return Err(ProxyError::StartFailed {
+                    message: format!(
+                        "the admin socket {} did not appear within {} seconds",
+                        in_quotes(&socket.display()),
+                        in_quotes(&START_WAIT.as_secs())
+                    ),
+                });
             }
             pause(POLL_INTERVAL);
         }

@@ -251,7 +251,9 @@ impl Proxy {
         let serves = !derived.served.is_empty() || self.mode().forwarded;
         match (started, serves) {
             (true, true) => self.start_serving(&derived.served)?,
-            (true, false) => self.start_locked(&derived.served)?,
+            (true, false) => {
+                self.start_locked(&derived.served)?;
+            }
             (false, true) => self.load_changed(&derived.served, current.as_ref())?,
             (false, false) => {}
         }

@@ -754,7 +754,39 @@ fn an_address_that_mxvs_own_silent_caddy_holds_names_the_stop_that_frees_it() {
         "{document}"
     );
     let (_, check, _) = setup.text(&["proxy", "check"]);
-    assert!(check.contains("`mxv proxy stop` stops it"), "{check}");
+    for row in ["http ", "caddy runs"] {
+        let line = check.lines().find(|line| line.contains(row));
+        let line = line.unwrap_or_else(|| panic!("no row {row}: {check}"));
+        assert!(line.contains("`mxv proxy stop` stops it"), "{line}");
+    }
+
+    let (exit, document) = setup.json(&["proxy", "stop"]);
+    assert_eq!(exit, 0, "{document}");
+    fake.assert_gone();
+}
+
+#[test]
+fn a_start_that_fails_leaves_a_caddy_that_an_earlier_command_started() {
+    let setup = Setup::new();
+    let fake = FakeCaddy::new(&setup, false);
+    let (exit, document, errors) = setup.json_and_errors(&["up", "-w", "reading-list"]);
+    assert_eq!(exit, 0, "{document}{errors}");
+    let pid = fs::read_to_string(fake.dir.join("pid")).unwrap();
+    fake.mute();
+    // Other listen addresses are free, so the start gets as far as phase,
+    // which runs this Caddy already.
+    let (http, https) = two_free_ports();
+    setup.config(&[
+        format!("caddy = {:?}", fake.dir.join("caddy")),
+        format!("proxy_http = \"127.0.0.1:{http}\""),
+        format!("proxy_https = \"127.0.0.1:{https}\""),
+    ]);
+
+    let (exit, document, _) = setup.json_and_errors(&["proxy", "start"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::proxy::start_failed", "{document}");
+    let alive = Command::new("kill").args(["-0", &pid]).output().unwrap();
+    assert!(alive.status.success(), "process {pid} was stopped");
 
     let (exit, document) = setup.json(&["proxy", "stop"]);
     assert_eq!(exit, 0, "{document}");
