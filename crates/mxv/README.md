@@ -737,7 +737,7 @@ what to write instead:
   receives, so the route leads nowhere. `mxv definition` and `mxv needs` read
   only the checkout's own file, and say that the workspace manifest may serve
   the port.
-- The `[workspace]` table has a key or a type that `mxv new --from` refuses.
+- The `[workspace]` table has a key or a type that `new --from` refuses.
 
 `up` and `restart` print the warnings on standard error, `status` puts them
 in the summary's `warnings`, `show` puts them in the row's `warnings`, and
