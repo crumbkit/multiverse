@@ -44,8 +44,8 @@ pub struct Synced {
     /// Each record or manifest that is left out of the routes, and each
     /// workspace name that makes no host label.
     pub problems: Vec<ProxyProblem>,
-    /// Whether the forwarder serves and its installed relay differs from
-    /// the one that this mxv ships.
+    /// Whether the forwarder serves and its installed relay did not report
+    /// the relay code of this mxv.
     pub forwarder_stale: bool,
 }
 

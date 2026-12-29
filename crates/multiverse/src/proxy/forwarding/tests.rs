@@ -101,7 +101,10 @@ fn an_address_that_does_not_answer_with_the_token_fails_and_is_named() {
 fn an_out_of_date_relay_fails_and_names_the_install() {
     let found = row(&Forwarder::Loaded, true, all(true), true);
     assert_eq!(found.state, CheckState::Failed);
-    assert!(found.detail.starts_with("out of date"), "{found:?}");
+    assert_eq!(
+        found.detail,
+        "out of date: the installed relay did not report the relay code of this mxv; `mxv proxy forward install` replaces it, with one password"
+    );
 }
 
 #[test]

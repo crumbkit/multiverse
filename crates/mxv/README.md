@@ -3002,17 +3002,20 @@ port.
 The `forward` row of `mxv proxy check` says whether the jobs are loaded,
 switched off in Login Items, part installed or pointed at another state
 directory, and whether ports 80 and 443 on both addresses reach this Caddy.
-It says `out of date` when the installed copy's SHA-256 differs from the
-`mxv-forward` beside `mxv`; `mxv proxy start` and the lifecycle verbs then
-print a warning too. `mxv proxy forward install` replaces it.
+It says `out of date` when the installed copy does not report the relay code
+of this mxv, a value that is computed from the relay's source, the source of
+the install, the relay's dependencies, the Rust version, the release profile
+and a number that mxv's maintainers can raise. `mxv proxy start` and the
+lifecycle verbs then print a warning too. `mxv proxy forward install` replaces
+the copy.
 
 Things to know:
 
 - macOS shows a notice that a background item was added when the jobs are
   installed. Switching the item off in System Settings, General, Login
   Items stops the forwarder, and `mxv proxy check` says so.
-- Each mxv release whose `mxv-forward` differs asks for the password once,
-  when you run `mxv proxy forward install` again.
+- An mxv release that changes the relay code asks for the password once, when
+  you run `mxv proxy forward install` again. Other releases ask for nothing.
 - `brew uninstall mxv` leaves the forwarder installed. Run
   `mxv proxy forward remove` first.
 - One account on a Mac can install the forwarder. An install by a second

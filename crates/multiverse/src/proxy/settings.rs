@@ -25,9 +25,6 @@ pub struct Settings {
     /// The config file that sets the addresses and the Caddy program, which
     /// every message that tells a person to edit it names.
     pub(super) config: PathBuf,
-    /// The forwarder's helper that this mxv ships, whose digest the
-    /// installed copy must match, or `None` when mxv does not know it.
-    pub(super) forwarder: Option<PathBuf>,
 }
 
 impl Settings {
@@ -51,16 +48,7 @@ impl Settings {
             caddy: None,
             search: Vec::new(),
             config: PathBuf::from("config.toml"),
-            forwarder: None,
         }
-    }
-
-    /// Returns the settings with `path` as the forwarder's helper that this
-    /// mxv ships.
-    #[must_use]
-    pub fn with_forwarder(mut self, path: PathBuf) -> Self {
-        self.forwarder = Some(path);
-        self
     }
 
     /// Returns the settings with `path` as the config file that messages

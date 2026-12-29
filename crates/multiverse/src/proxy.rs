@@ -197,7 +197,7 @@ impl Proxy {
             return Ok(Synced::default());
         }
         store::private_dir(&self.settings.dir())?;
-        let _lock = store::lock(&self.settings.dir().join("lock"), LOCK_WAIT)?;
+        let lock = store::lock(&self.settings.dir().join("lock"), LOCK_WAIT)?;
         let (found, mut problems) = declared(store, &self.host)?;
         let mut derived = derive_under(found, self.host.proxy_domain());
         problems.append(&mut derived.problems);
@@ -220,13 +220,16 @@ impl Proxy {
         if current.as_ref() != Some(&config) {
             self.load(&config)?;
         }
+        // The installed relay may take seconds to answer, and nothing below
+        // reads or writes the proxy's files.
+        drop(lock);
         Ok(Synced {
             served: derived.served,
             https: Some(mode.url_address(self.settings.https)),
             shadowed: derived.shadowed,
             shadowed_hosts: derived.shadowed_hosts,
             problems,
-            forwarder_stale: mode.forwarded && self.forwarder_stale(),
+            forwarder_stale: mode.forwarded && Self::forwarder_stale(),
         })
     }
 

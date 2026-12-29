@@ -1,12 +1,14 @@
-# The binary release. It runs the advisory check, builds `mxv` for macOS and
-# Linux, checks that each binary prints the release's version, and attaches
-# the archives to a GitHub release with SHA256SUMS and a build provenance
-# attestation for each archive.
+# The binary release. It runs the advisory check and the relay-code check,
+# builds `mxv` for macOS and Linux, checks that each binary prints the
+# release's version, and attaches the archives to a GitHub release with
+# SHA256SUMS and a build provenance attestation for each archive.
 #
 # A push of the tag `v<version>` releases that tag, where <version> is the
 # workspace version in Cargo.toml. A manual run with a tag releases that
-# existing tag. A manual run without a tag, and a pull request that changes
-# this file, build the archives and release nothing.
+# existing tag. For a tag from before the relay-code check, start the manual
+# run from that tag, whose own workflow has no such job, because the check
+# fails on a commit without its test. A manual run without a tag, and a pull
+# request that changes this file, build the archives and release nothing.
 #
 # Before the pull request that moves the workspace version merges, its
 # branch runs `RELEASED_SHAPES=freeze cargo test -p mxv released` and commits
@@ -108,6 +110,24 @@ jobs:
       - name: advisories
         run: cargo deny --locked check advisories
 
+  # mxv tells a person to install the forwarder again only when the relay
+  # code changed, so a release waits for the test that the code of the tagged
+  # commit matches the relay's inputs.
+  relay-code:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # actions/checkout reads the repository.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: relay code
+        run: cargo test --locked -p multiverse --test forward_code
+
   build:
     needs: version
     strategy:
@@ -173,7 +193,7 @@ jobs:
   # crumbkit/multiverse` passes.
   release:
     if: needs.version.outputs.tag != ''
-    needs: [version, advisories, build]
+    needs: [version, advisories, relay-code, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

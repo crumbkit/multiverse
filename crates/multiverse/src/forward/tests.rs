@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{JOBS, Ports, copy_path, digest_of};
+use super::{JOBS, Ports, copy_path, digest_of, run};
 
 #[test]
 fn the_plist_pins_every_socket_inetd_user_and_program_field_and_sets_nothing_else() {
@@ -85,4 +85,24 @@ fn the_digest_is_the_sha256_in_lowercase_hex() {
         digest_of(b""),
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
+}
+
+/// Refuses each write, as a pipe whose reader is gone does.
+struct Closed;
+
+impl std::io::Write for Closed {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_code_word_fails_when_its_answer_cannot_be_written() {
+    let mut errors = Vec::<u8>::new();
+    assert_eq!(run(&["code".into()], None, &mut Closed, &mut errors), 1);
+    assert!(errors.starts_with(b"mxv-forward: "), "{errors:?}");
 }

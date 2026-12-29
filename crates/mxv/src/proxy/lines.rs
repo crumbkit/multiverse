@@ -10,12 +10,15 @@ use crate::caller::{CONTAINER_GOES, FORWARD_ALLOWS};
 use crate::calls;
 use crate::failures::MxvFailure;
 
+#[cfg(test)]
+mod tests;
+
 /// Returns the warning that the installed forwarder relay is out of date,
 /// when a sync found it so.
 pub(super) fn stale_line(synced: &multiverse::Synced) -> Option<String> {
     synced.forwarder_stale.then(|| {
         format!(
-            "warning: the installed mxv-forward differs from the one this mxv ships; to replace it, let a person at a terminal run {}, because {FORWARD_ALLOWS}.",
+            "warning: the installed mxv-forward did not report the relay code of this mxv; to replace it, let a person at a terminal run {}, because {FORWARD_ALLOWS}.",
             calls::ticked(&Call::new(&["proxy", "forward", "install"]))
         )
     })

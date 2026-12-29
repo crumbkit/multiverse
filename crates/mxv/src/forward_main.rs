@@ -1,7 +1,8 @@
 //! The `mxv-forward` binary: the relay that launchd starts for each of the
-//! forwarder's jobs, and the install and uninstall that `mxv proxy forward`
-//! runs as root through sudo. The multiverse library's `forward` module
-//! holds all three.
+//! forwarder's jobs, the install and uninstall that `mxv proxy forward` runs
+//! as root through sudo, and `code`, which prints the relay code that mxv
+//! compares with its own. The multiverse library's `forward` module holds
+//! them all.
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -19,8 +20,13 @@ fn main() -> ExitCode {
     let sudo_uid = std::env::var_os("SUDO_UID");
     #[expect(
         clippy::disallowed_methods,
-        reason = "mxv-forward prints only why it failed, and has no document for crumbkit to print"
+        reason = "mxv-forward prints only its relay code and why it failed, and has no document for crumbkit to print"
     )]
-    let mut errors = std::io::stderr();
-    ExitCode::from(multiverse::forward::run(&words, sudo_uid, &mut errors))
+    let (mut output, mut errors) = (std::io::stdout(), std::io::stderr());
+    ExitCode::from(multiverse::forward::run(
+        &words,
+        sudo_uid,
+        &mut output,
+        &mut errors,
+    ))
 }
