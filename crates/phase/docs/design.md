@@ -561,7 +561,9 @@ does not reach it, and it then runs until Docker answers. A
 deadline that cuts off the wait for a container leaves the app's start
 uncertain, as it does for a host process.
 
-`down` stops an app's containers in reverse dependency order. Each
+`down` stops an app's containers in reverse dependency order. Container
+apps stop one at a time, after the host apps that can stop have been asked
+to, because each Docker call blocks the thread that makes the stops. Each
 container gets its own stop grace, cut to what is left before the
 deadline. phase first turns off the container's restart policy with
 `docker update --restart no` and reads its status again. A running or
@@ -2361,6 +2363,15 @@ and redesigns are the evidence for each one.
 
 - Apps that do not depend on each other start at the same time. When one
   fails, phase stops starting the others and reports which started.
+- Apps that do not depend on each other also stop at the same time, when
+  `down` stops them and when a cancelled or failed `up` does. An app is
+  asked to stop only once every app that depends on it, directly or through
+  other apps, has stopped or was left. Each process has its whole grace from
+  its own signal, up to the caller's deadline. The processes of one app stop
+  one after another, because the run record does not hold their
+  dependencies. When the record cannot be written or a signal cannot be
+  sent, `down` asks no further app to stop, waits for the stops in progress,
+  and then fails.
 - `up` on a running workspace compares each process's recorded inputs (the
   plan hash, the program's digest, and a keyed hash of its environment
   values, never the values) with the new ones. It restarts a process whose
