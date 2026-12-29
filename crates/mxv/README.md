@@ -4011,7 +4011,8 @@ or `blob-report` that git ignores as a whole, as Playwright writes them.
 Restore does not bring it back. Every other path that only the repository's
 `mxv.toml` declares disposable is kept with the ignored files. Without `--yes`,
 the archive deletes the paths that only `mxv.toml` declares, and keeps other
-test output. It asks first and names those paths, unless each of them is
+test output, unless a glob of your config file or of a trusted workspace manifest
+declares it. It asks first and names those paths, unless each of them is
 browser-test output. A dry run without `--yes` says at its end what `--yes`
 would do otherwise.
 
