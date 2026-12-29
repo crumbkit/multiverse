@@ -66,6 +66,11 @@ impl<B: Backend> Workspaces<B> {
         }
         for other in records.archives.iter().filter(|it| it.id != archive.id) {
             for checkout in &other.checkouts {
+                // A restore that died while it deleted the pins leaves an
+                // archive that a restore can still use without them.
+                if checkout.mirror.is_none() && checkout.source == *repository {
+                    return Ok(true);
+                }
                 let holder = RefHolder::Repository(repository);
                 if self
                     .backend

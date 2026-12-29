@@ -9,8 +9,8 @@ workspace may need to act on.
 
 - Undoing a stopped or failed restore keeps a reference below `refs/mxv/kept/`
   while another workspace or archive has a worktree of the repository, or while
-  mxv cannot read one of their records. mxv does not delete such a reference
-  later.
+  mxv cannot read one of their records. Once the undo has finished, mxv does not
+  delete such a reference later.
 
 ## [0.28.0] - 2026-12-29
 
