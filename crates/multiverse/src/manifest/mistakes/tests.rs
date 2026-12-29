@@ -55,6 +55,25 @@ fn a_port_placeholder_in_build_of_a_port_that_the_process_lacks_says_which_varia
 }
 
 #[test]
+fn the_variable_to_add_for_a_port_is_one_that_the_process_does_not_set() {
+    for (env, variable) in [
+        ("PORT_WEB = \"9\"", "PORT"),
+        ("PORT_WEB = \"9\", PORT = \"9\"", "<NAME>"),
+    ] {
+        let text = format!(
+            "ports = [\"web\"]\n[processes.web]\nargv = [\"serve\", \"{{port.web}}\"]\nenv = {{ {env} }}\n"
+        );
+        let [warning] = &warnings(&text)[..] else {
+            panic!("{env}");
+        };
+        assert!(
+            warning.contains(&format!("add `{variable} = \"web\"` to its `ports`")),
+            "{warning}"
+        );
+    }
+}
+
+#[test]
 fn a_port_placeholder_in_the_env_of_a_container_warns_and_names_the_containers_own_port() {
     let text = "ports = [\"web\", \"api\"]\n\n[containers.web]\nimage = \"nginx:1.27\"\nports = { 80 = \"web\" }\n\n[containers.web.env]\nSELF = \"http://127.0.0.1:{port.web}\"\nAPI = \"http://127.0.0.1:{port.api}\"\nTYPO = \"{port.nope}\"\n";
     assert_eq!(
@@ -104,7 +123,7 @@ fn a_word_that_is_a_received_variable_warns_when_no_shell_reads_argv() {
     assert_eq!(
         warnings(&web("[\"serve\", \"--port\", \"$PORT\", \"$PORT\"]", "")),
         [
-            "\"/repo/mxv.toml\":4: the `argv` of the process `web` passes `$PORT` on as text, because no shell reads it; write `argv = [\"sh\", \"-c\", \"exec <program> \\\"$PORT\\\"\"]`"
+            "\"/repo/mxv.toml\":4: mxv runs the `argv` of the process `web` without a shell, so a program that does not expand `$PORT` itself receives it as text; let the program read the variable from its environment or, when the value is no secret, write `argv = [\"sh\", \"-c\", \"exec <program> \\\"$PORT\\\"\"]`"
         ]
     );
 }
@@ -117,7 +136,7 @@ fn a_word_names_a_variable_of_env_of_a_service_or_of_the_callers_environment_too
         let [warning] = &warnings(&text)[..] else {
             panic!("{name}");
         };
-        assert!(warning.contains(&format!("passes `${name}`")), "{warning}");
+        assert!(warning.contains(&format!("expand `${name}`")), "{warning}");
     }
 }
 
@@ -144,6 +163,8 @@ fn a_dollar_word_that_can_be_meant_as_text_gets_no_warning() {
         "[\"env\", \"sh\", \"-c\", \"$PORT\"]",
         // envsubst takes the names of the variables that it replaces.
         "[\"envsubst\", \"$PORT\"]",
+        // just puts the word in the script of a recipe.
+        "[\"just\", \"dev\", \"$PORT\"]",
     ] {
         assert_eq!(warnings(&web(argv, "")), [""; 0], "{argv}");
     }
@@ -201,6 +222,24 @@ fn a_word_names_a_variable_that_the_starmap_file_provides() {
 }
 
 #[test]
+fn a_word_names_a_secret_of_the_starmap_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().canonicalize().unwrap();
+    crate::testing::write(
+        checkout.join("starmap.toml"),
+        "[variables.API_TOKEN]\npurpose = \"The token of the API.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://acme-staging/partner/token\" }\n",
+    );
+    let told = found(&web("[\"serve\", \"$API_TOKEN\"]", ""), &checkout);
+    let [(_, MistakeKind::VariableWord, message)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(
+        message.contains("let the program read the variable from its environment"),
+        "{message}"
+    );
+}
+
+#[test]
 fn the_mistakes_of_a_file_are_every_kind_in_the_order_of_their_lines() {
     let text = "ports = [\"web\", \"ghost\"]\nroutes = [\"web\", \"ghost\"]\n\n[workspace]\nrepo = [\"github.com/acme/auth\"]\n\n[processes.web]\nargv = [\"serve\", \"{port.web}\", \"$PORT\"]\nports = { PORT = \"web\" }\nlisten = \"web\"\n";
     let told = found(text, Path::new("/nowhere"));
@@ -216,7 +255,7 @@ fn the_mistakes_of_a_file_are_every_kind_in_the_order_of_their_lines() {
     );
     assert_eq!(
         told[0].2,
-        "the route `ghost` leads to no unit, because none listens on, publishes or receives its port; name the port in the `listen` of the process or the `ports` of the container that serves it"
+        "no unit of this file listens on, publishes or receives the port of the route `ghost`, so it leads nowhere unless the workspace manifest serves it; name the port in the `listen` of the process or the `ports` of the container that serves it"
     );
     assert_eq!(
         told[1].2,

@@ -729,10 +729,14 @@ what to write instead:
   `{port.<name>}` for a port that `ports` declares. The program receives the
   braces as text. The script of a shell's `-c` gets no warning.
 - A whole word of `argv` is `$NAME`, the process receives a variable of that
-  name, and the command runs no shell and no `envsubst`. The program receives
-  the dollar sign as text.
+  name, and the command runs no shell, no `envsubst` and no `just`. A program
+  that does not expand the word itself receives the dollar sign as text. Let
+  the program read a secret from its environment, because other users of the
+  machine can read a program's arguments.
 - A name in `routes` is a port that no unit listens on, publishes or
-  receives, so the route leads nowhere.
+  receives, so the route leads nowhere. `mxv definition` and `mxv needs` read
+  only the checkout's own file, and say that the workspace manifest may serve
+  the port.
 - The `[workspace]` table has a key or a type that `mxv new --from` refuses.
 
 `up` and `restart` print the warnings on standard error, `status` puts them

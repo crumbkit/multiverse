@@ -3,10 +3,12 @@
 
 use std::path::Path;
 
-/// The programs that read `$NAME` themselves: the shells, and `envsubst`,
-/// whose argument names the variables that it replaces.
+/// The programs that read `$NAME` themselves: the shells, `envsubst`, whose
+/// argument names the variables that it replaces, and `just`, which puts its
+/// arguments in the script of a recipe.
 const READERS: &[&str] = &[
     "sh", "ash", "bash", "csh", "dash", "fish", "ksh", "mksh", "nu", "tcsh", "zsh", "envsubst",
+    "just",
 ];
 
 /// The start of a port placeholder.

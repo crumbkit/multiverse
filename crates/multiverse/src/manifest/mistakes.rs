@@ -80,7 +80,7 @@ pub fn mistakes(text: &str, manifest: &Manifest, checkout: &Path) -> Vec<Mistake
                 .iter()
                 .find(|named| named.get_ref() == route)
                 .map(|named| errors.line(&named.span())),
-            message: unserved_message(route),
+            message: unserved_in_file_message(route),
         }
     }));
     found.extend(unread_words(&errors, &raw, manifest, Some(checkout)));
@@ -190,10 +190,21 @@ impl Manifest {
     }
 }
 
-/// Returns the sentence of the route `route` that no unit can serve.
+/// Returns the sentence of the route `route` of a workspace's merged
+/// manifest that no unit can serve. A checkout's port can have another name
+/// there than in the checkout's own file, which is the one to change.
 fn unserved_message(route: &str) -> String {
     format!(
-        "the route {} leads to no unit, because none listens on, publishes or receives its port; name the port in the `listen` of the process or the `ports` of the container that serves it",
+        "the route {} leads to no unit, because none listens on, publishes or receives its port; in the file that declares the port, name it in the `listen` of the process or the `ports` of the container that serves it",
+        quoted(route)
+    )
+}
+
+/// Returns the sentence of the route `route` that no unit of its own file
+/// can serve. The workspace manifest can serve it all the same.
+fn unserved_in_file_message(route: &str) -> String {
+    format!(
+        "no unit of this file listens on, publishes or receives the port of the route {}, so it leads nowhere unless the workspace manifest serves it; name the port in the `listen` of the process or the `ports` of the container that serves it",
         quoted(route)
     )
 }
@@ -206,19 +217,24 @@ fn placeholder_message(unit: &str, key: &str, port: &str, process: &Process) -> 
         .iter()
         .find(|(_, received)| *received == port)
         .map(|(variable, _)| variable.clone());
+    let named =
+        is_quotable(port).then(|| format!("PORT_{}", port.to_ascii_uppercase().replace('-', "_")));
     let (add, variable) = match held {
         Some(variable) if is_quotable(&variable) => (String::new(), variable),
-        _ if is_quotable(port) => {
-            let variable = format!("PORT_{}", port.to_ascii_uppercase().replace('-', "_"));
-            (
-                format!("add `{variable} = \"{port}\"` to its `ports` and "),
-                variable,
-            )
+        _ => {
+            // A variable that the process sets already cannot take the port.
+            let variable = named
+                .into_iter()
+                .chain(["PORT".to_owned()])
+                .find(|name| !process.env.contains_key(name) && !process.ports.contains_key(name))
+                .unwrap_or_else(|| "<NAME>".to_owned());
+            let add = if is_quotable(port) {
+                format!("add `{variable} = \"{port}\"` to its `ports` and ")
+            } else {
+                format!("name the port in its `ports`, such as under `{variable}`, and ")
+            };
+            (add, variable)
         }
-        _ => (
-            "name the port in its `ports`, such as under `PORT`, and ".to_owned(),
-            "PORT".to_owned(),
-        ),
     };
     format!(
         "the `{key}` of the process {} passes {} on as text, because mxv replaces it only in the `env` of a process; {add}write {}",
@@ -229,7 +245,10 @@ fn placeholder_message(unit: &str, key: &str, port: &str, process: &Process) -> 
 }
 
 /// Returns the sentence of the word `$<variable>` in the `argv` of the
-/// process `unit`.
+/// process `unit`. Some programs expand such a word, such as a task runner
+/// that puts it in a script, so the sentence claims only what mxv does. A
+/// secret stays out of the example, because other users of the machine can
+/// read a program's arguments.
 fn variable_message(unit: &str, variable: &str) -> String {
     let name = if is_quotable(variable) {
         variable
@@ -237,7 +256,7 @@ fn variable_message(unit: &str, variable: &str) -> String {
         "<NAME>"
     };
     format!(
-        "the `argv` of the process {} passes `${name}` on as text, because no shell reads it; write {}",
+        "mxv runs the `argv` of the process {} without a shell, so a program that does not expand `${name}` itself receives it as text; let the program read the variable from its environment or, when the value is no secret, write {}",
         quoted(unit),
         shell_example("argv", name)
     )

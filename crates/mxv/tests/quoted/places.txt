@@ -337,7 +337,7 @@ multiverse/src/manifest/mistakes.rs | name | 1 | port.to_ascii_uppercase().repla
 multiverse/src/manifest/mistakes.rs | words | 2 | port_placeholder(port)
 multiverse/src/manifest/mistakes.rs | words | 1 | shell_example("argv", name)
 multiverse/src/manifest/mistakes.rs | words | 1 | shell_example(key, &variable)
-multiverse/src/manifest/mistakes.rs | name | 2 | variable
+multiverse/src/manifest/mistakes.rs | name | 3 | variable
 multiverse/src/manifest/not_parsed.rs | value | 1 | index
 multiverse/src/manifest/not_parsed.rs | value | 1 | key
 multiverse/src/manifest/not_parsed.rs | name | 1 | name
