@@ -1,12 +1,13 @@
-//! The listing of an origin's references: its default branch, its branches
-//! and the head of one pull request.
+//! The listing of an origin's references: its default branch, its branches,
+//! its tags and the head of one pull request.
 //!
 //! `git ls-remote` prints one line for each reference, `<id>\t<name>`, and
 //! with `--symref` a line `ref: <target>\t<name>` before a symbolic one.
 //! A pattern matches the end of a name from a slash on, so `refs/heads/*`
 //! also matches `refs/x/refs/heads/y`. [`read`] therefore keeps only `HEAD`,
 //! the one reference of the pull request and the names that start with
-//! `refs/heads/`.
+//! `refs/heads/` or `refs/tags/`. git lists an annotated tag twice, and the
+//! second name ends in `^{}` and gives the commit, which [`read`] leaves out.
 //!
 //! The listing never uses `--branches` or `--heads`: with either, git asks
 //! the origin for its branches alone, and the pull request is missing.
@@ -47,6 +48,10 @@ fn read(listed: &str, pull: Option<&str>) -> OriginHeads {
             }
         } else if let Some(branch) = name.strip_prefix("refs/heads/") {
             heads.branches.push((branch.to_owned(), value.to_owned()));
+        } else if let Some(tag) = name.strip_prefix("refs/tags/") {
+            if !tag.ends_with("^{}") {
+                heads.tags.push((tag.to_owned(), value.to_owned()));
+            }
         } else if Some(name) == pull {
             heads.pull_request = Some(value.to_owned());
         }
@@ -54,7 +59,7 @@ fn read(listed: &str, pull: Option<&str>) -> OriginHeads {
     heads
 }
 
-/// Lists the branches of the origin at `url`, and the head of the pull
+/// Lists the branches and tags of the origin at `url`, and the head of the pull
 /// request `number` when one is given. `mirror` is the mirror that a failure
 /// names.
 pub(super) fn origin_heads(
@@ -83,6 +88,7 @@ fn listed_within(
         url.for_git(),
         "HEAD",
         "refs/heads/*",
+        "refs/tags/*",
     ];
     args.extend(pull.as_deref());
     let listed =

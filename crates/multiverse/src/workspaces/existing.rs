@@ -218,11 +218,11 @@ impl<B: Backend> Workspaces<B> {
             return Ok(Err(refused));
         }
         if mode == Mode::Change {
-            let _lock = self.lock_mirror(mirror)?;
-            if !fetched {
-                self.backend.prepare_mirror(mirror)?;
-                self.backend.fetch_mirror(mirror, address, &default)?;
-            }
+            let _lock = if fetched {
+                self.lock_mirror(mirror)?
+            } else {
+                self.lock_fetched(mirror, address, &default)?
+            };
             let held = self
                 .backend
                 .refs_under(RefHolder::Mirror(mirror), "refs/heads/")?;

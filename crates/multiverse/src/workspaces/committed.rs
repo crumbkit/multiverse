@@ -86,9 +86,7 @@ impl Workspaces<Git> {
         let branch = match base {
             Some(base) => {
                 let branch = default_branch(&base);
-                let _lock = self.lock_mirror(&mirror)?;
-                self.backend.prepare_mirror(&mirror)?;
-                self.backend.fetch_mirror(&mirror, &address, &branch)?;
+                drop(self.lock_fetched(&mirror, &address, &branch)?);
                 branch
             }
             None => default_branch(&self.origin_base(&mirror, &address, Mode::Change)?),

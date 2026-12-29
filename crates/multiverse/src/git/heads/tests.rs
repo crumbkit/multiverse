@@ -66,8 +66,18 @@ fn a_reference_that_only_ends_like_a_branch_or_a_pull_request_is_left_out() {
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(names, ["login", "main"]);
+    assert_eq!(heads.tags, [("v1".to_owned(), login)]);
     assert_eq!(heads.pull_request, None);
     assert_eq!(heads.default.as_deref(), Some("main"));
+}
+
+#[test]
+fn an_annotated_tag_is_listed_once_with_its_tag_object() {
+    let fixture = fixture();
+    git(&fixture.origin, &["tag", "-a", "-m", "One", "v1", "main"]);
+    let object = git(&fixture.origin, &["rev-parse", "refs/tags/v1"]);
+    let tags = listed(&fixture, None).tags;
+    assert_eq!(tags, [("v1".to_owned(), object.trim().to_owned())]);
 }
 
 #[test]

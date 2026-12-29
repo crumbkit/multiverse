@@ -211,8 +211,8 @@ pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
     /// and the failure of setting `HEAD`.
     fn fetch_mirror(&self, mirror: &Path, from: &Address, default: &str) -> Result<(), Error>;
 
-    /// Lists the branches of the origin at `url`, its default branch, and the
-    /// commit at the head of its pull request `pull_request`, if given. It
+    /// Lists the branches and tags of the origin at `url`, its default branch,
+    /// and the commit at the head of its pull request `pull_request`, if given. It
     /// fetches no commit, and a failure names `mirror`.
     ///
     /// # Errors

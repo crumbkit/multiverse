@@ -206,7 +206,9 @@ fetches up to four different mirrors at the same time, each under its own lock,
 and then takes each lock again to clone, one repository after another. When
 several fetches fail, it reports the first of them in the order that you gave.
 Another `mxv new` of the same origin waits up to 150 seconds for the lock, which covers a whole fetch,
-and then fails with `mxv::mirror::locked`. A fetch that fails, such as one
+and then fails with `mxv::mirror::locked`. While it waits, it lists the origin's
+branches and tags itself, and it fetches afterwards only when the mirror differs
+from that list. A fetch that fails, such as one
 whose credentials the origin refuses or one on a machine that is offline,
 fails with `mxv::mirror::fetch_failed` and leaves no workspace behind. A
 fetch from an SSH origin that ssh refuses fails at once with its own code:

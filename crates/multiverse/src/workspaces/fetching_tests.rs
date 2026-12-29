@@ -179,3 +179,164 @@ fn an_origin_that_renamed_its_default_branch_starts_the_workspace_on_the_new_one
     assert_eq!(second.checkouts[0].base, "refs/remotes/origin/trunk");
     assert_eq!(second.checkouts[0].commit, Some(tip));
 }
+
+/// Makes the workspace `first` of `repo`, calls `change` with its mirror, and
+/// holds the mirror's lock until a second creation lists the origin's
+/// references. Returns the mirror and what the second creation gave.
+fn behind_a_held_lock(
+    setup: &Setup,
+    repo: &Repo,
+    change: impl FnOnce(&Path),
+) -> (PathBuf, Result<Workspace, Error>) {
+    let first = setup.create(Scripted::plain(), "first", repo).unwrap();
+    let mirror = mirror_of(&first);
+    change(&mirror);
+    let mut lock = mirror.clone().into_os_string();
+    lock.push(".lock");
+    let held = crate::store::lock(Path::new(&lock), Duration::ZERO).unwrap();
+    let second = std::thread::scope(|scope| {
+        let second = scope.spawn(|| setup.create(noting(), "second", repo));
+        wait_for(&mirror, "listings");
+        drop(held);
+        second.join().unwrap()
+    });
+    (mirror, second)
+}
+
+#[test]
+fn two_creations_that_overlap_fetch_their_mirror_once() {
+    let setup = setup();
+    let repos = [Repo::new(&setup.fixture.clone), setup.by_url()];
+    for (round, repo) in repos.iter().enumerate() {
+        let names = [format!("first-{round}"), format!("second-{round}")];
+        let made = setup.create(Scripted::plain(), &format!("zero-{round}"), repo);
+        let mirror = mirror_of(&made.unwrap());
+        for kind in ["fetches", "listings", "waits"] {
+            let _ = fs::remove_file(notes(&mirror, kind));
+        }
+        let tip = advance_origin(&setup.fixture);
+        let mut holding = Scripted::plain();
+        holding.before_mirror_fetch = |mirror| {
+            note(mirror, "fetches");
+            wait_for(mirror, "waits");
+            None
+        };
+        let mut waiting = noting();
+        waiting.before_listing = |mirror| note(mirror, "waits");
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| setup.create(holding, &names[0], repo));
+            wait_for(&mirror, "fetches");
+            let second = setup.create(waiting, &names[1], repo);
+            (first.join().unwrap().unwrap(), second.unwrap())
+        });
+        assert_eq!(noted(&mirror, "fetches"), 1);
+        assert_eq!(noted(&mirror, "waits"), 1);
+        for workspace in [first, second] {
+            assert_eq!(workspace.checkouts[0].commit.as_ref(), Some(&tip));
+        }
+    }
+}
+
+#[test]
+fn a_waiting_creation_fetches_a_commit_that_the_last_fetch_lacks() {
+    for by_url in [false, true] {
+        let setup = setup();
+        let repo = if by_url {
+            setup.by_url()
+        } else {
+            Repo::new(&setup.fixture.clone)
+        };
+        let mut tip = String::new();
+        let (mirror, second) =
+            behind_a_held_lock(&setup, &repo, |_| tip = advance_origin(&setup.fixture));
+        assert_eq!(second.unwrap().checkouts[0].commit, Some(tip));
+        assert_eq!(noted(&mirror, "fetches"), 1);
+    }
+}
+
+#[test]
+fn a_waiting_creation_fetches_nothing_when_the_mirror_equals_the_origin() {
+    let setup = setup();
+    git(
+        &setup.fixture.origin,
+        &["tag", "-a", "-m", "One", "v1", "main"],
+    );
+    let (mirror, second) = behind_a_held_lock(&setup, &setup.by_url(), |_| {});
+    assert!(second.unwrap().checkouts[0].commit.is_some());
+    assert_eq!(noted(&mirror, "fetches"), 0);
+}
+
+/// Checks that a waiting creation fetches the mirror after `change`.
+fn fetches_after(change: impl FnOnce(&Setup, &Path)) -> (Setup, PathBuf) {
+    let setup = setup();
+    let repo = Repo::new(&setup.fixture.clone);
+    let (mirror, second) = behind_a_held_lock(&setup, &repo, |mirror| change(&setup, mirror));
+    second.unwrap();
+    assert_eq!(noted(&mirror, "fetches"), 1);
+    (setup, mirror)
+}
+
+#[test]
+fn a_waiting_creation_fetches_a_tag_that_the_mirror_lacks() {
+    let (_setup, mirror) = fetches_after(|setup, _| {
+        git(&setup.fixture.origin, &["tag", "v1", "main"]);
+    });
+    git(&mirror, &["rev-parse", "--verify", "refs/tags/v1"]);
+}
+
+#[test]
+fn a_waiting_creation_fetches_a_mirror_that_kept_a_branch_the_origin_lost() {
+    let (_setup, mirror) = fetches_after(|_, mirror| {
+        git(mirror, &["update-ref", "refs/heads/gone", "main"]);
+    });
+    assert!(git(&mirror, &["for-each-ref", "refs/heads/gone"]).is_empty());
+}
+
+#[test]
+fn a_waiting_creation_fetches_a_mirror_whose_head_names_another_branch() {
+    let (_setup, mirror) = fetches_after(|setup, mirror| {
+        push_branch(&setup.fixture, "develop");
+        let origin = setup.fixture.origin.display().to_string();
+        git(mirror, &["fetch", "--quiet", &origin, "develop:develop"]);
+        git(mirror, &["symbolic-ref", "HEAD", "refs/heads/develop"]);
+    });
+    assert_eq!(
+        git(&mirror, &["symbolic-ref", "HEAD"]).trim(),
+        "refs/heads/main"
+    );
+}
+
+#[test]
+fn a_waiting_creation_fetches_a_mirror_that_records_another_address() {
+    let (setup, mirror) = fetches_after(|_, mirror| {
+        git(
+            mirror,
+            &["config", "mxv.origin", "ssh://git@example.invalid/app"],
+        );
+    });
+    assert_eq!(
+        git(&mirror, &["config", "mxv.origin"]).trim(),
+        setup.fixture.origin.display().to_string()
+    );
+}
+
+#[test]
+fn a_waiting_creation_that_cannot_read_the_origin_fails_and_leaves_nothing() {
+    for by_url in [false, true] {
+        let setup = setup();
+        let repo = if by_url {
+            setup.by_url()
+        } else {
+            Repo::new(&setup.fixture.clone)
+        };
+        let (_, second) = behind_a_held_lock(&setup, &repo, |_| {
+            fs::remove_dir_all(&setup.fixture.origin).unwrap();
+        });
+        let error = second.unwrap_err();
+        assert!(
+            matches!(error, Error::MirrorFetchFailed { .. }),
+            "{error:?}"
+        );
+        assert!(!setup.base.join("mxv/second").exists());
+    }
+}

@@ -1,14 +1,27 @@
 //! Brings the mirror of an origin up to date for a new clone, with as few
 //! contacts one after another as the result allows.
+//!
+//! Commands that use one origin at the same time take turns with its mirror's
+//! lock. A command that has to wait lists the origin's references meanwhile,
+//! from its own address and with its own sign-in. With the lock, it compares
+//! the listing with the mirror, and fetches only when they differ. The
+//! listing began after the command did, so a mirror that equals it is as
+//! fresh as a fetch at that moment would have made it. The comparison needs no
+//! record of who fetched what and when: it holds after a fetch that stopped
+//! halfway, after a change of the clock and beside any other version of mxv,
+//! and a command that the origin refuses never passes it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::{panic, thread};
 
 use super::Workspaces;
 use super::start::no_branch;
-use crate::address::Address;
-use crate::backend::Backend;
+use crate::address::{Address, ChosenBy};
+use crate::backend::{Backend, OriginHeads, RefHolder};
 use crate::error::Error;
+use crate::mirror::fetched_at;
+use crate::store::Lock;
 
 /// Runs `beside` in a thread of its own while this thread runs `here`, and
 /// returns both results. When the machine starts no thread, `beside` does not
@@ -29,6 +42,113 @@ fn beside<R: Send, H>(
 }
 
 impl<B: Backend> Workspaces<B> {
+    /// Takes the lock of the mirror at `mirror`, makes the mirror when it does
+    /// not exist, and brings it up to date with the origin at `address`, with
+    /// `default` as the branch that the mirror's `HEAD` names. It returns the
+    /// lock, so the caller can read or clone the mirror as it is now.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failures of the lock and of the fetch.
+    pub(super) fn lock_fetched(
+        &self,
+        mirror: &Path,
+        address: &Address,
+        default: &str,
+    ) -> Result<Lock, Error> {
+        let (lock, listed) = self.lock_and_list(mirror, address)?;
+        self.backend.prepare_mirror(mirror)?;
+        if !listed.is_some_and(|listed| self.is_current(mirror, address, &listed, default)) {
+            self.backend.fetch_mirror(mirror, address, default)?;
+        }
+        Ok(lock)
+    }
+
+    /// Does what [`Workspaces::lock_fetched`] does, with the default branch
+    /// that the origin names.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the lock, and those of
+    /// [`Workspaces::ask_and_fetch`].
+    pub(super) fn lock_asked_and_fetched(
+        &self,
+        mirror: &Path,
+        address: &Address,
+    ) -> Result<Lock, Error> {
+        let (lock, listed) = self.lock_and_list(mirror, address)?;
+        self.backend.prepare_mirror(mirror)?;
+        let Some(listed) = listed else {
+            self.ask_and_fetch(mirror, address)?;
+            return Ok(lock);
+        };
+        let default = listed
+            .default
+            .as_deref()
+            .ok_or_else(|| no_branch(mirror, &address.url))?;
+        if !self.is_current(mirror, address, &listed, default) {
+            self.backend.fetch_mirror(mirror, address, default)?;
+        }
+        Ok(lock)
+    }
+
+    /// Takes the lock of the mirror at `mirror`. When another command holds
+    /// it, this lists the references of the origin at `address` during the
+    /// wait and returns the listing with the lock. The listing is `None` when
+    /// the lock was free, and when the listing failed: the caller then contacts
+    /// the origin itself, and reports that failure.
+    fn lock_and_list(
+        &self,
+        mirror: &Path,
+        address: &Address,
+    ) -> Result<(Lock, Option<OriginHeads>), Error> {
+        let mut listed = None;
+        let lock = self.lock_mirror_with(mirror, |wait| {
+            let list = || self.backend.origin_heads(mirror, &address.url, None);
+            let (listing, lock) = beside(list, wait);
+            listed = listing.and_then(Result::ok);
+            lock
+        })?;
+        Ok((lock, listed))
+    }
+
+    /// Reports whether a fetch of the mirror at `mirror` from `address`, with
+    /// `default` as the default branch, would change nothing, where `listed`
+    /// is what the origin holds: the mirror holds exactly its branches and
+    /// tags, its `HEAD` names `default`, and it records `address` when the
+    /// person chose that. A check that fails counts as a difference. The
+    /// caller holds the mirror's lock.
+    fn is_current(
+        &self,
+        mirror: &Path,
+        address: &Address,
+        listed: &OriginHeads,
+        default: &str,
+    ) -> bool {
+        let holds = |prefix: &str, listed: &[(String, String)]| {
+            self.backend
+                .refs_under(RefHolder::Mirror(mirror), prefix)
+                .is_ok_and(|held| {
+                    held.iter().collect::<BTreeSet<_>>() == listed.iter().collect::<BTreeSet<_>>()
+                })
+        };
+        let recorded = || match address.chosen_by {
+            ChosenBy::Person => self
+                .backend
+                .mirror_origin(mirror)
+                .is_ok_and(|origin| origin == Some(address.url.url().to_string())),
+            ChosenBy::Committed => true,
+        };
+        fetched_at(mirror).is_some()
+            && self
+                .backend
+                .mirror_default(mirror)
+                .is_ok_and(|head| head.as_deref() == Some(default))
+            && recorded()
+            && holds("refs/heads/", &listed.branches)
+            && holds("refs/tags/", &listed.tags)
+    }
+
     /// Asks the origin at `address` for its default branch, and fetches its
     /// prepared mirror at `mirror` with that branch as the mirror's `HEAD`.
     /// The caller holds the mirror's lock.
@@ -44,7 +164,7 @@ impl<B: Backend> Workspaces<B> {
     /// Returns the failure of the question first, then
     /// [`Error::OriginNoBranch`] when the origin's `HEAD` names no branch,
     /// and then the failure of the fetch.
-    pub(super) fn ask_and_fetch(&self, mirror: &Path, address: &Address) -> Result<(), Error> {
+    fn ask_and_fetch(&self, mirror: &Path, address: &Address) -> Result<(), Error> {
         let ask = || self.backend.origin_heads(mirror, &address.url, None);
         let (asked, fetched) = match self.backend.mirror_default(mirror)? {
             Some(last) => {
