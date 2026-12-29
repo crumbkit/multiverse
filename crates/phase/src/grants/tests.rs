@@ -665,7 +665,7 @@ fn a_revoke_whose_lock_another_grant_holds_is_grants_busy_and_removes_nothing() 
     let busy = revoke(state.path(), &scope(), Duration::from_millis(20));
 
     assert!(
-        matches!(&busy, Err(PhaseError::GrantsBusy { path, .. }) if path == &stem),
+        matches!(&busy.as_ref().unwrap_err()[..], [PhaseError::GrantsBusy { path, .. }] if path == &stem),
         "{busy:?}"
     );
     assert!(read(state.path(), &scope()).unwrap().is_some());

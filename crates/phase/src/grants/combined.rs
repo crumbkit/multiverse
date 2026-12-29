@@ -26,7 +26,7 @@ use super::file::{self, MOST_GRANTS_BYTES, unreadable};
 use super::removal::remove_or_note;
 use super::{
     Asked, Entry, GRANTS_DIR, Grant, GrantPlace, GrantScope, Grants, Revoked, SECRETS_EXTENSION,
-    SecretGrants, secrets,
+    SecretGrants, secrets, secrets_path,
 };
 use crate::error::PhaseError;
 use crate::name::AppName;
@@ -101,8 +101,8 @@ impl Kind {
 struct Found {
     /// The files, in name order.
     files: Vec<Combined>,
-    /// The failure.
-    unread: Option<PhaseError>,
+    /// The path and the failure of each, in name order.
+    unread: Vec<(PathBuf, PhaseError)>,
 }
 
 impl Combined {
@@ -152,7 +152,8 @@ fn found(state_dir: &Path, source: &Path, kind: Kind) -> Found {
         Ok(listed) => listed,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return found,
         Err(error) => {
-            found.unread = Some(unreadable(&dir, error.to_string()));
+            let failure = unreadable(&dir, error.to_string());
+            found.unread.push((dir, failure));
             return found;
         }
     };
@@ -166,8 +167,8 @@ fn found(state_dir: &Path, source: &Path, kind: Kind) -> Found {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
             Err(error) => {
-                let failure = || unreadable(&path, error.to_string());
-                found.unread.get_or_insert_with(failure);
+                let failure = unreadable(&path, error.to_string());
+                found.unread.push((path, failure));
                 continue;
             }
         };
@@ -189,6 +190,7 @@ fn found(state_dir: &Path, source: &Path, kind: Kind) -> Found {
     found
         .files
         .sort_by(|left, right| left.path.cmp(&right.path));
+    found.unread.sort_by(|left, right| left.0.cmp(&right.0));
     found
 }
 
@@ -285,7 +287,7 @@ pub(super) fn held(state_dir: &Path, scope: &GrantScope) -> Revoked {
     };
     let holds = |kind| {
         let found = found(state_dir, source, kind);
-        !found.files.is_empty() || found.unread.is_some()
+        !found.files.is_empty() || !found.unread.is_empty()
     };
     Revoked {
         permissions: holds(Kind::Permissions),
@@ -295,8 +297,9 @@ pub(super) fn held(state_dir: &Path, scope: &GrantScope) -> Revoked {
 
 /// Removes each combined file under `state_dir` that names the repository of
 /// `scope`, each while it holds that file's lock, waiting at most `wait`. It
-/// returns which kinds it removed, and the first failure of a file that could
-/// not be opened or removed, which may hold an approval that is left.
+/// returns which kinds it removed, and adds to `failed` the failure of each file
+/// that could not be opened or removed. The caller removes the repository's own
+/// two files by name, so one of them that cannot be opened is no failure here.
 ///
 /// # Errors
 ///
@@ -306,11 +309,11 @@ pub(super) fn remove(
     state_dir: &Path,
     scope: &GrantScope,
     wait: Duration,
-) -> Result<(Revoked, Option<PhaseError>), PhaseError> {
+    failed: &mut Vec<PhaseError>,
+) -> Result<Revoked, PhaseError> {
     let mut removed = Revoked::default();
-    let mut failed = None;
     let Some(source) = only_source(scope) else {
-        return Ok((removed, failed));
+        return Ok(removed);
     };
     for kind in [Kind::Permissions, Kind::Secrets] {
         let found = found(state_dir, source, kind);
@@ -323,15 +326,20 @@ pub(super) fn remove(
                     .path
                     .with_file_name(format!("{}.{SECRETS_EXTENSION}.lock", file.stem)),
             };
-            let gone = remove_or_note(&file.path, &lock, wait, &mut failed)?;
+            let gone = remove_or_note(&file.path, &lock, wait, failed)?;
             match kind {
                 Kind::Permissions => removed.permissions |= gone,
                 Kind::Secrets => removed.secrets |= gone,
             }
         }
-        failed = failed.or(found.unread);
+        let own = match kind {
+            Kind::Permissions => super::path(state_dir, scope),
+            Kind::Secrets => secrets_path(state_dir, scope),
+        };
+        let others = found.unread.into_iter().filter(|(path, _)| *path != own);
+        failed.extend(others.map(|(_, failure)| failure));
     }
-    Ok((removed, failed))
+    Ok(removed)
 }
 
 impl Grants {

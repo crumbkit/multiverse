@@ -239,12 +239,14 @@ pub(crate) enum RevokeFailure {
         /// recovery revokes.
         workspaces: Vec<String>,
     },
-    /// mxv could not open or remove a grant file, which may hold an approval of
-    /// the repositories left. It removed every other file that it could, of each
-    /// repository.
+    /// mxv could not open or remove a grant file, or take its lock, so a grant
+    /// file of the repositories left may be there. It removed every other file
+    /// that it could, of each repository.
     Unfinished {
-        /// The first failure, which names the file.
+        /// The first failure, which names its file.
         error: Box<MxvFailure>,
+        /// The failures of other files, each of which names its file.
+        others: Vec<MxvFailure>,
         /// The repositories, or workspaces, without any grant left.
         revoked: Vec<Revokee>,
         /// The repositories, or workspaces, that may still hold a grant.
@@ -282,15 +284,22 @@ impl fmt::Display for RevokeFailure {
             ),
             Self::Unfinished {
                 error,
+                others,
                 revoked,
                 left,
                 ..
-            } => write!(
-                formatter,
-                "{error}; mxv removed every other grant file of {} that it could, but that file may still hold their approval, so their revoke is not finished; repositories whose revoke is finished: {}",
-                told(left),
-                told(revoked)
-            ),
+            } => {
+                write!(formatter, "{error}")?;
+                for other in others {
+                    write!(formatter, "; {other}")?;
+                }
+                write!(
+                    formatter,
+                    "; mxv removed every grant file of {} that it could, but one or more may be left, so their revoke is not finished; repositories whose revoke is finished: {}",
+                    told(left),
+                    told(revoked)
+                )
+            }
         }
     }
 }
@@ -315,7 +324,10 @@ impl Failure for RevokeFailure {
     fn causes(&self) -> Vec<String> {
         match self {
             Self::Busy { .. } => Vec::new(),
-            Self::Unfinished { error, .. } => error.causes(),
+            Self::Unfinished { error, others, .. } => {
+                let all = std::iter::once(&**error).chain(others);
+                all.flat_map(Failure::causes).collect()
+            }
         }
     }
 
@@ -324,7 +336,7 @@ impl Failure for RevokeFailure {
         match self {
             Self::Busy { workspaces, .. } => Recovery::Run(revoke_again(workspaces)),
             Self::Unfinished { workspaces, .. } => Recovery::after(
-                "let a person repair the file that the message names, or move it away, which takes away every approval in it",
+                "let a person repair each file that the message names, or move it away",
                 Then::Run(revoke_again(workspaces)),
             ),
         }

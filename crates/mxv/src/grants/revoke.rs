@@ -167,9 +167,10 @@ pub(super) fn revoke_with(
     }
     confirm(&revoke_question(&targets))?;
     let mut repositories = Vec::new();
-    // The repositories of which a grant file may be left, and the first failure.
+    // The repositories of which a grant file may be left, and each failure. Two
+    // repositories can fail on one file, which the failure names once.
     let mut unfinished: Vec<Target> = Vec::new();
-    let mut failed = None;
+    let mut failed: Vec<MxvFailure> = Vec::new();
     let mut finished = Vec::new();
     let mut rest = targets.into_iter();
     while let Some(mut target) = rest.next() {
@@ -180,27 +181,34 @@ pub(super) fn revoke_with(
                 finished.push(target.revokee());
                 repositories.push(RevokedRow::of(target));
             }
-            Err(Error::GrantsBusy { path }) => {
-                let left = std::iter::once(target).chain(rest).chain(unfinished);
-                let (left, workspaces) = names_of(&left.collect::<Vec<_>>());
-                return Err(RevokeFailure::Busy {
-                    revoked: repositories.into_iter().map(|row| row.repository).collect(),
-                    left,
-                    path,
-                    workspaces,
+            Err(errors) => {
+                if let [Error::GrantsBusy { path }] = &errors[..] {
+                    let left = std::iter::once(target).chain(rest).chain(unfinished);
+                    let (left, workspaces) = names_of(&left.collect::<Vec<_>>());
+                    return Err(RevokeFailure::Busy {
+                        revoked: repositories.into_iter().map(|row| row.repository).collect(),
+                        left,
+                        path: path.clone(),
+                        workspaces,
+                    }
+                    .into());
                 }
-                .into());
-            }
-            Err(error) => {
-                failed.get_or_insert(error);
+                for error in errors.into_iter().map(MxvFailure::from) {
+                    let text = error.to_string();
+                    if !failed.iter().any(|known| known.to_string() == text) {
+                        failed.push(error);
+                    }
+                }
                 unfinished.push(target);
             }
         }
     }
-    if let Some(error) = failed {
+    let mut failed = failed.into_iter();
+    if let Some(error) = failed.next() {
         let (_, workspaces) = names_of(&unfinished);
         return Err(RevokeFailure::Unfinished {
-            error: Box::new(error.into()),
+            error: Box::new(error),
+            others: failed.collect(),
             revoked: finished,
             left: unfinished.iter().map(Target::revokee).collect(),
             workspaces,

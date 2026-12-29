@@ -81,13 +81,13 @@ workspace may need to act on.
     more too.
   - `mxv revoke` of 0.27.x and earlier took an approval away from one combination
     only. It counts again after the upgrade when another old file names the
-    repository. `mxv grant --list` names what waits for a yes. Run `mxv revoke` for
-    each repository that you revoked before and that the list does not name.
+    repository. Run `mxv revoke` again for each repository that you revoked with an
+    earlier version.
   - `mxv revoke` removes the approval of each repository of the workspace, in every
     workspace that contains it. It removes an old file of several repositories
     whole, so another repository of that file can ask once more. When it cannot
     open or remove a file, it goes on with the other repositories, and then fails
-    and names the file and what is left.
+    and names each such file and what is left.
   - A secret grant file that cannot be read stops only the secrets of its
     repository. A row of `skipped` in the JSON of `mxv grant` then has
     `repository`.
@@ -97,7 +97,8 @@ workspace may need to act on.
     repository. Run `mxv revoke` again after the next upgrade.
   - multiverse: an ask, a routine access and `GrantRepository::of` now come as a
     list with one entry for each repository, and `Runs::held` replaces
-    `Runs::holds`. `Runs::secret_granting` and `Runs::task_secret_granting` return
+    `Runs::holds`. `Runs::revoke` and `Phase::revoke` fail with a list of every
+    failure. `Runs::secret_granting` and `Runs::task_secret_granting` return
     the new `SecretAsks`. phase: `Phase::held` replaces `Phase::holds`,
     `with_workspace_entry` of `Grants` and `SecretGrants` is new, and
     `Growth::place` and `SecretRequest::place` are gone.

@@ -1658,6 +1658,7 @@ mxv/src/run_failures/grants.rs | words | 1 | error
 mxv/src/run_failures/grants.rs | words | 1 | kind
 mxv/src/run_failures/grants.rs | words | 1 | told(left)
 mxv/src/run_failures/grants.rs | words | 1 | told(revoked)
+mxv/src/run_failures/grants.rs | words | 1 | other
 mxv/src/run_failures/hints.rs | words | 2 | change_binds(&others)
 mxv/src/run_failures/hints.rs | words | 1 | copies.join("; ")
 mxv/src/run_failures/hints.rs | words | 1 | copy

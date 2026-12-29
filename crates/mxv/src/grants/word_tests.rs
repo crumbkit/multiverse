@@ -351,7 +351,7 @@ fn a_revoke_beside_a_file_that_cannot_be_opened_goes_on_and_counts_no_repository
         "{message}"
     );
     assert!(
-        message.ends_with("; mxv removed every other grant file of \"billing\", the workspace \"cart\", \"shop\", the workspace \"find\" that it could, but that file may still hold their approval, so their revoke is not finished; repositories whose revoke is finished: none"),
+        message.ends_with("; mxv removed every grant file of \"billing\", the workspace \"cart\", \"shop\", the workspace \"find\" that it could, but one or more may be left, so their revoke is not finished; repositories whose revoke is finished: none"),
         "{message}"
     );
     assert!(
@@ -365,6 +365,17 @@ fn a_revoke_beside_a_file_that_cannot_be_opened_goes_on_and_counts_no_repository
     assert_eq!(question, "", "nothing is left to revoke");
 }
 
+/// Puts a directory in place of the lock of the grant file of `repository`, and
+/// returns its path.
+fn block_lock(place: &Place, repository: &str) -> std::path::PathBuf {
+    let mut files = place.grant_files();
+    files.retain(|path| path.to_string_lossy().contains(&format!("/{repository}-")));
+    let lock = files.remove(0).with_extension("lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    lock
+}
+
 #[test]
 fn a_revoke_names_the_repository_that_it_finished_beside_one_whose_file_it_cannot_remove() {
     let place = Place::new();
@@ -372,22 +383,55 @@ fn a_revoke_names_the_repository_that_it_finished_beside_one_whose_file_it_canno
     place.workspace("find", "shop", OUTSIDE);
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
-    let mut locks = place.grant_files();
-    locks.retain(|path| path.to_string_lossy().contains("/billing-"));
-    let lock = locks.remove(0).with_extension("lock");
-    std::fs::remove_file(&lock).unwrap();
-    std::fs::create_dir(&lock).unwrap();
+    let lock = block_lock(&place, "billing");
 
-    let (message, _) = revoke_fails(&place, &["cart", "find"]);
+    let (message, step) = revoke_fails(&place, &["cart", "find"]);
 
     assert!(message.contains(&lock.display().to_string()), "{message}");
     assert!(
-        message.contains("every other grant file of \"billing\" that it could")
-            && message.ends_with("; repositories whose revoke is finished: \"shop\""),
+        message.ends_with("; mxv removed every grant file of \"billing\" that it could, but one or more may be left, so their revoke is not finished; repositories whose revoke is finished: \"shop\""),
         "{message}"
     );
+    assert!(!step.contains("approval"), "a lock holds none: {step}");
     assert!(place.covered("cart"));
     assert!(!place.covered("find"));
+}
+
+#[test]
+fn a_revoke_names_the_file_of_each_repository_that_failed() {
+    let place = Place::new();
+    place.workspace("cart", "billing", OUTSIDE);
+    place.workspace("find", "shop", OUTSIDE);
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+    let locks = [block_lock(&place, "billing"), block_lock(&place, "shop")];
+
+    let (message, _) = revoke_fails(&place, &["cart", "find"]);
+
+    for lock in locks {
+        assert!(message.contains(&lock.display().to_string()), "{message}");
+    }
+}
+
+#[test]
+fn a_revoke_names_each_file_that_cannot_be_opened_once() {
+    let place = Place::new();
+    place.workspace("cart", "billing", OUTSIDE);
+    place.workspace("find", "shop", OUTSIDE);
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+    let unopened =
+        ["x.json", "y.json"].map(|name| place.dir.path().join("phase/grants").join(name));
+    for path in &unopened {
+        std::fs::create_dir(path).unwrap();
+    }
+
+    let (message, _) = revoke_fails(&place, &["cart", "find"]);
+
+    for path in &unopened {
+        let named = format!("the grant file \"{}\" cannot be read", path.display());
+        assert_eq!(message.matches(&named).count(), 1, "{message}");
+    }
 }
 
 /// Returns what `mxv grant --all` prints after a yes.

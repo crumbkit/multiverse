@@ -61,12 +61,13 @@ impl Phase {
     ///
     /// # Errors
     ///
-    /// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock
-    /// for all of the lock wait, and, with every other file removed that it
-    /// could, [`PhaseError::StateUnwritable`] when a file cannot be removed or
-    /// [`PhaseError::GrantsUnreadable`] when a file that may be an older one of
-    /// the repository cannot be opened.
-    pub fn revoke(&self, scope: &GrantScope) -> Result<Revoked, PhaseError> {
+    /// The list is never empty. It holds [`PhaseError::GrantsBusy`] alone when
+    /// another grant holds a lock for all of the lock wait. Otherwise every
+    /// other file is removed that it could, and the list holds
+    /// [`PhaseError::StateUnwritable`] for each file that cannot be removed and
+    /// [`PhaseError::GrantsUnreadable`] for each file that may be an older one
+    /// of the repository and cannot be opened.
+    pub fn revoke(&self, scope: &GrantScope) -> Result<Revoked, Vec<PhaseError>> {
         crate::grants::revoke(&self.state_dir, scope, self.lock_wait)
     }
 

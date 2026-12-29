@@ -225,7 +225,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Path { repository, repo = Some(unusual()), folder, given = given(&["--needed"]) }
             Invalid { repository, repo = Some(unusual()), folder, reason = told(), given = given(&["--needed"]) }
         }
-        RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } Unfinished { error = Box::new(MxvFailure::NotFound { name: checked::<WorkspaceName>() }), revoked = vec![revokee()], left = vec![revokee()], workspaces = vec![checked::<WorkspaceName>()] } }
+        RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } Unfinished { error = Box::new(MxvFailure::NotFound { name: checked::<WorkspaceName>() }), others = vec![MxvFailure::BadFolder { folder: unusual(), reason: told() }], revoked = vec![revokee()], left = vec![revokee()], workspaces = vec![checked::<WorkspaceName>()] } }
         NeedsFailure { NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = none() } }
         DefinitionFailure {
             NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = Some(url) }

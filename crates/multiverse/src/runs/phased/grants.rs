@@ -304,13 +304,17 @@ impl Runs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::GrantsBusy`] when another grant holds a grant
-    /// file's lock, [`Error::Unwritable`] when a file cannot be removed, and
-    /// [`Error::Phase`] when a file that may name the repository cannot be
-    /// opened.
-    pub fn revoke(&self, repository: &GrantRepository) -> Result<Revoked, Error> {
-        self.phase
-            .revoke(repository.scope())
-            .map_err(|error| Error::of_phase(error, PathBuf::new()))
+    /// The list is never empty. It holds [`Error::GrantsBusy`] alone when
+    /// another grant holds a grant file's lock. Otherwise it holds
+    /// [`Error::Unwritable`] for each file that cannot be removed, and
+    /// [`Error::Phase`] for each file that may name the repository and cannot
+    /// be opened.
+    pub fn revoke(&self, repository: &GrantRepository) -> Result<Revoked, Vec<Error>> {
+        self.phase.revoke(repository.scope()).map_err(|failed| {
+            let failed = failed.into_iter();
+            failed
+                .map(|error| Error::of_phase(error, PathBuf::new()))
+                .collect()
+        })
     }
 }

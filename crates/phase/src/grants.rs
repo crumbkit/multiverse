@@ -307,9 +307,9 @@ pub struct Revoked {
 ///
 /// # Errors
 ///
-/// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock for
+/// Returns [`PhaseError::GrantsBusy`] alone when another grant holds a lock for
 /// all of `wait`, with the files before it removed. With every other file
-/// removed that it could, it returns the first failure:
+/// removed that it could, it returns each failure:
 /// [`PhaseError::GrantsUnreadable`] when a file that may be one of several
 /// checkouts cannot be opened, and [`PhaseError::StateUnwritable`] when a file
 /// cannot be removed or the directory cannot be synced.
@@ -317,22 +317,37 @@ pub(crate) fn revoke(
     state_dir: &Path,
     scope: &GrantScope,
     wait: Duration,
+) -> Result<Revoked, Vec<PhaseError>> {
+    let mut failed = Vec::new();
+    match revoke_noting(state_dir, scope, wait, &mut failed) {
+        Ok(revoked) if failed.is_empty() => Ok(revoked),
+        Ok(_) => Err(failed),
+        Err(busy) => Err(vec![busy]),
+    }
+}
+
+/// Does what [`revoke`] does, and adds each failure but a busy lock to `failed`.
+fn revoke_noting(
+    state_dir: &Path,
+    scope: &GrantScope,
+    wait: Duration,
+    failed: &mut Vec<PhaseError>,
 ) -> Result<Revoked, PhaseError> {
     let dir = state_dir.join(GRANTS_DIR);
-    let (mut revoked, mut failed) = combined::remove(state_dir, scope, wait)?;
+    let mut revoked = combined::remove(state_dir, scope, wait, failed)?;
     revoked.permissions |= remove_or_note(
         &path(state_dir, scope),
         &dir.join(format!("{}.lock", scope.stem())),
         wait,
-        &mut failed,
+        failed,
     )?;
     revoked.secrets |= remove_or_note(
         &secrets_path(state_dir, scope),
         &dir.join(format!("{}.{SECRETS_EXTENSION}.lock", scope.stem())),
         wait,
-        &mut failed,
+        failed,
     )?;
-    failed.map_or(Ok(revoked), Err)
+    Ok(revoked)
 }
 
 /// Reports which grant files `scope` has under `state_dir`, with the older

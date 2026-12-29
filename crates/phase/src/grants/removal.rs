@@ -7,8 +7,8 @@ use std::time::Duration;
 use crate::error::PhaseError;
 use crate::record::store::{sync_directory, take_lock};
 
-/// Removes `target` as [`remove_locked`] does, and keeps a failure in `failed`
-/// when that holds none, so that the caller goes on with the other files.
+/// Removes `target` as [`remove_locked`] does, and adds a failure to `failed`,
+/// so that the caller goes on with the other files.
 ///
 /// # Errors
 ///
@@ -17,11 +17,11 @@ pub(super) fn remove_or_note(
     target: &Path,
     lock_path: &Path,
     wait: Duration,
-    failed: &mut Option<PhaseError>,
+    failed: &mut Vec<PhaseError>,
 ) -> Result<bool, PhaseError> {
     match remove_locked(target, lock_path, wait) {
         Err(error) if !matches!(error, PhaseError::GrantsBusy { .. }) => {
-            failed.get_or_insert(error);
+            failed.push(error);
             Ok(false)
         }
         removed => removed,

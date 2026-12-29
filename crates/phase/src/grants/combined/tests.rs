@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -314,7 +315,10 @@ fn a_revoke_that_stopped_after_the_old_file_still_holds_and_the_next_one_finishe
     let stopped = revoke(state, &shop, Duration::from_millis(50));
 
     assert!(
-        matches!(stopped, Err(PhaseError::GrantsBusy { .. })),
+        matches!(
+            &stopped.as_ref().unwrap_err()[..],
+            [PhaseError::GrantsBusy { .. }]
+        ),
         "{stopped:?}"
     );
     assert!(!holds(state, &old), "the old file goes first");
@@ -362,13 +366,48 @@ fn a_revoke_beside_a_file_that_cannot_be_opened_removes_the_others_and_fails() {
     let failure = revoke(state, &shop, WAIT).unwrap_err();
 
     assert!(
-        matches!(&failure, PhaseError::GrantsUnreadable { path, .. } if *path == unopened),
+        matches!(&failure[..], [PhaseError::GrantsUnreadable { path, .. }] if *path == unopened),
         "{failure:?}"
     );
     assert!(!path(state, &old).exists());
     assert!(!path(state, &shop).exists());
     assert!(!secrets_path(state, &shop).exists());
     assert!(holds(state, &shop), "the unopened file may be of the shop");
+}
+
+#[test]
+fn a_revoke_of_a_repository_whose_own_files_cannot_be_opened_removes_them_and_succeeds() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let shop = one("shop");
+    grant(state, &shop, &asks("api", None, Grant::Unsandboxed), WAIT).unwrap();
+    let read = reads("api", None);
+    grant_secrets(state, &shop, &read, SystemTime::UNIX_EPOCH, WAIT).unwrap();
+    for own in [path(state, &shop), secrets_path(state, &shop)] {
+        fs::set_permissions(&own, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+
+    let revoked = revoke(state, &shop, WAIT).unwrap();
+
+    assert!(revoked.permissions && revoked.secrets, "{revoked:?}");
+    assert!(!path(state, &shop).exists());
+    assert!(!secrets_path(state, &shop).exists());
+    assert!(!holds(state, &shop));
+}
+
+#[test]
+fn a_revoke_that_cannot_remove_the_repositorys_own_file_fails() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let shop = one("shop");
+    let own = path(state, &shop);
+    fs::create_dir_all(&own).unwrap();
+
+    let failure = format!("{:?}", revoke(state, &shop, WAIT).unwrap_err());
+
+    assert!(failure.contains("StateUnwritable"), "{failure}");
+    assert!(!failure.contains("GrantsUnreadable"), "{failure}");
+    assert!(holds(state, &shop));
 }
 
 #[test]
@@ -394,7 +433,7 @@ fn a_revoke_that_cannot_remove_one_file_removes_the_later_ones_and_fails() {
     let failure = revoke(state, &shop, WAIT).unwrap_err();
 
     assert!(
-        matches!(&failure, PhaseError::StateUnwritable { path, .. } if *path == lock),
+        matches!(&failure[..], [PhaseError::StateUnwritable { path, .. }] if *path == lock),
         "{failure:?}"
     );
     assert!(path(state, &old).exists());

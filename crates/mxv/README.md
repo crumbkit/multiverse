@@ -1243,9 +1243,11 @@ that is later at the same path or origin keeps it. Run `mxv revoke` when you put
 another repository there.
 
 An approval that mxv 0.27 or earlier recorded for a workspace of several
-checkouts still counts, for each repository that it names. It can be one that you
-revoked, because `mxv revoke` of those versions took it away from one combination
-of repositories only. Run `mxv revoke` once more for such a repository.
+checkouts still counts, for each repository that it names. `mxv revoke` of those
+versions took an approval away from one combination of repositories only. So one
+that you revoked counts again when another old file names the repository,
+whether that file is of one checkout or of several. Run `mxv revoke` again for
+each repository that you revoked with one of those versions.
 
 `mxv grant --list` prints every repository that a live workspace's units
 wait on, once, with its workspaces, the access that each unit needs a yes for and
@@ -1276,7 +1278,7 @@ grant of each repository of the workspace, and the workspace's own, after a ques
 An approval of mxv 0.27 or earlier can stand in one file with those of other
 repositories. `mxv revoke` removes that file whole, so another repository can lose
 its approval too, and then asks once more. When mxv cannot open or remove a file,
-it goes on with the other repositories, and then fails and names the file, the
+it goes on with the other repositories, and then fails and names each such file, the
 repositories whose revoke is finished, and those that may still have an approval.
 It asks nothing when there is no grant to remove; units
 that run keep running, and the next `mxv up` asks again, except for routine
