@@ -29,16 +29,23 @@ pub(super) fn receives(
     checkout: Option<&Path>,
     name: &str,
 ) -> bool {
-    process.env.contains_key(name)
-        || process.ports.contains_key(name)
+    sets(manifest, process, name)
         || PASSED_THROUGH.contains(&name)
         || PHASE_SETS.contains(&name)
         || (!manifest.routes.is_empty()
             && PROXY_PREFIXES.iter().any(|prefix| name.starts_with(prefix)))
+        || checkout.is_some_and(|checkout| declared(checkout, unit, process, name))
+}
+
+/// Reports whether `process` of `manifest` receives the variable `name` from
+/// its `env` or `ports` or from a service that it needs, so that its `ports`
+/// cannot give the name to another port.
+pub(super) fn sets(manifest: &Manifest, process: &Process, name: &str) -> bool {
+    process.env.contains_key(name)
+        || process.ports.contains_key(name)
         || manifest
             .service_variables(process, &BTreeMap::new(), &Login::listed())
             .contains_key(name)
-        || checkout.is_some_and(|checkout| declared(checkout, unit, process, name))
 }
 
 /// Reports whether the starmap file of `process`, named `unit`, gives it

@@ -23,8 +23,8 @@ mod received;
 mod tests;
 mod words;
 
-use received::receives;
-use words::{named_ports, script_at, shell_at};
+use received::{receives, sets};
+use words::{named_ports, reader_at, script_at};
 
 /// What a [`Mistake`] is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,13 +113,13 @@ pub(super) fn unread_words(
                     .map(|port| Mistake {
                         kind: MistakeKind::PortPlaceholder,
                         line,
-                        message: placeholder_message(unit, key, port, process),
+                        message: placeholder_message(manifest, unit, key, port, process),
                     }),
             );
         }
         let argv = raw_process.argv.get_ref();
         let line = Some(errors.line(&raw_process.argv.span()));
-        let read = shell_at(argv).unwrap_or(argv.len());
+        let read = reader_at(argv).unwrap_or(argv.len());
         let variables: BTreeSet<&str> = argv
             .iter()
             .take(read)
@@ -210,8 +210,14 @@ fn unserved_in_file_message(route: &str) -> String {
 }
 
 /// Returns the sentence of the placeholder of `port` in the command under
-/// `key` of `process`, which is named `unit`.
-fn placeholder_message(unit: &str, key: &str, port: &str, process: &Process) -> String {
+/// `key` of `process`, which is named `unit` in `manifest`.
+fn placeholder_message(
+    manifest: &Manifest,
+    unit: &str,
+    key: &str,
+    port: &str,
+    process: &Process,
+) -> String {
     let held = process
         .ports
         .iter()
@@ -222,11 +228,12 @@ fn placeholder_message(unit: &str, key: &str, port: &str, process: &Process) -> 
     let (add, variable) = match held {
         Some(variable) if is_quotable(&variable) => (String::new(), variable),
         _ => {
-            // A variable that the process sets already cannot take the port.
+            // A variable that the process or a service that it needs sets
+            // already cannot take the port.
             let variable = named
                 .into_iter()
                 .chain(["PORT".to_owned()])
-                .find(|name| !process.env.contains_key(name) && !process.ports.contains_key(name))
+                .find(|name| !sets(manifest, process, name))
                 .unwrap_or_else(|| "<NAME>".to_owned());
             let add = if is_quotable(port) {
                 format!("add `{variable} = \"{port}\"` to its `ports` and ")

@@ -9,8 +9,8 @@ workspace may need to act on.
 
 - mxv warns about three mistakes in `mxv.toml` that it accepted silently before:
   a `{port.<name>}` in a process's `argv` or `build` or in a container's `env`,
-  a word of `argv` that is `$NAME` for a variable the process receives when no
-  shell reads it, and a name in `routes` that no unit can serve. No manifest
+  a word of `argv` that is `$NAME` for a variable the process receives when the
+  command names no shell, and a name in `routes` that no unit can serve. No manifest
   becomes invalid.
   - multiverse: `mistakes`, `Mistake` and `MistakeKind` are new.
 

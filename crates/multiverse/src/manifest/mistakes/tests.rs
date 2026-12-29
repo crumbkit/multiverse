@@ -74,6 +74,18 @@ fn the_variable_to_add_for_a_port_is_one_that_the_process_does_not_set() {
 }
 
 #[test]
+fn the_variable_to_add_for_a_port_is_one_that_no_needed_service_sets() {
+    let text = "ports = [\"web\"]\n[processes.web]\nargv = [\"serve\", \"{port.web}\"]\nneeds = [\"db\"]\n\n[service.db]\nkind = \"postgres\"\nenv = { PORT_WEB = \"{host_port}\" }\n";
+    let [warning] = &warnings(text)[..] else {
+        panic!("one warning");
+    };
+    assert!(
+        warning.contains("add `PORT = \"web\"` to its `ports`"),
+        "{warning}"
+    );
+}
+
+#[test]
 fn a_port_placeholder_in_the_env_of_a_container_warns_and_names_the_containers_own_port() {
     let text = "ports = [\"web\", \"api\"]\n\n[containers.web]\nimage = \"nginx:1.27\"\nports = { 80 = \"web\" }\n\n[containers.web.env]\nSELF = \"http://127.0.0.1:{port.web}\"\nAPI = \"http://127.0.0.1:{port.api}\"\nTYPO = \"{port.nope}\"\n";
     assert_eq!(
@@ -110,6 +122,8 @@ fn a_port_placeholder_after_a_shells_script_or_beside_a_script_file_warns() {
         "[\"sh\", \"-c\", \"exec serve \\\"$1\\\"\", \"sh\", \"{port.web}\"]",
         "[\"bash\", \"serve.sh\", \"{port.web}\"]",
         "[\"serve\", '{\"port\": {port.web}}']",
+        // Only a shell takes a script after `-c`.
+        "[\"just\", \"web\", \"-c\", \"{port.web}\"]",
     ] {
         let [warning] = &warnings(&web(argv, ""))[..] else {
             panic!("{argv}");
