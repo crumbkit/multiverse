@@ -86,8 +86,8 @@ pub(crate) struct Stopped {
     pub(super) error: Error,
 }
 
-impl From<Stopped> for Unfinished {
-    fn from(stopped: Stopped) -> Self {
+impl From<Box<Stopped>> for Unfinished {
+    fn from(stopped: Box<Stopped>) -> Self {
         Self {
             error: MxvFailure::from(stopped.error),
             granted: stopped.granted,
@@ -104,7 +104,7 @@ impl From<Stopped> for Unfinished {
 ///
 /// Returns the first repository whose grant could not be written. The
 /// repositories before it are granted.
-pub(crate) fn grant(runs: &Runs, repositories: &[Waits]) -> Result<(), Stopped> {
+pub(crate) fn grant(runs: &Runs, repositories: &[Waits]) -> Result<(), Box<Stopped>> {
     grant_with(repositories, &mut |approval| match approval {
         Approval::Permissions(ask) => runs.grant(ask),
         Approval::Secrets(ask) => runs.grant_secrets(ask),
@@ -120,7 +120,7 @@ pub(crate) fn grant(runs: &Runs, repositories: &[Waits]) -> Result<(), Stopped> 
 pub(super) fn grant_with(
     repositories: &[Waits],
     write: &mut dyn FnMut(Approval<'_>) -> Result<(), Error>,
-) -> Result<(), Stopped> {
+) -> Result<(), Box<Stopped>> {
     let names = |waits: &[Waits]| -> Vec<String> {
         let names = waits.iter().map(Waits::repository);
         names.map(str::to_owned).collect()
@@ -128,11 +128,13 @@ pub(super) fn grant_with(
     for (index, waits) in repositories.iter().enumerate() {
         let (granted, left) = repositories.split_at(index);
         let stopped = |first| {
-            move |error| Stopped {
-                granted: names(granted),
-                left: names(left),
-                first,
-                error,
+            move |error| {
+                Box::new(Stopped {
+                    granted: names(granted),
+                    left: names(left),
+                    first,
+                    error,
+                })
             }
         };
         if let Some(ask) = &waits.permissions {

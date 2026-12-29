@@ -331,13 +331,12 @@ fn with_secret() -> (Place, Context) {
 fn secret_asks(context: &Context) -> bool {
     let id = context.workspace.id.clone().unwrap();
     let manifest = context.workspace.manifest().unwrap().unwrap();
-    context
+    !context
         .runs
         .secret_granting(&id, &context.workspace, &manifest, &[])
         .unwrap()
         .unwrap()
-        .first()
-        .is_some()
+        .is_empty()
 }
 
 /// Asks the person who types `replies`, and returns the code of the failure,

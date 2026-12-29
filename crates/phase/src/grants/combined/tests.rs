@@ -291,6 +291,10 @@ fn a_revoke_of_one_repository_removes_each_old_file_that_names_it_and_no_other()
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test holds the lock that another process would hold"
+)]
 fn a_revoke_that_stopped_after_the_old_file_still_holds_and_the_next_one_finishes() {
     let state = tempfile::tempdir().unwrap();
     let state = state.path();
@@ -352,6 +356,10 @@ fn a_yes_after_a_revoke_holds_only_what_its_question_named() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the files that the code under test writes"
+)]
 fn the_file_of_one_repository_is_byte_for_byte_what_the_last_version_wrote() {
     let state = tempfile::tempdir().unwrap();
     let state = state.path();

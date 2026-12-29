@@ -1,11 +1,6 @@
 //! Tests that the lines, the last lines and the failures of a question agree
 //! with each other and with what a yes writes. Every reference is made up.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the tests change the files that the code under test writes"
-)]
-
 use std::fs;
 
 use super::list::RoutineAs;

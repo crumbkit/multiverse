@@ -70,6 +70,10 @@ impl AgentMarker {
 
 /// The outcome of [`Runs::exec_target`].
 #[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a command makes one of these and takes it apart at once"
+)]
 pub enum ExecTarget<'a> {
     /// The unit runs, and [`Exec::run`] runs a command in its context.
     Ready(Exec<'a>),

@@ -139,7 +139,9 @@ impl Place {
                     }
                 }
             }
-            other => panic!("{other:?}"),
+            other @ (Granting::UnknownProcess(_) | Granting::Unrunnable(_)) => {
+                panic!("{other:?}")
+            }
         }
         let homes = workspace.task_homes().unwrap();
         let tasks = TaskSecrets::declared(workspace, &homes).unwrap();
@@ -340,6 +342,10 @@ fn a_repository_that_declares_the_name_and_secret_of_an_approved_one_asks_for_it
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test links the manifest to another repository's file"
+)]
 fn a_linked_workspace_manifest_has_no_repositorys_approval_and_gives_none() {
     for hard in [false, true] {
         let place = Place::new();

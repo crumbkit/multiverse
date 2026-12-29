@@ -311,7 +311,7 @@ fn grant_with(
         .into());
     }
     if let Err(stopped) = grant_all(runs, &waiting.repositories) {
-        return Err(match stopped {
+        return Err(match *stopped {
             Stopped {
                 granted,
                 left,
@@ -325,7 +325,7 @@ fn grant_with(
                 call: selected.call(),
             }
             .into(),
-            stopped => Unfinished::from(stopped).into(),
+            stopped => Unfinished::from(Box::new(stopped)).into(),
         });
     }
     Ok(Prose::new(GrantList::new(waiting, true, selected)))
