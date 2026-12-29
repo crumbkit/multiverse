@@ -17,8 +17,8 @@ use phase::Phase;
 
 use crate::host::Host;
 use crate::name::WorkspaceName;
-use crate::phase_plan::CallerEnvironment;
 use crate::phase_plan::secrets::{KeychainPlace, SECRET_WAIT, SecretStores};
+use crate::phase_plan::{CallerEnvironment, LookedUp};
 use crate::ports::DEFAULT_PORT_RANGE;
 use crate::store::LOCK_WAIT;
 pub use activity::Toucher;
@@ -74,6 +74,12 @@ const LOCKS_DIR: &str = "locks";
 const PHASE_DIR: &str = "phase";
 
 /// The run files of every workspace's processes, under one directory.
+///
+/// A `Runs` and its clones keep the version of each service program that they
+/// found, such as the host's `postgres`, until [`Runs::build`] has run a
+/// build or [`Runs::with_caller`] changes the environment. mxv makes one for
+/// each command. A host that runs for longer makes one for each request, so
+/// that it notices a program that was upgraded.
 #[derive(Clone, Debug)]
 pub struct Runs {
     /// The directory that holds one directory for each workspace.
@@ -101,6 +107,9 @@ pub struct Runs {
     /// The environment that mxv's `main` read, which phase's keepers and
     /// host processes receive part of.
     caller: CallerEnvironment,
+    /// The host's servers that the plans found in the environment of
+    /// `caller`.
+    looked_up: LookedUp,
     /// The command that starts mxv's own apps, `mxv-provision` and
     /// `mxv-services`, or `None` until [`Runs::with_own_command`] names it.
     own_command: Option<Vec<String>>,
@@ -140,6 +149,7 @@ impl Runs {
             build_wait: phased::BUILD_WAIT,
             unlock_wait: SECRET_WAIT,
             caller: CallerEnvironment::default(),
+            looked_up: LookedUp::default(),
             own_command: None,
             proxy_urls: None,
             mirrors: None,
@@ -282,6 +292,9 @@ impl Runs {
             .with_inherited(caller.inherited())
             .with_docker_environment(caller.docker_environment());
         self.caller = caller;
+        // Another PATH can find other programs. A clone made before this
+        // call keeps its own store.
+        self.looked_up = LookedUp::default();
         self
     }
 

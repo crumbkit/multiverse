@@ -43,31 +43,38 @@ pub(super) struct Looked {
     /// Each extension whose installed version has a known fault, with that
     /// version.
     pub(super) outdated: BTreeMap<Extension, BinaryVersion>,
+    /// Whether `initdb` failed or missed its deadline, so that nothing is
+    /// known of the extensions.
+    pub(super) unanswered: bool,
 }
 
-/// Looks for the extensions that the services of `manifest` name in
-/// `postgres`, the server that the plan found. It runs `initdb` in `cwd` with
-/// the variables of `env`, as the version was read, and only when a service
-/// names an extension.
+/// Returns the extensions that the services of `manifest` name.
+pub(super) fn named(manifest: &Manifest) -> BTreeSet<Extension> {
+    manifest
+        .services
+        .values()
+        .flat_map(|service| service.extensions.iter().copied())
+        .collect()
+}
+
+/// Looks for the extensions `named` in `postgres`, the server that the plan
+/// found. It runs `initdb` in `cwd` with the variables of `env`, as the
+/// version was read, and only when `named` holds an extension.
 pub(super) fn look(
-    manifest: &Manifest,
+    named: &BTreeSet<Extension>,
     postgres: &FoundBinary,
     env: &[(String, String)],
     cwd: &Path,
 ) -> Looked {
     let mut looked = Looked::default();
-    let named: BTreeSet<Extension> = manifest
-        .services
-        .values()
-        .flat_map(|service| service.extensions.iter().copied())
-        .collect();
     if named.is_empty() {
         return looked;
     }
     let Some(share) = share_path(postgres, env, cwd) else {
+        looked.unanswered = true;
         return looked;
     };
-    for extension in named {
+    for &extension in named {
         let file = format!("{}.control", extension.as_str());
         let control = share.join("extension").join(file);
         if is_missing(&control) {

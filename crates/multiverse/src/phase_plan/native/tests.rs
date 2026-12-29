@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use phase::{AppName, EnvironmentSource as _, ProbeCheck, ProcessName, StopSignal, WorkspaceId};
 use secrecy::ExposeSecret;
 
-use super::Native;
+use super::{LookedUp, Native};
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::host_binary::BinaryRefusalCode;
 use crate::manifest::Manifest;
@@ -79,6 +79,27 @@ impl Host {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// Writes a fake `redis-server` that prints `line` and adds a line to the
+    /// file `reads` each time it runs.
+    fn counted_redis(&self, line: &str) {
+        let path = self.path("bin").join("redis-server");
+        let reads = self.path("reads");
+        let script = format!(
+            "#!/bin/sh\necho read >> '{}'\necho '{line}'\n",
+            reads.display()
+        );
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Returns how many times the program of [`Host::counted_redis`] ran.
+    fn reads(&self) -> usize {
+        fs::read_to_string(self.path("reads"))
+            .unwrap()
+            .lines()
+            .count()
+    }
+
     /// Writes a fake `mysqld` whose version line names `server`, with
     /// `mysql` beside it.
     pub(super) fn mysql(&self, server: &str) {
@@ -123,7 +144,7 @@ impl Host {
     /// directory `bin` of it.
     fn native_on(&self, text: &str, bin: &str) -> Native {
         let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
-        Native::of(
+        LookedUp::default().native(
             &manifest,
             &self.caller_on(bin),
             &self.path("work"),
@@ -152,7 +173,7 @@ impl Host {
 
     fn native(&self) -> Native {
         let manifest = Manifest::parse(APP, Path::new("/repo/mxv.toml")).unwrap();
-        Native::of(
+        LookedUp::default().native(
             &manifest,
             &self.caller(),
             &self.path("work"),
@@ -349,6 +370,109 @@ fn postgres_14_is_refused_as_too_old() {
 }
 
 #[test]
+fn a_server_is_looked_up_once_for_each_directory_until_it_is_forgotten() {
+    let host = Host::new();
+    host.counted_redis("Redis server v=7.2.4 sha=00000000:0 malloc=libc bits=64");
+    fs::create_dir_all(host.path("other")).unwrap();
+    let manifest = Manifest::parse(CACHE, Path::new("/repo/mxv.toml")).unwrap();
+    let looked_up = LookedUp::default();
+    // A clone shares what the first one found.
+    let clone = looked_up.clone();
+    let version = |looked_up: &LookedUp, cwd: &str| {
+        let native = looked_up.native(&manifest, &host.caller(), &host.path(cwd), None);
+        native.redis.unwrap().unwrap().version.to_string()
+    };
+    for looked_up in [&looked_up, &clone, &looked_up] {
+        assert_eq!(version(looked_up, "work"), "7.2.4");
+    }
+    assert_eq!(host.reads(), 1);
+
+    version(&looked_up, "other");
+    version(&looked_up, "other");
+    assert_eq!(host.reads(), 2);
+
+    host.counted_redis("Redis server v=7.4.1 sha=00000000:0 malloc=libc bits=64");
+    assert_eq!(version(&looked_up, "work"), "7.2.4");
+    clone.forget();
+    assert_eq!(version(&looked_up, "work"), "7.4.1");
+    assert_eq!(host.reads(), 3);
+}
+
+#[test]
+fn a_refused_server_is_looked_up_again_for_the_next_plan() {
+    let host = Host::new();
+    host.counted_redis("no version");
+    let manifest = Manifest::parse(CACHE, Path::new("/repo/mxv.toml")).unwrap();
+    let looked_up = LookedUp::default();
+    let look = || looked_up.native(&manifest, &host.caller(), &host.path("work"), None);
+    assert!(matches!(look().redis, Some(Err(_))));
+
+    host.counted_redis("Redis server v=7.2.4 sha=00000000:0 malloc=libc bits=64");
+    assert!(matches!(look().redis, Some(Ok(_))));
+}
+
+#[test]
+fn an_initdb_that_failed_is_asked_again_for_the_next_plan_and_one_that_answered_is_not() {
+    let host = Host::new();
+    // The first run fails, and each later one names a directory without
+    // pgvector.
+    host.postgres_with(&format!(
+        "[ -e '{first}' ] || {{ : > '{first}'; exit 1; }}\n{shown}",
+        first = host.path("first").display(),
+        shown = shown(&host.path("share"))
+    ));
+    let manifest = Manifest::parse(&vector_app(), Path::new("/repo/mxv.toml")).unwrap();
+    let looked_up = LookedUp::default();
+    let missing = || {
+        let native = looked_up.native(&manifest, &host.caller(), &host.path("work"), None);
+        assert!(matches!(native.postgres, Some(Ok(_))));
+        native.missing_extensions.len()
+    };
+    assert_eq!([missing(), missing(), missing()], [0, 1, 1]);
+    assert_eq!(host.initdb_runs().len(), 2);
+}
+
+#[test]
+fn another_manifest_with_other_services_or_extensions_is_looked_up_for_itself() {
+    let host = Host::new();
+    host.redis("7.2.4");
+    host.mailpit("1.27.6");
+    host.postgres_with(&shown(&host.path("share")));
+    let looked_up = LookedUp::default();
+    let look = |text: &str| {
+        let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
+        looked_up.native(&manifest, &host.caller(), &host.path("work"), None)
+    };
+    assert!(look(CACHE).mailpit.is_none());
+    let both = look(CACHE_AND_MAIL);
+    assert!(matches!(both.redis, Some(Ok(_))));
+    assert!(matches!(both.mailpit, Some(Ok(_))));
+
+    assert!(look(APP).missing_extensions.is_empty());
+    assert_eq!(look(&vector_app()).missing_extensions.len(), 1);
+}
+
+#[test]
+fn a_secret_written_between_two_plans_is_seen() {
+    let host = Host::new();
+    host.postgres("18.6");
+    let manifest = Manifest::parse(APP, Path::new("/repo/mxv.toml")).unwrap();
+    let looked_up = LookedUp::default();
+    let look = || {
+        looked_up.native(
+            &manifest,
+            &host.caller(),
+            &host.path("work"),
+            Some(host.data()),
+        )
+    };
+    assert!(look().secret.is_none());
+
+    let secret = host.data().ensure_secret().unwrap();
+    assert!(look().secret == Some(secret));
+}
+
+#[test]
 fn postgres_15_is_admitted() {
     let host = Host::new();
     host.postgres("15.0");
@@ -362,7 +486,7 @@ fn the_version_is_read_with_the_variables_that_host_processes_receive() {
     let manifest = Manifest::parse(APP, Path::new("/repo/mxv.toml")).unwrap();
     let without =
         CallerEnvironment::from_vars([(OsString::from("PATH"), host.path("bin").into_os_string())]);
-    let native = Native::of(&manifest, &without, &host.path("work"), None);
+    let native = LookedUp::default().native(&manifest, &without, &host.path("work"), None);
     assert!(
         matches!(native.postgres, Some(Err(_))),
         "{:?}",

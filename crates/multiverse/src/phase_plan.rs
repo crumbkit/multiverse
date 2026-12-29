@@ -93,7 +93,7 @@ use finish::finish;
 use host_app::host_app;
 pub(crate) use left_out::LeftOut;
 use left_out::processes;
-pub(crate) use native::{Native, mysql_client, psql};
+pub(crate) use native::{LookedUp, Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 pub(crate) use permissions::permissions;
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};

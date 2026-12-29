@@ -2688,6 +2688,41 @@ const ONLY_CACHE: &str = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL =
 /// A manifest with the smtp service `mail` and no process.
 const ONLY_MAIL: &str = "[service.mail]\nkind = \"smtp\"\nenv = { SMTP_URL = \"{url}\" }\n";
 
+#[test]
+fn a_command_reads_a_service_programs_version_once() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let reads = bin.path().join("reads");
+    // The version command adds a line to `reads`, and the server does not.
+    fake_server(
+        bin.path(),
+        "redis-server",
+        "never given",
+        "",
+        &format!(
+            "if [ \"$*\" = --version ]; then echo read >> '{}'; echo '{FAKE_REDIS}'; exit 0; fi\n\
+             echo 'Ready to accept connections'; trap 'exit 0' TERM; sleep 600 & wait",
+            reads.display()
+        ),
+    );
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-one-read";
+    let process = "[processes.one]\nargv = [\"sh\", \"-c\", \"exec sleep 600\"]\n";
+    setup.workspace(name, &format!("{ONLY_CACHE}\n{process}"));
+    // The first `up` starts the units, and the second one finds them running.
+    for args in [
+        ["up", "-w", name].as_slice(),
+        &["up", "-w", name],
+        &["restart", "-w", name],
+        &["restart", "-w", name, "one"],
+    ] {
+        fs::write(&reads, "").unwrap();
+        let (exit, document) = setup.json(args);
+        assert_eq!(exit, 0, "{args:?}: {document}");
+        let count = fs::read_to_string(&reads).unwrap().lines().count();
+        assert_eq!(count, 1, "{args:?} read the version {count} times");
+    }
+}
+
 /// Asserts that `document` is the failure of `up` whose `unit` exited
 /// before it was ready, and that it names the unit's log.
 fn assert_exited_naming_the_log(document: &Value, unit: &str) {

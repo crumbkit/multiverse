@@ -29,6 +29,14 @@ workspace may need to act on.
   agent that asks about each connection can show several questions at once.
   - multiverse: `Backend` now requires `Sync`, because one creation calls it from
     several threads.
+- mxv reads the version of each service program, such as `postgres`, once for
+  each command, and once more after a command's builds. `mxv restart` read it
+  about ten times. While one of the programs is missing or too old, or its
+  `initdb` fails, mxv still reads all of them for each plan that the command
+  makes. A program that is upgraded while a command runs is noticed by the next
+  command.
+  - multiverse: a `Runs` and its clones keep the versions, so a host that runs for
+    longer makes a new `Runs` for each request.
 
 ## [0.27.1] - 2026-12-29
 

@@ -7,6 +7,7 @@
 )]
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use super::{Admission, Asked, BuildEnd, BuildStop, Place, Starting};
 use crate::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
+use crate::phase_plan::CallerEnvironment;
 use crate::record::{Checkout, Workspace};
 use crate::runs::{Granting, Runs};
 use crate::store::{Created, Store};
@@ -414,6 +416,75 @@ fn a_cancel_after_the_grant_stops_the_builds_as_an_interruption() {
     assert_eq!(ended, BuildEnded::Interrupted("api".to_owned()));
     assert!(!world.checkout().join("built").exists());
     assert_eq!(admission.log.borrow().ended, [None]);
+}
+
+#[test]
+fn runs_with_another_environment_look_up_the_programs_of_its_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let world = World::new();
+    let caller = |version: &str| {
+        let bin = world.dir.path().join(version);
+        fs::create_dir_all(&bin).unwrap();
+        let redis = bin.join("redis-server");
+        let line = format!("Redis server v={version} sha=00000000:0 malloc=libc bits=64");
+        fs::write(&redis, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+        fs::set_permissions(&redis, fs::Permissions::from_mode(0o755)).unwrap();
+        CallerEnvironment::from_vars([(OsString::from("PATH"), bin.into_os_string())])
+    };
+    let service = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n";
+    let manifest = Manifest::parse(service, Path::new("mxv.toml")).unwrap();
+    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
+    let version = |runs: &Runs| {
+        let native = runs.inputs(&world.workspace, &id, &manifest).native;
+        native.redis.unwrap().unwrap().version.to_string()
+    };
+
+    let first = world.runs().with_caller(caller("7.2.4"));
+    assert_eq!(version(&first), "7.2.4");
+    let second = first.clone().with_caller(caller("7.4.1"));
+    assert_eq!(version(&second), "7.4.1");
+    assert_eq!(version(&first), "7.2.4");
+}
+
+#[test]
+fn a_build_makes_the_next_plan_look_up_the_services_programs_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut world = World::new();
+    let bin = world.dir.path().join("bin");
+    let reads = world.dir.path().join("reads");
+    fs::create_dir_all(&bin).unwrap();
+    let redis = bin.join("redis-server");
+    let script = format!(
+        "#!/bin/sh\necho read >> '{}'\necho 'Redis server v=7.2.4 sha=00000000:0 malloc=libc bits=64'\n",
+        reads.display()
+    );
+    fs::write(&redis, script).unwrap();
+    fs::set_permissions(&redis, fs::Permissions::from_mode(0o755)).unwrap();
+    let caller = CallerEnvironment::from_vars([(
+        OsString::from("PATH"),
+        OsString::from(format!("{}:/usr/bin:/bin", bin.display())),
+    )]);
+    let runs = world
+        .runs()
+        .with_caller(caller)
+        .with_own_command(Path::new("/nowhere/mxv"), &[]);
+    let service = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n";
+    let text = format!("{service}\n{}", process("api", "true", ""));
+    let count = || fs::read_to_string(&reads).unwrap().lines().count();
+
+    let ended = world.build(&runs, &text, &mut Recording::default());
+
+    assert_eq!(ended, BuildEnded::Passed);
+    assert_eq!(
+        count(),
+        1,
+        "the plans before the build looked more than once"
+    );
+    let manifest = Manifest::parse(&text, Path::new("mxv.toml")).unwrap();
+    for _ in 0..2 {
+        runs.status(&world.workspace, Some(&manifest)).unwrap();
+        assert_eq!(count(), 2);
+    }
 }
 
 #[test]
