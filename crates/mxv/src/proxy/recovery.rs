@@ -56,10 +56,13 @@ pub(super) fn steps(failure: &ProxyFailure) -> Steps {
 /// verb. When a person makes the repair, that person runs the command too.
 pub(super) fn repair(error: &ProxyError) -> String {
     let step = library_steps(error, &["proxy", "start"]).recovery;
+    let start = calls::ticked(&Call::new(&["proxy", "start"]));
+    if let Recovery::Run(call) = &step {
+        return format!("Run {} and then {start}", calls::ticked(call));
+    }
     let Recovery::After { repair, .. } = step else {
         return String::new();
     };
-    let start = calls::ticked(&Call::new(&["proxy", "start"]));
     let because = ", because the command";
     let text = match repair.split_once(because) {
         Some((first, why)) => format!("{first} and then run {start}{because}{why}"),
@@ -150,6 +153,8 @@ fn library_steps(error: &ProxyError, words: &'static [&'static str]) -> Steps {
         .or(changed(format!(
             "stop the program that listens on {address}"
         ))),
+        // The stop goes through the process and not the admin socket.
+        ProxyError::OwnCaddySilent { .. } => Recovery::Run(Call::new(&["proxy", "stop"])).into(),
         // Another address on a port below 1024 is denied too.
         ProxyError::PortDenied { key, config, .. } => changed(format!(
             "set `{key}` in {} to a loopback address with a port from 1024 up",

@@ -263,6 +263,15 @@ impl Proxy {
         }
         match ports::can_bind(address) {
             Ok(()) => CheckRow::new(name, CheckState::Ok, format!("{address} is free")),
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse && self.pid().is_some() => {
+                CheckRow::new(
+                    name,
+                    CheckState::Failed,
+                    format!(
+                        "{address} is in use, and mxv's own Caddy runs but does not answer mxv; `mxv proxy stop` stops it"
+                    ),
+                )
+            }
             // On a Mac only root can listen on ports 80 and 443 at a
             // loopback address, so stopping the program that holds one
             // would leave mxv refused there too.

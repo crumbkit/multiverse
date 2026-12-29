@@ -159,7 +159,7 @@ const SAFE: &[Safe] = &[
         "it starts the proxy as this user, as mxv up does, and changes nothing that is installed",
     ),
     safe(
-        RETRY,
+        BOTH,
         "mxv proxy stop",
         "the next start serves the same routes",
     ),

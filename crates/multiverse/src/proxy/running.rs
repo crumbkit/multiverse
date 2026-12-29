@@ -54,8 +54,39 @@ impl Proxy {
         Ok(())
     }
 
+    /// Loads the configuration of `routes`, unless it is `current`, the one
+    /// that Caddy runs.
+    pub(super) fn load_changed(
+        &self,
+        routes: &[Route],
+        current: Option<&serde_json::Value>,
+    ) -> Result<(), ProxyError> {
+        let config = caddy_config::render(&self.settings, routes, self.mode().listen());
+        if current == Some(&config) {
+            return Ok(());
+        }
+        self.load(&config)
+    }
+
+    /// Starts Caddy and makes sure that it runs the configuration of
+    /// `routes`. When Caddy does not take it, stops Caddy again, so a start
+    /// that fails leaves nothing that holds the listen addresses.
+    pub(super) fn start_serving(&self, routes: &[Route]) -> Result<(), ProxyError> {
+        self.start_locked(routes)?;
+        self.load_changed(routes, self.current().as_ref())
+            .inspect_err(|_| self.stop_failed())
+    }
+
+    /// Stops the Caddy of a start that failed. The caller reports why the
+    /// start failed; when this stop fails too, the next start finds the
+    /// Caddy and names `mxv proxy stop`.
+    fn stop_failed(&self) {
+        let _ = self.stop_locked();
+    }
+
     /// Starts Caddy from a file that holds the configuration of `routes`,
-    /// and waits for its admin socket.
+    /// and waits for its admin socket. A start that fails leaves no Caddy
+    /// running.
     pub(super) fn start_locked(&self, routes: &[Route]) -> Result<(), ProxyError> {
         let socket = self.settings.socket();
         let bytes = socket.as_os_str().len();
@@ -71,11 +102,14 @@ impl Proxy {
             ports::can_bind(address).map_err(|error| {
                 #[expect(clippy::wildcard_enum_match_arm, reason = "std::io::ErrorKind is #[non_exhaustive], and stable Rust cannot name all of its variants")]
                 let refusal = match error.kind() {
-                    io::ErrorKind::AddrInUse => ProxyError::PortHeld {
-                        address,
-                        key,
-                        config: self.settings.config.clone(),
-                    },
+                    io::ErrorKind::AddrInUse => self.pid().map_or_else(
+                        || ProxyError::PortHeld {
+                            address,
+                            key,
+                            config: self.settings.config.clone(),
+                        },
+                        |pid| ProxyError::OwnCaddySilent { address, pid },
+                    ),
                     io::ErrorKind::PermissionDenied => ProxyError::PortDenied {
                         address,
                         key,
@@ -139,11 +173,18 @@ impl Proxy {
         app_plan.processes = vec![process_plan];
         let plan = Plan::new(workspace, id, vec![app_plan])
             .map_err(|error| start_failed(error.to_string()))?;
+        self.run_caddy(&plan).inspect_err(|_| self.stop_failed())
+    }
+
+    /// Starts Caddy as `plan` says and waits for its admin socket.
+    fn run_caddy(&self, plan: &Plan) -> Result<(), ProxyError> {
+        let socket = self.settings.socket();
+        let start_failed = |message: String| ProxyError::StartFailed { message };
         let now = clock::now();
         let report = self
             .phase
             .up(
-                &plan,
+                plan,
                 &Selection::All,
                 &NoEnvironment,
                 UpDeadlines::new(now, now + START_WAIT + START_WAIT),

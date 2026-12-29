@@ -638,6 +638,129 @@ fn a_caddy_that_ends_at_its_start_names_the_file_that_holds_its_output() {
     assert_eq!(step["then"]["call"], "mxv proxy install", "{document}");
 }
 
+/// A program that stands in for Caddy. It listens on its HTTP address and on
+/// its admin socket, and writes its process id to the file `pid` beside it.
+/// It refuses every admin request while the file `mute` is beside it, and
+/// accepts every one otherwise.
+const FAKE_CADDY: &str = r#"#!/usr/bin/perl
+use strict;
+use IO::Socket::INET;
+use IO::Socket::UNIX;
+use FindBin;
+if ($ARGV[0] eq 'version') { print "v2.8.4 h1:x\n"; exit 0; }
+open(my $file, '<', $ARGV[2]) or die;
+my $config = join('', <$file>);
+my ($path) = $config =~ m{"unix/([^"|]+)};
+my $http = IO::Socket::INET->new(LocalAddr => '127.0.0.1:HTTP', Listen => 5, ReuseAddr => 1) or die;
+my $admin = IO::Socket::UNIX->new(Local => $path, Listen => 5) or die;
+open(my $pid, '>', "$FindBin::Bin/pid") or die;
+print $pid $$;
+close($pid);
+$| = 1;
+$SIG{PIPE} = 'IGNORE';
+print STDERR "serving initial configuration\n";
+print "serving initial configuration\n";
+while (my $client = $admin->accept()) {
+    sysread($client, my $seen, 1 << 20);
+    my ($status, $body) = -e "$FindBin::Bin/mute"
+        ? ('403 Forbidden', 'host not allowed') : ('200 OK', '{}');
+    print $client "HTTP/1.1 $status\r\nConnection: close\r\n\r\n$body";
+    close($client);
+}
+"#;
+
+/// The stand-in for Caddy of one test.
+struct FakeCaddy {
+    /// The directory of the program and its files.
+    dir: PathBuf,
+    /// The HTTP port, on which the program listens.
+    http: u16,
+}
+
+impl FakeCaddy {
+    /// Writes the program and the config that points `setup` at it, and
+    /// starts a workspace that declares a route.
+    fn new(setup: &Setup, mute: bool) -> Self {
+        let dir = setup.root().join("caddy");
+        fs::create_dir_all(&dir).unwrap();
+        let (http, https) = two_free_ports();
+        let program = dir.join("caddy");
+        write(&program, &FAKE_CADDY.replace("HTTP'", &format!("{http}'")));
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&program, mode).unwrap();
+        setup.config(&[
+            format!("caddy = {program:?}"),
+            format!("proxy_http = \"127.0.0.1:{http}\""),
+            format!("proxy_https = \"127.0.0.1:{https}\""),
+        ]);
+        let fake = Self { dir, http };
+        if mute {
+            fake.mute();
+        }
+        setup.workspace("reading-list", &unlistened());
+        fake
+    }
+
+    /// Makes the program refuse every admin request from now on.
+    fn mute(&self) {
+        write(&self.dir.join("mute"), "");
+    }
+
+    /// Asserts that the program ran, and that its process is gone and its
+    /// HTTP address free.
+    fn assert_gone(&self) {
+        let pid = fs::read_to_string(self.dir.join("pid")).unwrap();
+        let alive = Command::new("kill").args(["-0", &pid]).output().unwrap();
+        assert!(!alive.status.success(), "process {pid} still runs");
+        TcpListener::bind((Ipv4Addr::LOCALHOST, self.http)).unwrap();
+    }
+}
+
+#[test]
+fn a_caddy_that_refuses_its_first_load_is_stopped_and_its_answer_is_shown() {
+    let setup = Setup::new();
+    let fake = FakeCaddy::new(&setup, true);
+    let (exit, document, errors) = setup.json_and_errors(&["up", "-w", "reading-list"]);
+    assert_eq!(exit, 0, "{document}{errors}");
+    assert!(
+        errors.contains("error code: mxv::proxy::load_failed"),
+        "{errors}"
+    );
+    assert!(errors.contains("host not allowed"), "{errors}");
+    fake.assert_gone();
+
+    let (exit, document, _) = setup.json_and_errors(&["proxy", "start"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::proxy::load_failed", "{document}");
+    fake.assert_gone();
+}
+
+#[test]
+fn an_address_that_mxvs_own_silent_caddy_holds_names_the_stop_that_frees_it() {
+    let setup = Setup::new();
+    let fake = FakeCaddy::new(&setup, false);
+    let (exit, document, errors) = setup.json_and_errors(&["up", "-w", "reading-list"]);
+    assert_eq!(exit, 0, "{document}{errors}");
+    assert!(!errors.contains("mxv::proxy::"), "{errors}");
+    fake.mute();
+
+    let (exit, document, _) = setup.json_and_errors(&["proxy", "start"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::proxy::port_held", "{document}");
+    let message = document["message"].as_str().unwrap();
+    assert!(message.contains("mxv's own Caddy, process "), "{message}");
+    assert!(
+        document["recovery"].to_string().contains("mxv proxy stop"),
+        "{document}"
+    );
+    let (_, check, _) = setup.text(&["proxy", "check"]);
+    assert!(check.contains("`mxv proxy stop` stops it"), "{check}");
+
+    let (exit, document) = setup.json(&["proxy", "stop"]);
+    assert_eq!(exit, 0, "{document}");
+    fake.assert_gone();
+}
+
 #[test]
 fn down_of_a_workspace_with_no_routes_leaves_no_proxy_files() {
     let setup = Setup::new();

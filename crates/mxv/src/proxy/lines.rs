@@ -54,6 +54,7 @@ pub(super) fn warning(name: &WorkspaceName, mode: SyncMode, error: ProxyError) -
     let code = match &error {
         ProxyError::Store(_) => None,
         ProxyError::PortHeld { .. }
+        | ProxyError::OwnCaddySilent { .. }
         | ProxyError::PortDenied { .. }
         | ProxyError::CaddyMissing { .. }
         | ProxyError::CaddyTooOld { .. }
@@ -77,6 +78,7 @@ pub(super) fn warning(name: &WorkspaceName, mode: SyncMode, error: ProxyError) -
             ];
         }
         ProxyError::PortHeld { .. }
+        | ProxyError::OwnCaddySilent { .. }
         | ProxyError::PortDenied { .. }
         | ProxyError::CaddyMissing { .. }
         | ProxyError::CaddyTooOld { .. }

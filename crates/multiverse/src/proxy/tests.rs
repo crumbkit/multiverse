@@ -442,11 +442,11 @@ fn the_admin_client_sends_the_expected_bytes_to_a_local_listener() {
     let seen = server.join().unwrap();
     assert_eq!(
         seen[0],
-        "GET /config/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        "GET /config/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
     );
     assert_eq!(
         seen[1],
-        "POST /load HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n{\"a\":1}"
+        "POST /load HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n{\"a\":1}"
     );
 }
 
@@ -838,4 +838,43 @@ fn the_default_addresses_are_above_1023_on_a_mac_and_80_and_443_elsewhere() {
         settings.https,
         SocketAddr::from((Ipv4Addr::LOCALHOST, https))
     );
+}
+
+#[test]
+fn a_refusal_that_caddy_sends_before_it_reads_the_body_is_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("a.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut start = [0_u8; 16];
+        stream.read_exact(&mut start).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nhost not allowed")
+            .unwrap();
+    });
+    // The body is larger than any socket buffer, so the write fails.
+    let refused = admin::post(&socket, "/load", &vec![b' '; 8 * 1024 * 1024]).unwrap();
+    server.join().unwrap();
+    assert_eq!(refused.status, 403);
+    assert_eq!(refused.body, b"host not allowed");
+}
+
+#[test]
+fn a_connection_that_closes_before_it_took_the_body_is_an_error_unless_caddy_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("a.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = thread::spawn(move || {
+        for answer in ["", "HTTP/1.1 200 OK\r\n\r\n"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut start = [0_u8; 16];
+            stream.read_exact(&mut start).unwrap();
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    for _ in 0..2 {
+        admin::post(&socket, "/load", &vec![b' '; 8 * 1024 * 1024]).unwrap_err();
+    }
+    server.join().unwrap();
 }
