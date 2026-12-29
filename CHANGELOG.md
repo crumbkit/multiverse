@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.27.1] - 2026-12-29
+
 ### Changed
 
 - The mxv skill finishes a workspace with one line, `mxv down -w NAME && mxv
