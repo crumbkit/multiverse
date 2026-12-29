@@ -369,9 +369,6 @@ fn postgres_14_is_refused_as_too_old() {
     );
 }
 
-/// A manifest with a redis service alone.
-const CACHE: &str = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n";
-
 #[test]
 fn a_server_is_looked_up_once_for_each_directory_until_it_is_forgotten() {
     let host = Host::new();
