@@ -27,6 +27,9 @@ mod committed;
 mod create;
 mod disposable_set;
 mod existing;
+mod fetching;
+#[cfg(test)]
+mod fetching_tests;
 #[cfg(test)]
 mod host_tests;
 mod leftover;

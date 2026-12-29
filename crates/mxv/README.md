@@ -265,7 +265,8 @@ names an origin, also when a directory has its name. mxv asks the origin for its
 default branch with
 `git ls-remote --symref`, fetches the mirror under its lock, and starts the
 clone from the branch that the mirror's `HEAD` then names, before it writes
-the workspace's record. The checkout's folder is the last part of the
+the workspace's record. When the mirror names a default branch already, mxv
+asks and fetches at the same time. The checkout's folder is the last part of the
 origin's path without `.git`, unless `--as` names another, and its record
 names the mirror as its source. No repository on this machine holds the
 origin's ignored directories or `.git/info/exclude`, so mxv copies neither,

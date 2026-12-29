@@ -141,9 +141,10 @@ impl<B: Backend> Workspaces<B> {
 
     /// Returns the base of a checkout of the origin at `address`, such as
     /// `refs/remotes/origin/main`, from its mirror at `mirror`. A change
-    /// takes the mirror's lock, makes the mirror when it does not exist,
-    /// reads the branch that the origin's `HEAD` names, fetches the mirror
-    /// and reads the branch back from the mirror's `HEAD`. A dry run
+    /// takes the mirror's lock, makes the mirror when it does not exist, asks
+    /// for the branch that the origin's `HEAD` names and fetches the mirror,
+    /// as [`Workspaces::ask_and_fetch`] does, and reads the branch back from
+    /// the mirror's `HEAD`. A dry run
     /// fetches nothing: it reads the mirror's `HEAD` when the mirror holds
     /// that branch, and otherwise asks the origin with `git ls-remote`.
     ///
@@ -171,12 +172,7 @@ impl<B: Backend> Workspaces<B> {
         } else {
             let _lock = self.lock_mirror(mirror)?;
             self.backend.prepare_mirror(mirror)?;
-            let named = self
-                .backend
-                .origin_heads(mirror, url, None)?
-                .default
-                .ok_or_else(no_branch)?;
-            self.backend.fetch_mirror(mirror, address, &named)?;
+            self.ask_and_fetch(mirror, address)?;
             self.backend.mirror_default(mirror)?.ok_or_else(no_branch)?
         };
         Ok(format!("refs/remotes/origin/{default}"))

@@ -795,9 +795,9 @@ fn a_checkout_locked_for_another_reason_stops_the_removal() {
     assert_eq!(reason, "on a USB disk");
 }
 
-/// A backend that runs git, and lets a test act at six points, as
+/// A backend that runs git, and lets a test act at seven points, as
 /// another process might: before the fetch, before a mirror is fetched,
-/// after the checkout is added, before a branch is deleted, before a
+/// before an origin lists its references, after the checkout is added, before a branch is deleted, before a
 /// checkout is removed, and before a pin is read. The archive tests use it
 /// too.
 pub(crate) struct Scripted {
@@ -806,6 +806,8 @@ pub(crate) struct Scripted {
     /// Runs with the mirror before its fetch, and returns the error that the
     /// fetch then fails with, if any, in place of running git.
     pub(crate) before_mirror_fetch: fn(&Path) -> Option<Error>,
+    /// Runs with the mirror before its origin lists its references.
+    pub(crate) before_listing: fn(&Path),
     /// Runs in the repository after the checkout is added, and returns the
     /// error that the checkout then fails with, if any.
     pub(crate) after_add: fn(&Path, &Path) -> Option<Error>,
@@ -828,6 +830,7 @@ impl Scripted {
         Self {
             before_fetch: |_| {},
             before_mirror_fetch: |_| None,
+            before_listing: |_| {},
             after_add: |_, _| None,
             before_delete: |_| {},
             before_remove: |_| None,
@@ -967,6 +970,7 @@ impl Backend for Scripted {
         url: &crate::GitRemote,
         pull_request: Option<std::num::NonZeroU64>,
     ) -> Result<crate::OriginHeads, Error> {
+        (self.before_listing)(mirror);
         Git.origin_heads(mirror, url, pull_request)
     }
     fn mirror_origin(&self, mirror: &Path) -> Result<Option<String>, Error> {
@@ -1155,6 +1159,7 @@ fn a_branch_that_another_process_creates_during_the_fetch_is_left_alone() {
                 git(repository, &["branch", "reading-list", "HEAD"]);
             },
             before_mirror_fetch: |_| None,
+            before_listing: |_| {},
             after_add: |_, _| None,
             before_delete: |_| {},
             before_remove: |_| None,
@@ -1189,6 +1194,7 @@ fn a_checkout_left_locked_while_initializing_by_a_failed_add_is_unlocked_and_rem
         Scripted {
             before_fetch: |_| {},
             before_mirror_fetch: |_| None,
+            before_listing: |_| {},
             after_add: |repository, checkout| {
                 git(
                     repository,
@@ -1251,6 +1257,7 @@ fn a_branch_that_moves_while_the_removal_runs_is_kept_at_its_new_commit() {
         Scripted {
             before_fetch: |_| {},
             before_mirror_fetch: |_| None,
+            before_listing: |_| {},
             after_add: |_, _| None,
             before_delete: |repository| {
                 git(
@@ -1497,6 +1504,7 @@ fn removing(before_remove: fn(&Path) -> Option<Error>) -> Scripted {
     Scripted {
         before_fetch: |_| {},
         before_mirror_fetch: |_| None,
+        before_listing: |_| {},
         after_add: |_, _| None,
         before_delete: |_| {},
         before_remove,
