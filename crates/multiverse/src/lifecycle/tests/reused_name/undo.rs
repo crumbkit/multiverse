@@ -165,6 +165,34 @@ fn no_undo_of_a_moved_archive_deletes_a_kept_reference_that_the_newer_workspace_
 }
 
 #[test]
+fn no_undo_deletes_a_kept_reference_that_the_archive_of_a_restored_workspace_relies_on() {
+    for way in [Undo::Repair, Undo::Removal] {
+        let stopped = stopped(true);
+        // The restored worktree's reflog does not name the commit, so the
+        // second archive does not pin it.
+        stopped.setup.archive_again();
+        stopped.undo(way);
+        assert!(stopped.keeps_the_commit(), "{way:?}");
+    }
+}
+
+#[test]
+fn an_undo_keeps_a_kept_reference_while_an_archive_record_cannot_be_read() {
+    let stopped = stopped(true);
+    let newer = stopped.setup.archive_again();
+    let record = stopped
+        .setup
+        .archives
+        .dir_of(&newer.name)
+        .join("archive.json");
+    assert!(record.is_file());
+    write(record, "{");
+    // A removal refuses before it undoes anything, as it reads every record.
+    stopped.undo(Undo::Repair);
+    assert!(stopped.keeps_the_commit());
+}
+
+#[test]
 fn an_undo_keeps_a_branch_that_only_the_record_of_a_live_workspace_names() {
     let stopped = stopped(false);
     // A person looks at another commit, so no worktree is on the branch.

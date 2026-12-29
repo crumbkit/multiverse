@@ -217,12 +217,9 @@ impl<B: Backend> Workspaces<B> {
                 *start = None;
             }
         }
-        // A restore counts on a kept reference that it finds and records
-        // nothing about it, so one stays while another live workspace has a
-        // worktree of the repository.
         let mut refs = Vec::new();
         for (repository, reference) in std::mem::take(&mut made.refs) {
-            if self.sharing(&archive.name, &repository)?.is_empty() {
+            if !self.may_count_on_kept(archives, archive, &repository)? {
                 refs.push((repository, reference));
             }
         }
@@ -263,6 +260,36 @@ impl<B: Backend> Workspaces<B> {
         }
         archive.restoring = None;
         archives.write(archive)
+    }
+
+    /// Reports whether a workspace or an archive besides `archive` can count
+    /// on a kept reference of `repository`. A restore that finds such a
+    /// reference records nothing about it, and a later archive of the
+    /// restored workspace does not pin the commit, so every live workspace
+    /// and every archive with a worktree of the repository can. An archive
+    /// record that cannot be read can too.
+    fn may_count_on_kept(
+        &self,
+        archives: &Archives,
+        archive: &Archive,
+        repository: &Path,
+    ) -> Result<bool, Error> {
+        if !self.sharing(&archive.name, repository)?.is_empty() {
+            return Ok(true);
+        }
+        let records = archives.list()?;
+        // Two paths can lead to one repository.
+        let own = repository.canonicalize().ok();
+        let same = |source: &Path| {
+            source == repository || own.is_some() && source.canonicalize().ok() == own
+        };
+        Ok(!records.problems.is_empty()
+            || records
+                .archives
+                .iter()
+                .filter(|other| other.id != archive.id)
+                .flat_map(Archive::workspace_checkouts)
+                .any(|checkout| checkout.made.is_worktree() && same(&checkout.source)))
     }
 }
 

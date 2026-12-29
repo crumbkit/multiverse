@@ -5,6 +5,12 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Fixed
+
+- Undoing a stopped restore keeps a reference below `refs/mxv/kept/` while
+  another archive has a worktree of the same repository, as it already did for
+  a live workspace.
+
 ## [0.28.0] - 2026-12-29
 
 ### Added
