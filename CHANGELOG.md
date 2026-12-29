@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.28.0] - 2026-12-29
+
 ### Added
 
 - `gate = false` beside a process's `build` in `mxv.toml` says that the build

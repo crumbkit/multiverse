@@ -1,22 +1,4 @@
 {
   "unreleased": [],
-  "breaks": [
-    {
-      "date": "2026-12-29",
-      "documents": [
-        "mxv/manifest/v1"
-      ],
-      "reason": "A process gains the optional key `gate`. A manifest without it stays valid, and mxv 0.27.1 and older refuse a manifest that holds it.",
-      "changes": [
-        {
-          "op": "add",
-          "path": "/properties/processes/additionalProperties/properties/gate",
-          "value": {
-            "description": "Whether its `build` waits for a place from deadband, the machine's job limiter. The default is true. `false` needs a `build`, and is for a check or an install that compiles nothing.",
-            "type": "boolean"
-          }
-        }
-      ]
-    }
-  ]
+  "breaks": []
 }
