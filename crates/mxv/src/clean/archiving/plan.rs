@@ -6,7 +6,9 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use crumbkit::Age;
-use multiverse::{ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState, Workspaces};
+use multiverse::{
+    ArchivePlanned, Git, GitHub, Mode, Verdict, Workspace, WorkspaceState, Workspaces,
+};
 
 use crate::archive::failure::{Asked, Given};
 use crate::archive::{self, ArchiveArgs};
@@ -265,6 +267,24 @@ fn bases(candidate: &Candidate) -> String {
     names.join(" and ")
 }
 
+/// Returns what `verdict` says of each live workspace of `entries` that is not
+/// pinned, by its index.
+fn verdicts(
+    entries: &[Result<Candidate, MxvFailure>],
+    verdict: impl Fn(&Workspace) -> Verdict + Sync,
+) -> BTreeMap<usize, Verdict> {
+    let asked = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| Some((index, &entry.as_ref().ok()?.workspace)))
+        .filter(|(_, workspace)| workspace.state() == WorkspaceState::Live && !workspace.pinned)
+        .collect();
+    sweep::judged(asked, |(_, workspace)| workspace, verdict)
+        .into_iter()
+        .map(|((index, _), verdict)| (index, verdict))
+        .collect()
+}
+
 /// Plans the archive pass over the measured `entries`. Without a need it
 /// archives every merged workspace and every idle one; with a need it
 /// archives only idle ones, those unchanged longest first, until their
@@ -281,6 +301,11 @@ pub(in crate::clean) fn plan(
     }
     let github = (ask.archiving == Archiving::MergedAndIdle)
         .then(|| GitHub::on_path(environment.caller().path_dirs()));
+    let mut verdicts = github.map_or_else(BTreeMap::new, |github| {
+        verdicts(entries, |workspace| {
+            sweep::verdict(workspaces, &github, workspace)
+        })
+    });
     let mut idle: Vec<(usize, &Candidate, Why)> = Vec::new();
     let mut unchecked: Vec<(usize, String)> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -316,10 +341,7 @@ pub(in crate::clean) fn plan(
             }
             continue;
         }
-        let verdict = github
-            .as_ref()
-            .map(|github| sweep::verdict(workspaces, github, &candidate.workspace));
-        match verdict {
+        match verdicts.remove(&index) {
             Some(Verdict::Merged) => {
                 let why = Why::Merged(bases(candidate));
                 plan.choose(environment, workspaces, index, candidate, why);

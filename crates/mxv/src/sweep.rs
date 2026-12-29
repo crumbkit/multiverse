@@ -5,14 +5,15 @@
 //! ([`Workspaces::merge_verdict`]) and advances a board mount. This module
 //! archives each merged workspace without a question, because the verdict
 //! proved the change merged, and measures the space that the archive freed.
-//! [`row`] holds the row that it prints for each workspace that it
-//! considered.
+//! [`mod@decide`] checks several workspaces at the same time, and the archives
+//! follow one after another. [`row`] holds the row that it prints for each
+//! workspace that it considered.
 
 use std::process::ExitCode;
 use std::time::Duration;
 
 use crumbkit::{Document, DryRun, Listing, Run, Yes};
-use multiverse::{GitHub, Verdict, Workspace, WorkspaceState, each_in_quotes};
+use multiverse::{GitHub, Verdict, Workspace, each_in_quotes};
 
 use crate::archive::{self, ArchiveArgs};
 use crate::caller::Caller;
@@ -25,10 +26,13 @@ use crate::next;
 use crate::proxy::{self, Served};
 use crate::verbs::{self, configured};
 
+mod decide;
 mod row;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
+pub(crate) use decide::judged;
+use decide::{Verdicts, decide};
 pub(crate) use row::{Summary, SweepRow, SweepState};
 use row::{planned_before_new, steps};
 
@@ -178,15 +182,6 @@ pub(crate) fn verdict(
         .unwrap_or_else(|error| Verdict::Unchecked(format!("mxv could not read it: {error}")))
 }
 
-/// What a sweep decided about the live workspaces.
-struct Verdicts {
-    /// Each live workspace with whether its change has merged.
-    found: Vec<(Workspace, Verdict)>,
-    /// How many of them the sweep keeps because it had no time to check
-    /// them.
-    unchecked: usize,
-}
-
 /// Returns each live workspace with whether its change has merged. It
 /// starts no new decision once `budget` has passed, and it keeps the
 /// workspace `named` without deciding it.
@@ -205,39 +200,6 @@ fn verdicts(
         || budget.is_some_and(|budget| started.elapsed() > budget),
         |workspace| verdict(&workspaces, &github, workspace),
     ))
-}
-
-/// Returns what `verdict` says of each live workspace of `workspaces`. It
-/// asks no more once `out_of_time` returns true, and it keeps the workspace
-/// `named` without asking.
-fn decide(
-    workspaces: Vec<Workspace>,
-    named: Option<&str>,
-    out_of_time: impl Fn() -> bool,
-    verdict: impl Fn(&Workspace) -> Verdict,
-) -> Verdicts {
-    let mut found = Vec::new();
-    let mut unchecked = 0;
-    for workspace in workspaces
-        .into_iter()
-        .filter(|workspace| workspace.state() == WorkspaceState::Live)
-    {
-        if named == Some(workspace.name.as_str()) {
-            found.push((workspace, Verdict::Kept("`mxv new` names it".to_owned())));
-            continue;
-        }
-        if out_of_time() {
-            unchecked += 1;
-            found.push((
-                workspace,
-                Verdict::Kept("mxv ran out of time to check it".to_owned()),
-            ));
-            continue;
-        }
-        let verdict = verdict(&workspace);
-        found.push((workspace, verdict));
-    }
-    Verdicts { found, unchecked }
 }
 
 /// Archives each merged workspace of `verdicts`, or reports it on a dry

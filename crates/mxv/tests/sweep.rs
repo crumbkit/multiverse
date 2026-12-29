@@ -396,6 +396,38 @@ fn sweep_archives_the_merged_workspace_and_reports_the_space_it_freed() {
 }
 
 #[test]
+fn sweep_of_many_workspaces_archives_exactly_the_merged_ones_and_keeps_their_order() {
+    let setup = Setup::new();
+    setup.empty_gh();
+    let names = ["a", "b", "c", "d", "e", "f"];
+    let merged = |name: &str| ["b", "c", "f"].contains(&name);
+    for name in names {
+        setup.workspace(name, merged(name), &[]);
+    }
+
+    let document = setup.json(&["sweep", "--yes"]);
+
+    let rows: Vec<(&str, &str)> = document["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["name"].as_str().unwrap(),
+                row["state"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let expected = names.map(|name| (name, if merged(name) { "archived" } else { "kept" }));
+    assert_eq!(rows, expected);
+    for name in ["a", "d", "e"] {
+        let reason = row(&document, name)["reason"].as_str().unwrap();
+        assert!(reason.contains("is not merged"), "{name}: {reason}");
+    }
+    assert_eq!(setup.live(), ["a", "d", "e"]);
+}
+
+#[test]
 fn a_workspace_with_uncommitted_changes_is_kept() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
