@@ -424,24 +424,6 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crumbkit"
-version = "0.6.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcc20b5d8c1bc301367b87cd7d3881e0e82eb0d709f78210c5607db0f6b8ba91"
-dependencies = [
- "clap",
- "clap_complete",
- "crumbkit-derive 0.6.17",
- "crumbkit-durable 0.6.17",
- "is-ai-agent 0.9.0",
- "jiff",
- "rustix",
- "schemars 1.2.3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "crumbkit"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da79f3f4380a8b25970348d5ea166c7be353d9e1477a5067fd0247cc13725448"
@@ -449,15 +431,22 @@ dependencies = [
  "clap",
  "clap_complete",
  "crumbkit-codes",
- "crumbkit-derive 0.10.0",
- "crumbkit-durable 0.10.0",
- "is-ai-agent 0.10.0",
+ "crumbkit-derive",
+ "crumbkit-durable",
+ "is-ai-agent",
  "jiff",
  "rustix",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "toml",
 ]
+
+[[package]]
+name = "crumbkit-clock"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ed41230d0890078bd0f28f4f56164c967f6777388ec88d8b02e735d8b43aae6"
 
 [[package]]
 name = "crumbkit-codes"
@@ -465,21 +454,10 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8288ba07323f9b74b32b4a594126605e689459c48dcce39b356e377e73ee1d9a"
 dependencies = [
- "crumbkit-derive 0.10.0",
+ "crumbkit-derive",
  "schemars 1.2.3",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "crumbkit-derive"
-version = "0.6.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "821a0389ffb3640deeb8d8907a57cf7fb30664f86478b4e0eebe298e3d115a5b"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -491,24 +469,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "crumbkit-durable"
-version = "0.6.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d11b8d587c1dec337ac961df63e9713f11e77cb5c0f176af4f983ef915af40f6"
-dependencies = [
- "rustix",
-]
-
-[[package]]
-name = "crumbkit-durable"
-version = "0.9.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b1304ba188e605cba51be0873d0e1e0ecd10e34508f219f45037af810b177ec"
-dependencies = [
- "rustix",
 ]
 
 [[package]]
@@ -526,20 +486,9 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cc122f4364e50ae117696a500c0555ecba1b71f0475279601a745caadc29a51"
 dependencies = [
- "crumbkit 0.10.0",
+ "crumbkit",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "crumbkit-process"
-version = "0.9.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24a07d202bf28d1c94c1a830198227c4cf679f079dab7ca57b7645a6b3c95435"
-dependencies = [
- "process-wrap",
- "rustix",
- "zeroize",
 ]
 
 [[package]]
@@ -564,26 +513,13 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-skills"
-version = "0.6.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99f2ed8361baef86cb22a80c00c1507a0d4b5eb257e60b47acfdd532effd25a6"
-dependencies = [
- "clap",
- "crumbkit 0.6.17",
- "crumbkit-durable 0.6.17",
- "schemars 1.2.3",
- "serde",
-]
-
-[[package]]
-name = "crumbkit-skills"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98bbd9402e19a0acad36ca792abfda0b6a0e09b2e06bce3aeb017a5f39b4fc04"
 dependencies = [
  "clap",
- "crumbkit 0.10.0",
- "crumbkit-durable 0.10.0",
+ "crumbkit",
+ "crumbkit-durable",
  "schemars 1.2.3",
  "serde",
 ]
@@ -595,8 +531,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dff2d1fab493a133797fe0ad7d2ce7a935eaca830b568d748d7b14d3bb7eb3d"
 dependencies = [
  "clap",
- "crumbkit 0.10.0",
- "crumbkit-durable 0.10.0",
+ "crumbkit",
+ "crumbkit-durable",
  "crumbkit-markdown",
  "proc-macro2",
  "serde",
@@ -612,17 +548,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ad78a3ea9f2498e320414a4dc1e95f053a7ebbd3fa0a9d6bb8b0d7f702c4d044"
 dependencies = [
  "clap",
- "crumbkit 0.10.0",
- "crumbkit-durable 0.10.0",
+ "crumbkit",
+ "crumbkit-durable",
  "crumbkit-signal",
  "etcetera",
  "getrandom 0.4.3",
- "is-ai-agent 0.10.0",
+ "is-ai-agent",
  "jiff",
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "signal-hook",
+ "signal-hook 0.4.6",
  "siphasher",
 ]
 
@@ -677,13 +613,16 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "deadband"
-version = "0.4.0"
-source = "git+https://github.com/crumbkit/deadband?tag=v0.4.0#7b5e4a93e0aa76dd7088506da1fd9497de1df793"
+version = "0.7.1"
+source = "git+https://github.com/crumbkit/deadband?tag=v0.7.1#12e7190e5e72936800c7f19b27219bf44d8732ea"
 dependencies = [
  "clap",
- "crumbkit 0.6.17",
- "crumbkit-durable 0.6.17",
- "crumbkit-skills 0.6.17",
+ "crumbkit",
+ "crumbkit-clock",
+ "crumbkit-durable",
+ "crumbkit-process",
+ "crumbkit-skills",
+ "crumbkit-usage",
  "jiff",
  "libc",
  "regex-lite",
@@ -691,7 +630,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "signal-hook",
+ "signal-hook 0.3.18",
  "toml",
 ]
 
@@ -1288,12 +1227,6 @@ dependencies = [
 
 [[package]]
 name = "is-ai-agent"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95539330b22b38996738a34ae4a7b2efd9324c058326c3bbb7607fde46f94cb4"
-
-[[package]]
-name = "is-ai-agent"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35de3f372699a96c3c8c8f482b1cd6a2a830bb37b151a60ec930f097b031dcc0"
@@ -1653,8 +1586,8 @@ dependencies = [
 name = "multiverse"
 version = "0.29.0"
 dependencies = [
- "crumbkit-durable 0.10.0",
- "crumbkit-process 0.10.0",
+ "crumbkit-durable",
+ "crumbkit-process",
  "hmac",
  "jsonschema 0.66.1",
  "libc",
@@ -1678,8 +1611,8 @@ name = "mxv"
 version = "0.29.0"
 dependencies = [
  "clap",
- "crumbkit 0.10.0",
- "crumbkit-skills 0.10.0",
+ "crumbkit",
+ "crumbkit-skills",
  "crumbkit-test",
  "crumbkit-usage",
  "deadband",
@@ -1692,7 +1625,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "signal-hook",
+ "signal-hook 0.4.6",
  "snapbox",
  "starmap",
  "tempfile",
@@ -1703,8 +1636,8 @@ dependencies = [
 name = "mxv-phase"
 version = "0.29.0"
 dependencies = [
- "crumbkit-durable 0.10.0",
- "crumbkit-process 0.10.0",
+ "crumbkit-durable",
+ "crumbkit-process",
  "hmac",
  "libc",
  "nono",
@@ -1715,7 +1648,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "signal-hook",
+ "signal-hook 0.4.6",
  "tempfile",
 ]
 
@@ -2492,6 +2425,16 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
+
+[[package]]
+name = "signal-hook"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49f7447afd772ca79ad17ae0a3972a6b0df0cb4b80990fd82707593e9e012a74"
@@ -2732,9 +2675,9 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "starmap"
-version = "0.4.12"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b4785ed8abe9de0f268a1d6a3a74a5c6be6fbdf6ae81da1b411efcad7fb9983"
+checksum = "4dedf0bbb53eb98a17b48ffe0929edd0fb9494b0fff7f03aa654a92408f95f92"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -2747,13 +2690,14 @@ dependencies = [
 
 [[package]]
 name = "starmap-resolve"
-version = "0.4.12"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "366579bbefe818a88e9775d252b54514fb757e5880398546b1b655e2fe8ff4bc"
+checksum = "bffbe1cca4af295ba17663847a63c51b71e3783ed779ac5aa7ffb94716d21c88"
 dependencies = [
  "core-foundation",
- "crumbkit-durable 0.9.6",
- "crumbkit-process 0.9.6",
+ "crumbkit-clock",
+ "crumbkit-durable",
+ "crumbkit-process",
  "getrandom 0.4.3",
  "landlock",
  "nix 0.32.0",

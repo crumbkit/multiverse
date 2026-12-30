@@ -1,7 +1,7 @@
 //! The starmap specs that mxv edits and parses again, and the failures of
 //! that second parse.
 //!
-//! starmap 0.4 cannot change a parsed [`Spec`], so mxv edits a spec's TOML
+//! starmap 0.5 cannot change a parsed [`Spec`], so mxv edits a spec's TOML
 //! and parses it again. The spec it parses is not the file the person
 //! wrote, and starmap's own message may quote a secret's reference, so a
 //! failure names starmap's problem codes alone.
@@ -18,7 +18,7 @@ use crate::printable::in_quotes;
 /// `chosen` replaced by its chosen 1Password reference. Every other key of
 /// the bind, such as `cache`, stays.
 ///
-/// starmap 0.4 cannot set a bind's reference on a parsed [`Spec`], so this
+/// starmap 0.5 cannot set a bind's reference on a parsed [`Spec`], so this
 /// edits the spec's TOML and parses it again; a starmap setter replaces
 /// this round trip once one exists.
 ///
@@ -91,7 +91,7 @@ pub(super) fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<S
 /// a table that names a variable the file does not declare. Neither decides a
 /// value: starmap-resolve takes the mode from its caller and reads no group.
 ///
-/// starmap 0.4 cannot remove a variable from a parsed [`Spec`], so this edits
+/// starmap 0.5 cannot remove a variable from a parsed [`Spec`], so this edits
 /// the spec's TOML and parses it again, as [`with_chosen`] does.
 ///
 /// # Errors

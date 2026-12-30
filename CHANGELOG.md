@@ -15,6 +15,9 @@ workspace may need to act on.
   meets or that no variable binds. `--json` still holds the empty list or null.
 - At a terminal that allows colour, mxv prints the problem of a row and the
   `error:` label of a failure in bold red, and the commands to run next in bold.
+- mxv builds on starmap 0.5.0 and deadband 0.7.1. Its commands, its `--json`
+  documents, its 1Password prompts and its wait for a place from deadband stay
+  the same.
 
 ## [0.29.0] - 2026-12-30
 
