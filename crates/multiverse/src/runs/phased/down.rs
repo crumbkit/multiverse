@@ -25,8 +25,9 @@ impl Runs {
     }
 
     /// Stops the processes and containers `names` of `workspace`, or every
-    /// one that phase's run record names when `names` is empty, in the
-    /// reverse of their start order. phase sends each process group its
+    /// one that phase's run record names when `names` is empty, each before
+    /// the units that it depends on, and units that do not depend on each
+    /// other at the same time. phase sends each process group its
     /// stop signal, then `KILL` when it outlives the grace, and never
     /// signals a group that it cannot prove its own. A process that phase
     /// left running does not stop the others, and its result says so.

@@ -2,10 +2,12 @@
 
 use std::num::NonZeroU64;
 use std::path::Path;
+use std::time::Duration;
 
 use super::{listed_within, origin_heads, read};
 use crate::backend::OriginHeads;
 use crate::error::Error;
+use crate::git::FETCH_DEADLINE;
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::testing::{Fixture, fixture, git, open_pull_request, push_branch};
 
@@ -18,7 +20,13 @@ fn seven() -> NonZeroU64 {
 }
 
 fn listed(fixture: &Fixture, number: Option<NonZeroU64>) -> OriginHeads {
-    origin_heads(Path::new("/nowhere/app.git"), &url(fixture), number).unwrap()
+    origin_heads(
+        Path::new("/nowhere/app.git"),
+        &url(fixture),
+        number,
+        FETCH_DEADLINE,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -66,15 +74,26 @@ fn a_reference_that_only_ends_like_a_branch_or_a_pull_request_is_left_out() {
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(names, ["login", "main"]);
+    assert_eq!(heads.tags, [("v1".to_owned(), login)]);
     assert_eq!(heads.pull_request, None);
     assert_eq!(heads.default.as_deref(), Some("main"));
+}
+
+#[test]
+fn an_annotated_tag_is_listed_once_with_its_tag_object() {
+    let fixture = fixture();
+    git(&fixture.origin, &["tag", "-a", "-m", "One", "v1", "main"]);
+    let object = git(&fixture.origin, &["rev-parse", "refs/tags/v1"]);
+    let tags = listed(&fixture, None).tags;
+    assert_eq!(tags, [("v1".to_owned(), object.trim().to_owned())]);
 }
 
 #[test]
 fn a_listing_that_reaches_the_most_bytes_that_mxv_reads_fails() {
     let fixture = fixture();
     let mirror = Path::new("/nowhere/app.git");
-    let error = listed_within(mirror, &url(&fixture), Some(seven()), 64).unwrap_err();
+    let error =
+        listed_within(mirror, &url(&fixture), Some(seven()), (FETCH_DEADLINE, 64)).unwrap_err();
     let Error::MirrorFetchFailed { message, .. } = &error else {
         panic!("{error:?}");
     };
@@ -82,9 +101,18 @@ fn a_listing_that_reaches_the_most_bytes_that_mxv_reads_fails() {
 }
 
 #[test]
+fn a_listing_that_misses_its_deadline_fails_as_timed_out() {
+    let fixture = fixture();
+    let mirror = Path::new("/nowhere/app.git");
+    let error = origin_heads(mirror, &url(&fixture), None, Duration::ZERO).unwrap_err();
+    assert!(matches!(error, Error::TimedOut { .. }), "{error:?}");
+}
+
+#[test]
 fn an_origin_that_git_cannot_read_fails_as_a_fetch_does() {
     let url = RepoUrl::from_remote("/nowhere/origin.git").unwrap();
-    let error = origin_heads(Path::new("/nowhere/app.git"), &url, None).unwrap_err();
+    let error =
+        origin_heads(Path::new("/nowhere/app.git"), &url, None, FETCH_DEADLINE).unwrap_err();
     assert!(
         matches!(error, Error::MirrorFetchFailed { .. }),
         "{error:?}"

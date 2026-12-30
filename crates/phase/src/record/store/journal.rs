@@ -272,6 +272,30 @@ impl<'s> Journal<'s> {
         self.commit(record)
     }
 
+    /// Records the dependencies `depends` of `app` in place of earlier ones,
+    /// as [`RunRecord::replace_depends`] says, and writes the record when
+    /// that changed it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::StateUnwritable`] when the record cannot be
+    /// written.
+    pub(crate) fn replace_depends(
+        &mut self,
+        app: &AppName,
+        depends: &[AppName],
+        reached: &[&ProcessName],
+    ) -> Result<(), PhaseError> {
+        let Some(mut record) = self.record.clone() else {
+            return Ok(());
+        };
+        record.replace_depends(app, depends, reached);
+        if self.record.as_ref() == Some(&record) {
+            return Ok(());
+        }
+        self.commit(record)
+    }
+
     /// Removes the entries of `apps` that phase planned and never tried to
     /// start, as [`RunRecord::forget_unstarted`] says.
     ///

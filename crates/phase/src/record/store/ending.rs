@@ -1,6 +1,8 @@
 //! Writes each step of a stop to the record, and removes the record once
 //! everything in it is stopped.
 
+use std::slice;
+
 use super::journal::Journal;
 use crate::clock::wall_now;
 use crate::error::PhaseError;
@@ -21,19 +23,38 @@ impl Journal<'_> {
     ///
     /// Returns the errors of [`Journal::started`].
     pub(crate) fn stopping(&mut self, key: &ObjectKey) -> Result<(), PhaseError> {
-        let mut record = self.current(key)?;
-        if self.waits_for_creation(key, &record) {
+        self.stopping_all(slice::from_ref(key))
+    }
+
+    /// Records in one write that phase is about to stop or remove each
+    /// object of `keys`, as [`Journal::stopping`] does for one. It writes
+    /// nothing when no entry is to be written.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`], and then the record is
+    /// written for none of `keys`.
+    pub(crate) fn stopping_all(&mut self, keys: &[ObjectKey]) -> Result<(), PhaseError> {
+        let Some(first) = keys.first() else {
             return Ok(());
-        }
-        if matches!(key, ObjectKey::Process(..)) {
+        };
+        let mut record = self.current(first)?;
+        let mut any = false;
+        for key in keys {
+            if self.waits_for_creation(key, &record) {
+                continue;
+            }
+            any = true;
+            if matches!(key, ObjectKey::Process(..)) {
+                record
+                    .mark_stop_requested(key)
+                    .map_err(|unplanned| self.unplanned(&unplanned))?;
+            }
             record
-                .mark_stop_requested(key)
+                .set_state(key, EntryState::Stopping)
                 .map_err(|unplanned| self.unplanned(&unplanned))?;
         }
-        record
-            .set_state(key, EntryState::Stopping)
-            .map_err(|unplanned| self.unplanned(&unplanned))?;
-        self.commit(record)
+        if any { self.commit(record) } else { Ok(()) }
     }
 
     /// Reports whether `record` names the container `key` as stopping while
@@ -59,7 +80,7 @@ impl Journal<'_> {
     ///
     /// Returns the errors of [`Journal::started`].
     pub(crate) fn ending(&mut self, key: &ObjectKey, ended: Ended) -> Result<(), PhaseError> {
-        self.change(key, EntryState::Stopping, Some(ended))
+        self.change(key, EntryState::Stopping, ended)
     }
 
     /// Records that phase checked that the object `key` is gone.
@@ -68,7 +89,27 @@ impl Journal<'_> {
     ///
     /// Returns the errors of [`Journal::started`].
     pub(crate) fn stopped(&mut self, key: &ObjectKey) -> Result<(), PhaseError> {
-        self.change(key, EntryState::Stopped, None)
+        self.stopped_all(slice::from_ref(key))
+    }
+
+    /// Records in one write that phase checked that each object of `keys`
+    /// is gone. It writes nothing when `keys` is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`], and then the record is
+    /// written for none of `keys`.
+    pub(crate) fn stopped_all(&mut self, keys: &[ObjectKey]) -> Result<(), PhaseError> {
+        let Some(first) = keys.first() else {
+            return Ok(());
+        };
+        let mut record = self.current(first)?;
+        for key in keys {
+            record
+                .set_state(key, EntryState::Stopped)
+                .map_err(|unplanned| self.unplanned(&unplanned))?;
+        }
+        self.commit(record)
     }
 
     /// Records that the host process `key` ended as `ended`, and that its
@@ -82,7 +123,7 @@ impl Journal<'_> {
         key: &ObjectKey,
         ended: Ended,
     ) -> Result<(), PhaseError> {
-        self.change(key, EntryState::Stopped, Some(ended))
+        self.change(key, EntryState::Stopped, ended)
     }
 
     /// Forgets the completion of the oneshot `key`, as
@@ -137,23 +178,21 @@ impl Journal<'_> {
         }
     }
 
-    /// Sets the state of `key` to `state`, and the end of the host process
-    /// `key` to `ended` when it is given, and writes the record.
+    /// Sets the state of the host process `key` to `state` and its end to
+    /// `ended`, and writes the record.
     fn change(
         &mut self,
         key: &ObjectKey,
         state: EntryState,
-        ended: Option<Ended>,
+        ended: Ended,
     ) -> Result<(), PhaseError> {
         let mut record = self.current(key)?;
         record
             .set_state(key, state)
             .map_err(|unplanned| self.unplanned(&unplanned))?;
-        if let Some(ended) = ended {
-            record
-                .set_ended(key, ended)
-                .map_err(|unplanned| self.unplanned(&unplanned))?;
-        }
+        record
+            .set_ended(key, ended)
+            .map_err(|unplanned| self.unplanned(&unplanned))?;
         self.commit(record)
     }
 }

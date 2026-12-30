@@ -8,7 +8,7 @@ use rustix::process::Signal;
 
 use super::workspace;
 use crate::engine::container::{ContainerState, Identity as WorkspaceIdentity};
-use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped};
+use crate::engine::host::{Holder, HostRunner, HostStop, HostStopping};
 use crate::engine::keeper::{BeforeGo, Failed, Kept, Launch};
 use crate::engine::probe::FollowedLog;
 use crate::error::PhaseError;
@@ -140,12 +140,12 @@ impl HostRunner for FakeProcesses {
         .into())
     }
 
-    fn stop(
-        &self,
-        stop: &HostStop<'_>,
+    fn begin_stop<'a>(
+        &'a self,
+        stop: HostStop<'a>,
         deadline: std::time::Instant,
-    ) -> Result<HostStopped, PhaseError> {
-        process::stop_host(self, stop, deadline)
+    ) -> Result<Box<dyn HostStopping + 'a>, PhaseError> {
+        process::begin_stop(self, stop, deadline)
     }
 
     fn identity(&self, host: &HostProcess) -> Result<Identity, PhaseError> {

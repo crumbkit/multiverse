@@ -271,6 +271,37 @@ impl RunRecord {
         });
     }
 
+    /// Reports whether a process or a container of `app` other than those of
+    /// `except` may be running.
+    pub(super) fn may_run(&self, app: &AppName, except: &[&ProcessName]) -> bool {
+        let hosts = self.keepers.iter().chain(&self.processes);
+        let containers = self.containers.iter();
+        hosts
+            .map(|entry| (&entry.app, &entry.process, entry.state))
+            .chain(containers.map(|entry| (&entry.app, &entry.process, entry.state)))
+            .any(|(of, process, state)| {
+                of == app && !except.contains(&process) && state != EntryState::Stopped
+            })
+    }
+
+    /// Records that `app` depends on `depends` and on nothing else, once an
+    /// `up` has started each of `reached`, its processes, or left it running
+    /// from the current plan. While another process of the app may be
+    /// running, the app keeps the dependencies that it has.
+    pub(crate) fn replace_depends(
+        &mut self,
+        app: &AppName,
+        depends: &[AppName],
+        reached: &[&ProcessName],
+    ) {
+        if self.may_run(app, reached) {
+            return;
+        }
+        if let Some(entry) = self.apps.iter_mut().find(|entry| &entry.name == app) {
+            entry.depends = depends.to_vec();
+        }
+    }
+
     /// Sets the state of the object `key` to `state`.
     ///
     /// # Errors
