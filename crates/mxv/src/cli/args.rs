@@ -390,7 +390,7 @@ pub(crate) struct LogsArgs {
     #[arg(short, long)]
     pub(crate) follow: bool,
 
-    /// How many of the log's last lines to print first
+    /// How many of the log's last lines to print first, up to 1 MiB of them, or 512 KiB with --follow
     #[arg(long, value_name = "N", default_value_t = 50)]
     pub(crate) lines: usize,
 }

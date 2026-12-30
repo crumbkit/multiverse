@@ -585,7 +585,7 @@ Print the last lines of a unit's log, and follow it with --follow
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
 - `<UNIT>`: The unit whose log to print. Required.
 - `-f`, `--follow`: Keep printing each line that the unit writes, until interrupted
-- `--lines <N>`: How many of the log's last lines to print first. Default: `50`.
+- `--lines <N>`: How many of the log's last lines to print first, up to 1 MiB of them, or 512 KiB with --follow. Default: `50`.
 
 ### Examples
 

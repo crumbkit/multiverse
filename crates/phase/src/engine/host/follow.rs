@@ -1,10 +1,12 @@
 //! A follower of a process's log file, which reads the complete lines that
 //! the process writes as the file grows.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use crate::engine::host::last::start_of_last;
 use crate::engine::probe::LogLines;
 use crate::record::store;
 
@@ -24,6 +26,9 @@ pub struct LogFollower {
     /// The bytes after the last line break, which wait for the rest of
     /// their line.
     partial: Vec<u8>,
+    /// The length of the open log at the last look. A log only grows, so a
+    /// shorter one has been emptied.
+    seen: u64,
 }
 
 impl LogFollower {
@@ -38,6 +43,7 @@ impl LogFollower {
             path: path.to_path_buf(),
             file: Some(store::open(path)?),
             partial: Vec::new(),
+            seen: 0,
         })
     }
 
@@ -53,11 +59,12 @@ impl LogFollower {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        file.seek(SeekFrom::End(0))?;
+        let seen = file.seek(SeekFrom::End(0))?;
         Ok(Some(Self {
             path: path.to_path_buf(),
             file: Some(file),
             partial: Vec::new(),
+            seen,
         }))
     }
 
@@ -73,6 +80,7 @@ impl LogFollower {
             path: path.to_path_buf(),
             file: None,
             partial: Vec::new(),
+            seen: 0,
         }))
     }
 
@@ -109,11 +117,81 @@ impl LogFollower {
             .map_or(Ok(0), |file| file.stream_position())
     }
 
-    /// Holds `bytes` as the start of the line that the next read
-    /// completes, as when they are the unfinished last line before the
-    /// follower's position.
-    pub fn hold(&mut self, bytes: Vec<u8>) {
-        self.partial = bytes;
+    /// Moves the follower back from its position to the start of the last
+    /// `lines` lines before it, so that it reads them again, and returns
+    /// where it then is. An unfinished last line counts as one of them, and
+    /// the follower moves to its start even when `lines` is 0, so it never
+    /// starts inside a line. When `most` is given and the lines hold more
+    /// bytes, it moves back only that many, which may be inside a line. The
+    /// search reads the log backwards one block at a time, and stops, leaving
+    /// the follower where it was, once `cancelled` returns true. Returns
+    /// `None` when the log no longer holds the bytes that the search reads,
+    /// because it has been emptied.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error that kept the log from being read.
+    pub(crate) fn back_to_last(
+        &mut self,
+        lines: usize,
+        most: Option<u64>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Option<u64>> {
+        let Some(file) = &mut self.file else {
+            return Ok(Some(0));
+        };
+        let end = file.stream_position()?;
+        let floor = most.map_or(0, |most| end.saturating_sub(most));
+        match start_of_last(file, lines, floor..end, cancelled) {
+            Ok(start) => {
+                self.seek(start)?;
+                Ok(Some(start))
+            }
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Moves the follower to the offset `position` of the open log, holding
+    /// no unfinished line.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of seeking in the open log.
+    pub(crate) fn seek(&mut self, position: u64) -> io::Result<()> {
+        self.partial.clear();
+        if let Some(file) = &mut self.file {
+            file.seek(SeekFrom::Start(position))?;
+        }
+        Ok(())
+    }
+
+    /// Returns the next complete lines of the open log as
+    /// [`LogFollower::lines`] does, but reads no byte at or after the offset
+    /// `end`, and never moves to another file. Returns `None` when the log
+    /// has been emptied, and [`LogFollower::lines`] then starts at its start.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error that kept the log from being read.
+    pub(crate) fn lines_before(&mut self, end: u64) -> io::Result<Option<Vec<String>>> {
+        let Some(file) = &mut self.file else {
+            return Ok(Some(Vec::new()));
+        };
+        let position = file.stream_position()?;
+        let length = file.metadata()?.len();
+        if length < self.seen.max(position) {
+            return Ok(None);
+        }
+        self.seen = length;
+        self.fill(end.saturating_sub(position))?;
+        Ok(Some(self.split()))
+    }
+
+    /// Returns the unfinished last line that the follower holds and keeps, or
+    /// `None` when it holds none.
+    pub(crate) fn partial(&self) -> Option<Cow<'_, str>> {
+        (!self.partial.is_empty()).then(|| String::from_utf8_lossy(&self.partial))
     }
 
     /// Returns the unfinished last line that the follower holds, or `None`
@@ -148,20 +226,47 @@ impl LogFollower {
         };
         let position = file.stream_position()?;
         let length = file.metadata()?.len();
-        if length < position {
+        if length < self.seen.max(position) {
             // A cap emptied the log, so the next line starts at its start.
             file.seek(SeekFrom::Start(0))?;
             self.partial.clear();
         }
-        // The buffer holds the unfinished line and this read, and never
-        // more than `MOST_FOLLOW_BYTES` bytes in all.
+        self.seen = length;
+        let drained = self.fill(u64::MAX)?;
+        let replaced = drained
+            && match &self.file {
+                Some(file) => replaced(file, &self.path)?,
+                None => false,
+            };
+        let mut lines = self.split();
+        if replaced && let Some(rest) = self.take_partial() {
+            lines.push(rest);
+        }
+        if replaced {
+            self.file = None;
+            self.seen = 0;
+        }
+        Ok(lines)
+    }
+
+    /// Reads at most `most` bytes of the open log after those that the
+    /// follower holds, and reports whether the log had fewer to read. The
+    /// follower never holds more than [`MOST_FOLLOW_BYTES`] bytes in all.
+    fn fill(&mut self, most: u64) -> io::Result<bool> {
+        let Some(file) = &mut self.file else {
+            return Ok(true);
+        };
         let held = u64::try_from(self.partial.len()).unwrap_or(u64::MAX);
-        let room = MOST_FOLLOW_BYTES.saturating_sub(held);
+        let room = MOST_FOLLOW_BYTES.saturating_sub(held).min(most);
         let mut bytes = Vec::new();
         file.take(room).read_to_end(&mut bytes)?;
-        let drained = u64::try_from(bytes.len()).unwrap_or(u64::MAX) < room;
-        let replaced = drained && replaced(file, &self.path)?;
         self.partial.extend_from_slice(&bytes);
+        Ok(u64::try_from(bytes.len()).unwrap_or(u64::MAX) < room)
+    }
+
+    /// Takes the complete lines out of the bytes that the follower holds,
+    /// and the unfinished line too once it fills the follower.
+    fn split(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(end) = self.partial.iter().rposition(|byte| *byte == b'\n') {
             let rest = self.partial.split_off(end + 1);
@@ -172,15 +277,10 @@ impl LogFollower {
                     .map(str::to_owned),
             );
         }
-        let full = u64::try_from(self.partial.len()).unwrap_or(u64::MAX) >= MOST_FOLLOW_BYTES;
-        if full || (replaced && !self.partial.is_empty()) {
-            let part = std::mem::take(&mut self.partial);
-            lines.push(String::from_utf8_lossy(&part).into_owned());
+        if u64::try_from(self.partial.len()).unwrap_or(u64::MAX) >= MOST_FOLLOW_BYTES {
+            lines.extend(self.take_partial());
         }
-        if replaced {
-            self.file = None;
-        }
-        Ok(lines)
+        lines
     }
 
     /// Returns the last complete lines of the log, up to its current end,
@@ -202,7 +302,8 @@ impl LogFollower {
             },
         };
         let position = file.stream_position()?;
-        let from = file.metadata()?.len().saturating_sub(MOST_FOLLOW_BYTES);
+        let length = file.metadata()?.len();
+        let from = length.saturating_sub(MOST_FOLLOW_BYTES);
         let Some(before) = from.checked_sub(1).filter(|_| from > position) else {
             return self.lines();
         };
@@ -213,6 +314,8 @@ impl LogFollower {
         let mut byte = [0_u8];
         file.read_exact(&mut byte)?;
         let at_line_start = byte == *b"\n";
+        // The skip already allows for a log that became shorter.
+        self.seen = length;
         self.partial.clear();
         let mut lines = self.lines()?;
         if !at_line_start && !lines.is_empty() {

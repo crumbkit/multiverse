@@ -1486,8 +1486,9 @@ mxv/src/processes/ending.rs | words | 2 | verb
 mxv/src/processes/ending.rs | name | 1 | workspace
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process
-mxv/src/processes/logs.rs | words | 1 | note
 mxv/src/processes/logs.rs | words | 1 | printable(&error.to_string())
+mxv/src/processes/logs.rs | number | 1 | room
+mxv/src/processes/logs.rs | words | 1 | said
 mxv/src/processes/manifest.rs | name | 1 | name
 mxv/src/processes/services.rs | words | 1 | after
 mxv/src/processes/services.rs | words | 1 | are

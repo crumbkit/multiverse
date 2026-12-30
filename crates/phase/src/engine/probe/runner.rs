@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use super::{Attempt, Check, Failure};
 use crate::cancel::Cancel;
-use crate::clock::{POLL_INTERVAL, now, pause};
+use crate::clock::now;
+#[cfg(test)]
+use crate::clock::{POLL_INTERVAL, pause};
 use crate::plan::probe::Probe;
 
 /// The longest time between two attempts of a readiness wait. mxv polled a
@@ -226,6 +228,7 @@ impl Wait {
 /// attempt starts at once, and later attempts follow at the goal's
 /// interval. Between attempts it takes a [`Wait::step`] every
 /// [`POLL_INTERVAL`].
+#[cfg(test)]
 pub(crate) fn wait(
     probe: &Probe,
     check: &mut Check<'_>,

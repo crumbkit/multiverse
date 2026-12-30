@@ -27,8 +27,10 @@ pub(crate) struct ContainerEntry {
     /// from, so a later `up` replaces a container whose part changed. phase
     /// writes it just before it asks Docker for the container, so an entry
     /// with a hash and no id is one that Docker may still be creating, as
-    /// [`ContainerEntry::creation`] tells. It is `None` before that, and a
-    /// record that lacks it reads as `None`, which no plan matches.
+    /// [`ContainerEntry::creation`] tells. An entry with an id and no hash
+    /// names a container whose wait for readiness no `up` saw end. It is
+    /// `None` before phase asks, and a record that lacks it reads as `None`,
+    /// which no plan matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plan_hash: Option<PlanHash>,
     /// When phase last observed the container ready since it started it,

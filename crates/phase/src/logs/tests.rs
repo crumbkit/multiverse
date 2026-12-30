@@ -473,8 +473,12 @@ fn each_note_has_a_message_that_names_no_value() {
         LogNote::NotStarted,
         LogNote::Stopped,
         LogNote::EntryUnusable,
+        LogNote::Emptied,
+        LogNote::Shortened,
     ] {
         assert!(!note.message().is_empty());
         assert_eq!(note.to_string(), note.message());
     }
 }
+
+mod last;

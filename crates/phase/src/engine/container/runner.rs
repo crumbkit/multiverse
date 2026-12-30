@@ -2,9 +2,10 @@
 //! container app of a plan as one compose project through the `docker`
 //! program and its `compose` plugin.
 //!
-//! This file holds the runner and answers each call of the engine. `launch`
-//! creates and starts the containers of an app, with `volumes`, `ports`,
-//! `deliver_secrets` and `ready` for its steps. `watch` and `logs` read a
+//! This file holds the runner and answers each call of the engine.
+//! `starting` goes on with the start of an app, and `launch` creates and
+//! starts each of its containers, with `volumes`, `ports`,
+//! `deliver_secrets` and `ready` for their steps. `watch` and `logs` read a
 //! container's state and output while it waits. `rewrite` writes secrets
 //! again into a container that runs, and `clean_up` stops and removes
 //! containers.
@@ -17,6 +18,7 @@
 //! count, because the restart emptied its tmpfs. `up` leaves those alone
 //! and asks `start` only for the others.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -26,8 +28,8 @@ use crate::engine::container::names::{self, Identity, LabelPrefix, Scope};
 use crate::engine::container::objects::{ContainerState, inspect_id};
 use crate::engine::container::{ContainerError, app, volume_owner};
 use crate::engine::containers::{
-    Before, ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart, ContainerStop,
-    ContainerStopped, ContainersStarted, Rewritten,
+    ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart, ContainerStop,
+    ContainerStopped, ContainersStart, Rewritten,
 };
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
@@ -45,6 +47,7 @@ mod logs;
 mod ports;
 mod ready;
 mod rewrite;
+mod starting;
 #[cfg(test)]
 mod tests;
 mod volumes;
@@ -56,16 +59,17 @@ use crate::engine::container::objects::{self, Inspected, inspect_named};
 use crate::engine::container::secrets::{self, SecretBytes};
 #[cfg(test)]
 use clean_up::settled;
-use clean_up::{CREATION_LOOK, clean_up, stop_one};
+use clean_up::{CREATION_LOOK, stop_one};
 #[cfg(test)]
 use deliver_secrets::{Delivery, delivered, ended_message, secret_values, write_secrets};
 pub(crate) use logs::recorded_logs;
 #[cfg(test)]
 use logs::{CUT_LINE, DockerLogs, just_after};
 #[cfg(test)]
-use ready::{wait_for, watch_grace};
+use ready::{Attempts, look_at_grace};
 #[cfg(test)]
 use rewrite::lost_secrets;
+use starting::ComposeStart;
 #[cfg(test)]
 use watch::{Seen, Watcher, seen};
 
@@ -87,6 +91,12 @@ pub(crate) struct ComposeRunner {
     /// The prefix of the keys of the labels of the objects that the runner
     /// creates and finds.
     labels: LabelPrefix,
+    /// Set once docker's daemon has answered a start of this runner, so one
+    /// command asks once however many apps it starts. A failure is not
+    /// kept.
+    docker_answered: OnceCell<()>,
+    /// Set once docker has run its `compose` plugin, in the same way.
+    compose_answered: OnceCell<()>,
 }
 
 impl ComposeRunner {
@@ -100,6 +110,8 @@ impl ComposeRunner {
             docker_environment: None,
             helper_image: ImageReference::of_volume_helper(),
             labels,
+            docker_answered: OnceCell::new(),
+            compose_answered: OnceCell::new(),
         }
     }
 
@@ -238,21 +250,8 @@ impl ContainerRunner for ComposeRunner {
         app::objects(&self.scope(workspace, &app.name), app)
     }
 
-    fn start(
-        &self,
-        start: &ContainerStart<'_>,
-        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
-    ) -> ContainersStarted {
-        let mut started = ContainersStarted::default();
-        match self.start_into(start, before, &mut started) {
-            Ok(()) | Err(Halt::Cancelled) => {}
-            Err(Halt::Failed(error)) => {
-                let scope = self.scope(start.workspace, &start.app.name);
-                started.removed = clean_up(&scope, start.app, &started);
-                started.failure = Some(error);
-            }
-        }
-        started
+    fn start<'a>(&'a self, start: ContainerStart<'a>) -> Box<dyn ContainersStart + 'a> {
+        Box::new(ComposeStart::new(self, start))
     }
 
     fn running(
