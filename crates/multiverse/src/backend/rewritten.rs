@@ -55,10 +55,9 @@ pub trait FindsRewritten {
     fn worktree_names(&self, checkout: &Path) -> Result<LocalNames, Error>;
 
     /// Returns each commit that only the reflog of the `HEAD` of `checkout`
-    /// holds, because it was made on a detached `HEAD`. It includes the
-    /// commits that a `HEAD` which is detached now names. A commit that a
-    /// branch, a tag, a note or `origin` holds, also as a copy with the same
-    /// patch, is left out.
+    /// holds, because it was made on a detached `HEAD`, whether or not `HEAD`
+    /// still names it. A commit that a branch, a tag, a note or `origin`
+    /// holds, also as a copy with the same patch, is left out.
     ///
     /// # Errors
     ///

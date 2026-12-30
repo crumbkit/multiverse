@@ -442,6 +442,42 @@ fn an_edit_made_while_the_detached_commits_are_read_refuses() {
 }
 
 #[test]
+fn an_archive_runs_no_signature_program_for_the_log_settings_of_the_person() {
+    let setup = setup(Kind::Worktree);
+    setup.create();
+    let checkout = setup.checkout();
+    // A program that signs and verifies for git, and leaves a mark.
+    let mark = setup.base.join("ran");
+    let program = setup.base.join("gpg");
+    let script = format!(
+        "#!/bin/sh\ntouch '{}'\n\
+         echo '[GNUPG:] SIG_CREATED ' >&2\n\
+         echo '-----BEGIN PGP SIGNATURE-----'\n\
+         echo '-----END PGP SIGNATURE-----'\n",
+        mark.display()
+    );
+    write(&program, &script);
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &checkout,
+        &["config", "gpg.program", program.to_str().unwrap()],
+    );
+    git(&checkout, &["config", "commit.gpgSign", "true"]);
+    git(&checkout, &["config", "log.showSignature", "true"]);
+    let signed = leave_detached_commit(&checkout);
+    fs::remove_file(&mark).unwrap();
+    let archive = setup.archive();
+    assert_eq!(
+        archive.checkouts[0].kept.orphans,
+        std::slice::from_ref(&signed)
+    );
+    assert!(!mark.exists(), "git ran the signature program");
+    // The commit has a signature that the setting makes git verify.
+    git(&setup.fixture.clone, &["log", "-1", &signed]);
+    assert!(mark.exists());
+}
+
+#[test]
 fn an_archive_deletes_the_temporary_indexes_that_a_killed_run_left() {
     let two = Two::new();
     for checkout in two.checkouts() {

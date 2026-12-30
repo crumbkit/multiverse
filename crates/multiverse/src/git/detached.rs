@@ -44,12 +44,14 @@ impl FindsRewritten for Git {
 const COPY_MARGIN: i64 = 24 * 60 * 60;
 
 /// Returns the commit of each entry in the reflogs of `refs` in the git
-/// directory `dir`.
+/// directory `dir`. `git log -g` would read the person's `log` settings, of
+/// which `log.showSignature` runs a program for each entry. `git rev-list`
+/// reads none of them.
 fn reflog(dir: &Path, refs: &[String]) -> Result<Vec<String>, Error> {
-    let mut args: Vec<String> = ["log", "-g", "--format=%H"].map(str::to_owned).to_vec();
+    let mut args: Vec<String> = ["rev-list", "--walk-reflogs"].map(str::to_owned).to_vec();
     args.extend(refs.iter().cloned());
     args.push("--".to_owned());
-    let logged = run_ok(dir, &args, "log -g", LOCAL_DEADLINE)?;
+    let logged = run_ok(dir, &args, "rev-list", LOCAL_DEADLINE)?;
     Ok(lines(&logged))
 }
 
@@ -107,7 +109,7 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
     if candidates.is_empty() {
         return Ok(candidates);
     }
-    let mut args: Vec<String> = ["log", "--no-walk", "--format=%ct"]
+    let mut args: Vec<String> = ["log", "--no-show-signature", "--no-walk", "--format=%ct"]
         .map(str::to_owned)
         .to_vec();
     args.extend(candidates.iter().cloned());
@@ -257,6 +259,7 @@ pub(super) fn patch_id_commands(dir: &Path, revisions: &[String]) -> [Command; 2
     let mut log = git_command(dir);
     log.args([
         "log",
+        "--no-show-signature",
         "-p",
         "--no-merges",
         "--no-color",
