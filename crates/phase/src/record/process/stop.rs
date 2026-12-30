@@ -11,6 +11,17 @@ use crate::engine::host::{HostStop, HostStopped, HostStopping};
 use crate::error::PhaseError;
 use crate::record::run::HostProcess;
 
+/// How far apart two looks at a process may lie for the later one to conclude
+/// from the earlier one that a group without its leader is still phase's own.
+///
+/// Another process can take the group's id only after the last member of the
+/// group has ended and the system has handed out the other process ids, of
+/// which there are tens of thousands. That takes far longer than a second.
+/// Looks are [`POLL_INTERVAL`](crate::clock::POLL_INTERVAL) apart, so a busy
+/// machine still makes them in time, and a stop of containers between two
+/// looks can take longer.
+const LOOKS_APART: Duration = Duration::from_secs(1);
+
 /// Begins the stop of the keeper and the app of `stop` through `processes`,
 /// as [`HostStop`] describes, and sends the first signal. Each look at the
 /// returned stop goes on with it and never waits.
@@ -46,6 +57,7 @@ pub(crate) fn begin_stop<'a>(
     {
         return over(HostStopped::NotOurs);
     }
+    let looked = now();
     let keeper = look_at(processes, stop.keeper)?;
     let app = vouched(keeper, look_at(processes, stop.app)?);
     if keeper != Identity::Ours && app != Identity::Ours {
@@ -60,6 +72,7 @@ pub(crate) fn begin_stop<'a>(
         deadline,
         keeper,
         app,
+        looked,
         app_signalled: false,
         wait: Wait::Asked(asked_until(&stop, deadline)),
     }))
@@ -95,6 +108,8 @@ struct Stopping<'a> {
     keeper: Identity,
     /// What the app was at the last look.
     app: Identity,
+    /// When the last look began.
+    looked: Instant,
     /// Whether the keeper was gone at a look, at which the stop signalled
     /// the app itself when there was one left.
     app_signalled: bool,
@@ -105,9 +120,12 @@ struct Stopping<'a> {
 impl HostStopping for Stopping<'_> {
     fn look(&mut self) -> Result<Option<HostStopped>, PhaseError> {
         loop {
-            self.keeper = settle(self.keeper, look_at(self.processes, self.stop.keeper)?);
+            let before = std::mem::replace(&mut self.looked, now());
+            let keeper = look_at(self.processes, self.stop.keeper)?;
             let app = look_at(self.processes, self.stop.app)?;
-            self.app = settle(self.app, vouched(self.keeper, app));
+            let recent = now().duration_since(before) <= LOOKS_APART;
+            self.keeper = settle(self.keeper, keeper, recent);
+            self.app = settle(self.app, vouched(self.keeper, app), recent);
             if self.keeper != Identity::Ours && self.app != Identity::Ours {
                 let how = ended(&self.stop, self.keeper, self.app);
                 return Ok(Some(how.unwrap_or(HostStopped::Stopped)));
@@ -191,13 +209,14 @@ fn after(wait: Duration, deadline: Instant) -> Instant {
 
 /// Returns what a process that was `before` is now that it reads as
 /// `after`. A process that phase stopped stays stopped, even when its pid
-/// is reused meanwhile. A group whose leader this stop found to be phase's
-/// own stays its own after the leader ends, because a group keeps its id
-/// while it has a member, so no stranger can take the id meanwhile.
-const fn settle(before: Identity, after: Identity) -> Identity {
+/// is reused meanwhile. A group that this stop found to be phase's own stays
+/// its own after its leader ends when the look before was `recent`, as
+/// [`LOOKS_APART`] says, because no stranger can have taken the id since.
+/// After a longer time the group is not proven to be phase's own.
+const fn settle(before: Identity, after: Identity, recent: bool) -> Identity {
     match (before, after) {
         (Identity::Gone | Identity::Reused, _) => before,
-        (Identity::Ours, Identity::LeaderGone) => Identity::Ours,
+        (Identity::Ours, Identity::LeaderGone) if recent => Identity::Ours,
         _ => after,
     }
 }

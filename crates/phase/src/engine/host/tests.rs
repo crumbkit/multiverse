@@ -438,6 +438,86 @@ fn a_late_look_reports_a_process_that_ended_meanwhile_as_stopped_and_sends_no_ki
 }
 
 #[test]
+fn a_group_whose_leader_ended_between_two_looks_is_its_own_only_when_the_looks_were_close() {
+    for (apart, expected) in [
+        (Duration::from_millis(500), None),
+        (
+            Duration::from_secs(5),
+            Some(HostStopped::GroupUnverified { group: 200 }),
+        ),
+    ] {
+        let processes = FakeProcesses::default().with_leaving(200, Start::At(2), Signal::TERM);
+        let app = host_at(200, 2);
+        let grace = Duration::from_secs(100);
+        let mut stopping = processes
+            .begin_stop(app_stop(&app, grace, grace), now() + grace * 10)
+            .unwrap();
+        // This look asks the app to stop, which ends the leader only.
+        assert_eq!(stopping.look().unwrap(), None);
+
+        skip(apart);
+
+        assert_eq!(stopping.look().unwrap(), expected, "{apart:?}");
+        assert_eq!(*processes.signals.borrow(), [(200, Signal::TERM)]);
+    }
+}
+
+#[test]
+fn each_look_at_a_group_without_its_leader_counts_from_the_look_before_it() {
+    let processes = FakeProcesses::default().with_leaving(200, Start::At(2), Signal::TERM);
+    let app = host_at(200, 2);
+    let grace = Duration::from_secs(100);
+    let mut stopping = processes
+        .begin_stop(app_stop(&app, grace, grace), now() + grace * 10)
+        .unwrap();
+    for _ in 0..5 {
+        assert_eq!(stopping.look().unwrap(), None);
+        skip(Duration::from_millis(500));
+    }
+    assert_eq!(stopping.look().unwrap(), None);
+
+    skip(Duration::from_secs(5));
+
+    assert_eq!(
+        stopping.look().unwrap(),
+        Some(HostStopped::GroupUnverified { group: 200 })
+    );
+}
+
+#[test]
+fn a_keeper_vouches_for_a_group_whose_leader_ended_between_two_looks_far_apart() {
+    let processes =
+        FakeProcesses::default()
+            .with(100, Start::At(1), None)
+            .with(200, Start::At(2), None);
+    let (keeper, app) = (host_at(100, 1), host_at(200, 2));
+    let mut stopping = processes
+        .begin_stop(
+            stop(Some(&keeper), Some(&app)),
+            now() + Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(stopping.look().unwrap(), None);
+    processes.processes.borrow_mut().remove(&200);
+    processes
+        .leaderless
+        .borrow_mut()
+        .insert(200, Some(Signal::KILL));
+
+    skip(Duration::from_secs(60));
+
+    assert_eq!(stopping.look().unwrap(), None);
+    assert_eq!(
+        *processes.signals.borrow(),
+        [
+            (100, Signal::TERM),
+            (100, Signal::KILL),
+            (200, Signal::KILL)
+        ]
+    );
+}
+
+#[test]
 fn stopping_leaves_a_process_that_phase_may_not_read_and_reports_it_as_not_ours() {
     let processes = FakeProcesses::default().with(200, Start::Unreadable, Some(Signal::TERM));
     let app = host_at(200, 2);
