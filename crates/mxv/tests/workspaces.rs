@@ -3369,8 +3369,9 @@ fn new_and_add_show_the_whole_password_note_at_a_terminal_of_80_columns() {
         PASSWORD_ORIGIN,
         "origin.git",
     );
-    // The columns of `--long` are wider than the terminal, so the table is cut.
-    let (exit, shown) = at_80_columns(&setup, &["new", "reading-list", "--repo", "app", "--long"]);
+    // These columns are wider than the terminal and may be cut, unlike the path.
+    let fields = "--fields=name,root,id,repositories";
+    let (exit, shown) = at_80_columns(&setup, &["new", "reading-list", "--repo", "app", fields]);
     assert_eq!(exit, 0, "{shown}");
     assert!(shown.contains('…'), "the table is not cut: {shown}");
     assert_eq!(
@@ -3381,7 +3382,7 @@ fn new_and_add_show_the_whole_password_note_at_a_terminal_of_80_columns() {
     password_lib(&setup);
     let (exit, shown) = at_80_columns(
         &setup,
-        &["add", "-w", "reading-list", "--repo", "lib", "--long"],
+        &["add", "-w", "reading-list", "--repo", "lib", fields],
     );
     assert_eq!(exit, 0, "{shown}");
     assert_eq!(
