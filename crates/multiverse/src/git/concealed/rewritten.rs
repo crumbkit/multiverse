@@ -279,7 +279,7 @@ fn write_again(checkout: &Path, paths: &[String], scratch: &Path) -> Result<Path
     store::replace_file_as(&objects.join("info/alternates"), borrowed.as_bytes(), 0o600)?;
     let held = index_file(checkout)?;
     if held.is_file() {
-        store::copy_file(&held, &index, 0o600)?;
+        store::copy_index(&held, &index)?;
     }
     let variables: [(&str, &OsStr); 2] = [
         ("GIT_INDEX_FILE", index.as_os_str()),
