@@ -3,10 +3,10 @@
 # of the standard's profiles names its concern group and its profile,
 # [groups] gives each group's title, and each [[pin]] is read from the
 # standard's profiles/pins.toml. Do not edit; run the script.
-schema = "trew/index/v3"
+schema = "trew/index/v5"
 standard = "crumbkit"
 source = "crumbkit/crumbkit"
-commit = "cae9cdde6160c7d8b184c121843ea23895b1fe9d"
+commit = "dd441cceb8f4712ae7ff310acc523bcece211fde"
 groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 
 [groups]

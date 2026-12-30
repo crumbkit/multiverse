@@ -721,6 +721,31 @@ fn needs_w_and_status_give_each_url_after_up() {
 }
 
 #[test]
+fn needs_w_says_none_in_text_for_a_need_that_nothing_meets_and_no_variable_binds() {
+    let setup = Setup::new();
+    let inbox = app("web", "http", &need("billing", "billing", "api"));
+    setup.origin("inbox", &[("mxv.toml", &inbox)]);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, text, stderr) = setup.text(&["needs", "-w", "triage"]);
+    assert_eq!(exit, 0, "{text}{stderr}");
+    assert_eq!(
+        text,
+        "CONSUMER  NEED     MET_BY  VARIABLES\n\
+         inbox     billing  none    none\n"
+    );
+    let (exit, document, stderr) = setup.json(&["needs", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        document["data"],
+        serde_json::json!([
+            {"consumer": "inbox", "need": "billing", "met_by": null, "variables": []}
+        ])
+    );
+}
+
+#[test]
 fn needs_w_refuses_repo() {
     let setup = Setup::new();
     let (exit, _, stderr) = setup.text(&["needs", "-w", "triage", "--repo", "inbox"]);

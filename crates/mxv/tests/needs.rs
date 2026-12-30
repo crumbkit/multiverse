@@ -560,6 +560,88 @@ fn a_refused_table_is_a_warning_with_its_code_and_a_checkout_without_a_manifest_
     }
 }
 
+/// Returns the text that `mxv needs` prints for one checkout at `dir`: a
+/// header and a row whose last three cells are `cells`.
+fn needs_table(dir: &str, cells: [&str; 3]) -> String {
+    let [origin, needs, provides] = cells;
+    let (dir_width, origin_width) = (dir.len(), origin.len());
+    let needs_width = needs.len().max("NEEDS".len());
+    format!(
+        "{:<dir_width$}  {:<origin_width$}  {:<needs_width$}  PROVIDES\n\
+         {dir}  {origin}  {needs:<needs_width$}  {provides}\n",
+        "DIR", "ORIGIN", "NEEDS"
+    )
+}
+
+#[test]
+fn a_checkout_that_needs_and_provides_nothing_says_none_in_text_and_holds_empty_lists_in_json() {
+    let setup = Setup::new();
+    setup.repository("notes", &[("README.md", "Notes.\n")]);
+    setup.origin("notes", "https://github.com/acme/notes");
+    let output = setup
+        .command(&["needs", "--repo", "notes"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let dir = setup.root().join("notes").display().to_string();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        needs_table(&dir, ["github.com/acme/notes", "none", "none"])
+    );
+    let (exit, document, stderr) = setup.json(&["needs", "--repo", "notes"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        document["data"],
+        serde_json::json!([{
+            "dir": dir,
+            "origin": "github.com/acme/notes",
+            "needs": [],
+            "provides": [],
+            "warnings": []
+        }])
+    );
+    let (exit, document, stderr) =
+        setup.json(&["needs", "--repo", "notes", "--fields", "needs,provides"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        document["data"],
+        serde_json::json!([{"needs": [], "provides": []}])
+    );
+}
+
+#[test]
+fn a_checkout_with_needs_and_provides_prints_each_list_as_compact_json_in_text() {
+    let setup = Setup::new();
+    setup.repository(
+        "agent",
+        &[(
+            "mxv.toml",
+            &app("web", "http", "PORT", &need("auth", "auth", "api")),
+        )],
+    );
+    setup.origin("agent", "https://github.com/acme/agent");
+    let (exit, document, stderr) = setup.json(&["needs", "--repo", "agent"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let row = setup.row(&document, "agent");
+    assert_eq!(row["needs"][0]["name"], "auth", "{document}");
+    let output = setup
+        .command(&["needs", "--repo", "agent"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        needs_table(
+            row["dir"].as_str().unwrap(),
+            [
+                "github.com/acme/agent",
+                &row["needs"].to_string(),
+                &row["provides"].to_string(),
+            ]
+        )
+    );
+}
+
 #[test]
 fn a_missing_directory_a_directory_outside_git_and_a_checkout_without_an_origin_each_fail_and_the_others_print()
  {
