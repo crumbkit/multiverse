@@ -164,9 +164,8 @@ impl<B: Backend> Workspaces<B> {
         let Some(mirror) = checkout.mirror() else {
             return Ok(());
         };
-        let _lock = self.lock_mirror(mirror)?;
-        self.backend.prepare_mirror(mirror)?;
         let default = default_branch(&checkout.base);
-        self.backend.fetch_mirror(mirror, &fetch.address, &default)
+        self.lock_fetched(mirror, &fetch.address, &default)
+            .map(drop)
     }
 }

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
 use crate::plan::{AppPlan, Plan, ProcessPlan};
-use crate::record::run::RunRecord;
+use crate::record::run::{AppEntry, RunRecord};
 use crate::select::Selection;
 
 /// The processes of one app that an operation acts on, in dependency
@@ -184,4 +184,55 @@ pub(super) fn stopping_order(record: &RunRecord) -> Vec<AppName> {
     }
     order.reverse();
     order
+}
+
+/// Returns, for each position of `apps`, the earlier positions that have to
+/// stop before it. `apps` holds the app of each unit that an operation
+/// stops, in the order of [`stopping_order`] or in the reverse order of the
+/// starts, and a unit is one process or the containers of one app.
+///
+/// A unit waits for the earlier units of its own app, because the record
+/// does not say which process of an app needs which, and for those of each
+/// app that depends on its app, directly or through other apps, also apps
+/// that the operation does not stop. The record may lack an app in its list,
+/// as in a record of an earlier phase, or list one that depends on an app
+/// that it lacks, as after an `up` that failed before it reached that one.
+/// Nothing says all that such an app needs, so its units and the others wait
+/// for each other in the order of `apps`. A unit waits only for earlier ones,
+/// so a cycle in the record keeps no unit from stopping.
+pub(super) fn stops_after(record: Option<&RunRecord>, apps: &[&AppName]) -> Vec<Vec<usize>> {
+    let listed = record.map_or(&[][..], |record| &record.apps);
+    let needs: Vec<_> = apps.iter().map(|app| needs(listed, app)).collect();
+    apps.iter()
+        .zip(&needs)
+        .enumerate()
+        .map(|(at, (app, own))| {
+            apps.iter()
+                .zip(&needs)
+                .take(at)
+                .enumerate()
+                .filter(|(_, (earlier, needed))| match (needed, own) {
+                    (Some(needed), Some(_)) => earlier == &app || needed.contains(app),
+                    _ => true,
+                })
+                .map(|(earlier, _)| earlier)
+                .collect()
+        })
+        .collect()
+}
+
+/// Returns the apps that `app` depends on, directly or through other apps of
+/// `listed`, or `None` when `listed` lacks `app` or one of them.
+fn needs<'r>(listed: &'r [AppEntry], app: &AppName) -> Option<BTreeSet<&'r AppName>> {
+    let entry = |name: &AppName| listed.iter().find(|entry| &entry.name == name);
+    let mut found = BTreeSet::new();
+    let mut queue = vec![entry(app)?];
+    while let Some(next) = queue.pop() {
+        for depend in &next.depends {
+            if found.insert(depend) {
+                queue.push(entry(depend)?);
+            }
+        }
+    }
+    Some(found)
 }

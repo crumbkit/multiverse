@@ -166,8 +166,9 @@ impl Phase {
     }
 
     /// Stops the selected apps of the workspace whose stable id is
-    /// `workspace`, in reverse dependency order, before `deadline`. The run
-    /// record holds the order, so `down` needs no plan.
+    /// `workspace`, before `deadline`: each app before the apps that it
+    /// depends on, and apps that do not depend on each other at the same
+    /// time. The run record holds the dependencies, so `down` needs no plan.
     ///
     /// `down` never signals a process that phase cannot prove is its own.
     /// Such a process, and one that survives `KILL`, keeps its entry in the

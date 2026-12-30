@@ -212,6 +212,22 @@ impl<'e> Op<'e, '_> {
             }
             Stage::Cancelled(_) | Stage::Done(_) => return Ok(Turn::Unready),
         };
+        // Once each process of the app runs from this plan, the app uses only
+        // what this plan says it depends on.
+        let replaced = match (&step, &*stage) {
+            (Ok(None), Stage::Starting(starting)) => !only_looked && starting.unreached() == 0,
+            (Ok(Some(AppStep::Done(outcome, _))), _) => ran(outcome),
+            _ => false,
+        };
+        let step = step.and_then(|step| {
+            if replaced {
+                let reached: Vec<_> = choice.processes.iter().map(|each| &each.name).collect();
+                let app = choice.app;
+                self.journal
+                    .replace_depends(&app.name, &app.depends, &reached)?;
+            }
+            Ok(step)
+        });
         let turn = match step {
             Ok(None) => Turn::Unready,
             Ok(Some(AppStep::Done(outcome, notes))) => {
@@ -283,8 +299,8 @@ impl<'e> Op<'e, '_> {
         Ok(planned)
     }
 
-    /// Stops everything this operation started, the last start first, and
-    /// returns the report of a cancelled operation in the order of `apps`.
+    /// Stops everything this operation started, as [`Op::stop_since`] says,
+    /// and returns the report of a cancelled operation in the order of `apps`.
     /// The apps that were started or starting are reported as stopped, and
     /// the apps that `up` did not reach did not start. Each report keeps the
     /// notes its app collected while it started.

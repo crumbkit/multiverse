@@ -8,12 +8,14 @@
 
 use std::time::Duration;
 
+use super::stopping::recorded_depends;
 use super::{
     Env, World, container_app, deadlines, events, fake_plan_hash, host_app, name, outcome, plan,
     soon,
 };
 use crate::cancel::Cancel;
 use crate::phase::UpDeadlines;
+use crate::plan::probe::{Probe, ProbeCheck};
 use crate::plan::{AppPlan, Plan};
 use crate::record::run::{ContainerEntry, EntryState};
 use crate::report::{AppOutcome, Report, StartProblem};
@@ -183,6 +185,91 @@ fn a_cancel_while_two_containers_wait_stops_both_in_the_reverse_order_of_their_l
     assert_eq!(outcome(&report, "b"), &AppOutcome::Stopped);
     assert_eq!(outcome(&report, "c"), &AppOutcome::NotStarted);
     assert_eq!(world.record(), None);
+}
+
+// `web` was launched first, so it would stop last if the stops came one after
+// another. Docker blocks the thread, so `web` is asked to stop before it.
+#[test]
+fn a_cancel_while_containers_and_a_host_app_wait_asks_the_host_app_to_stop_first() {
+    let world = World::new();
+    let cancel = Cancel::new();
+    let mut web = host_app("web", None, &[]);
+    web.processes[0].ready = Some(Probe::new(ProbeCheck::log("^never$".to_owned())));
+    for app in ["a", "b"] {
+        world.container_waits(app, NEVER);
+    }
+    *world.containers.cancels_at_start.borrow_mut() = Some(("b".to_owned(), cancel.clone()));
+
+    let report = up_with(
+        &world,
+        &plan(vec![container("a", &[]), container("b", &[]), web]),
+        &cancel,
+    );
+
+    assert_eq!(
+        events(),
+        [
+            "host start web/server",
+            "container start a/server",
+            "container start b/server",
+            "host stop web/server",
+            "host stopped web/server",
+            "container stop b/server",
+            "container stop a/server"
+        ]
+    );
+    world.assert_unready_at_stop(&["a", "b"]);
+    for app in ["a", "b", "web"] {
+        assert_eq!(outcome(&report, app), &AppOutcome::Stopped, "{report:?}");
+    }
+    assert_eq!(world.record(), None);
+}
+
+/// Runs the container app `web`, which uses `db`, and then an `up` of
+/// `after` in which the container of `bad` exits.
+fn up_with_a_failure(after: Vec<AppPlan>) -> World {
+    let world = World::new();
+    let db = || host_app("db", None, &[]);
+    up(&world, &plan(vec![db(), container("web", &["db"])]));
+    world.container_waits("web", NEVER);
+    world.container_waits("bad", "container start bad/server");
+    world
+        .containers
+        .exits_after_wait
+        .borrow_mut()
+        .insert("bad".to_owned(), 3);
+    let mut apps = vec![db()];
+    apps.extend(after);
+
+    let report = up(&world, &plan(apps));
+
+    assert!(
+        matches!(outcome(&report, "bad"), AppOutcome::Failed { .. }),
+        "{report:?}"
+    );
+    events();
+    world
+}
+
+#[test]
+fn a_replaced_container_that_still_waits_records_only_its_new_dependencies() {
+    let world = up_with_a_failure(vec![container("web", &[]), container("bad", &[])]);
+
+    assert_eq!(recorded_depends(&world, "web"), Vec::<String>::new());
+}
+
+#[test]
+fn a_container_that_up_did_not_reach_keeps_its_old_dependencies_and_stops_before_them() {
+    let world = up_with_a_failure(vec![container("bad", &[]), container("web", &["bad"])]);
+
+    assert_eq!(recorded_depends(&world, "web"), ["db", "bad"]);
+    world.down(&Selection::All);
+    let events = events();
+    let at = |event: &str| events.iter().position(|found| found == event).unwrap();
+    assert!(
+        at("container stop web/server") < at("host stop db/server"),
+        "{events:?}"
+    );
 }
 
 #[test]

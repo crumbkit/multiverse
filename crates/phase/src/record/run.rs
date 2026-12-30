@@ -228,8 +228,18 @@ impl RunRecord {
     /// its state, its stop, its port and the plan it started from, which
     /// change only when phase starts it again, and an object that
     /// `planned` does not name stays, because it may still be running.
+    ///
+    /// The process of an app that may still be running uses what the app
+    /// depended on when it started, so such an app keeps those dependencies
+    /// and gains the ones of `planned`, until [`RunRecord::replace_depends`]
+    /// leaves only the latter. Any other app takes the ones of `planned`.
     pub(crate) fn merge(&mut self, planned: Self) {
         self.plan_hash = planned.plan_hash;
+        let live: Vec<bool> = planned
+            .apps
+            .iter()
+            .map(|app| self.may_run(&app.name, &[]))
+            .collect();
         let host = |a: &HostEntry, b: &HostEntry| a.app == b.app && a.process == b.process;
         Self::add_missing(&mut self.keepers, planned.keepers, host);
         Self::add_missing(&mut self.processes, planned.processes, host);
@@ -240,8 +250,15 @@ impl RunRecord {
             a.name == b.name
         });
         Self::add_missing(&mut self.volumes, planned.volumes, |a, b| a.name == b.name);
-        for app in planned.apps {
+        for (app, live) in planned.apps.into_iter().zip(live) {
             match self.apps.iter_mut().find(|known| known.name == app.name) {
+                Some(known) if live => {
+                    for depend in app.depends {
+                        if !known.depends.contains(&depend) {
+                            known.depends.push(depend);
+                        }
+                    }
+                }
                 Some(known) => known.depends = app.depends,
                 None => self.apps.push(app),
             }

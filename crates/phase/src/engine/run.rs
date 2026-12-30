@@ -20,16 +20,15 @@
 //! `restart` module says how `restart` stops and starts an app, and the
 //! `pending` module what an `up` would do, without starting it.
 //!
-//! `down` and `restart` stop processes through [`HostRunner::stop`], which
-//! never signals a process that phase cannot prove is its own, and the
-//! record keeps such a process.
+//! Every stop goes through [`HostRunner::begin_stop`], which never signals a
+//! process that phase cannot prove is its own, and the record keeps such a
+//! process. The `stop` module says which stops overlap.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::cancel::Cancel;
-use crate::clock::deadline_in;
 use crate::engine::containers::ContainerRunner;
 use crate::engine::host::HostRunner;
 use crate::engine::keeper::KeeperCommand;
@@ -38,7 +37,6 @@ use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::phase::UpDeadlines;
 use crate::plan::Plan;
-use crate::plan::restart::DEFAULT_STOP_GRACE;
 use crate::record::run::PlanHash;
 use crate::record::store::{Journal, RunStore};
 use crate::report::{Note, Report};
@@ -73,7 +71,7 @@ pub use pending::{Pending, PendingWhy};
 pub(crate) use process_sandbox::{SandboxScope, app_ports, app_writes, process_sandbox};
 
 use order::choose;
-use stop::{Stopped, Target};
+use stop::{AfterFailure, StopBy, Stopped, Target, Unit};
 
 /// What the engine's operations are given besides their arguments.
 #[derive(Clone, Copy, Debug)]
@@ -186,8 +184,8 @@ impl Engine<'_> {
         op.restart(&chosen)
     }
 
-    /// Stops the selected apps of `workspace` in reverse dependency order,
-    /// as the `stop` module says.
+    /// Stops the selected apps of `workspace`, each before the apps that it
+    /// depends on, as the `stop` module says.
     ///
     /// # Errors
     ///
@@ -280,11 +278,12 @@ impl Begun {
 type StopsByApp = BTreeMap<AppName, (Vec<Note>, bool)>;
 
 impl Op<'_, '_> {
-    /// Stops what this operation started from position `mark` on, in
-    /// reverse order, adds the notes of each app's stops to `by_app` and
-    /// to `notes`, and reports whether every stop left nothing behind. It
-    /// goes on stopping after a failure, and returns the first failure
-    /// once it has tried every stop.
+    /// Stops what this operation started from position `mark` on, as the
+    /// `stop` module says, adds the notes of each app's stops to `by_app`
+    /// and to `notes`, and reports whether every stop left nothing behind.
+    /// Each stop has its process's grace and twice the kill wait from the
+    /// moment it begins. It goes on stopping after a failure, and returns
+    /// the failure of the latest start once it has tried every stop.
     fn stop_since(
         &mut self,
         mark: usize,
@@ -303,32 +302,42 @@ impl Op<'_, '_> {
         by_app: &mut StopsByApp,
         notes: &mut Vec<Note>,
     ) -> Result<bool, PhaseError> {
+        let units: Vec<Unit> = begun
+            .into_iter()
+            .rev()
+            .map(|begun| match begun {
+                Begun::Host(target) => Unit::Host(target),
+                Begun::Containers(app) => {
+                    let containers = self.recorded_containers(&app, None);
+                    Unit::Containers(app, containers)
+                }
+            })
+            .collect();
+        let ends = stop::stop_together(
+            self.engine,
+            &mut self.journal,
+            &units,
+            StopBy::OwnGrace,
+            AfterFailure::GoOn,
+        );
         let mut all = true;
         let mut first_error = None;
-        for begun in begun.into_iter().rev() {
+        for (unit, end) in units.iter().zip(ends) {
+            let stopped = matches!(&end, Some(end) if matches!(end.how, Ok(Stopped::Stopped)));
+            all &= stopped;
             let (app_notes, app_all) = by_app
-                .entry(begun.app().clone())
+                .entry(unit.app().clone())
                 .or_insert_with(|| (Vec::new(), true));
-            let mut found = Vec::new();
-            let stopped = self.stop_begun(&begun, &mut found);
-            notes.extend(found.iter().cloned());
-            app_notes.extend(found);
-            match stopped {
-                Ok(stopped) => {
-                    *app_all &= stopped;
-                    all &= stopped;
-                }
-                Err(error) => {
-                    *app_all = false;
-                    all = false;
+            *app_all &= stopped;
+            if let Some(end) = end {
+                notes.extend(end.notes.iter().cloned());
+                app_notes.extend(end.notes);
+                if let Err(error) = end.how {
                     first_error.get_or_insert(error);
                 }
             }
         }
-        match first_error {
-            Some(error) => Err(error),
-            None => Ok(all),
-        }
+        first_error.map_or(Ok(all), Err)
     }
 
     /// Takes the host process `target` out of what this operation started,
@@ -338,31 +347,6 @@ impl Op<'_, '_> {
             !matches!(begun, Begun::Host(started)
                 if started.app == target.app && started.process == target.process)
         });
-    }
-
-    /// Stops `begun` with a deadline that gives it its grace and twice the
-    /// kill wait from now, and reports whether nothing of it is left.
-    fn stop_begun(&mut self, begun: &Begun, notes: &mut Vec<Note>) -> Result<bool, PhaseError> {
-        let kill_wait = self.engine.settings.kill_wait;
-        match begun {
-            Begun::Host(target) => {
-                let deadline = deadline_in(
-                    target
-                        .stop
-                        .grace
-                        .saturating_add(kill_wait.saturating_mul(2)),
-                );
-                let stopped =
-                    stop::stop_target(self.engine, &mut self.journal, target, deadline, notes)?;
-                Ok(stopped == Stopped::Stopped)
-            }
-            Begun::Containers(app) => {
-                let deadline =
-                    deadline_in(DEFAULT_STOP_GRACE.saturating_add(kill_wait.saturating_mul(2)));
-                let containers = self.recorded_containers(app, None);
-                stop::stop_containers(self.engine, &mut self.journal, app, &containers, deadline)
-            }
-        }
     }
 
     /// Stops what this operation started from nothing and the start that
