@@ -1,13 +1,13 @@
 //! Finds the commits and stashes that only a checkout holds.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::modules::git_dirs;
 use super::origin_copies::copy_mirror_refs;
 use super::{LOCAL_DEADLINE, detached, lines, run, run_ok};
 use crate::error::Error;
 use crate::host::Host;
-use crate::overlap::each;
+use crate::overlap::each_inside;
 
 /// Returns the pattern of the copies of the heads and tags of a clone's
 /// mirror below `host`'s origin namespace, such as
@@ -23,7 +23,7 @@ pub(super) fn unpushed_commits(checkout: &Path, host: &Host) -> Result<Vec<Strin
     let origin = origin_refs(host);
     // Each git directory is a repository of its own, and its reads write
     // nothing.
-    let unpushed = each(&git_dirs(checkout)?, |_, dir| {
+    let unpushed = each_inside(&git_dirs(checkout)?, &|dir: &PathBuf| {
         unpushed_in(dir, &origin, host)
     })?;
     Ok(unpushed.into_iter().flatten().collect())

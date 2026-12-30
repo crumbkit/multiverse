@@ -11,7 +11,7 @@ use crate::backend::{Backend as _, Hidden, Operation, Paused, SubmoduleWork};
 use crate::error::Error;
 use crate::git::Git;
 use crate::host::Host;
-use crate::overlap::{both, each};
+use crate::overlap::{both, each_inside};
 
 /// The most levels of nested submodules that mxv reads.
 const MOST_SUBMODULE_DEPTH: usize = 8;
@@ -98,7 +98,7 @@ fn initialised<'a>(
         .filter(|path| fs::symlink_metadata(checkout.join(path).join(".git")).is_ok())
         .collect();
     let paths: Vec<&str> = paths.into_iter().collect();
-    let mut found = each(&paths, |_, path| {
+    let mut found = each_inside(&paths, &|path: &&'a str| {
         let folder = checkout.join(path);
         let dir = git_dir(&folder)?;
         Ok::<_, Error>(Initialised { path, folder, dir })
@@ -130,7 +130,7 @@ pub(super) fn read_checkout(
     let (own, inner) = both(
         || own_files(checkout, &entries, &submodules, prefix),
         || {
-            each(&submodules, |_, submodule| {
+            each_inside(&submodules, &|submodule: &Initialised<'_>| {
                 read_submodule(submodule, prefix, depth, host)
             })
         },
@@ -181,11 +181,13 @@ fn read_submodule(
 ) -> Result<Found, Error> {
     let Initialised { path, folder, dir } = submodule;
     let path = format!("{prefix}{path}");
-    let (changes, (inner, stashes, commits)) = both(
-        || Git.changes(folder),
+    // The status takes about as long as the listings of the other reading, so
+    // the short reads follow the status.
+    let (inner, (changes, stashes, commits)) = both(
+        || read_checkout(folder, dir, &format!("{path}/"), depth + 1, host),
         || {
             (
-                read_checkout(folder, dir, &format!("{path}/"), depth + 1, host),
+                Git.changes(folder),
                 Git.stashes(folder),
                 Git.unpushed_commits(folder, host),
             )

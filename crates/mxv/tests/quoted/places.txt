@@ -221,6 +221,7 @@ multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()
 multiverse/src/git/concealed.rs | name | 1 | name
 multiverse/src/git/concealed/clone_state.rs | value | 4 | branch
 multiverse/src/git/concealed/rewritten.rs | value | 1 | own.display()
+multiverse/src/git/concealed/index.rs | value | 1 | &entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | key
 multiverse/src/git/concealed/submodules.rs | value | 3 | path

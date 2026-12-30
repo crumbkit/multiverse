@@ -2,9 +2,11 @@
 //! does not show.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::clone_tests::{FORCE, NOTHING, Setup, created, plan, removed, setup};
+use crate::backend::Backend as _;
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::{Git, with_env};
@@ -257,6 +259,76 @@ fn an_edit_of_a_file_that_the_index_hides_refuses_the_removal() {
             removed_with_force(&setup, &checkout);
         }
     }
+}
+
+/// The names of files that a line of input to git holds as they are, or not,
+/// and one that git converts when it stores it.
+const NAMES: [&str; 6] = [
+    "plain.txt",
+    "with space.txt",
+    "é.txt",
+    "\"quoted\".txt",
+    "two\nlines.txt",
+    "converted.crlf",
+];
+
+/// Adds [`NAMES`] and `more` files to the checkout of a new workspace, and
+/// marks each of them skip-worktree.
+fn with_marked_files(more: usize) -> (Setup, PathBuf) {
+    let (setup, checkout) = with_library();
+    write(checkout.join(".gitattributes"), "*.crlf text eol=crlf\n");
+    let mut names: Vec<String> = NAMES.map(str::to_owned).to_vec();
+    names.extend((0..more).map(|index| format!("more{index}.txt")));
+    for name in &names {
+        write(checkout.join(name), "one\r\ntwo\r\n");
+    }
+    git(&checkout, &["add", "--all"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Add files"]);
+    git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
+    let mut mark = vec!["update-index", "--skip-worktree", "--"];
+    mark.extend(names.iter().map(String::as_str));
+    git(&checkout, &mark);
+    (setup, checkout)
+}
+
+#[test]
+fn each_edited_file_among_many_that_the_index_hides_refuses_the_removal() {
+    let named =
+        |name: &str| format!("app: the file {name} is marked skip-worktree and has local edits");
+    for edited in NAMES {
+        let (setup, checkout) = with_marked_files(3);
+        removed_plan_is_ready(&setup);
+        write(checkout.join(edited), "edited\n");
+        assert_eq!(refusal(&setup), [named(edited)]);
+    }
+    // git reads none of the files together when it cannot read one of them.
+    let (setup, checkout) = with_marked_files(3);
+    let unreadable = checkout.join("more1.txt");
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+    write(checkout.join("more2.txt"), "edited\n");
+    assert_eq!(refusal(&setup), [named("more1.txt"), named("more2.txt")]);
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the trace that git wrote"
+)]
+fn many_files_that_the_index_hides_cost_one_git_process() {
+    let (setup, checkout) = with_marked_files(40);
+    let trace = setup.fixture.dir.path().join("trace");
+    let shown = trace.display().to_string();
+    with_env(&[("GIT_TRACE2_EVENT", &shown)], || {
+        Git.concealed(&checkout, &setup.workspaces.host)
+    })
+    .unwrap();
+    let trace = fs::read_to_string(&trace).unwrap();
+    let hashed = trace
+        .lines()
+        .filter(|line| line.contains("\"event\":\"start\"") && line.contains("hash-object"))
+        .count();
+    // Two names do not fit on a line.
+    assert_eq!(hashed, 3);
 }
 
 /// Checks that nothing stops a removal without `--force`.

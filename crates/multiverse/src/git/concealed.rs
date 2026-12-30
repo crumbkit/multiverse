@@ -14,7 +14,7 @@ use super::{
 use crate::backend::{Backend, Concealed, LargeFile, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
-use crate::overlap::{both, each};
+use crate::overlap::{both, each_inside};
 
 mod clone_state;
 mod index;
@@ -115,20 +115,17 @@ fn kept_by_other_references(dir: &Path, host: &Host) -> Result<Vec<String>, Erro
 pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
     let top = git_dir(checkout)?;
     let modules = module_dirs(&top.join("modules"))?;
-    // The reads that overlap write nothing.
-    let ((found, referenced), nested) = both(
+    // The reads that overlap write nothing. The checkout's own other
+    // references are read by `orphans`, whose commits the archive keeps, and a
+    // worktree's stay in its repository. A submodule's commits live in its own
+    // git directory, which the archive deletes with the checkout and cannot
+    // pin.
+    let (found, (referenced, nested)) = both(
+        || read_checkout(checkout, &top, "", 0, host),
         || {
-            both(
-                || read_checkout(checkout, &top, "", 0, host),
-                // The checkout's own other references are read by `orphans`,
-                // whose commits the archive keeps, and a worktree's stay in
-                // its repository. A submodule's commits live in its own git
-                // directory, which the archive deletes with the checkout and
-                // cannot pin.
-                || each(&modules, |_, dir| kept_by_other_references(dir, host)),
-            )
+            let of = |dir: &PathBuf| kept_by_other_references(dir, host);
+            (each_inside(&modules, &of), nested(checkout))
         },
-        || nested(checkout),
     );
     let found = found?;
     Ok(Concealed {
