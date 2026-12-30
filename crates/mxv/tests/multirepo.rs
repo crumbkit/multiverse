@@ -326,7 +326,33 @@ fn cd_refuses_a_workspace_that_mxv_new_did_not_finish_and_prints_no_directory() 
             stderr.contains("mxv::workspace::creating"),
             "{args:?}: {stderr}"
         );
+        assert!(stderr.contains("mxv remove triage"), "{args:?}: {stderr}");
     }
+}
+
+#[test]
+fn cd_of_a_checkout_that_an_add_still_makes_says_to_run_cd_again() {
+    let setup = Setup::new();
+    let workspace = setup.created("triage", &["api", "web"]);
+    let path = setup.root().join("state/mxv/workspaces/triage.json");
+    let finished = setup.record("triage");
+    let mut record: Value = serde_json::from_str(&finished).unwrap();
+    record["checkouts"][1]["commit"] = Value::Null;
+    write_text(&path, &serde_json::to_string_pretty(&record).unwrap());
+    let held = held_lock::hold(&setup.root().join("state/mxv"), "triage");
+    let (exit, stdout, stderr) = setup.text(&["cd", "triage", "web"]);
+    assert_eq!((exit, stdout.as_str()), (1, ""), "{stderr}");
+    assert!(stderr.contains("mxv::workspace::busy"), "{stderr}");
+    assert!(!stderr.contains("mxv add"), "{stderr}");
+    // A checkout that is finished prints while the lock is held.
+    let (exit, stdout, stderr) = setup.text(&["cd", "triage", "api"]);
+    assert_eq!(exit, 0, "{stderr}");
+    assert_eq!(stdout.trim(), workspace.join("api").display().to_string());
+    write_text(&path, &finished);
+    drop(held);
+    let (exit, stdout, stderr) = setup.text(&["cd", "triage", "web"]);
+    assert_eq!(exit, 0, "{stderr}");
+    assert_eq!(stdout.trim(), workspace.join("web").display().to_string());
 }
 
 #[test]

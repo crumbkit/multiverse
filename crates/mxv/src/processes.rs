@@ -26,7 +26,7 @@ use crate::verbs;
 pub(crate) use building::{Interrupted, finish_interruptible};
 pub(crate) use down::{down, reclaim_stop};
 pub(crate) use grant_question::saved_id;
-pub(crate) use lock::{lock, lock_workspace};
+pub(crate) use lock::{lock, lock_workspace, settled};
 pub(crate) use logs::logs;
 pub(crate) use manifest::{refuse_creating, refuse_unfinished, required_manifest};
 pub(crate) use ports_reset::ports_reset;

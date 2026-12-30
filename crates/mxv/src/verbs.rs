@@ -3,7 +3,9 @@
 //! has a module of its own, and `clean` lives outside this one.
 
 use crumbkit::{Batch, Document, Listing, Prose};
-use multiverse::{ChosenBy, Git, Host, Repo, RepoSource, Store, WorkspaceName, Workspaces};
+use multiverse::{
+    Checkout, ChosenBy, Git, Host, Repo, RepoSource, Store, WorkspaceName, Workspaces,
+};
 
 use crate::cli::{CdArgs, StartArg};
 use crate::environment::Environment;
@@ -145,34 +147,44 @@ fn starting(
 /// checkout in the folder that `args` names.
 pub(crate) fn cd(environment: &Environment, args: &CdArgs) -> Result<Prose<String>, MxvFailure> {
     let name = parse_name(&args.name)?;
-    let workspace = store(environment)?
-        .read(&name)?
-        .ok_or(MxvFailure::NotFound {
-            name: name.to_string(),
-        })?;
+    let store = store(environment)?;
+    let workspace = store.read(&name)?.ok_or(MxvFailure::NotFound {
+        name: name.to_string(),
+    })?;
     processes::touch_named(environment, &workspace.name);
-    processes::refuse_creating(&workspace)?;
+    let folder_of = |checkout: &&Checkout| Some(&checkout.name) == args.checkout.as_ref();
+    let workspace = processes::settled(
+        || environment.runs(),
+        &store,
+        &workspace,
+        |workspace| {
+            processes::refuse_creating(workspace)?;
+            let mirrors = environment.mirrors()?;
+            let named = workspace.checkouts.iter().find(folder_of);
+            if named.is_some_and(|checkout| workspace.is_unfinished(checkout))
+                && let Some(failure) = crate::failures::add::unfinished(workspace, Some(&mirrors))
+            {
+                return Err(failure);
+            }
+            Ok(())
+        },
+    )?;
     let Some(folder) = &args.checkout else {
         return Ok(Prose::new(workspace.path.display().to_string()));
     };
-    let checkout = workspace
-        .checkouts
-        .iter()
-        .find(|checkout| &checkout.name == folder)
-        .ok_or_else(|| MxvFailure::CheckoutNotFound {
-            name: name.to_string(),
-            checkout: folder.clone(),
-            checkouts: workspace
-                .checkouts
-                .iter()
-                .map(|checkout| checkout.name.clone())
-                .collect(),
-        })?;
-    if workspace.is_unfinished(checkout) {
-        let mirrors = environment.mirrors()?;
-        if let Some(failure) = crate::failures::add::unfinished(&workspace, Some(&mirrors)) {
-            return Err(failure);
-        }
-    }
+    let checkout =
+        workspace
+            .checkouts
+            .iter()
+            .find(folder_of)
+            .ok_or_else(|| MxvFailure::CheckoutNotFound {
+                name: name.to_string(),
+                checkout: folder.clone(),
+                checkouts: workspace
+                    .checkouts
+                    .iter()
+                    .map(|checkout| checkout.name.clone())
+                    .collect(),
+            })?;
     Ok(Prose::new(checkout.path.display().to_string()))
 }

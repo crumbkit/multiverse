@@ -156,7 +156,10 @@ the workspace has no such checkout. `mxv cd` prints no directory of a
 workspace that `mxv new` did not finish, and fails with
 `mxv::workspace::creating`. It fails with `mxv::checkout::incomplete` for a
 checkout that an `mxv add` left unfinished, and still prints the directories
-of the workspace and of its other checkouts.
+of the workspace and of its other checkouts. While the `mxv new` or the
+`mxv add` still runs in another session, `mxv cd`, `mxv run` and `mxv exec`
+fail with `mxv::workspace::busy` instead, at once, and work when you run them
+again after it has finished.
 
 `AGENTS.md` lists every checkout with its path and its origin. You can add
 lines of your own before and after the text that mxv wrote there: `add`
@@ -3664,7 +3667,8 @@ it with the problem "mxv new did not finish it" and the repair
 a finished workspace, and `up`,
 `restart`, `ports reset`, `run`, `exec`, `pin`, `unpin`, `add`, `archive`,
 `clean` and `cd` fail with `mxv::workspace::creating`, whose next step is
-`mxv remove NAME`, after which `mxv new` makes the workspace afresh. `mxv reclaim` keeps such a
+`mxv remove NAME`, after which `mxv new` makes the workspace afresh. While `mxv new` still runs,
+`cd`, `run` and `exec` fail with `mxv::workspace::busy`, whose next step is to run them again. `mxv reclaim` keeps such a
 workspace with a reason. `status`, `show`, `down`, `logs` and `remove`
 keep working, and `mxv remove` and `mxv remove --force` remove it. A
 command that writes the record fails with `mxv::workspace::state_changed`
