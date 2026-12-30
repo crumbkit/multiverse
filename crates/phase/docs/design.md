@@ -2366,7 +2366,9 @@ and redesigns are the evidence for each one.
 - Apps that do not depend on each other also stop at the same time, when
   `down` stops them and when a cancelled or failed `up` does. An app is
   asked to stop only once every app that depends on it, directly or through
-  other apps, has stopped or was left. Each process has its whole grace from
+  other apps, has stopped or was left. An app that an `up` did not reach
+  keeps the dependencies that it started with, beside those of the new
+  plan. Each process has its whole grace from
   its own signal, up to the caller's deadline. The processes of one app stop
   one after another, because the run record does not hold their
   dependencies. When the record cannot be written or a signal cannot be

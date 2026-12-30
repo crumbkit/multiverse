@@ -195,21 +195,25 @@ pub(super) fn stopping_order(record: &RunRecord) -> Vec<AppName> {
 /// does not say which process of an app needs which, and for those of each
 /// app that depends on its app, directly or through other apps, also apps
 /// that the operation does not stop. The record may lack an app in its list,
-/// as in a record of an earlier phase. Nothing says what such an app needs,
-/// so its units and the others wait for each other in the order of `apps`.
-/// A unit waits only for earlier ones, so a cycle in the record keeps no
-/// unit from stopping.
+/// as in a record of an earlier phase, or list one that depends on an app
+/// that it lacks, as after an `up` that failed before it reached that one.
+/// Nothing says all that such an app needs, so its units and the others wait
+/// for each other in the order of `apps`. A unit waits only for earlier ones,
+/// so a cycle in the record keeps no unit from stopping.
 pub(super) fn stops_after(record: Option<&RunRecord>, apps: &[&AppName]) -> Vec<Vec<usize>> {
     let listed = record.map_or(&[][..], |record| &record.apps);
-    let known = |app: &AppName| listed.iter().any(|entry| &entry.name == app);
+    let needs: Vec<_> = apps.iter().map(|app| needs(listed, app)).collect();
     apps.iter()
+        .zip(&needs)
         .enumerate()
-        .map(|(at, app)| {
+        .map(|(at, (app, own))| {
             apps.iter()
+                .zip(&needs)
                 .take(at)
                 .enumerate()
-                .filter(|(_, earlier)| {
-                    *earlier == app || !known(earlier) || !known(app) || needs(listed, earlier, app)
+                .filter(|(_, (earlier, needed))| match (needed, own) {
+                    (Some(needed), Some(_)) => earlier == &app || needed.contains(app),
+                    _ => true,
                 })
                 .map(|(earlier, _)| earlier)
                 .collect()
@@ -217,24 +221,18 @@ pub(super) fn stops_after(record: Option<&RunRecord>, apps: &[&AppName]) -> Vec<
         .collect()
 }
 
-/// Reports whether `app` depends on `other`, directly or through other apps
-/// of `listed`.
-fn needs(listed: &[AppEntry], app: &AppName, other: &AppName) -> bool {
-    let mut seen = BTreeSet::new();
-    let mut queue = vec![app];
+/// Returns the apps that `app` depends on, directly or through other apps of
+/// `listed`, or `None` when `listed` lacks `app` or one of them.
+fn needs<'r>(listed: &'r [AppEntry], app: &AppName) -> Option<BTreeSet<&'r AppName>> {
+    let entry = |name: &AppName| listed.iter().find(|entry| &entry.name == name);
+    let mut found = BTreeSet::new();
+    let mut queue = vec![entry(app)?];
     while let Some(next) = queue.pop() {
-        for depend in listed
-            .iter()
-            .filter(|entry| &entry.name == next)
-            .flat_map(|entry| &entry.depends)
-        {
-            if depend == other {
-                return true;
-            }
-            if seen.insert(depend) {
-                queue.push(depend);
+        for depend in &next.depends {
+            if found.insert(depend) {
+                queue.push(entry(depend)?);
             }
         }
     }
-    false
+    Some(found)
 }
