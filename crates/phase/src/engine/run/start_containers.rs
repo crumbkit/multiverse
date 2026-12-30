@@ -78,8 +78,7 @@ impl<'p> StartingContainers<'p> {
     }
 
     /// Leaves `time`, in which `up` could not look at the app, out of the
-    /// ready timeout and the start grace of the container that the start
-    /// waits for.
+    /// ready timeout of the container that the start waits for.
     pub(super) fn put_off(&mut self, time: Duration) {
         if let Some(start) = &mut self.start {
             start.put_off(time);

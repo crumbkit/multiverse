@@ -17,7 +17,9 @@ impl Op<'_, '_> {
     /// `launched` a process or prepared the app. A container that still has
     /// to be waited for is recorded with its id, so a cancelled or killed
     /// `up` and the next `down` find it, and without its hash, which follows
-    /// once the wait has ended.
+    /// once the wait has ended. A container whose wait a cancel ended never
+    /// gets the hash, so when the stop that follows is cut short, the next
+    /// `up` replaces it.
     pub(super) fn record_containers(
         &mut self,
         starting: &mut StartingContainers<'_>,
@@ -51,8 +53,9 @@ impl Op<'_, '_> {
                 )?;
             }
         }
+        let unended = advanced == Advanced::Waits || self.cancel.is_cancelled();
         for container in started.containers.iter().skip(starting.settled) {
-            if advanced == Advanced::Waits && container.ready.is_none() {
+            if unended && container.ready.is_none() {
                 if launched {
                     self.journal
                         .container_waits(app, &container.process, &container.id)?;

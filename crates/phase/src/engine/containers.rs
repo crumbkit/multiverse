@@ -181,7 +181,7 @@ pub(crate) trait ContainersStart {
     fn unreached(&self) -> usize;
 
     /// Leaves `time`, in which the caller could not look at the waiting
-    /// container, out of its ready timeout and its start grace.
+    /// container, out of its ready timeout.
     fn put_off(&mut self, time: Duration);
 }
 

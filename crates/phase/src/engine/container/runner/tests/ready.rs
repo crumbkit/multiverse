@@ -49,17 +49,20 @@ fn waiting<'a>(app: &'a AppPlan, read: impl Fn() -> Seen + 'a) -> Waiting<'a> {
 }
 
 #[test]
-fn the_time_that_a_wait_was_put_off_does_not_count_towards_the_start_grace() {
+fn the_start_grace_goes_on_while_a_wait_is_put_off() {
     let app = app(None);
     let mut wait = waiting(&app, || Seen::Running);
     let cancel = Cancel::new();
     assert!(wait.look(&cancel).is_none());
 
-    skip(WAIT * 10);
-    wait.put_off(WAIT * 10);
+    skip(WAIT / 2);
+    wait.put_off(WAIT / 2);
     assert!(wait.look(&cancel).is_none());
 
-    skip(WAIT);
+    // The ready timeout leaves out the longer launch, and the grace ends
+    // during it.
+    skip(WAIT * 10);
+    wait.put_off(WAIT * 10);
     assert!(matches!(wait.look(&cancel), Some(Readiness::Ready)));
 }
 

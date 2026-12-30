@@ -38,7 +38,7 @@
 //! value that is looked at again and again. A look makes at most one attempt
 //! of the probe and never pauses. The launch of another app can block `up`
 //! for minutes, as when Docker pulls an image, and [`Waiting::put_off`]
-//! leaves that time out of the ready timeout and the start grace.
+//! leaves that time out of the ready timeout. The start grace goes on.
 
 use std::time::{Duration, Instant};
 
@@ -142,12 +142,11 @@ impl<'a> Waiting<'a> {
     }
 
     /// Leaves `time`, in which `up` could not look at the container, out of
-    /// its ready timeout and its start grace.
+    /// its ready timeout. The start grace goes on, because the container runs
+    /// meanwhile, and it is ready only once a read of its state that began
+    /// after the grace found it running.
     pub(super) fn put_off(&mut self, time: Duration) {
         self.began += time;
-        if let Awaited::Grace(end) = &mut self.awaited {
-            *end += time;
-        }
     }
 
     /// Looks once at the container, as the module docs say, and returns how

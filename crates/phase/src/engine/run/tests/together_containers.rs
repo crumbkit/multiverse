@@ -160,6 +160,16 @@ fn a_cancel_while_two_containers_wait_stops_both_in_the_reverse_order_of_their_l
     );
 
     assert_eq!(world.stopped_containers(), ["b", "a"]);
+    // When mxv ends during the first stop, the record names both containers
+    // for `down`, and the next `up` accepts neither as ready.
+    let entries = world.containers.entries_at_stop.borrow_mut().take();
+    for app in ["a", "b"] {
+        let entries = entries.as_ref().unwrap();
+        let entry = entries.iter().find(|one| one.app.as_str() == app).unwrap();
+        assert!(entry.id.is_some(), "{entry:?}");
+        assert_eq!(entry.plan_hash, None, "{entry:?}");
+        assert_eq!(entry.ready, None, "{entry:?}");
+    }
     assert_eq!(outcome(&report, "a"), &AppOutcome::Stopped);
     assert_eq!(outcome(&report, "b"), &AppOutcome::Stopped);
     assert_eq!(outcome(&report, "c"), &AppOutcome::NotStarted);

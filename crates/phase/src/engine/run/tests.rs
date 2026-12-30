@@ -525,6 +525,8 @@ struct FakeContainers {
     cancels_at_start: RefCell<Option<(String, Cancel)>>,
     /// How long the wait of each app was put off.
     put_off: RefCell<BTreeMap<String, Duration>>,
+    /// The container entries of the run record at the first stop.
+    entries_at_stop: RefCell<Option<Vec<ContainerEntry>>>,
 }
 
 /// How a fake container start ends after it creates every container.
@@ -817,6 +819,15 @@ impl ContainerRunner for FakeContainers {
         assert_eq!(stop.workspace, &workspace());
         assert!(stop.deadline > now());
         self.stopped.borrow_mut().push(stop.app.to_string());
+        if let Some(state_dir) = &*self.state_dir.borrow() {
+            self.entries_at_stop.borrow_mut().get_or_insert_with(|| {
+                RunStore::new(state_dir)
+                    .read(stop.workspace)
+                    .unwrap()
+                    .unwrap()
+                    .containers
+            });
+        }
         stop.containers
             .iter()
             .rev()
