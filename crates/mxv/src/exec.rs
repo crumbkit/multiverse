@@ -21,6 +21,7 @@ use multiverse::{
     AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart,
 };
 
+use crate::admission::Gate;
 use crate::cli::ExecArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -178,7 +179,12 @@ fn run_in_workspace(
         &workspace,
         &ready.prepared.stopped().unwrap_or_default(),
     );
-    match ready.run(&context, environment, !args.now, Kind::Command)? {
+    match ready.run(
+        &context,
+        environment,
+        Gate::of(true, args.now),
+        Kind::Command,
+    )? {
         (TaskEnd::Exited(end), caught) => Ok((end, caught)),
         (TaskEnd::Unstartable { reason }, _) => {
             Err(ExecFailure::UnstartableInWorkspace { workspace, reason }.into())
@@ -236,6 +242,7 @@ fn run_in_process(
             let start = Start {
                 units: &[process.to_owned()],
                 restart: false,
+                now: false,
             };
             let waits = Waits::refused(
                 &context.runs,

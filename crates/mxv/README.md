@@ -633,10 +633,12 @@ mxv exec --now -- cargo test
 mxv then asks deadband nothing and starts the work at once, and the line that
 mxv prints while it waits names the flag. deadband neither counts nor limits
 that work, and the work gets none of the thread counts below, so a compiler can
-use every core. The builds of one `up` or `restart` still run one after
+use every core. mxv sets `DEADBAND_HELD=1` for the work, also where it sets
+`gate = false`, so a `deadband run`, `mxv run` or `mxv exec` inside it starts at
+once too. The builds of one `up` or `restart` still run one after
 another. In `mxv run`, the flag goes before the task, because every word after
-the task belongs to the task. A coding agent keeps to the queue, and uses
-`--now` only when a person asks for it.
+the task belongs to the task, and in `mxv exec` it goes before `--`. A coding
+agent keeps to the queue, and uses `--now` only when a person asks for it.
 
 `gate = false` beside a `build` says that the build needs no place:
 
@@ -1052,9 +1054,10 @@ checkouts' tasks of that name. A name found nowhere fails with
 Each task takes one place from deadband, as a `build` does, and mxv lowers its
 own priority as the job's lane says, because the process ends with the task.
 `gate = false` opts a declared task out, so it asks deadband nothing and gets
-no job variables, and `mxv run --now TASK` does the same for one run of any
-task. mxv adds `MISE_JOBS=1` beside deadband's variables, so mise
-cannot run several tasks in parallel under one place.
+no job variables. `mxv run --now TASK` starts any task without asking, and gives
+it `DEADBAND_HELD=1` alone, so a job inside it does not wait either. mxv adds
+`MISE_JOBS=1` beside deadband's variables, so mise cannot run several tasks
+in parallel under one place.
 
 A task runs with no sandbox and no time limit, in the workspace's own ports:
 each named port is a variable `MXV_PORT_<NAME>`, in upper case with `-` written
@@ -2078,9 +2081,10 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
     and no units. When a service that the manifest declares is stopped, mxv
     prints one line on standard error that names it and the `mxv up` command
     that starts it. The command has no sandbox and no time limit.
-  - A command with no UNIT takes one place from deadband, and `--now`
-    asks deadband nothing. When mxv already runs inside a deadband job,
-    deadband asks nothing and returns no variables, so
+  - A command with no UNIT takes one place from deadband. With `--now`
+    mxv asks deadband nothing, and a `deadband run`, `mxv run` or `mxv exec`
+    inside the command does not wait either. When mxv already runs inside a
+    deadband job, deadband asks nothing and returns no variables, so
     `deadband run -- mxv exec -- cargo test` holds one place while cargo uses
     every core. Write `mxv exec -- cargo test` and let it take the place.
   - A Ctrl-C at a terminal reaches a command with no UNIT directly, and mxv

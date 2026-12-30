@@ -17,6 +17,8 @@ pub(crate) struct Start<'a> {
     pub(crate) units: &'a [String],
     /// Whether the caller ran `mxv restart`.
     pub(crate) restart: bool,
+    /// Whether the caller gave `--now`.
+    pub(crate) now: bool,
 }
 
 /// A repository that asks for access and gets none, or a workspace whose own
@@ -118,6 +120,7 @@ impl RunFailure {
             declined,
             units: start.units.to_vec(),
             restart: start.restart,
+            now: start.now,
         }
     }
 }

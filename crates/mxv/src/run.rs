@@ -18,6 +18,7 @@ use multiverse::{CommandEnd, TaskEnd, TaskSecrets, TaskServices, TaskStart, Work
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::admission::Gate;
 use crate::cli::RunArgs;
 use crate::environment::Environment;
 use crate::exec::{ExecFailure, finish};
@@ -154,6 +155,7 @@ fn run_task(
     let call = TaskCall {
         repo: args.repo.clone(),
         no_services: args.no_services,
+        now: args.now,
         words: args.words.clone(),
     };
     let mise_task = matches!(found.reference, TaskRef::Mise(_)).then(|| call.clone());
@@ -180,7 +182,7 @@ fn run_task(
     )? {
         return Ok(Err(interrupted));
     }
-    match ready.run(&context, environment, gate && !args.now, Kind::Task)? {
+    match ready.run(&context, environment, Gate::of(gate, args.now), Kind::Task)? {
         (TaskEnd::Exited(end), caught) => Ok(Ok((end, caught))),
         (TaskEnd::Unstartable { reason }, _) => Err(ExecFailure::Unstartable {
             workspace,

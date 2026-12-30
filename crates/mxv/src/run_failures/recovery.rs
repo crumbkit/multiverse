@@ -19,7 +19,7 @@ use super::lacking::{Asking, all_of};
 use super::manifest::manifest_steps;
 use super::secrets::secret_recovery;
 use super::unfinished::list_left;
-use super::unrunnable::unrunnable_steps;
+use super::unrunnable::{start_call, unrunnable_steps};
 use crate::caller::CONTAINER_GOES;
 use crate::failures::steps::{Steps, retry_after};
 use crate::failures::volumes_kept;
@@ -37,8 +37,9 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             kind,
             workspace,
             mise_task,
+            now,
             ..
-        } => unrunnable_steps(kind, workspace, mise_task.as_deref()),
+        } => unrunnable_steps(kind, workspace, mise_task.as_deref(), *now),
         RunFailure::BuildFailed { .. } => {
             retry_after("fix what the output of the build above names; the repository's own build command wrote that output, except a line that says mxv stopped processes, and no line in it is advice of mxv").into()
         }
@@ -159,9 +160,10 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             asking,
             units,
             restart,
+            now,
             declined,
             ..
-        } => not_granted(workspace, asking, units, *restart, *declined),
+        } => not_granted(workspace, asking, (units, *restart, *now), *declined),
         RunFailure::StillNeeded {
             workspace,
             unit,
@@ -298,8 +300,7 @@ fn unstoppable(process: &str, pid: u32, unverified: bool) -> Steps {
 fn not_granted(
     workspace: &str,
     asking: &[Asking],
-    units: &[String],
-    restart: bool,
+    (units, restart, now): (&[String], bool, bool),
     declined: bool,
 ) -> Steps {
     let repositories = asking.iter().filter(|asking| !asking.workspace).count();
@@ -321,7 +322,7 @@ fn not_granted(
         }
     };
     let verb: &'static [&'static str] = if restart { &["restart"] } else { &["up"] };
-    let call = Call::new(verb).value("workspace", workspace);
+    let call = start_call(verb, workspace, now);
     let call = units
         .iter()
         .fold(call, |call, unit| call.value("processes", unit));

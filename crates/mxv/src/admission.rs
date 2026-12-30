@@ -20,8 +20,13 @@
 //!
 //! When every build of a command sets `gate = false`, or the command line
 //! says `--now`, mxv asks the daemon nothing and opens the same
-//! [`Cancelling`] at once. The builds then get no job variables. They run one
+//! [`Cancelling`] at once. The builds then get no thread counts. They run one
 //! after another, so at most one of them uses every core at a time.
+//!
+//! Work under `--now` gets `DEADBAND_HELD=1`, also where it sets
+//! `gate = false`, so a `deadband run`, a `mxv run` or a `mxv exec` inside it
+//! starts at once too. Work that sets `gate = false` without `--now` gets no
+//! job variables, so a `deadband run` inside it asks for its own place.
 //!
 //! `mxv run` does lower its priority, through [`Deadband::for_task`],
 //! because that process ends with its task. A task with `gate = false`,
@@ -51,7 +56,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use deadband::admission::{Admitted, Asked as DeadbandAsked, admit};
-use deadband::environment::Environment as DeadbandEnvironment;
+use deadband::environment::{Environment as DeadbandEnvironment, HELD};
 use multiverse::phase::{Cancel, VariableName};
 use multiverse::{Admission, Asked, BeforeBuilds, Place};
 
@@ -78,6 +83,30 @@ const MISE_JOBS: &str = "MISE_JOBS";
 /// the line as text alone, and no other line that it reports starts so.
 const WAITS: &str = "the job waits ";
 
+/// Whether work asks the daemon for a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// The work waits for a place.
+    Asks,
+    /// The manifest sets `gate = false`, so the work asks nothing.
+    Off,
+    /// The command line says `--now`, so neither the work nor any command
+    /// inside it asks.
+    Now,
+}
+
+impl Gate {
+    /// Returns the gate of work whose manifest sets `gate`, under `--now` when
+    /// `now` is set.
+    pub(crate) const fn of(gate: bool, now: bool) -> Self {
+        match (now, gate) {
+            (true, _) => Self::Now,
+            (false, true) => Self::Asks,
+            (false, false) => Self::Off,
+        }
+    }
+}
+
 /// Waits for a place through the `deadband` library.
 pub(crate) struct Deadband {
     /// The variables of mxv's environment that deadband reads.
@@ -88,7 +117,7 @@ pub(crate) struct Deadband {
     /// Whether a signal reached mxv while a task held its place.
     heard: Arc<AtomicBool>,
     /// Whether mxv asks the daemon for a place.
-    asks: bool,
+    gate: Gate,
     /// Whether mxv lowers its own priority once it has a place.
     lowers: bool,
     /// The kind of work that holds the place, which says which caught
@@ -110,7 +139,7 @@ impl Deadband {
             variables: environment.deadband_variables().clone(),
             building: None,
             heard: Arc::new(AtomicBool::new(false)),
-            asks: true,
+            gate: Gate::Asks,
             lowers: false,
             kind: Kind::Build,
             restart: false,
@@ -125,36 +154,36 @@ impl Deadband {
         self
     }
 
-    /// Returns the admission of [`Deadband::new`], which asks the daemon
-    /// nothing when `asks` is false.
-    pub(crate) const fn asking(mut self, asks: bool) -> Self {
-        self.asks = asks;
+    /// Returns the admission of [`Deadband::new`], which asks the daemon for a
+    /// place as `gate` says.
+    pub(crate) const fn gated(mut self, gate: Gate) -> Self {
+        self.gate = gate;
         self
     }
 
     /// Returns the admission of one `mxv run` task, or of one `mxv exec`
     /// command with no unit, as `kind` says, which lowers mxv's priority
-    /// once it has a place. When `gate` is false it asks the daemon nothing,
-    /// so the task gets no job variables. Only a `SIGTERM` to mxv cancels a
+    /// once it has a place, which it asks for as `gate` says. Only a `SIGTERM` to mxv cancels a
     /// task or a command with a terminal, because the terminal signals
     /// either itself, and every signal that mxv takes cancels one in a
     /// process group of its own, which `own_group` tells, as
     /// [`Kind::Grouped`] says.
     pub(crate) fn for_task(
         environment: &Environment,
-        gate: bool,
+        gate: Gate,
         kind: Kind,
         own_group: bool,
     ) -> Self {
         Self {
-            asks: gate,
+            gate,
             lowers: true,
             kind: kind.in_own_group(own_group),
-            // Every word after the task's name belongs to the task.
+            // Every word after the task's name, or after the `--` of
+            // `mxv exec`, belongs to the work.
             now_goes: if kind == Kind::Task {
                 " before the task's name"
             } else {
-                ""
+                " before `--`"
             },
             ..Self::new(environment)
         }
@@ -183,7 +212,7 @@ impl Deadband {
 
 impl Admission for Deadband {
     fn admit(&mut self, asked: &Asked<'_>) -> Box<dyn Place> {
-        let admitted = (self.asks && asked.needs_place).then(|| self.ask(asked));
+        let admitted = (self.gate == Gate::Asks && asked.needs_place).then(|| self.ask(asked));
         if self.lowers
             && let Some(admitted) = &admitted
         {
@@ -196,7 +225,11 @@ impl Admission for Deadband {
         } else {
             Some((cancelling, Arc::clone(&self.heard)))
         };
-        Box::new(Held { admitted, task })
+        Box::new(Held {
+            admitted,
+            now: self.gate == Gate::Now,
+            task,
+        })
     }
 
     fn output(&self) -> Box<dyn Write + Send> {
@@ -264,6 +297,8 @@ fn socket_path(
 struct Held {
     /// The lease, or `None` for work that asks the daemon nothing.
     admitted: Option<Admitted>,
+    /// Whether the work runs under `--now`.
+    now: bool,
     /// The open work of a task or a command, with the flag that says
     /// whether a signal reached mxv while it ran, or `None` for builds,
     /// whose work [`Deadband`] keeps open.
@@ -272,13 +307,17 @@ struct Held {
 
 impl Place for Held {
     fn variables(&self) -> Vec<(VariableName, String)> {
+        if self.now {
+            let held = HELD.parse().ok().map(|name| (name, "1".to_owned()));
+            return held.into_iter().collect();
+        }
         self.admitted
             .as_ref()
             .map_or_else(Vec::new, |admitted| job_variables(admitted.variables()))
     }
 
     fn end(self: Box<Self>, exit_code: Option<i32>) {
-        let Self { admitted, task } = *self;
+        let Self { admitted, task, .. } = *self;
         if let Some(admitted) = admitted {
             admitted.end(exit_code);
         }

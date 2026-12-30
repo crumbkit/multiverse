@@ -223,7 +223,7 @@ pub(super) fn start(
         }
         .into()),
         UpOutcome::Unrunnable(unrunnable) => {
-            Err(RunFailure::unrunnable(workspace, unrunnable).into())
+            Err(RunFailure::unrunnable_start(workspace, unrunnable, context.now).into())
         }
         UpOutcome::UnknownProcess(process) => {
             Err(RunFailure::UnknownProcess { workspace, process }.into())

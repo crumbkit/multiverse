@@ -12,7 +12,7 @@ use crate::run_failures::{RunFailure, TaskCall};
 
 /// Returns the failure `problem` of a secret of the task `report`, which the
 /// caller ran with the words `words` after its name, and with `--no-services`
-/// when `no_services` is set.
+/// and `--now` when `no_services` is set.
 fn of_task(
     text: &str,
     problem: SecretProblem,
@@ -37,9 +37,11 @@ fn of_task(
             sign_in: sign_in.map(owned),
             still_runs: false,
             restart: false,
+            now: false,
             task: Some(TaskCall {
                 repo: Some(owned("api")),
                 no_services,
+                now: no_services,
                 words: words.collect(),
             }),
         }),
@@ -81,6 +83,7 @@ fn a_task_whose_secret_cannot_be_read_repeats_the_callers_run_and_no_other_one()
         .value("workspace", "triage")
         .value("repo", "api")
         .flag("no_services")
+        .flag("now")
         .value("words", "report")
         .value("words", "--since")
         .value("words", "a week");

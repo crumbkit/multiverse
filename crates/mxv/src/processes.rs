@@ -130,6 +130,7 @@ impl Context {
         Start {
             units: &self.processes,
             restart: self.restart,
+            now: self.now,
         }
     }
 

@@ -249,6 +249,8 @@ pub(crate) enum RunFailure {
         /// other command and a declared task. A mise task receives every
         /// service, and mxv cannot know whether it uses the one at fault.
         mise_task: Option<Box<TaskCall>>,
+        /// Whether the caller gave `--now` to `mxv up` or `mxv restart`.
+        now: bool,
     },
     /// A selected host unit is new or asks for more than the grant of the
     /// workspace's repository, and no person at a terminal granted it, so
@@ -268,6 +270,8 @@ pub(crate) enum RunFailure {
         units: Vec<String>,
         /// Whether the caller ran `mxv restart`.
         restart: bool,
+        /// Whether the caller gave `--now`.
+        now: bool,
     },
     /// `mxv down` kept a named unit running, because running units that it
     /// does not stop depend on it.

@@ -58,6 +58,8 @@ pub(crate) struct TaskCall {
     pub(crate) repo: Option<String>,
     /// Whether the caller gave `--no-services`.
     pub(crate) no_services: bool,
+    /// Whether the caller gave `--now`.
+    pub(crate) now: bool,
     /// The task's name and the words after it, which belong to the task.
     pub(crate) words: Vec<String>,
 }
@@ -65,7 +67,7 @@ pub(crate) struct TaskCall {
 impl TaskCall {
     /// Returns the call that runs the task again in `workspace`, with
     /// `--no-services` when the caller gave it, because a run without the flag
-    /// starts the services.
+    /// starts the services, and with `--now` when the caller gave it.
     pub(super) fn again(&self, workspace: &str) -> Call {
         self.call(workspace, self.no_services)
     }
@@ -79,6 +81,9 @@ impl TaskCall {
         }
         if no_services {
             run = run.flag("no_services");
+        }
+        if self.now {
+            run = run.flag("now");
         }
         let words = self.words.iter();
         words.fold(run, |run, word| run.value("words", word))
@@ -98,11 +103,28 @@ impl TaskCall {
     }
 }
 
+/// Returns the call of `verb`, which is `mxv up` or `mxv restart`, in
+/// `workspace`, with `--now` when `now` says that the caller gave it.
+pub(super) fn start_call(verb: &'static [&'static str], workspace: &str, now: bool) -> Call {
+    let call = Call::new(verb).value("workspace", workspace);
+    if now { call.flag("now") } else { call }
+}
+
 impl RunFailure {
     /// Returns the failure of `unrunnable`, a plan of `workspace` that phase
     /// cannot run.
     pub(crate) fn unrunnable(workspace: String, unrunnable: Unrunnable) -> Self {
         Self::unrunnable_task(workspace, unrunnable, None)
+    }
+
+    /// Returns the failure [`RunFailure::unrunnable`] of a `mxv up` or a
+    /// `mxv restart`, which had `--now` when `now` is set.
+    pub(crate) fn unrunnable_start(workspace: String, unrunnable: Unrunnable, now: bool) -> Self {
+        let mut failure = Self::unrunnable(workspace, unrunnable);
+        if let Self::Unrunnable { now: given, .. } = &mut failure {
+            *given = now;
+        }
+        failure
     }
 
     /// Returns the failure [`RunFailure::unrunnable`] of a `mxv run` of the
@@ -118,6 +140,7 @@ impl RunFailure {
             unit: unrunnable.unit,
             message: unrunnable.message,
             mise_task: task.map(Box::new),
+            now: false,
         }
     }
 }
@@ -125,13 +148,15 @@ impl RunFailure {
 /// Returns the steps of a plan of `workspace` that phase cannot run, by its
 /// `kind`. When this machine cannot start a service and the command was the
 /// `mise_task`, the second step runs the task without its services, before
-/// any step that loses data.
+/// any step that loses data. `now` says that a step that starts units keeps the
+/// `--now` that the caller gave.
 pub(super) fn unrunnable_steps(
     kind: &UnrunnableKind,
     workspace: &str,
     mise_task: Option<&TaskCall>,
+    now: bool,
 ) -> Steps {
-    let mut steps = steps_of(kind, workspace);
+    let mut steps = steps_of(kind, workspace, now);
     let step = mise_task
         .filter(|_| kind.is_of_a_service())
         .and_then(|task| task.without_services(workspace));
@@ -143,7 +168,7 @@ pub(super) fn unrunnable_steps(
 /// `kind`, for any command. A refusal of binds whose needs name repositories
 /// that the workspace has no checkout of adds the repositories with
 /// `mxv add`.
-fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
+fn steps_of(kind: &UnrunnableKind, workspace: &str, now: bool) -> Steps {
     match kind {
         UnrunnableKind::ProvidedUnknown(binds) => binds_steps(
             workspace,
@@ -169,7 +194,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
         UnrunnableKind::ProvidedUnassigned(_) => {
             Recovery::after(
                 CONTAINER_GOES,
-                Then::Run(Call::new(&["up"]).value("workspace", workspace)),
+                Then::Run(start_call(&["up"], workspace, now)),
             )
             .into()
         }
@@ -199,7 +224,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
         UnrunnableKind::ClusterVersion => Steps::from(retry_after(
             "put the PostgreSQL of the major version that made the cluster, which this error names, on PATH",
         ))
-        .or(emptied(workspace, "cluster", "PostgreSQL"))
+        .or(emptied(workspace, now, "cluster", "PostgreSQL"))
         .or(RemoveFlags::default().person(
             workspace,
             "check that you need nothing in the workspace or in its databases",
@@ -207,7 +232,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
         UnrunnableKind::ClusterUnreadable => Steps::from(retry_after(
             "make the cluster's PG_VERSION that this error names readable by this user, or put it back when it is not there",
         ))
-        .or(emptied(workspace, "cluster", "PostgreSQL")),
+        .or(emptied(workspace, now, "cluster", "PostgreSQL")),
         UnrunnableKind::ExtensionMissing => {
             retry_after("install the extension that the message names for that PostgreSQL").into()
         }
@@ -221,7 +246,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
         UnrunnableKind::MysqlDataUnreadable => Steps::from(retry_after(
             "make the directory that this error names readable by this user",
         ))
-        .or(emptied(workspace, "data directory", "MySQL")),
+        .or(emptied(workspace, now, "data directory", "MySQL")),
         UnrunnableKind::TaskSecret { variable, file } => retry_after(format!(
             "declare {variable} with source = \"secret\" in {}, and give it a bind there or a source in `[secrets.{variable}]`",
             file.as_deref().map_or_else(
@@ -239,12 +264,12 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
 /// Returns the step for a person who gives up the databases of `server` in
 /// the workspace `workspace`: its `directory` moves away, and the next start
 /// makes an empty one.
-fn emptied(workspace: &str, directory: &str, server: &str) -> Recovery {
+fn emptied(workspace: &str, now: bool, directory: &str, server: &str) -> Recovery {
     Recovery::after(
         format!(
             "check that you can do without the workspace's {server} databases, stop its units and move the {directory} that this error names away, because the command then makes an empty one, and no app of the workspace finds its data; {CONTAINER_GOES}"
         ),
-        Then::Terminal(Call::new(&["up"]).value("workspace", workspace)),
+        Then::Terminal(start_call(&["up"], workspace, now)),
     )
 }
 

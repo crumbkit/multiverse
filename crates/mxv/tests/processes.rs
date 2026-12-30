@@ -3384,7 +3384,7 @@ fn exec_with_no_unit_takes_one_place_and_no_gate_asks_nothing() {
     ));
     assert_eq!(
         fs::read_to_string(checkout.join("free")).unwrap().trim(),
-        "none"
+        "1"
     );
 
     let held = "echo $DEADBAND_HELD $MISE_JOBS > held";
@@ -3423,27 +3423,59 @@ fn daemon_that_never_grants(socket: &Path) -> Arc<AtomicUsize> {
             let mut stream = stream.unwrap();
             counted.fetch_add(1, Ordering::SeqCst);
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-            let asked: Request = read_line(&mut reader).unwrap().unwrap();
+            // On a busy machine mxv can give up on this thread before it
+            // reads or answers, and then the stream is closed.
+            let Ok(Some(asked)) = read_line::<Request>(&mut reader) else {
+                continue;
+            };
             assert!(matches!(asked, Request::Ask(_)), "{asked:?}");
             let queued = Reply::Queued {
                 ahead: 0,
                 held: None,
                 beats: false,
             };
-            write_line(&mut stream, &queued).unwrap();
-            open.push(stream);
+            if write_line(&mut stream, &queued).is_ok() {
+                open.push(stream);
+            }
         }
     });
     taken
 }
 
+/// Runs mxv with `args` until it says that its job waits, ends it, and returns
+/// that line. mxv starts the work without a place when the daemon's thread does
+/// not answer within 2 seconds, as on a busy machine, and then it runs again.
+fn waiting_line(setup: &Setup, args: &[&str], socket: &Path, wrote: &Path) -> String {
+    use std::io::BufRead as _;
+    for () in waiting() {
+        let mut waits = setup.spawn_with(
+            env!("CARGO_BIN_EXE_mxv"),
+            args,
+            socket,
+            std::process::Stdio::piped(),
+        );
+        let line = std::io::BufReader::new(waits.stderr.take().unwrap())
+            .lines()
+            .map(Result::unwrap)
+            .find(|line| line.contains("the job waits"));
+        if let Some(line) = line {
+            assert!(!wrote.exists(), "mxv did not wait");
+            interrupt(waits.id());
+            waits.wait().unwrap();
+            return line;
+        }
+        waits.wait().unwrap();
+        let _ = fs::remove_file(wrote);
+    }
+    panic!("mxv never said that its job waits");
+}
+
 /// Runs mxv with `gated`, which must wait for a place that no daemon grants
 /// and say `hint` in its waiting line, and checks that it has not written
 /// `file` in the checkout by then. Then runs mxv with `skipping`, which must
-/// write `file` with `none none none`, because the job got no variables, and
-/// ask the daemon nothing.
+/// write `file` with `1 none none`, because the job got `DEADBAND_HELD` and no
+/// thread counts, and ask the daemon nothing.
 fn now_starts_at_once(gated: &[&str], skipping: &[&str], hint: &str, file: &str) {
-    use std::io::BufRead as _;
     let setup = Setup::new();
     let script = format!(
         "echo ${{DEADBAND_HELD:-none}} ${{CARGO_BUILD_JOBS:-none}} ${{MISE_JOBS:-none}} > {file}"
@@ -3457,32 +3489,72 @@ fn now_starts_at_once(gated: &[&str], skipping: &[&str], hint: &str, file: &str)
     let socket = setup.root().join("d.sock");
     let taken = daemon_that_never_grants(&socket);
 
-    let mut waits = setup.spawn_with(
-        env!("CARGO_BIN_EXE_mxv"),
-        gated,
-        &socket,
-        std::process::Stdio::piped(),
-    );
-    let line = std::io::BufReader::new(waits.stderr.take().unwrap())
-        .lines()
-        .map(Result::unwrap)
-        .find(|line| line.contains("the job waits"))
-        .expect("mxv ended without a waiting line");
+    let line = waiting_line(&setup, gated, &socket, &checkout.join(file));
     assert!(line.ends_with(hint), "{line}");
-    assert!(!checkout.join(file).exists(), "mxv did not wait");
-    assert_eq!(taken.load(Ordering::SeqCst), 1);
-    interrupt(waits.id());
-    waits.wait().unwrap();
+    let asked = taken.load(Ordering::SeqCst);
 
     wait_for_exit(setup.spawn_through(env!("CARGO_BIN_EXE_mxv"), skipping, &socket));
 
     let seen = fs::read_to_string(checkout.join(file)).unwrap();
-    assert_eq!(seen.trim(), "none none none");
-    assert_eq!(taken.load(Ordering::SeqCst), 1, "mxv asked the daemon");
+    assert_eq!(seen.trim(), "1 none none");
+    assert_eq!(taken.load(Ordering::SeqCst), asked, "mxv asked the daemon");
     setup.json(&["down", "-w", "triage"]);
 }
 
-/// The end of the waiting line of `mxv up`, `mxv restart` and `mxv exec`.
+#[test]
+fn a_gated_command_inside_work_that_now_started_does_not_ask_for_a_place() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[tasks.inner]\nargv = [\"sh\", \"-c\", \"echo ran > inner\"]\n",
+    );
+    let socket = setup.root().join("d.sock");
+    let taken = daemon_that_never_grants(&socket);
+    let mxv = env!("CARGO_BIN_EXE_mxv");
+    // A command of `mxv exec` receives none of the variables that point mxv at
+    // this test's directories, so `env` sets them for the inner mxv.
+    let root = setup.root();
+    let set = |name: &str, value: &Path| format!("{name}={}", value.display());
+    let variables = [
+        set("XDG_CONFIG_HOME", &root.join("config")),
+        set("XDG_STATE_HOME", &root.join("state")),
+        set("MXV_ROOT", &root.join("workspaces")),
+        set("DEADBAND_SOCKET", &socket),
+    ];
+    let mut args = vec!["exec", "-w", "triage", "--now", "--", "env"];
+    args.extend(variables.iter().map(String::as_str));
+    args.extend([mxv, "run", "-w", "triage", "inner"]);
+
+    wait_for_exit(setup.spawn_through(mxv, &args, &socket));
+
+    assert!(checkout.join("inner").exists());
+    assert_eq!(taken.load(Ordering::SeqCst), 0, "mxv asked the daemon");
+}
+
+#[test]
+fn work_with_gate_false_gets_deadband_held_under_now() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"echo ${DEADBAND_HELD:-none} > built\"]\ngate = false\n\n[tasks.free]\nargv = [\"sh\", \"-c\", \"echo ${DEADBAND_HELD:-none} > free\"]\ngate = false\n",
+    );
+    let socket = setup.root().join("d.sock");
+    let taken = daemon_that_never_grants(&socket);
+    let mxv = env!("CARGO_BIN_EXE_mxv");
+
+    for (args, file) in [
+        (&["up", "-w", "triage", "--now"][..], "built"),
+        (&["run", "-w", "triage", "--now", "free"][..], "free"),
+    ] {
+        wait_for_exit(setup.spawn_through(mxv, args, &socket));
+        let seen = fs::read_to_string(checkout.join(file)).unwrap();
+        assert_eq!(seen.trim(), "1", "{file}");
+    }
+    assert_eq!(taken.load(Ordering::SeqCst), 0, "mxv asked the daemon");
+    setup.json(&["down", "-w", "triage"]);
+}
+
+/// The end of the waiting line of `mxv up` and `mxv restart`.
 const SKIP: &str = "; stop mxv with Ctrl-C and run it again with --now to skip the wait.";
 
 #[test]
@@ -3521,7 +3593,7 @@ fn exec_with_now_starts_its_command_at_once_and_without_it_waits_and_names_the_f
     now_starts_at_once(
         &["exec", "-w", "triage", "--", "sh", "-c", script],
         &["exec", "-w", "triage", "--now", "--", "sh", "-c", script],
-        SKIP,
+        "; stop mxv with Ctrl-C and run it again with --now before `--` to skip the wait.",
         "ran",
     );
 }
