@@ -24,6 +24,8 @@ mod support;
 mod test_docker;
 #[path = "support/ports.rs"]
 mod test_ports;
+#[path = "containers/waiting.rs"]
+mod waiting;
 
 use std::fs;
 use std::io::{Read as _, Write as _};
