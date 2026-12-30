@@ -11,7 +11,6 @@ use crate::archive::{
 };
 use crate::error::Error;
 use crate::name::WorkspaceName;
-use crate::record::Workspace;
 use crate::runs::{DownOutcome, DownResult, Needed, Volumes, WorkspaceLock};
 use crate::workspaces::Mode;
 #[cfg(doc)]
@@ -126,8 +125,8 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             return Ok(Archived::Changed);
         }
         confirmed.earlier = plan.earlier;
-        if let Some(change) = self.changed_since_merged(&workspace, asked)? {
-            return Ok(Archived::ChangedSinceMerged(change));
+        if let Some(changed) = self.changed_since_merged(&workspace, asked, &[])? {
+            return Ok(changed);
         }
         let running = self.runs.running(&workspace)?;
         if running.iter().any(|unit| !asked.units.contains(unit)) {
@@ -156,8 +155,8 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if let Some(reason) = (self.in_use)(&workspace)? {
             return Ok(Archived::InUse(reason));
         }
-        if let Some(change) = self.changed_since_merged(&workspace, asked)? {
-            return Ok(Archived::ChangedSinceMerged(change));
+        if let Some(changed) = self.changed_since_merged(&workspace, asked, &running)? {
+            return Ok(changed);
         }
         let (mut archive, removal, disposable, late) =
             match self.workspaces.archive(self.archives, confirmed)? {
@@ -180,20 +179,6 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             earlier,
             finished: FinishDone { archive, finish },
         })))
-    }
-
-    /// Returns what changed in `workspace` since the check that found its
-    /// change merged, or `None` when nothing did or when `asked` names no
-    /// such check.
-    fn changed_since_merged(
-        &self,
-        workspace: &Workspace,
-        asked: &VolumesAsked,
-    ) -> Result<Option<String>, Error> {
-        match &asked.merged {
-            Some(tips) => self.workspaces.changed_since(workspace, tips),
-            None => Ok(None),
-        }
     }
 
     /// Abandons the archive of `name` that [`Workspaces::archive`] refused,

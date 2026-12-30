@@ -21,10 +21,17 @@ pub struct MergeTips {
     heads: BTreeMap<String, Head>,
 }
 
+impl MergeTips {
+    /// Reports whether the checkout in `folder` had checked out what `head`
+    /// says.
+    pub(super) fn holds(&self, folder: &str, head: &Head) -> bool {
+        self.heads.get(folder) == Some(head)
+    }
+}
+
 impl<B: Backend> Workspaces<B> {
     /// Returns what each checkout of `workspace` has checked out. A caller
-    /// reads it before [`Workspaces::merge_verdict`] and gives it to the
-    /// archive with
+    /// gives it to [`Workspaces::merge_verdict`] and then to the archive with
     /// [`VolumesAsked::while_merged`](crate::VolumesAsked::while_merged), so
     /// that a commit made during or after the check keeps the workspace.
     ///
@@ -62,7 +69,7 @@ impl<B: Backend> Workspaces<B> {
         }
         for checkout in &workspace.checkouts {
             let folder = in_quotes(&checkout.name);
-            if tips.heads.get(&checkout.name) != Some(&self.backend.head(&checkout.path)?) {
+            if !tips.holds(&checkout.name, &self.backend.head(&checkout.path)?) {
                 return Ok(Some(format!(
                     "the checkout {folder} has another commit or branch checked out"
                 )));

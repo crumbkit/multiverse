@@ -156,10 +156,15 @@ pub(crate) fn archive_while_merged(
         }
         Archived::Refused(refusal) => return Err(refused.refused(refusal)),
         Archived::Changed => return Err(changed(&name, given).into()),
-        Archived::ChangedSinceMerged(change) => {
-            return Ok(Ended::Kept(format!(
-                "it changed after mxv checked that it merged: {change}"
-            )));
+        Archived::ChangedSinceMerged { change, stopped } => {
+            let mut reason = format!("it changed after mxv checked that it merged: {change}");
+            if !stopped.is_empty() {
+                let units = stopped.join(", ");
+                reason.push_str(&format!(
+                    "; mxv found this after it stopped the units {units}, which stay stopped"
+                ));
+            }
+            return Ok(Ended::Kept(reason));
         }
         Archived::InUse(reason) => {
             return Err(ArchiveFailure::InUse {

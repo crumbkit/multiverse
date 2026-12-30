@@ -4535,7 +4535,10 @@ archive did:
 
 - A workspace that changed since its decision began stays, and the row's reason
   names the checkout and what changed. When a unit changed it while the archive
-  stopped the units, they stay stopped.
+  stopped the units, they stay stopped, and the reason names them. A new branch
+  that is not checked out, a new tag and an ignored file outside the disposable
+  directories do not keep the workspace. The archive holds them, and `mxv
+  restore NAME` brings them back.
 - A change made while the archive already deletes the checkouts goes into the
   archive's work-in-progress commits, or ends the archive. The row's
   `uncommitted` lists the checkouts that hold such work, the sweep prints a

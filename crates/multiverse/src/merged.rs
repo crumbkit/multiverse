@@ -197,7 +197,10 @@ pub enum Verdict {
 impl<B: Backend> Workspaces<B> {
     /// Decides whether the change of `workspace` has merged, fetching
     /// origin into each checkout that holds commits of its own and asking
-    /// `pulls` about a branch that origin's base does not hold.
+    /// `pulls` about a branch that origin's base does not hold. It decides
+    /// about the commits of `tips`, which [`Workspaces::merge_tips`] read
+    /// before, and keeps a workspace of which a checkout has another branch or
+    /// commit checked out, because the archive compares with `tips` too.
     ///
     /// # Errors
     ///
@@ -205,6 +208,7 @@ impl<B: Backend> Workspaces<B> {
     pub fn merge_verdict(
         &self,
         workspace: &Workspace,
+        tips: &MergeTips,
         pulls: &dyn PullRequests,
     ) -> Result<Verdict, Error> {
         if workspace.state() != WorkspaceState::Live {
@@ -214,6 +218,12 @@ impl<B: Backend> Workspaces<B> {
         for checkout in &workspace.checkouts {
             let folder = &checkout.name;
             let head = self.backend.head(&checkout.path)?;
+            if !tips.holds(folder, &head) {
+                return Ok(Verdict::Kept(format!(
+                    "the checkout {folder} got another commit or branch checked out while mxv checked it",
+                    folder = in_quotes(&folder)
+                )));
+            }
             let (Some(commit), Some(branch)) = (head.commit, head.branch) else {
                 return Ok(Verdict::Kept(format!(
                     "the checkout {folder} has no branch or no commit checked out",
@@ -242,16 +252,16 @@ impl<B: Backend> Workspaces<B> {
                     folder = in_quotes(&folder)
                 )));
             }
-            let unmerged = self
-                .backend
-                .unmerged_commits(&checkout.path, "HEAD", &checkout.base)?;
+            let unmerged =
+                self.backend
+                    .unmerged_commits(&checkout.path, &commit, &checkout.base)?;
             // A branch that origin's base holds counts as merged only when
             // origin also held the branch under its own name, so a branch
             // that nobody published and that only moved along its base,
             // such as after `git pull`, is not taken for finished work.
             let published = self.backend.unmerged_commits(
                 &checkout.path,
-                "HEAD",
+                &commit,
                 &format!("refs/remotes/origin/{branch}"),
             )? == Some(0);
             if !(unmerged == Some(0) && published) {

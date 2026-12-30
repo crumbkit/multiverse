@@ -178,14 +178,17 @@ pub(crate) fn verdict(
     github: &GitHub,
     workspace: &Workspace,
 ) -> Decision {
-    let tips = workspaces.merge_tips(workspace);
-    let decision = match workspaces.merge_verdict(workspace, github) {
-        Ok(Verdict::Merged) => tips.map(Decision::Merged),
-        Ok(Verdict::Kept(reason)) => Ok(Decision::Kept(reason)),
-        Ok(Verdict::Unchecked(reason)) => Ok(Decision::Unchecked(reason)),
-        Err(error) => Err(error),
-    };
-    decision.unwrap_or_else(|error| Decision::Unchecked(format!("mxv could not read it: {error}")))
+    workspaces
+        .merge_tips(workspace)
+        .and_then(|tips| {
+            let verdict = workspaces.merge_verdict(workspace, &tips, github)?;
+            Ok(match verdict {
+                Verdict::Merged => Decision::Merged(tips),
+                Verdict::Kept(reason) => Decision::Kept(reason),
+                Verdict::Unchecked(reason) => Decision::Unchecked(reason),
+            })
+        })
+        .unwrap_or_else(|error| Decision::Unchecked(format!("mxv could not read it: {error}")))
 }
 
 /// Returns each live workspace with whether its change has merged. It

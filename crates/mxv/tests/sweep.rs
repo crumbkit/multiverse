@@ -11,6 +11,12 @@
 
 #[path = "sweep/changed_meanwhile.rs"]
 mod changed_meanwhile;
+#[path = "support/grants.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests grant before one `mxv up`, and the helper also grants before each verb"
+)]
+mod grants;
 #[path = "support/held_lock.rs"]
 #[expect(
     dead_code,

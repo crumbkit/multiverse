@@ -264,10 +264,17 @@ pub enum Archived {
     /// to another workspace, and nothing was stopped or deleted.
     Changed,
     /// The workspace changed after the check that found its change merged
-    /// began, as [`VolumesAsked::while_merged`] says, in the way that the
-    /// text names. No checkout was deleted. The units stay stopped when the
-    /// change came after their stop.
-    ChangedSinceMerged(String),
+    /// began, as [`VolumesAsked::while_merged`] says. No checkout was
+    /// deleted. The archive compares twice. When the first comparison finds
+    /// the change, nothing was stopped or moved. When only the second one
+    /// does, the units are stopped, and the finished archive of an earlier
+    /// workspace of the name may already have its dated name, which it keeps.
+    ChangedSinceMerged {
+        /// What changed, such as that a checkout has uncommitted changes.
+        change: String,
+        /// The units that the archive stopped before it found the change.
+        stopped: Vec<String>,
+    },
     /// A process outside phase works in the workspace for the reason given,
     /// so the archive stopped after it stopped the units.
     InUse(String),
