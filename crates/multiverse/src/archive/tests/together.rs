@@ -285,16 +285,16 @@ fn a_commit_between_the_two_snapshots_of_the_second_checkout_refuses() {
     );
 }
 
-/// Archives the worktree `app` with `before_read` before each read, where
-/// `before_read` or the hook of the test makes the commit that `LATE` names,
-/// and expects a refusal that leaves the worktree in its place. A rerun then
-/// keeps the commit, which only the reflog of the worktree's `HEAD` holds.
-fn detached_commit_refuses(
-    late: &Mutex<Option<String>>,
+/// Archives the worktree `app`, which `prepare` changes first, with
+/// `before_read` before each read and the hook of the test at each step, and returns the refusal that this expects.
+/// The worktree is in its place again.
+fn worktree_refusal(
+    prepare: fn(&Path),
     before_read: fn(&str, &Path) -> Option<Error>,
-) {
+) -> (Setup, String) {
     let setup = setup(Kind::Worktree);
     setup.create();
+    prepare(&setup.checkout());
     let mut backend = Scripted::plain();
     backend.before_read = before_read;
     let mut workspaces = Workspaces::new(Store::new(setup.base.join("state")), backend);
@@ -302,12 +302,24 @@ fn detached_commit_refuses(
     let plan = setup.plan(ArchiveOptions::default());
     let outcome = workspaces.archive(&setup.archives, plan).unwrap();
     clear_hook();
-    let commit = late.lock().unwrap().clone().expect("the commit was made");
     let ArchiveOutcome::Refused(refusal) = outcome else {
         panic!("{outcome:?}");
     };
-    let refusal = format!("{refusal:?}");
-    let new = format!("new detached commit: \\\"{commit}");
+    assert!(setup.checkout().is_dir(), "the worktree is in its place");
+    (setup, format!("{refusal:?}"))
+}
+
+/// Expects a refusal that names, after `said`, the commit in `late`, which
+/// `before_read` or the hook of the test makes. A rerun then keeps the commit,
+/// which only the reflog of the worktree's `HEAD` holds.
+fn late_commit_refuses(
+    late: &Mutex<Option<String>>,
+    said: &str,
+    before_read: fn(&str, &Path) -> Option<Error>,
+) {
+    let (setup, refusal) = worktree_refusal(|_| {}, before_read);
+    let commit = late.lock().unwrap().clone().expect("the commit was made");
+    let new = format!("{said}: \\\"{commit}");
     assert!(refusal.contains(&new), "{refusal}");
     git(&setup.checkout(), &["switch", "--quiet", "triage"]);
     let archive = setup.archive();
@@ -320,7 +332,7 @@ fn a_detached_commit_made_once_the_last_plan_has_read_the_reflog_refuses() {
     static CONCEALED: Mutex<usize> = Mutex::new(0);
     static ENDED: Mutex<bool> = Mutex::new(false);
     static AGAIN: Condvar = Condvar::new();
-    detached_commit_refuses(&LATE, |read, checkout| {
+    late_commit_refuses(&LATE, "new detached commit", |read, checkout| {
         if read == "orphans ended" {
             *ENDED.lock().unwrap() = true;
             AGAIN.notify_all();
@@ -354,7 +366,7 @@ fn a_detached_commit_made_before_a_worktree_moves_refuses() {
         }
         Ok(())
     });
-    detached_commit_refuses(&LATE, |_, checkout| {
+    late_commit_refuses(&LATE, "new detached commit", |_, checkout| {
         CHECKOUT
             .lock()
             .unwrap()
@@ -364,10 +376,10 @@ fn a_detached_commit_made_before_a_worktree_moves_refuses() {
 }
 
 #[test]
-fn a_commit_on_a_head_that_stays_detached_is_seen_by_the_last_read_of_git() {
+fn a_commit_on_a_head_that_stays_detached_refuses() {
     static LATE: Mutex<Option<String>> = Mutex::new(None);
     static READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    detached_commit_refuses(&LATE, |read, checkout| {
+    late_commit_refuses(&LATE, "new detached commit", |read, checkout| {
         if is_held(checkout) {
             READS.lock().unwrap().push(read.to_owned());
             if read == "detached_commits" {
@@ -378,11 +390,55 @@ fn a_commit_on_a_head_that_stays_detached_is_seen_by_the_last_read_of_git() {
         }
         None
     });
-    let reads = READS.lock().unwrap();
-    assert!(
-        reads.ends_with(&["refs_under", "wip_trees", "detached_commits"].map(str::to_owned)),
-        "{reads:?}"
+    let mut reads = READS.lock().unwrap().clone();
+    // These two overlap.
+    reads[1..3].sort();
+    // Only short reads follow the one of the uncommitted work.
+    assert_eq!(
+        reads,
+        [
+            "detached_commits",
+            "changes",
+            "head",
+            "concealed",
+            "refs_under",
+            "wip_trees",
+            "head_reflog"
+        ]
     );
+}
+
+#[test]
+fn a_commit_made_once_the_uncommitted_work_is_read_refuses() {
+    static LATE: Mutex<Option<String>> = Mutex::new(None);
+    late_commit_refuses(
+        &LATE,
+        "new commit in the reflog of HEAD",
+        |read, checkout| {
+            if is_held(checkout) && read == "head_reflog" {
+                *LATE.lock().unwrap() = Some(leave_detached_commit(checkout));
+            }
+            None
+        },
+    );
+}
+
+#[test]
+fn an_edit_made_while_the_detached_commits_are_read_refuses() {
+    let (setup, refusal) = worktree_refusal(leave_uncommitted_work, |read, checkout| {
+        if is_held(checkout) && read == "detached_commits" {
+            write(checkout.join("edited.txt"), "edited again\n");
+        }
+        None
+    });
+    assert!(
+        refusal.contains("the uncommitted work changed"),
+        "{refusal}"
+    );
+    let edited = setup.checkout().join("edited.txt");
+    setup.archive();
+    setup.restore();
+    assert_eq!(fs::read_to_string(edited).unwrap(), "edited again\n");
 }
 
 #[test]

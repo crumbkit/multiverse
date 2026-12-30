@@ -64,4 +64,13 @@ pub trait FindsRewritten {
     ///
     /// Returns the failure of a listing.
     fn detached_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error>;
+
+    /// Returns each commit that the reflog of the `HEAD` of `checkout` names,
+    /// the newest first, with one short command. A commit made since an
+    /// earlier read is new in it, also when a branch holds the commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the listing.
+    fn head_reflog(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 }

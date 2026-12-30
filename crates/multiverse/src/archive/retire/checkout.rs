@@ -157,19 +157,26 @@ impl<B: Backend> Workspaces<B> {
         (self.checkpoint)(&format!("before-move:{}", checkout.name))?;
         store::move_aside(&checkout.path, &held)?;
         (self.checkpoint)(&format!("moved:{}", checkout.name))?;
-        // What a restore would not bring back is read first, because the
-        // snapshot of the contents then shows a change made meanwhile.
+        // The detached commits are read first, because this can need seconds
+        // and an edit made meanwhile must be in every later read. What a
+        // restore would not bring back is next, because the snapshot of the
+        // contents then shows a change made meanwhile.
+        let kind = removal.workspace.kind;
         let compared = self
-            .not_restored(retiring.archives, planned, &held, retiring.left_out)
-            .and_then(|now| {
-                let kind = removal.workspace.kind;
+            .detached(kind, &held)
+            .and_then(|detached| {
+                let now =
+                    self.not_restored(retiring.archives, planned, &held, retiring.left_out)?;
+                Ok((detached, now))
+            })
+            .and_then(|(detached, now)| {
                 let moved = self.snapshot(
                     kind,
                     &held,
                     planned,
                     retiring.left_out,
                     index,
-                    Order::InTurn,
+                    Order::InTurn(detached),
                 )?;
                 let mut differences = admitted.differences(&moved);
                 differences.extend(self.kept_work_differences(&held, archived, &moved)?);

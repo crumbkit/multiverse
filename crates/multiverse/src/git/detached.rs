@@ -32,12 +32,26 @@ impl FindsRewritten for Git {
     fn detached_commits(&self, dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
         detached_commits(dir, host)
     }
+
+    fn head_reflog(&self, dir: &Path) -> Result<Vec<String>, Error> {
+        reflog(dir, &["HEAD".to_owned()])
+    }
 }
 
 /// How far before the oldest detached commit [`detached_commits`] looks for
 /// a copy of it, in seconds, so a clock that was a little wrong when the
 /// copy was made does not hide it.
 const COPY_MARGIN: i64 = 24 * 60 * 60;
+
+/// Returns the commit of each entry in the reflogs of `refs` in the git
+/// directory `dir`.
+fn reflog(dir: &Path, refs: &[String]) -> Result<Vec<String>, Error> {
+    let mut args: Vec<String> = ["log", "-g", "--format=%H"].map(str::to_owned).to_vec();
+    args.extend(refs.iter().cloned());
+    args.push("--".to_owned());
+    let logged = run_ok(dir, &args, "log -g", LOCAL_DEADLINE)?;
+    Ok(lines(&logged))
+}
 
 /// Returns the commits made on a detached `HEAD` in the git directory
 /// `dir` that nothing else holds, which deleting the clone loses and git
@@ -60,19 +74,12 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
         LOCAL_DEADLINE,
     )?;
     let branches = lines(&branches);
-    let reflog = |refs: &[String]| -> Result<Vec<String>, Error> {
-        let mut args: Vec<String> = ["log", "-g", "--format=%H"].map(str::to_owned).to_vec();
-        args.extend(refs.iter().cloned());
-        args.push("--".to_owned());
-        let logged = run_ok(dir, &args, "log -g", LOCAL_DEADLINE)?;
-        Ok(lines(&logged))
-    };
     let on_branches = if branches.is_empty() {
         Vec::new()
     } else {
-        reflog(&branches)?
+        reflog(dir, &branches)?
     };
-    let mut only_head: Vec<String> = reflog(&["HEAD".to_owned()])?
+    let mut only_head: Vec<String> = reflog(dir, &["HEAD".to_owned()])?
         .into_iter()
         .filter(|commit| !on_branches.contains(commit))
         .collect();

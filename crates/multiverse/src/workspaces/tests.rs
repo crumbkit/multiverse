@@ -874,6 +874,13 @@ impl crate::backend::FindsRewritten for Scripted {
         }
         Git.detached_commits(checkout, host)
     }
+
+    fn head_reflog(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+        if let Some(error) = (self.before_read)("head_reflog", checkout) {
+            return Err(error);
+        }
+        Git.head_reflog(checkout)
+    }
 }
 
 impl ListsCheckouts for Scripted {
