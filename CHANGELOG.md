@@ -5,6 +5,14 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- The default text tables of mxv leave out a column that is empty in every row,
+  such as `PORTS` when no workspace has a port. `--json` and `--fields` still
+  hold it.
+- At a terminal that allows colour, mxv prints the problem of a row and the
+  `error:` label of a failure in bold red, and the commands to run next in bold.
+
 ## [0.29.0] - 2026-12-30
 
 ### Added
