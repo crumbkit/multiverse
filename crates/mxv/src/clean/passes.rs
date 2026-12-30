@@ -10,6 +10,7 @@ use multiverse::{Git, Workspaces};
 
 use super::archiving::{self, Why};
 use super::candidate::{Candidate, Holder, clean_one, measure, picked, within_limit_reason};
+use super::measuring::{self, measured};
 use super::repair::{self, Repairs};
 use super::row::{CleanRow, CleanState, from_manifest, skipped_reason};
 use super::selected::selected;
@@ -73,23 +74,17 @@ pub(super) fn plan(
         Repairs::default()
     };
     let table = multiverse::process_table().map_err(MxvFailure::from)?;
-    let mut keys = Vec::new();
-    let mut entries = Vec::new();
-    for (key, found) in selected(&workspaces, selection.names)? {
-        // The repair pass finishes this workspace's archive, which leaves
-        // no workspace to clean.
-        if repairs.finishes(&key) {
-            continue;
-        }
-        keys.push(key);
-        let mut entry = found
-            .and_then(|workspace| measure(environment, &workspaces, workspace, &table, now, idle));
-        if let Some(holder) = selection.hold
-            && let Ok(candidate) = &mut entry
-        {
+    let mut found = selected(&workspaces, selection.names)?;
+    // The repair pass finishes the archive of such a workspace, which leaves
+    // no workspace to clean.
+    found.retain(|(key, _)| !repairs.finishes(key));
+    let (keys, mut entries) = measured(found, measuring::at_once(), |workspace| {
+        measure(environment, &workspaces, workspace, &table, now, idle)
+    });
+    if let Some(holder) = selection.hold {
+        for candidate in entries.iter_mut().flatten() {
             candidate.hold_manifest_paths(holder);
         }
-        entries.push(entry);
     }
     let total = entries.iter().flatten().fold(0_u64, |sum, candidate| {
         sum.saturating_add(candidate.disposable)

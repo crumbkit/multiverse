@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::{
-    BoardMount, GitHub, PullRequestAnswer, PullRequests, Unchecked, Verdict, answer,
+    BoardMount, GitHub, MergeTips, PullRequestAnswer, PullRequests, Unchecked, Verdict, answer,
     update_board_mount,
 };
 use crate::git::Git;
@@ -64,6 +64,10 @@ impl PullRequests for Answers {
     }
 }
 
+fn tips(setup: &Setup, workspace: &Workspace) -> MergeTips {
+    setup.workspaces.merge_tips(workspace).unwrap()
+}
+
 fn verdict(setup: &Setup, workspace: &Workspace, pulls: bool) -> Verdict {
     let answer = if pulls {
         PullRequestAnswer::Merged
@@ -72,7 +76,7 @@ fn verdict(setup: &Setup, workspace: &Workspace, pulls: bool) -> Verdict {
     };
     setup
         .workspaces
-        .merge_verdict(workspace, &Answers(answer))
+        .merge_verdict(workspace, &tips(setup, workspace), &Answers(answer))
         .unwrap()
 }
 
@@ -173,7 +177,7 @@ fn the_pull_request_source_is_asked_about_the_base_branch_by_its_name() {
     commit(checkout, "notes.md", "draft");
     let verdict = setup
         .workspaces
-        .merge_verdict(&workspace, &MergedIntoMain)
+        .merge_verdict(&workspace, &tips(&setup, &workspace), &MergedIntoMain)
         .unwrap();
     assert_eq!(verdict, Verdict::Merged);
 }
@@ -188,6 +192,7 @@ fn a_source_that_cannot_answer_gives_an_unchecked_verdict_that_names_the_cause()
         .workspaces
         .merge_verdict(
             &workspace,
+            &tips(&setup, &workspace),
             &Answers(PullRequestAnswer::Unknown(Unchecked::Failed)),
         )
         .unwrap();
@@ -377,4 +382,49 @@ fn github_runs_the_gh_of_an_absolute_path_entry_in_the_checkout_with_only_absolu
     )]
     let ran = std::fs::read_to_string(&log).unwrap();
     assert_eq!(ran, format!("{} {}\n", checkout.display(), bin.display()));
+}
+
+/// A source that switches the checkout in `0` to `main` when it is asked, as
+/// a person can while `gh` runs, and answers that the branch merged.
+struct SwitchesAway(PathBuf);
+
+impl PullRequests for SwitchesAway {
+    fn merged(&self, _: &Path, _: &str, _: &str, _: &str) -> PullRequestAnswer {
+        git(&self.0, &["checkout", "--quiet", "--detach", "origin/main"]);
+        git(&self.0, &["checkout", "--quiet", "-B", "main"]);
+        PullRequestAnswer::Merged
+    }
+}
+
+#[test]
+fn a_branch_that_is_switched_away_during_the_check_and_back_after_it_keeps_the_workspace() {
+    let setup = setup();
+    let mut workspace = created(&setup);
+    let first = workspace.checkouts[0].clone();
+    commit(&first.path, "notes.md", "draft");
+    let origin = git(&first.path, &["remote", "get-url", "origin"]);
+    let mut second = first.clone();
+    second.name = "other".to_owned();
+    second.path = workspace.path.join("other");
+    let path = second.path.display().to_string();
+    git(&workspace.path, &["clone", "--quiet", origin.trim(), &path]);
+    second.commit = Some(git(&second.path, &["rev-parse", "HEAD"]).trim().to_owned());
+    git(&second.path, &["checkout", "--quiet", "-b", "unmerged"]);
+    commit(&second.path, "open.md", "open");
+    workspace.checkouts.push(second.clone());
+    let tips = tips(&setup, &workspace);
+
+    let verdict = setup
+        .workspaces
+        .merge_verdict(&workspace, &tips, &SwitchesAway(second.path.clone()))
+        .unwrap();
+    git(&second.path, &["checkout", "--quiet", "unmerged"]);
+
+    // The archive would see no change, so only the check can keep it.
+    let change = setup.workspaces.changed_since(&workspace, &tips).unwrap();
+    assert_eq!(change, None);
+    assert_eq!(
+        kept(&verdict),
+        "the checkout \"other\" got another commit or branch checked out while mxv checked it"
+    );
 }

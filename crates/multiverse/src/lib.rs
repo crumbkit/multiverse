@@ -111,7 +111,7 @@ pub use crate::manifest::{
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{
-    GitHub, HELPER_DEADLINE, PullRequestAnswer, PullRequests, Unchecked, Verdict,
+    GitHub, HELPER_DEADLINE, MergeTips, PullRequestAnswer, PullRequests, Unchecked, Verdict,
     update_board_mount,
 };
 pub use crate::mirror::RepoOrigin;

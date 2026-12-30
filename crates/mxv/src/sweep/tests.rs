@@ -1,8 +1,7 @@
 use clap::CommandFactory as _;
-use multiverse::{Verdict, Workspace};
+use multiverse::{Workspace, WorkspaceKind};
 
 use super::row::{MOST_STEPS, Summary, SweepRow, SweepState, planned_before_new, steps};
-use super::{Verdicts, decide};
 use crate::caller::SWEPT_FIRST;
 use crate::next::tests::lines;
 use crate::question::results_tests::{check_steps, check_text};
@@ -138,40 +137,16 @@ fn a_dry_run_of_new_counts_the_workspaces_that_it_had_no_time_to_check() {
     }
 }
 
-/// Returns the live workspace `name`, which has no checkout. Only a store
-/// moves a workspace on from its first state, so the function reads a record
-/// that says it is live.
-fn live(name: &str) -> Workspace {
+/// Returns the live workspace `name` of clones, which has no checkout. Only a
+/// store moves a workspace on from its first state, so the function reads a
+/// record that says it is live.
+pub(crate) fn live(name: &str) -> Workspace {
     let new = Workspace::new(name.parse().unwrap(), format!("/w/{name}").into(), vec![]);
     let mut record = serde_json::to_value(new).unwrap();
     record["state"] = "live".into();
-    serde_json::from_value(record).unwrap()
-}
-
-#[test]
-fn the_sweep_before_new_starts_no_decision_once_its_time_has_passed() {
-    let workspaces = ["one", "own", "two", "three"].map(live);
-    let decided = std::cell::RefCell::new(Vec::new());
-
-    let Verdicts { found, unchecked } = decide(
-        workspaces.to_vec(),
-        Some("own"),
-        || !decided.borrow().is_empty(),
-        |workspace| {
-            decided.borrow_mut().push(workspace.name.to_string());
-            Verdict::Merged
-        },
-    );
-
-    assert_eq!(*decided.borrow(), ["one"]);
-    assert_eq!(unchecked, 2);
-    let merged: Vec<String> = found
-        .iter()
-        .filter(|(_, verdict)| *verdict == Verdict::Merged)
-        .map(|(workspace, _)| workspace.name.to_string())
-        .collect();
-    assert_eq!(merged, ["one"]);
-    assert_eq!(found.len(), 4);
+    let mut workspace: Workspace = serde_json::from_value(record).unwrap();
+    workspace.kind = WorkspaceKind::Clone;
+    workspace
 }
 
 #[test]

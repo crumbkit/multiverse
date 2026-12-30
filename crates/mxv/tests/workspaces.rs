@@ -2581,7 +2581,7 @@ fn a_remove_during_mxv_new_fails_busy_and_the_new_workspace_is_whole() {
     git(&setup.clone, &["remote", "set-url", "origin", SSH_ORIGIN]);
     let record = root.join("state/mxv/workspaces/triage.json");
 
-    let (creating, removed) = std::thread::scope(|scope| {
+    let (creating, removed, refused) = std::thread::scope(|scope| {
         let creating = scope.spawn(|| {
             Setup::run_json(
                 setup
@@ -2601,14 +2601,37 @@ fn a_remove_during_mxv_new_fails_busy_and_the_new_workspace_is_whole() {
         }
         assert!(record.exists(), "the record is written before the fetch");
         let removed = setup.json(&["remove", "triage", "--yes"]);
+        let refused = [
+            &["cd", "triage"][..],
+            &["cd", "triage", "app"],
+            &["run", "-w", "triage"],
+            &["exec", "-w", "triage", "--", "true"],
+        ]
+        .map(|args| (args, setup.command(args).output().unwrap()));
         drop(released);
-        (creating.join().unwrap(), removed)
+        (creating.join().unwrap(), removed, refused)
     });
 
     let (exit, document) = removed;
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::workspace::busy", "{document}");
+    for (args, output) in refused {
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success(), "{args:?}: {stderr}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            stderr.contains("mxv::workspace::busy"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("run the same command again"),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains("mxv remove"), "{args:?}: {stderr}");
+    }
     let (exit, document) = creating;
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["cd", "triage", "app"]);
     assert_eq!(exit, 0, "{document}");
     assert!(setup.workspace("triage").join("app").is_dir());
     let stored: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();

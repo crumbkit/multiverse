@@ -48,6 +48,7 @@ mod terminal;
 mod testing;
 #[cfg(test)]
 mod tests;
+mod together;
 mod units;
 mod verbs;
 

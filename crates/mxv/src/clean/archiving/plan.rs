@@ -6,7 +6,9 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use crumbkit::Age;
-use multiverse::{ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState, Workspaces};
+use multiverse::{
+    ArchivePlanned, Git, GitHub, MergeTips, Mode, Workspace, WorkspaceState, Workspaces,
+};
 
 use crate::archive::failure::{Asked, Given};
 use crate::archive::{self, ArchiveArgs};
@@ -15,7 +17,7 @@ use crate::clean::candidate::{Candidate, busy};
 use crate::config::ArchiveIdle;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::sweep;
+use crate::sweep::{self, Decision};
 
 /// The idle age after which `mxv clean --all` archives a workspace when
 /// the config file sets no `archive_idle`: 14 days.
@@ -38,8 +40,8 @@ pub(crate) enum Archiving {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::clean) enum Why {
     /// Its change merged into these branches, so it is archived as
-    /// `mxv sweep` archives it.
-    Merged(String),
+    /// `mxv sweep` archives it while it still holds the tips.
+    Merged(String, MergeTips),
     /// Its checkouts are unchanged for `age`, which is longer than
     /// `after`, the `archive_idle`.
     Idle {
@@ -57,15 +59,24 @@ impl Why {
     /// `name` for this reason.
     pub(super) fn args(&self, name: &str) -> ArchiveArgs {
         match self {
-            Self::Merged(_) => ArchiveArgs::unattended(name),
+            Self::Merged(..) => ArchiveArgs::unattended(name),
             Self::Idle { reclaim, .. } => ArchiveArgs::idle(name, *reclaim),
+        }
+    }
+
+    /// Returns what the workspace held when the check that found it merged
+    /// began, or `None` for an idle workspace.
+    pub(super) const fn tips(&self) -> Option<&MergeTips> {
+        match self {
+            Self::Merged(_, tips) => Some(tips),
+            Self::Idle { .. } => None,
         }
     }
 
     /// Returns the first half of a row's reason, such as `idle for 21d`.
     fn short(&self) -> String {
         match self {
-            Self::Merged(bases) => format!("its branch merged into {bases}"),
+            Self::Merged(bases, _) => format!("its branch merged into {bases}"),
             Self::Idle { age, .. } => format!("idle for {}", Age::compact(*age)),
         }
     }
@@ -76,7 +87,7 @@ impl Why {
 impl fmt::Display for Why {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Merged(_) => write!(
+            Self::Merged(..) => write!(
                 formatter,
                 "{}; volumes are deleted, as mxv sweep does",
                 self.short()
@@ -265,6 +276,24 @@ fn bases(candidate: &Candidate) -> String {
     names.join(" and ")
 }
 
+/// Returns what `verdict` says of each live workspace of `entries` that is not
+/// pinned, by its index.
+fn verdicts(
+    entries: &[Result<Candidate, MxvFailure>],
+    verdict: impl Fn(&Workspace) -> Decision + Sync,
+) -> BTreeMap<usize, Decision> {
+    let asked = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| Some((index, &entry.as_ref().ok()?.workspace)))
+        .filter(|(_, workspace)| workspace.state() == WorkspaceState::Live && !workspace.pinned)
+        .collect();
+    sweep::judged(asked, |(_, workspace)| workspace, verdict)
+        .into_iter()
+        .map(|((index, _), verdict)| (index, verdict))
+        .collect()
+}
+
 /// Plans the archive pass over the measured `entries`. Without a need it
 /// archives every merged workspace and every idle one; with a need it
 /// archives only idle ones, those unchanged longest first, until their
@@ -281,6 +310,11 @@ pub(in crate::clean) fn plan(
     }
     let github = (ask.archiving == Archiving::MergedAndIdle)
         .then(|| GitHub::on_path(environment.caller().path_dirs()));
+    let mut verdicts = github.map_or_else(BTreeMap::new, |github| {
+        verdicts(entries, |workspace| {
+            sweep::verdict(workspaces, &github, workspace)
+        })
+    });
     let mut idle: Vec<(usize, &Candidate, Why)> = Vec::new();
     let mut unchecked: Vec<(usize, String)> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -316,17 +350,14 @@ pub(in crate::clean) fn plan(
             }
             continue;
         }
-        let verdict = github
-            .as_ref()
-            .map(|github| sweep::verdict(workspaces, github, &candidate.workspace));
-        match verdict {
-            Some(Verdict::Merged) => {
-                let why = Why::Merged(bases(candidate));
+        match verdicts.remove(&index) {
+            Some(Decision::Merged(tips)) => {
+                let why = Why::Merged(bases(candidate), tips);
                 plan.choose(environment, workspaces, index, candidate, why);
                 continue;
             }
-            Some(Verdict::Unchecked(reason)) => unchecked.push((index, reason)),
-            Some(Verdict::Kept(_)) | None => {}
+            Some(Decision::Unchecked(reason)) => unchecked.push((index, reason)),
+            Some(Decision::Kept(_)) | None => {}
         }
         if let (Some(after), Some(age)) = (idle_after, age) {
             idle.push((
