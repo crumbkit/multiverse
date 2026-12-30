@@ -50,6 +50,22 @@ impl World {
             .clone()
     }
 
+    /// Asserts that at the first stop the record named the container of
+    /// each of `apps` by its id, with no plan hash and no readiness.
+    fn assert_unready_at_stop(&self, apps: &[&str]) {
+        let entries = self.containers.entries_at_stop.borrow();
+        let entries = entries.as_ref().unwrap();
+        for app in apps {
+            let entry = entries
+                .iter()
+                .find(|entry| entry.app.as_str() == *app)
+                .unwrap();
+            assert!(entry.id.is_some(), "{entry:?}");
+            assert_eq!(entry.plan_hash, None, "{entry:?}");
+            assert_eq!(entry.ready, None, "{entry:?}");
+        }
+    }
+
     /// Returns the apps whose containers the runner stopped, in order.
     fn stopped_containers(&self) -> Vec<String> {
         self.containers.stopped.borrow().clone()
@@ -162,17 +178,30 @@ fn a_cancel_while_two_containers_wait_stops_both_in_the_reverse_order_of_their_l
     assert_eq!(world.stopped_containers(), ["b", "a"]);
     // When mxv ends during the first stop, the record names both containers
     // for `down`, and the next `up` accepts neither as ready.
-    let entries = world.containers.entries_at_stop.borrow_mut().take();
-    for app in ["a", "b"] {
-        let entries = entries.as_ref().unwrap();
-        let entry = entries.iter().find(|one| one.app.as_str() == app).unwrap();
-        assert!(entry.id.is_some(), "{entry:?}");
-        assert_eq!(entry.plan_hash, None, "{entry:?}");
-        assert_eq!(entry.ready, None, "{entry:?}");
-    }
+    world.assert_unready_at_stop(&["a", "b"]);
     assert_eq!(outcome(&report, "a"), &AppOutcome::Stopped);
     assert_eq!(outcome(&report, "b"), &AppOutcome::Stopped);
     assert_eq!(outcome(&report, "c"), &AppOutcome::NotStarted);
+    assert_eq!(world.record(), None);
+}
+
+#[test]
+fn a_cancel_during_the_launch_of_a_container_records_it_as_not_ready_and_stops_it() {
+    let world = World::new();
+    let cancel = Cancel::new();
+    // The runner's start of `a` ends in the turn that launched it.
+    *world.containers.cancels_at_start.borrow_mut() = Some(("a".to_owned(), cancel.clone()));
+
+    let report = up_with(
+        &world,
+        &plan(vec![container("a", &[]), container("b", &[])]),
+        &cancel,
+    );
+
+    assert_eq!(world.stopped_containers(), ["a"]);
+    world.assert_unready_at_stop(&["a"]);
+    assert_eq!(outcome(&report, "a"), &AppOutcome::Stopped);
+    assert_eq!(outcome(&report, "b"), &AppOutcome::NotStarted);
     assert_eq!(world.record(), None);
 }
 

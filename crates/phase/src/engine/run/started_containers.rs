@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::engine::containers::Advanced;
 use crate::engine::run::start_containers::StartingContainers;
 use crate::engine::run::starting::AppStep;
 use crate::engine::run::{Begun, Op, StopsByApp};
@@ -14,8 +13,11 @@ use crate::report::{AppOutcome, Note};
 
 impl Op<'_, '_> {
     /// Records what `starting` has started since the last turn, in which it
-    /// `launched` a process or prepared the app. A container that still has
-    /// to be waited for is recorded with its id, so a cancelled or killed
+    /// `launched` a process or prepared the app. `unended` says that the
+    /// wait for a container that is not ready goes on, or that a cancel
+    /// ended it.
+    ///
+    /// Such a container is recorded with its id, so a cancelled or killed
     /// `up` and the next `down` find it, and without its hash, which follows
     /// once the wait has ended. A container whose wait a cancel ended never
     /// gets the hash, so when the stop that follows is cut short, the next
@@ -24,7 +26,7 @@ impl Op<'_, '_> {
         &mut self,
         starting: &mut StartingContainers<'_>,
         launched: bool,
-        advanced: Advanced,
+        unended: bool,
     ) -> Result<(), PhaseError> {
         let app = &starting.app.name;
         let started = &mut starting.started;
@@ -53,7 +55,6 @@ impl Op<'_, '_> {
                 )?;
             }
         }
-        let unended = advanced == Advanced::Waits || self.cancel.is_cancelled();
         for container in started.containers.iter().skip(starting.settled) {
             if unended && container.ready.is_none() {
                 if launched {
@@ -76,9 +77,12 @@ impl Op<'_, '_> {
 
     /// Returns how the app of `starting` ended, whose runner's start has
     /// ended, after stopping its containers when one failed to start.
+    /// `cancelled` says whether the caller had cancelled the operation when
+    /// [`Op::record_containers`] recorded them.
     pub(super) fn end_containers(
         &mut self,
         starting: &mut StartingContainers<'_>,
+        cancelled: bool,
     ) -> Result<AppStep, PhaseError> {
         let app = &starting.app.name;
         let started = std::mem::take(&mut starting.started);
@@ -91,7 +95,7 @@ impl Op<'_, '_> {
         if let Some(error) = started.failure {
             return Ok(AppStep::Done(AppOutcome::errored(&error), notes));
         }
-        if self.cancel.is_cancelled() {
+        if cancelled {
             return Ok(AppStep::Cancelled(notes));
         }
         if started.uncertain.is_some() {

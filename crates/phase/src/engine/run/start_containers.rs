@@ -177,12 +177,16 @@ impl<'e> Op<'e, '_> {
         let unreached = start.unreached();
         let launched = first || unreached != starting.unreached;
         starting.unreached = unreached;
-        self.record_containers(starting, launched, advanced)?;
+        // The flag is read once, so the record and the outcome agree on
+        // whether a cancel ended the wait.
+        let cancelled = self.cancel.is_cancelled();
+        let unended = cancelled || advanced == Advanced::Waits;
+        self.record_containers(starting, launched, unended)?;
         if advanced == Advanced::Waits {
             starting.start = Some(start);
             return Ok(None);
         }
-        self.end_containers(starting).map(Some)
+        self.end_containers(starting, cancelled).map(Some)
     }
 
     /// Returns the runner's start of the processes of `starting` that do
