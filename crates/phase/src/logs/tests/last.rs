@@ -294,3 +294,108 @@ fn a_log_replaced_during_the_first_lines_is_read_to_its_end_before_a_follow_move
         assert!(kept.notes.is_empty());
     }
 }
+
+/// A sink with room for `room` bytes of lines.
+struct Small {
+    /// What it received.
+    kept: Kept,
+    /// The most that the lines may cost.
+    room: usize,
+}
+
+impl LineSink for Small {
+    fn line(&mut self, line: &LogLine<'_>) -> ControlFlow<()> {
+        self.kept.line(line)
+    }
+
+    fn room(&self) -> Option<usize> {
+        Some(self.room)
+    }
+
+    fn note(&mut self, note: LogNote) {
+        assert!(self.kept.lines.is_empty(), "the note comes first");
+        self.kept.note(note);
+    }
+}
+
+/// Returns what a sink with `room` receives of a log that holds `text`. The
+/// process has ended, so a follow ends too.
+fn small(text: &str, lines: usize, follow: bool, room: usize) -> Kept {
+    let state = tempfile::tempdir().unwrap();
+    write_log(state.path(), text);
+    write_record(state.path(), &running(host_at(4242, 2)));
+    let mut sink = Small {
+        kept: Kept::new(usize::MAX),
+        room,
+    };
+    logs(
+        &RunStore::new(state.path()),
+        state.path(),
+        &crate::engine::container::LabelPrefix::mxv(),
+        &workspace(),
+        &last(lines, follow),
+        &mut sink,
+        &FakeProcesses::default(),
+    )
+    .unwrap();
+    sink.kept
+}
+
+#[test]
+fn lines_that_cost_more_than_the_room_are_passed_from_the_newest_after_a_note() {
+    for (text, lines, room, expected) in [
+        ("one\ntwo\nthree\n", 9, 14, &["one", "two", "three"][..]),
+        ("one\ntwo\nthree\n", 9, 13, &["two", "three"]),
+        ("one\ntwo\nthree\n", 2, 10, &["two", "three"]),
+        ("one\ntwo\nthree\n", 9, 9, &["three"]),
+        ("one\ntwo\nthree\n", 9, 0, &["three"]),
+        ("one\ntwo\nab", 9, 7, &["two", "ab"]),
+        ("one\ntwo\nab", 9, 6, &["ab"]),
+        ("", 9, 0, &[]),
+    ] {
+        for follow in [false, true] {
+            let kept = small(text, lines, follow, room);
+            assert_eq!(kept.texts(), expected, "{text:?} {lines} {room} {follow}");
+            let all = text.lines().count().min(lines);
+            let shortened = expected.len() < all;
+            assert_eq!(kept.notes.len(), usize::from(shortened));
+            assert!(kept.notes.iter().all(|note| *note == LogNote::Shortened));
+        }
+    }
+}
+
+#[test]
+fn a_log_much_longer_than_the_room_passes_exactly_the_newest_lines_that_fit() {
+    let text = numbered(600_000);
+    let all: Vec<&str> = text.lines().collect();
+    for room in [100, 100_000, usize::try_from(MOST_FOLLOW_BYTES).unwrap()] {
+        let mut cost = 0;
+        let fit = all
+            .iter()
+            .rev()
+            .take_while(|line| {
+                cost += line.len() + 1;
+                cost <= room
+            })
+            .count();
+        for (lines, shortened) in [(5, false), (usize::MAX, true)] {
+            let kept = small(&text, lines, false, room);
+            let expected = &all[all.len() - fit.min(lines)..];
+            assert!(kept.texts() == expected, "{lines} {room}");
+            assert_eq!(kept.notes.is_empty(), !shortened);
+        }
+    }
+}
+
+#[test]
+fn the_room_never_passes_the_end_of_a_line_that_the_search_did_not_reach_the_start_of() {
+    // Lines that end in `\r\n` cost the least for their bytes.
+    let blank = "\r\n".repeat(3 * 1024 * 1024);
+    let kept = small(&blank, usize::MAX, false, 2 * 1024 * 1024);
+    assert_eq!(kept.lines.len(), 2 * 1024 * 1024);
+    assert_eq!(kept.notes, [LogNote::Shortened]);
+
+    let long = format!("{}\nlast\n", "x".repeat(4 * 1024 * 1024));
+    let kept = small(&long, 2, false, 10);
+    assert_eq!(kept.texts(), ["last"]);
+}

@@ -22,7 +22,8 @@ pub struct LogRequest {
     pub since: Option<Duration>,
     /// How many of the log's last lines `logs` passes before it follows,
     /// or `None` for every line from the log's start. Every line asked for
-    /// is passed, however long the log is. A host process's unfinished last
+    /// is passed, however long the log is, unless the sink's
+    /// [`LineSink::room`] has no room for them all. A host process's unfinished last
     /// line counts as one of them, and a follow, even one with `lines` set
     /// to 0, passes it once it is finished. A line longer than
     /// [`MOST_FOLLOW_BYTES`](crate::host::MOST_FOLLOW_BYTES) is passed in
@@ -57,6 +58,23 @@ pub trait LineSink {
     /// which is how a caller stops following a log.
     fn line(&mut self, line: &LogLine<'_>) -> ControlFlow<()>;
 
+    /// Returns the most that the last lines of a host process's log may cost
+    /// in all, as [`LineSink::cost`] counts, or `None` for no limit. When the
+    /// request's last lines cost more, the sink receives
+    /// [`LogNote::Shortened`] and then only the newest of them that fit, and
+    /// always the last one. A container's lines and the lines of a follow
+    /// are not counted.
+    fn room(&self) -> Option<usize> {
+        None
+    }
+
+    /// Returns what `line` takes of the sink's [`LineSink::room`], which is
+    /// at least the length of its text and one more. A sink that does not
+    /// override it counts exactly that.
+    fn cost(&self, line: &LogLine<'_>) -> usize {
+        line.text.len() + 1
+    }
+
     /// Receives a note about the log that is not a line of it, such as
     /// that its container is gone. A sink that does not override it
     /// ignores notes.
@@ -83,6 +101,9 @@ pub enum LogNote {
     /// Something emptied a host process's log while phase read its last
     /// lines, so it passed only those that it had read by then.
     Emptied,
+    /// The last lines of a host process's log cost more than the sink's
+    /// [`LineSink::room`], so phase passes only the newest of them.
+    Shortened,
 }
 
 impl LogNote {
@@ -100,6 +121,9 @@ impl LogNote {
             }
             Self::Emptied => {
                 "the log was emptied while phase read it, so some of its last lines are missing"
+            }
+            Self::Shortened => {
+                "the last lines asked for take more room than there is, so only the newest of them follow"
             }
         }
     }

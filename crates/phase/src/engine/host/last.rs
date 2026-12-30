@@ -3,26 +3,29 @@
 
 use std::fs::File;
 use std::io;
+use std::ops::Range;
 use std::os::unix::fs::FileExt as _;
 
 /// How many bytes of the log one read of the search takes.
 const BLOCK_BYTES: u64 = 64 * 1024;
 
-/// Returns the offset in `file` at which the last `lines` lines before the
-/// offset `end` start, or 0 when `file` holds fewer. An unfinished last line
-/// counts as one of them, and when `lines` is 0 the offset is that line's
-/// start. Once `cancelled` returns true, the search stops and returns `end`.
+/// Returns the offset in `file` at which the last `lines` lines before
+/// `within.end` start, or `within.start` when they start before it. An
+/// unfinished last line counts as one of them, and when `lines` is 0 the
+/// offset is that line's start. Once `cancelled` returns true, the search
+/// stops and returns `within.end`.
 ///
 /// # Errors
 ///
 /// Returns [`io::ErrorKind::UnexpectedEof`] when `file` has become shorter
-/// than `end`, and any other error of reading it.
+/// than `within.end`, and any other error of reading it.
 pub(super) fn start_of_last(
     file: &File,
     lines: usize,
-    end: u64,
+    within: Range<u64>,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<u64> {
+    let Range { start: floor, end } = within;
     let Some(last) = end.checked_sub(1) else {
         return Ok(0);
     };
@@ -37,11 +40,11 @@ pub(super) fn start_of_last(
     };
     let mut block = Vec::new();
     let mut before = end;
-    while before > 0 {
+    while before > floor {
         if cancelled() {
             return Ok(end);
         }
-        let start = before.saturating_sub(BLOCK_BYTES);
+        let start = before.saturating_sub(BLOCK_BYTES).max(floor);
         block.resize(usize::try_from(before - start).unwrap_or_default(), 0);
         file.read_exact_at(&mut block, start)?;
         let found = block.iter().filter(|byte| **byte == b'\n').count();
@@ -56,5 +59,5 @@ pub(super) fn start_of_last(
         wanted -= found;
         before = start;
     }
-    Ok(0)
+    Ok(floor)
 }

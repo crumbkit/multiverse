@@ -1,0 +1,113 @@
+//! Passes the last lines of a host process's log to a sink, before a follow
+//! passes the later ones.
+
+use std::io;
+
+use super::{LineSink, LogLine, LogNote};
+use crate::engine::host::{LogFollower, MOST_FOLLOW_BYTES};
+
+/// How [`pass_last`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ended {
+    /// It passed every complete line up to the follower's first position,
+    /// and the follower holds the unfinished line after them.
+    Passed,
+    /// The log was emptied before then, which the sink heard.
+    Emptied,
+    /// The sink broke, or the read was cancelled.
+    Stopped,
+}
+
+/// What a sink's room lets through.
+struct Fit {
+    /// What the lines that are not passed yet cost.
+    cost: usize,
+    /// How many of them there are.
+    count: usize,
+}
+
+/// Passes the last `lines` lines before `follower`'s position to `sink`, and
+/// leaves the follower at that position. An unfinished last line counts as
+/// one of them and stays in the follower. When the lines cost more than the
+/// sink has room for, only the newest that fit are passed, and at least the
+/// last one, after [`LogNote::Shortened`]. It holds one read of the log at a
+/// time, whatever the number of lines.
+///
+/// # Errors
+///
+/// Returns the error that kept the log from being read.
+pub(super) fn pass_last(
+    follower: &mut LogFollower,
+    lines: usize,
+    sink: &mut dyn LineSink,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<Ended> {
+    let end = follower.position()?;
+    let room = sink.room();
+    // A line costs at least half its bytes, because one that ends in `\r\n`
+    // loses one of the two. So the first piece of a longer stretch never
+    // fits, and may be the end of a line. The stretch is also longer than
+    // two reads, so that piece is never the only one.
+    let most = room.map(|room| {
+        let room = u64::try_from(room).unwrap_or(u64::MAX);
+        room.max(MOST_FOLLOW_BYTES)
+            .saturating_mul(2)
+            .saturating_add(1)
+    });
+    let Some(start) = follower.back_to_last(lines, most, cancelled)? else {
+        return Ok(emptied(sink));
+    };
+    let mut left = Fit { cost: 0, count: 0 };
+    if room.is_some() {
+        while follower.position()? < end {
+            if cancelled() {
+                return Ok(Ended::Stopped);
+            }
+            let Some(read) = follower.lines_before(end)? else {
+                return Ok(emptied(sink));
+            };
+            for line in &read {
+                left.add(sink, line);
+            }
+        }
+        if let Some(rest) = follower.take_partial() {
+            left.add(sink, &rest);
+        }
+        follower.seek(start)?;
+    }
+    let room = room.unwrap_or(usize::MAX);
+    if left.cost > room && left.count > 1 {
+        sink.note(LogNote::Shortened);
+    }
+    while follower.position()? < end {
+        if cancelled() {
+            return Ok(Ended::Stopped);
+        }
+        let Some(read) = follower.lines_before(end)? else {
+            return Ok(emptied(sink));
+        };
+        for line in &read {
+            if left.cost > room && left.count > 1 {
+                left.cost -= sink.cost(&LogLine::merged(line));
+                left.count -= 1;
+            } else if sink.line(&LogLine::merged(line)).is_break() {
+                return Ok(Ended::Stopped);
+            }
+        }
+    }
+    Ok(Ended::Passed)
+}
+
+impl Fit {
+    /// Adds the line `text`.
+    fn add(&mut self, sink: &dyn LineSink, text: &str) {
+        self.cost = self.cost.saturating_add(sink.cost(&LogLine::merged(text)));
+        self.count += 1;
+    }
+}
+
+/// Tells `sink` that the log was emptied.
+fn emptied(sink: &mut dyn LineSink) -> Ended {
+    sink.note(LogNote::Emptied);
+    Ended::Emptied
+}

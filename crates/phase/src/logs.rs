@@ -19,8 +19,10 @@ use crate::record::process::{self, Identity, Processes};
 use crate::record::run::{EntryState, HostEntry};
 use crate::record::store::{self, RunStore};
 
+mod last;
 mod line;
 
+use last::{Ended, pass_last};
 pub use line::{LineSink, LogLine, LogNote, LogRequest, LogStream};
 
 /// How long [`logs`] waits before it reads a followed log again. A log
@@ -81,8 +83,9 @@ fn last_bytes(path: &Path) -> io::Result<Vec<u8>> {
 
 /// Passes the lines of the log that `request` names to `sink`, from the
 /// log's start, or only its last `request.lines` lines. The lines are read
-/// one part of the log at a time, so their number has no limit. A log that
-/// is emptied before they are all read gives [`LogNote::Emptied`]. With
+/// one part of the log at a time, so only the sink's [`LineSink::room`]
+/// limits them. A log that is emptied before they are all read gives
+/// [`LogNote::Emptied`]. With
 /// `request.follow`, it then passes each new line until the sink breaks,
 /// or until the log is quiet and neither the process nor its keeper runs,
 /// so nothing can write to it any more. A container's log comes from
@@ -171,31 +174,16 @@ pub(crate) fn logs(
         if lines == 0 && !request.follow {
             return Ok(());
         }
-        let end = follower.position().map_err(unreadable)?;
-        let mut whole = follower
-            .back_to_last(lines, &cancelled)
-            .map_err(unreadable)?;
-        while whole && follower.position().map_err(unreadable)? < end {
-            if cancelled() {
-                return Ok(());
-            }
-            let Some(last) = follower.lines_before(end).map_err(unreadable)? else {
-                whole = false;
-                break;
-            };
-            for line in &last {
-                if sink.line(&LogLine::merged(line)).is_break() {
-                    return Ok(());
-                }
-            }
-        }
-        if !whole && lines > 0 {
-            sink.note(LogNote::Emptied);
+        let ended = pass_last(&mut follower, lines, sink, &cancelled).map_err(unreadable)?;
+        if ended == Ended::Stopped {
+            return Ok(());
         }
         // The follower holds the unfinished last line, so a follow passes
         // it once it is finished.
         if !request.follow {
-            if whole && let Some(rest) = follower.take_partial() {
+            if ended == Ended::Passed
+                && let Some(rest) = follower.take_partial()
+            {
                 let _ = sink.line(&LogLine::merged(&rest));
             }
             return Ok(());

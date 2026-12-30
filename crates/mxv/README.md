@@ -2015,11 +2015,17 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   stops the units it had started. From then on, `mxv logs` needs a
   working manifest for that unit until an `mxv up` starts it again.
 - `mxv logs` prints the last 50 lines of a log, or `--lines N`. With `-f`
-  it prints each new line until the process has exited. A line longer than
-  1 MiB comes out in parts. An unfinished last line counts as one of the
-  lines, and `-f` prints it once it is finished, also with `--lines 0`. An
-  unfinished last line longer than 64 KiB loses its start, so `-f`, even
-  with `--lines 0`, starts in the middle of it.
+  it prints each new line until the process has exited. mxv prints at most
+  1 MiB in one run, so the N lines take at most 1 MiB, or 512 KiB with
+  `-f`. When the lines of a host process take more, mxv prints the newest
+  that fit and says so in a `warning:` line on standard error. A
+  container's lines, and the new lines that `-f` prints, stop where the run
+  has printed 1 MiB, and mxv then fails with `mxv::output::over_budget`. A
+  line longer than 1 MiB comes out in parts, which count as one of the N
+  lines. An unfinished last line counts as one of them too, and `-f` prints
+  it once it is finished, also with `--lines 0`. When something empties the
+  log while mxv reads the N lines, mxv prints those that it had read and a
+  `warning:` line on standard error.
 - `mxv exec` runs a one-off command, and exits with the command's exit
   code, or with 128 plus the number of the signal that ended it. The
   command is the words after `--`, which no shell reads, so write

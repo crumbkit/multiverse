@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use std::process::ExitCode;
 
 use crumbkit::Run;
-use multiverse::phase::Cancel;
+use multiverse::phase::{Cancel, LogNote};
 
 use super::manifest::manifest_or_error;
 use super::{LOGS, TOUCH_EVERY, context};
@@ -26,7 +26,12 @@ use crate::signals::{Cancelling, Kind};
 /// which a Ctrl-C at the terminal does not reach, so the read is open work
 /// of mxv's signal module: a signal stops `docker logs` and every process
 /// that it started, and mxv then ends as the signal ends it.
+///
+/// crumbkit ends a stream that passes the run's output budget with a failure.
+/// The last lines keep within it, and within half of it with `--follow`,
+/// which leaves the other half to the later lines.
 pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> ExitCode {
+    let json = output.is_json();
     let mut streaming = match crumbkit::stream(output, LOGS) {
         Ok(streaming) => streaming,
         Err(code) => return code,
@@ -58,6 +63,7 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
             printable(&error.to_string())
         )]);
     }
+    let room = streaming.budget() / if args.follow { 2 } else { 1 };
     let mut pass = |line: String| {
         if streaming.item(&LogLine::new(line)).is_break() {
             ControlFlow::Break(())
@@ -66,9 +72,16 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
         }
     };
     // phase gives each note at most once for a read, and says in it why
-    // the log passed no lines.
-    let mut noted = |note: multiverse::phase::LogNote| {
-        crate::warn(&[format!("`{}`: {note}", args.process)]);
+    // the log passed no lines, or fewer than asked for.
+    let mut noted = |note: LogNote| {
+        let said = if note == LogNote::Shortened {
+            format!(
+                "the last lines asked for do not fit in the {room} bytes that mxv prints of them, so it prints only the newest"
+            )
+        } else {
+            note.to_string()
+        };
+        crate::warn(&[format!("`{}`: {said}", args.process)]);
     };
     let cancel = Cancel::new();
     let reading = Cancelling::open(Kind::Follow, &cancel);
@@ -81,6 +94,8 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
         &mut multiverse::LogOutput {
             pass: &mut pass,
             noted: &mut noted,
+            room,
+            cost: &|text| printed_bytes(text, json),
         },
     );
     // A signal that stopped the read ends mxv here, before anything more is
@@ -99,3 +114,28 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
         Err(error) => streaming.end(Err(MxvFailure::from(error))),
     }
 }
+
+/// The most bytes of a line's JSON document besides the line's own JSON
+/// string.
+const DOCUMENT_BYTES: usize = 64;
+
+/// Returns at least as many bytes as `text` takes when it is printed as a
+/// line of the log, as a JSON document when `json` is set. crumbkit escapes
+/// the characters that no terminal shows.
+fn printed_bytes(text: &str, json: bool) -> usize {
+    let escaped = printable(text).len();
+    if !json {
+        return escaped + 1;
+    }
+    // JSON writes such a character as at most two escapes of 6 bytes, which
+    // add at most twice what the escape in text adds.
+    let added = escaped.saturating_sub(text.len()) * 2;
+    let quoted = text
+        .bytes()
+        .filter(|byte| matches!(byte, b'"' | b'\\'))
+        .count();
+    text.len() + added + quoted + DOCUMENT_BYTES
+}
+
+#[cfg(test)]
+mod tests;

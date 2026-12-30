@@ -117,13 +117,15 @@ impl LogFollower {
     }
 
     /// Moves the follower back from its position to the start of the last
-    /// `lines` lines before it, so that it reads them again. An unfinished
-    /// last line counts as one of them, and the follower moves to its start
-    /// even when `lines` is 0, so it never starts inside a line. The search
-    /// reads the log backwards one block at a time, and stops, leaving the
-    /// follower where it was, once `cancelled` returns true. Returns whether
-    /// the log still held the bytes that the search read, which it does not
-    /// once it has been emptied.
+    /// `lines` lines before it, so that it reads them again, and returns
+    /// where it then is. An unfinished last line counts as one of them, and
+    /// the follower moves to its start even when `lines` is 0, so it never
+    /// starts inside a line. When `most` is given and the lines hold more
+    /// bytes, it moves back only that many, which may be inside a line. The
+    /// search reads the log backwards one block at a time, and stops, leaving
+    /// the follower where it was, once `cancelled` returns true. Returns
+    /// `None` when the log no longer holds the bytes that the search reads,
+    /// because it has been emptied.
     ///
     /// # Errors
     ///
@@ -131,20 +133,36 @@ impl LogFollower {
     pub(crate) fn back_to_last(
         &mut self,
         lines: usize,
+        most: Option<u64>,
         cancelled: &dyn Fn() -> bool,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<u64>> {
         let Some(file) = &mut self.file else {
-            return Ok(true);
+            return Ok(Some(0));
         };
         let end = file.stream_position()?;
-        match start_of_last(file, lines, end, cancelled) {
+        let floor = most.map_or(0, |most| end.saturating_sub(most));
+        match start_of_last(file, lines, floor..end, cancelled) {
             Ok(start) => {
-                file.seek(SeekFrom::Start(start))?;
-                Ok(true)
+                self.seek(start)?;
+                Ok(Some(start))
             }
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Moves the follower to the offset `position` of the open log, holding
+    /// no unfinished line.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of seeking in the open log.
+    pub(crate) fn seek(&mut self, position: u64) -> io::Result<()> {
+        self.partial.clear();
+        if let Some(file) = &mut self.file {
+            file.seek(SeekFrom::Start(position))?;
+        }
+        Ok(())
     }
 
     /// Returns the next complete lines of the open log as
