@@ -25,6 +25,9 @@ use crate::workspaces::{Workspaces, default_branch};
 
 #[cfg(test)]
 mod tests;
+mod tips;
+
+pub use tips::MergeTips;
 
 /// How long `gh` and `board` may run before mxv stops them: 30 seconds.
 pub const HELPER_DEADLINE: Duration = Duration::from_secs(30);

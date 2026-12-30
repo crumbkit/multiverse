@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use crumbkit::Age;
 use multiverse::{
-    ArchivePlanned, Git, GitHub, Mode, Verdict, Workspace, WorkspaceState, Workspaces,
+    ArchivePlanned, Git, GitHub, MergeTips, Mode, Workspace, WorkspaceState, Workspaces,
 };
 
 use crate::archive::failure::{Asked, Given};
@@ -17,7 +17,7 @@ use crate::clean::candidate::{Candidate, busy};
 use crate::config::ArchiveIdle;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::sweep;
+use crate::sweep::{self, Decision};
 
 /// The idle age after which `mxv clean --all` archives a workspace when
 /// the config file sets no `archive_idle`: 14 days.
@@ -40,8 +40,8 @@ pub(crate) enum Archiving {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::clean) enum Why {
     /// Its change merged into these branches, so it is archived as
-    /// `mxv sweep` archives it.
-    Merged(String),
+    /// `mxv sweep` archives it while it still holds the tips.
+    Merged(String, MergeTips),
     /// Its checkouts are unchanged for `age`, which is longer than
     /// `after`, the `archive_idle`.
     Idle {
@@ -59,15 +59,24 @@ impl Why {
     /// `name` for this reason.
     pub(super) fn args(&self, name: &str) -> ArchiveArgs {
         match self {
-            Self::Merged(_) => ArchiveArgs::unattended(name),
+            Self::Merged(..) => ArchiveArgs::unattended(name),
             Self::Idle { reclaim, .. } => ArchiveArgs::idle(name, *reclaim),
+        }
+    }
+
+    /// Returns what the workspace held when the check that found it merged
+    /// began, or `None` for an idle workspace.
+    pub(super) const fn tips(&self) -> Option<&MergeTips> {
+        match self {
+            Self::Merged(_, tips) => Some(tips),
+            Self::Idle { .. } => None,
         }
     }
 
     /// Returns the first half of a row's reason, such as `idle for 21d`.
     fn short(&self) -> String {
         match self {
-            Self::Merged(bases) => format!("its branch merged into {bases}"),
+            Self::Merged(bases, _) => format!("its branch merged into {bases}"),
             Self::Idle { age, .. } => format!("idle for {}", Age::compact(*age)),
         }
     }
@@ -78,7 +87,7 @@ impl Why {
 impl fmt::Display for Why {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Merged(_) => write!(
+            Self::Merged(..) => write!(
                 formatter,
                 "{}; volumes are deleted, as mxv sweep does",
                 self.short()
@@ -271,8 +280,8 @@ fn bases(candidate: &Candidate) -> String {
 /// pinned, by its index.
 fn verdicts(
     entries: &[Result<Candidate, MxvFailure>],
-    verdict: impl Fn(&Workspace) -> Verdict + Sync,
-) -> BTreeMap<usize, Verdict> {
+    verdict: impl Fn(&Workspace) -> Decision + Sync,
+) -> BTreeMap<usize, Decision> {
     let asked = entries
         .iter()
         .enumerate()
@@ -342,13 +351,13 @@ pub(in crate::clean) fn plan(
             continue;
         }
         match verdicts.remove(&index) {
-            Some(Verdict::Merged) => {
-                let why = Why::Merged(bases(candidate));
+            Some(Decision::Merged(tips)) => {
+                let why = Why::Merged(bases(candidate), tips);
                 plan.choose(environment, workspaces, index, candidate, why);
                 continue;
             }
-            Some(Verdict::Unchecked(reason)) => unchecked.push((index, reason)),
-            Some(Verdict::Kept(_)) | None => {}
+            Some(Decision::Unchecked(reason)) => unchecked.push((index, reason)),
+            Some(Decision::Kept(_)) | None => {}
         }
         if let (Some(after), Some(age)) = (idle_after, age) {
             idle.push((

@@ -13,9 +13,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crumbkit::{Document, DryRun, Listing, Run, Yes};
-use multiverse::{GitHub, Verdict, Workspace, each_in_quotes};
+use multiverse::{GitHub, MergeTips, Verdict, Workspace, each_in_quotes};
 
-use crate::archive::{self, ArchiveArgs};
+use crate::archive::{self, ArchiveArgs, Ended};
 use crate::caller::Caller;
 use crate::calls;
 use crate::cli::{NewArgs, SweepArgs};
@@ -31,7 +31,7 @@ mod row;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use decide::judged;
+pub(crate) use decide::{Decision, judged};
 use decide::{Verdicts, decide};
 pub(crate) use row::{Summary, SweepRow, SweepState};
 use row::{planned_before_new, steps};
@@ -115,7 +115,7 @@ pub(crate) fn sweep(
     let verdicts = verdicts(environment, None, None)?.found;
     let merged: Vec<&str> = verdicts
         .iter()
-        .filter(|(_, verdict)| *verdict == Verdict::Merged)
+        .filter(|(_, decision)| matches!(decision, Decision::Merged(_)))
         .map(|(workspace, _)| workspace.name.as_str())
         .collect();
     if !planned && !merged.is_empty() {
@@ -170,16 +170,22 @@ const BEFORE_NEW_BUDGET: Duration = Duration::from_secs(45);
 
 /// Returns whether the change of `workspace` has merged, as `mxv sweep`
 /// decides it, with the fetch and `gh` deadlines of
-/// [`Workspaces::merge_verdict`]. A workspace that mxv cannot read is
-/// unchecked, and the verdict says why.
+/// [`Workspaces::merge_verdict`]. It reads what the checkouts have checked
+/// out first, so that a commit during the check keeps the workspace. A
+/// workspace that mxv cannot read is unchecked, and the decision says why.
 pub(crate) fn verdict(
     workspaces: &multiverse::Workspaces<multiverse::Git>,
     github: &GitHub,
     workspace: &Workspace,
-) -> Verdict {
-    workspaces
-        .merge_verdict(workspace, github)
-        .unwrap_or_else(|error| Verdict::Unchecked(format!("mxv could not read it: {error}")))
+) -> Decision {
+    let tips = workspaces.merge_tips(workspace);
+    let decision = match workspaces.merge_verdict(workspace, github) {
+        Ok(Verdict::Merged) => tips.map(Decision::Merged),
+        Ok(Verdict::Kept(reason)) => Ok(Decision::Kept(reason)),
+        Ok(Verdict::Unchecked(reason)) => Ok(Decision::Unchecked(reason)),
+        Err(error) => Err(error),
+    };
+    decision.unwrap_or_else(|error| Decision::Unchecked(format!("mxv could not read it: {error}")))
 }
 
 /// Returns each live workspace with whether its change has merged. It
@@ -207,7 +213,7 @@ fn verdicts(
 fn archive_merged(
     output: &mut Run,
     environment: &Environment,
-    verdicts: Vec<(Workspace, Verdict)>,
+    verdicts: Vec<(Workspace, Decision)>,
     planned: bool,
     served: &mut Served,
 ) -> Result<(Vec<SweepRow>, Summary), crumbkit::Error> {
@@ -216,14 +222,14 @@ fn archive_merged(
     let mut freed: u64 = 0;
     let mut archived = 0;
     let mut restorable = Vec::new();
-    for (workspace, verdict) in verdicts {
-        match verdict {
-            Verdict::Merged => {}
-            Verdict::Kept(reason) | Verdict::Unchecked(reason) => {
+    for (workspace, decision) in verdicts {
+        let tips = match decision {
+            Decision::Merged(tips) => tips,
+            Decision::Kept(reason) | Decision::Unchecked(reason) => {
                 rows.push(SweepRow::kept(&workspace, reason));
                 continue;
             }
-        }
+        };
         let bytes = workspaces
             .disk_usage(&workspace)
             .map_or(0, |usage| usage.bytes);
@@ -234,7 +240,8 @@ fn archive_merged(
             continue;
         }
         let args = ArchiveArgs::unattended(name_of(&workspace));
-        let row = match archive_one(output, environment, &workspace, bytes, &args, served) {
+        let tips = Some(&tips);
+        let row = match archive_one(output, environment, &workspace, bytes, &args, tips, served) {
             Ok(row) => row,
             Err(error) => SweepRow::kept(&workspace, format!("the archive failed: {error}")),
         };
@@ -267,7 +274,9 @@ fn name_of(workspace: &Workspace) -> &str {
 /// updates its board mounts, and returns its row, or the archive's error
 /// when it kept the workspace. `mxv sweep` passes the arguments of
 /// [`ArchiveArgs::unattended`], and `mxv clean` also those of
-/// [`ArchiveArgs::idle`].
+/// [`ArchiveArgs::idle`]. With `tips`, which were read before the check that
+/// found the workspace merged, a workspace that changed since then stays, and
+/// its row says what changed.
 ///
 /// An archive that fails while the workspace's directory exists keeps the
 /// workspace. An archive that fails after it deleted the directory still
@@ -280,12 +289,14 @@ pub(crate) fn archive_one(
     workspace: &Workspace,
     bytes: u64,
     args: &ArchiveArgs,
+    tips: Option<&MergeTips>,
     served: &mut Served,
 ) -> Result<SweepRow, crumbkit::Error> {
     let name = workspace.name.as_str();
     let mut earlier = None;
-    let mut row = match archive::archive(output, environment, args, served) {
-        Ok(result) => {
+    let mut row = match archive::archive_while_merged(output, environment, args, tips, served) {
+        Ok(Ended::Kept(reason)) => return Ok(SweepRow::kept(workspace, reason)),
+        Ok(Ended::Done(result)) => {
             let result = result.value();
             earlier = (result.earlier_archive()).map(|to| archive::moved(name, to));
             if result.already_archived() {

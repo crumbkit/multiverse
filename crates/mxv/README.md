@@ -4519,14 +4519,22 @@ out of time to check it, and a later `mxv sweep` decides it. A decision that
 has started runs to the end, which the fetch's deadline of 120 seconds for
 each checkout and the 30-second deadline of `gh` bound.
 
-The sweep decides each workspace before it archives it, and the archive does
-not decide again under the workspace's lock. Each row reports what the archive
-did:
+The sweep decides every workspace before the first archive, so a workspace can
+change between its decision and its archive. The archive contacts neither origin
+nor GitHub again. Under the workspace's lock, it compares each checkout with
+the branch and commit that it had checked out when the decision began, and looks
+for uncommitted changes and stashes. It does so before it stops the units, and
+again right before it deletes the checkouts. The archives of merged workspaces
+by `mxv new` and `mxv clean` compare in the same way. Each row reports what the
+archive did:
 
-- A change made in the workspace between the decision and the archive goes
-  into the archive's work-in-progress commits. The row's `uncommitted` lists
-  the checkouts that hold such work, the sweep prints a warning, and `mxv
-  restore NAME` puts the work back uncommitted.
+- A workspace that changed since its decision began stays, and the row's reason
+  names the checkout and what changed. When a unit changed it while the archive
+  stopped the units, they stay stopped.
+- A change made while the archive already deletes the checkouts goes into the
+  archive's work-in-progress commits, or ends the archive. The row's
+  `uncommitted` lists the checkouts that hold such work, the sweep prints a
+  warning, and `mxv restore NAME` puts the work back uncommitted.
 - The row's `warnings` lists what the archive could not read or finish, and
   the sweep prints each one.
 - A workspace that another run archived first has the state

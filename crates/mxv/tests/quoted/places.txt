@@ -1004,6 +1004,7 @@ mxv/src/archive/result.rs | item | 1 | self.folder
 mxv/src/archive/result.rs | item | 1 | self.path
 mxv/src/archive/result/pins.rs | item | 1 | checkout.folder
 mxv/src/archive/result/pins.rs | item | 1 | commit
+mxv/src/archive/run.rs | words | 1 | change
 mxv/src/archive/stopped.rs | words | 1 | &first_deleted(stopped, "that directory")
 mxv/src/archive/stopped.rs | name | 1 | archive.name
 mxv/src/archive/stopped.rs | words | 1 | branch

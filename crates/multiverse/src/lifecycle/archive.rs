@@ -11,6 +11,7 @@ use crate::archive::{
 };
 use crate::error::Error;
 use crate::name::WorkspaceName;
+use crate::record::Workspace;
 use crate::runs::{DownOutcome, DownResult, Needed, Volumes, WorkspaceLock};
 use crate::workspaces::Mode;
 #[cfg(doc)]
@@ -61,6 +62,10 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// - An earlier archive of the name that would take another dated name
     ///   than `confirmed` says, or that `confirmed` does not name, ends the
     ///   run with [`Archived::Changed`] too.
+    /// - A workspace that no longer holds what `asked` says with
+    ///   [`VolumesAsked::while_merged`] ends the run with
+    ///   [`Archived::ChangedSinceMerged`]. The run compares again after the
+    ///   in-use check, right before it retires the checkouts.
     ///
     /// Then it moves the earlier archive that `confirmed` names to its dated
     /// name, whose lock it holds too, stops the units, runs the in-use check,
@@ -121,6 +126,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             return Ok(Archived::Changed);
         }
         confirmed.earlier = plan.earlier;
+        if let Some(change) = self.changed_since_merged(&workspace, asked)? {
+            return Ok(Archived::ChangedSinceMerged(change));
+        }
         let running = self.runs.running(&workspace)?;
         if running.iter().any(|unit| !asked.units.contains(unit)) {
             return Ok(Archived::Changed);
@@ -148,6 +156,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if let Some(reason) = (self.in_use)(&workspace)? {
             return Ok(Archived::InUse(reason));
         }
+        if let Some(change) = self.changed_since_merged(&workspace, asked)? {
+            return Ok(Archived::ChangedSinceMerged(change));
+        }
         let (mut archive, removal, disposable, late) =
             match self.workspaces.archive(self.archives, confirmed)? {
                 ArchiveOutcome::Retired {
@@ -169,6 +180,20 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             earlier,
             finished: FinishDone { archive, finish },
         })))
+    }
+
+    /// Returns what changed in `workspace` since the check that found its
+    /// change merged, or `None` when nothing did or when `asked` names no
+    /// such check.
+    fn changed_since_merged(
+        &self,
+        workspace: &Workspace,
+        asked: &VolumesAsked,
+    ) -> Result<Option<String>, Error> {
+        match &asked.merged {
+            Some(tips) => self.workspaces.changed_since(workspace, tips),
+            None => Ok(None),
+        }
     }
 
     /// Abandons the archive of `name` that [`Workspaces::archive`] refused,

@@ -1,20 +1,25 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
-use multiverse::{Verdict, Workspace, WorkspaceKind};
+use multiverse::{MergeTips, Workspace, WorkspaceKind};
 
-use super::{MOST_AT_ONCE, Verdicts, decide, judged};
+use super::{Decision, MOST_AT_ONCE, Verdicts, decide, judged};
 use crate::sweep::tests::live;
 use crate::together::tests::Open;
 
-/// Returns a verdict that names `workspace`, or `Merged` for a name that
+fn merged() -> Decision {
+    Decision::Merged(MergeTips::default())
+}
+
+/// Returns a decision that names `workspace`, or `Merged` for a name that
 /// starts with `merged`.
-fn own_verdict(workspace: &Workspace) -> Verdict {
+fn own_verdict(workspace: &Workspace) -> Decision {
     if workspace.name.as_str().starts_with("merged") {
-        Verdict::Merged
+        merged()
     } else {
-        Verdict::Kept(format!("{} is open", workspace.name))
+        Decision::Kept(format!("{} is open", workspace.name))
     }
 }
 
@@ -68,7 +73,7 @@ fn the_sweep_before_new_starts_no_decision_once_its_time_has_passed() {
         |workspace| {
             decided.lock().unwrap().push(workspace.name.to_string());
             begun.wait_for(MOST_AT_ONCE);
-            Verdict::Merged
+            merged()
         },
     );
 
@@ -76,16 +81,16 @@ fn the_sweep_before_new_starts_no_decision_once_its_time_has_passed() {
     decided.sort();
     assert_eq!(decided, ["four", "one", "three", "two"]);
     assert_eq!(unchecked, 2);
-    let kept = |reason: &str| Verdict::Kept(reason.to_owned());
-    let verdicts: Vec<Verdict> = found.into_iter().map(|(_, verdict)| verdict).collect();
+    let kept = |reason: &str| Decision::Kept(reason.to_owned());
+    let verdicts: Vec<Decision> = found.into_iter().map(|(_, verdict)| verdict).collect();
     assert_eq!(
         verdicts,
         [
-            Verdict::Merged,
+            merged(),
             kept("`mxv new` names it"),
-            Verdict::Merged,
-            Verdict::Merged,
-            Verdict::Merged,
+            merged(),
+            merged(),
+            merged(),
             kept("mxv ran out of time to check it"),
             kept("mxv ran out of time to check it"),
         ]
@@ -132,7 +137,7 @@ fn workspaces_of_worktrees_are_judged_one_after_another_beside_the_clones() {
             // The two clones and one worktree are open together.
             every.wait_for(3);
             if workspace.kind == WorkspaceKind::Worktree {
-                worktrees.wait_for(1);
+                worktrees.wait_for_company(Duration::from_millis(50));
             }
             workspace.name.to_string()
         },

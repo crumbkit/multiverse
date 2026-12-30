@@ -3,7 +3,7 @@
 use crumbkit::{Prose, Run, Yes};
 use multiverse::{
     Archive, ArchiveOptions, ArchivePlanned, Archived, Archives, FinishDone, Finished, Git,
-    Lifecycle, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces,
+    Lifecycle, MergeTips, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces,
 };
 
 use super::asking::{finish_question, must_ask, question};
@@ -43,6 +43,20 @@ fn cd_target(environment: &Environment, path: &std::path::Path) -> Option<String
     inside.then(|| path.parent().unwrap_or(path).display().to_string())
 }
 
+/// How an archive of merged work ended without an error.
+pub(crate) enum Ended {
+    /// The archive ran, or had nothing left to do.
+    Done(Box<Prose<ArchiveResult>>),
+    /// The workspace stays, because it changed after the check that found it
+    /// merged, as the sentence says.
+    Kept(String),
+}
+
+/// Returns the end of an archive with `result`.
+fn ended(result: Prose<ArchiveResult>) -> Ended {
+    Ended::Done(Box::new(result))
+}
+
 /// Archives the workspace that `args` names.
 pub(crate) fn archive(
     output: &mut Run,
@@ -50,6 +64,27 @@ pub(crate) fn archive(
     args: &ArchiveArgs,
     served: &mut crate::proxy::Served,
 ) -> Result<Prose<ArchiveResult>, crumbkit::Error> {
+    match archive_while_merged(output, environment, args, None, served)? {
+        Ended::Done(result) => Ok(*result),
+        // Only an archive with `tips` compares the workspace with them.
+        Ended::Kept(_) => {
+            let given = Given::archive(args, output.is_dry_run());
+            Err(changed(&chosen(environment, args)?, given).into())
+        }
+    }
+}
+
+/// Archives the workspace that `args` names. With `tips`, which were read
+/// before the check that found its change merged, it keeps a workspace that
+/// no longer holds them, which the library compares under the workspace's
+/// lock.
+pub(crate) fn archive_while_merged(
+    output: &mut Run,
+    environment: &Environment,
+    args: &ArchiveArgs,
+    tips: Option<&MergeTips>,
+    served: &mut crate::proxy::Served,
+) -> Result<Ended, crumbkit::Error> {
     let name = chosen(environment, args)?;
     let workspaces = configured(environment)?;
     let records = archives(environment)?;
@@ -58,7 +93,7 @@ pub(crate) fn archive(
     let given = Given::archive(args, output.is_dry_run());
     let refused = Asked::new(environment, &name, given);
     if output.is_dry_run() {
-        return dry_run(&workspaces, &records, &refused, args, options);
+        return dry_run(&workspaces, &records, &refused, args, options).map(ended);
     }
     let lifecycle = Lifecycle::new(&workspaces, &records, &runs).with_in_use(outside_reason);
     // The plan holds the workspace's lock while it plans, and no lock is
@@ -69,11 +104,11 @@ pub(crate) fn archive(
     let plan = match planned {
         ArchivePlanned::Ready(plan) => *plan,
         ArchivePlanned::Unchanged(archive) => {
-            return archived_already(environment, &archive, served);
+            return archived_already(environment, &archive, served).map(ended);
         }
         ArchivePlanned::Refused(refusal) => return Err(refused.refused(refusal)),
         ArchivePlanned::Finish(archive) => {
-            return finish_stopped(output, &refused, args, &lifecycle, &archive, served);
+            return finish_stopped(output, &refused, args, &lifecycle, &archive, served).map(ended);
         }
     };
     let workspace = plan.removal.workspace.clone();
@@ -101,6 +136,9 @@ pub(crate) fn archive(
     if !args.answered() {
         asked = asked.as_planned(args.delete_volumes);
     }
+    if let Some(tips) = tips {
+        asked = asked.while_merged(tips.clone());
+    }
     let earlier = plan.earlier.clone();
     let outcome = lifecycle.archive(plan, &asked);
     if let Some(earlier) = &earlier
@@ -110,10 +148,19 @@ pub(crate) fn archive(
     }
     let done = match outcome.map_err(MxvFailure::from)? {
         Archived::Done(done) => *done,
-        Archived::Finished(done) => return finished(environment, &name, *done, served),
-        Archived::Unchanged(archive) => return archived_already(environment, &archive, served),
+        Archived::Finished(done) => {
+            return finished(environment, &name, *done, served).map(ended);
+        }
+        Archived::Unchanged(archive) => {
+            return archived_already(environment, &archive, served).map(ended);
+        }
         Archived::Refused(refusal) => return Err(refused.refused(refusal)),
         Archived::Changed => return Err(changed(&name, given).into()),
+        Archived::ChangedSinceMerged(change) => {
+            return Ok(Ended::Kept(format!(
+                "it changed after mxv checked that it merged: {change}"
+            )));
+        }
         Archived::InUse(reason) => {
             return Err(ArchiveFailure::InUse {
                 name: name.to_string(),
@@ -144,12 +191,12 @@ pub(crate) fn archive(
         cd,
         earlier: done.earlier.map(|name| name.to_string()),
     };
-    Ok(Prose::new(result_of(
+    Ok(ended(Prose::new(result_of(
         &done.finished.archive,
         &uncommitted,
         result,
         false,
-    )))
+    ))))
 }
 
 /// Returns the failure of an archive of the workspace `name` that changed

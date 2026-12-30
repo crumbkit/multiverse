@@ -9,6 +9,8 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "sweep/changed_meanwhile.rs"]
+mod changed_meanwhile;
 #[path = "support/held_lock.rs"]
 #[expect(
     dead_code,

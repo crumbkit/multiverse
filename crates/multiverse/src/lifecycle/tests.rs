@@ -26,6 +26,7 @@ use crate::testing::{Fixture, fixture, git, write};
 use crate::workspaces::{Allow, Mode, NewOutcome};
 
 mod as_planned;
+mod changed_since_merged;
 mod expiry;
 mod reused_name;
 

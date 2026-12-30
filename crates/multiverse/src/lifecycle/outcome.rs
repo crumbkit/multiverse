@@ -11,6 +11,7 @@ use crate::archive::{
 };
 use crate::disk::DisposablePath;
 use crate::health::Repaired;
+use crate::merged::MergeTips;
 use crate::name::WorkspaceName;
 use crate::runs::Unstoppable;
 #[cfg(doc)]
@@ -99,6 +100,9 @@ pub struct VolumesAsked {
     /// What the question of an archive's deletion said it deletes of a
     /// stopped restore.
     pub(super) stopped: StoppedRestore,
+    /// What the workspace held when the check that found its change merged
+    /// began, or `None` for an archive that no such check decided.
+    pub(super) merged: Option<MergeTips>,
 }
 
 impl VolumesAsked {
@@ -112,6 +116,7 @@ impl VolumesAsked {
             planned_only: false,
             every_volume: false,
             stopped: StoppedRestore::nothing(),
+            merged: None,
         }
     }
 
@@ -137,6 +142,17 @@ impl VolumesAsked {
     pub const fn as_planned(mut self, every_volume: bool) -> Self {
         self.planned_only = true;
         self.every_volume = every_volume;
+        self
+    }
+
+    /// Returns what the caller allowed, and also that an archive goes ahead
+    /// only while the workspace holds what it held when the check that found
+    /// its change merged began, which `tips` says. A checkout with another
+    /// commit or branch checked out, with uncommitted changes or with
+    /// stashes ends the archive with [`Archived::ChangedSinceMerged`].
+    #[must_use]
+    pub fn while_merged(mut self, tips: MergeTips) -> Self {
+        self.merged = Some(tips);
         self
     }
 
@@ -247,6 +263,11 @@ pub enum Archived {
     /// [`VolumesAsked::as_planned`] says, or the archive of the name belongs
     /// to another workspace, and nothing was stopped or deleted.
     Changed,
+    /// The workspace changed after the check that found its change merged
+    /// began, as [`VolumesAsked::while_merged`] says, in the way that the
+    /// text names. No checkout was deleted. The units stay stopped when the
+    /// change came after their stop.
+    ChangedSinceMerged(String),
     /// A process outside phase works in the workspace for the reason given,
     /// so the archive stopped after it stopped the units.
     InUse(String),

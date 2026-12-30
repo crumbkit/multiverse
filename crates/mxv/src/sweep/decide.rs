@@ -6,7 +6,7 @@
 //! what is archived, so each workspace stays beside its own answer from the
 //! start of the decision, and no answer is matched to a workspace afterwards.
 
-use multiverse::{Verdict, Workspace, WorkspaceKind, WorkspaceState};
+use multiverse::{MergeTips, Workspace, WorkspaceKind, WorkspaceState};
 
 use crate::together::together;
 
@@ -19,10 +19,24 @@ mod tests;
 /// other workspaces wait until one of these is decided.
 const MOST_AT_ONCE: usize = 4;
 
+/// Whether mxv archives a workspace because its change has merged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
+    /// The change has merged. The tips were read before the check began, and
+    /// the archive keeps the workspace unless it still holds them, because
+    /// the archive can come long after the check.
+    Merged(MergeTips),
+    /// The workspace stays, for the reason in a sentence.
+    Kept(String),
+    /// The workspace stays, because a step of the check failed, which the
+    /// sentence says.
+    Unchecked(String),
+}
+
 /// What a sweep decided about the live workspaces.
 pub(super) struct Verdicts {
     /// Each live workspace with whether its change has merged.
-    pub(super) found: Vec<(Workspace, Verdict)>,
+    pub(super) found: Vec<(Workspace, Decision)>,
     /// How many of them the sweep keeps because it had no time to check
     /// them.
     pub(super) unchecked: usize,
@@ -36,7 +50,7 @@ pub(super) fn decide(
     workspaces: Vec<Workspace>,
     named: Option<&str>,
     out_of_time: impl Fn() -> bool + Sync,
-    verdict: impl Fn(&Workspace) -> Verdict + Sync,
+    verdict: impl Fn(&Workspace) -> Decision + Sync,
 ) -> Verdicts {
     let live = workspaces
         .into_iter()
@@ -47,7 +61,7 @@ pub(super) fn decide(
         |workspace| workspace,
         |workspace| {
             if named == Some(workspace.name.as_str()) {
-                Some(Verdict::Kept("`mxv new` names it".to_owned()))
+                Some(Decision::Kept("`mxv new` names it".to_owned()))
             } else if out_of_time() {
                 None
             } else {
@@ -61,7 +75,7 @@ pub(super) fn decide(
         .map(|(workspace, verdict)| {
             let verdict = verdict.unwrap_or_else(|| {
                 unchecked += 1;
-                Verdict::Kept("mxv ran out of time to check it".to_owned())
+                Decision::Kept("mxv ran out of time to check it".to_owned())
             });
             (workspace, verdict)
         })
