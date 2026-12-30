@@ -1,7 +1,6 @@
 //! The git backend. [`Git`] implements [`Backend`] with one short method for
 //! each operation, and the modules below run the commands. [`run`](mod@run)
-//! describes how a command runs, and starts each one but the pipe of
-//! [`detached`].
+//! describes how a command runs, and starts each one but [`detached`]'s pipe.
 
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -219,8 +218,9 @@ impl Backend for Git {
         mirror: &Path,
         url: &GitRemote,
         pull_request: Option<NonZeroU64>,
+        within: Duration,
     ) -> Result<OriginHeads, Error> {
-        heads::origin_heads(mirror, url, pull_request)
+        heads::origin_heads(mirror, url, pull_request, within)
     }
 
     fn mirror_default(&self, mirror: &Path) -> Result<Option<String>, Error> {

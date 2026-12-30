@@ -1,12 +1,13 @@
-//! The listing of an origin's references: its default branch, its branches
-//! and the head of one pull request.
+//! The listing of an origin's references: its default branch, its branches,
+//! its tags and the head of one pull request.
 //!
 //! `git ls-remote` prints one line for each reference, `<id>\t<name>`, and
 //! with `--symref` a line `ref: <target>\t<name>` before a symbolic one.
 //! A pattern matches the end of a name from a slash on, so `refs/heads/*`
 //! also matches `refs/x/refs/heads/y`. [`read`] therefore keeps only `HEAD`,
 //! the one reference of the pull request and the names that start with
-//! `refs/heads/`.
+//! `refs/heads/` or `refs/tags/`. git lists an annotated tag twice, and the
+//! second name ends in `^{}` and gives the commit, which [`read`] leaves out.
 //!
 //! The listing never uses `--branches` or `--heads`: with either, git asks
 //! the origin for its branches alone, and the pull request is missing.
@@ -14,9 +15,10 @@
 use std::collections::HashSet;
 use std::num::NonZeroU64;
 use std::path::Path;
+use std::time::Duration;
 
 use super::contact::{Failed, contact};
-use super::{MOST_LISTING_BYTES, mirror_record, run_keeping};
+use super::{FETCH_DEADLINE, MOST_LISTING_BYTES, mirror_record, run_keeping};
 use crate::backend::OriginHeads;
 use crate::error::Error;
 use crate::repo_url::GitRemote;
@@ -47,6 +49,10 @@ fn read(listed: &str, pull: Option<&str>) -> OriginHeads {
             }
         } else if let Some(branch) = name.strip_prefix("refs/heads/") {
             heads.branches.push((branch.to_owned(), value.to_owned()));
+        } else if let Some(tag) = name.strip_prefix("refs/tags/") {
+            if !tag.ends_with("^{}") {
+                heads.tags.push((tag.to_owned(), value.to_owned()));
+            }
         } else if Some(name) == pull {
             heads.pull_request = Some(value.to_owned());
         }
@@ -54,15 +60,16 @@ fn read(listed: &str, pull: Option<&str>) -> OriginHeads {
     heads
 }
 
-/// Lists the branches of the origin at `url`, and the head of the pull
-/// request `number` when one is given. `mirror` is the mirror that a failure
-/// names.
+/// Lists the branches and tags of the origin at `url`, and the head of the pull
+/// request `number` when one is given, in at most `within`. `mirror` is the
+/// mirror that a failure names.
 pub(super) fn origin_heads(
     mirror: &Path,
     url: &GitRemote,
     number: Option<NonZeroU64>,
+    within: Duration,
 ) -> Result<OriginHeads, Error> {
-    listed_within(mirror, url, number, MOST_LISTING_BYTES)
+    listed_within(mirror, url, number, (within, MOST_LISTING_BYTES))
 }
 
 /// Lists as [`origin_heads`] does, and refuses a listing of `most` bytes or
@@ -73,7 +80,7 @@ fn listed_within(
     mirror: &Path,
     url: &GitRemote,
     number: Option<NonZeroU64>,
-    most: u64,
+    (within, most): (Duration, u64),
 ) -> Result<OriginHeads, Error> {
     let pull = number.map(pull_request_reference);
     let mut args = vec![
@@ -83,10 +90,11 @@ fn listed_within(
         url.for_git(),
         "HEAD",
         "refs/heads/*",
+        "refs/tags/*",
     ];
     args.extend(pull.as_deref());
-    let listed =
-        ask(args, most)?.map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
+    let listed = ask(args, within, most)?
+        .map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
     if is_cut(&listed, most) {
         return Err(Error::MirrorFetchFailed {
             origin: Box::new(url.url().clone()),
@@ -100,14 +108,13 @@ fn listed_within(
     Ok(read(&listed, pull.as_deref()))
 }
 
-/// Runs `git ls-remote` with `args` and keeps `most` bytes of what it prints.
-fn ask(args: Vec<&str>, most: u64) -> Result<Result<String, Failed>, Error> {
+/// Runs `git ls-remote` with `args` and keeps `most` bytes of what it prints,
+/// and ends it when it runs longer than `within`.
+fn ask(args: Vec<&str>, within: Duration, most: u64) -> Result<Result<String, Failed>, Error> {
     // `ls-remote` needs no repository, and the mirror may not exist yet, so
     // it runs in the root directory.
     contact(
-        |dir: &Path, args: Vec<&str>, operation, deadline| {
-            run_keeping(dir, args, operation, deadline, most)
-        },
+        |dir: &Path, args: Vec<&str>, operation, _| run_keeping(dir, args, operation, within, most),
         Path::new("/"),
         args,
         "ls-remote",
@@ -131,7 +138,7 @@ pub(super) fn origin_names(url: &GitRemote) -> Option<HashSet<String>> {
         "refs/heads/*",
         "refs/tags/*",
     ];
-    let listed = ask(args, MOST_LISTING_BYTES).ok()?.ok()?;
+    let listed = ask(args, FETCH_DEADLINE, MOST_LISTING_BYTES).ok()?.ok()?;
     if is_cut(&listed, MOST_LISTING_BYTES) {
         return None;
     }

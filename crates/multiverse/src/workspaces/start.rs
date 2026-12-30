@@ -8,6 +8,7 @@ use super::{Mode, StartRefusal, Workspaces};
 use crate::address::{Address, ChosenBy};
 use crate::backend::Backend;
 use crate::error::Error;
+use crate::git::FETCH_DEADLINE;
 use crate::mirror::Origin;
 use crate::name::WorkspaceName;
 use crate::record::{self, Checkout};
@@ -141,9 +142,10 @@ impl<B: Backend> Workspaces<B> {
 
     /// Returns the base of a checkout of the origin at `address`, such as
     /// `refs/remotes/origin/main`, from its mirror at `mirror`. A change
-    /// takes the mirror's lock, makes the mirror when it does not exist,
-    /// reads the branch that the origin's `HEAD` names, fetches the mirror
-    /// and reads the branch back from the mirror's `HEAD`. A dry run
+    /// takes the mirror's lock, makes the mirror when it does not exist, asks
+    /// for the branch that the origin's `HEAD` names and brings the mirror up
+    /// to date, as [`Workspaces::lock_asked_and_fetched`] does, and reads the
+    /// branch back from the mirror's `HEAD`. A dry run
     /// fetches nothing: it reads the mirror's `HEAD` when the mirror holds
     /// that branch, and otherwise asks the origin with `git ls-remote`.
     ///
@@ -164,19 +166,12 @@ impl<B: Backend> Workspaces<B> {
                 Some(default) => default,
                 None => self
                     .backend
-                    .origin_heads(mirror, url, None)?
+                    .origin_heads(mirror, url, None, FETCH_DEADLINE)?
                     .default
                     .ok_or_else(no_branch)?,
             }
         } else {
-            let _lock = self.lock_mirror(mirror)?;
-            self.backend.prepare_mirror(mirror)?;
-            let named = self
-                .backend
-                .origin_heads(mirror, url, None)?
-                .default
-                .ok_or_else(no_branch)?;
-            self.backend.fetch_mirror(mirror, address, &named)?;
+            let _lock = self.lock_asked_and_fetched(mirror, address)?;
             self.backend.mirror_default(mirror)?.ok_or_else(no_branch)?
         };
         Ok(format!("refs/remotes/origin/{default}"))
