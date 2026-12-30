@@ -32,6 +32,7 @@ mod killed;
 mod not_restored;
 mod retiring;
 mod same_second;
+mod sparse;
 mod started;
 mod test_output;
 mod together;

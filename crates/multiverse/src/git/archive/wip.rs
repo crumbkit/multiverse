@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::DURABLE;
+use super::{DURABLE, left_out};
 use crate::backend::{WipCommits, WipTrees};
 use crate::error::Error;
 use crate::git::{
@@ -88,6 +88,8 @@ pub(in crate::git) fn wip_trees(
     index: &Path,
     left_out: &[String],
 ) -> Result<WipTrees, Error> {
+    // Before the trees, because git may need the objects to write them.
+    left_out::store(checkout)?;
     let own = index_file(checkout)?;
     match fs::remove_file(index) {
         Ok(()) => {}
@@ -112,6 +114,7 @@ pub(in crate::git) fn wip_trees(
     let mut unstage = vec![
         "--literal-pathspecs",
         "rm",
+        "--sparse",
         "--cached",
         "--force",
         "-r",
@@ -132,10 +135,13 @@ pub(in crate::git) fn wip_trees(
             "write-tree",
             LOCAL_DEADLINE,
         )?;
+        // `--sparse` takes a file that exists outside the folders of a sparse
+        // checkout too, which git skips otherwise. A file that the sparse
+        // checkout left out keeps its entry.
         with_index(
             checkout,
             index,
-            &["-c", DURABLE, "add", "--all"],
+            &["-c", DURABLE, "add", "--all", "--sparse"],
             "add",
             CHECKOUT_DEADLINE,
         )?;
@@ -254,11 +260,12 @@ pub(in crate::git) fn apply_wip(checkout: &Path, wip: &WipCommits) -> Result<(),
         "read-tree",
         CHECKOUT_DEADLINE,
     )?;
-    run_ok(
-        checkout,
-        ["read-tree", wip.index.as_str()],
-        "read-tree",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
+    let mut index = vec!["read-tree"];
+    if left_out::is_sparse(checkout)? {
+        left_out::write(checkout, wip)?;
+        // This keeps the marks of the files that are still left out.
+        index.push("--reset");
+    }
+    index.push(&wip.index);
+    run_ok(checkout, index, "read-tree", LOCAL_DEADLINE).map(drop)
 }
