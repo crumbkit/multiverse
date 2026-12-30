@@ -41,8 +41,8 @@ fn running_volumes(
     start: &ContainerStart<'_>,
     scope: &Scope,
 ) -> Result<Vec<(VolumeKey, DockerName)>, Halt> {
-    let starting = app::process_volume_keys(start.app, start.processes);
-    app::process_volume_keys(start.app, start.running)
+    let starting = app::process_volume_keys(start.app, &start.processes);
+    app::process_volume_keys(start.app, &start.running)
         .into_iter()
         .filter(|key| !starting.contains(key))
         .map(|key| volume_docker_name(scope, &key).map(|name| (key, name)))
@@ -124,7 +124,7 @@ impl ComposeRunner {
         } else {
             None
         };
-        if wanted.is_some() && !app::process_volume_keys(app, start.processes).is_empty() {
+        if wanted.is_some() && !app::process_volume_keys(app, &start.processes).is_empty() {
             ensure_image(&self.helper_image, left(start.build), start.cancel)
                 .map_err(|error| halt(&error))?;
         }

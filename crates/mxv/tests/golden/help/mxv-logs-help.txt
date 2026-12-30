@@ -14,7 +14,7 @@ Options:
           Keep printing each line that the unit writes, until interrupted
 
       --lines <N>
-          How many of the log's last lines to print first
+          How many of the log's last lines to print first, up to 1 MiB of them, or 512 KiB with --follow
           
           [default: 50]
 

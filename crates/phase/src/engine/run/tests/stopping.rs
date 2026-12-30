@@ -372,7 +372,7 @@ fn failing_up(before: Vec<AppPlan>, after: Vec<AppPlan>) -> World {
 }
 
 /// Returns the apps that the record says `app` depends on.
-fn recorded_depends(world: &World, app: &str) -> Vec<String> {
+pub(super) fn recorded_depends(world: &World, app: &str) -> Vec<String> {
     let record = world.record().unwrap();
     let entry = record.apps.iter().find(|entry| entry.name == name(app));
     entry

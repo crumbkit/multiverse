@@ -1172,7 +1172,7 @@ depends_on = ["dynamodb", "localstack"]
 | `containers.<name>.volumes` | Named volumes: each key names a volume, and each value is the absolute path it mounts at inside the container. mxv mounts no directory of the host. |
 | `containers.<name>.owner` | The owner that `mxv up` gives the root directory of each of the container's volumes: a numeric `uid` or `uid:gid`, such as `"999:999"`, or `"keep"` to leave each volume as it is. It is optional. Without it, mxv gives the volumes to the user that the container runs as, and leaves them alone when that user is root. Use it for an image that names a `USER` and has no `id` program, or with `"keep"` on a machine that cannot pull the helper image. A name, the id 4294967295 and an `owner` on a container with no `volumes` are invalid. A changed `owner` replaces the container on the next `up`. |
 | `containers.<name>.ready` | `port` and `timeout_seconds`, as for a process. `port` must be a port that the container publishes, and it defaults to that port when the container publishes exactly one. A container's readiness check waits only for a port, so `log` is invalid here, and a container's `env` values hold no port placeholders. |
-| `containers.<name>.depends_on` | Units that start, and are ready, before this one. Containers start one at a time. A unit of another checkout is written as `<checkout>/<unit>`. |
+| `containers.<name>.depends_on` | Units that start, and are ready, before this one. `up` launches containers one after another, and containers that do not depend on each other then wait to be ready at the same time. A unit of another checkout is written as `<checkout>/<unit>`. |
 
 A container takes no `permissions`, because Docker runs it and phase's
 sandbox holds only host processes. `permissions` under `[containers.*]`
@@ -2020,11 +2020,20 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   stops the units it had started. From then on, `mxv logs` needs a
   working manifest for that unit until an `mxv up` starts it again.
 - `mxv logs` prints the last 50 lines of a log, or `--lines N`. With `-f`
-  it prints each new line until the process has exited. A line longer than
-  1 MiB comes out in parts. An unfinished last line counts as one of the
-  lines, and `-f` prints it once it is finished, also with `--lines 0`. An
-  unfinished last line longer than 64 KiB loses its start, so `-f`, even
-  with `--lines 0`, starts in the middle of it.
+  it prints each new line until the process has exited. mxv prints at most
+  1 MiB in one run, so the N lines take at most 1 MiB, or 512 KiB with
+  `-f`. When the lines of a host process take more, mxv prints the newest
+  that fit and says so in a `warning:` line on standard error. It always
+  prints the newest one, also when that line alone takes more. A
+  container's lines, and the new lines that `-f` prints, stop where the run
+  has printed 1 MiB, and mxv then fails with `mxv::output::over_budget`. A
+  line longer than 1 MiB comes out in parts, which count as one of the N
+  lines, and mxv leaves out the first parts when they do not all fit, so
+  such a line can lose its start. An unfinished last line counts as one of
+  the N lines too, and `-f` prints it once it is finished, also with
+  `--lines 0`. When something empties the log while mxv reads the N lines,
+  some of them can be missing, and mxv says so in a `warning:` line on
+  standard error.
 - `mxv exec` runs a one-off command, and exits with the command's exit
   code, or with 128 plus the number of the signal that ended it. The
   command is the words after `--`, which no shell reads, so write

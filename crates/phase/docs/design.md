@@ -261,8 +261,9 @@ the same access, and phase provisions nothing.
    for the apps that do not depend on each other at the same time. For each
    process it resolves the app's environment, generates the sandbox profile,
    starts a keeper, and waits for the readiness probe. The processes of one
-   app start one after another. Container apps start one at a time, after
-   the host apps that can start.
+   app start one after another. phase launches container apps one
+   after another, after the host apps that can start, and then waits for
+   those that do not depend on each other at the same time.
    Before it starts any process or container, phase writes the run
    record with every object the plan will create, and it updates the
    record as each keeper and container starts. See
@@ -1261,7 +1262,9 @@ environment value.
   fails the `up` and keeps running. When it ends during the wait, only its
   keeper can read how. `up` then releases the lock and waits at most 5
   seconds until the keeper has recorded the end, so `status` shows it once
-  `up` has failed. A container is not waited for again.
+  `up` has failed. A container is not waited for again. When no `up` saw
+  the end of its wait, its entry has an id and no plan hash, and the next
+  `up` replaces it.
 - phase's own start of a process or a container clears it, and so does a
   keeper's restart. A keeper does not run the readiness probe, so a
   process that has one counts as not ready after a restart until the next

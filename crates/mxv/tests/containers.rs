@@ -24,6 +24,8 @@ mod support;
 mod test_docker;
 #[path = "support/ports.rs"]
 mod test_ports;
+#[path = "containers/waiting.rs"]
+mod waiting;
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -35,9 +37,17 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
-use crate::support::{GIT_ENV, PATH, repository};
+#[cfg(not(target_os = "macos"))]
+use crate::support::PATH;
+use crate::support::{GIT_ENV, repository};
 use crate::test_docker::{OwnerLock, remove_labelled, sweep_left_behind};
 use crate::test_ports::PortBlock;
+
+/// The `PATH` of each run, which also finds the `docker` that Docker Desktop
+/// and OrbStack link into `/usr/local/bin`. Without that directory every test
+/// that needs docker would skip on a Mac.
+#[cfg(target_os = "macos")]
+const PATH: &str = "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/local/bin";
 
 /// The image of the tests, pinned by its tag.
 const IMAGE: &str = "busybox:1.37.0";

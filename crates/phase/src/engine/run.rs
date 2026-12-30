@@ -43,6 +43,7 @@ use crate::report::{Note, Report};
 use crate::sandbox::WorkspacePaths;
 use crate::select::Selection;
 
+mod app_start;
 mod drift;
 mod finish_start;
 mod launch;
@@ -55,6 +56,7 @@ mod recorded_end;
 mod restart;
 mod start_containers;
 mod start_process;
+mod started_containers;
 mod starting;
 mod stop;
 #[cfg(test)]

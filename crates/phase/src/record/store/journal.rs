@@ -8,10 +8,11 @@ use super::runs::{LifecycleLock, RunStore};
 use crate::clock::wall_now;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
+use crate::record::ContainerId;
 use crate::record::open::may_be_creating;
 use crate::record::run::{
-    ContainerEntry, HostProcess, Launching, ObjectKey, PlanHash, Ready, RunRecord, Started,
-    Unplanned,
+    ContainerEntry, EntryState, HostProcess, Launching, ObjectKey, PlanHash, Ready, RunRecord,
+    Started, Unplanned,
 };
 
 /// The write-ahead journal of one workspace's run, which the engine keeps
@@ -234,6 +235,29 @@ impl<'s> Journal<'s> {
         hash: &PlanHash,
     ) -> Result<(), PhaseError> {
         self.change_container(app, process, |entry| entry.plan_hash = Some(hash.clone()))
+    }
+
+    /// Records that the container `id` of `process` of `app` runs and that
+    /// phase waits for it to be ready. The entry has no hash until
+    /// [`Journal::started`] writes it once the wait has ended, so when no
+    /// operation sees the end of the wait, the next `up` replaces the
+    /// container and waits for the new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn container_waits(
+        &mut self,
+        app: &AppName,
+        process: &ProcessName,
+        id: &ContainerId,
+    ) -> Result<(), PhaseError> {
+        self.change_container(app, process, |entry| {
+            entry.state = EntryState::Running;
+            entry.id = Some(id.clone());
+            entry.plan_hash = None;
+            entry.ready = None;
+        })
     }
 
     /// Records that Docker made no container for `process` of `app` and
