@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::LocalNames;
 use crate::error::Error;
+use crate::host::Host;
 
 /// The files of a checkout that git can write with other bytes than they hold
 /// now when it checks them out again.
@@ -52,4 +53,15 @@ pub trait FindsRewritten {
     ///
     /// Returns the failure of a listing.
     fn worktree_names(&self, checkout: &Path) -> Result<LocalNames, Error>;
+
+    /// Returns each commit that only the reflog of the `HEAD` of `checkout`
+    /// holds, because it was made on a detached `HEAD`. It includes the
+    /// commits that a `HEAD` which is detached now names. A commit that a
+    /// branch, a tag, a note or `origin` holds, also as a copy with the same
+    /// patch, is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of a listing.
+    fn detached_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error>;
 }

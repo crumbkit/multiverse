@@ -821,7 +821,8 @@ pub(crate) struct Scripted {
     pub(crate) before_resolve: fn(&Path) -> Option<Error>,
     /// Runs with the name of a read and its directory before each read of a
     /// checkout that an archive makes for a snapshot, and returns the error
-    /// that the read then fails with, if any, in place of running git.
+    /// that the read then fails with, if any, in place of running git. It
+    /// runs with `orphans ended` once that read has ended.
     pub(crate) before_read: fn(&str, &Path) -> Option<Error>,
 }
 
@@ -858,6 +859,12 @@ impl crate::backend::FindsRewritten for Scripted {
     }
     fn worktree_names(&self, checkout: &Path) -> Result<crate::backend::LocalNames, Error> {
         Git.worktree_names(checkout)
+    }
+    fn detached_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
+        if let Some(error) = (self.before_read)("detached_commits", checkout) {
+            return Err(error);
+        }
+        Git.detached_commits(checkout, host)
     }
 }
 
@@ -1047,7 +1054,11 @@ impl Backend for Scripted {
         shared: bool,
         host: &Host,
     ) -> Result<Vec<String>, Error> {
-        Git.orphans(checkout, kept, shared, host)
+        let found = Git.orphans(checkout, kept, shared, host);
+        if let Some(error) = (self.before_read)("orphans ended", checkout) {
+            return Err(error);
+        }
+        found
     }
     fn large_files(
         &self,

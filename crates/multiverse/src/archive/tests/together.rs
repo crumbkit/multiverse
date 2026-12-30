@@ -285,6 +285,106 @@ fn a_commit_between_the_two_snapshots_of_the_second_checkout_refuses() {
     );
 }
 
+/// Archives the worktree `app` with `before_read` before each read, where
+/// `before_read` or the hook of the test makes the commit that `LATE` names,
+/// and expects a refusal that leaves the worktree in its place. A rerun then
+/// keeps the commit, which only the reflog of the worktree's `HEAD` holds.
+fn detached_commit_refuses(
+    late: &Mutex<Option<String>>,
+    before_read: fn(&str, &Path) -> Option<Error>,
+) {
+    let setup = setup(Kind::Worktree);
+    setup.create();
+    let mut backend = Scripted::plain();
+    backend.before_read = before_read;
+    let mut workspaces = Workspaces::new(Store::new(setup.base.join("state")), backend);
+    workspaces.checkpoint = at_checkpoint;
+    let plan = setup.plan(ArchiveOptions::default());
+    let outcome = workspaces.archive(&setup.archives, plan).unwrap();
+    clear_hook();
+    let commit = late.lock().unwrap().clone().expect("the commit was made");
+    let ArchiveOutcome::Refused(refusal) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let refusal = format!("{refusal:?}");
+    let new = format!("new detached commit: \\\"{commit}");
+    assert!(refusal.contains(&new), "{refusal}");
+    git(&setup.checkout(), &["switch", "--quiet", "triage"]);
+    let archive = setup.archive();
+    assert_eq!(archive.checkouts[0].kept.orphans, [commit]);
+}
+
+#[test]
+fn a_detached_commit_made_once_the_last_plan_has_read_the_reflog_refuses() {
+    static LATE: Mutex<Option<String>> = Mutex::new(None);
+    static CONCEALED: Mutex<usize> = Mutex::new(0);
+    static ENDED: Mutex<bool> = Mutex::new(false);
+    static AGAIN: Condvar = Condvar::new();
+    detached_commit_refuses(&LATE, |read, checkout| {
+        if read == "orphans ended" {
+            *ENDED.lock().unwrap() = true;
+            AGAIN.notify_all();
+        }
+        if read == "concealed" {
+            let mut reads = CONCEALED.lock().unwrap();
+            *reads += 1;
+            // The first snapshot reads this first, and then the last plan.
+            if *reads == 2 {
+                let (_ended, waited) = AGAIN
+                    .wait_timeout_while(ENDED.lock().unwrap(), Duration::from_secs(10), |ended| {
+                        !*ended
+                    })
+                    .unwrap();
+                assert!(!waited.timed_out(), "the reflog was not read meanwhile");
+                *LATE.lock().unwrap() = Some(leave_detached_commit(checkout));
+            }
+        }
+        None
+    });
+}
+
+#[test]
+fn a_detached_commit_made_before_a_worktree_moves_refuses() {
+    static LATE: Mutex<Option<String>> = Mutex::new(None);
+    static CHECKOUT: Mutex<Option<PathBuf>> = Mutex::new(None);
+    set_hook(|step| {
+        if step == "before-move:app" {
+            let checkout = CHECKOUT.lock().unwrap().clone().unwrap();
+            *LATE.lock().unwrap() = Some(leave_detached_commit(&checkout));
+        }
+        Ok(())
+    });
+    detached_commit_refuses(&LATE, |_, checkout| {
+        CHECKOUT
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| checkout.to_path_buf());
+        None
+    });
+}
+
+#[test]
+fn a_commit_on_a_head_that_stays_detached_is_seen_by_the_last_read_of_git() {
+    static LATE: Mutex<Option<String>> = Mutex::new(None);
+    static READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    detached_commit_refuses(&LATE, |read, checkout| {
+        if is_held(checkout) {
+            READS.lock().unwrap().push(read.to_owned());
+            if read == "detached_commits" {
+                let commit = leave_detached_commit(checkout);
+                git(checkout, &["switch", "--quiet", "--detach", &commit]);
+                *LATE.lock().unwrap() = Some(commit);
+            }
+        }
+        None
+    });
+    let reads = READS.lock().unwrap();
+    assert!(
+        reads.ends_with(&["refs_under", "wip_trees", "detached_commits"].map(str::to_owned)),
+        "{reads:?}"
+    );
+}
+
 #[test]
 fn an_archive_deletes_the_temporary_indexes_that_a_killed_run_left() {
     let two = Two::new();

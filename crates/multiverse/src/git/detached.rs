@@ -13,11 +13,26 @@ use std::time::Duration;
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
 use super::ssh::git_command;
-use super::{Finished, GIT, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, lines, run_ok};
+use super::{Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, lines, run_ok};
+use crate::backend::{FindsRewritten, LocalNames, Rewritten};
 use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::host::Host;
 use crate::process::ran_to_its_end;
+
+impl FindsRewritten for Git {
+    fn rewritten(&self, dir: &Path, skip: &[String], scratch: &Path) -> Result<Rewritten, Error> {
+        concealed::rewritten(dir, skip, scratch)
+    }
+
+    fn worktree_names(&self, dir: &Path) -> Result<LocalNames, Error> {
+        concealed::worktree_names(dir)
+    }
+
+    fn detached_commits(&self, dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
+        detached_commits(dir, host)
+    }
+}
 
 /// How far before the oldest detached commit [`detached_commits`] looks for
 /// a copy of it, in seconds, so a clock that was a little wrong when the

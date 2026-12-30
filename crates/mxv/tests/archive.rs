@@ -4246,11 +4246,18 @@ fn a_restore_that_fails_after_it_deleted_the_directory_of_a_killed_one_names_the
 /// The most git processes that mxv itself starts for the archive of one clean
 /// clone. An archive reads the checkout five times, and each reading asks git
 /// afresh. A change that adds a read raises this number on purpose.
-const MOST_GIT_PROCESSES: usize = 219;
+const MOST_GIT_PROCESSES: usize = 222;
 
 #[test]
 fn an_archive_of_one_checkout_starts_no_more_git_processes_than_its_limit() {
     let setup = Setup::new();
+    // Without a file, git has no attributes to look up.
+    write(&setup.checkout().join("kept.txt"), "kept\n");
+    git(&setup.checkout(), &["add", "kept.txt"]);
+    git(
+        &setup.checkout(),
+        &["commit", "--quiet", "-m", "Add a file"],
+    );
     let trace = setup.root().join("trace.json");
     let output = setup
         .command(&setup.root())

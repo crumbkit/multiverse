@@ -22,8 +22,9 @@ pub(super) enum Order {
     /// that one part missed while another part saw it shows in the snapshot
     /// after the move, which then differs from this one.
     Together,
-    /// The references, then the uncommitted work and then the paths are read
-    /// one after another, each once the part before it has ended. This is for
+    /// The references, then the uncommitted work, then the detached commits
+    /// of a worktree and then the paths are read one after another, each once
+    /// the part before it has ended. This is for
     /// the snapshot after the move, which the deletion follows, so that no
     /// change has longer to go unseen.
     InTurn,
@@ -42,6 +43,9 @@ pub(super) struct Snapshot {
     stashes: Vec<String>,
     /// The commits that only this checkout holds.
     unpushed: Vec<String>,
+    /// The commits of a worktree that only the reflog of its `HEAD` holds,
+    /// which deleting the worktree deletes. For a clone, `unpushed` has them.
+    detached: Vec<String>,
     /// What `git status` does not show, one item for each.
     concealed: Vec<String>,
     /// Each reference that the archive reads, with the object it names: a
@@ -92,6 +96,7 @@ impl Snapshot {
             ("ignored path", &self.ignored, &later.ignored),
             ("stash", &self.stashes, &later.stashes),
             ("commit", &self.unpushed, &later.unpushed),
+            ("detached commit", &self.detached, &later.detached),
             ("hidden work", &self.concealed, &later.concealed),
             ("reference", &self.refs, &later.refs),
         ];
@@ -240,12 +245,20 @@ impl<B: Backend> Workspaces<B> {
             })
         };
         let work = || self.backend.wip_trees(dir, index, left_out);
-        let (state, references, wip) = match order {
+        // A worktree's branches stay in its repository, but the reflog of its
+        // `HEAD` goes with it. This names also what a detached `HEAD` names, so
+        // it finds a commit that was made after `head` was read.
+        let detached = || match kind {
+            WorkspaceKind::Clone => Ok(Vec::new()),
+            WorkspaceKind::Worktree => self.backend.detached_commits(dir, &self.host),
+        };
+        let (state, references, wip, detached) = match order {
             Order::Together => {
-                let (state, (references, wip)) = both(state, || both(references, work));
-                (state?, references?, wip?)
+                let history = || both(references, detached);
+                let (state, ((references, detached), wip)) = both(state, || both(history, work));
+                (state?, references?, wip?, detached?)
             }
-            Order::InTurn => (state()?, references()?, work()?),
+            Order::InTurn => (state()?, references()?, work()?, detached()?),
         };
         let (mut head, changes, concealed) = state;
         let (stashes, unpushed, refs) = references;
@@ -283,6 +296,7 @@ impl<B: Backend> Workspaces<B> {
             ignored: changes.ignored,
             stashes,
             unpushed,
+            detached,
             concealed: hidden,
             refs: refs
                 .into_iter()

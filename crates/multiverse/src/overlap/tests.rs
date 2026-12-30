@@ -1,4 +1,5 @@
 use std::sync::{Condvar, Mutex};
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use super::{MOST_HELPERS, both, each};
@@ -34,15 +35,23 @@ fn two_reads_run_at_the_same_time_and_keep_their_places() {
 
 #[test]
 fn a_read_that_finds_no_free_thread_runs_after_the_other() {
-    /// Overlaps `left` more reads, each inside the one before.
-    fn nested(left: usize) -> usize {
+    /// Overlaps `left` more reads, each inside the one before, and returns the
+    /// thread of each second read. All the calls are open at the same time, so
+    /// each helper thread among them holds its place at the same time.
+    fn nested(left: usize) -> Vec<ThreadId> {
         if left == 0 {
-            return 0;
+            return Vec::new();
         }
-        let (inner, own) = both(|| nested(left - 1), || 1);
-        inner + own
+        let (mut threads, own) = both(|| nested(left - 1), || thread::current().id());
+        threads.push(own);
+        threads
     }
-    assert_eq!(nested(MOST_HELPERS * 3), MOST_HELPERS * 3);
+    let threads = nested(MOST_HELPERS * 3);
+    assert_eq!(threads.len(), MOST_HELPERS * 3, "every read ran");
+    let here = thread::current().id();
+    let helpers = threads.iter().filter(|thread| **thread != here).count();
+    // Another test of the same process can hold a place meanwhile.
+    assert!((1..=MOST_HELPERS).contains(&helpers), "{helpers} helpers");
 }
 
 #[test]
