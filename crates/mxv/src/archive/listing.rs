@@ -13,7 +13,16 @@ use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::next::{self, Next};
-use crate::rows::WorkspaceRow;
+use crate::rows::{Expires, WorkspaceRow};
+use crate::together::together;
+
+#[cfg(test)]
+mod tests;
+
+/// How many archives one listing asks git about at the same time. Each one
+/// runs one git command at a time, so this is also the most git commands at
+/// once. The other archives wait until one of these is answered.
+const MOST_AT_ONCE: usize = 8;
 
 /// Returns each archive as a row, the broken ones first with their repair. The
 /// next steps are those of each broken row on the page, and then the restore
@@ -48,19 +57,10 @@ pub(crate) fn list(
     // The archives do not depend on what decides their expiry, such as the
     // config file, so a failure there leaves them listed.
     let expiry = Expiry::read(environment);
-    let rows: Vec<WorkspaceRow> = found
-        .into_iter()
-        .enumerate()
-        .map(|(place, (archive, row))| match archive {
-            Some(archive) if place < shown && archive.state == ArchiveState::Archived => {
-                match &expiry {
-                    Ok(expiry) => row.expiring(expiry.expires(archive)),
-                    Err(_) => row,
-                }
-            }
-            _ => row,
-        })
-        .collect();
+    let rows = match &expiry {
+        Ok(expiry) => expiring(found, shown, |archive| expiry.expires(archive)),
+        Err(_) => found.into_iter().map(|(_, row)| row).collect(),
+    };
     let mut steps: Vec<Next> = broken
         .iter()
         .take(shown)
@@ -77,6 +77,27 @@ pub(crate) fn list(
         listing = listing.note(crate::question::lines(&unknown(failure)));
     }
     Ok(next::with(listing, steps))
+}
+
+/// Returns the rows of `found` in their order. Each of the first `shown` that
+/// belongs to a finished archive also says when it expires, as `expires`
+/// answers.
+fn expiring(
+    found: Vec<(Option<&Archive>, WorkspaceRow)>,
+    shown: usize,
+    expires: impl Fn(&Archive) -> Expires + Sync,
+) -> Vec<WorkspaceRow> {
+    let found = found.into_iter().enumerate().collect();
+    together(
+        found,
+        MOST_AT_ONCE,
+        |(place, (archive, row))| match archive {
+            Some(archive) if place < shown && archive.state == ArchiveState::Archived => {
+                row.expiring(expires(archive))
+            }
+            _ => row,
+        },
+    )
 }
 
 /// Returns the age of `archive`.

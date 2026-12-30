@@ -97,8 +97,8 @@ fn start_of(found: &Found<'_>, args: &[String]) -> (TaskStart, bool) {
 
 /// Lists the tasks of the workspace that `args` names.
 fn list(environment: &Environment, args: &RunArgs) -> Result<Vec<TaskRow>, crumbkit::Error> {
-    let context = processes::context(environment, args.workspace.as_ref(), &[])?;
-    processes::refuse_unfinished(&context.workspace, context.runs.mirrors())?;
+    let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
+    context.refuse_unfinished()?;
     let homes = homes(&context, args.repo.as_ref())?;
     Ok(homes.iter().flat_map(Home::rows).collect())
 }
@@ -129,7 +129,7 @@ fn run_task(
     name: &str,
 ) -> Result<Result<(CommandEnd, bool), Interrupted>, crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
-    processes::refuse_unfinished(&context.workspace, context.runs.mirrors())?;
+    context.refuse_unfinished()?;
     let workspace = context.workspace.name.to_string();
     let homes = homes(&context, args.repo.as_ref())?;
     let found = resolve(&workspace, &homes, name, args.task_words())?;

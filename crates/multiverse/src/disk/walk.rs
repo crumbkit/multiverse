@@ -2,11 +2,18 @@
 //! its deletion frees and the time of its newest change.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{self, Metadata};
+use std::fs::{self, Metadata, ReadDir};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use rustix::io::Errno;
+
+use crate::error::Error;
 use crate::store;
+
+#[cfg(test)]
+mod tests;
 
 /// What one walk of a workspace's directory adds up.
 #[derive(Default)]
@@ -121,13 +128,22 @@ fn inode(_metadata: &Metadata) -> (u64, u64) {
 /// Walks `root` without following symbolic links. `marks` maps the
 /// absolute path of each disposable path to its index, and `git` holds the
 /// `.git` entry of each checkout, whose times, and the times of the files
-/// below it, do not count.
+/// below it, do not count. `read_dir` lists a directory, as
+/// [`store::read_dir`] does. An entry that cannot be read, such as one that
+/// was deleted meanwhile, does not count.
+///
+/// # Errors
+///
+/// Returns [`Error::Inaccessible`] when a directory cannot be opened because
+/// the process or the system has too many open files, because the totals
+/// would lack a directory that nothing else is wrong with.
 pub(super) fn walk(
     root: &Path,
     marks: &BTreeMap<PathBuf, usize>,
     git: &HashSet<PathBuf>,
     totals: &mut Walk,
-) {
+    read_dir: impl Fn(&Path) -> io::Result<ReadDir>,
+) -> Result<(), Error> {
     let mut stack = vec![(root.to_path_buf(), None, false)];
     while let Some((path, mark, in_git)) = stack.pop() {
         let Ok(metadata) = fs::symlink_metadata(&path) else {
@@ -138,26 +154,64 @@ pub(super) fn walk(
         if !totals.add(&metadata, mark, in_git) {
             continue;
         }
-        let Ok(entries) = store::read_dir(&path) else {
+        let Some(entries) = opened(&path, read_dir(&path))? else {
             continue;
         };
         for entry in entries.flatten() {
             stack.push((entry.path(), mark, in_git));
         }
     }
+    Ok(())
+}
+
+/// Returns what `result`, of opening `path`, holds, or `None` for a failure
+/// that says something about `path`, such as that it is gone.
+///
+/// # Errors
+///
+/// Returns [`Error::Inaccessible`] when the process or the system has too
+/// many open files, which says nothing about `path`.
+fn opened<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>, Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(source) if too_many_open(&source) => Err(Error::Inaccessible {
+            path: path.to_path_buf(),
+            source,
+        }),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Reports whether `error` says that the process (`EMFILE`) or the system
+/// (`ENFILE`) has too many open files.
+fn too_many_open(error: &io::Error) -> bool {
+    matches!(
+        Errno::from_io_error(error),
+        Some(Errno::MFILE | Errno::NFILE)
+    )
 }
 
 /// Returns the git directory of the checkout at `checkout`: the directory
-/// that its `.git` file names, or its `.git` directory.
-pub(super) fn git_dir(checkout: &Path) -> Option<PathBuf> {
+/// that its `.git` file names, or its `.git` directory. It returns `None`
+/// when the checkout has neither.
+///
+/// # Errors
+///
+/// Returns [`Error::Inaccessible`] when the `.git` file cannot be opened
+/// because the process or the system has too many open files.
+pub(super) fn git_dir(checkout: &Path) -> Result<Option<PathBuf>, Error> {
     let dot_git = checkout.join(".git");
-    let metadata = fs::symlink_metadata(&dot_git).ok()?;
+    let Ok(metadata) = fs::symlink_metadata(&dot_git) else {
+        return Ok(None);
+    };
     if metadata.is_dir() {
-        return Some(dot_git);
+        return Ok(Some(dot_git));
     }
-    let text = store::read_to_string(&dot_git).ok()?;
-    let named = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-    Some(checkout.join(named))
+    let text = opened(&dot_git, store::read_to_string(&dot_git))?;
+    Ok(text.and_then(|text| {
+        let named = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        Some(checkout.join(named))
+    }))
 }
 
 /// Returns the bytes that deleting the tree at `root` frees: the blocks of

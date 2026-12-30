@@ -152,7 +152,14 @@ describes.
 
 `mxv cd triage web` prints the directory of the checkout `web`. It fails
 with `mxv::checkout::not_found`, which lists the workspace's folders, when
-the workspace has no such checkout.
+the workspace has no such checkout. `mxv cd` prints no directory of a
+workspace that `mxv new` did not finish, and fails with
+`mxv::workspace::creating`. It fails with `mxv::checkout::incomplete` for a
+checkout that an `mxv add` left unfinished, and still prints the directories
+of the workspace and of its other checkouts. While the `mxv new` or the
+`mxv add` still runs in another session, `mxv cd`, `mxv run` and `mxv exec`
+fail with `mxv::workspace::busy` instead, at once, and work when you run them
+again after it has finished.
 
 `AGENTS.md` lists every checkout with its path and its origin. You can add
 lines of your own before and after the text that mxv wrote there: `add`
@@ -3668,8 +3675,8 @@ checkout's branch, and refuses with `mxv::checkout::resume_blocked`
 when the directory holds work: a stash, a commit that origin lacks, an
 uncommitted change or untracked path, or an ignored path outside its
 disposable set, such as `.env`. Any other `mxv add` to that workspace,
-and `up`, `restart`, `ports reset` and `clean`, fail with
-`mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
+and `up`, `restart`, `ports reset`, `clean` and `cd` of the unfinished
+checkout, fail with `mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
 the unfinished checkout. That step names the checkout's branch with
 `--branch` when it is not the workspace's name. The record cannot tell a new
 branch from a branch of the origin with the workspace's name, so another step
@@ -3694,9 +3701,10 @@ it with the problem "mxv new did not finish it" and the repair
 `mxv remove NAME`, `mxv new` of the same name fails with
 `mxv::workspace::creating` where it fails with `mxv::workspace::exists` for
 a finished workspace, and `up`,
-`restart`, `ports reset`, `run`, `exec`, `pin`, `unpin`, `add`, `archive`
-and `clean` fail with `mxv::workspace::creating`, whose next step is
-`mxv remove NAME`, after which `mxv new` makes the workspace afresh. `mxv reclaim` keeps such a
+`restart`, `ports reset`, `run`, `exec`, `pin`, `unpin`, `add`, `archive`,
+`clean` and `cd` fail with `mxv::workspace::creating`, whose next step is
+`mxv remove NAME`, after which `mxv new` makes the workspace afresh. While `mxv new` still runs,
+`cd`, `run` and `exec` fail with `mxv::workspace::busy`, whose next step is to run them again. `mxv reclaim` keeps such a
 workspace with a reason. `status`, `show`, `down`, `logs` and `remove`
 keep working, and `mxv remove` and `mxv remove --force` remove it. A
 command that writes the record fails with `mxv::workspace::state_changed`
@@ -4533,6 +4541,12 @@ the workspace it runs `board -C BOARD mount update PATH` for each one. A
 failed update does not undo the archive. It prints a warning that names the
 command to run again, and the row's `mount_failures` lists the mounts.
 
+The sweep decides up to four workspaces at the same time, and the others wait
+until one of these is decided. Workspaces of git worktrees, which an older mxv
+made, are decided one after another, because two of them can share a repository.
+The archives follow one at a time, once every workspace is decided. `mxv clean`
+decides in the same way which workspaces have merged.
+
 `mxv new` runs the same sweep first, without a question, so a person who starts
 the next task frees the last one's disk. `mxv new --no-sweep` skips it, and a
 sweep that fails only warns, so it never stops a new workspace. `mxv new
@@ -4549,14 +4563,25 @@ out of time to check it, and a later `mxv sweep` decides it. A decision that
 has started runs to the end, which the fetch's deadline of 120 seconds for
 each checkout and the 30-second deadline of `gh` bound.
 
-The sweep decides each workspace before it archives it, and the archive does
-not decide again under the workspace's lock. Each row reports what the archive
-did:
+The sweep decides every workspace before the first archive, so a workspace can
+change between its decision and its archive. The archive contacts neither origin
+nor GitHub again. Under the workspace's lock, it compares each checkout with
+the branch and commit that it had checked out when the decision began, and looks
+for uncommitted changes and stashes. It does so before it stops the units, and
+again right before it deletes the checkouts. The archives of merged workspaces
+by `mxv new` and `mxv clean` compare in the same way. Each row reports what the
+archive did:
 
-- A change made in the workspace between the decision and the archive goes
-  into the archive's work-in-progress commits. The row's `uncommitted` lists
-  the checkouts that hold such work, the sweep prints a warning, and `mxv
-  restore NAME` puts the work back uncommitted.
+- A workspace that changed since its decision began stays, and the row's reason
+  names the checkout and what changed. When a unit changed it while the archive
+  stopped the units, they stay stopped, and the reason names them. A new branch
+  that is not checked out, a new tag and an ignored file outside the disposable
+  directories do not keep the workspace. The archive holds them, and `mxv
+  restore NAME` brings them back.
+- A change made while the archive already deletes the checkouts goes into the
+  archive's work-in-progress commits, or ends the archive. The row's
+  `uncommitted` lists the checkouts that hold such work, the sweep prints a
+  warning, and `mxv restore NAME` puts the work back uncommitted.
 - The row's `warnings` lists what the archive could not read or finish, and
   the sweep prints each one.
 - A workspace that another run archived first has the state
@@ -4932,8 +4957,12 @@ hook, such as this daily crontab line:
 17 3 * * * mxv clean --over-limit --yes
 ```
 
-`clean` measures every workspace it considers, and each workspace it cleans
-twice, so a run takes as long as `show` takes for each of them.
+`clean` measures every workspace it considers, up to four at the same time, and
+measures each workspace it cleans a second time right before it deletes there,
+one workspace after another. When the limit of open files, which `ulimit -n`
+prints, is below 456, it measures fewer at the same time, such as two below a
+limit of 256. A measurement that still runs out of open files fails, and that
+workspace's row says so.
 
 ### Freeing memory
 

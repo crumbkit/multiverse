@@ -152,7 +152,7 @@ fn run_in_workspace(
     args: &ExecArgs,
 ) -> Result<(CommandEnd, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
-    processes::refuse_unfinished(&context.workspace, context.runs.mirrors())?;
+    context.refuse_unfinished()?;
     let homes = context
         .workspace
         .task_homes()

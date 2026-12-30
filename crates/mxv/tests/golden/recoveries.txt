@@ -148,7 +148,7 @@ mxv definition --repo hosted --unit missing
 
 mxv cd reading-list missing
   fails with mxv::checkout::not_found
-  run mxv show reading-list
+  run mxv status --workspace reading-list
     exits 0
 
 mxv add -w reading-list --repo app --dry-run

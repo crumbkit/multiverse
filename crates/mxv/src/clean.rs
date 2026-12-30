@@ -38,6 +38,7 @@ mod archiving;
 mod candidate;
 mod ending;
 mod expiry;
+mod measuring;
 mod passes;
 mod repair;
 mod row;

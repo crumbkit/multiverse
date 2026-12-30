@@ -78,7 +78,8 @@ pub(super) enum Outcome {
 /// Archives the workspace of `candidate` for `why`, or reports that it
 /// would on a dry run. An idle workspace is checked again just before the
 /// archive, and the archive itself checks under the workspace's lock that
-/// no process outside phase works in it.
+/// no process outside phase works in it, and that a merged workspace has not
+/// changed since the check that found it merged.
 #[expect(
     clippy::too_many_arguments,
     reason = "the pass needs the run, the workspaces and the proxy of its caller"
@@ -122,8 +123,12 @@ pub(super) fn archive(
         &candidate.workspace,
         candidate.bytes,
         &args,
+        why.tips(),
         served,
     ) {
+        Ok(swept) if swept.state == SweepState::Kept => {
+            Outcome::Kept(swept.reason.unwrap_or_default())
+        }
         Ok(swept) => {
             let reason = swept.reason.unwrap_or_else(|| why.to_string());
             let mut row = candidate.row(CleanState::Archived, Some(reason), now);
