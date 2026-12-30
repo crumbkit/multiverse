@@ -151,6 +151,7 @@ pub(crate) fn cd(environment: &Environment, args: &CdArgs) -> Result<Prose<Strin
             name: name.to_string(),
         })?;
     processes::touch_named(environment, &workspace.name);
+    processes::refuse_creating(&workspace)?;
     let Some(folder) = &args.checkout else {
         return Ok(Prose::new(workspace.path.display().to_string()));
     };
@@ -167,5 +168,11 @@ pub(crate) fn cd(environment: &Environment, args: &CdArgs) -> Result<Prose<Strin
                 .map(|checkout| checkout.name.clone())
                 .collect(),
         })?;
+    if workspace.is_unfinished(checkout) {
+        let mirrors = environment.mirrors()?;
+        if let Some(failure) = crate::failures::add::unfinished(&workspace, Some(&mirrors)) {
+            return Err(failure);
+        }
+    }
     Ok(Prose::new(checkout.path.display().to_string()))
 }

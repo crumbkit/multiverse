@@ -85,7 +85,7 @@ pub(super) fn start_warnings(workspace: &Workspace, manifest: &Manifest) -> Vec<
 }
 
 /// Returns the failure of a workspace that `mxv new` did not finish.
-pub(super) fn refuse_creating(workspace: &Workspace) -> Result<(), MxvFailure> {
+pub(crate) fn refuse_creating(workspace: &Workspace) -> Result<(), MxvFailure> {
     if workspace.state() == WorkspaceState::Creating {
         return Err(MxvFailure::Creating {
             name: workspace.name.to_string(),

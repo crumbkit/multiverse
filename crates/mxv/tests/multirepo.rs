@@ -283,8 +283,71 @@ fn cd_with_a_checkout_prints_its_directory_and_an_unknown_one_lists_the_folders(
     let (exit, document) = setup.json(&["cd", "triage", "docs"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::checkout::not_found", "{document}");
-    let text = document.to_string();
-    assert!(text.contains("api") && text.contains("web"), "{document}");
+    assert_eq!(
+        document["fields"]["checkouts"],
+        serde_json::json!(["api", "web"]),
+        "{document}"
+    );
+    let (_, _, stderr) = setup.text(&["cd", "triage", "docs"]);
+    assert!(
+        stderr.contains(
+            "the workspace triage has no checkout in the folder \"docs\"; its folders are \"api\", \"web\""
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_step_of_an_unknown_checkout_prints_the_folders_of_the_workspace() {
+    let setup = Setup::new();
+    setup.created("triage", &["api", "web"]);
+    let (_, document) = setup.json(&["cd", "triage", "docs"]);
+    let step = document["recovery"]["call"].as_str().unwrap();
+    assert_eq!(step, "mxv status --workspace triage", "{document}");
+    let words: Vec<&str> = step.split(' ').skip(1).collect();
+    let (exit, stdout, stderr) = setup.text(&words);
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(
+        stdout.contains("\"api\"") && stdout.contains("\"web\""),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn cd_refuses_a_workspace_that_mxv_new_did_not_finish_and_prints_no_directory() {
+    let setup = Setup::new();
+    setup.created("triage", &["api"]);
+    set_state(&setup, "triage", "creating");
+    for args in [&["cd", "triage"][..], &["cd", "triage", "api"]] {
+        let (exit, stdout, stderr) = setup.text(args);
+        assert_eq!(exit, 1, "{args:?}: {stdout}");
+        assert_eq!(stdout, "", "{args:?}");
+        assert!(
+            stderr.contains("mxv::workspace::creating"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn cd_refuses_only_the_checkout_that_an_add_left_unfinished() {
+    let setup = Setup::new();
+    let workspace = setup.created("triage", &["api", "web"]);
+    let path = setup.root().join("state/mxv/workspaces/triage.json");
+    let mut record: Value = serde_json::from_str(&setup.record("triage")).unwrap();
+    record["checkouts"][1]["commit"] = Value::Null;
+    write_text(&path, &serde_json::to_string_pretty(&record).unwrap());
+    let (exit, stdout, stderr) = setup.text(&["cd", "triage", "web"]);
+    assert_eq!((exit, stdout.as_str()), (1, ""), "{stderr}");
+    assert!(stderr.contains("mxv::checkout::incomplete"), "{stderr}");
+    for (args, directory) in [
+        (&["cd", "triage"][..], workspace.clone()),
+        (&["cd", "triage", "api"], workspace.join("api")),
+    ] {
+        let (exit, stdout, stderr) = setup.text(args);
+        assert_eq!(exit, 0, "{args:?}: {stderr}");
+        assert_eq!(stdout.trim(), directory.display().to_string());
+    }
 }
 
 #[test]

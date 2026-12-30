@@ -90,6 +90,31 @@ fn replaced(formatter: &mut fmt::Formatter<'_>, name: &str, id: &str) -> fmt::Re
     )
 }
 
+/// Writes the message of [`MxvFailure::CheckoutNotFound`] for the workspace
+/// `name`, which has checkouts in the folders `checkouts` and none in the
+/// folder `checkout`.
+fn no_checkout(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    checkout: &str,
+    checkouts: &[String],
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the workspace {name} has no checkout in the folder {}",
+        in_quotes(checkout)
+    )?;
+    if checkouts.is_empty() {
+        formatter.write_str(", and it has no checkouts")
+    } else {
+        write!(
+            formatter,
+            "; its folders are {}",
+            crate::question::listed(checkouts)
+        )
+    }
+}
+
 impl fmt::Display for MxvFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -199,11 +224,10 @@ impl fmt::Display for MxvFailure {
             }
             Self::OriginRefused { refusal } => origin::fmt_refused(formatter, *refusal),
             Self::CheckoutNotFound {
-                name, checkout, ..
-            } => write!(
-                formatter,
-                "the workspace {name} has no checkout in the folder {}", in_quotes(checkout)
-            ),
+                name,
+                checkout,
+                checkouts,
+            } => no_checkout(formatter, name, checkout, checkouts),
             Self::Worktrees { name } => write!(
                 formatter,
                 "the workspace {name} holds git worktrees, and mxv adds checkouts only to a workspace of clones, so create one with every repository"
