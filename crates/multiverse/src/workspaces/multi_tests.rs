@@ -879,6 +879,73 @@ fn the_same_add_refuses_to_delete_a_partial_clone_that_holds_an_ignored_file() {
 }
 
 #[test]
+fn the_same_add_refuses_to_delete_a_partial_clone_with_an_edit_that_the_index_hides() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    write(path.join("local.txt"), "committed\n");
+    git(&path, &["add", "local.txt"]);
+    git(&path, &["commit", "--quiet", "-m", "Local"]);
+    git(&path, &["push", "--quiet", "origin", "HEAD"]);
+    git(&path, &["update-index", "--skip-worktree", "local.txt"]);
+    write(path.join("local.txt"), "edited\n");
+    let outcome = setup
+        .workspaces
+        .add(
+            &name("triage"),
+            &Repo::new(&setup.web.clone),
+            Mode::Change,
+            None,
+        )
+        .unwrap();
+    assert!(
+        matches!(outcome, AddOutcome::ResumeBlocked { ref reason, .. } if reason.contains("local.txt is marked skip-worktree")),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("local.txt")).unwrap(),
+        "edited\n"
+    );
+}
+
+#[test]
+fn the_same_add_refuses_to_delete_a_clone_of_only_git_whose_submodule_holds_a_stash() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap().to_owned();
+    let modules = path.join(".git/modules");
+    fs::create_dir_all(&modules).unwrap();
+    let sub = path.join("sub");
+    git(&path, &["clone", "--quiet", &origin, "sub"]);
+    write(sub.join("draft.txt"), "mine\n");
+    git(&sub, &["add", "draft.txt"]);
+    git(&sub, &["stash", "--quiet"]);
+    fs::rename(sub.join(".git"), modules.join("sub")).unwrap();
+    fs::remove_dir_all(&sub).unwrap();
+    for entry in fs::read_dir(&path).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != ".git" {
+            fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    let outcome = setup
+        .workspaces
+        .add(
+            &name("triage"),
+            &Repo::new(&setup.web.clone),
+            Mode::Change,
+            None,
+        )
+        .unwrap();
+    assert!(
+        matches!(outcome, AddOutcome::ResumeBlocked { ref reason, .. } if reason.contains("the submodule sub, whose files are gone, holds 1 stash entry")),
+        "{outcome:?}"
+    );
+    assert!(modules.join("sub").is_dir());
+}
+
+#[test]
 fn add_refuses_a_workspace_whose_one_checkout_has_a_folder_that_cannot_be_a_prefix() {
     let setup = setup();
     let infra = fixture_named("_infra");

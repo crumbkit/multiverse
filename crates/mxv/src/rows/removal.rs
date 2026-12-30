@@ -144,10 +144,9 @@ impl fmt::Display for RemovalResult {
                 formatter,
                 "mxv {deletes} any secrets that it saved for the workspace in the login Keychain."
             )?;
-            writeln!(
-                formatter,
-                "It would delete work that no refusal lists too: each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule."
-            )?;
+            if self.force {
+                writeln!(formatter, "{}", crate::failures::removal::forced_clause())?;
+            }
         }
         let path = in_quotes(&self.path);
         match self.directory {

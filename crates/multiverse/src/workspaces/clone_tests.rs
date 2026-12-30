@@ -22,12 +22,12 @@ use crate::workspaces::{
     Workspaces,
 };
 
-const NOTHING: Allow = Allow {
+pub(super) const NOTHING: Allow = Allow {
     discard_changes: false,
     delete_unmerged: false,
 };
 
-const FORCE: Allow = Allow {
+pub(super) const FORCE: Allow = Allow {
     discard_changes: true,
     delete_unmerged: false,
 };
@@ -39,15 +39,15 @@ const UNMERGED: Allow = Allow {
 
 /// A fixture repository with workspaces of clones, whose root, store and
 /// mirrors live in a temporary directory of their own.
-struct Setup {
-    fixture: Fixture,
+pub(super) struct Setup {
+    pub(super) fixture: Fixture,
     root: PathBuf,
     mirrors: PathBuf,
     _state: TempDir,
-    workspaces: Workspaces<Git>,
+    pub(super) workspaces: Workspaces<Git>,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let fixture = fixture();
     let state = tempfile::tempdir().unwrap();
     let base = state.path().canonicalize().unwrap();
@@ -63,11 +63,11 @@ fn setup() -> Setup {
     }
 }
 
-fn name(text: &str) -> WorkspaceName {
+pub(super) fn name(text: &str) -> WorkspaceName {
     text.parse().unwrap()
 }
 
-fn created(setup: &Setup, text: &str) -> Workspace {
+pub(super) fn created(setup: &Setup, text: &str) -> Workspace {
     let outcome = setup
         .workspaces
         .create(&setup.root, &name(text), &setup.fixture.clone, Mode::Change)
@@ -78,11 +78,11 @@ fn created(setup: &Setup, text: &str) -> Workspace {
     workspace
 }
 
-fn plan(setup: &Setup, text: &str, allow: Allow) -> RemovalPlan {
+pub(super) fn plan(setup: &Setup, text: &str, allow: Allow) -> RemovalPlan {
     setup.workspaces.plan_removal(&name(text), allow).unwrap()
 }
 
-fn removed(setup: &Setup, text: &str, allow: Allow) -> Removal {
+pub(super) fn removed(setup: &Setup, text: &str, allow: Allow) -> Removal {
     let RemovalPlan::Ready(removal) = plan(setup, text, allow) else {
         panic!("the removal is refused");
     };
@@ -615,6 +615,46 @@ fn a_commit_in_a_submodule_that_its_origin_does_not_hold_counts_as_unpushed() {
         matches!(refused, RemovalPlan::Unpushed { commits: 1, .. }),
         "{refused:?}"
     );
+}
+
+#[test]
+fn an_edit_in_a_submodule_that_git_is_told_to_hide_refuses_the_removal() {
+    let setup = setup();
+    let root = setup.fixture.dir.path().canonicalize().unwrap();
+    git(&root, &["init", "--quiet", "--bare", "library.git"]);
+    let library = root.join("library");
+    git(&root, &["clone", "--quiet", "library.git", "library"]);
+    write(library.join("book.txt"), "committed");
+    git(&library, &["add", "book.txt"]);
+    git(&library, &["commit", "--quiet", "-m", "Library"]);
+    git(&library, &["push", "--quiet", "origin", "HEAD"]);
+    let person = &setup.fixture.clone;
+    let url = root.join("library.git");
+    let allow = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    let add = ["add", url.to_str().unwrap(), "library"];
+    git(person, &[&allow[..], &add].concat());
+    let hide = ["config", "--file", ".gitmodules"];
+    git(
+        person,
+        &[&hide[..], &["submodule.library.ignore", "all"]].concat(),
+    );
+    git(person, &["add", ".gitmodules"]);
+    git(person, &["commit", "--quiet", "-m", "Add the library"]);
+    git(person, &["push", "--quiet", "origin", "main"]);
+    let workspace = created(&setup, "reading-list");
+    let checkout = workspace.checkouts[0].path.clone();
+    git(&checkout, &[&allow[..], &["update", "--init"]].concat());
+
+    write(checkout.join("library/book.txt"), "edited");
+    assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
+    let refused = plan(&setup, "reading-list", NOTHING);
+    assert!(matches!(refused, RemovalPlan::Dirty { .. }), "{refused:?}");
+
+    git(
+        &checkout.join("library"),
+        &["checkout", "--quiet", "book.txt"],
+    );
+    removed(&setup, "reading-list", NOTHING);
 }
 
 #[test]

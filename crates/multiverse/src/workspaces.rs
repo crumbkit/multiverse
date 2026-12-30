@@ -24,12 +24,15 @@ mod clone_removal;
 #[cfg(test)]
 mod clone_tests;
 mod committed;
+mod concealed_work;
 mod create;
 mod disposable_set;
 mod existing;
 mod fetching;
 #[cfg(test)]
 mod fetching_tests;
+#[cfg(test)]
+mod hidden_work_tests;
 #[cfg(test)]
 mod host_tests;
 mod leftover;

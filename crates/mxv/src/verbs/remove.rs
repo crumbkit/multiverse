@@ -192,7 +192,7 @@ pub(crate) fn remove(
     }
     let mut question = removal_question(&name, &removal, from_manifest);
     question.push_str(&services_clause(services.as_deref()));
-    question.push_str(crate::failures::removal::UNLISTED_CLAUSE);
+    question.push_str(&crate::failures::removal::unlisted_clause(args.force));
     question.push_str(&outside_clause(outside.as_deref().map(printable)));
     if args.delete_volumes {
         question.push_str(&crate::archive::volumes_clause(&names));

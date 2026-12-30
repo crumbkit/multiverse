@@ -126,7 +126,7 @@ impl<B: Backend> Workspaces<B> {
                 Leftover::Absent | Leftover::Finished(_) | Leftover::Kept(_) => {}
             }
         }
-        planned.disposable = self.sort(workspace, checkout, sorted)?;
+        planned.disposable = self.sort(workspace, checkout, allow, sorted)?;
         let stashes = self.backend.stashes(&checkout.path)?;
         if !stashes.is_empty() && !allow.discard_changes {
             return refused(CloneRefusal::Stashed {

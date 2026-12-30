@@ -2,13 +2,15 @@
 
 use std::fs;
 
+use super::concealed_work::sort_concealed;
 use super::{
     Allow, BranchFate, CheckoutRemoval, Entry, Fate, Removal, RemovalKind, RemovalPlan, Workspaces,
 };
 use crate::backend::{Backend, INITIALIZING};
-use crate::disposable::DisposableSource;
+use crate::disposable::{DisposableSet, DisposableSource};
 use crate::error::Error;
 use crate::name::WorkspaceName;
+use crate::overlap::both;
 use crate::printable::in_quotes;
 use crate::record::{Checkout, Workspace, WorkspaceKind};
 
@@ -27,6 +29,31 @@ pub(super) struct Sorted {
     pub(super) warnings: Vec<String>,
     /// The disposable paths that only the manifest makes disposable.
     pub(super) manifest: Vec<String>,
+}
+
+impl Sorted {
+    /// Adds `path`, an ignored path relative to `checkout`, as `set` sorts it,
+    /// and returns whether it is disposable. A directory that holds a `.git`
+    /// entry may hold a repository with unpushed work, so it is never deleted
+    /// without the caller's leave.
+    pub(super) fn add_ignored(
+        &mut self,
+        checkout: &Checkout,
+        set: &DisposableSet,
+        path: &str,
+    ) -> bool {
+        let named = format!("{}: {path}", checkout.name);
+        let source = set.source(path);
+        if source.is_none() || crate::disk::keep_reason(&checkout.path, path).is_some() {
+            self.ignored.push(named);
+            return false;
+        }
+        if source == Some(DisposableSource::Manifest) {
+            self.manifest.push(named.clone());
+        }
+        self.disposables.push(named);
+        true
+    }
 }
 
 /// Reports whether the worktree `checkout`, whose directory exists, has
@@ -58,7 +85,10 @@ impl<B: Backend> Workspaces<B> {
     /// - a checkout has uncommitted changes or untracked files
     ///   ([`RemovalPlan::Dirty`]), or ignored files outside [`DISPOSABLE`]
     ///   ([`RemovalPlan::IgnoredFiles`]), and `allow.discard_changes` is
-    ///   not set;
+    ///   not set. The same holds for work that `git status` does not show in
+    ///   the checkout, which [`Backend::concealed`] reads, such as a stash or
+    ///   an ignored file of a submodule. With `allow.discard_changes` the plan
+    ///   does not look for it;
     /// - a checkout's `HEAD` holds commits that no branch holds
     ///   ([`RemovalPlan::StrayCommits`]), and `allow.delete_unmerged` is not
     ///   set.
@@ -139,7 +169,7 @@ impl<B: Backend> Workspaces<B> {
             }
             let mut disposable = Vec::new();
             let stray = if entry == Entry::Present && !partial {
-                disposable = self.sort(&workspace, checkout, &mut sorted)?;
+                disposable = self.sort(&workspace, checkout, allow, &mut sorted)?;
                 self.backend.stray_commits(&checkout.path, "HEAD")?
             } else {
                 // The directory is gone, but until a prune the repository
@@ -234,33 +264,46 @@ impl<B: Backend> Workspaces<B> {
     /// Reads the changes of the checkout `checkout`, whose directory
     /// exists, and adds each to `sorted`: a change, a disposable path, a
     /// path that only the manifest makes disposable, or another ignored
-    /// path. It returns the checkout's disposable paths, relative to it.
+    /// path. Unless `allow` permits discarding changes, it adds what git's
+    /// status does not show in the checkout too, as
+    /// [`sort_concealed`] does. It returns the checkout's
+    /// disposable paths, relative to it, without those of its submodules.
     pub(super) fn sort(
         &self,
         workspace: &Workspace,
         checkout: &Checkout,
+        allow: Allow,
         sorted: &mut Sorted,
     ) -> Result<Vec<String>, Error> {
-        let found = self.backend.changes(&checkout.path)?;
+        // Neither read writes anything, and the first failure is the status's.
+        let (found, concealed) = both(
+            || self.backend.changes(&checkout.path),
+            || (!allow.discard_changes).then(|| self.backend.concealed(&checkout.path, &self.host)),
+        );
+        let found = match found {
+            // A submodule that git cannot read stops no removal that may
+            // discard what the submodule holds.
+            Err(error @ Error::CommandFailed { .. }) if allow.discard_changes => {
+                let found = self.backend.changes_outside_submodules(&checkout.path)?;
+                sorted.warnings.push(format!(
+                    "git cannot read a submodule of the checkout {}, so mxv lists nothing that its submodules hold: {error}",
+                    in_quotes(&checkout.name)
+                ));
+                found
+            }
+            found => found?,
+        };
         let (set, warning) = self.disposable_set(workspace, checkout);
         sorted.warnings.extend(warning);
         let named = |item: &String| format!("{}: {item}", checkout.name);
         sorted.changes.extend(found.changed.iter().map(named));
-        let mut own = Vec::new();
-        for path in &found.ignored {
-            // A directory that holds a `.git` entry may hold a repository
-            // with unpushed work, so it is never deleted without the
-            // caller's leave.
-            let source = set.source(path);
-            if source.is_some() && crate::disk::keep_reason(&checkout.path, path).is_none() {
-                if source == Some(DisposableSource::Manifest) {
-                    sorted.manifest.push(named(path));
-                }
-                sorted.disposables.push(named(path));
-                own.push(path.clone());
-            } else {
-                sorted.ignored.push(named(path));
-            }
+        let own = found
+            .ignored
+            .into_iter()
+            .filter(|path| sorted.add_ignored(checkout, &set, path))
+            .collect();
+        if let Some(concealed) = concealed {
+            sort_concealed(checkout, &set, concealed?, sorted);
         }
         Ok(own)
     }

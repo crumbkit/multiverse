@@ -150,7 +150,7 @@ pub(crate) struct RemoveArgs {
     #[arg(long, conflicts_with_all = ["force", "delete_unmerged"])]
     pub(crate) archived: bool,
 
-    /// Discard uncommitted changes, untracked files, ignored files such as .env and a clone's stashes, and stop running units; an unmerged branch and the workspace's volumes are still kept
+    /// Discard uncommitted changes, untracked files, ignored files such as .env and a clone's stashes, also inside its submodules, and stop running units; an unmerged branch and the workspace's volumes are still kept
     #[arg(long)]
     pub(crate) force: bool,
 
