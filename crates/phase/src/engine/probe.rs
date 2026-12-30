@@ -77,9 +77,9 @@ mod tests;
 
 pub(crate) use command::{CommandEnd, HostExec, ProbeExec, run_bounded};
 pub(crate) use log::{FollowedLog, LogLines, LogWatch};
-pub(crate) use runner::{Goal, Outcome, Wait, wait};
+pub(crate) use runner::{Goal, Outcome, Wait};
 #[cfg(test)]
-pub(crate) use runner::{READY_INTERVAL, Tally, Verdict};
+pub(crate) use runner::{READY_INTERVAL, Tally, Verdict, wait};
 
 /// The most bytes of an HTTP response that a probe reads while it looks
 /// for the status line. A response whose status line is longer fails the

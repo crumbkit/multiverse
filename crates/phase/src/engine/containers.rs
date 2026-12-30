@@ -3,7 +3,7 @@
 //! `ComposeRunner` implements it with Docker Compose.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::cancel::Cancel;
 use crate::env::EnvironmentSource;
@@ -36,11 +36,15 @@ pub(crate) trait ContainerRunner {
         app: &AppPlan,
     ) -> Result<ContainerObjects, PhaseError>;
 
-    /// Starts the processes of `start.app` that `start.processes` names,
-    /// resolving each one's environment through `start.env`, and waits for
-    /// each to be ready, until `start.deadline` or `start.cancel`.
+    /// Returns the start of the processes of `start.app` that
+    /// `start.processes` names, which has done nothing yet. Each call of
+    /// [`ContainersStart::advance`] goes on with it, so `up` can start other
+    /// apps while a container is not ready yet.
     ///
-    /// It reports every container that it created, even when a failure
+    /// The start resolves each process's environment through `start.env`,
+    /// and waits for each container to be ready before it starts the next
+    /// process, until `start.deadline` or `start.cancel`. It reports every
+    /// container as soon as it has created it, even when a failure
     /// ended the start. [`ContainersStarted::failure`] holds the failure
     /// that kept Docker from acting, such as [`PhaseError::Docker`], and
     /// [`ContainersStarted::removed`] the containers that the start removed
@@ -59,11 +63,7 @@ pub(crate) trait ContainerRunner {
     /// a run that ends while the owner changes leaves a record that no
     /// longer says which owner the volume has. A failure of `before` ends
     /// the start as [`ContainersStarted::failure`].
-    fn start(
-        &self,
-        start: &ContainerStart<'_>,
-        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
-    ) -> ContainersStarted;
+    fn start<'a>(&'a self, start: ContainerStart<'a>) -> Box<dyn ContainersStart + 'a>;
 
     /// Returns the processes of `containers`, containers of `app` of
     /// `workspace` that the run record names by id, whose container still
@@ -164,6 +164,36 @@ pub(crate) trait ContainerRunner {
     ) -> Result<Vec<(ProcessName, String)>, PhaseError>;
 }
 
+/// The start of one app's containers in progress, which
+/// [`ContainerRunner::start`] returns.
+pub(crate) trait ContainersStart {
+    /// Goes on with the start until a container has to be waited for, and
+    /// adds what it started to `started`, which every call gets. It looks at
+    /// a waiting container once and never pauses, but a look can take the
+    /// probe's timeout. No call follows [`Advanced::Ended`].
+    fn advance(
+        &mut self,
+        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
+        started: &mut ContainersStarted,
+    ) -> Advanced;
+
+    /// Returns how many processes the start has not reached.
+    fn unreached(&self) -> usize;
+
+    /// Leaves `time`, in which the caller could not look at the waiting
+    /// container, out of its ready timeout and its start grace.
+    fn put_off(&mut self, time: Duration);
+}
+
+/// What one [`ContainersStart::advance`] came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Advanced {
+    /// The last container of `started` runs and is not ready yet.
+    Waits,
+    /// The start ended, as `started` says.
+    Ended,
+}
+
 /// The Docker objects that a container app creates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ContainerObjects {
@@ -194,11 +224,11 @@ pub(crate) enum Before<'a> {
 /// What [`ContainerRunner::start`] starts.
 pub(crate) struct ContainerStart<'a> {
     /// The workspace.
-    pub(crate) workspace: &'a WorkspaceId,
+    pub(crate) workspace: WorkspaceId,
     /// The app.
     pub(crate) app: &'a AppPlan,
     /// The processes to start, in dependency order.
-    pub(crate) processes: &'a [ProcessName],
+    pub(crate) processes: Vec<ProcessName>,
     /// The source of each process's environment.
     pub(crate) env: &'a dyn EnvironmentSource,
     /// When pulling the app's image must have finished.
@@ -210,13 +240,13 @@ pub(crate) struct ContainerStart<'a> {
     /// The processes of `app` that `up` leaves running. The start checks
     /// the owner of each volume that they mount and that no process of
     /// `processes` mounts.
-    pub(crate) running: &'a [ProcessName],
+    pub(crate) running: Vec<ProcessName>,
     /// The owner that the run record says phase wanted for each volume,
     /// by the volume's name. The start gives a volume of a running process
     /// that owner, because a tag that has moved to an image with another
     /// `USER` does not change the user of a running container. The record
     /// is no proof of the owner the volume has, so the start checks it.
-    pub(crate) owners: &'a BTreeMap<DockerName, VolumeOwner>,
+    pub(crate) owners: BTreeMap<DockerName, VolumeOwner>,
 }
 
 /// What [`ContainerRunner::start`] started.

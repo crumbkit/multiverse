@@ -14,7 +14,7 @@ pub(crate) const STATE_INTERVAL: Duration = Duration::from_millis(250);
 /// [`STATE_INTERVAL`], and remembers its exit code.
 pub(super) struct Watcher<'a> {
     /// Reads the container's state once.
-    read: &'a dyn Fn() -> Seen,
+    read: Box<dyn Fn() -> Seen + 'a>,
     /// When the state was last read.
     last: Cell<Option<Instant>>,
     /// Whether the container has ended.
@@ -28,9 +28,9 @@ pub(super) struct Watcher<'a> {
 impl<'a> Watcher<'a> {
     /// Returns the watcher of the container whose state `read` reads, as
     /// [`read_state`] does.
-    pub(super) fn new(read: &'a dyn Fn() -> Seen) -> Self {
+    pub(super) fn new(read: impl Fn() -> Seen + 'a) -> Self {
         Self {
-            read,
+            read: Box::new(read),
             last: Cell::new(None),
             ended: Cell::new(false),
             running_since: Cell::new(None),

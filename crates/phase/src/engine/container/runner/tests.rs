@@ -24,11 +24,11 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
-use super::{Seen, seen, watch_grace};
+use super::{Attempts, Seen, Watcher, look_at_grace, seen};
 use crate::cancel::Cancel;
-use crate::clock::now;
+use crate::clock::{POLL_INTERVAL, now, pause};
 use crate::engine::container::ContainerState;
-use crate::engine::probe::Outcome;
+use crate::engine::probe::{Check, Outcome};
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::phase::{Phase, UpDeadlines};
@@ -2893,6 +2893,41 @@ fn a_rewrite_gives_the_files_the_owner_the_container_was_created_with_after_its_
     assert_eq!(read, ROTATED);
     world.down();
     let _ = docker(&["image", "rm", "--force", created_from.trim()]);
+}
+
+/// Looks at a container's grace, as `up` does, until the wait ends.
+fn watch_grace(
+    grace_end: Instant,
+    deadline: Instant,
+    ended: &mut dyn FnMut() -> bool,
+    running_since: &dyn Fn() -> Option<Instant>,
+    cancel: &Cancel,
+) -> Outcome {
+    let began = now();
+    loop {
+        let ends = (grace_end, deadline);
+        if let Some(outcome) = look_at_grace(began, ends, ended, running_since, cancel) {
+            return outcome;
+        }
+        pause(POLL_INTERVAL);
+    }
+}
+
+/// Makes the attempts of `check`, as `up` does, until the wait ends.
+fn wait_for(
+    probe: &Probe,
+    check: &mut Check<'_>,
+    deadline: Instant,
+    watcher: &Watcher<'_>,
+    cancel: &Cancel,
+) -> Outcome {
+    let mut attempts = Attempts::new(probe);
+    loop {
+        if let Some(outcome) = attempts.step(probe, check, deadline, watcher, cancel) {
+            return outcome;
+        }
+        pause(POLL_INTERVAL);
+    }
 }
 
 /// The start grace of the tests of [`watch_grace`].

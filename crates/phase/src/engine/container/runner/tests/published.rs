@@ -8,7 +8,8 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::super::{Seen, Watcher, wait_for};
+use super::super::{Seen, Watcher};
+use super::wait_for;
 use crate::cancel::Cancel;
 use crate::clock::now;
 use crate::engine::probe::{Check, CommandEnd, Outcome, ProbeExec};
@@ -37,7 +38,7 @@ fn wait_with(
     let (port, held) = proxy();
     let reads = Cell::new(0);
     let read = || states(reads.replace(reads.get() + 1));
-    let watcher = Watcher::new(&read);
+    let watcher = Watcher::new(read);
     let probe = Probe::new(ProbeCheck::tcp("http".parse().unwrap()));
 
     let outcome = wait_for(
@@ -133,7 +134,7 @@ fn a_watcher_asked_to_read_next_reads_at_once() {
         reads.set(reads.get() + 1);
         Seen::Running
     };
-    let watcher = Watcher::new(&read);
+    let watcher = Watcher::new(read);
 
     assert!(!watcher.ended());
     let answered = now();
@@ -162,7 +163,7 @@ fn a_command_that_passed_inside_the_container_makes_it_ready_without_another_rea
         reads.set(reads.get() + 1);
         Seen::Running
     };
-    let watcher = Watcher::new(&read);
+    let watcher = Watcher::new(read);
     let run = ["true".to_owned()];
     let probe = Probe::new(ProbeCheck::Command { run: run.to_vec() });
 

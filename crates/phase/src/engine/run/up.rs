@@ -3,28 +3,30 @@
 //!
 //! Apps that do not depend on each other start together. One thread starts
 //! the next app that can start, in the plan's order, then looks once at each
-//! app that is not ready yet, and repeats. Docker starts a container app
-//! while the thread waits for it, so `up` first starts the host apps that
-//! can start.
+//! app that is not ready yet, and repeats. The launch of a container takes
+//! longer than that of a process, because the thread waits until Docker has
+//! started it, so `up` first starts the host apps that can start.
 //!
 //! When a process fails to start, `up` stops what it started of that app,
 //! starts no further app, waits for none, and reports which apps started. An
 //! app that was not ready by then keeps running, and the report names it as
-//! started or restarted. When the caller cancels, `up` stops everything it
-//! started. When an error ends the operation, `up` stops what it started and
-//! leaves an app that replaced a running one. It goes on stopping after a stop
-//! fails. Those stops each get their process's grace and twice the kill wait
-//! from the moment they start. `up` then removes the record's entries of
-//! apps that it never tried to start, and removes the record when nothing in
-//! it may run.
+//! started or restarted. The record says of a container left waiting that
+//! nobody saw the end of its wait, so the next `up` replaces it.
+//!
+//! When the caller cancels, `up` stops everything it started. When an error
+//! ends the operation, `up` stops what it started and leaves an app that
+//! replaced a running one. It goes on stopping after a stop fails. Those
+//! stops each get their process's grace and twice the kill wait from the
+//! moment they start. `up` then removes the record's entries of apps that it
+//! never tried to start, and removes the record when nothing in it may run.
 
 use std::collections::BTreeSet;
 
 use crate::clock::{POLL_INTERVAL, now, pause};
-use crate::engine::run::oneshot::Rerun;
+use crate::engine::run::app_start::AppStart;
 use crate::engine::run::order::Chosen;
 use crate::engine::run::ports::listen;
-use crate::engine::run::starting::{AppStep, Fresh, Starting};
+use crate::engine::run::starting::AppStep;
 use crate::engine::run::{Op, StopsByApp};
 use crate::error::{NotRunnable, PhaseError};
 use crate::name::AppName;
@@ -38,7 +40,7 @@ enum Stage<'p> {
     /// `up` has not started the app.
     Waits,
     /// The app is starting, and is not ready yet.
-    Starting(Box<Starting<'p>>),
+    Starting(AppStart<'p>),
     /// The caller cancelled the operation while the app started, which gave
     /// these notes.
     Cancelled(Vec<Note>),
@@ -102,7 +104,7 @@ fn startable(apps: &[Progress<'_, '_>]) -> Option<usize> {
     next(RunnerKind::Host).or_else(|| next(RunnerKind::Container))
 }
 
-impl Op<'_, '_> {
+impl<'e> Op<'e, '_> {
     /// Carries out `up` for `chosen`, then removes the record's entries of
     /// the apps that it never tried to start, and the record itself when
     /// nothing in it is left running.
@@ -178,7 +180,7 @@ impl Op<'_, '_> {
     }
 
     /// Starts the app at position `at` of `apps`, or goes on with its start,
-    /// and leaves the time that a start took out of the ready timeouts of
+    /// and leaves the time that a launch took out of the ready timeouts of
     /// the other apps.
     ///
     /// # Errors
@@ -186,25 +188,25 @@ impl Op<'_, '_> {
     /// Returns the failures that end the whole operation, after stopping
     /// what it started. An app that replaced a running one and is not ready
     /// yet keeps running, unless its own start failed.
-    fn turn(&mut self, apps: &mut [Progress<'_, '_>], at: usize) -> Result<Turn, PhaseError> {
+    fn turn<'p>(&mut self, apps: &mut [Progress<'_, 'p>], at: usize) -> Result<Turn, PhaseError>
+    where
+        'e: 'p,
+    {
         let Some(Progress { choice, stage }) = apps.get_mut(at) else {
             return Ok(Turn::Unready);
         };
         let before = now();
         let mut only_looked = false;
         let step = match stage {
-            Stage::Waits if choice.app.runner == RunnerKind::Container => {
-                self.start_containers(choice).map(Some)
-            }
             Stage::Waits => {
-                let mut starting = Box::new(Starting::new(choice, Fresh::new(), Rerun::Up));
-                let step = self.advance(&mut starting);
+                let mut starting = AppStart::new(choice);
+                let step = self.advance_app(&mut starting);
                 *stage = Stage::Starting(starting);
                 step
             }
             Stage::Starting(starting) => {
                 let unreached = starting.unreached();
-                let step = self.advance(starting);
+                let step = self.advance_app(starting);
                 only_looked = starting.unreached() == unreached;
                 step
             }
@@ -228,10 +230,8 @@ impl Op<'_, '_> {
             }
             Err(error) => {
                 for app in &*apps {
-                    if let Stage::Starting(starting) = &app.stage
-                        && let Some(target) = starting.replacement()
-                    {
-                        self.forget_begun(target);
+                    if let Stage::Starting(starting) = &app.stage {
+                        self.leave_replacement(starting);
                     }
                 }
                 return Err(self.abort(error));
