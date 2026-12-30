@@ -6,29 +6,20 @@
 use std::time::{Duration, SystemTime};
 
 use crumbkit::Run;
-use multiverse::{Git, Workspace, Workspaces};
+use multiverse::{Git, Workspaces};
 
 use super::archiving::{self, Why};
 use super::candidate::{Candidate, Holder, clean_one, measure, picked, within_limit_reason};
+use super::measuring::{self, measured};
 use super::repair::{self, Repairs};
 use super::row::{CleanRow, CleanState, from_manifest, skipped_reason};
-use super::selected::{Selected, selected};
+use super::selected::selected;
 use super::{DEFAULT_IDLE, Limit, Selection};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::proxy::Served;
-use crate::together::together;
 use crate::verbs::configured;
-
-#[cfg(test)]
-mod tests;
-
-/// How many workspaces one run measures at the same time. Each one runs one
-/// git command or reads one directory at a time, and more of them would
-/// compete for the disk. The other workspaces wait until one of these is
-/// measured.
-const MOST_AT_ONCE: usize = 4;
 
 /// Every pass of one run of `mxv clean`, planned before it changes
 /// anything.
@@ -66,19 +57,6 @@ pub(super) struct Passes {
     unnamed: Option<Holder>,
 }
 
-/// Returns the key of each workspace of `found`, and what `measure` returns
-/// for it or the failure to find it, both in the order of `found`.
-fn measured<M: Send>(
-    found: Vec<Selected>,
-    measure: impl Fn(Workspace) -> Result<M, MxvFailure> + Sync,
-) -> (Vec<String>, Vec<Result<M, MxvFailure>>) {
-    together(found, MOST_AT_ONCE, |(key, workspace)| {
-        (key, workspace.and_then(&measure))
-    })
-    .into_iter()
-    .unzip()
-}
-
 /// Measures the workspaces that `selection` selects and plans every pass
 /// of the run. A disk need shrinks by what each earlier pass frees, and a
 /// pass after the one that meets it does nothing.
@@ -100,7 +78,7 @@ pub(super) fn plan(
     // The repair pass finishes the archive of such a workspace, which leaves
     // no workspace to clean.
     found.retain(|(key, _)| !repairs.finishes(key));
-    let (keys, mut entries) = measured(found, |workspace| {
+    let (keys, mut entries) = measured(found, measuring::at_once(), |workspace| {
         measure(environment, &workspaces, workspace, &table, now, idle)
     });
     if let Some(holder) = selection.hold {

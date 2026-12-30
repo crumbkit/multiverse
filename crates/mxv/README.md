@@ -4904,7 +4904,10 @@ hook, such as this daily crontab line:
 
 `clean` measures every workspace it considers, up to four at the same time, and
 measures each workspace it cleans a second time right before it deletes there,
-one workspace after another.
+one workspace after another. When the limit of open files, which `ulimit -n`
+prints, is below 456, it measures fewer at the same time, such as two below a
+limit of 256. A measurement that still runs out of open files fails, and that
+workspace's row says so.
 
 ### Freeing memory
 
