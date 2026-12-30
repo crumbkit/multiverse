@@ -365,6 +365,11 @@ const SAFE: &[Safe] = &[
     ),
     safe(STEP, "mxv schemas show *", "it only reads"),
     safe(WORDS, "git -C * log *", "it only reads"),
+    safe(
+        WORDS,
+        "git status --ignore-submodules=none",
+        "it only reads",
+    ),
     safe(WORDS, "mxv down", "the message names the command that ran"),
     safe(
         WORDS,
@@ -1053,10 +1058,12 @@ fn kinds() -> Vec<UnkeptKind> {
             status: FileStatus::Ignored,
         },
         UnkeptKind::Hidden {
+            at: String::new(),
             path: path(),
             skip_worktree: true,
         },
         UnkeptKind::Hidden {
+            at: String::new(),
             path: path(),
             skip_worktree: false,
         },

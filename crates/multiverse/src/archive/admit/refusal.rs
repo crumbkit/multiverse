@@ -59,7 +59,10 @@ pub enum UnkeptKind {
     },
     /// A file marked skip-worktree or assume-unchanged with local edits.
     Hidden {
-        /// The file, relative to the checkout.
+        /// The directory whose index marks the file: empty for the checkout
+        /// itself, or a submodule's path with `/` after it.
+        at: String,
+        /// The file, relative to `at`.
         path: String,
         /// Whether it is marked skip-worktree, or else assume-unchanged.
         skip_worktree: bool,
@@ -130,6 +133,7 @@ impl fmt::Display for Unkept {
                 "the file {path} is {bytes} bytes, over the limit of {most} bytes"
             ),
             UnkeptKind::Hidden {
+                at,
                 path,
                 skip_worktree,
             } => {
@@ -140,7 +144,7 @@ impl fmt::Display for Unkept {
                 };
                 write!(
                     formatter,
-                    "the file {path} is marked {flag} and has local edits"
+                    "the file {at}{path} is marked {flag} and has local edits"
                 )
             }
             UnkeptKind::Unlisted { path } => {
@@ -176,7 +180,7 @@ impl Unkeepable {
 
     /// Adds what `found` says about the checkout at `checkout`, in
     /// `folder`.
-    pub(super) fn add_concealed(&mut self, folder: &str, checkout: &Path, found: &Concealed) {
+    pub(crate) fn add_concealed(&mut self, folder: &str, checkout: &Path, found: &Concealed) {
         for path in &found.nested {
             self.push(folder, checkout, UnkeptKind::Nested { path: path.clone() });
         }
@@ -185,6 +189,7 @@ impl Unkeepable {
                 folder,
                 checkout,
                 UnkeptKind::Hidden {
+                    at: hidden.at.clone(),
                     path: hidden.path.clone(),
                     skip_worktree: hidden.skip_worktree,
                 },

@@ -109,11 +109,11 @@ fn a_top_level_without_a_git_entry_is_not_a_repository_for_any_version_of_git() 
     let fixture = fixture();
     let folder = fixture.clone.join("folder");
     git(&fixture.clone, &["init", "--quiet", "--bare", "folder"]);
-    // git takes a directory that `GIT_DIR` names without a look at
-    // `safe.bareRepository`, as a git that does not know the setting does.
-    let named = folder.to_str().unwrap();
-    let variables = [("GIT_DIR", named), ("GIT_WORK_TREE", named)];
-    let (head, repository) = with_env(&variables, || (Git.head(&folder), Git.repository(&folder)));
+    git(&folder, &["config", "core.bare", "false"]);
+    git(&folder, &["config", "core.worktree", "."]);
+    // git finds the folder itself, as a git that does not know
+    // `safe.bareRepository` does.
+    let (head, repository) = (Git.head(&folder), Git.repository(&folder));
     let toplevel = head.unwrap().toplevel.unwrap();
     assert_eq!(toplevel, folder.canonicalize().unwrap());
     let error = repository.unwrap_err();

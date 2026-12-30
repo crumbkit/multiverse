@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::git_command;
+use super::{REPOSITORY_VARIABLES, git_command, with_env};
 use crate::error::{Error, SshRefusal};
 
 const ORIGIN: &str = "ssh://git@example.invalid/acme/app.git";
@@ -129,4 +129,57 @@ fn every_git_command_carries_the_settings_that_stop_ssh_asking() {
     assert_eq!(command.get_program(), "git");
     let args: Vec<&OsStr> = command.get_args().collect();
     assert_eq!(args, [OsStr::new("-C"), OsStr::new("/srv/app")]);
+}
+
+#[test]
+fn no_variable_that_ties_git_to_a_repository_reaches_git_except_the_two_of_settings() {
+    let printed = crate::testing::git(Path::new("/"), &["rev-parse", "--local-env-vars"]);
+    let printed: Vec<(&str, &str)> = printed.lines().map(|name| (name, "x")).collect();
+    let kept = ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
+    let command = with_env(&printed, || git_command(Path::new("/srv/app")));
+    let reaches: Vec<&str> = printed
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| {
+            command
+                .get_envs()
+                .any(|(set, value)| set == OsStr::new(name) && value.is_some())
+        })
+        .collect();
+    assert_eq!(reaches, kept);
+    // One that mxv's own environment holds is removed too.
+    for name in REPOSITORY_VARIABLES {
+        assert!(
+            command
+                .get_envs()
+                .any(|(set, value)| set == OsStr::new(name) && value.is_none()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test runs the command that git_command returns, to see what git reads"
+)]
+fn a_setting_of_the_callers_environment_reaches_git() {
+    let fixture = crate::testing::fixture();
+    let variables = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "credential.helper"),
+        ("GIT_CONFIG_VALUE_0", "own"),
+        (
+            "GIT_CONFIG_PARAMETERS",
+            "'http.proxy'='http://proxy.invalid'",
+        ),
+    ];
+    for (key, value) in [
+        ("credential.helper", "own"),
+        ("http.proxy", "http://proxy.invalid"),
+    ] {
+        let mut command = with_env(&variables, || git_command(&fixture.clone));
+        let output = command.args(["config", "--get", key]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), value);
+    }
 }

@@ -149,7 +149,7 @@ impl Backend for Git {
     }
 
     fn changes(&self, checkout: &Path) -> Result<Changes, Error> {
-        checkouts::changes(checkout)
+        checkouts::changes(checkout, "--ignore-submodules=none")
     }
 
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error> {

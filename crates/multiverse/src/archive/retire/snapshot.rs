@@ -282,7 +282,12 @@ impl<B: Backend> Workspaces<B> {
         // The top level is the directory itself, which moves.
         head.toplevel = None;
         let mut hidden = concealed.nested.clone();
-        hidden.extend(concealed.hidden.iter().map(|item| item.path.clone()));
+        hidden.extend(
+            concealed
+                .hidden
+                .iter()
+                .map(|item| format!("{}{}", item.at, item.path)),
+        );
         hidden.extend(
             submodule_items(dir, &concealed)
                 .into_iter()

@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use crate::backend::{Backend, Changes, Head, Listed, ListsCheckouts, RefHolder, Repository};
+use crate::backend::{
+    Backend, Changes, Head, Listed, ListsCheckouts, RefHolder, Repository, SkipsSubmodules,
+};
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::Git;
@@ -880,6 +882,12 @@ impl crate::backend::FindsRewritten for Scripted {
             return Err(error);
         }
         Git.head_reflog(checkout)
+    }
+}
+
+impl SkipsSubmodules for Scripted {
+    fn changes_outside_submodules(&self, checkout: &Path) -> Result<Changes, Error> {
+        Git.changes_outside_submodules(checkout)
     }
 }
 

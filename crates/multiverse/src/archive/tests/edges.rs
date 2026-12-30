@@ -567,3 +567,60 @@ fn a_plain_clone_has_no_warning_about_hooks_or_local_config() {
     let plan = setup.plan(ArchiveOptions::default());
     assert_eq!(plan.warnings, Vec::<String>::new());
 }
+
+#[test]
+fn an_edit_that_the_index_of_a_submodule_hides_refuses_the_archive_and_is_named() {
+    for flag in ["skip-worktree", "assume-unchanged"] {
+        let setup = setup(Kind::Clone);
+        setup.create();
+        add_submodule(&setup);
+        let sub = setup.checkout().join("sub");
+        write(sub.join("book.txt"), "committed\n");
+        git(&sub, &["add", "book.txt"]);
+        git(&sub, &["commit", "--quiet", "-m", "Book"]);
+        git(&sub, &["push", "--quiet", "origin", "HEAD:refs/heads/book"]);
+        git(&sub, &["update-index", &format!("--{flag}"), "book.txt"]);
+        write(sub.join("book.txt"), "edited\n");
+        let text = refusal_text(setup.planned(ArchiveOptions::default()));
+        let names = format!("the file sub/book.txt is marked {flag}");
+        assert!(text.contains(&names), "{text}");
+    }
+}
+
+#[test]
+fn a_moved_submodule_that_git_is_told_to_ignore_is_in_the_tree_of_the_working_files() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    add_submodule(&setup);
+    let checkout = setup.checkout();
+    let sub = checkout.join("sub");
+    git(
+        &sub,
+        &["commit", "--quiet", "--allow-empty", "-m", "Second"],
+    );
+    git(
+        &sub,
+        &["push", "--quiet", "origin", "HEAD:refs/heads/second"],
+    );
+    let moved = git(&sub, &["rev-parse", "HEAD"]).trim().to_owned();
+    let hide = ["config", "--file", ".gitmodules", "submodule.sub.ignore"];
+    git(&checkout, &[&hide[..], &["all"]].concat());
+    git(
+        &checkout,
+        &["commit", "--quiet", "--all", "-m", "Ignore sub"],
+    );
+    let staged = git(&checkout, &["rev-parse", ":sub"]).trim().to_owned();
+    assert_ne!(staged, moved);
+    assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
+
+    let index = setup.base.join("index");
+    let trees = Git.wip_trees(&checkout, &index, &[]).unwrap();
+
+    let named = |tree: &str| {
+        let entry = format!("{tree}:sub");
+        git(&checkout, &["rev-parse", &entry]).trim().to_owned()
+    };
+    assert_eq!(named(&trees.index), staged);
+    assert_eq!(named(&trees.worktree), moved);
+    assert_eq!(git(&checkout, &["rev-parse", ":sub"]).trim(), staged);
+}

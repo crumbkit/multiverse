@@ -15,7 +15,9 @@
 //!   commands are on a mirror. mxv does not infer it from the directory's
 //!   contents, because a checkout's tracked files could imitate a git
 //!   directory.
-//! - Environment: the caller's environment, plus `GIT_TERMINAL_PROMPT=0`,
+//! - Environment: the caller's environment without the variables that tie git
+//!   to one repository, such as `GIT_DIR` and `GIT_WORK_TREE`, so a command is
+//!   about the directory that it names, plus `GIT_TERMINAL_PROMPT=0`,
 //!   so a fetch that needs a password fails instead of waiting for an
 //!   answer that nobody gives, `SSH_ASKPASS_REQUIRE=force` and
 //!   `SSH_ASKPASS=false`, so the ssh that git starts fails where it would

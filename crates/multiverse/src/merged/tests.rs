@@ -285,6 +285,26 @@ fn uncommitted_changes_keep_a_merged_workspace() {
 }
 
 #[test]
+fn an_edit_in_a_submodule_that_git_is_told_to_hide_keeps_a_merged_workspace() {
+    let setup = setup();
+    let workspace = created(&setup);
+    let checkout = &workspace.checkouts[0].path;
+    let origin = setup.fixture.origin.to_str().unwrap();
+    let allow = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    git(
+        checkout,
+        &[&allow[..], &["add", origin, "library"]].concat(),
+    );
+    commit(checkout, "notes.md", "draft");
+    merge_by_fast_forward(checkout);
+    git(checkout, &["config", "diff.ignoreSubmodules", "all"]);
+    write(checkout.join("library/new.md"), "more");
+    assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+    let refused = verdict(&setup, &workspace, true);
+    assert!(kept(&refused).contains("uncommitted changes"));
+}
+
+#[test]
 fn a_stash_keeps_a_merged_workspace() {
     let setup = setup();
     let workspace = created(&setup);

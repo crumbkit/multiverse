@@ -64,7 +64,10 @@ pub struct Paused {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Hidden {
-    /// The file, relative to the checkout.
+    /// The directory whose index marks the file, relative to the checkout:
+    /// empty for the checkout itself, or a submodule's path with `/` after it.
+    pub at: String,
+    /// The file, relative to `at`.
     pub path: String,
     /// Whether the file is marked skip-worktree. Otherwise it is marked
     /// assume-unchanged.
@@ -78,8 +81,8 @@ pub struct Concealed {
     /// Each repository inside the checkout that git does not track, which
     /// `git add` would store as a commit id without its files.
     pub nested: Vec<String>,
-    /// Each file marked skip-worktree or assume-unchanged that differs from
-    /// the index.
+    /// Each file of the checkout or of an initialised submodule that is marked
+    /// skip-worktree or assume-unchanged and differs from the index.
     pub hidden: Vec<Hidden>,
     /// Each initialised submodule, parents before the submodules inside
     /// them.

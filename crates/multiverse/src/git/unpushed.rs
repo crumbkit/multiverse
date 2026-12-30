@@ -7,6 +7,7 @@ use super::origin_copies::copy_mirror_refs;
 use super::{LOCAL_DEADLINE, detached, lines, run, run_ok};
 use crate::error::Error;
 use crate::host::Host;
+use crate::overlap::each;
 
 /// Returns the pattern of the copies of the heads and tags of a clone's
 /// mirror below `host`'s origin namespace, such as
@@ -18,31 +19,39 @@ pub(super) fn origin_refs(host: &Host) -> String {
 }
 
 pub(super) fn unpushed_commits(checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
-    let mut unpushed = Vec::new();
     copy_mirror_refs(checkout, host)?;
     let origin = origin_refs(host);
-    for dir in git_dirs(checkout)? {
-        let held = run_ok(
-            &dir,
-            [
-                "rev-list",
-                "HEAD",
-                "--branches",
-                "--tags",
-                "--glob=refs/notes/*",
-                "--not",
-                "--remotes=origin",
-                &origin,
-                "--",
-            ],
+    // Each git directory is a repository of its own, and its reads write
+    // nothing.
+    let unpushed = each(&git_dirs(checkout)?, |_, dir| {
+        unpushed_in(dir, &origin, host)
+    })?;
+    Ok(unpushed.into_iter().flatten().collect())
+}
+
+/// Returns the commits that only the repository at `dir` holds. `origin` is
+/// the pattern of [`origin_refs`].
+fn unpushed_in(dir: &Path, origin: &str, host: &Host) -> Result<Vec<String>, Error> {
+    let held = run_ok(
+        dir,
+        [
             "rev-list",
-            LOCAL_DEADLINE,
-        )?;
-        let held = lines(&held);
-        let detached = detached::detached_commits(&dir, host)?;
-        unpushed.extend(detached.into_iter().filter(|commit| !held.contains(commit)));
-        unpushed.extend(held);
-    }
+            "HEAD",
+            "--branches",
+            "--tags",
+            "--glob=refs/notes/*",
+            "--not",
+            "--remotes=origin",
+            origin,
+            "--",
+        ],
+        "rev-list",
+        LOCAL_DEADLINE,
+    )?;
+    let held = lines(&held);
+    let mut unpushed = detached::detached_commits(dir, host)?;
+    unpushed.retain(|commit| !held.contains(commit));
+    unpushed.extend(held);
     Ok(unpushed)
 }
 

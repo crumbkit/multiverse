@@ -1,8 +1,8 @@
 //! What `git status` does not show about a checkout, and the size of the
-//! files of its uncommitted work. `mxv archive` deletes the checkout, so it
-//! reads all of this first.
+//! files of its uncommitted work. `mxv archive` and `mxv remove` delete the
+//! checkout, so they read what git does not show first.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,23 +11,22 @@ use super::{
     CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, lines, module_dirs, run,
     run_keeping, run_ok, trimmed,
 };
-use crate::backend::{Backend, Concealed, LargeFile, Operation, Paused, SubmoduleWork};
+use crate::backend::{Backend, Concealed, LargeFile, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
-use crate::overlap::both;
+use crate::overlap::{both, each};
 
 mod clone_state;
 mod index;
 mod rewritten;
+mod submodules;
 mod unchanged;
 
 pub(super) use clone_state::{CLONE_OPTIONS, local_names, worktree_names};
 pub(super) use index::nested;
-use index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
+use index::{GITLINK, index};
 pub(super) use rewritten::rewritten;
-
-/// The most levels of nested submodules that mxv reads.
-const MOST_SUBMODULE_DEPTH: usize = 8;
+use submodules::read_checkout;
 
 /// Returns the absolute path of the git directory of the checkout at `dir`,
 /// which holds the state of a paused operation and the submodules' git
@@ -40,131 +39,6 @@ fn git_dir(dir: &Path) -> Result<PathBuf, Error> {
         LOCAL_DEADLINE,
     )?;
     Ok(PathBuf::from(trimmed(&printed)))
-}
-
-/// The operation that each file or directory of a git directory says
-/// stands paused. A cherry-pick or a revert of one commit writes its own
-/// file beside `sequencer`, so the sequence counts only without one.
-const PAUSED: [(&str, Operation); 7] = [
-    ("rebase-merge", Operation::Rebase),
-    ("rebase-apply", Operation::Rebase),
-    ("MERGE_HEAD", Operation::Merge),
-    ("CHERRY_PICK_HEAD", Operation::CherryPick),
-    ("REVERT_HEAD", Operation::Revert),
-    ("sequencer", Operation::Sequence),
-    ("BISECT_LOG", Operation::Bisect),
-];
-
-/// Returns the operations that stand paused in the git directory `dir`,
-/// each once.
-fn paused_in(dir: &Path) -> Vec<Operation> {
-    let mut found: Vec<Operation> = Vec::new();
-    for (marker, operation) in PAUSED {
-        if fs::symlink_metadata(dir.join(marker)).is_ok() && !found.contains(&operation) {
-            found.push(operation);
-        }
-    }
-    let single = found.contains(&Operation::CherryPick) || found.contains(&Operation::Revert);
-    if single {
-        found.retain(|operation| *operation != Operation::Sequence);
-    }
-    found
-}
-
-/// What the walk over a checkout and its submodules found.
-#[derive(Default)]
-struct Found {
-    /// The work of each initialised submodule.
-    submodules: Vec<SubmoduleWork>,
-    /// Each file that git does not account for.
-    unlisted: Vec<String>,
-    /// Each paused operation.
-    paused: Vec<Paused>,
-    /// The git directory of the checkout and of each initialised submodule.
-    dirs: BTreeSet<PathBuf>,
-}
-
-/// What git answers about one checkout or submodule, for the walk over its
-/// files.
-struct Answers {
-    /// The git directory. git answers it once for each reading of the
-    /// checkout, because a person can move it while the question of an archive
-    /// is open.
-    dir: PathBuf,
-    /// Each entry of the index.
-    entries: Vec<IndexEntry>,
-    /// Each name that git accounts for.
-    listed: HashSet<String>,
-}
-
-impl Answers {
-    /// Asks git about the checkout at `checkout`.
-    fn of(checkout: &Path) -> Result<Self, Error> {
-        let entries = index(checkout)?;
-        let (dir, listed) = both(|| git_dir(checkout), || accounted(checkout, &entries));
-        Ok(Self {
-            dir: dir?,
-            listed: listed?,
-            entries,
-        })
-    }
-}
-
-/// Adds to `found` what the checkout at `checkout`, for which git gave
-/// `answers`, does not show, and the work of each initialised submodule
-/// and of the submodules inside it. `prefix` is the checkout's path below
-/// the top checkout. Past [`MOST_SUBMODULE_DEPTH`] levels mxv reads no
-/// further submodule, so the walk reports every file below one as unlisted.
-fn read_checkout(
-    checkout: &Path,
-    answers: &Answers,
-    prefix: &str,
-    depth: usize,
-    found: &mut Found,
-    host: &Host,
-) -> Result<(), Error> {
-    let Answers {
-        dir,
-        entries,
-        listed,
-    } = answers;
-    found
-        .paused
-        .extend(paused_in(dir).into_iter().map(|operation| Paused {
-            at: prefix.to_owned(),
-            operation,
-        }));
-    found.dirs.insert(dir.clone());
-    let initialised: BTreeSet<String> = entries
-        .iter()
-        .filter(|entry| entry.mode == GITLINK && depth <= MOST_SUBMODULE_DEPTH)
-        .filter(|entry| fs::symlink_metadata(checkout.join(&entry.path).join(".git")).is_ok())
-        .map(|entry| entry.path.clone())
-        .collect();
-    let mut unlisted = Vec::new();
-    walk(checkout, checkout, listed, &initialised, &mut unlisted)?;
-    found
-        .unlisted
-        .extend(unlisted.into_iter().map(|path| format!("{prefix}{path}")));
-    for submodule in &initialised {
-        let dir = checkout.join(submodule);
-        let path = format!("{prefix}{submodule}");
-        found.submodules.push(SubmoduleWork {
-            path: path.clone(),
-            changes: Git.changes(&dir)?,
-            stashes: Git.stashes(&dir)?,
-            commits: Git.unpushed_commits(&dir, host)?,
-        });
-        read_checkout(
-            &dir,
-            &Answers::of(&dir)?,
-            &format!("{path}/"),
-            depth + 1,
-            found,
-            host,
-        )?;
-    }
-    Ok(())
 }
 
 /// Returns the stashes and commits of each git directory below `top`, the
@@ -239,28 +113,32 @@ fn kept_by_other_references(dir: &Path, host: &Host) -> Result<Vec<String>, Erro
 /// Returns what `git status` does not show about the checkout at
 /// `checkout`.
 pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
+    let top = git_dir(checkout)?;
+    let modules = module_dirs(&top.join("modules"))?;
     // The reads that overlap write nothing.
-    let (answers, nested) = both(|| Answers::of(checkout), || nested(checkout));
-    let answers = answers?;
-    let top = &answers.dir;
-    let mut found = Found::default();
-    read_checkout(checkout, &answers, "", 0, &mut found, host)?;
-    // The checkout's own other references are read by `orphans`, whose
-    // commits the archive keeps, and a worktree's stay in its repository.
-    // A submodule's commits live in its own git directory, which the
-    // archive deletes with the checkout and cannot pin.
-    let mut module_referenced = Vec::new();
-    for dir in module_dirs(&top.join("modules"))? {
-        module_referenced.extend(kept_by_other_references(&dir, host)?);
-    }
+    let ((found, referenced), nested) = both(
+        || {
+            both(
+                || read_checkout(checkout, &top, "", 0, host),
+                // The checkout's own other references are read by `orphans`,
+                // whose commits the archive keeps, and a worktree's stay in
+                // its repository. A submodule's commits live in its own git
+                // directory, which the archive deletes with the checkout and
+                // cannot pin.
+                || each(&modules, |_, dir| kept_by_other_references(dir, host)),
+            )
+        },
+        || nested(checkout),
+    );
+    let found = found?;
     Ok(Concealed {
+        module_referenced: referenced?.into_iter().flatten().collect(),
         nested: nested?,
-        hidden: hidden(checkout, &answers.entries)?,
-        orphaned: orphaned(top, &found.dirs, host)?,
+        hidden: found.hidden,
+        orphaned: orphaned(&top, &found.dirs, host)?,
         submodules: found.submodules,
         unlisted: found.unlisted,
         paused: found.paused,
-        module_referenced,
     })
 }
 

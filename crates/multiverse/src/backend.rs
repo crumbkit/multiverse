@@ -16,7 +16,7 @@ mod listing;
 mod rewritten;
 mod state;
 
-pub use listing::{KnowsOrigin, ListsCheckouts};
+pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
 pub use rewritten::{FindsRewritten, Rewritten};
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames, Operation,
@@ -29,7 +29,7 @@ pub use state::{
 /// several threads at once, and returns [`Error`] for a failure that the domain
 /// does not expect. A backend that runs a program states the program, its
 /// arguments, environment, streams and deadline, and who ends it, itself.
-pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
+pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// Returns the repository that holds `path`, which has a remote named
     /// `origin`.
     ///

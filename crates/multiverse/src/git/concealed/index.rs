@@ -109,10 +109,15 @@ fn matches_index(checkout: &Path, entry: &IndexEntry) -> Result<bool, Error> {
     Ok(written.status.success() && trimmed(&written.stdout) == entry.object)
 }
 
-/// Returns each path among `entries` that the index hides from `git status`
-/// and whose file differs from the index. A file that is absent from the
-/// disk, as in a sparse checkout, holds no work.
-pub(super) fn hidden(checkout: &Path, entries: &[IndexEntry]) -> Result<Vec<Hidden>, Error> {
+/// Returns each path among `entries`, the index of the checkout at
+/// `checkout`, that the index hides from `git status` and whose file differs
+/// from the index. `at` is the checkout's path below the top checkout. A file
+/// that is absent from the disk, as in a sparse checkout, holds no work.
+pub(super) fn hidden(
+    checkout: &Path,
+    entries: &[IndexEntry],
+    at: &str,
+) -> Result<Vec<Hidden>, Error> {
     let mut found = Vec::new();
     for entry in entries.iter().filter(|entry| entry.is_hidden()) {
         if entry.mode == GITLINK {
@@ -126,6 +131,7 @@ pub(super) fn hidden(checkout: &Path, entries: &[IndexEntry]) -> Result<Vec<Hidd
         }
         if !matches_index(checkout, entry)? {
             found.push(Hidden {
+                at: at.to_owned(),
                 path: entry.path.clone(),
                 skip_worktree: entry.tag == "S",
             });
@@ -164,6 +170,8 @@ pub(super) fn accounted(checkout: &Path, entries: &[IndexEntry]) -> Result<HashS
                     "--porcelain=v1",
                     "--untracked-files=normal",
                     "--ignored=matching",
+                    // Only the ignored paths of this checkout count here.
+                    "--ignore-submodules=all",
                     "-z",
                 ],
                 "status",

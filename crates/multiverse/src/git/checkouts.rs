@@ -6,11 +6,17 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use super::{
-    CHECKOUT_DEADLINE, Finished, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed, run_keeping,
-    run_ok, trimmed,
+    CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed,
+    run_keeping, run_ok, trimmed,
 };
-use crate::backend::{Changes, Head, Listed, Repository};
+use crate::backend::{Changes, Head, Listed, Repository, SkipsSubmodules};
 use crate::error::Error;
+
+impl SkipsSubmodules for Git {
+    fn changes_outside_submodules(&self, checkout: &Path) -> Result<Changes, Error> {
+        changes(checkout, "--ignore-submodules=all")
+    }
+}
 
 pub(super) fn repository(path: &Path) -> Result<Repository, Error> {
     let not_found = || Error::RepositoryNotFound {
@@ -162,7 +168,9 @@ pub(super) fn head(checkout: &Path) -> Result<Head, Error> {
     })
 }
 
-pub(super) fn changes(checkout: &Path) -> Result<Changes, Error> {
+/// Returns the changes of `checkout`, with `submodules`, the option of `git
+/// status` that says whether a submodule's changes count.
+pub(super) fn changes(checkout: &Path, submodules: &str) -> Result<Changes, Error> {
     // `--ignored=matching` names each path that an ignore rule
     // matches, and names a matched directory once, such as
     // `web/node_modules/`, so a large build directory costs one line
@@ -178,6 +186,8 @@ pub(super) fn changes(checkout: &Path) -> Result<Changes, Error> {
             "--porcelain=v1",
             "--untracked-files=normal",
             "--ignored=matching",
+            // Count a submodule's changes whatever the configuration says.
+            submodules,
             // `-z` ends each entry with NUL and never quotes a path,
             // so a path with a space or a non-ASCII character keeps
             // its name.
