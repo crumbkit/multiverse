@@ -18,19 +18,26 @@
 //! build in the normal lane runs at normal priority. A helper process that
 //! holds the place and runs the build would let the build alone be lowered.
 //!
-//! When every build of a command sets `gate = false`, mxv asks the daemon
-//! nothing and opens the same [`Cancelling`] at once.
+//! When every build of a command sets `gate = false`, or the command line
+//! says `--now`, mxv asks the daemon nothing and opens the same
+//! [`Cancelling`] at once. The builds then get no thread counts. They run one
+//! after another, so at most one of them uses every core at a time.
+//!
+//! Work under `--now` gets `DEADBAND_HELD=1`, also where it sets
+//! `gate = false`, so a `deadband run`, a `mxv run` or a `mxv exec` inside it
+//! starts at once too. Work that sets `gate = false` without `--now` gets no
+//! job variables, so a `deadband run` inside it asks for its own place.
 //!
 //! `mxv run` does lower its priority, through [`Deadband::for_task`],
-//! because that process ends with its task. A task with `gate = false` asks
-//! the daemon nothing. A task with a terminal shares mxv's process group
-//! and the terminal sends Ctrl-C to it directly, so a caught `SIGINT`,
-//! `SIGHUP` or `SIGQUIT` sets no cancel flag for it, as for an unsandboxed
-//! `mxv exec` with a terminal, and mxv waits for the task. A task without a
-//! terminal runs in a process group of its own, so each of the three sets
-//! its cancel flag, as [`Kind::Grouped`] says. A `SIGTERM` to mxv sets the
-//! cancel flag of either, and mxv ends as `SIGTERM` ends it once the place
-//! has ended.
+//! because that process ends with its task. A task with `gate = false`,
+//! and any task under `--now`, asks the daemon nothing. A task with a
+//! terminal shares mxv's process group and the terminal sends Ctrl-C to
+//! it directly, so a caught `SIGINT`, `SIGHUP` or `SIGQUIT` sets no
+//! cancel flag for it, as for an unsandboxed `mxv exec` with a terminal,
+//! and mxv waits for the task. A task without a terminal runs in a
+//! process group of its own, so each of the three sets its cancel flag,
+//! as [`Kind::Grouped`] says. A `SIGTERM` to mxv sets the cancel flag of
+//! either, and mxv ends as `SIGTERM` ends it once the place has ended.
 //! `mxv exec` with no unit takes its place through the same call.
 //!
 //! When mxv itself runs inside a job that deadband granted, deadband's call
@@ -40,6 +47,7 @@
 //! place. Passing those variables on from mxv's own environment would replace
 //! this.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Write;
@@ -48,7 +56,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use deadband::admission::{Admitted, Asked as DeadbandAsked, admit};
-use deadband::environment::Environment as DeadbandEnvironment;
+use deadband::environment::{Environment as DeadbandEnvironment, HELD};
 use multiverse::phase::{Cancel, VariableName};
 use multiverse::{Admission, Asked, BeforeBuilds, Place};
 
@@ -71,6 +79,36 @@ const MOST_COMMAND_BYTES: usize = 4096;
 /// a build cannot run several tasks in parallel under one place.
 const MISE_JOBS: &str = "MISE_JOBS";
 
+/// How deadband's library starts the line that says a job waits. It gives
+/// the line as text alone, and no other line that it reports starts so.
+const WAITS: &str = "the job waits ";
+
+/// Whether work asks the daemon for a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// The work waits for a place.
+    Asks,
+    /// The manifest sets `gate = false`, so the work asks nothing.
+    Off,
+    /// The command line says `--now`, so the work asks nothing, and neither
+    /// does a command that it runs directly. A `mxv run` or a `mxv exec`
+    /// inside it does not pass `DEADBAND_HELD` on, so a `deadband run` inside
+    /// the job of that one asks.
+    Now,
+}
+
+impl Gate {
+    /// Returns the gate of work whose manifest sets `gate`, under `--now` when
+    /// `now` is set.
+    pub(crate) const fn of(gate: bool, now: bool) -> Self {
+        match (now, gate) {
+            (true, _) => Self::Now,
+            (false, true) => Self::Asks,
+            (false, false) => Self::Off,
+        }
+    }
+}
+
 /// Waits for a place through the `deadband` library.
 pub(crate) struct Deadband {
     /// The variables of mxv's environment that deadband reads.
@@ -81,7 +119,7 @@ pub(crate) struct Deadband {
     /// Whether a signal reached mxv while a task held its place.
     heard: Arc<AtomicBool>,
     /// Whether mxv asks the daemon for a place.
-    asks: bool,
+    gate: Gate,
     /// Whether mxv lowers its own priority once it has a place.
     lowers: bool,
     /// The kind of work that holds the place, which says which caught
@@ -90,6 +128,9 @@ pub(crate) struct Deadband {
     /// Whether the builds are of `mxv restart`, which the lines before them
     /// say.
     restart: bool,
+    /// Where `--now` goes on the command line, which the line of a waiting
+    /// job says, or nothing when it may stand anywhere among the flags.
+    now_goes: &'static str,
 }
 
 impl Deadband {
@@ -100,10 +141,11 @@ impl Deadband {
             variables: environment.deadband_variables().clone(),
             building: None,
             heard: Arc::new(AtomicBool::new(false)),
-            asks: true,
+            gate: Gate::Asks,
             lowers: false,
             kind: Kind::Build,
             restart: false,
+            now_goes: "",
         }
     }
 
@@ -114,18 +156,37 @@ impl Deadband {
         self
     }
 
+    /// Returns the admission of [`Deadband::new`], which asks the daemon for a
+    /// place as `gate` says.
+    pub(crate) const fn gated(mut self, gate: Gate) -> Self {
+        self.gate = gate;
+        self
+    }
+
     /// Returns the admission of one `mxv run` task, or of one `mxv exec`
     /// command with no unit, as `kind` says, which lowers mxv's priority
-    /// once it has a place. When `gate` is false it asks the daemon nothing,
-    /// so the task gets no job variables. Only a `SIGTERM` to mxv cancels a
+    /// once it has a place, which it asks for as `gate` says. Only a `SIGTERM` to mxv cancels a
     /// task or a command with a terminal, because the terminal signals
     /// either itself, and every signal that mxv takes cancels one in a
-    /// process group of its own, as [`Kind::Grouped`] says.
-    pub(crate) fn for_task(environment: &Environment, gate: bool, kind: Kind) -> Self {
+    /// process group of its own, which `own_group` tells, as
+    /// [`Kind::Grouped`] says.
+    pub(crate) fn for_task(
+        environment: &Environment,
+        gate: Gate,
+        kind: Kind,
+        own_group: bool,
+    ) -> Self {
         Self {
-            asks: gate,
+            gate,
             lowers: true,
-            kind,
+            kind: kind.in_own_group(own_group),
+            // Every word after the task's name, or after the `--` of
+            // `mxv exec`, belongs to the work.
+            now_goes: if kind == Kind::Task {
+                " before the task's name"
+            } else {
+                " before `--`"
+            },
             ..Self::new(environment)
         }
     }
@@ -153,7 +214,7 @@ impl Deadband {
 
 impl Admission for Deadband {
     fn admit(&mut self, asked: &Asked<'_>) -> Box<dyn Place> {
-        let admitted = (self.asks && asked.needs_place).then(|| self.ask(asked));
+        let admitted = (self.gate == Gate::Asks && asked.needs_place).then(|| self.ask(asked));
         if self.lowers
             && let Some(admitted) = &admitted
         {
@@ -166,7 +227,11 @@ impl Admission for Deadband {
         } else {
             Some((cancelling, Arc::clone(&self.heard)))
         };
-        Box::new(Held { admitted, task })
+        Box::new(Held {
+            admitted,
+            now: self.gate == Gate::Now,
+            task,
+        })
     }
 
     fn output(&self) -> Box<dyn Write + Send> {
@@ -197,8 +262,21 @@ impl Deadband {
                 // stuck jobs. Passing mxv's notices would turn that on.
                 notices: None,
             },
-            &mut crate::notice,
+            &mut |line| crate::notice(&told(line, self.now_goes)),
         )
+    }
+}
+
+/// Returns `line`, which deadband's library reports. The line of a job that
+/// waits also says how to skip the wait, with where `--now` goes as
+/// `now_goes` gives it.
+fn told<'a>(line: &'a str, now_goes: &str) -> Cow<'a, str> {
+    if line.starts_with(WAITS) {
+        Cow::Owned(format!(
+            "{line}; stop mxv with Ctrl-C and run it again with --now{now_goes} to skip the wait"
+        ))
+    } else {
+        Cow::Borrowed(line)
     }
 }
 
@@ -221,6 +299,8 @@ fn socket_path(
 struct Held {
     /// The lease, or `None` for work that asks the daemon nothing.
     admitted: Option<Admitted>,
+    /// Whether the work runs under `--now`.
+    now: bool,
     /// The open work of a task or a command, with the flag that says
     /// whether a signal reached mxv while it ran, or `None` for builds,
     /// whose work [`Deadband`] keeps open.
@@ -229,13 +309,17 @@ struct Held {
 
 impl Place for Held {
     fn variables(&self) -> Vec<(VariableName, String)> {
+        if self.now {
+            let held = HELD.parse().ok().map(|name| (name, "1".to_owned()));
+            return held.into_iter().collect();
+        }
         self.admitted
             .as_ref()
             .map_or_else(Vec::new, |admitted| job_variables(admitted.variables()))
     }
 
     fn end(self: Box<Self>, exit_code: Option<i32>) {
-        let Self { admitted, task } = *self;
+        let Self { admitted, task, .. } = *self;
         if let Some(admitted) = admitted {
             admitted.end(exit_code);
         }

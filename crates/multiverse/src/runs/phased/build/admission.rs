@@ -30,7 +30,7 @@ pub struct Asked<'a> {
     pub command: &'a str,
     /// Whether the work needs a place. It is `false` for the builds of a
     /// command when each of them sets `gate = false`, and the admission then
-    /// starts them without waiting and gives them no variables. A task has
+    /// starts them without waiting. A task has
     /// `true`, and its host decides whether to ask.
     pub needs_place: bool,
     /// The flag that the admission sets when the person interrupts the

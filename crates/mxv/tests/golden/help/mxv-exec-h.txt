@@ -9,7 +9,7 @@ Arguments:
 Options:
   -w, --workspace <WORKSPACE>  The workspace, which defaults to the one that holds the current directory
       --repo <CHECKOUT>        The folder of the checkout to run the command at the top of, when the command line names no UNIT
-      --no-gate                Ask deadband for no place, when the command line names no UNIT
+      --now                    Start at once, without waiting for deadband, when the command line names no UNIT
   -h, --help                   Print help (see more with '--help')
 
 Examples:

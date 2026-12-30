@@ -164,6 +164,7 @@ impl Place {
             workspace: self.store().read(&Self::name()).unwrap().unwrap(),
             processes: Vec::new(),
             restart: false,
+            now: false,
             approvals: multiverse::Approvals::none(),
         }
     }
@@ -634,6 +635,7 @@ fn context_of_up(runs: Runs, store: Store, workspace: Workspace) -> Context {
         workspace,
         processes: Vec::new(),
         restart: false,
+        now: false,
         approvals: multiverse::Approvals::none(),
     }
 }

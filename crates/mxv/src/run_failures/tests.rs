@@ -25,6 +25,16 @@ fn owned(text: &str) -> String {
     text.to_owned()
 }
 
+/// Returns the run of the task and its words `words`, with no flag.
+pub(crate) fn call(words: &[&str]) -> TaskCall {
+    TaskCall {
+        repo: None,
+        no_services: false,
+        now: false,
+        words: words.iter().map(|&word| word.to_owned()).collect(),
+    }
+}
+
 /// Returns the unit `web`.
 fn web() -> Consumer {
     Consumer::Unit(owned("web"))
@@ -195,6 +205,7 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
             unit: Some(owned("web")),
             message: owned("the library"),
             mise_task: None,
+            now: false,
         })
         .collect()
 }
@@ -291,6 +302,7 @@ fn secrets(text: &str) -> Vec<RunFailure> {
                 sign_in,
                 still_runs: false,
                 restart: false,
+                now: false,
                 task: None,
             }),
         })
@@ -396,6 +408,7 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
             declined: restart,
             units,
             restart,
+            now: false,
         });
     }
     for words in [&["--repo", "app"][..], &["--repo", "app", "--dry-run"]] {
@@ -733,7 +746,7 @@ fn databases_that_no_server_opens_stay_until_a_person_moves_them_away() {
         ),
     ] {
         let removes = kind == UnrunnableKind::ClusterVersion;
-        let steps = super::unrunnable::unrunnable_steps(&kind, "drive", None);
+        let steps = super::unrunnable::unrunnable_steps(&kind, "drive", None, false);
         assert!(
             matches!(&steps.recovery, Recovery::After { repair, then: Then::Retry } if repair.starts_with(first)),
             "{steps:?}"
@@ -756,9 +769,11 @@ fn a_mise_task_may_run_without_the_service_at_fault_before_any_step_that_loses_d
     let task = |word: &str| TaskCall {
         repo: Some(owned("api")),
         no_services: false,
+        now: true,
         words: vec![owned("test"), owned(word)],
     };
-    let steps = |kind, word| super::unrunnable::unrunnable_steps(&kind, "drive", Some(&task(word)));
+    let steps =
+        |kind, word| super::unrunnable::unrunnable_steps(&kind, "drive", Some(&task(word)), false);
 
     let refused = steps(UnrunnableKind::ClusterVersion, "--fast");
 
@@ -766,6 +781,7 @@ fn a_mise_task_may_run_without_the_service_at_fault_before_any_step_that_loses_d
         .value("workspace", "drive")
         .value("repo", "api")
         .flag("no_services")
+        .flag("now")
         .value("words", "test")
         .value("words", "--fast");
     assert_eq!(
@@ -789,6 +805,73 @@ fn a_mise_task_may_run_without_the_service_at_fault_before_any_step_that_loses_d
             .alternatives
             .is_empty()
     );
+}
+
+/// Returns the calls in the steps of `failure`.
+fn calls_of(failure: &RunFailure) -> Vec<Call> {
+    let steps = std::iter::once(failure.recovery()).chain(failure.alternatives());
+    steps
+        .filter_map(|step| {
+            if let Recovery::After {
+                then: Then::Run(call) | Then::Terminal(call),
+                ..
+            } = step
+            {
+                Some(call)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_step_that_starts_units_again_keeps_the_now_of_the_caller() {
+    for (restart, verb) in [(false, &["up"]), (true, &["restart"])] {
+        let start = Call::new(verb).value("workspace", "drive").flag("now");
+        let units = [owned("web")];
+        let asks = RunFailure::not_granted(
+            "drive",
+            &[],
+            false,
+            super::Start {
+                units: &units,
+                restart,
+                now: true,
+            },
+        );
+        let again = start.value("processes", "web");
+        assert!(calls_of(&asks).contains(&again), "{verb:?}: {asks:?}");
+
+        let source = SecretSource::Reference {
+            store: owned("1password"),
+            reference: owned("op://acme/web/token"),
+        };
+        let problem = SecretProblem::Changed;
+        let secret = RunFailure::Secret {
+            workspace: owned("drive"),
+            failure: Box::new(Withheld {
+                failure: SecretFailure::new(web(), owned("API_TOKEN"), source, problem),
+                sign_in: None,
+                still_runs: restart,
+                restart,
+                now: true,
+                task: None,
+            }),
+        };
+        assert!(calls_of(&secret).contains(&again), "{verb:?}: {secret:?}");
+    }
+
+    let plan = RunFailure::Unrunnable {
+        kind: Box::new(UnrunnableKind::ClusterVersion),
+        workspace: owned("drive"),
+        unit: None,
+        message: owned("the cluster is of another version"),
+        mise_task: None,
+        now: true,
+    };
+    let up = Call::new(&["up"]).value("workspace", "drive").flag("now");
+    assert!(calls_of(&plan).contains(&up), "{plan:?}");
 }
 
 #[test]
@@ -905,6 +988,7 @@ fn with_sign_in(sign_in: Option<&str>) -> Recovery {
             sign_in: sign_in.map(owned),
             still_runs: false,
             restart: false,
+            now: false,
             task: None,
         }),
     };

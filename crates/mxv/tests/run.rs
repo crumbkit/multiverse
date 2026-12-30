@@ -1386,6 +1386,12 @@ fn with_no_agent_the_command_of_mxv_exec_and_mxv_run_gets_exactly_the_passed_thr
         format!("XDG_STATE_HOME={}", root.join("state").display()),
     ];
     for args in PRINT_ENV {
+        // mxv passes nothing through here: it sets the variable for work that
+        // starts without a place because the command line says so.
+        let held = args
+            .contains(&"--no-gate")
+            .then(|| "DEADBAND_HELD=1".to_owned());
+        let expected: Vec<String> = held.into_iter().chain(expected.clone()).collect();
         assert_eq!(setup.environment_of(args, &[]), expected, "{args:?}");
     }
 }

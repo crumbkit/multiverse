@@ -18,6 +18,7 @@ use multiverse::{CommandEnd, TaskEnd, TaskSecrets, TaskServices, TaskStart, Work
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::admission::Gate;
 use crate::cli::RunArgs;
 use crate::environment::Environment;
 use crate::exec::{ExecFailure, finish};
@@ -131,7 +132,13 @@ fn run_task(
     context.refuse_unfinished()?;
     let workspace = context.workspace.name.to_string();
     let homes = homes(&context, args.repo.as_ref())?;
-    let found = resolve(&workspace, &homes, name, args.task_words())?;
+    let call = TaskCall {
+        repo: args.repo.clone(),
+        no_services: args.no_services,
+        now: args.now,
+        words: args.words.clone(),
+    };
+    let found = resolve(&workspace, &homes, name, &call)?;
     if output.is_json() {
         return Err(TaskFailure::JsonRefused.into());
     }
@@ -150,11 +157,6 @@ fn run_task(
         start.without_starting_services()
     } else {
         start
-    };
-    let call = TaskCall {
-        repo: args.repo.clone(),
-        no_services: args.no_services,
-        words: args.words.clone(),
     };
     let mise_task = matches!(found.reference, TaskRef::Mise(_)).then(|| call.clone());
     let mut ready = Ready::prepare(&runs, &mut context, environment, start, mise_task)?;
@@ -180,7 +182,7 @@ fn run_task(
     )? {
         return Ok(Err(interrupted));
     }
-    match ready.run(&context, environment, gate, Kind::Task)? {
+    match ready.run(&context, environment, Gate::of(gate, args.now), Kind::Task)? {
         (TaskEnd::Exited(end), caught) => Ok(Ok((end, caught))),
         (TaskEnd::Unstartable { reason }, _) => Err(ExecFailure::Unstartable {
             workspace,

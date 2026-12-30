@@ -921,6 +921,8 @@ multiverse/src/workspaces/remove.rs | name | 2 | name
 multiverse/src/workspaces/remove.rs | value | 1 | suffix
 multiverse/src/workspaces/repo.rs | words | 1 | text
 multiverse/src/workspaces/start.rs | value | 1 | default
+mxv/src/admission.rs | words | 1 | line
+mxv/src/admission.rs | words | 1 | now_goes
 mxv/src/archive.rs | words | 1 | and_list(&names)
 mxv/src/archive.rs | number | 1 | count
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }

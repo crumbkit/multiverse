@@ -21,6 +21,7 @@ use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::SharedTask;
 use crate::run_failures::hints::{volume_copy, volumes_renamed};
+use crate::run_failures::tests::call;
 
 #[test]
 fn a_file_whose_mark_stops_an_archive_is_one_word_of_the_git_command() {
@@ -461,7 +462,7 @@ fn an_ambiguous_task_keeps_its_name_and_its_words_in_each_checkouts_run() {
         let failure = SharedTask {
             workspace: "triage".to_owned(),
             task: value.to_owned(),
-            words: vec!["--dry-run".to_owned(), value.to_owned()],
+            call: Box::new(call(&[value, "--dry-run", value])),
             checkouts: vec!["app".to_owned(), "api".to_owned()],
         };
         let mut steps = vec![failure.recovery()];
@@ -628,7 +629,7 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
         let ambiguous = SharedTask {
             workspace: "triage".to_owned(),
             task: value.to_owned(),
-            words: Vec::new(),
+            call: Box::new(call(&[value])),
             checkouts: vec!["app".to_owned()],
         };
         check_read_back(

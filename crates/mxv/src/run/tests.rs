@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use clap::Parser as _;
+use crumbkit::{Call, Failure as _, Recovery};
 use multiverse::{Manifest, MiseListing, MiseTaskName, TaskHome, TaskName};
 
 use super::ready::info_line;
@@ -9,6 +10,8 @@ use super::resolve::names;
 use super::{Home, SharedTask, TaskFailure, TaskRef, resolve};
 use crate::cli::{Cli, RunArgs, Verb};
 use crate::failures::rendered;
+use crate::run_failures::TaskCall;
+use crate::run_failures::tests::call;
 
 /// Parses `words` after `mxv` and returns the arguments of `run`.
 fn parsed(words: &[&str]) -> RunArgs {
@@ -54,6 +57,17 @@ fn a_double_dash_before_the_task_leaves_the_task_named() {
 }
 
 #[test]
+fn now_before_the_task_is_mxvs_and_after_it_is_the_tasks() {
+    let before = parsed(&["run", "--now", "test"]);
+    assert!(before.now);
+    assert_eq!(before.task_words(), [""; 0]);
+
+    let after = parsed(&["run", "test", "--now"]);
+    assert!(!after.now);
+    assert_eq!(after.task_words(), ["--now"]);
+}
+
+#[test]
 fn run_takes_no_task_to_list_them() {
     assert_eq!(parsed(&["run"]).task(), None);
 }
@@ -61,7 +75,7 @@ fn run_takes_no_task_to_list_them() {
 #[test]
 fn a_declared_task_wins_over_a_mise_task_of_its_home_with_a_note() {
     let homes = [home(Some("app"), CHECK, &["check"])];
-    let found = resolve("triage", &homes, "check", &[]).unwrap();
+    let found = resolve("triage", &homes, "check", &call(&["check"])).unwrap();
     let TaskRef::Declared(name, _) = &found.reference else {
         panic!("{:?}", found.reference);
     };
@@ -72,7 +86,7 @@ fn a_declared_task_wins_over_a_mise_task_of_its_home_with_a_note() {
 #[test]
 fn a_name_that_only_mise_lists_may_hold_a_colon() {
     let homes = [home(Some("app"), "", &["lint:fix"])];
-    let found = resolve("triage", &homes, "lint:fix", &[]).unwrap();
+    let found = resolve("triage", &homes, "lint:fix", &call(&["lint:fix"])).unwrap();
     assert_eq!(
         found.reference,
         TaskRef::Mise(MiseTaskName::new("lint:fix").unwrap())
@@ -86,18 +100,44 @@ fn a_name_in_two_checkouts_is_refused_and_names_them() {
         home(Some("api"), CHECK, &[]),
         home(Some("web"), "", &["check"]),
     ];
-    let error = resolve("triage", &homes, "check", &["--fix".to_owned()]).unwrap_err();
+    let error = resolve("triage", &homes, "check", &call(&["check", "--fix"])).unwrap_err();
     assert!(matches!(
         error,
-        TaskFailure::Ambiguous(SharedTask { checkouts, words, .. })
-            if checkouts == ["api", "web"] && words == ["--fix"]
+        TaskFailure::Ambiguous(SharedTask { checkouts, call, .. })
+            if checkouts == ["api", "web"] && call.words == ["check", "--fix"]
     ));
+}
+
+#[test]
+fn each_step_of_a_name_in_two_checkouts_keeps_the_flags_of_the_caller() {
+    let homes = [home(Some("api"), CHECK, &[]), home(Some("web"), CHECK, &[])];
+    let asked = TaskCall {
+        no_services: true,
+        now: true,
+        ..call(&["check", "--fix"])
+    };
+
+    let error = resolve("triage", &homes, "check", &asked).unwrap_err();
+
+    let run = |checkout| {
+        Recovery::Run(
+            Call::new(&["run"])
+                .value("workspace", "triage")
+                .value("repo", checkout)
+                .flag("no_services")
+                .flag("now")
+                .value("words", "check")
+                .value("words", "--fix"),
+        )
+    };
+    assert_eq!(error.recovery(), run("api"));
+    assert_eq!(error.alternatives(), [run("web")]);
 }
 
 #[test]
 fn a_task_of_the_workspace_manifest_wins_over_those_of_the_checkouts() {
     let homes = [home(None, CHECK, &[]), home(Some("api"), CHECK, &[])];
-    let found = resolve("triage", &homes, "check", &[]).unwrap();
+    let found = resolve("triage", &homes, "check", &call(&["check"])).unwrap();
     assert_eq!(found.home.tasks.checkout, None);
 }
 
@@ -108,7 +148,7 @@ fn a_name_that_nothing_holds_is_unknown_and_lists_each_name_once() {
         home(Some("web"), CHECK, &[]),
     ];
     assert_eq!(names(&homes), ["check", "lint"]);
-    let error = resolve("triage", &homes, "other", &[]).unwrap_err();
+    let error = resolve("triage", &homes, "other", &call(&["other"])).unwrap_err();
     assert!(matches!(
         error,
         TaskFailure::Unknown { names, .. } if names == ["check", "lint"]
@@ -122,7 +162,7 @@ fn a_mise_name_is_not_found_when_mise_refused() {
         message: "no".to_owned(),
     };
     assert!(matches!(
-        resolve("triage", &[refused], "lint", &[]).unwrap_err(),
+        resolve("triage", &[refused], "lint", &call(&["lint"])).unwrap_err(),
         TaskFailure::Unknown { .. }
     ));
 }
@@ -156,7 +196,7 @@ fn each_task_failure_gives_its_code_exit_steps_and_fields() {
         TaskFailure::Ambiguous(SharedTask {
             workspace: "triage".to_owned(),
             task: "test".to_owned(),
-            words: vec!["--dry-run".to_owned()],
+            call: Box::new(call(&["test", "--dry-run"])),
             checkouts: checkouts.iter().map(|&folder| folder.to_owned()).collect(),
         })
     };

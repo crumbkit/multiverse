@@ -126,6 +126,7 @@ fn withheld(
             sign_in,
             still_runs,
             restart: context.restart,
+            now: context.now,
             task,
         }),
     }

@@ -74,10 +74,10 @@ Use `mxv remove NAME` only to delete work.
 
 `mxv up`, `mxv restart`, `mxv run` and `mxv exec -- COMMAND` ask deadband for a
 place themselves, so never wrap them in `deadband run`; inside it, builds lose
-deadband's thread limits. `mxv exec --no-gate -- COMMAND`, for a
-light or interactive command, and `mxv exec UNIT -- COMMAND` ask deadband
-nothing, so run a heavy command with `mxv exec -- COMMAND`. Where deadband runs,
-start every other heavy job with `deadband run --label <label> -- <command>`.
+its thread limits. With `--now` they start at once. Keep to the queue, and use
+`--now` only when a person asks for it. `mxv exec UNIT -- COMMAND` never asks,
+so run a heavy one with `mxv exec -- COMMAND`. Where deadband runs, start
+other heavy jobs with `deadband run --label <label> -- <command>`.
 
 ## When mxv asks for permissions or secrets
 

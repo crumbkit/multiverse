@@ -10,7 +10,7 @@ use multiverse::{
     Manifest, PreparedTask, Runs, Store, TaskEnd, TaskStart, WorkspaceLock, printable,
 };
 
-use crate::admission::Deadband;
+use crate::admission::{Deadband, Gate};
 use crate::environment::Environment;
 use crate::exec::agent_marker;
 use crate::failures::MxvFailure;
@@ -62,8 +62,8 @@ impl<'runs> Ready<'runs> {
         })
     }
 
-    /// Releases the lock, runs the task on the host, through deadband when
-    /// `gate` is true, and returns how it ended and whether a signal reached
+    /// Releases the lock, runs the task on the host, through deadband as
+    /// `gate` says, and returns how it ended and whether a signal reached
     /// mxv while it ran. `kind` says which signals to mxv cancel it: a
     /// `SIGTERM` cancels a task of `mxv run` and a command of `mxv exec`
     /// alike, and when phase runs it in a process group of its own, because
@@ -72,7 +72,7 @@ impl<'runs> Ready<'runs> {
         self,
         context: &Context,
         environment: &Environment,
-        gate: bool,
+        gate: Gate,
         kind: Kind,
     ) -> Result<(TaskEnd, bool), crumbkit::Error> {
         let Self { lock, prepared, .. } = self;
@@ -99,8 +99,8 @@ impl<'runs> Ready<'runs> {
             .runs
             .keep_touched(&context.workspace.name, processes::TOUCH_EVERY);
         let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
-        let kind = kind.in_own_group(multiverse::phase::exec_runs_in_own_group(terminal));
-        let mut admission = Deadband::for_task(environment, gate, kind);
+        let own_group = multiverse::phase::exec_runs_in_own_group(terminal);
+        let mut admission = Deadband::for_task(environment, gate, kind, own_group);
         let ended = prepared
             .run(&mut admission, terminal, agent_marker())
             .map_err(MxvFailure::from)?;

@@ -13,6 +13,7 @@ use crate::question::seen;
 
 use super::TaskCall;
 use super::hints::joined;
+use super::unrunnable::start_call;
 
 /// A unit that `up` or `restart` left out, or a task that `mxv run` did not
 /// run, because one of its secrets could not be read, with the `sign_in` of the `[secrets.*]` table named after
@@ -29,6 +30,8 @@ pub(crate) struct Withheld {
     pub(crate) still_runs: bool,
     /// Whether the command is `mxv restart`.
     pub(crate) restart: bool,
+    /// Whether the caller gave `--now` to `mxv up` or `mxv restart`.
+    pub(crate) now: bool,
     /// The task as the caller named it, or `None` for a unit.
     pub(crate) task: Option<TaskCall>,
 }
@@ -55,9 +58,7 @@ impl Withheld {
         }
         let restarts = self.restart && self.still_runs;
         let verb: &'static [&'static str] = if restarts { &["restart"] } else { &["up"] };
-        Call::new(verb)
-            .value("workspace", workspace)
-            .value("processes", self.failure.consumer.entry())
+        start_call(verb, workspace, self.now).value("processes", self.failure.consumer.entry())
     }
 
     /// Returns the words after a step that say what the command stops or starts,

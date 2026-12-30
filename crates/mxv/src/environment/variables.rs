@@ -53,7 +53,7 @@ pub const VARIABLES: &[Variable] = &[
     },
     Variable {
         name: "DEADBAND_HELD",
-        purpose: "Set by deadband for a job that it granted. When it is set to anything but 0, a `build` or a task runs at once without asking for another place, because the job that started mxv already holds one. When it is unset, empty or 0, mxv asks.",
+        purpose: "Set by deadband for a job that it granted, and by mxv for the work that --now starts. When it is set to anything but 0, a `build` or a task runs at once without asking for a place. When it is unset, empty or 0, mxv asks.",
     },
     Variable {
         name: "DEADBAND_BYPASS",

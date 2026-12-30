@@ -116,6 +116,9 @@ pub(crate) struct Context {
     processes: Vec<String>,
     /// Whether the command is `mxv restart`.
     restart: bool,
+    /// Whether the builds start without asking deadband for a place, which
+    /// `--now` says.
+    now: bool,
     /// The checks and `sign_in`s that a person approved for the workspace.
     approvals: Approvals,
 }
@@ -127,6 +130,7 @@ impl Context {
         Start {
             units: &self.processes,
             restart: self.restart,
+            now: self.now,
         }
     }
 
@@ -206,6 +210,7 @@ pub(crate) fn context(
         workspace,
         processes: processes.to_vec(),
         restart: false,
+        now: false,
     })
 }
 

@@ -17,7 +17,7 @@ use multiverse::{
 };
 
 use super::{Context, Started};
-use crate::admission::Deadband;
+use crate::admission::{Deadband, Gate};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::grants::Waits;
@@ -84,7 +84,9 @@ impl Building {
     /// Returns the builds of the command of `context`, run in `environment`.
     pub(super) fn new(environment: &Environment, context: &Context) -> Self {
         Self {
-            admission: Deadband::new(environment).restarting(context.restart),
+            admission: Deadband::new(environment)
+                .restarting(context.restart)
+                .gated(Gate::of(true, context.now)),
         }
     }
 
@@ -148,7 +150,9 @@ impl Building {
                 return Err(RunFailure::UnknownProcess { workspace, process }.into());
             }
             BuildEnd::Unrunnable(unrunnable) => {
-                return Err(RunFailure::unrunnable(workspace, unrunnable).into());
+                return Err(
+                    RunFailure::unrunnable_start(workspace, unrunnable, context.now).into(),
+                );
             }
             BuildEnd::NotGranted {
                 permissions,
