@@ -26,25 +26,30 @@
 //!   not ready, or the start is uncertain when the caller's deadline
 //!   comes first.
 //!
-//! While it waits, `start` reads the container's state at most once each
+//! While it waits, phase reads the container's state at most once each
 //! [`STATE_INTERVAL`](crate::engine::container::runner::watch::STATE_INTERVAL). A container that docker no longer has, that exited,
 //! that Docker is restarting, or that Docker has restarted since it was
 //! created has ended, so a container that crashes in a loop under its
 //! restart policy fails to start. A process that does not become ready
 //! within its ready timeout fails as not ready. When the caller's deadline
 //! cuts the wait short first, the start is uncertain.
+//!
+//! `up` waits for several containers at once on one thread, so a wait is a
+//! value that is looked at again and again. A look makes at most one attempt
+//! of the probe and never pauses. The launch of another app can block `up`
+//! for minutes, as when Docker pulls an image, and [`Waiting::put_off`]
+//! leaves that time out of the ready timeout. The start grace goes on.
 
 use std::time::{Duration, Instant};
 
 use crate::cancel::Cancel;
-use crate::clock::{POLL_INTERVAL, now, pause};
+use crate::clock::now;
 use crate::engine::container::command::DockerExec;
-use crate::engine::container::objects::Inspected;
-use crate::engine::container::runner::ComposeRunner;
+use crate::engine::container::names::ContainerId;
 use crate::engine::container::runner::logs::DockerLogs;
-use crate::engine::container::runner::watch::{Watcher, read_state};
-use crate::engine::containers::ContainerStart;
-use crate::engine::probe::{self, Check, Goal, LogWatch, Outcome};
+use crate::engine::container::runner::watch::Watcher;
+use crate::engine::probe::{Check, Goal, LogWatch, Outcome, Wait};
+use crate::name::{PortName, ProcessName};
 use crate::plan::probe::{HttpStatus, LogPattern, Probe, ProbeCheck};
 use crate::plan::{AppPlan, ProcessPlan};
 use crate::report::StartProblem;
@@ -62,150 +67,270 @@ pub(super) enum Readiness {
     Failed(StartProblem),
 }
 
-impl ComposeRunner {
-    /// Waits until the container `inspected` of `process` is ready, as the
-    /// module docs say.
-    pub(super) fn ready(
-        &self,
-        app: &AppPlan,
-        process: &ProcessPlan,
-        inspected: &Inspected,
-        start: &ContainerStart<'_>,
-    ) -> Readiness {
+/// What a wait waits for.
+enum Awaited {
+    /// The end of the start grace of a process without a readiness probe.
+    Grace(Instant),
+    /// Readiness, as the process's probe checks it.
+    Probe(Box<Probing>),
+}
+
+/// What the attempts of a container's probe need from one look to the
+/// next.
+struct Probing {
+    /// The attempts so far.
+    attempts: Attempts,
+    /// What runs a command probe in the container.
+    exec: DockerExec,
+    /// The reader of the container's output, for a log probe.
+    lines: DockerLogs,
+    /// The pattern of a log probe and whether a line has matched it, once
+    /// the first look has compiled it.
+    log: Option<LogWatch>,
+}
+
+/// A started container that `up` waits for.
+pub(super) struct Waiting<'a> {
+    /// The container's app.
+    app: &'a AppPlan,
+    /// The container's process.
+    process: &'a ProcessPlan,
+    /// When the caller's operation gives up.
+    deadline: Instant,
+    /// When the wait began, moved on by the time that `put_off` left out.
+    began: Instant,
+    /// The reads of the container's state.
+    watcher: Watcher<'a>,
+    /// What the wait waits for.
+    awaited: Awaited,
+}
+
+impl<'a> Waiting<'a> {
+    /// Begins to wait for the container `id`, which runs `process` of `app`
+    /// and whose state `watcher` reads, until `deadline` at most. A process
+    /// without a probe is watched for `grace`.
+    pub(super) fn new(
+        app: &'a AppPlan,
+        process: &'a ProcessPlan,
+        (id, watcher): (&ContainerId, Watcher<'a>),
+        deadline: Instant,
+        grace: Duration,
+    ) -> Self {
         let began = now();
-        let own_deadline = began + process.ready_timeout;
-        let deadline = own_deadline.min(start.deadline);
-        let id = inspected.container.id().clone();
-        let read = || read_state(&inspected.container);
-        let watcher = Watcher::new(&read);
-        let outcome = match &process.ready {
+        let awaited = match &process.ready {
+            None => Awaited::Grace(began + grace),
+            Some(probe) => Awaited::Probe(Box::new(Probing {
+                attempts: Attempts::new(probe),
+                exec: DockerExec { id: id.clone() },
+                lines: DockerLogs::new(id.clone()),
+                log: None,
+            })),
+        };
+        Self {
+            app,
+            process,
+            deadline,
+            began,
+            watcher,
+            awaited,
+        }
+    }
+
+    /// Returns the name of the container's process.
+    pub(super) const fn name(&self) -> &'a ProcessName {
+        &self.process.name
+    }
+
+    /// Leaves `time`, in which `up` could not look at the container, out of
+    /// its ready timeout. The start grace goes on, because the container runs
+    /// meanwhile, and it is ready only once a read of its state that began
+    /// after the grace found it running.
+    pub(super) fn put_off(&mut self, time: Duration) {
+        self.began += time;
+    }
+
+    /// Looks once at the container, as the module docs say, and returns how
+    /// its wait ended, or `None` while it goes on.
+    pub(super) fn look(&mut self, cancel: &Cancel) -> Option<Readiness> {
+        let own_deadline = self.began + self.process.ready_timeout;
+        let deadline = own_deadline.min(self.deadline);
+        let outcome = match (&mut self.awaited, &self.process.ready) {
+            (Awaited::Probe(probing), Some(probe)) => {
+                let Probing {
+                    attempts,
+                    exec,
+                    lines,
+                    log,
+                } = &mut **probing;
+                let read = (&*exec, lines, log);
+                let Some(mut check) = check_of(self.app, self.process, probe, read) else {
+                    return Some(Readiness::Failed(StartProblem::not_ready(Duration::ZERO)));
+                };
+                attempts.step(probe, &mut check, deadline, &self.watcher, cancel)?
+            }
             // A wait that no read after the grace ends before the deadline
             // is not ready, and the match below makes it uncertain when the
             // operation's deadline came before the process's ready timeout.
-            None => watch_grace(
-                began + self.start_grace,
-                deadline,
-                &mut || watcher.ended(),
-                &|| watcher.running_since(),
-                start.cancel,
-            ),
-            Some(probe) => {
-                let exec = DockerExec { id: id.clone() };
-                let mut logs = DockerLogs::new(id.clone());
-                let mut log = None;
-                let port = |port: Option<&crate::name::PortName>| {
-                    port.and_then(|port| app.ports.get(port))
-                        .map(|port| port.get())
-                };
-                let mut check = match &probe.check {
-                    ProbeCheck::Http { path, status, json } => match port(process.port.as_ref()) {
-                        Some(port) => Check::Http {
-                            port,
-                            path,
-                            status: status.map(HttpStatus::get),
-                            json,
-                        },
-                        None => return Readiness::Failed(StartProblem::not_ready(Duration::ZERO)),
-                    },
-                    ProbeCheck::Tcp { port: name } => match port(Some(name)) {
-                        Some(port) => Check::Published { port },
-                        None => return Readiness::Failed(StartProblem::not_ready(Duration::ZERO)),
-                    },
-                    ProbeCheck::Command { run } => Check::Command { run, exec: &exec },
-                    ProbeCheck::Log { pattern } => match LogPattern::new(pattern) {
-                        Ok(pattern) => Check::Log {
-                            watch: log.insert(LogWatch::new(pattern)),
-                            lines: &mut logs,
-                        },
-                        Err(_) => {
-                            return Readiness::Failed(StartProblem::not_ready(Duration::ZERO));
-                        }
-                    },
-                };
-                wait_for(probe, &mut check, deadline, &watcher, start.cancel)
+            (Awaited::Grace(end), _) => {
+                let watcher = &self.watcher;
+                look_at_grace(
+                    self.began,
+                    (*end, deadline),
+                    &mut || watcher.ended(),
+                    &|| watcher.running_since(),
+                    cancel,
+                )?
+            }
+            (Awaited::Probe(_), None) => {
+                return Some(Readiness::Failed(StartProblem::not_ready(Duration::ZERO)));
             }
         };
-        match outcome {
+        Some(match outcome {
             Outcome::Ready => Readiness::Ready,
             Outcome::Cancelled => Readiness::Cancelled,
-            Outcome::Ended => Readiness::Failed(StartProblem::exited(watcher.code(), None)),
+            Outcome::Ended => Readiness::Failed(StartProblem::exited(self.watcher.code(), None)),
             // The ready deadline of the operation, which comes before the
             // process's own ready timeout, cut the wait short.
             Outcome::NotReady { .. } | Outcome::Failing { .. } if own_deadline > deadline => {
                 Readiness::Uncertain
             }
-            Outcome::NotReady { waited, .. } => Readiness::Failed(StartProblem::not_ready(waited)),
-            Outcome::Failing { .. } => Readiness::Failed(StartProblem::not_ready(now() - began)),
+            Outcome::NotReady { .. } | Outcome::Failing { .. } => {
+                Readiness::Failed(StartProblem::not_ready(now() - self.began))
+            }
+        })
+    }
+}
+
+/// Returns the check of `probe` against the container of `process` of
+/// `app`, or `None` when no attempt could pass, because the probe names a
+/// port that the app lacks or a pattern that is no regular expression.
+/// `log` keeps the watch of a log probe from one look to the next.
+fn check_of<'a>(
+    app: &AppPlan,
+    process: &ProcessPlan,
+    probe: &'a Probe,
+    (exec, lines, log): (&'a DockerExec, &'a mut DockerLogs, &'a mut Option<LogWatch>),
+) -> Option<Check<'a>> {
+    let port = |name: Option<&PortName>| {
+        name.and_then(|name| app.ports.get(name))
+            .map(|port| port.get())
+    };
+    Some(match &probe.check {
+        ProbeCheck::Http { path, status, json } => Check::Http {
+            port: port(process.port.as_ref())?,
+            path,
+            status: status.map(HttpStatus::get),
+            json,
+        },
+        ProbeCheck::Tcp { port: name } => Check::Published {
+            port: port(Some(name))?,
+        },
+        ProbeCheck::Command { run } => Check::Command { run, exec },
+        ProbeCheck::Log { pattern } => {
+            let watch = match log.take() {
+                Some(watch) => watch,
+                None => LogWatch::new(LogPattern::new(pattern).ok()?),
+            };
+            Check::Log {
+                watch: log.insert(watch),
+                lines,
+            }
+        }
+    })
+}
+
+/// The attempts of a container's probe under the probe's thresholds.
+/// Docker's port proxy can hold a connection open after the container behind
+/// it has exited, so a pass of [`Check::Published`] makes the container
+/// ready only once a read of its state that began after the pass found it
+/// running, as [`look_at_grace`] decides with the pass as the end of the
+/// grace. The first such read follows the pass at once.
+pub(super) struct Attempts {
+    /// The attempts so far.
+    wait: Wait,
+    /// When the attempts began.
+    began: Instant,
+    /// When the published port answered, once it has.
+    answered: Option<Instant>,
+}
+
+impl Attempts {
+    /// Begins the attempts of `probe`, the first of which is due at once.
+    pub(super) fn new(probe: &Probe) -> Self {
+        Self {
+            wait: Wait::new(probe, Goal::Ready),
+            began: now(),
+            answered: None,
         }
     }
+
+    /// Makes the attempt of `check` that is due, if any, and returns how the
+    /// wait ended, or `None` while it goes on.
+    pub(super) fn step(
+        &mut self,
+        probe: &Probe,
+        check: &mut Check<'_>,
+        deadline: Instant,
+        watcher: &Watcher<'_>,
+        cancel: &Cancel,
+    ) -> Option<Outcome> {
+        let mut ended = || watcher.ended();
+        let answered = match self.answered {
+            Some(answered) => answered,
+            None => {
+                let outcome = self.wait.step(probe, check, deadline, &mut ended, cancel)?;
+                if outcome != Outcome::Ready || !matches!(check, Check::Published { .. }) {
+                    return Some(outcome);
+                }
+                watcher.read_next();
+                *self.answered.insert(now())
+            }
+        };
+        let running_since = || watcher.running_since();
+        look_at_grace(
+            self.began,
+            (answered, deadline),
+            &mut ended,
+            &running_since,
+            cancel,
+        )
+    }
 }
 
-/// Waits until `check` passes under `probe`'s thresholds, as
-/// [`probe::wait`] does. Docker's port proxy can hold a connection open
-/// after the container behind it has exited, so a pass of
-/// [`Check::Published`] makes the container ready only once a read of its
-/// state that began after the pass found it running, as [`watch_grace`]
-/// decides with the pass as the end of the grace. The first such read
-/// follows the pass at once.
-pub(super) fn wait_for(
-    probe: &Probe,
-    check: &mut Check<'_>,
-    deadline: Instant,
-    watcher: &Watcher<'_>,
-    cancel: &Cancel,
-) -> Outcome {
-    let began = now();
-    let mut ended = || watcher.ended();
-    let outcome = probe::wait(probe, check, Goal::Ready, deadline, &mut ended, cancel);
-    if outcome != Outcome::Ready || !matches!(check, Check::Published { .. }) {
-        return outcome;
-    }
-    watcher.read_next();
-    let running_since = || watcher.running_since();
-    let mut settled = watch_grace(now(), deadline, &mut ended, &running_since, cancel);
-    // The time waited counts from the start of the whole wait.
-    if let Outcome::NotReady { waited, .. } = &mut settled {
-        *waited = now() - began;
-    }
-    settled
-}
-
-/// Watches a container without a probe through its start grace, which
-/// ends at `grace_end`. The container is ready once a read of its state
-/// that began at or after `grace_end` found it running, as
-/// `running_since` tells. A read that a slow Docker answers late can
-/// report a container running that has since exited, so the wall clock
-/// passing `grace_end` proves nothing by itself. The watch ends early when
-/// `ended` reports the container ended or `cancel` is set, and an end
-/// that `ended` reports wins over a read that found the container running.
-/// It returns [`Outcome::NotReady`] once `deadline` passes with no such
-/// read, which is also how it ends when every read of a Docker that keeps
-/// failing fails.
-pub(crate) fn watch_grace(
-    grace_end: Instant,
-    deadline: Instant,
+/// Looks once at a container that has to run until `grace_end`, in a wait
+/// that began at `began`, and returns how the wait ended, or `None` while it
+/// goes on. The container is ready once a read of its state that began at
+/// or after `grace_end` found it running, as `running_since` tells. A read
+/// that a slow Docker answers late can report a container running that has
+/// since exited, so the wall clock passing `grace_end` proves nothing by
+/// itself. The wait ends early when `ended` reports the container ended or
+/// `cancel` is set, and an end that `ended` reports wins over a read that
+/// found the container running. It ends as [`Outcome::NotReady`] once
+/// `deadline` passes with no such read, which is also how it ends when every
+/// read of a Docker that keeps failing fails.
+pub(super) fn look_at_grace(
+    began: Instant,
+    (grace_end, deadline): (Instant, Instant),
     ended: &mut dyn FnMut() -> bool,
     running_since: &dyn Fn() -> Option<Instant>,
     cancel: &Cancel,
-) -> Outcome {
-    let began = now();
-    loop {
-        if cancel.is_cancelled() {
-            return Outcome::Cancelled;
-        }
-        if ended() {
-            return Outcome::Ended;
-        }
-        if running_since().is_some_and(|since| since >= grace_end) {
-            return Outcome::Ready;
-        }
-        let at = now();
-        if at >= deadline {
-            return Outcome::NotReady {
-                waited: at - began,
-                last: None,
-            };
-        }
-        pause(POLL_INTERVAL.min(deadline - at));
+) -> Option<Outcome> {
+    if cancel.is_cancelled() {
+        return Some(Outcome::Cancelled);
     }
+    if ended() {
+        return Some(Outcome::Ended);
+    }
+    if running_since().is_some_and(|since| since >= grace_end) {
+        return Some(Outcome::Ready);
+    }
+    let at = now();
+    (at >= deadline).then(|| Outcome::NotReady {
+        waited: at - began,
+        last: None,
+    })
 }
+
+#[cfg(test)]
+#[path = "tests/ready.rs"]
+mod tests;

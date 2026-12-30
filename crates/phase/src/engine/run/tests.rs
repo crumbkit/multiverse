@@ -22,11 +22,13 @@ mod oneshot;
 mod pending;
 mod stopping;
 mod together;
+mod together_containers;
 use crate::cancel::Cancel;
 use crate::clock::{now, skip};
 use crate::engine::containers::{
-    Before, ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart, ContainerStop,
-    ContainerStopped, ContainersStarted, Rewritten, StartedContainer,
+    Advanced, Before, ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart,
+    ContainerStop, ContainerStopped, ContainersStart, ContainersStarted, Rewritten,
+    StartedContainer,
 };
 use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped, HostStopping};
 use crate::engine::keeper::{AppEnd, BeforeGo, Failed, KeeperCommand, Kept, Launch};
@@ -574,6 +576,18 @@ struct FakeContainers {
     /// The `app/process` containers whose rewrite finds the Docker daemon
     /// unavailable.
     rewrite_unreachable: RefCell<BTreeSet<String>>,
+    /// The apps whose containers are ready only once a fake runner has
+    /// noted the given event. An event that never comes keeps them waiting.
+    waits_for: RefCell<BTreeMap<String, String>>,
+    /// The apps of `waits_for` whose container exits with the given code
+    /// where the others become ready.
+    exits_after_wait: RefCell<BTreeMap<String, i32>>,
+    /// The app whose start sets the flag.
+    cancels_at_start: RefCell<Option<(String, Cancel)>>,
+    /// How long the wait of each app was put off.
+    put_off: RefCell<BTreeMap<String, Duration>>,
+    /// The container entries of the run record at the first stop.
+    entries_at_stop: RefCell<Option<Vec<ContainerEntry>>>,
 }
 
 /// How a fake container start ends after it creates every container.
@@ -594,6 +608,169 @@ fn fake_plan_hash() -> PlanHash {
 fn docker_refused() -> PhaseError {
     PhaseError::Docker {
         source: DockerError::refused("the fake daemon said no".to_owned()),
+    }
+}
+
+impl FakeContainers {
+    /// Starts every container of `start` at once.
+    fn launch(
+        &self,
+        start: &ContainerStart<'_>,
+        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
+    ) -> ContainersStarted {
+        assert_eq!(start.workspace, workspace());
+        assert!(start.deadline > now());
+        if start.cancel.is_cancelled() {
+            return ContainersStarted::default();
+        }
+        for process in &start.processes {
+            if let Err(source) = start.env.resolve(&start.app.name, process, start.deadline) {
+                return ContainersStarted {
+                    failure: Some(PhaseError::Environment {
+                        app: start.app.name.clone(),
+                        source,
+                    }),
+                    ..ContainersStarted::default()
+                };
+            }
+        }
+        for process in &start.processes {
+            if let Err(error) = before(Before::Container(process)) {
+                return ContainersStarted {
+                    failure: Some(error),
+                    ..ContainersStarted::default()
+                };
+            }
+            if let Some(state_dir) = self.state_dir.borrow().as_ref() {
+                let record = RunStore::new(state_dir)
+                    .read(&start.workspace)
+                    .unwrap()
+                    .unwrap();
+                let entry = record
+                    .containers
+                    .iter()
+                    .find(|entry| entry.app == start.app.name && &entry.process == process)
+                    .unwrap();
+                self.entries_at_start
+                    .borrow_mut()
+                    .push((entry.state, entry.id.is_some()));
+            }
+        }
+        if let Some(answered) = *self.start_unmade.borrow() {
+            let mut started = ContainersStarted::default();
+            for process in &start.processes {
+                before(Before::Create(process, &fake_plan_hash())).unwrap();
+                if answered {
+                    started.not_made.push(process.clone());
+                }
+            }
+            started.failure = Some(docker_refused());
+            return started;
+        }
+        skip(self.start_takes.get());
+        self.started.borrow_mut().push(start.app.name.to_string());
+        for process in &start.processes {
+            event(format!("container start {}/{process}", start.app.name));
+        }
+        self.starts.borrow_mut().push(
+            start
+                .processes
+                .iter()
+                .map(|process| format!("{}/{process}", start.app.name))
+                .collect(),
+        );
+        if let Some((app, cancel)) = self.cancels_at_start.borrow().as_ref()
+            && app == start.app.name.as_str()
+        {
+            cancel.cancel();
+        }
+        let mut started = ContainersStarted {
+            containers: start
+                .processes
+                .iter()
+                .map(|process| StartedContainer {
+                    process: process.clone(),
+                    id: "c0".repeat(32).try_into().unwrap(),
+                    plan_hash: fake_plan_hash(),
+                    ready: self.ready.borrow().clone(),
+                })
+                .collect(),
+            ..ContainersStarted::default()
+        };
+        match *self.start_ending.borrow() {
+            None => {}
+            Some(StartEnding::Failure) => {
+                started.failure = Some(docker_refused());
+                started.removed = start.processes.iter().take(1).cloned().collect();
+            }
+            Some(StartEnding::Uncertain) => started.uncertain = start.processes.last().cloned(),
+        }
+        started
+    }
+}
+
+/// A start of the fake container runner. It launches every container of the
+/// app on its first turn, and then waits when the test says so.
+struct FakeStart<'a> {
+    /// The runner.
+    fakes: &'a FakeContainers,
+    /// What it starts.
+    start: ContainerStart<'a>,
+    /// Whether it has had its first turn.
+    launched: bool,
+}
+
+impl ContainersStart for FakeStart<'_> {
+    fn advance(
+        &mut self,
+        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
+        started: &mut ContainersStarted,
+    ) -> Advanced {
+        if !self.launched {
+            self.launched = true;
+            *started = self.fakes.launch(&self.start, before);
+        } else if self.start.cancel.is_cancelled() {
+            return Advanced::Ended;
+        }
+        let app = self.start.app.name.as_str();
+        let Some(awaited) = self.fakes.waits_for.borrow().get(app).cloned() else {
+            return Advanced::Ended;
+        };
+        if started.failure.is_some() || started.containers.is_empty() {
+            return Advanced::Ended;
+        }
+        if !EVENTS.with(|events| events.borrow().contains(&awaited)) {
+            return Advanced::Waits;
+        }
+        match self.fakes.exits_after_wait.borrow().get(app) {
+            Some(code) => {
+                let process = self.start.processes[0].clone();
+                started.problem = Some((process, StartProblem::exited(Some(*code), None)));
+            }
+            None => {
+                for process in &self.start.processes {
+                    started.ready(process, 0, "start-1");
+                }
+            }
+        }
+        Advanced::Ended
+    }
+
+    fn unreached(&self) -> usize {
+        if self.launched {
+            0
+        } else {
+            self.start.processes.len()
+        }
+    }
+
+    fn put_off(&mut self, time: Duration) {
+        *self
+            .fakes
+            .put_off
+            .borrow_mut()
+            .entry(self.start.app.name.to_string())
+            .or_default() += time;
     }
 }
 
@@ -618,94 +795,12 @@ impl ContainerRunner for FakeContainers {
         })
     }
 
-    fn start(
-        &self,
-        start: &ContainerStart<'_>,
-        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
-    ) -> ContainersStarted {
-        assert_eq!(start.workspace, &workspace());
-        assert!(start.deadline > now());
-        if start.cancel.is_cancelled() {
-            return ContainersStarted::default();
-        }
-        for process in start.processes {
-            if let Err(source) = start.env.resolve(&start.app.name, process, start.deadline) {
-                return ContainersStarted {
-                    failure: Some(PhaseError::Environment {
-                        app: start.app.name.clone(),
-                        source,
-                    }),
-                    ..ContainersStarted::default()
-                };
-            }
-        }
-        for process in start.processes {
-            if let Err(error) = before(Before::Container(process)) {
-                return ContainersStarted {
-                    failure: Some(error),
-                    ..ContainersStarted::default()
-                };
-            }
-            if let Some(state_dir) = self.state_dir.borrow().as_ref() {
-                let record = RunStore::new(state_dir)
-                    .read(start.workspace)
-                    .unwrap()
-                    .unwrap();
-                let entry = record
-                    .containers
-                    .iter()
-                    .find(|entry| entry.app == start.app.name && &entry.process == process)
-                    .unwrap();
-                self.entries_at_start
-                    .borrow_mut()
-                    .push((entry.state, entry.id.is_some()));
-            }
-        }
-        if let Some(answered) = *self.start_unmade.borrow() {
-            let mut started = ContainersStarted::default();
-            for process in start.processes {
-                before(Before::Create(process, &fake_plan_hash())).unwrap();
-                if answered {
-                    started.not_made.push(process.clone());
-                }
-            }
-            started.failure = Some(docker_refused());
-            return started;
-        }
-        skip(self.start_takes.get());
-        self.started.borrow_mut().push(start.app.name.to_string());
-        for process in start.processes {
-            event(format!("container start {}/{process}", start.app.name));
-        }
-        self.starts.borrow_mut().push(
-            start
-                .processes
-                .iter()
-                .map(|process| format!("{}/{process}", start.app.name))
-                .collect(),
-        );
-        let mut started = ContainersStarted {
-            containers: start
-                .processes
-                .iter()
-                .map(|process| StartedContainer {
-                    process: process.clone(),
-                    id: "c0".repeat(32).try_into().unwrap(),
-                    plan_hash: fake_plan_hash(),
-                    ready: self.ready.borrow().clone(),
-                })
-                .collect(),
-            ..ContainersStarted::default()
-        };
-        match *self.start_ending.borrow() {
-            None => {}
-            Some(StartEnding::Failure) => {
-                started.failure = Some(docker_refused());
-                started.removed = start.processes.iter().take(1).cloned().collect();
-            }
-            Some(StartEnding::Uncertain) => started.uncertain = start.processes.last().cloned(),
-        }
-        started
+    fn start<'a>(&'a self, start: ContainerStart<'a>) -> Box<dyn ContainersStart + 'a> {
+        Box::new(FakeStart {
+            fakes: self,
+            start,
+            launched: false,
+        })
     }
 
     fn running(
@@ -785,6 +880,15 @@ impl ContainerRunner for FakeContainers {
         assert_eq!(stop.workspace, &workspace());
         assert!(stop.deadline > now());
         self.stopped.borrow_mut().push(stop.app.to_string());
+        if let Some(state_dir) = &*self.state_dir.borrow() {
+            self.entries_at_stop.borrow_mut().get_or_insert_with(|| {
+                RunStore::new(state_dir)
+                    .read(stop.workspace)
+                    .unwrap()
+                    .unwrap()
+                    .containers
+            });
+        }
         stop.containers
             .iter()
             .rev()
