@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::archive::Archives;
 use crate::backend::{Backend, LocalNames, Rewritten};
 use crate::error::Error;
+use crate::overlap::both;
 use crate::printable::{each_in_quotes, in_quotes};
 use crate::store;
 use crate::workspaces::{CheckoutRemoval, Workspaces, delete_directory};
@@ -249,20 +250,25 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<NotRestored, Error> {
         let checkout = &planned.checkout;
         let worktree = checkout.made.is_worktree();
-        let names = if worktree {
-            self.backend.worktree_names(dir)?
-        } else {
-            self.backend.local_names(dir, checkout.working_source())?
-        };
         let scratch = Scratch::of(archives);
+        // The comparison writes below `scratch` alone, so neither read sees
+        // the other.
+        let (names, rewritten) = both(
+            || {
+                if worktree {
+                    self.backend.worktree_names(dir)
+                } else {
+                    self.backend.local_names(dir, checkout.working_source())
+                }
+            },
+            || self.backend.rewritten(dir, left_out, &scratch.0),
+        );
+        let names = names?;
         // A comparison that fails is a warning, so it refuses no archive.
-        let compared = self
-            .backend
-            .rewritten(dir, left_out, &scratch.0)
-            .and_then(|rewritten| {
-                let stricter = stricter(dir, &rewritten.uncommitted, &scratch.0)?;
-                Ok((rewritten, stricter))
-            });
+        let compared = rewritten.and_then(|rewritten| {
+            let stricter = stricter(dir, &rewritten.uncommitted, &scratch.0)?;
+            Ok((rewritten, stricter))
+        });
         let (rewritten, stricter) = match compared {
             Ok((rewritten, stricter)) => (Some(rewritten), stricter),
             Err(_) => (None, Vec::new()),

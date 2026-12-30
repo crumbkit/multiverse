@@ -34,6 +34,7 @@ mod retiring;
 mod same_second;
 mod started;
 mod test_output;
+mod together;
 
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;
 

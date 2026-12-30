@@ -99,6 +99,20 @@ pub(crate) fn without_config_of_the_person() {
     );
 }
 
+/// Returns the variables that a test adds to each git command that this thread
+/// starts, for [`take_env`] in a helper thread.
+#[cfg(test)]
+pub(crate) fn env_of_this_thread() -> Vec<(String, String)> {
+    TEST_ENV.with_borrow(Clone::clone)
+}
+
+/// Adds `variables`, which [`env_of_this_thread`] returned in another thread,
+/// to each git command that this thread starts from now on.
+#[cfg(test)]
+pub(crate) fn take_env(variables: &[(String, String)]) {
+    TEST_ENV.set(variables.to_vec());
+}
+
 /// Runs `body` with `variables` added to each git command that it starts
 /// on this thread, as when mxv's environment holds them, and returns what
 /// `body` returns.

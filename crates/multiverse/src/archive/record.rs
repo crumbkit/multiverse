@@ -27,10 +27,12 @@ mod foreign;
 mod half;
 mod kept;
 mod read;
+mod wip_index;
 
 pub use archives::{ArchiveRecords, Archives};
 pub(crate) use kept::KeptRef;
 pub use kept::{ArchivedCheckout, Kept, KeptStash, KeptWip};
+pub(super) use wip_index::of_place;
 
 /// The version of the archive record that an older multiverse wrote, which
 /// had no [`ArchiveState::Retired`]. A record of this version or lower that

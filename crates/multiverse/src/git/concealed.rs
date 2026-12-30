@@ -2,7 +2,7 @@
 //! files of its uncommitted work. `mxv archive` deletes the checkout, so it
 //! reads all of this first.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use super::{
 use crate::backend::{Backend, Concealed, LargeFile, Operation, Paused, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
+use crate::overlap::both;
 
 mod clone_state;
 mod index;
@@ -83,36 +84,65 @@ struct Found {
     dirs: BTreeSet<PathBuf>,
 }
 
-/// Adds to `found` what the checkout at `checkout`, whose index holds
-/// `entries`, does not show, and the work of each initialised submodule
+/// What git answers about one checkout or submodule, for the walk over its
+/// files.
+struct Answers {
+    /// The git directory. git answers it once for each reading of the
+    /// checkout, because a person can move it while the question of an archive
+    /// is open.
+    dir: PathBuf,
+    /// Each entry of the index.
+    entries: Vec<IndexEntry>,
+    /// Each name that git accounts for.
+    listed: HashSet<String>,
+}
+
+impl Answers {
+    /// Asks git about the checkout at `checkout`.
+    fn of(checkout: &Path) -> Result<Self, Error> {
+        let entries = index(checkout)?;
+        let (dir, listed) = both(|| git_dir(checkout), || accounted(checkout, &entries));
+        Ok(Self {
+            dir: dir?,
+            listed: listed?,
+            entries,
+        })
+    }
+}
+
+/// Adds to `found` what the checkout at `checkout`, for which git gave
+/// `answers`, does not show, and the work of each initialised submodule
 /// and of the submodules inside it. `prefix` is the checkout's path below
 /// the top checkout. Past [`MOST_SUBMODULE_DEPTH`] levels mxv reads no
 /// further submodule, so the walk reports every file below one as unlisted.
 fn read_checkout(
     checkout: &Path,
-    entries: &[IndexEntry],
+    answers: &Answers,
     prefix: &str,
     depth: usize,
     found: &mut Found,
     host: &Host,
 ) -> Result<(), Error> {
-    let dir = git_dir(checkout)?;
+    let Answers {
+        dir,
+        entries,
+        listed,
+    } = answers;
     found
         .paused
-        .extend(paused_in(&dir).into_iter().map(|operation| Paused {
+        .extend(paused_in(dir).into_iter().map(|operation| Paused {
             at: prefix.to_owned(),
             operation,
         }));
-    found.dirs.insert(dir);
+    found.dirs.insert(dir.clone());
     let initialised: BTreeSet<String> = entries
         .iter()
         .filter(|entry| entry.mode == GITLINK && depth <= MOST_SUBMODULE_DEPTH)
         .filter(|entry| fs::symlink_metadata(checkout.join(&entry.path).join(".git")).is_ok())
         .map(|entry| entry.path.clone())
         .collect();
-    let listed = accounted(checkout, entries)?;
     let mut unlisted = Vec::new();
-    walk(checkout, checkout, &listed, &initialised, &mut unlisted)?;
+    walk(checkout, checkout, listed, &initialised, &mut unlisted)?;
     found
         .unlisted
         .extend(unlisted.into_iter().map(|path| format!("{prefix}{path}")));
@@ -127,7 +157,7 @@ fn read_checkout(
         });
         read_checkout(
             &dir,
-            &index(&dir)?,
+            &Answers::of(&dir)?,
             &format!("{path}/"),
             depth + 1,
             found,
@@ -209,10 +239,12 @@ fn kept_by_other_references(dir: &Path, host: &Host) -> Result<Vec<String>, Erro
 /// Returns what `git status` does not show about the checkout at
 /// `checkout`.
 pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
-    let entries = index(checkout)?;
+    // The reads that overlap write nothing.
+    let (answers, nested) = both(|| Answers::of(checkout), || nested(checkout));
+    let answers = answers?;
+    let top = &answers.dir;
     let mut found = Found::default();
-    read_checkout(checkout, &entries, "", 0, &mut found, host)?;
-    let top = git_dir(checkout)?;
+    read_checkout(checkout, &answers, "", 0, &mut found, host)?;
     // The checkout's own other references are read by `orphans`, whose
     // commits the archive keeps, and a worktree's stay in its repository.
     // A submodule's commits live in its own git directory, which the
@@ -222,9 +254,9 @@ pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error
         module_referenced.extend(kept_by_other_references(&dir, host)?);
     }
     Ok(Concealed {
-        nested: nested(checkout)?,
-        hidden: hidden(checkout, &entries)?,
-        orphaned: orphaned(&top, &found.dirs, host)?,
+        nested: nested?,
+        hidden: hidden(checkout, &answers.entries)?,
+        orphaned: orphaned(top, &found.dirs, host)?,
         submodules: found.submodules,
         unlisted: found.unlisted,
         paused: found.paused,

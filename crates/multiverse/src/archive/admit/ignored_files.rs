@@ -5,9 +5,10 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use super::reads::Standing;
 use crate::archive::admit::{FileStatus, Uncommitted, Unkeepable, UnkeptKind};
 use crate::archive::ignored::IgnoredSource;
-use crate::backend::{Backend, Concealed};
+use crate::backend::{Backend, Concealed, LargeFile};
 use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::store;
@@ -85,24 +86,30 @@ fn walk_ignored(
 }
 
 impl<B: Backend> Workspaces<B> {
-    /// Adds to `ignored` each ignored file and link outside the disposable
-    /// set that the checkout that `planned` retires holds and the archive
-    /// keeps, and to `unkeepable` what it holds and an archive cannot keep:
-    /// an ignored path that holds a repository or is neither a file, a link
-    /// nor a directory, an ignored file over `max_file` bytes, what
-    /// `concealed` found, and each file of the uncommitted work over
-    /// `max_file` bytes. Returns the checkout's uncommitted changes that the
-    /// archive keeps, which leave out the ignored files and the nested
-    /// repositories.
+    /// Returns what the plan says about the files of the checkout that
+    /// `planned` retires:
+    ///
+    /// - Each ignored file and link outside the disposable set, which the
+    ///   archive keeps.
+    /// - What an archive cannot keep: an ignored path that holds a repository
+    ///   or is neither a file, a link nor a directory, an ignored file over
+    ///   `max_file` bytes, what `concealed` found, and each file of `large`,
+    ///   the files of the uncommitted work over `max_file` bytes.
+    /// - The uncommitted changes that the archive keeps, without the ignored
+    ///   files and the nested repositories.
+    ///
+    /// When the ignored files cannot be read and `large` is a failure too, it
+    /// returns the failure of the ignored files.
     pub(super) fn scan_checkout(
         &self,
         removal: &Removal,
         planned: &CheckoutRemoval,
         concealed: &Concealed,
         max_file: u64,
-        unkeepable: &mut Unkeepable,
-        ignored: &mut Vec<IgnoredSource>,
-    ) -> Result<Uncommitted, Error> {
+        large: Result<Vec<LargeFile>, Error>,
+    ) -> Result<Standing, Error> {
+        let mut unkeepable = Unkeepable::default();
+        let mut ignored = Vec::new();
         let folder = planned.checkout.name.as_str();
         let path = &planned.checkout.path;
         for item in of_folder(&removal.ignored, folder) {
@@ -142,7 +149,7 @@ impl<B: Backend> Workspaces<B> {
         }
         unkeepable.add_concealed(folder, path, concealed);
         let mut left_out = Vec::new();
-        for large in self.backend.large_files(path, max_file)? {
+        for large in large? {
             left_out.push(large.path.clone());
             unkeepable.push(
                 folder,
@@ -165,7 +172,7 @@ impl<B: Backend> Workspaces<B> {
             .iter()
             .map(|path| format!("?? {path}"))
             .collect();
-        Ok(Uncommitted {
+        let uncommitted = Uncommitted {
             folder: folder.to_owned(),
             changes: of_folder(&removal.discarded, folder)
                 .filter(|item| {
@@ -178,6 +185,12 @@ impl<B: Backend> Workspaces<B> {
                 .map(str::to_owned)
                 .collect(),
             left_out,
+        };
+        Ok(Standing {
+            uncommitted,
+            ignored,
+            unkeepable,
+            not_restored: None,
         })
     }
 }

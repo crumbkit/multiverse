@@ -67,6 +67,7 @@ pub(crate) use remove::{beside, delete_directory};
 pub use repo::{Repo, folder_name};
 pub use source::RepoSource;
 pub(crate) use start::default_branch;
+pub(crate) use together::together;
 pub(crate) use undo::MadeSoFar;
 
 /// Whether an operation changes anything.

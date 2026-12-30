@@ -13,16 +13,47 @@ use std::time::Duration;
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
 use super::ssh::git_command;
-use super::{Finished, GIT, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, lines, run_ok};
+use super::{Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, lines, run_ok};
+use crate::backend::{FindsRewritten, LocalNames, Rewritten};
 use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::host::Host;
 use crate::process::ran_to_its_end;
 
+impl FindsRewritten for Git {
+    fn rewritten(&self, dir: &Path, skip: &[String], scratch: &Path) -> Result<Rewritten, Error> {
+        concealed::rewritten(dir, skip, scratch)
+    }
+
+    fn worktree_names(&self, dir: &Path) -> Result<LocalNames, Error> {
+        concealed::worktree_names(dir)
+    }
+
+    fn detached_commits(&self, dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
+        detached_commits(dir, host)
+    }
+
+    fn head_reflog(&self, dir: &Path) -> Result<Vec<String>, Error> {
+        reflog(dir, &["HEAD".to_owned()])
+    }
+}
+
 /// How far before the oldest detached commit [`detached_commits`] looks for
 /// a copy of it, in seconds, so a clock that was a little wrong when the
 /// copy was made does not hide it.
 const COPY_MARGIN: i64 = 24 * 60 * 60;
+
+/// Returns the commit of each entry in the reflogs of `refs` in the git
+/// directory `dir`. `git log -g` would read the person's `log` settings, of
+/// which `log.showSignature` runs a program for each entry. `git rev-list`
+/// reads none of them.
+fn reflog(dir: &Path, refs: &[String]) -> Result<Vec<String>, Error> {
+    let mut args: Vec<String> = ["rev-list", "--walk-reflogs"].map(str::to_owned).to_vec();
+    args.extend(refs.iter().cloned());
+    args.push("--".to_owned());
+    let logged = run_ok(dir, &args, "rev-list", LOCAL_DEADLINE)?;
+    Ok(lines(&logged))
+}
 
 /// Returns the commits made on a detached `HEAD` in the git directory
 /// `dir` that nothing else holds, which deleting the clone loses and git
@@ -45,19 +76,12 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
         LOCAL_DEADLINE,
     )?;
     let branches = lines(&branches);
-    let reflog = |refs: &[String]| -> Result<Vec<String>, Error> {
-        let mut args: Vec<String> = ["log", "-g", "--format=%H"].map(str::to_owned).to_vec();
-        args.extend(refs.iter().cloned());
-        args.push("--".to_owned());
-        let logged = run_ok(dir, &args, "log -g", LOCAL_DEADLINE)?;
-        Ok(lines(&logged))
-    };
     let on_branches = if branches.is_empty() {
         Vec::new()
     } else {
-        reflog(&branches)?
+        reflog(dir, &branches)?
     };
-    let mut only_head: Vec<String> = reflog(&["HEAD".to_owned()])?
+    let mut only_head: Vec<String> = reflog(dir, &["HEAD".to_owned()])?
         .into_iter()
         .filter(|commit| !on_branches.contains(commit))
         .collect();
@@ -85,7 +109,7 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
     if candidates.is_empty() {
         return Ok(candidates);
     }
-    let mut args: Vec<String> = ["log", "--no-walk", "--format=%ct"]
+    let mut args: Vec<String> = ["log", "--no-show-signature", "--no-walk", "--format=%ct"]
         .map(str::to_owned)
         .to_vec();
     args.extend(candidates.iter().cloned());
@@ -235,6 +259,7 @@ pub(super) fn patch_id_commands(dir: &Path, revisions: &[String]) -> [Command; 2
     let mut log = git_command(dir);
     log.args([
         "log",
+        "--no-show-signature",
         "-p",
         "--no-merges",
         "--no-color",
