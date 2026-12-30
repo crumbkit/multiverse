@@ -34,6 +34,21 @@ impl Open {
         assert!(!waited.timed_out(), "only {begun} of {wanted} reads began");
     }
 
+    /// Opens a read, waits up to `time` for another open one, and closes it,
+    /// so that two reads that may overlap do.
+    pub(crate) fn wait_for_company(&self, time: Duration) {
+        let mut counts = self.counts.lock().unwrap();
+        counts.0 += 1;
+        counts.1 += 1;
+        counts.2 = counts.2.max(counts.1);
+        self.begun.notify_all();
+        let (mut counts, _) = self
+            .begun
+            .wait_timeout_while(counts, time, |counts| counts.1 < 2)
+            .unwrap();
+        counts.1 -= 1;
+    }
+
     /// Returns the most reads that were open at once.
     pub(crate) fn most(&self) -> usize {
         self.counts.lock().unwrap().2
@@ -87,4 +102,21 @@ fn a_read_that_panics_gives_no_list_at_all() {
         assert!(result.is_err(), "the panic of item {panics} was lost");
         assert!(ran.load(Ordering::SeqCst) > panics);
     }
+}
+
+#[test]
+fn no_read_starts_after_one_that_panicked() {
+    let open = Open::default();
+    let ran = AtomicUsize::new(0);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        together((0..50).collect(), 2, |item: usize| {
+            ran.fetch_add(1, Ordering::SeqCst);
+            assert_ne!(item, 0, "the read of this item panics");
+            // Each other read is the only open one, so it lasts 20 ms.
+            open.wait_for_company(Duration::from_millis(20));
+        })
+    }));
+    assert!(result.is_err());
+    let ran = ran.load(Ordering::SeqCst);
+    assert!(ran < 50, "all {ran} reads ran");
 }

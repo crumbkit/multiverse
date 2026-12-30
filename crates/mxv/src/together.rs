@@ -4,8 +4,10 @@
 //! depends on, such as `git status` in one checkout. Work that archives or
 //! deletes stays with its caller, one at a time.
 
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::{panic, thread};
+use std::thread;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -16,8 +18,9 @@ pub(crate) mod tests;
 /// thread that the machine refuses to start.
 ///
 /// `read` owns its item, so it can return the item beside what it found. A
-/// read that panics panics here once the running threads have ended, so the
-/// caller never gets a list that lacks a result.
+/// read that panics panics here once the reads that have started have ended,
+/// so the caller never gets a list that lacks a result. No other read starts
+/// after a panic.
 pub(crate) fn together<T: Send, R: Send>(
     items: Vec<T>,
     most: usize,
@@ -25,12 +28,25 @@ pub(crate) fn together<T: Send, R: Send>(
 ) -> Vec<R> {
     let helpers = items.len().min(most).saturating_sub(1);
     let queue = Mutex::new(items.into_iter().enumerate());
-    // A thread holds the lock only while it takes an item.
-    let next = || queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let panicked = AtomicBool::new(false);
+    let next = || {
+        if panicked.load(Ordering::SeqCst) {
+            return None;
+        }
+        // BASE-50: the queue is whole after a panic, because each holder
+        // takes one item in one step and runs no read under the lock.
+        queue.lock().unwrap_or_else(PoisonError::into_inner).next()
+    };
     let worker = || {
         let mut done = Vec::new();
         while let Some((place, item)) = next() {
-            done.push((place, read(item)));
+            match panic::catch_unwind(AssertUnwindSafe(|| read(item))) {
+                Ok(result) => done.push((place, result)),
+                Err(cause) => {
+                    panicked.store(true, Ordering::SeqCst);
+                    panic::resume_unwind(cause);
+                }
+            }
         }
         done
     };
@@ -42,7 +58,7 @@ pub(crate) fn together<T: Send, R: Send>(
         for helper in helpers {
             match helper.join() {
                 Ok(more) => done.extend(more),
-                Err(panicked) => panic::resume_unwind(panicked),
+                Err(cause) => panic::resume_unwind(cause),
             }
         }
         done
