@@ -67,7 +67,7 @@ use crate::signals::{Cancelling, Kind};
 mod tests;
 
 /// The most bytes of command text that mxv sends the daemon. deadband
-/// 0.4's `admit` gives the daemon 2 seconds to take the request and send
+/// 0.7's `admit` gives the daemon 2 seconds to take the request and send
 /// its first answer, and starts the work without a place when it does not.
 /// The cut keeps the request inside the socket's send buffer, which is
 /// about 8 KiB on macOS, so writing the request never waits for a daemon

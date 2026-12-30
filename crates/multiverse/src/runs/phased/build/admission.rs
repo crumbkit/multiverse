@@ -110,8 +110,9 @@ pub trait Admission {
     /// place that counts it as running. A machine that is busy for an hour
     /// holds the work for an hour. An admission may stop waiting on its own
     /// and let the work start, as mxv's deadband admission does when a
-    /// deadband 0.4 daemon that queued the work sends no line for 16
-    /// seconds. Work whose [`Asked::needs_place`] is false does not wait.
+    /// daemon of deadband 0.4 or later that queued the work sends no line
+    /// for 16 seconds. Work whose [`Asked::needs_place`] is false does not
+    /// wait.
     fn admit(&mut self, asked: &Asked<'_>) -> Box<dyn Place>;
 
     /// Returns where the output of one build is copied. A build always

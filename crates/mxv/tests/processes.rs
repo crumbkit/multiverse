@@ -2760,7 +2760,7 @@ fn start_daemon(socket: &Path) {
     );
     let log: deadband::daemon::Log = std::sync::Arc::new(std::sync::Mutex::new(std::io::sink()));
     std::thread::spawn(move || {
-        let _ = deadband::daemon::serve(&bound.listener, Calm, settings, &log);
+        let _ = deadband::daemon::serve(&bound, Calm, settings, &log);
     });
 }
 
