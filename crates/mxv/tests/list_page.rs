@@ -13,7 +13,7 @@
 mod support;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use serde_json::{Value, json};
@@ -52,27 +52,34 @@ impl Setup {
     /// mxv lists each one without a problem.
     fn with_records() -> Self {
         let setup = Self::new();
-        let records = setup.root().join("state/mxv/workspaces");
-        fs::create_dir_all(&records).unwrap();
         for name in names("workspace") {
-            let path = setup.workspace_path(&name);
-            let record = json!({
-                "version": 1,
-                "name": name,
-                "path": path,
-                "checkouts": [{
-                    "name": "app",
-                    "backend": "git",
-                    "source": setup.root().join("app"),
-                    "path": path.join("app"),
-                    "branch": name,
-                    "base": "refs/remotes/origin/main",
-                    "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-                }],
-            });
-            fs::write(records.join(format!("{name}.json")), record.to_string()).unwrap();
+            setup.record(&name, &name, &setup.workspace_path(&name), &json!({}));
         }
         setup
+    }
+
+    /// Writes the record of the workspace `name` at `path`, whose checkout is
+    /// on `branch`, with the fields of `more`.
+    fn record(&self, name: &str, branch: &str, path: &Path, more: &Value) {
+        let mut record = json!({
+            "version": 1,
+            "name": name,
+            "path": path,
+            "checkouts": [{
+                "name": "app",
+                "backend": "git",
+                "source": self.root().join("app"),
+                "path": path.join("app"),
+                "branch": branch,
+                "base": "refs/remotes/origin/main",
+                "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            }],
+        });
+        let fields = record.as_object_mut().unwrap();
+        fields.extend(more.as_object().unwrap().clone());
+        let records = self.root().join("state/mxv/workspaces");
+        fs::create_dir_all(&records).unwrap();
+        fs::write(records.join(format!("{name}.json")), record.to_string()).unwrap();
     }
 
     fn root(&self) -> PathBuf {
@@ -85,8 +92,15 @@ impl Setup {
 
     /// Runs `mxv` with `args`, and checks that it succeeds.
     fn mxv(&self, args: &[&str]) -> Output {
+        let output = self.ran(args);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        output
+    }
+
+    /// Runs `mxv` with `args`.
+    fn ran(&self, args: &[&str]) -> Output {
         let root = self.root();
-        let output = Command::new(env!("CARGO_BIN_EXE_mxv"))
+        Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(&root)
             .env_clear()
@@ -97,9 +111,7 @@ impl Setup {
             .env("XDG_STATE_HOME", root.join("state"))
             .env("MXV_ROOT", root.join("workspaces"))
             .output()
-            .unwrap();
-        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
-        output
+            .unwrap()
     }
 
     /// Runs `mxv` with `args` and returns the JSON document it prints.
@@ -113,6 +125,10 @@ fn names(word: &str) -> Vec<String> {
     (1..=COUNT)
         .map(|number| format!("{word}-{number:02}"))
         .collect()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
 }
 
 fn stderr(output: &Output) -> String {
@@ -183,6 +199,166 @@ fn a_workspace_that_the_text_of_list_leaves_out_is_found_with_all_and_by_cd() {
         String::from_utf8(output.stdout).unwrap().trim_end(),
         setup.workspace_path(LAST).to_str().unwrap()
     );
+}
+
+#[test]
+fn the_text_of_list_names_the_shared_folder_once_and_leaves_out_a_branch_column_of_names() {
+    let setup = Setup::new();
+    for name in ["billing", "triage"] {
+        let ports = json!({"ports": {"http": 22157}});
+        setup.record(name, name, &setup.workspace_path(name), &ports);
+    }
+
+    let output = setup.mxv(&["list"]);
+
+    let folder = setup.root().join("workspaces");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "Each workspace is at {}/<NAME>.\nNAME\nbilling\ntriage\n",
+            folder.display()
+        )
+    );
+    assert_eq!(
+        stderr(&output),
+        "Next: Show up to 100 workspaces by name in one call.\n  mxv show <NAME>...\n"
+    );
+}
+
+#[test]
+fn the_text_of_list_prints_the_path_of_a_workspace_that_is_elsewhere_and_every_branch() {
+    let setup = Setup::new();
+    let old = setup.root().join("old/billing");
+    setup.record("billing", "billing", &old, &json!({}));
+    for (name, branch) in [("checkout-flow", "fix-rounding"), ("triage", "triage")] {
+        setup.record(name, branch, &setup.workspace_path(name), &json!({}));
+    }
+
+    let output = setup.mxv(&["list"]);
+
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "Each workspace with no PATH below is at {}/<NAME>.\n\
+             NAME           BRANCH        PATH\n\
+             billing        billing       {}\n\
+             checkout-flow  fix-rounding\n\
+             triage         triage\n",
+            setup.root().join("workspaces").display(),
+            old.display()
+        )
+    );
+}
+
+#[test]
+fn the_text_of_list_prints_a_problem_whole_and_only_its_step() {
+    let setup = Setup::new();
+    let creating = json!({"state": "creating"});
+    setup.record("docs", "docs", &setup.workspace_path("docs"), &creating);
+    let triage = setup.workspace_path("triage");
+    setup.record("triage", "fix-rounding", &triage, &json!({}));
+
+    let output = setup.ran(&["list"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "Each workspace is at {}/<NAME>.\n\
+             NAME    BRANCH        PROBLEM\n\
+             docs    docs          mxv new did not finish it\n\
+             triage  fix-rounding\n",
+            setup.root().join("workspaces").display()
+        )
+    );
+    assert_eq!(
+        stderr(&output),
+        "note: 1 of the workspaces reports a problem, so the command exits with 1.\n\
+         Next: mxv new did not finish the workspace docs, and the command removes it.\n  \
+         mxv remove docs\n"
+    );
+}
+
+#[test]
+fn a_record_that_mxv_cannot_read_has_an_unknown_path_in_the_text_of_list() {
+    let setup = Setup::new();
+    let triage = setup.workspace_path("triage");
+    setup.record("triage", "triage", &triage, &json!({}));
+    let records = setup.root().join("state/mxv/workspaces");
+    fs::write(records.join("broken.json"), "{").unwrap();
+
+    let text = stdout(&setup.ran(&["list"]));
+
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(
+            format!(
+                "Each workspace with no PATH below is at {}/<NAME>.",
+                setup.root().join("workspaces").display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(lines.next(), Some("NAME    PATH     PROBLEM"));
+    assert!(
+        lines.next().unwrap().starts_with("broken  unknown  "),
+        "{text}"
+    );
+    assert_eq!(lines.next(), Some("triage"));
+}
+
+#[test]
+fn fields_long_and_json_of_list_hold_the_path_and_the_branch_and_no_sentence() {
+    let setup = Setup::new();
+    let path = setup.workspace_path("triage");
+    let ports = json!({"ports": {"http": 22157}});
+    setup.record("triage", "triage", &path, &ports);
+    let shown = path.display();
+
+    for args in [
+        &["list", "--fields", "path"][..],
+        &["list", "--fields=path"],
+        &["--fields", "path", "list"],
+    ] {
+        assert_eq!(stdout(&setup.mxv(args)), format!("PATH\n{shown}\n"));
+    }
+    let fields = setup.mxv(&["list", "--fields", "name,branch"]);
+    assert_eq!(stdout(&fields), "NAME    BRANCH\ntriage  triage\n");
+    let long = stdout(&setup.mxv(&["list", "--long"]));
+    assert!(long.starts_with("NAME    BRANCH  PATH "), "{long}");
+    assert!(long.contains("PORTS"), "{long}");
+    let document = setup.json(&["list", "--json"]);
+    assert_eq!(document["data"][0]["path"], json!(path));
+    assert_eq!(document["data"][0]["branch"], "triage");
+    assert_eq!(document["data"][0]["ports"], json!({"http": 22157}));
+    assert_eq!(document.get("summary"), None);
+}
+
+#[test]
+fn an_empty_list_prints_no_sentence_about_a_folder() {
+    let output = Setup::new().mxv(&["list"]);
+    assert!(!stdout(&output).contains("Each"), "{}", stdout(&output));
+    assert!(stderr(&output).contains("no workspace exists yet"));
+}
+
+#[test]
+fn the_text_of_new_prints_the_name_the_branch_and_the_whole_path() {
+    let setup = Setup::new();
+    repository(&setup.root());
+
+    let output = setup.mxv(&["new", "triage", "--repo", "app"]);
+
+    let path = setup.workspace_path("triage");
+    let width = path.display().to_string();
+    assert_eq!(
+        stdout(&output),
+        format!("NAME    BRANCH  PATH\ntriage  triage  {width}\n")
+    );
+    let long = stdout(&setup.mxv(&["new", "other", "--repo", "app", "--long"]));
+    for column in ["ROOT", "ROOT_SOURCE", "MANIFEST"] {
+        assert!(long.contains(column), "{long}");
+    }
 }
 
 #[test]

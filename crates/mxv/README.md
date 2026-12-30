@@ -421,11 +421,19 @@ row names the record without `.json` and says what is wrong in `problem`.
 `mxv list` also marks a workspace whose checkout directories are all gone,
 unless the directory that holds the workspace is gone too, as on a disk that
 is not mounted, and an archive that stopped before it finished. Each broken row comes
-first, and its `repair` column names the command that fixes it, such as
-`mxv remove NAME` or `mxv archive --workspace NAME`. A record that mxv cannot read
-has no command, because mxv never deletes what it cannot read, so its
-`repair` says to move the file aside by hand. When any row has a problem,
+first, and a `Next:` line under the table names the command that fixes it, such
+as `mxv remove NAME` or `mxv archive --workspace NAME`. `--long` and `--json`
+give the same command in the row's `repair`. A record that mxv cannot read
+has no command, because mxv never deletes what it cannot read, so the `Next:`
+line says to move the file aside by hand. When any row has a problem,
 the run exits with 1.
+
+The text names the folder that holds most of the workspaces once, above the
+table, such as `Each workspace is at /home/sam/mxv/<NAME>.` The `PATH` column
+then shows only a workspace that is somewhere else, or `unknown` for a record
+that mxv cannot read. The `BRANCH` column shows only when a branch differs from
+its workspace's name. `--json`, `--fields` and `--long` give the path and the
+branch of every row.
 
 ## Lifecycle
 
@@ -490,10 +498,11 @@ stopped restore made.
 ### Problems and their repairs
 
 `mxv list` and `mxv list --archived` show a record that a stopped command
-left in the middle of the diagram as a row with a `problem` and a `repair`.
+left in the middle of the diagram as a row with a `problem`, and `--long` and
+`--json` add its `repair`.
 Under the rows, a `Next:` line for each of them gives the command to run, and
 `--json` holds the same steps in `next`. `mxv status` gives the steps of its
-workspace. The command of the `repair` column is one of them. Where that
+workspace. The command of `repair` is one of them. Where that
 command can delete something that a person may need, a step with `--dry-run`
 comes first, and the step after it says that a person takes it and what the
 command deletes. A step says to put a repository or a mirror back first when the

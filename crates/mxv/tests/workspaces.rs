@@ -3369,7 +3369,8 @@ fn new_and_add_show_the_whole_password_note_at_a_terminal_of_80_columns() {
         PASSWORD_ORIGIN,
         "origin.git",
     );
-    let (exit, shown) = at_80_columns(&setup, &["new", "reading-list", "--repo", "app"]);
+    // The columns of `--long` are wider than the terminal, so the table is cut.
+    let (exit, shown) = at_80_columns(&setup, &["new", "reading-list", "--repo", "app", "--long"]);
     assert_eq!(exit, 0, "{shown}");
     assert!(shown.contains('…'), "the table is not cut: {shown}");
     assert_eq!(
@@ -3378,7 +3379,10 @@ fn new_and_add_show_the_whole_password_note_at_a_terminal_of_80_columns() {
         "{shown}"
     );
     password_lib(&setup);
-    let (exit, shown) = at_80_columns(&setup, &["add", "-w", "reading-list", "--repo", "lib"]);
+    let (exit, shown) = at_80_columns(
+        &setup,
+        &["add", "-w", "reading-list", "--repo", "lib", "--long"],
+    );
     assert_eq!(exit, 0, "{shown}");
     assert_eq!(
         shown.matches(&mxv::password_note("lib")).count(),

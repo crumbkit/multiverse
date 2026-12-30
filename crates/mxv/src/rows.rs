@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crumbkit::{Age, Row};
+use crumbkit::{Age, Row, Style};
 use multiverse::health::{Broken, Problem, Repair};
 use multiverse::{Checkout, DiskUsage, IgnoredEntry, Workspace, in_quotes};
 use schemars::JsonSchema;
@@ -37,12 +37,12 @@ pub(crate) use status::{CheckoutStateRow, StatusSummary};
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct WorkspaceRow {
     /// The workspace's name, which is also the name of its directory.
-    name: String,
+    pub(crate) name: String,
     /// The branch of the workspace's first checkout; `checkouts` gives the
     /// branch of each.
-    branch: String,
+    pub(crate) branch: String,
     /// The workspace's directory, which `mxv cd` prints.
-    path: String,
+    pub(crate) path: String,
     /// The workspace's stable id: 32 lowercase hex digits that mxv mints
     /// when it creates the workspace and never changes. Null for a record
     /// that an mxv before stable ids wrote and no mxv has written since, for
@@ -163,11 +163,33 @@ impl Row for WorkspaceRow {
         "problem",
         "repair",
     ];
+    // The step after the table names the command that repairs a problem.
+    const TEXT_COLUMNS: &'static [&'static str] = &[
+        "name",
+        "branch",
+        "path",
+        "size",
+        "disposable",
+        "archived",
+        "expires",
+        "local_only",
+        "ignored",
+        "ignored_bytes",
+        "problem",
+    ];
     const PROBLEM: Option<crumbkit::Problem<Self>> = Some(crumbkit::Problem::field("problem"));
     const LONG_COLUMNS: &'static [&'static str] =
         &["id", "kind", "manifest", "manifest_path", "repositories"];
     // A person copies the name and the repair into the next command.
     const UNCUT_COLUMNS: &'static [&'static str] = &["name", "repair"];
+
+    fn cell_style(&self, column: &str) -> Option<Style> {
+        match column {
+            "name" => Some(Style::Emphasis),
+            "branch" if self.branch == self.name => Some(Style::Dim),
+            _ => None,
+        }
+    }
 }
 
 /// Returns the stable id of `workspace` as text, or `None` when its record

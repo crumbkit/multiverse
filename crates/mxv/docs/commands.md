@@ -179,7 +179,9 @@ Children: none. mxv prints each note on its own line on standard error.
 
 ## `mxv list`
 
-List the workspaces
+List the workspaces.
+
+The text names the folder that holds the workspaces once, above the table. PATH then shows only a workspace that is somewhere else, or `unknown` for a record that mxv cannot read, and BRANCH shows only when a branch differs from its workspace's name. With --json, --fields or --long, each row has its own path and branch.
 
 ### Arguments
 

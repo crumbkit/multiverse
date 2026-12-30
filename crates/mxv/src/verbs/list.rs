@@ -1,11 +1,13 @@
 //! `mxv list` and `mxv show`, which print the workspaces and change nothing
 //! but the time that `mxv show` records for each workspace that it names.
 
-use crumbkit::{Batch, Call, Listing, Recovery};
+use std::process::ExitCode;
+
+use crumbkit::{Batch, Call, Page, Recovery, Run};
 use multiverse::health::{self, Problem};
 use multiverse::{Git, ManifestProblem, Workspace};
 
-use super::{configured, parse_name, store};
+use super::{LIST, configured, parse_name, store};
 use crate::cli::{ListArgs, ShowArgs};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -13,18 +15,54 @@ use crate::next::{self, Next};
 use crate::processes;
 use crate::rows::{ShowRow, WorkspaceRow};
 
-/// Returns the first page of the workspaces: a row for each broken record
+mod screen;
+
+pub(crate) use screen::is_default;
+
+/// The workspaces, before `mxv list` prints a page of them.
+struct Listed {
+    /// Which rows the caller asked for.
+    page: Page<25, 100>,
+    /// A row for each workspace, the broken ones first.
+    rows: Vec<WorkspaceRow>,
+    /// How many of the rows the page holds.
+    shown: usize,
+    /// The steps of the problems on the page, or of an empty list.
+    steps: Vec<Next>,
+    /// The step that shows workspaces, when the page holds one without a
+    /// problem.
+    show: Option<Next>,
+}
+
+/// Runs `mxv list` and prints its result. With `default`, the caller chose no
+/// view, and the text says once what is the same for every workspace.
+pub(crate) fn finish_list(
+    output: Run,
+    environment: &Environment,
+    args: &ListArgs,
+    default: bool,
+) -> ExitCode {
+    if args.archived {
+        return crumbkit::finish(output, LIST, crate::archive::list(environment, args));
+    }
+    let listed = list(environment, args);
+    if default && !output.is_json() {
+        return crumbkit::finish(output, screen::SCREEN, listed.map(screen::screen));
+    }
+    let listing = listed.map(|mut listed| {
+        listed.steps.extend(listed.show);
+        let listing = listed.page.first_of(listed.rows);
+        next::with(listing.described("workspaces"), listed.steps)
+    });
+    crumbkit::finish(output, LIST, listing)
+}
+
+/// Returns the workspaces: a row for each broken record
 /// with its repair first, such as a record that mxv cannot read or an
 /// archive that has not finished, and then the other workspaces in name
 /// order. With `--sizes`, each workspace's row on the page holds its
 /// sizes, and only the workspaces on the page are measured.
-pub(crate) fn list(
-    environment: &Environment,
-    args: &ListArgs,
-) -> Result<Listing<WorkspaceRow>, MxvFailure> {
-    if args.archived {
-        return crate::archive::list(environment, args);
-    }
+fn list(environment: &Environment, args: &ListArgs) -> Result<Listed, MxvFailure> {
     let records = store(environment)?.list()?;
     let archived = crate::archive::archives(environment)?.list()?;
     let broken = health::classify(&Git, &records, &archived).workspaces;
@@ -82,12 +120,13 @@ pub(crate) fn list(
         .collect();
     if listed.is_empty() {
         steps.push(next::of_empty());
-    } else if shown > broken.len() {
-        steps.push(Next::new(
+    }
+    let show = (shown > broken.len()).then(|| {
+        Next::new(
             "Show up to 100 workspaces by name in one call",
             Recovery::Run(Call::new(&["show"]).arg("names")),
-        ));
-    }
+        )
+    });
     let rows = listed
         .into_iter()
         .enumerate()
@@ -105,8 +144,13 @@ pub(crate) fn list(
             _ => row,
         })
         .collect();
-    let listing = args.page.first_of(rows).described("workspaces");
-    Ok(next::with(listing, steps))
+    Ok(Listed {
+        page: args.page.clone(),
+        rows,
+        shown,
+        steps,
+        show,
+    })
 }
 
 /// Returns the workspaces that `args` names, in the order given, with a

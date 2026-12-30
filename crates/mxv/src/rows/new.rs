@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crumbkit::{Children, Row};
+use crumbkit::{Children, Row, Style};
 use multiverse::{Checkout, Cloned, MANIFEST_FILE, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -83,9 +83,23 @@ impl Row for NewRow {
         "origins",
         "warnings",
     ];
+    // Each column after the path is empty unless the run chose something for
+    // the caller, or could not do what the caller asked for.
+    const TEXT_COLUMNS: &'static [&'static str] = &[
+        "name",
+        "branch",
+        "path",
+        "clone_warning",
+        "manifest_from",
+        "listed_by",
+        "unchecked",
+        "origins",
+        "warnings",
+    ];
     const LONG_COLUMNS: &'static [&'static str] = &["id", "kind", "manifest_path", "repositories"];
-    // A person copies the name into the next command.
-    const UNCUT_COLUMNS: &'static [&'static str] = &["name"];
+    // A person copies the name into the next command, and the path is where
+    // the work starts.
+    const UNCUT_COLUMNS: &'static [&'static str] = &["name", "path"];
     // A fitted table cuts a long cell, so `new` and `add` print each note on
     // standard error, and no column holds them. crumbkit's `--json` holds
     // the children field beside the columns, and the field is one string, so
@@ -94,6 +108,10 @@ impl Row for NewRow {
         Children::field("notes")
             .help("none. mxv prints each note on its own line on standard error."),
     );
+
+    fn cell_style(&self, column: &str) -> Option<Style> {
+        matches!(column, "name" | "path").then_some(Style::Emphasis)
+    }
 }
 
 /// Reports whether `checkout` holds an `mxv.toml`: in the checkout once it

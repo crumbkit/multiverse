@@ -40,10 +40,10 @@ Options:
           Print the result as a JSON document. The default prints text.
 
       --fields <FIELD>
-          Print only these comma-separated fields, in this order. The default prints the compact columns.
+          Print only these comma-separated fields, in this order. The default text prints the columns of the text table.
 
       --long
-          Add the long columns after the compact ones. The default prints only the compact columns.
+          Add the other columns after those of the text table. The default text prints only the columns of the text table.
 
       --full
           With --json, print every field of every row. The default prints only the fields of the columns.
@@ -58,21 +58,23 @@ Examples:
   mxv add -w triage --repo github.com/acme/web --dry-run
           Print the checkout that adding the origin github.com/acme/web to the workspace triage would make
 
-Columns:
+Columns of the text table:
   name           The workspace's name, which is also the name of its directory.
   branch         The branch of the workspace's first checkout; `checkouts` gives the branch of each.
   path           The workspace's directory, which `mxv cd` prints. It comes from the workspace's record, so it stays where the workspace was created when the root changes later.
-  root           The workspace root that the run used, in which `new` creates a workspace's directory.
-  root_source    Where the root came from: `env` for `MXV_ROOT`, `config` for the config file's `root`, or `default` for `$XDG_DATA_HOME/mxv/workspaces`.
-  ports          The host port that the workspace holds for each named port of its manifest, which the first `mxv up` allocates.
-  cloned         Each ignored directory of the repository that `new` cloned into the checkout, or would clone on a dry run, with the checkout's name in front, such as `app: web/node_modules/`. A clone shares its disk with the repository's copy until a file in either changes.
   clone_warning  Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
-  manifest       Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
   manifest_from  The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
   listed_by      The committed file whose `[workspace]` table lists the repositories after the first, as `<origin>@<commit>:mxv.toml` with the commit that mxv read, or null without the `--from` of `new`.
   unchecked      The origin of each repository that the table lists, on a dry run of `new --from`. mxv asked none of them for anything, so it has not checked that one exists or that it can be fetched, and `base` is empty in its entry of `checkouts`. Null on any other run.
   origins        The repository of each checkout that `new` got from a word that is no origin, with the checkout's name in front, such as `app: github.com/acme/app` for the word `app`: its origin, or its path when it has none. Null when there is no such word.
   warnings       The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, for each mistake in it that mxv accepts, such as a `{port.<name>}` that a program receives as text, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
+
+Columns that --long or --json adds:
+  root         The workspace root that the run used, in which `new` creates a workspace's directory.
+  root_source  Where the root came from: `env` for `MXV_ROOT`, `config` for the config file's `root`, or `default` for `$XDG_DATA_HOME/mxv/workspaces`.
+  ports        The host port that the workspace holds for each named port of its manifest, which the first `mxv up` allocates.
+  cloned       Each ignored directory of the repository that `new` cloned into the checkout, or would clone on a dry run, with the checkout's name in front, such as `app: web/node_modules/`. A clone shares its disk with the repository's copy until a file in either changes.
+  manifest     Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 
 Columns that --long adds:
   id             The workspace's stable id: 32 lowercase hex digits that mxv mints when it creates the workspace and never changes. Null for a record that an mxv before stable ids wrote and no mxv has written since, and in a dry run of `new`, which mints no id.

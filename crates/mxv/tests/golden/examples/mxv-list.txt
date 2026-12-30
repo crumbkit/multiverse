@@ -1,3 +1,4 @@
-NAME          BRANCH        PATH
-reading-list  reading-list  /home/agent/mxv/reading-list
-wish-list     wish-list     /home/agent/mxv/wish-list
+Each workspace is at /home/agent/mxv/<NAME>.
+NAME
+reading-list
+wish-list
