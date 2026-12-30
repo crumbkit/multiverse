@@ -5,14 +5,62 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.29.0] - 2026-12-30
+
 ### Added
 
 - mxv warns about three mistakes in `mxv.toml` that it accepted silently before:
   a `{port.<name>}` in a process's `argv` or `build` or in a container's `env`,
   a word of `argv` that is `$NAME` for a variable the process receives when the
-  command names no shell, and a name in `routes` that no unit can serve. No manifest
-  becomes invalid.
+  command names no shell, and a name in `routes` that no unit can serve. No
+  manifest becomes invalid.
   - multiverse: `mistakes`, `Mistake` and `MistakeKind` are new.
+- `mxv up`, `mxv restart`, `mxv run` and `mxv exec` take `--now`, which starts
+  the work at once and never waits for a place from deadband. A `deadband run`
+  inside that work does not wait either. `mxv exec --no-gate` keeps working as a
+  hidden alias, so a `deadband run` inside its command no longer waits either.
+  The line that a command prints while it waits says how to skip the wait. The
+  mxv skill tells a coding agent to use `--now` only when a person asks for it.
+  Run `mxv skills install` after the upgrade.
+
+### Changed
+
+- `mxv down`, `restart`, `archive`, `remove`, `reclaim` and a cancelled or
+  failed `up` stop units that do not depend on each other at the same time. A
+  unit still stops before the units in its `depends_on`. A unit that uses
+  another one without naming it in `depends_on` can now lose it while it shuts
+  down, so declare it there. Containers still stop one at a time.
+- `mxv up` waits for containers that do not depend on each other at the same
+  time, so several containers with slow readiness checks take about as long as
+  the slowest one, plus the time to launch each. It checks the versions of
+  Docker and Compose once for each command.
+- For a mirror that already names a default branch, `mxv new` and `mxv add` ask
+  the origin for its default branch and fetch at the same time. A command that
+  waited while another one fetched the same mirror fetches again only when the
+  mirror differs from the origin, or when it cannot list the origin within 10
+  seconds. It also fetches when the mirror records another address than the one
+  that you chose, or no earlier fetch.
+  - multiverse: `OriginHeads` has the new field `tags`, and
+    `Backend::origin_heads` takes the longest time that the listing may run.
+- `mxv new`, `mxv sweep` and `mxv clean` check up to four workspaces at the same
+  time for merged work, `mxv clean` measures up to four at the same time, and
+  `mxv list --archived` asks about up to eight archives at the same time.
+  When the limit of open files is below 456, `mxv clean` measures fewer at once.
+  Archives and deletions still follow one at a time. An SSH agent that asks
+  about each connection can show several questions at once.
+  - A workspace stays when, before its archive begins to delete the checkouts, a
+    checkout has another commit or branch checked out, or has uncommitted
+    changes or stashes. Its row says what changed.
+  - A measurement that runs out of open files fails, where it left out a
+    directory without a word before.
+  - multiverse: `MergeTips`, `Workspaces::merge_tips`,
+    `VolumesAsked::while_merged` and `Archived::ChangedSinceMerged` are new.
+    `Workspaces::merge_verdict` takes the tips as a new argument.
+- `mxv archive` reads up to four checkouts at the same time and overlaps
+  independent git queries. It still compares every checkout again before it
+  deletes it.
+  - multiverse: `FindsRewritten` needs the new methods `detached_commits` and
+    `head_reflog`.
 
 ### Fixed
 
@@ -21,14 +69,33 @@ workspace may need to act on.
 - The proxy works with Caddy 2.8, the oldest that mxv accepts. Caddy 2.8 refused
   every request of mxv, so `mxv proxy start` failed with
   `mxv::proxy::load_failed`. A refusal by Caddy now shows Caddy's own message.
-- A start of the proxy that fails stops the Caddy that it started, which kept the
-  proxy's ports. When mxv's own Caddy runs but does not answer,
+- A start of the proxy that fails stops the Caddy that it started, which kept
+  the proxy's ports. When mxv's own Caddy runs but does not answer,
   `mxv::proxy::port_held` says so and names `mxv proxy stop`.
   - multiverse: `ProxyError::OwnCaddySilent` is new.
 - Undoing a stopped or failed restore keeps a reference below `refs/mxv/kept/`
   while another workspace or archive has a worktree of the repository, or while
   mxv cannot read one of their records. Once the undo has finished, mxv does not
   delete such a reference later.
+- `mxv logs --lines N` prints the N lines asked for, where it read only the last
+  64 KiB of the log before. When they do not fit in 1 MiB, or in 512 KiB with
+  `--follow`, it prints the newest that fit and warns on standard error. It also
+  warns when the log is emptied while it reads those lines. A container's log
+  that passes 1 MiB still fails with `mxv::output::over_budget`.
+  - multiverse: `LogOutput` has the new required fields `room` and `cost`.
+  - mxv-phase: `host::LogFollower::hold` is gone. `LineSink` has the new methods
+    `room` and `cost`, both with defaults, and `LogNote` has the new variants
+    `Emptied` and `Shortened`.
+- `mxv archive` compares the content of each file that changed in the second in
+  which git recorded it, as git does in the checkout.
+- An archive keeps edited and new files outside the folders of a sparse
+  checkout, and a restore puts them back. In a partial clone it also keeps a
+  file whose staged contents were never fetched, without the origin.
+- `mxv cd` refuses a workspace that `mxv new` did not finish and a checkout that
+  `mxv add` did not finish. While `mxv new` or `mxv add` still runs, `mxv cd`,
+  `mxv run` and `mxv exec` say that another mxv command holds the workspace's
+  lock, and to run the command again. The error for an unknown checkout folder
+  names the workspace's folders, and its next step is `mxv status`.
 
 ## [0.28.0] - 2026-12-29
 

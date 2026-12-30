@@ -117,8 +117,9 @@ pub struct Workspaces<B> {
 }
 
 /// How long `create` waits for another command to finish with a mirror: a
-/// whole fetch and a clone without files, which is what the lock covers, and up
-/// to 10 seconds in which that command ends its listing of the origin.
+/// whole fetch, and the local work that the lock covers too, which is a clone
+/// without files and up to 10 seconds in which that command ends its listing
+/// of the origin.
 pub const MIRROR_WAIT: Duration = FETCH_DEADLINE.saturating_add(LOCAL_DEADLINE);
 
 /// Whether something is at `path`, without following a symbolic link.

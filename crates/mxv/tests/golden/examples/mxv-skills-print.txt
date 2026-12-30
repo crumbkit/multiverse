@@ -5,15 +5,15 @@ description: Create and operate mxv task workspaces. Use when starting isolated 
 
 # Working in mxv workspaces
 
-An mxv workspace gives a task its own clone of each repository, on a new branch
-or an existing one, and its own host ports. Work in one workspace
-cannot change the source repository or another workspace.
+An mxv workspace gives a task its own clone of each repository, on a new or
+existing branch, and its own host ports. Work in one workspace cannot change
+the source repository or another workspace.
 
 Create a workspace when a task changes code, or runs an app that another
 session may run too. A task that only reads needs none.
 
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
-repository. Each is a folder in the workspace. PATH can be
+repository. Each is a folder in it. PATH can be
 `github.com/acme/app` too.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
 `mxv new NAME --from PATH` also checks out each repository that the
@@ -57,10 +57,9 @@ after they sign in. Only a person approves checks, at a terminal.
 - When `mxv list` or `mxv status` finds a broken record, take the steps
   after `Next:`, or in `next` of `--json`. Leave a step that
   says `let a person at a terminal` to the person, and quote what it deletes.
-- `mxv status` reports each unit's state and ports. `mxv show NAME` reports
-  the host port for each named port.
-- `mxv logs UNIT` prints a unit's last 50 log lines, and
-  `--follow` prints new ones too.
+- `mxv status` reports each unit's state and ports, and `mxv show NAME` the host
+  port of each named port.
+- `mxv logs UNIT` prints its last 50 lines, and `--follow` new ones too.
 
 ## Finish with a workspace
 
@@ -96,7 +95,7 @@ exists, and `mxv skills check` exits with 1 when a copy is missing or differs.
 
 ## Reach the workspace's other services
 
-To reach your workspace's services, run `mxv status --json --fields checkout,name,state,ready,endpoints,log` instead of reading another checkout's files. A unit that is not `running` serves nothing.
+Run `mxv status --json --fields checkout,name,state,ready,endpoints,log` instead of reading another checkout's files. A unit that is not `running` serves nothing.
 `mxv needs -w NAME --json` says which checkout meets each need and the URL it set.
 When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `mxv add --needed` with the units stopped.
 
@@ -106,6 +105,8 @@ When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `
 describes one. `--json` prints JSON, which `mxv schemas list --all` and
 `mxv schemas show <ID>` describe. Before you write `mxv.toml`,
 read `mxv schemas show mxv/manifest/v1`.
+`{port.<name>}` works only in a process's `env`. A `multiverse/url` bind gives a
+process its own URL.
 
 ## Stable names for HTTP ports
 
@@ -113,11 +114,10 @@ When the manifest lists `routes`, `mxv up` serves each at
 `https://<port>.<workspace>.mxv.localhost`, and `mxv proxy status` lists the
 URLs. Open them instead of `localhost:<port>`. An `mxv up` warning with a
 `mxv::proxy::` code leaves the units running; report it. Never run
-`mxv proxy trust` or `mxv proxy install`: only the person can answer their
-system password prompt, so tell them to run `mxv proxy install`.
+`mxv proxy trust` or `mxv proxy install`: only the person can answer the
+password prompt, so tell them to run `mxv proxy install`.
 `mxv proxy check` lists what the proxy still needs. A unit on a route can list
 more names in `hosts`; when one does not resolve to this machine, `mxv up`
 prints the line that the person adds to `/etc/hosts`. Never edit that file. Host
 processes and tasks receive `MXV_DOMAIN`, `MXV_HOST_<PORT>` and
-`MXV_URL_<PORT>`, and a process on a route receives `MXV_HOST` and `MXV_URL`; use them in place of a
-fixed name.
+`MXV_URL_<PORT>`, and a process on a route receives `MXV_HOST` and `MXV_URL`; use those names.
