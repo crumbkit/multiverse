@@ -14,6 +14,7 @@ use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 mod archive;
 mod earlier;
 mod expiry;
+mod merged;
 mod outcome;
 mod repair;
 #[cfg(test)]

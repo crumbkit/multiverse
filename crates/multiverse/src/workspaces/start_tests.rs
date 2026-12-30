@@ -914,9 +914,10 @@ fn the_merged_check_takes_a_fix_round_that_was_squash_merged_and_keeps_a_review(
     git(checkout, &["push", "--quiet"]);
     git(&setup.api.origin, &["update-ref", "-d", "refs/heads/login"]);
     let verdict = |workspace| {
+        let tips = setup.workspaces.merge_tips(workspace).unwrap();
         setup
             .workspaces
-            .merge_verdict(workspace, &LoginMerged)
+            .merge_verdict(workspace, &tips, &LoginMerged)
             .unwrap()
     };
     assert_eq!(verdict(&fix), Verdict::Merged);

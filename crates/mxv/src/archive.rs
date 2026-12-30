@@ -50,7 +50,7 @@ pub(crate) use remove::remove;
 pub(crate) use restore::restore;
 use restore_result::RestoreResult;
 use result::ArchiveResult;
-pub(crate) use run::archive;
+pub(crate) use run::{Ended, archive, archive_while_merged};
 pub(crate) use unasked::unasked_deletes;
 
 /// The document that `mxv archive` prints.

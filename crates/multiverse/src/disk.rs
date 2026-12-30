@@ -38,6 +38,7 @@ use crate::backend::Backend;
 use crate::disposable::{DisposableSet, DisposableSource};
 use crate::error::Error;
 use crate::record::{Checkout, Workspace};
+use crate::store;
 use crate::workspaces::{Entry, Workspaces};
 
 mod clean;
@@ -247,10 +248,12 @@ impl<B: Backend> Workspaces<B> {
             .collect();
         let mut totals = Walk::default();
         if Entry::at(&workspace.path)? == Entry::Present {
-            walk(&workspace.path, &marks, &git, &mut totals);
+            walk(&workspace.path, &marks, &git, &mut totals, |path| {
+                store::read_dir(path)
+            })?;
         }
         for checkout in &workspace.checkouts {
-            let Some(dir) = git_dir(&checkout.path) else {
+            let Some(dir) = git_dir(&checkout.path)? else {
                 continue;
             };
             for file in GIT_FILES {

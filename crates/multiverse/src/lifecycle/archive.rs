@@ -61,6 +61,10 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// - An earlier archive of the name that would take another dated name
     ///   than `confirmed` says, or that `confirmed` does not name, ends the
     ///   run with [`Archived::Changed`] too.
+    /// - A workspace that no longer holds what `asked` says with
+    ///   [`VolumesAsked::while_merged`] ends the run with
+    ///   [`Archived::ChangedSinceMerged`]. The run compares again after the
+    ///   in-use check, right before it retires the checkouts.
     ///
     /// Then it moves the earlier archive that `confirmed` names to its dated
     /// name, whose lock it holds too, stops the units, runs the in-use check,
@@ -121,6 +125,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             return Ok(Archived::Changed);
         }
         confirmed.earlier = plan.earlier;
+        if let Some(changed) = self.changed_since_merged(&workspace, asked, &[])? {
+            return Ok(changed);
+        }
         let running = self.runs.running(&workspace)?;
         if running.iter().any(|unit| !asked.units.contains(unit)) {
             return Ok(Archived::Changed);
@@ -147,6 +154,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         }
         if let Some(reason) = (self.in_use)(&workspace)? {
             return Ok(Archived::InUse(reason));
+        }
+        if let Some(changed) = self.changed_since_merged(&workspace, asked, &running)? {
+            return Ok(changed);
         }
         let (mut archive, removal, disposable, late) =
             match self.workspaces.archive(self.archives, confirmed)? {
