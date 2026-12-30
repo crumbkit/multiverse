@@ -150,7 +150,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             StartFailure { index = 0, origin = none(), reason = named(UNUSUAL), given = given_new(&["--repo", UNUSUAL]) }
             NoTable { origin, commit = made("0123"), empty = false, given = given_listed(&[UNUSUAL], &[]) }
             ListedFolder { refused = MxvFailure::BadFolder { folder: unusual(), reason: told() }, index = 0, given = given_listed(&[UNUSUAL], &[]) }
-            SharedTask { workspace: WorkspaceName, task, words = vec![unusual()], checkouts = vec![unusual()] }
+            SharedTask { workspace: WorkspaceName, task, call = Box::new(crate::run_failures::tests::call(&[UNUSUAL, UNUSUAL])), checkouts = vec![unusual()] }
         }
         MxvFailure {
             NotFound { name: WorkspaceName } Replaced { name: WorkspaceName, id: WorkspaceId } Creating { name: WorkspaceName }

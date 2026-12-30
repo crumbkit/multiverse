@@ -90,8 +90,10 @@ pub(crate) enum Gate {
     Asks,
     /// The manifest sets `gate = false`, so the work asks nothing.
     Off,
-    /// The command line says `--now`, so neither the work nor any command
-    /// inside it asks.
+    /// The command line says `--now`, so the work asks nothing, and neither
+    /// does a command that it runs directly. A `mxv run` or a `mxv exec`
+    /// inside it does not pass `DEADBAND_HELD` on, so a `deadband run` inside
+    /// the job of that one asks.
     Now,
 }
 

@@ -642,7 +642,8 @@ mxv prints while it waits names the flag. deadband neither counts nor limits
 that work, and the work gets none of the thread counts below, so a compiler can
 use every core. mxv sets `DEADBAND_HELD=1` for the work, also where it sets
 `gate = false`, so a `deadband run`, `mxv run` or `mxv exec` inside it starts at
-once too. The builds of one `up` or `restart` still run one after
+once too. A `deadband run` inside the job of a further `mxv run` or `mxv exec`
+still asks for a place. The builds of one `up` or `restart` still run one after
 another. In `mxv run`, the flag goes before the task, because every word after
 the task belongs to the task, and in `mxv exec` it goes before `--`. A coding
 agent keeps to the queue, and uses `--now` only when a person asks for it.

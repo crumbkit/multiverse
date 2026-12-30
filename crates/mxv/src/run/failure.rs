@@ -7,7 +7,7 @@ use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
 use multiverse::in_quotes;
 
 use crate::question::listed;
-use crate::run_failures::{TASK_AMBIGUOUS, TASK_UNKNOWN};
+use crate::run_failures::{TASK_AMBIGUOUS, TASK_UNKNOWN, TaskCall};
 
 /// A failure of `mxv run` to choose its task.
 #[derive(Debug, Failure)]
@@ -90,9 +90,9 @@ pub(crate) struct SharedTask {
     pub(crate) workspace: String,
     /// The name that the command line gave.
     pub(crate) task: String,
-    /// The words after the name, which belong to the task, so a step that
-    /// left them out would run it otherwise than the caller asked.
-    pub(crate) words: Vec<String>,
+    /// The run that the caller asked for. A step that left out its flags or
+    /// the words after the name would run the task otherwise.
+    pub(crate) call: Box<TaskCall>,
     /// The folders of the checkouts that hold it.
     pub(crate) checkouts: Vec<String>,
 }
@@ -101,18 +101,7 @@ impl SharedTask {
     /// Returns the step that runs the task in the folder `checkout`, or with
     /// the placeholder of `--repo` when there is no folder.
     fn run_in(&self, checkout: Option<&String>) -> Recovery {
-        let run = Call::new(&["run"]).value("workspace", &self.workspace);
-        let run = match checkout {
-            Some(checkout) => run.value("repo", checkout),
-            None => run.arg("repo"),
-        };
-        Recovery::Run(
-            self.words
-                .iter()
-                .fold(run.value("words", &self.task), |run, word| {
-                    run.value("words", word)
-                }),
-        )
+        Recovery::Run(self.call.in_checkout(&self.workspace, checkout))
     }
 }
 

@@ -25,6 +25,16 @@ fn owned(text: &str) -> String {
     text.to_owned()
 }
 
+/// Returns the run of the task and its words `words`, with no flag.
+pub(crate) fn call(words: &[&str]) -> TaskCall {
+    TaskCall {
+        repo: None,
+        no_services: false,
+        now: false,
+        words: words.iter().map(|&word| word.to_owned()).collect(),
+    }
+}
+
 /// Returns the unit `web`.
 fn web() -> Consumer {
     Consumer::Unit(owned("web"))

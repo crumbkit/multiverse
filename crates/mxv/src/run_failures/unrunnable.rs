@@ -79,6 +79,24 @@ impl TaskCall {
         if let Some(repo) = &self.repo {
             run = run.value("repo", repo);
         }
+        self.finish(run, no_services)
+    }
+
+    /// Returns the call that runs the task of the folder `checkout` in
+    /// `workspace`, with the caller's own flags, or with the placeholder of
+    /// `--repo` when there is no folder.
+    pub(crate) fn in_checkout(&self, workspace: &str, checkout: Option<&String>) -> Call {
+        let run = Call::new(&["run"]).value("workspace", workspace);
+        let run = match checkout {
+            Some(checkout) => run.value("repo", checkout),
+            None => run.arg("repo"),
+        };
+        self.finish(run, self.no_services)
+    }
+
+    /// Returns `run` with `--no-services` when `no_services` is set, with
+    /// `--now` when the caller gave it, and with the task and its words.
+    fn finish(&self, mut run: Call, no_services: bool) -> Call {
         if no_services {
             run = run.flag("no_services");
         }

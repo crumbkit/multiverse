@@ -6,7 +6,7 @@ use multiverse::{MiseListing, MiseTaskName, Task, TaskHome, TaskName, each_in_qu
 use crate::failures::MxvFailure;
 use crate::processes::Context;
 use crate::run::{SharedTask, TaskFailure, TaskRow};
-use crate::run_failures::RunFailure;
+use crate::run_failures::{RunFailure, TaskCall};
 
 /// The source that a row names for a declared task.
 const DECLARED: &str = "mxv.toml";
@@ -166,7 +166,7 @@ pub(super) struct Found<'a> {
 }
 
 /// Returns the task of `homes` that `name` refers to. A refusal's steps keep
-/// `words`, the words that the caller gave after the name.
+/// the flags and the words of `call`, the run that the caller asked for.
 ///
 /// In one place a declared task wins a clash with a mise task, with a note.
 /// The workspace manifest of a workspace with several checkouts holds tasks
@@ -176,7 +176,7 @@ pub(super) fn resolve<'a>(
     workspace: &str,
     homes: &'a [Home],
     name: &str,
-    words: &[String],
+    call: &TaskCall,
 ) -> Result<Found<'a>, TaskFailure> {
     let hits: Vec<(&Home, TaskRef<'a>, bool)> = homes
         .iter()
@@ -200,7 +200,7 @@ pub(super) fn resolve<'a>(
             return Err(TaskFailure::Ambiguous(SharedTask {
                 workspace: workspace.to_owned(),
                 task: name.to_owned(),
-                words: words.to_vec(),
+                call: Box::new(call.clone()),
                 checkouts: several
                     .iter()
                     .filter_map(|(home, ..)| home.tasks.checkout.clone())

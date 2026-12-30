@@ -87,7 +87,7 @@ show = "shown"
 source = "inherited"
 
 [variables.DEADBAND_HELD]
-purpose = "Set by deadband to 1 for a job that it granted. When it is set to anything but 0, a `build` or a task started under that job runs at once, because the job already holds a place."
+purpose = "Set to 1 by deadband for a job that it granted, and by mxv for the work that --now starts. When it is set to anything but 0, a `build` or a task runs at once without asking for a place."
 effect = "When it is unset, empty or 0, mxv asks deadband for a place."
 type = "string"
 unset = "optional"
