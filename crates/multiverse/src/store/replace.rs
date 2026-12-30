@@ -112,6 +112,37 @@ pub(crate) fn copy_file(from: &Path, to: &Path, mode: u32) -> Result<String, Err
     write_from(&mut source, from, to, mode)
 }
 
+/// Copies a git index file from `from` to `to` as [`copy_file`] does, and
+/// gives the copy the modification time of `from`.
+///
+/// git reads the content of a file again when the file changed in the same
+/// second as the index or later, because its size and times may then look
+/// unchanged. The time is read before the content, so an index that git
+/// replaces meanwhile only makes git read more files again.
+///
+/// # Errors
+///
+/// Returns the errors of [`copy_file`], [`Error::StateUnreadable`] when the
+/// time of `from` cannot be read, and [`Error::Unwritable`] when the time of
+/// `to` cannot be set. The copy is removed after such a failure.
+pub(crate) fn copy_index(from: &Path, to: &Path) -> Result<(), Error> {
+    let time = fs::metadata(from)
+        .and_then(|found| found.modified())
+        .map_err(|source| Error::StateUnreadable {
+            path: from.to_path_buf(),
+            source,
+        })?;
+    copy_file(from, to, 0o600)?;
+    let dated = open(to).and_then(|copy| copy.set_modified(time));
+    dated.map_err(|source| {
+        let _ = fs::remove_file(to);
+        Error::Unwritable {
+            path: to.to_path_buf(),
+            source,
+        }
+    })
+}
+
 /// Writes the bytes that `source` reads to `to` in one step, with the
 /// permission bits `mode`, as [`copy_file`] does, and returns their SHA-256
 /// digest in lowercase hex. `from` names the source in an error.

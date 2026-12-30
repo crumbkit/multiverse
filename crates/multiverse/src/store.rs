@@ -51,7 +51,7 @@ pub(crate) use listing::{entries_if_present, relative_entry};
 pub use read_records::{MOST_RECORD_BYTES, Records};
 pub use records::{Created, Store};
 pub(crate) use replace::{
-    copy_file, replace_file, replace_file_as, temp_of, write_file_with, write_from,
+    copy_file, copy_index, replace_file, replace_file_as, temp_of, write_file_with, write_from,
 };
 
 /// Reads the whole file at `path`, as [`fs::read`] does.
