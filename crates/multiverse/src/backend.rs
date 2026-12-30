@@ -211,9 +211,8 @@ pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
     /// and the failure of setting `HEAD`.
     fn fetch_mirror(&self, mirror: &Path, from: &Address, default: &str) -> Result<(), Error>;
 
-    /// Lists the branches and tags of the origin at `url`, its default branch,
-    /// and the commit at the head of its pull request `pull_request`, if given. It
-    /// fetches no commit, and a failure names `mirror`.
+    /// Lists the branches, tags and default branch of the origin at `url`, and the
+    /// head of `pull_request`, if given, in at most `within`. A failure names `mirror`.
     ///
     /// # Errors
     ///
@@ -223,6 +222,7 @@ pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
         mirror: &Path,
         url: &GitRemote,
         pull_request: Option<std::num::NonZeroU64>,
+        within: std::time::Duration,
     ) -> Result<OriginHeads, Error>;
 
     /// Returns the URL that the person last chose for the bare `mirror`, as

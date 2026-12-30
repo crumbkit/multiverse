@@ -8,6 +8,7 @@ use super::{Mode, StartRefusal, Workspaces};
 use crate::address::{Address, ChosenBy};
 use crate::backend::Backend;
 use crate::error::Error;
+use crate::git::FETCH_DEADLINE;
 use crate::mirror::Origin;
 use crate::name::WorkspaceName;
 use crate::record::{self, Checkout};
@@ -165,7 +166,7 @@ impl<B: Backend> Workspaces<B> {
                 Some(default) => default,
                 None => self
                     .backend
-                    .origin_heads(mirror, url, None)?
+                    .origin_heads(mirror, url, None, FETCH_DEADLINE)?
                     .default
                     .ok_or_else(no_branch)?,
             }

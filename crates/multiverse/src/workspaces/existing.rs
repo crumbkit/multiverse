@@ -16,6 +16,7 @@ use crate::address::Address;
 use crate::backend::{Backend, OriginHeads, RefHolder};
 use crate::branch_name::{BadBranchName, BranchName};
 use crate::error::Error;
+use crate::git::FETCH_DEADLINE;
 use crate::repo_url::{GitRemote, RepoUrl};
 
 /// The branch of an origin that a [`Repo`](super::Repo)'s clone starts on,
@@ -179,7 +180,10 @@ impl<B: Backend> Workspaces<B> {
             Start::PullRequest(number) => Some(*number),
         };
         let heads = if mode == Mode::DryRun || number.is_some() {
-            Some(self.backend.origin_heads(mirror, url, number)?)
+            Some(
+                self.backend
+                    .origin_heads(mirror, url, number, FETCH_DEADLINE)?,
+            )
         } else {
             None
         };

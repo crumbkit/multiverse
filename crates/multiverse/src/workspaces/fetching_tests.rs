@@ -16,11 +16,13 @@ use tempfile::TempDir;
 
 use crate::clock;
 use crate::error::Error;
+use crate::git::FETCH_DEADLINE;
 use crate::record::Workspace;
 use crate::store::Store;
 use crate::testing::{Fixture, advance_origin, fixture, git, push_branch};
+use crate::workspaces::fetching::LISTING_DEADLINE;
 use crate::workspaces::tests::Scripted;
-use crate::workspaces::{Mode, NewOutcome, Repo, RepoSource, Workspaces};
+use crate::workspaces::{MIRROR_WAIT, Mode, NewOutcome, Repo, RepoSource, Workspaces};
 
 /// A fixture repository, and the directory of the workspaces and mirrors.
 struct Setup {
@@ -112,6 +114,15 @@ fn noting() -> Scripted {
     backend
 }
 
+/// Returns the failure of a contact for `mirror` that missed its deadline.
+fn timed_out(mirror: &Path) -> Error {
+    Error::TimedOut {
+        operation: "contact",
+        dir: mirror.to_path_buf(),
+        deadline: Duration::ZERO,
+    }
+}
+
 fn mirror_of(workspace: &Workspace) -> PathBuf {
     workspace.checkouts[0].mirror().unwrap().to_path_buf()
 }
@@ -148,11 +159,7 @@ fn when_the_question_and_the_fetch_both_fail_the_question_is_reported() {
     let mut backend = noting();
     backend.before_mirror_fetch = |mirror| {
         note(mirror, "fetches");
-        Some(Error::TimedOut {
-            operation: "fetch mirror",
-            dir: mirror.to_path_buf(),
-            deadline: Duration::ZERO,
-        })
+        Some(timed_out(mirror))
     };
     backend.before_listing = |mirror| wait_for(mirror, "fetches");
     let error = setup
@@ -191,16 +198,30 @@ fn behind_a_held_lock(
     let first = setup.create(Scripted::plain(), "first", repo).unwrap();
     let mirror = mirror_of(&first);
     change(&mirror);
-    let mut lock = mirror.clone().into_os_string();
-    lock.push(".lock");
-    let held = crate::store::lock(Path::new(&lock), Duration::ZERO).unwrap();
-    let second = std::thread::scope(|scope| {
-        let second = scope.spawn(|| setup.create(noting(), "second", repo));
+    let second = while_held(setup, &mirror, noting(), repo, || {
         wait_for(&mirror, "listings");
-        drop(held);
-        second.join().unwrap()
     });
     (mirror, second)
+}
+
+/// Holds the lock of `mirror` while a second creation of `repo` runs with
+/// `backend`, until `during` returns.
+fn while_held(
+    setup: &Setup,
+    mirror: &Path,
+    backend: Scripted,
+    repo: &Repo,
+    during: impl FnOnce(),
+) -> Result<Workspace, Error> {
+    let mut lock = mirror.to_path_buf().into_os_string();
+    lock.push(".lock");
+    let held = crate::store::lock(Path::new(&lock), Duration::ZERO).unwrap();
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| setup.create(backend, "second", repo));
+        during();
+        drop(held);
+        second.join().unwrap()
+    })
 }
 
 #[test]
@@ -339,4 +360,94 @@ fn a_waiting_creation_that_cannot_read_the_origin_fails_and_leaves_nothing() {
         );
         assert!(!setup.base.join("mxv/second").exists());
     }
+}
+
+#[test]
+fn a_waiting_creation_fetches_a_mirror_without_the_time_of_a_fetch() {
+    let (_setup, mirror) = fetches_after(|_, mirror| {
+        fs::remove_file(mirror.join("FETCH_HEAD")).unwrap();
+    });
+    assert!(mirror.join("FETCH_HEAD").is_file());
+}
+
+#[test]
+fn a_waiting_creation_whose_listing_stalls_fetches_the_mirror() {
+    assert!(LISTING_DEADLINE + FETCH_DEADLINE < MIRROR_WAIT);
+    for by_url in [false, true] {
+        let setup = setup();
+        let repo = if by_url {
+            setup.by_url()
+        } else {
+            Repo::new(&setup.fixture.clone)
+        };
+        let first = setup.create(Scripted::plain(), "first", &repo).unwrap();
+        let mirror = mirror_of(&first);
+        let mut backend = noting();
+        // Only the listing during the wait has the short deadline.
+        backend.after_listing =
+            |mirror, within| (within == LISTING_DEADLINE).then(|| timed_out(mirror));
+        let second = while_held(&setup, &mirror, backend, &repo, || {
+            wait_for(&mirror, "listings");
+        });
+        assert!(second.unwrap().checkouts[0].commit.is_some());
+        assert_eq!(noted(&mirror, "fetches"), 1);
+    }
+}
+
+#[test]
+fn a_default_branch_that_changes_after_the_listing_of_a_waiting_creation_is_the_one_used() {
+    // The origin's `HEAD` names `main` during the listing, or no branch.
+    for during in ["refs/heads/main", "refs/heads/none"] {
+        let setup = setup();
+        let repo = setup.by_url();
+        let first = setup.create(Scripted::plain(), "first", &repo).unwrap();
+        let mirror = mirror_of(&first);
+        let tip = push_branch(&setup.fixture, "trunk");
+        let origin = &setup.fixture.origin;
+        git(origin, &["symbolic-ref", "HEAD", during]);
+        let mut backend = noting();
+        backend.after_listing = |mirror, _| {
+            note(mirror, "listed");
+            None
+        };
+        let second = while_held(&setup, &mirror, backend, &repo, || {
+            wait_for(&mirror, "listed");
+            git(origin, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+            git(origin, &["update-ref", "-d", "refs/heads/main"]);
+        })
+        .unwrap();
+        assert_eq!(second.checkouts[0].base, "refs/remotes/origin/trunk");
+        assert_eq!(second.checkouts[0].commit.as_ref(), Some(&tip));
+    }
+}
+
+#[test]
+fn a_waiting_creation_fetches_a_mirror_that_the_other_fetch_left_half_done() {
+    let setup = setup();
+    let repo = Repo::new(&setup.fixture.clone);
+    let zero = setup.create(Scripted::plain(), "zero", &repo).unwrap();
+    let mirror = mirror_of(&zero);
+    push_branch(&setup.fixture, "develop");
+    let tip = advance_origin(&setup.fixture);
+    let mut failing = Scripted::plain();
+    failing.before_mirror_fetch = |mirror| {
+        note(mirror, "begun");
+        wait_for(mirror, "listings");
+        // The fetch brings one of the two branches before it fails.
+        let origin = git(mirror, &["config", "mxv.origin"]);
+        git(
+            mirror,
+            &["fetch", "--quiet", origin.trim(), "develop:develop"],
+        );
+        Some(timed_out(mirror))
+    };
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| setup.create(failing, "first", &repo));
+        wait_for(&mirror, "begun");
+        let second = setup.create(noting(), "second", &repo);
+        (first.join().unwrap(), second.unwrap())
+    });
+    assert!(matches!(first, Err(Error::TimedOut { .. })), "{first:?}");
+    assert_eq!(noted(&mirror, "fetches"), 1);
+    assert_eq!(second.checkouts[0].commit, Some(tip));
 }

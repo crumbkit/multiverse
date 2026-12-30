@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
 use std::{panic, thread};
 
 use super::Workspaces;
@@ -20,8 +21,16 @@ use super::start::no_branch;
 use crate::address::{Address, ChosenBy};
 use crate::backend::{Backend, OriginHeads, RefHolder};
 use crate::error::Error;
+use crate::git::FETCH_DEADLINE;
 use crate::mirror::fetched_at;
 use crate::store::Lock;
+
+/// The deadline of the listing that a command makes while it waits for the
+/// lock of a mirror. The command can hold the lock before the listing ends, and
+/// other commands wait for it then, so the listing and a whole fetch after it
+/// stay within [`MIRROR_WAIT`](super::MIRROR_WAIT). A slower listing counts as
+/// failed.
+pub(super) const LISTING_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Runs `beside` in a thread of its own while this thread runs `here`, and
 /// returns both results. When the machine starts no thread, `beside` does not
@@ -78,16 +87,14 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<Lock, Error> {
         let (lock, listed) = self.lock_and_list(mirror, address)?;
         self.backend.prepare_mirror(mirror)?;
-        let Some(listed) = listed else {
+        // The origin can name another default branch by now, so a listing that
+        // differs from the mirror does not decide which one to fetch.
+        let current = listed.is_some_and(|listed| {
+            let default = listed.default.as_deref();
+            default.is_some_and(|default| self.is_current(mirror, address, &listed, default))
+        });
+        if !current {
             self.ask_and_fetch(mirror, address)?;
-            return Ok(lock);
-        };
-        let default = listed
-            .default
-            .as_deref()
-            .ok_or_else(|| no_branch(mirror, &address.url))?;
-        if !self.is_current(mirror, address, &listed, default) {
-            self.backend.fetch_mirror(mirror, address, default)?;
         }
         Ok(lock)
     }
@@ -95,7 +102,8 @@ impl<B: Backend> Workspaces<B> {
     /// Takes the lock of the mirror at `mirror`. When another command holds
     /// it, this lists the references of the origin at `address` during the
     /// wait and returns the listing with the lock. The listing is `None` when
-    /// the lock was free, and when the listing failed: the caller then contacts
+    /// the lock was free, and when the listing failed or missed
+    /// [`LISTING_DEADLINE`]: the caller then contacts
     /// the origin itself, and reports that failure.
     fn lock_and_list(
         &self,
@@ -104,7 +112,10 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<(Lock, Option<OriginHeads>), Error> {
         let mut listed = None;
         let lock = self.lock_mirror_with(mirror, |wait| {
-            let list = || self.backend.origin_heads(mirror, &address.url, None);
+            let list = || {
+                self.backend
+                    .origin_heads(mirror, &address.url, None, LISTING_DEADLINE)
+            };
             let (listing, lock) = beside(list, wait);
             listed = listing.and_then(Result::ok);
             lock
@@ -165,7 +176,10 @@ impl<B: Backend> Workspaces<B> {
     /// [`Error::OriginNoBranch`] when the origin's `HEAD` names no branch,
     /// and then the failure of the fetch.
     fn ask_and_fetch(&self, mirror: &Path, address: &Address) -> Result<(), Error> {
-        let ask = || self.backend.origin_heads(mirror, &address.url, None);
+        let ask = || {
+            self.backend
+                .origin_heads(mirror, &address.url, None, FETCH_DEADLINE)
+        };
         let (asked, fetched) = match self.backend.mirror_default(mirror)? {
             Some(last) => {
                 let fetch = || self.backend.fetch_mirror(mirror, address, &last);
