@@ -1155,6 +1155,100 @@ fn logs_prints_the_last_lines_that_lines_asks_for() {
 }
 
 #[test]
+fn logs_prints_every_line_asked_for_when_they_fill_many_blocks_of_the_log() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.chatty]\nargv = [\"sh\", \"-c\", \"seq 100001 140000; exec sleep 60\"]\n",
+    );
+    setup.json(&["up", "-w", "triage"]);
+    let mut lines = String::new();
+    for () in waiting() {
+        lines = setup
+            .text(&["logs", "-w", "triage", "chatty", "--lines", "30000"])
+            .1;
+        if lines.ends_with("140000\n") {
+            break;
+        }
+    }
+    let expected: Vec<String> = (110_001..=140_000)
+        .map(|line: u32| line.to_string())
+        .collect();
+    assert!(
+        lines.lines().eq(&expected),
+        "{} lines, from {:?}",
+        lines.lines().count(),
+        lines.lines().next()
+    );
+}
+
+#[test]
+fn logs_prints_twenty_thousand_short_lines_as_json_without_a_warning() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.chatty]\nargv = [\"sh\", \"-c\", \"yes ok | head -n 20000\"]\n",
+    );
+    setup.json(&["up", "-w", "triage"]);
+    let args = [
+        "logs", "-w", "triage", "chatty", "--lines", "20000", "--json", "--full",
+    ];
+    for () in waiting() {
+        let output = setup.command_in(&setup.root(), &args).output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{errors}");
+        assert!(!errors.contains("warning"), "{errors}");
+        if output.stdout.len() == 920_000 {
+            return;
+        }
+    }
+    panic!("mxv logs never printed all the lines");
+}
+
+#[test]
+fn logs_prints_the_newest_lines_that_fit_in_its_output_and_warns_about_the_others() {
+    const MOST: usize = 1024 * 1024;
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.chatty]\nargv = [\"sh\", \"-c\", \"seq 100001 400000; echo last\"]\n",
+    );
+    setup.json(&["up", "-w", "triage"]);
+    for () in waiting() {
+        let (_, lines) = setup.text(&["logs", "-w", "triage", "chatty", "--lines", "1"]);
+        if lines == "last\n" {
+            break;
+        }
+    }
+    for (option, most) in [
+        ("--full", MOST),
+        ("--follow", MOST / 2),
+        ("--fields=line", MOST),
+    ] {
+        let mut args = vec!["logs", "-w", "triage", "chatty", "--lines", "300000"];
+        args.push(option);
+        // `--full` needs `--json`.
+        let json = option == "--full";
+        if json {
+            args.push("--json");
+        }
+        let output = setup.command_in(&setup.root(), &args).output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{option}: {errors}");
+        assert!(errors.contains("warning: `chatty`: the last lines asked for do not fit in the"));
+        let printed = String::from_utf8(output.stdout).unwrap();
+        let last = if json {
+            "\"last\"}}\n"
+        } else {
+            "399999\n400000\nlast\n"
+        };
+        assert!(printed.ends_with(last), "{option}");
+        let size = printed.len();
+        assert!(size <= most && size > most / 2, "{option}: {size}");
+    }
+}
+
+#[test]
 fn logs_follow_ends_once_the_process_has_exited_and_printed_its_last_lines() {
     let setup = Setup::new();
     setup.workspace(

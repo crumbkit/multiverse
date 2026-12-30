@@ -20,6 +20,13 @@ pub struct LogOutput<'a> {
     /// The closure that receives each note, such as that the log's
     /// container is gone.
     pub noted: &'a mut dyn FnMut(LogNote),
+    /// The most that the last lines of a host process's log may cost in all,
+    /// as `cost` counts. When they cost more, only the newest that fit are
+    /// passed, after the note [`LogNote::Shortened`].
+    pub room: usize,
+    /// The closure that returns what printing a line's text costs, which is
+    /// at least its length and one more.
+    pub cost: &'a dyn Fn(&str) -> usize,
 }
 
 impl std::fmt::Debug for LogOutput<'_> {
@@ -31,6 +38,14 @@ impl std::fmt::Debug for LogOutput<'_> {
 impl LineSink for LogOutput<'_> {
     fn line(&mut self, line: &LogLine<'_>) -> ControlFlow<()> {
         (self.pass)(line.text.to_owned())
+    }
+
+    fn room(&self) -> Option<usize> {
+        Some(self.room)
+    }
+
+    fn cost(&self, line: &LogLine<'_>) -> usize {
+        (self.cost)(line.text)
     }
 
     fn note(&mut self, note: LogNote) {
