@@ -34,8 +34,9 @@ struct Fit {
 /// last one, after [`LogNote::Shortened`]. The lines are read once to count
 /// their cost and once to pass them. When a log that was emptied and has
 /// grown again between the two holds other lines, no more of them are passed
-/// than fit, and [`LogNote::Emptied`] tells that some are missing. It holds
-/// one read of the log at a time, whatever the number of lines.
+/// than were counted and fit, and [`LogNote::Emptied`] tells that some are
+/// missing. It holds one read of the log at a time, whatever the number of
+/// lines.
 ///
 /// # Errors
 ///
@@ -79,6 +80,8 @@ pub(super) fn pass_last(
         }
         follower.seek(start)?;
     }
+    // Without a room, nothing was counted.
+    let counted = room.is_some();
     let room = room.unwrap_or(usize::MAX);
     if left.over(room) {
         sink.note(LogNote::Shortened);
@@ -102,7 +105,7 @@ pub(super) fn pass_last(
                 continue;
             }
             passed.add(sink, line);
-            full = passed.over(room);
+            full = passed.over(room) || (counted && passed.count > left.count);
             if !full && sink.line(&LogLine::merged(line)).is_break() {
                 return Ok(Ended::Stopped);
             }
@@ -110,11 +113,11 @@ pub(super) fn pass_last(
     }
     if !full && let Some(rest) = follower.partial() {
         passed.add(sink, &rest);
-        full = passed.over(room);
     }
-    // Fewer lines than were counted are left when the log was emptied and
-    // has grown again.
-    Ok(if full || passed.count < left.count {
+    // The log only grows after `end`, so the lines differ from those that
+    // were counted only when it was emptied and has grown again.
+    let changed = passed.count != left.count || passed.cost != left.cost;
+    Ok(if counted && changed {
         emptied(sink)
     } else {
         Ended::Passed

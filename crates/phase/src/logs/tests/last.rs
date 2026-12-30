@@ -438,53 +438,95 @@ impl LineSink for Rewriting<'_> {
     }
 }
 
+/// Returns what a sink with `room` receives of the last `lines` lines of a
+/// log that holds `first`, which counts as `counted` lines, when `change`
+/// changes the log between the two reads.
+fn rewritten(
+    first: &str,
+    (lines, counted, room): (usize, usize, usize),
+    follow: bool,
+    change: &dyn Fn(&Path),
+) -> Kept {
+    let state = tempfile::tempdir().unwrap();
+    write_log(state.path(), first);
+    write_record(state.path(), &running(host_at(4242, 2)));
+    let log = server_log(state.path());
+    let mut sink = Rewriting {
+        kept: Kept::new(usize::MAX),
+        room,
+        counted: Cell::new(counted),
+        change: &|| change(&log),
+    };
+    logs(
+        &RunStore::new(state.path()),
+        state.path(),
+        &crate::engine::container::LabelPrefix::mxv(),
+        &workspace(),
+        &last(lines, follow),
+        &mut sink,
+        &FakeProcesses::default(),
+    )
+    .unwrap();
+    sink.kept
+}
+
 #[test]
 fn a_log_emptied_and_grown_again_between_the_two_reads_keeps_within_the_room() {
+    use LogNote::{Emptied, Shortened};
+    const LARGE: usize = 1024 * 1024;
     let long = "x".repeat(4_000);
+    let finished = format!("{long}\n{long}\n");
+    let unfinished = format!("{long}\n{long}");
     let short = "y\n".repeat(4_002);
-    // The first log fits, and the second does not, so lines are dropped too.
-    for (first, room, notes) in [
-        (format!("{long}\n{long}\n"), 10_000, &[LogNote::Emptied][..]),
-        (
-            format!("{long}\n{long}\n"),
-            5_000,
-            &[LogNote::Shortened, LogNote::Emptied],
-        ),
-        // The new contents end in one unfinished line.
-        (format!("{long}\n{long}"), 9_000, &[LogNote::Emptied]),
+    // Each `z` costs 101, so one of these lines alone is over a small room.
+    let costly = format!("{0}\n{0}\n", "z".repeat(4_000));
+    for (first, fresh, room, notes, passed) in [
+        (&finished, &short, LARGE, &[Emptied][..], 2),
+        (&finished, &short, 10_000, &[Emptied], 2),
+        (&finished, &short, 5_000, &[Shortened, Emptied], 1),
+        (&unfinished, &short, LARGE, &[Emptied], 2),
+        (&finished, &costly, LARGE, &[Emptied], 2),
+        (&finished, &costly, 10_000, &[Emptied], 1),
     ] {
         for follow in [false, true] {
-            let state = tempfile::tempdir().unwrap();
-            write_log(state.path(), &first);
-            write_record(state.path(), &running(host_at(4242, 2)));
-            let log = server_log(state.path());
-            let mut sink = Rewriting {
-                kept: Kept::new(usize::MAX),
-                room,
-                counted: Cell::new(2),
-                change: &|| write_file(&log, &short),
-            };
+            let kept = rewritten(first, (2, 2, room), follow, &|log| write_file(log, fresh));
 
-            logs(
-                &RunStore::new(state.path()),
-                state.path(),
-                &crate::engine::container::LabelPrefix::mxv(),
-                &workspace(),
-                &last(usize::MAX, follow),
-                &mut sink,
-                &FakeProcesses::default(),
-            )
-            .unwrap();
-
-            let kept = sink.kept;
             assert_eq!(kept.notes, notes, "{room} {follow}");
             // A follow passes what the new log holds after the old end.
             let later = if follow {
-                (short.len() - first.len()).div_ceil(2)
+                (fresh.len() - first.len()).div_ceil(2)
             } else {
                 0
             };
-            assert_eq!(kept.lines.len(), room / 41 + later, "{room} {follow}");
+            assert_eq!(kept.lines.len(), passed + later, "{room} {follow}");
+        }
+    }
+}
+
+#[test]
+fn a_log_that_stays_or_only_grows_between_the_two_reads_gives_no_warning() {
+    for (first, all) in [
+        ("one\ntwo\nthree\n", ["two", "three", "late"].as_slice()),
+        ("one\ntwo\nthr", &["two", "three", "late"]),
+    ] {
+        let grown = if first.ends_with('\n') {
+            "late\n"
+        } else {
+            "ee\nlate\n"
+        };
+        for follow in [false, true] {
+            for grows in [false, true] {
+                let kept = rewritten(first, (2, 2, 1_000), follow, &|log| {
+                    if grows {
+                        append(log, grown);
+                    }
+                });
+
+                let old: Vec<&str> = first.lines().skip(1).collect();
+                let expected = if follow && grows { all } else { &old };
+                assert_eq!(kept.texts(), expected, "{first:?} {follow} {grows}");
+                assert!(kept.notes.is_empty(), "{first:?} {follow} {grows}");
+            }
         }
     }
 }
