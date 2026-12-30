@@ -4,7 +4,7 @@
 use std::io;
 use std::path::Path;
 
-use super::snapshot::Snapshot;
+use super::snapshot::{Order, Snapshot};
 use crate::archive::admit::{ArchiveRefusal, NotRestored};
 use crate::archive::{ArchivedCheckout, Archives, IgnoredEntry, IgnoredSource, ignored};
 use crate::backend::{Backend, RefHolder};
@@ -163,7 +163,14 @@ impl<B: Backend> Workspaces<B> {
             .not_restored(retiring.archives, planned, &held, retiring.left_out)
             .and_then(|now| {
                 let kind = removal.workspace.kind;
-                let moved = self.snapshot(kind, &held, planned, retiring.left_out, index)?;
+                let moved = self.snapshot(
+                    kind,
+                    &held,
+                    planned,
+                    retiring.left_out,
+                    index,
+                    Order::InTurn,
+                )?;
                 let mut differences = admitted.differences(&moved);
                 differences.extend(self.kept_work_differences(&held, archived, &moved)?);
                 differences.extend(retiring.ignored_differences(&held)?);

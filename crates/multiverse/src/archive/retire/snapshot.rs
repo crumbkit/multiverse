@@ -6,12 +6,28 @@ use std::path::Path;
 
 use crate::archive::ArchivedCheckout;
 use crate::archive::admit::{ArchivePlan, submodule_items};
-use crate::backend::{Backend, Head, RefHolder, WipTrees};
+use crate::archive::record::of_place;
+use crate::backend::{Backend, Changes, Concealed, Head, RefHolder, WipTrees};
 use crate::error::Error;
+use crate::overlap::{both, each};
 use crate::printable::in_quotes;
 use crate::record::WorkspaceKind;
 use crate::store;
 use crate::workspaces::{CheckoutRemoval, Fate, Workspaces};
+
+/// How a snapshot reads the parts of a checkout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Order {
+    /// The parts overlap. This is for the snapshot before the plan. A change
+    /// that one part missed while another part saw it shows in the snapshot
+    /// after the move, which then differs from this one.
+    Together,
+    /// The references, then the uncommitted work and then the paths are read
+    /// one after another, each once the part before it has ended. This is for
+    /// the snapshot after the move, which the deletion follows, so that no
+    /// change has longer to go unseen.
+    InTurn,
+}
 
 /// A checkout's git state and path list at one moment.
 #[derive(Debug, PartialEq, Eq)]
@@ -161,34 +177,37 @@ fn collect_top_level(root: &Path, dir: &Path, inside: &mut BTreeSet<String>) -> 
 
 impl<B: Backend> Workspaces<B> {
     /// Returns what each checkout that `confirmed` retires holds now, by
-    /// folder, which later states of the checkout are compared with. The
-    /// uncommitted work is read through `index`.
+    /// folder, which later states of the checkout are compared with. It reads
+    /// up to four checkouts at the same time, each one's uncommitted work
+    /// through an index of its own beside `index`.
     pub(super) fn baselines(
         &self,
         confirmed: &ArchivePlan,
         index: &Path,
     ) -> Result<BTreeMap<String, Snapshot>, Error> {
-        let mut found = BTreeMap::new();
-        for planned in &confirmed.removal.checkouts {
-            if planned.directory == Fate::Removed {
-                found.insert(
-                    planned.checkout.name.clone(),
-                    self.snapshot(
-                        confirmed.removal.workspace.kind,
-                        &planned.checkout.path,
-                        planned,
-                        confirmed.left_out(&planned.checkout.name),
-                        index,
-                    )?,
-                );
+        let kind = confirmed.removal.workspace.kind;
+        let read = |place: usize, planned: &CheckoutRemoval| -> Result<_, Error> {
+            if planned.directory != Fate::Removed {
+                return Ok(None);
             }
-        }
-        Ok(found)
+            let folder = &planned.checkout.name;
+            let snapshot = self.snapshot(
+                kind,
+                &planned.checkout.path,
+                planned,
+                confirmed.left_out(folder),
+                &of_place(index, place),
+                Order::Together,
+            )?;
+            Ok(Some((folder.clone(), snapshot)))
+        };
+        let found = each(&confirmed.removal.checkouts, read)?;
+        Ok(found.into_iter().flatten().collect())
     }
 
     /// Reads the git state and the path list of a checkout at `dir`, which
     /// `planned` describes, reading the uncommitted work without
-    /// `left_out` through `index`.
+    /// `left_out` through `index`, in `order`.
     pub(super) fn snapshot(
         &self,
         kind: WorkspaceKind,
@@ -196,12 +215,42 @@ impl<B: Backend> Workspaces<B> {
         planned: &CheckoutRemoval,
         left_out: &[String],
         index: &Path,
+        order: Order,
     ) -> Result<Snapshot, Error> {
-        let mut head = self.backend.head(dir)?;
+        let state = || -> Result<(Head, Changes, Concealed), Error> {
+            let (head, changes) = both(|| self.backend.head(dir), || self.backend.changes(dir));
+            Ok((head?, changes?, self.backend.concealed(dir, &self.host)?))
+        };
+        // The count of the unpushed commits updates the clone's copies of the
+        // mirror's references, so the list of references always follows it.
+        let references = || -> Result<_, Error> {
+            let own = RefHolder::Repository(dir);
+            Ok(if kind == WorkspaceKind::Clone {
+                (
+                    self.backend.stashes(dir)?,
+                    self.backend.unpushed_commits(dir, &self.host)?,
+                    self.backend.refs_under(own, "refs/")?,
+                )
+            } else {
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    self.backend.refs_under(own, "refs/worktree/")?,
+                )
+            })
+        };
+        let work = || self.backend.wip_trees(dir, index, left_out);
+        let (state, references, wip) = match order {
+            Order::Together => {
+                let (state, (references, wip)) = both(state, || both(references, work));
+                (state?, references?, wip?)
+            }
+            Order::InTurn => (state()?, references()?, work()?),
+        };
+        let (mut head, changes, concealed) = state;
+        let (stashes, unpushed, refs) = references;
         // The top level is the directory itself, which moves.
         head.toplevel = None;
-        let changes = self.backend.changes(dir)?;
-        let concealed = self.backend.concealed(dir, &self.host)?;
         let mut hidden = concealed.nested.clone();
         hidden.extend(concealed.hidden.iter().map(|item| item.path.clone()));
         hidden.extend(
@@ -216,21 +265,6 @@ impl<B: Backend> Workspaces<B> {
                 .iter()
                 .map(|paused| format!("{}{:?}", paused.at, paused.operation)),
         );
-        let own = RefHolder::Repository(dir);
-        let (stashes, unpushed, refs) = if kind == WorkspaceKind::Clone {
-            (
-                self.backend.stashes(dir)?,
-                self.backend.unpushed_commits(dir, &self.host)?,
-                self.backend.refs_under(own, "refs/")?,
-            )
-        } else {
-            (
-                Vec::new(),
-                Vec::new(),
-                self.backend.refs_under(own, "refs/worktree/")?,
-            )
-        };
-        let wip = self.backend.wip_trees(dir, index, left_out)?;
         let trimmed: Vec<&str> = planned
             .disposable
             .iter()
@@ -239,6 +273,9 @@ impl<B: Backend> Workspaces<B> {
         let skip: BTreeSet<&str> = trimmed.into_iter().collect();
         let mut paths = BTreeSet::new();
         let mut disposable = BTreeSet::new();
+        // The walk is last in either order, so it sees each path that appears
+        // while git reads, and no file that git writes for a moment inside a
+        // submodule.
         collect_paths(dir, dir, &skip, &mut paths, &mut disposable)?;
         Ok(Snapshot {
             head,

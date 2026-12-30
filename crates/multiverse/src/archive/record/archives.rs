@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use super::foreign::foreign_reference;
 use super::read::read_record;
+use super::wip_index;
 use super::{Archive, ArchiveId};
 use crate::archive::ignored::IGNORED_TAR;
-use crate::archive::{ArchiveHook, Hook, RECORD_FILE, WIP_INDEX};
+use crate::archive::{ArchiveHook, Hook, RECORD_FILE};
 use crate::error::Error;
 use crate::host::Host;
 use crate::name::WorkspaceName;
@@ -215,14 +216,16 @@ impl Archives {
         store::replace_file(&target, &bytes)
     }
 
-    /// Returns the path of the temporary index in the directory of the
-    /// archive of `name`, through which the archive reads and commits a
+    /// Returns the path of this run's temporary index in the directory of
+    /// the archive of `name`, through which the archive reads and commits a
     /// checkout's uncommitted work, and makes the directory when it is
-    /// missing. The directory is private to the person.
+    /// missing. The directory is private to the person. It deletes each
+    /// temporary index that an earlier run left, so the caller holds the
+    /// lock of the name.
     pub(in crate::archive) fn wip_index(&self, name: &WorkspaceName) -> Result<PathBuf, Error> {
         let dir = self.dir_of(name);
         store::private_dir(&dir)?;
-        Ok(dir.join(WIP_INDEX))
+        wip_index::fresh(&dir)
     }
 
     /// Returns the directory that a repair moves the directory of an
@@ -293,7 +296,7 @@ impl Archives {
             let name = entry.map_err(unreadable)?.file_name();
             // The record was written new, and the temporary index of the
             // uncommitted work is only read while a checkout retires.
-            if name == RECORD_FILE || name == WIP_INDEX || new.join(&name).exists() {
+            if name == RECORD_FILE || wip_index::is_wip_index(&name) || new.join(&name).exists() {
                 continue;
             }
             store::move_aside(&old.join(&name), &new.join(&name))?;

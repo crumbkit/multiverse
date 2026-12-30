@@ -104,10 +104,6 @@ pub const ARCHIVE_MAX_FILE: u64 = 100 * 1024 * 1024;
 /// The name of an archive's record in its directory.
 const RECORD_FILE: &str = "archive.json";
 
-/// The name of the temporary index file in an archive's directory, through
-/// which the archive reads and commits a checkout's uncommitted work.
-const WIP_INDEX: &str = "wip.index";
-
 /// The number of hex digits of a SHA-256 digest.
 const DIGEST_LENGTH: usize = 64;
 

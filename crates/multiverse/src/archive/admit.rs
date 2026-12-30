@@ -10,9 +10,10 @@ use crate::backend::Backend;
 use crate::error::Error;
 use crate::health::{ArchiveCase, archive_case, pins_gone};
 use crate::name::WorkspaceName;
-use crate::record::{Made, Workspace, WorkspaceKind, WorkspaceState};
+use crate::overlap::{both, each};
+use crate::record::{Made, Workspace, WorkspaceState};
 use crate::store::MOST_RECORD_BYTES;
-use crate::workspaces::{Allow, Fate, Mode, Removal, RemovalPlan, Workspaces};
+use crate::workspaces::{Allow, Mode, Removal, RemovalPlan, Workspaces};
 
 mod checkout;
 mod earlier;
@@ -20,6 +21,7 @@ mod ignored_files;
 mod largest;
 mod not_restored;
 mod plan;
+mod reads;
 mod refusal;
 mod settle;
 mod submodules;
@@ -31,6 +33,7 @@ pub(crate) use not_restored::NotRestored;
 pub(super) use plan::RecordStart;
 pub(super) use plan::record_start;
 pub use plan::{ArchiveOptions, ArchivePlan, ArchivePlanned, Uncommitted};
+use reads::{Read, Reading};
 pub use refusal::{ArchiveRefusal, FileStatus, Unkeepable, Unkept, UnkeptKind};
 pub use settle::{DeclaredPaths, TestOutput};
 pub(super) use submodules::submodule_items;
@@ -159,9 +162,6 @@ impl<B: Backend> Workspaces<B> {
         // these whatever this archive does with them.
         let declared = removal.manifest.clone();
         settle::settle(&mut removal, options);
-        // The removal plans the disposable directories again once the checkouts
-        // are gone and finds none, so the result takes what this plan measures.
-        let disposable = self.measured(&workspace, &removal)?;
         // The archive record's id comes first, because the pins that an
         // earlier run made carry it, and then the id that the workspace's
         // state names, which a run that stopped before it wrote the record
@@ -173,57 +173,48 @@ impl<B: Backend> Workspaces<B> {
             Some(id) => id,
             None => ArchiveId::mint()?,
         };
+        let reading = Reading {
+            archives,
+            removal: &removal,
+            resuming: resuming.as_ref(),
+            options,
+            id: &id,
+            refresh,
+        };
+        // The removal plans the disposable directories again once the checkouts
+        // are gone and finds none, so the result takes what this plan measures.
+        let (disposable, read) = both(
+            || self.measured(&workspace, &removal),
+            || {
+                each(&removal.checkouts, |_, planned| {
+                    match self.read_for_plan(&reading, planned) {
+                        Ok(Ok(read)) => Ok(read),
+                        Ok(Err(refused)) => Err(Ok(refused)),
+                        Err(error) => Err(Err(error)),
+                    }
+                })
+            },
+        );
+        let disposable = disposable?;
+        let read = match read {
+            Ok(read) => read,
+            Err(stopped) => return stopped,
+        };
         let mut unkeepable = Unkeepable::default();
         let mut uncommitted = Vec::new();
         let mut ignored = Vec::new();
         let mut checkouts = Vec::new();
-        for planned in &removal.checkouts {
-            let folder = planned.checkout.name.as_str();
-            let path = &planned.checkout.path;
-            let earlier = resuming
-                .as_ref()
-                .and_then(|archive| archive.checkouts.iter().find(|kept| kept.folder == folder));
-            if planned.directory != Fate::Removed {
-                match earlier {
-                    Some(kept) => checkouts.push(kept.clone()),
-                    None => {
-                        return Ok(unusable(folder, UnusableReason::DirectoryGone));
-                    }
+        for Read { archived, standing } in read {
+            if let Some(standing) = standing {
+                uncommitted.push(standing.uncommitted);
+                ignored.extend(standing.ignored);
+                unkeepable.items.extend(standing.unkeepable.items);
+                if let Some(lacks) = standing.not_restored {
+                    warnings.extend(lacks.warnings(&archived.folder));
+                    not_restored.insert(archived.folder.clone(), lacks);
                 }
-                continue;
             }
-            if planned.partial_worktree() {
-                return Ok(unusable(folder, UnusableReason::RemovalStopped));
-            }
-            let head = self.backend.head(path)?;
-            let Some(commit) = head.commit.clone() else {
-                let reason = self.why_no_commit(&planned.checkout, &head);
-                return Ok(unusable(folder, reason));
-            };
-            let concealed = self.backend.concealed(path, &self.host)?;
-            if workspace.kind == WorkspaceKind::Worktree
-                && let Some(submodule) = concealed.submodules.first()
-            {
-                let reason = UnusableReason::Submodule(submodule.path.clone());
-                return Ok(unusable(folder, reason));
-            }
-            uncommitted.push(self.scan_checkout(
-                &removal,
-                planned,
-                &concealed,
-                options.max_file,
-                &mut unkeepable,
-                &mut ignored,
-            )?);
-            if refresh {
-                let left_out = uncommitted.last().map(|work| work.left_out.as_slice());
-                let lacks = self.not_restored(archives, planned, path, left_out.unwrap_or(&[]))?;
-                warnings.extend(lacks.warnings(folder));
-                not_restored.insert(folder.to_owned(), lacks);
-            }
-            let local_only = self.backend.local_only_commits(path, "HEAD", &self.host)?;
-            let kept = self.kept(workspace.kind, planned, head.branch.as_deref())?;
-            checkouts.push(self.archived(planned, head, commit, local_only, kept, &id)?);
+            checkouts.push(archived);
         }
         let generated = self.written_agents(&workspace)?;
         let scanned = root::scan(

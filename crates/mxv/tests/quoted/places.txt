@@ -53,6 +53,7 @@ multiverse/src/archive/record/kept.rs | words | 1 | kind
 multiverse/src/archive/record/kept.rs | name | 1 | name
 multiverse/src/archive/record/kept.rs | value | 1 | place
 multiverse/src/archive/record/read.rs | name | 1 | start
+multiverse/src/archive/record/wip_index.rs | value | 1 | std::process::id()
 multiverse/src/archive/restore.rs | name | 1 | archive.name
 multiverse/src/archive/restore.rs | system | 1 | error
 multiverse/src/archive/restore/delete.rs | name | 1 | archive.name

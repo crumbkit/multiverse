@@ -795,10 +795,10 @@ fn a_checkout_locked_for_another_reason_stops_the_removal() {
     assert_eq!(reason, "on a USB disk");
 }
 
-/// A backend that runs git, and lets a test act at six points, as
+/// A backend that runs git, and lets a test act at seven points, as
 /// another process might: before the fetch, before a mirror is fetched,
 /// after the checkout is added, before a branch is deleted, before a
-/// checkout is removed, and before a pin is read. The archive tests use it
+/// checkout is removed, before a pin is read, and before a read of a snapshot. The archive tests use it
 /// too.
 pub(crate) struct Scripted {
     /// Runs in the repository before the fetch.
@@ -819,6 +819,10 @@ pub(crate) struct Scripted {
     /// and returns the error that the read then fails with, if any, in
     /// place of running git, as a `git rev-parse` that cannot start does.
     pub(crate) before_resolve: fn(&Path) -> Option<Error>,
+    /// Runs with the name of a read and its directory before each read of a
+    /// checkout that an archive makes for a snapshot, and returns the error
+    /// that the read then fails with, if any, in place of running git.
+    pub(crate) before_read: fn(&str, &Path) -> Option<Error>,
 }
 
 impl Scripted {
@@ -832,6 +836,7 @@ impl Scripted {
             before_delete: |_| {},
             before_remove: |_| None,
             before_resolve: |_| None,
+            before_read: |_, _| None,
         }
     }
 }
@@ -908,9 +913,15 @@ impl Backend for Scripted {
         Git.unlock_checkout(repository, checkout)
     }
     fn changes(&self, checkout: &Path) -> Result<Changes, Error> {
+        if let Some(error) = (self.before_read)("changes", checkout) {
+            return Err(error);
+        }
         Git.changes(checkout)
     }
     fn head(&self, checkout: &Path) -> Result<Head, Error> {
+        if let Some(error) = (self.before_read)("head", checkout) {
+            return Err(error);
+        }
         Git.head(checkout)
     }
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
@@ -990,9 +1001,15 @@ impl Backend for Scripted {
         Git.switch_branch(checkout, branch)
     }
     fn unpushed_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
+        if let Some(error) = (self.before_read)("unpushed_commits", checkout) {
+            return Err(error);
+        }
         Git.unpushed_commits(checkout, host)
     }
     fn stashes(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+        if let Some(error) = (self.before_read)("stashes", checkout) {
+            return Err(error);
+        }
         Git.stashes(checkout)
     }
     fn delete_branch_at(&self, repository: &Path, branch: &str, commit: &str) -> Result<(), Error> {
@@ -1015,6 +1032,9 @@ impl Backend for Scripted {
         holder: RefHolder<'_>,
         prefix: &str,
     ) -> Result<Vec<(String, String)>, Error> {
+        if let Some(error) = (self.before_read)("refs_under", holder.path()) {
+            return Err(error);
+        }
         Git.refs_under(holder, prefix)
     }
     fn stash_entries(&self, checkout: &Path) -> Result<Vec<crate::backend::StashEntry>, Error> {
@@ -1042,6 +1062,9 @@ impl Backend for Scripted {
         index: &Path,
         left_out: &[String],
     ) -> Result<crate::backend::WipTrees, Error> {
+        if let Some(error) = (self.before_read)("wip_trees", checkout) {
+            return Err(error);
+        }
         Git.wip_trees(checkout, index, left_out)
     }
     fn write_wip(
@@ -1083,6 +1106,9 @@ impl Backend for Scripted {
         Git.resolve_commit(holder, revision)
     }
     fn concealed(&self, checkout: &Path, host: &Host) -> Result<crate::backend::Concealed, Error> {
+        if let Some(error) = (self.before_read)("concealed", checkout) {
+            return Err(error);
+        }
         Git.concealed(checkout, host)
     }
     fn local_names(
@@ -1159,6 +1185,7 @@ fn a_branch_that_another_process_creates_during_the_fetch_is_left_alone() {
             before_delete: |_| {},
             before_remove: |_| None,
             before_resolve: |_| None,
+            before_read: |_, _| None,
         },
     );
     let outcome = workspaces
@@ -1209,6 +1236,7 @@ fn a_checkout_left_locked_while_initializing_by_a_failed_add_is_unlocked_and_rem
             before_delete: |_| {},
             before_remove: |_| None,
             before_resolve: |_| None,
+            before_read: |_, _| None,
         },
     );
     let result = workspaces.create(
@@ -1261,6 +1289,7 @@ fn a_branch_that_moves_while_the_removal_runs_is_kept_at_its_new_commit() {
             },
             before_remove: |_| None,
             before_resolve: |_| None,
+            before_read: |_, _| None,
         },
     );
     let RemovalPlan::Ready(plan) = workspaces
@@ -1501,6 +1530,7 @@ fn removing(before_remove: fn(&Path) -> Option<Error>) -> Scripted {
         before_delete: |_| {},
         before_remove,
         before_resolve: |_| None,
+        before_read: |_, _| None,
     }
 }
 

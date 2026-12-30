@@ -33,6 +33,7 @@ mod not_restored;
 mod retiring;
 mod started;
 mod test_output;
+mod together;
 
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;
 
