@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use multiverse::{Error, Store, Workspace, WorkspaceLock, WorkspaceName};
+use multiverse::{Error, Runs, Store, Workspace, WorkspaceLock, WorkspaceName};
 
 use super::Context;
-use super::manifest::refuse_creating;
+use super::manifest::{refuse_creating, refuse_unfinished};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 
@@ -50,6 +50,23 @@ impl Context {
         let lock = self.lock()?;
         refuse_creating(&self.workspace)?;
         Ok(lock)
+    }
+
+    /// Refuses a workspace that `mxv new` or `mxv add` did not finish, as
+    /// [`settled`] does, for `mxv run` and `mxv exec` before they read the
+    /// workspace's tasks.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`settled`] and of [`refuse_unfinished`].
+    pub(crate) fn refuse_unfinished(&mut self) -> Result<(), MxvFailure> {
+        self.workspace = settled(
+            || Ok(self.runs.clone()),
+            &self.store,
+            &self.workspace,
+            |workspace| refuse_unfinished(workspace, self.runs.mirrors()),
+        )?;
+        Ok(())
     }
 
     /// Takes the workspace's lock as [`Context::lock_live`] does, for a task
@@ -107,6 +124,41 @@ fn same_workspace(before: &Workspace, read: Option<Workspace>) -> Result<Workspa
             id: now.to_string(),
         });
     }
+    Ok(read)
+}
+
+/// Returns the record of `workspace` that `refuse` accepts, for a command
+/// that `refuse` stops at a workspace or a checkout that is not finished.
+/// `mxv new` and `mxv add` hold the workspace's lock until they finish, so
+/// when `refuse` fails, this tries the lock once, without a wait. While
+/// another command holds it, the failure says so. Otherwise it reads the
+/// record again, because the other command may have finished since the first
+/// read. For a workspace that `refuse` accepts at once, it takes no lock and
+/// does not call `runs`, which returns the run files that hold the lock.
+///
+/// # Errors
+///
+/// Returns [`Error::Busy`] while another command holds the lock, the errors
+/// of [`Context::lock`] for the second read, and the failure of `refuse`
+/// when no command holds the lock or mxv cannot try it.
+pub(crate) fn settled(
+    runs: impl FnOnce() -> Result<Runs, MxvFailure>,
+    store: &Store,
+    workspace: &Workspace,
+    refuse: impl Fn(&Workspace) -> Result<(), MxvFailure>,
+) -> Result<Workspace, MxvFailure> {
+    let Err(refusal) = refuse(workspace) else {
+        return Ok(workspace.clone());
+    };
+    let once = |runs: Runs| Ok(runs.with_lock_wait(Duration::ZERO).lock(&workspace.name)?);
+    let lock = match runs().and_then(once) {
+        Ok(lock) => lock,
+        Err(busy @ MxvFailure::Library(Error::Busy { .. })) => return Err(busy),
+        Err(_) => return Err(refusal),
+    };
+    let read = same_workspace(workspace, store.read(&workspace.name)?)?;
+    drop(lock);
+    refuse(&read)?;
     Ok(read)
 }
 

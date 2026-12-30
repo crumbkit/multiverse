@@ -86,8 +86,11 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         MxvFailure::Creating { name } => {
             Recovery::Run(Call::new(&["remove"]).value("name", name)).into()
         }
-        MxvFailure::Exists { name } | MxvFailure::CheckoutNotFound { name, .. } => {
+        MxvFailure::Exists { name } => {
             Recovery::Run(Call::new(&["show"]).value("names", name)).into()
+        }
+        MxvFailure::CheckoutNotFound { name, .. } => {
+            Recovery::Run(Call::new(&["status"]).value("workspace", name)).into()
         }
         MxvFailure::BadName { .. } => Recovery::hint(
             "use 1 to 64 letters, digits, '-', '_' and '.', starting with a letter or a digit",
