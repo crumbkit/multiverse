@@ -56,8 +56,8 @@ impl<B: Backend> Workspaces<B> {
     }
 
     /// Makes the clone of `checkout` from its mirror, as `start` says, and
-    /// sets its commit. It fetches the mirror from `address` first when `fetch`
-    /// is set. It adds one to `clones` once it starts the clone, which may
+    /// sets its commit. It brings the mirror up to date with `address` first
+    /// when `fetch` is set. It adds one to `clones` once it starts the clone, which may
     /// leave a directory behind. Its callers pass only the checkouts of a
     /// workspace of clones, which the record makes [`record::Made::Clone`],
     /// so it leaves a worktree as it is.
@@ -76,11 +76,13 @@ impl<B: Backend> Workspaces<B> {
         };
         let default = default_branch(&checkout.base);
         {
-            let _lock = self.lock_mirror(&mirror)?;
-            self.backend.prepare_mirror(&mirror)?;
-            if fetch {
-                self.backend.fetch_mirror(&mirror, address, &default)?;
-            }
+            let _lock = if fetch {
+                self.lock_fetched(&mirror, address, &default)?
+            } else {
+                let lock = self.lock_mirror(&mirror)?;
+                self.backend.prepare_mirror(&mirror)?;
+                lock
+            };
             *clones += 1;
             self.backend
                 .clone_mirror(&mirror, &checkout.path, &address.url)?;
@@ -175,6 +177,18 @@ impl<B: Backend> Workspaces<B> {
     /// `<mirror>.lock`, waiting up to `mirror_wait` for another command to
     /// release it.
     pub(crate) fn lock_mirror(&self, mirror: &Path) -> Result<store::Lock, Error> {
+        self.lock_mirror_with(mirror, |wait| wait())
+    }
+
+    /// Takes the lock of the mirror at `mirror` as
+    /// [`Workspaces::lock_mirror`] does. When another command holds it, this
+    /// calls `waiting` with the function that waits for the lock, so the
+    /// caller can work during the wait.
+    pub(super) fn lock_mirror_with(
+        &self,
+        mirror: &Path,
+        waiting: impl FnOnce(&dyn Fn() -> Result<store::Lock, Error>) -> Result<store::Lock, Error>,
+    ) -> Result<store::Lock, Error> {
         let mut lock = mirror.as_os_str().to_owned();
         lock.push(".lock");
         let busy = |error| match error {
@@ -238,7 +252,7 @@ impl<B: Backend> Workspaces<B> {
                 if let Some(notice) = self.mirror_notice {
                     notice(mirror, self.mirror_wait);
                 }
-                store::lock(Path::new(&lock), self.mirror_wait).map_err(busy)
+                waiting(&|| store::lock(Path::new(&lock), self.mirror_wait).map_err(busy))
             }
             other => other.map_err(busy),
         }
