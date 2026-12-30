@@ -1183,6 +1183,29 @@ fn logs_prints_every_line_asked_for_when_they_fill_many_blocks_of_the_log() {
 }
 
 #[test]
+fn logs_prints_twenty_thousand_short_lines_as_json_without_a_warning() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.chatty]\nargv = [\"sh\", \"-c\", \"yes ok | head -n 20000\"]\n",
+    );
+    setup.json(&["up", "-w", "triage"]);
+    let args = [
+        "logs", "-w", "triage", "chatty", "--lines", "20000", "--json", "--full",
+    ];
+    for () in waiting() {
+        let output = setup.command_in(&setup.root(), &args).output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{errors}");
+        assert!(!errors.contains("warning"), "{errors}");
+        if output.stdout.len() == 920_000 {
+            return;
+        }
+    }
+    panic!("mxv logs never printed all the lines");
+}
+
+#[test]
 fn logs_prints_the_newest_lines_that_fit_in_its_output_and_warns_about_the_others() {
     const MOST: usize = 1024 * 1024;
     let setup = Setup::new();

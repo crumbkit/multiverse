@@ -1,6 +1,7 @@
 //! A follower of a process's log file, which reads the complete lines that
 //! the process writes as the file grows.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -185,6 +186,12 @@ impl LogFollower {
         self.seen = length;
         self.fill(end.saturating_sub(position))?;
         Ok(Some(self.split()))
+    }
+
+    /// Returns the unfinished last line that the follower holds and keeps, or
+    /// `None` when it holds none.
+    pub(crate) fn partial(&self) -> Option<Cow<'_, str>> {
+        (!self.partial.is_empty()).then(|| String::from_utf8_lossy(&self.partial))
     }
 
     /// Returns the unfinished last line that the follower holds, or `None`

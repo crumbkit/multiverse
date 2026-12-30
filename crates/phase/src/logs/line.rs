@@ -99,7 +99,7 @@ pub enum LogNote {
     /// id that phase cannot use, so phase did not ask docker for its log.
     EntryUnusable,
     /// Something emptied a host process's log while phase read its last
-    /// lines, so it passed only those that it had read by then.
+    /// lines, so some of them are missing.
     Emptied,
     /// The last lines of a host process's log cost more than the sink's
     /// [`LineSink::room`], so phase passes only the newest of them.

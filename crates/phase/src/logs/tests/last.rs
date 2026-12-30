@@ -1,6 +1,7 @@
 //! The last lines of logs longer than one block of the search for them, and
 //! logs that change while their last lines are passed.
 
+use std::cell::Cell;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::ops::ControlFlow;
@@ -398,4 +399,120 @@ fn the_room_never_passes_the_end_of_a_line_that_the_search_did_not_reach_the_sta
     let long = format!("{}\nlast\n", "x".repeat(4 * 1024 * 1024));
     let kept = small(&long, 2, false, 10);
     assert_eq!(kept.texts(), ["last"]);
+}
+
+/// A sink that changes the log after it counted the cost of `counted` lines,
+/// which is before it receives the first one. Each line costs 40 more than
+/// its bytes, and 100 more for each `z`.
+struct Rewriting<'a> {
+    /// What it received.
+    kept: Kept,
+    /// The most that the lines may cost.
+    room: usize,
+    /// How many lines it still counts before the change.
+    counted: Cell<usize>,
+    /// The change.
+    change: &'a dyn Fn(),
+}
+
+impl LineSink for Rewriting<'_> {
+    fn line(&mut self, line: &LogLine<'_>) -> ControlFlow<()> {
+        self.kept.line(line)
+    }
+
+    fn room(&self) -> Option<usize> {
+        Some(self.room)
+    }
+
+    fn cost(&self, line: &LogLine<'_>) -> usize {
+        let counted = self.counted.get();
+        if counted == 1 {
+            (self.change)();
+        }
+        self.counted.set(counted.saturating_sub(1));
+        line.text.len() + 40 + 100 * line.text.matches('z').count()
+    }
+
+    fn note(&mut self, note: LogNote) {
+        self.kept.note(note);
+    }
+}
+
+#[test]
+fn a_log_emptied_and_grown_again_between_the_two_reads_keeps_within_the_room() {
+    let long = "x".repeat(4_000);
+    let short = "y\n".repeat(4_002);
+    // The first log fits, and the second does not, so lines are dropped too.
+    for (first, room, notes) in [
+        (format!("{long}\n{long}\n"), 10_000, &[LogNote::Emptied][..]),
+        (
+            format!("{long}\n{long}\n"),
+            5_000,
+            &[LogNote::Shortened, LogNote::Emptied],
+        ),
+        // The new contents end in one unfinished line.
+        (format!("{long}\n{long}"), 9_000, &[LogNote::Emptied]),
+    ] {
+        for follow in [false, true] {
+            let state = tempfile::tempdir().unwrap();
+            write_log(state.path(), &first);
+            write_record(state.path(), &running(host_at(4242, 2)));
+            let log = server_log(state.path());
+            let mut sink = Rewriting {
+                kept: Kept::new(usize::MAX),
+                room,
+                counted: Cell::new(2),
+                change: &|| write_file(&log, &short),
+            };
+
+            logs(
+                &RunStore::new(state.path()),
+                state.path(),
+                &crate::engine::container::LabelPrefix::mxv(),
+                &workspace(),
+                &last(usize::MAX, follow),
+                &mut sink,
+                &FakeProcesses::default(),
+            )
+            .unwrap();
+
+            let kept = sink.kept;
+            assert_eq!(kept.notes, notes, "{room} {follow}");
+            // A follow passes what the new log holds after the old end.
+            let later = if follow {
+                (short.len() - first.len()).div_ceil(2)
+            } else {
+                0
+            };
+            assert_eq!(kept.lines.len(), room / 41 + later, "{room} {follow}");
+        }
+    }
+}
+
+#[test]
+fn a_line_that_costs_more_than_was_counted_never_makes_the_count_negative() {
+    let state = tempfile::tempdir().unwrap();
+    write_log(state.path(), "a\nb\nc\n");
+    let log = server_log(state.path());
+    let long = "z".repeat(5);
+    let mut sink = Rewriting {
+        kept: Kept::new(usize::MAX),
+        room: 100,
+        counted: Cell::new(3),
+        change: &|| write_file(&log, &format!("{long}\n")),
+    };
+
+    logs(
+        &RunStore::new(state.path()),
+        state.path(),
+        &crate::engine::container::LabelPrefix::mxv(),
+        &workspace(),
+        &last(9, false),
+        &mut sink,
+        &FakeProcesses::default(),
+    )
+    .unwrap();
+
+    assert!(sink.kept.lines.is_empty());
+    assert_eq!(sink.kept.notes, [LogNote::Shortened, LogNote::Emptied]);
 }

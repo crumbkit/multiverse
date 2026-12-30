@@ -31,7 +31,7 @@ use crate::signals::{Cancelling, Kind};
 /// The last lines keep within it, and within half of it with `--follow`,
 /// which leaves the other half to the later lines.
 pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> ExitCode {
-    let json = output.is_json();
+    let document = output.is_json().then(document_bytes);
     let mut streaming = match crumbkit::stream(output, LOGS) {
         Ok(streaming) => streaming,
         Err(code) => return code,
@@ -95,7 +95,7 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
             pass: &mut pass,
             noted: &mut noted,
             room,
-            cost: &|text| printed_bytes(text, json),
+            cost: &|text| printed_bytes(text, document),
         },
     );
     // A signal that stopped the read ends mxv here, before anything more is
@@ -115,26 +115,30 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
     }
 }
 
-/// The most bytes of a line's JSON document besides the line's own JSON
-/// string.
-const DOCUMENT_BYTES: usize = 64;
+/// Returns how many bytes a line's JSON document takes besides what stands
+/// for the line's text.
+fn document_bytes() -> usize {
+    format!("{{\"schema\":\"{LOGS}\",\"data\":{{\"line\":\"\"}}}}\n").len()
+}
 
-/// Returns at least as many bytes as `text` takes when it is printed as a
-/// line of the log, as a JSON document when `json` is set. crumbkit escapes
-/// the characters that no terminal shows.
-fn printed_bytes(text: &str, json: bool) -> usize {
-    let escaped = printable(text).len();
-    if !json {
-        return escaped + 1;
+/// Returns how many bytes `text` takes when it is printed as a line of the
+/// log, in a JSON document of `document` other bytes when that is given.
+fn printed_bytes(text: &str, document: Option<usize>) -> usize {
+    document.map_or_else(
+        || crumbkit::escaped(text).len() + 1,
+        |document| document + text.bytes().map(json_bytes).sum::<usize>(),
+    )
+}
+
+/// Returns how many bytes `byte` takes in a JSON string, which has short
+/// escapes for seven characters and a `\u` escape for each other one below
+/// U+0020, and holds every other character as it is.
+const fn json_bytes(byte: u8) -> usize {
+    match byte {
+        b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+        0x00..=0x1f => 6,
+        _ => 1,
     }
-    // JSON writes such a character as at most two escapes of 6 bytes, which
-    // add at most twice what the escape in text adds.
-    let added = escaped.saturating_sub(text.len()) * 2;
-    let quoted = text
-        .bytes()
-        .filter(|byte| matches!(byte, b'"' | b'\\'))
-        .count();
-    text.len() + added + quoted + DOCUMENT_BYTES
 }
 
 #[cfg(test)]

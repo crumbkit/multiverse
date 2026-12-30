@@ -12,15 +12,16 @@ pub(super) enum Ended {
     /// It passed every complete line up to the follower's first position,
     /// and the follower holds the unfinished line after them.
     Passed,
-    /// The log was emptied before then, which the sink heard.
+    /// The log was emptied before then, which the sink heard, so some lines
+    /// are missing.
     Emptied,
     /// The sink broke, or the read was cancelled.
     Stopped,
 }
 
-/// What a sink's room lets through.
+/// Some lines, counted against a sink's room.
 struct Fit {
-    /// What the lines that are not passed yet cost.
+    /// What they cost.
     cost: usize,
     /// How many of them there are.
     count: usize,
@@ -30,8 +31,11 @@ struct Fit {
 /// leaves the follower at that position. An unfinished last line counts as
 /// one of them and stays in the follower. When the lines cost more than the
 /// sink has room for, only the newest that fit are passed, and at least the
-/// last one, after [`LogNote::Shortened`]. It holds one read of the log at a
-/// time, whatever the number of lines.
+/// last one, after [`LogNote::Shortened`]. The lines are read once to count
+/// their cost and once to pass them. When a log that was emptied and has
+/// grown again between the two holds other lines, no more of them are passed
+/// than fit, and [`LogNote::Emptied`] tells that some are missing. It holds
+/// one read of the log at a time, whatever the number of lines.
 ///
 /// # Errors
 ///
@@ -76,9 +80,11 @@ pub(super) fn pass_last(
         follower.seek(start)?;
     }
     let room = room.unwrap_or(usize::MAX);
-    if left.cost > room && left.count > 1 {
+    if left.over(room) {
         sink.note(LogNote::Shortened);
     }
+    let mut passed = Fit { cost: 0, count: 0 };
+    let mut full = false;
     while follower.position()? < end {
         if cancelled() {
             return Ok(Ended::Stopped);
@@ -87,15 +93,32 @@ pub(super) fn pass_last(
             return Ok(emptied(sink));
         };
         for line in &read {
-            if left.cost > room && left.count > 1 {
-                left.cost -= sink.cost(&LogLine::merged(line));
+            if full {
+                break;
+            }
+            if left.over(room) {
+                left.cost = left.cost.saturating_sub(sink.cost(&LogLine::merged(line)));
                 left.count -= 1;
-            } else if sink.line(&LogLine::merged(line)).is_break() {
+                continue;
+            }
+            passed.add(sink, line);
+            full = passed.over(room);
+            if !full && sink.line(&LogLine::merged(line)).is_break() {
                 return Ok(Ended::Stopped);
             }
         }
     }
-    Ok(Ended::Passed)
+    if !full && let Some(rest) = follower.partial() {
+        passed.add(sink, &rest);
+        full = passed.over(room);
+    }
+    // Fewer lines than were counted are left when the log was emptied and
+    // has grown again.
+    Ok(if full || passed.count < left.count {
+        emptied(sink)
+    } else {
+        Ended::Passed
+    })
 }
 
 impl Fit {
@@ -103,6 +126,12 @@ impl Fit {
     fn add(&mut self, sink: &dyn LineSink, text: &str) {
         self.cost = self.cost.saturating_add(sink.cost(&LogLine::merged(text)));
         self.count += 1;
+    }
+
+    /// Reports whether the lines cost more than `room`, which one line alone
+    /// may do.
+    const fn over(&self, room: usize) -> bool {
+        self.cost > room && self.count > 1
     }
 }
 
