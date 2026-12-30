@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::environment::Environment;
 
-use super::{MISE_JOBS, MOST_COMMAND_BYTES, cut, job_variables, socket_path};
+use super::{MISE_JOBS, MOST_COMMAND_BYTES, cut, job_variables, socket_path, told};
 
 fn variables(pairs: &[(&str, &str)]) -> BTreeMap<String, OsString> {
     pairs
@@ -24,6 +24,19 @@ fn a_command_longer_than_the_limit_is_cut_on_a_character_boundary() {
 #[test]
 fn a_command_within_the_limit_is_kept_whole() {
     assert_eq!(cut("cargo build"), "cargo build");
+}
+
+#[test]
+fn only_the_line_of_a_waiting_job_says_how_to_skip_the_wait() {
+    assert_eq!(
+        told(
+            "the job waits for headroom, and 1 job waits ahead of it",
+            ""
+        ),
+        "the job waits for headroom, and 1 job waits ahead of it; stop mxv with Ctrl-C and run it again with --now to skip the wait"
+    );
+    let open = "no daemon answers, so the job starts now";
+    assert_eq!(told(open, ""), open);
 }
 
 #[test]

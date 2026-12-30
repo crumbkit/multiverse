@@ -99,8 +99,8 @@ impl<'runs> Ready<'runs> {
             .runs
             .keep_touched(&context.workspace.name, processes::TOUCH_EVERY);
         let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
-        let kind = kind.in_own_group(multiverse::phase::exec_runs_in_own_group(terminal));
-        let mut admission = Deadband::for_task(environment, gate, kind);
+        let own_group = multiverse::phase::exec_runs_in_own_group(terminal);
+        let mut admission = Deadband::for_task(environment, gate, kind, own_group);
         let ended = prepared
             .run(&mut admission, terminal, agent_marker())
             .map_err(MxvFailure::from)?;

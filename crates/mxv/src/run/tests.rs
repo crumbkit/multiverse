@@ -54,6 +54,17 @@ fn a_double_dash_before_the_task_leaves_the_task_named() {
 }
 
 #[test]
+fn now_before_the_task_is_mxvs_and_after_it_is_the_tasks() {
+    let before = parsed(&["run", "--now", "test"]);
+    assert!(before.now);
+    assert_eq!(before.task_words(), [""; 0]);
+
+    let after = parsed(&["run", "test", "--now"]);
+    assert!(!after.now);
+    assert_eq!(after.task_words(), ["--now"]);
+}
+
+#[test]
 fn run_takes_no_task_to_list_them() {
     assert_eq!(parsed(&["run"]).task(), None);
 }

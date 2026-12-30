@@ -180,7 +180,7 @@ fn run_task(
     )? {
         return Ok(Err(interrupted));
     }
-    match ready.run(&context, environment, gate, Kind::Task)? {
+    match ready.run(&context, environment, gate && !args.now, Kind::Task)? {
         (TaskEnd::Exited(end), caught) => Ok(Ok((end, caught))),
         (TaskEnd::Unstartable { reason }, _) => Err(ExecFailure::Unstartable {
             workspace,

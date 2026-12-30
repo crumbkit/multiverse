@@ -84,7 +84,9 @@ impl Building {
     /// Returns the builds of the command of `context`, run in `environment`.
     pub(super) fn new(environment: &Environment, context: &Context) -> Self {
         Self {
-            admission: Deadband::new(environment).restarting(context.restart),
+            admission: Deadband::new(environment)
+                .restarting(context.restart)
+                .asking(!context.now),
         }
     }
 

@@ -149,6 +149,7 @@ pub(crate) fn reclaim_stop(
         workspace: workspace.clone(),
         processes: Vec::new(),
         restart: false,
+        now: false,
         approvals: Approvals::none(),
     };
     let lock = match context.lock() {

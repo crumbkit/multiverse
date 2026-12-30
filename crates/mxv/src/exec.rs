@@ -4,7 +4,7 @@
 //!
 //! A command with no unit runs on the host through the path of a mise task
 //! of `mxv run`, so it receives the workspace's ports and every service's
-//! variables, and takes a place from deadband unless `--no-gate` is given.
+//! variables, and takes a place from deadband unless `--now` is given.
 //! A host process's command runs in the process's directory with its
 //! variables and its sandbox, and mxv says which secrets of the process it does
 //! not receive. A container's command runs inside the
@@ -178,7 +178,7 @@ fn run_in_workspace(
         &workspace,
         &ready.prepared.stopped().unwrap_or_default(),
     );
-    match ready.run(&context, environment, !args.no_gate, Kind::Command)? {
+    match ready.run(&context, environment, !args.now, Kind::Command)? {
         (TaskEnd::Exited(end), caught) => Ok((end, caught)),
         (TaskEnd::Unstartable { reason }, _) => {
             Err(ExecFailure::UnstartableInWorkspace { workspace, reason }.into())

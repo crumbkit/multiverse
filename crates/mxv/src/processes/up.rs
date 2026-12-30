@@ -15,7 +15,7 @@ use super::grant_question::ask_first;
 use super::manifest::{required_manifest, start_warnings};
 use super::started::{Starter, not_started, started};
 use super::{Context, Started, context, sync_proxy};
-use crate::cli::ProcessesArgs;
+use crate::cli::StartArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::proxy::Served;
@@ -116,10 +116,11 @@ pub(crate) fn wait_for_person(output: &Run, context: &mut Context) {
 pub(crate) fn up(
     output: &mut Run,
     environment: &Environment,
-    args: &ProcessesArgs,
+    args: &StartArgs,
     served: &mut Served,
 ) -> Result<Result<Started, Interrupted>, crumbkit::Error> {
-    let mut context = context(environment, args.workspace.as_ref(), &args.processes)?;
+    let mut context = context(environment, args.on.workspace.as_ref(), &args.on.processes)?;
+    context.now = args.now;
     wait_for_person(output, &mut context);
     // The question names the units that `up` starts, which the reclaim
     // mark narrows when the command line names none.
@@ -138,7 +139,7 @@ pub(crate) fn up(
         Ok(Built::Passed(passed)) => passed,
         Ok(Built::Refused { statuses, withheld }) => {
             let refused = (&statuses[..], withheld);
-            let rows = Rows::refused(&["up"], &context, refused, args.processes.is_empty());
+            let rows = Rows::refused(&["up"], &context, refused, args.on.processes.is_empty());
             return Ok(Ok(rows.ended(&context, served)));
         }
         Err(interrupted) => return Ok(Err(interrupted)),
@@ -147,7 +148,7 @@ pub(crate) fn up(
         &mut context,
         passed,
         &manifest,
-        &args.processes,
+        &args.on.processes,
         Starter::Up,
     );
     let rows = match building.started(started)? {
@@ -316,10 +317,11 @@ pub(super) fn start(
 pub(crate) fn restart(
     output: &mut Run,
     environment: &Environment,
-    args: &ProcessesArgs,
+    args: &StartArgs,
     served: &mut Served,
 ) -> Result<Result<Started, Interrupted>, crumbkit::Error> {
-    let mut context = context(environment, args.workspace.as_ref(), &args.processes)?;
+    let mut context = context(environment, args.on.workspace.as_ref(), &args.on.processes)?;
+    context.now = args.now;
     context.restart = true;
     wait_for_person(output, &mut context);
     let manifest = required_manifest(&context)?;
@@ -345,7 +347,7 @@ pub(crate) fn restart(
         }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
-    let replaced = replace(&mut context, &lock, passed, &manifest, &args.processes);
+    let replaced = replace(&mut context, &lock, passed, &manifest, &args.on.processes);
     let rows = match building.started(replaced)? {
         Ok(rows) => rows,
         Err(interrupted) => return Ok(Err(interrupted)),

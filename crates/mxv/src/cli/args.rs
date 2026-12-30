@@ -258,7 +258,19 @@ pub(crate) struct ShowArgs {
     pub(crate) names: Vec<String>,
 }
 
-/// The arguments of `mxv up`, `mxv down` and `mxv restart`.
+/// The arguments of `mxv up` and `mxv restart`.
+#[derive(Debug, Args)]
+pub(crate) struct StartArgs {
+    /// Start at once, without waiting for deadband
+    #[arg(long)]
+    pub(crate) now: bool,
+
+    /// The workspace and the units.
+    #[command(flatten)]
+    pub(crate) on: ProcessesArgs,
+}
+
+/// The arguments of `mxv down`, which `mxv up` and `mxv restart` take too.
 #[derive(Debug, Args)]
 pub(crate) struct ProcessesArgs {
     /// The workspace, which defaults to the one that holds the current directory
@@ -309,9 +321,10 @@ pub(crate) struct ExecArgs {
     #[arg(long, value_name = "CHECKOUT", conflicts_with = "process")]
     pub(crate) repo: Option<String>,
 
-    /// Ask deadband for no place, when the command line names no UNIT
-    #[arg(long, conflicts_with = "process")]
-    pub(crate) no_gate: bool,
+    /// Start at once, without waiting for deadband, when the command line names no UNIT
+    // `--no-gate` is the flag's earlier name, which scripts may still give.
+    #[arg(long, alias = "no-gate", conflicts_with = "process")]
+    pub(crate) now: bool,
 
     /// The running unit in whose context the command runs, which defaults to running it on the host in the workspace
     #[arg(value_name = "UNIT")]
@@ -336,6 +349,10 @@ pub(crate) struct RunArgs {
     /// Start no service, and name each stopped one that the task receives
     #[arg(long, requires = "words")]
     pub(crate) no_services: bool,
+
+    /// Start the task at once, without waiting for deadband
+    #[arg(long, requires = "words")]
+    pub(crate) now: bool,
 
     /// The task, which defaults to listing the tasks, then the words to add to its command. Every word after the task belongs to the task, flags too.
     #[arg(

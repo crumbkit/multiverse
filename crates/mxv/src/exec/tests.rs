@@ -168,15 +168,17 @@ fn exec_takes_no_unit_and_every_word_after_the_double_dash() {
     assert_eq!(args.process, None);
     assert_eq!(args.command, ["cargo", "test", "--all"]);
     assert_eq!(args.repo, None);
-    assert!(!args.no_gate);
+    assert!(!args.now);
 }
 
 #[test]
-fn exec_with_no_unit_takes_a_checkout_and_no_gate() {
-    let args = parsed(&["exec", "--repo", "api", "--no-gate", "--", "env"]).unwrap();
+fn exec_with_no_unit_takes_a_checkout_and_now_which_no_gate_still_means() {
+    for flag in ["--now", "--no-gate"] {
+        let args = parsed(&["exec", "--repo", "api", flag, "--", "env"]).unwrap();
 
-    assert_eq!(args.repo.as_deref(), Some("api"));
-    assert!(args.no_gate);
+        assert_eq!(args.repo.as_deref(), Some("api"));
+        assert!(args.now, "{flag}");
+    }
 }
 
 #[test]
@@ -186,10 +188,10 @@ fn exec_with_no_unit_refuses_a_command_line_without_a_command() {
 }
 
 #[test]
-fn exec_refuses_repo_and_no_gate_beside_a_unit() {
+fn exec_refuses_repo_and_now_beside_a_unit() {
     for words in [
         &["exec", "--repo", "api", "web", "--", "env"][..],
-        &["exec", "--no-gate", "web", "--", "env"][..],
+        &["exec", "--now", "web", "--", "env"][..],
     ] {
         let error = parsed(words).unwrap_err();
         assert_eq!(

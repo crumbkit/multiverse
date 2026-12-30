@@ -27,7 +27,8 @@ use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -200,14 +201,30 @@ impl Setup {
     /// the test can signal, with `socket` as the deadband daemon's socket
     /// and its standard error discarded.
     #[expect(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "the test starts mxv as a child so that it can signal it"
     )]
     fn spawn_through(&self, program: &str, args: &[&str], socket: &Path) -> std::process::Child {
+        self.spawn_with(program, args, socket, std::process::Stdio::null())
+    }
+
+    /// Starts `program` as [`Setup::spawn_through`] does, with `stderr` as
+    /// its standard error.
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "the test starts mxv as a child so that it can signal it"
+    )]
+    fn spawn_with(
+        &self,
+        program: &str,
+        args: &[&str],
+        socket: &Path,
+        stderr: std::process::Stdio,
+    ) -> std::process::Child {
         let root = self.root();
         // A wrapper such as `deadband run -- mxv up` puts the verb later.
-        if args.contains(&"up") {
+        if args.contains(&"up") || args.contains(&"restart") {
             self.grant_before(&["up"]);
         }
         let mut command = std::process::Command::new(program);
@@ -222,7 +239,7 @@ impl Setup {
             .env("XDG_STATE_HOME", root.join("state"))
             .env("MXV_ROOT", root.join("workspaces"))
             .env("DEADBAND_SOCKET", socket)
-            .stderr(std::process::Stdio::null())
+            .stderr(stderr)
             .spawn()
             .unwrap()
     }
@@ -3293,6 +3310,125 @@ fn exec_with_no_unit_takes_one_place_and_no_gate_asks_nothing() {
     assert_eq!(
         fs::read_to_string(checkout.join("held")).unwrap().trim(),
         "1 1"
+    );
+}
+
+/// Starts a deadband daemon at `socket` that queues every job and grants none,
+/// in a thread that ends with the test's process, and returns how many
+/// connections it has taken.
+fn daemon_that_never_grants(socket: &Path) -> Arc<AtomicUsize> {
+    use deadband::protocol::{Reply, Request, read_line, write_line};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&taken);
+    std::thread::spawn(move || {
+        // A dropped stream would close the connection, which a queued job
+        // answers by asking again.
+        let mut open = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let asked: Request = read_line(&mut reader).unwrap().unwrap();
+            assert!(matches!(asked, Request::Ask(_)), "{asked:?}");
+            let queued = Reply::Queued {
+                ahead: 0,
+                held: None,
+                beats: false,
+            };
+            write_line(&mut stream, &queued).unwrap();
+            open.push(stream);
+        }
+    });
+    taken
+}
+
+/// Runs mxv with `gated`, which must wait for a place that no daemon grants
+/// and say `hint` in its waiting line, and checks that it has not written
+/// `file` in the checkout by then. Then runs mxv with `skipping`, which must
+/// write `file` with `none none none`, because the job got no variables, and
+/// ask the daemon nothing.
+fn now_starts_at_once(gated: &[&str], skipping: &[&str], hint: &str, file: &str) {
+    use std::io::BufRead as _;
+    let setup = Setup::new();
+    let script = format!(
+        "echo ${{DEADBAND_HELD:-none}} ${{CARGO_BUILD_JOBS:-none}} ${{MISE_JOBS:-none}} > {file}"
+    );
+    let checkout = setup.workspace(
+        "triage",
+        &format!(
+            "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"{script}\"]\n\n[tasks.check]\nargv = [\"sh\", \"-c\", \"{script}\"]\n"
+        ),
+    );
+    let socket = setup.root().join("d.sock");
+    let taken = daemon_that_never_grants(&socket);
+
+    let mut waits = setup.spawn_with(
+        env!("CARGO_BIN_EXE_mxv"),
+        gated,
+        &socket,
+        std::process::Stdio::piped(),
+    );
+    let line = std::io::BufReader::new(waits.stderr.take().unwrap())
+        .lines()
+        .map(Result::unwrap)
+        .find(|line| line.contains("the job waits"))
+        .expect("mxv ended without a waiting line");
+    assert!(line.ends_with(hint), "{line}");
+    assert!(!checkout.join(file).exists(), "mxv did not wait");
+    assert_eq!(taken.load(Ordering::SeqCst), 1);
+    interrupt(waits.id());
+    waits.wait().unwrap();
+
+    wait_for_exit(setup.spawn_through(env!("CARGO_BIN_EXE_mxv"), skipping, &socket));
+
+    let seen = fs::read_to_string(checkout.join(file)).unwrap();
+    assert_eq!(seen.trim(), "none none none");
+    assert_eq!(taken.load(Ordering::SeqCst), 1, "mxv asked the daemon");
+    setup.json(&["down", "-w", "triage"]);
+}
+
+/// The end of the waiting line of `mxv up`, `mxv restart` and `mxv exec`.
+const SKIP: &str = "; stop mxv with Ctrl-C and run it again with --now to skip the wait.";
+
+#[test]
+fn up_with_now_builds_at_once_and_without_it_waits_and_names_the_flag() {
+    now_starts_at_once(
+        &["up", "-w", "triage"],
+        &["up", "-w", "triage", "--now"],
+        SKIP,
+        "built",
+    );
+}
+
+#[test]
+fn restart_with_now_builds_at_once_and_without_it_waits_and_names_the_flag() {
+    now_starts_at_once(
+        &["restart", "-w", "triage"],
+        &["restart", "-w", "triage", "--now", "api"],
+        SKIP,
+        "built",
+    );
+}
+
+#[test]
+fn run_with_now_starts_its_task_at_once_and_without_it_waits_and_names_the_flag() {
+    now_starts_at_once(
+        &["run", "-w", "triage", "check"],
+        &["run", "-w", "triage", "--now", "check"],
+        "; stop mxv with Ctrl-C and run it again with --now before the task's name to skip the wait.",
+        "ran",
+    );
+}
+
+#[test]
+fn exec_with_now_starts_its_command_at_once_and_without_it_waits_and_names_the_flag() {
+    let script = "echo ${DEADBAND_HELD:-none} ${CARGO_BUILD_JOBS:-none} ${MISE_JOBS:-none} > ran";
+    now_starts_at_once(
+        &["exec", "-w", "triage", "--", "sh", "-c", script],
+        &["exec", "-w", "triage", "--now", "--", "sh", "-c", script],
+        SKIP,
+        "ran",
     );
 }
 
