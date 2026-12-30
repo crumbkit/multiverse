@@ -156,10 +156,12 @@ the workspace has no such checkout. `mxv cd` prints no directory of a
 workspace that `mxv new` did not finish, and fails with
 `mxv::workspace::creating`. It fails with `mxv::checkout::incomplete` for a
 checkout that an `mxv add` left unfinished, and still prints the directories
-of the workspace and of its other checkouts. While the `mxv new` or the
-`mxv add` still runs in another session, `mxv cd`, `mxv run` and `mxv exec`
-fail with `mxv::workspace::busy` instead, at once, and work when you run them
-again after it has finished.
+of the workspace and of its other checkouts. Until the `mxv new` or the
+`mxv add` in another session has finished the checkout, `mxv cd`, `mxv run` and
+`mxv exec` fail with `mxv::workspace::busy` instead, and work when you run them
+again after it has finished. `mxv exec UNIT` first waits up to 5 seconds.
+While `mxv new` or `mxv add` still copies ignored directories into a finished
+checkout, `mxv cd` prints its directory.
 
 `AGENTS.md` lists every checkout with its path and its origin. You can add
 lines of your own before and after the text that mxv wrote there: `add`
@@ -216,7 +218,8 @@ Another `mxv new` of the same origin waits up to 150 seconds for the lock, which
 and then fails with `mxv::mirror::locked`. While it waits, it lists the origin's
 branches and tags itself, for up to 10 seconds. It then skips its own fetch when the
 mirror holds exactly the listed branches and tags, its `HEAD` names the default
-branch, and it records the address that you chose. Otherwise, also when the
+branch, it records the address that you chose, and it has the time of an earlier
+fetch. Otherwise, also when the
 listing fails, it fetches the mirror. A fetch that fails, such as one
 whose credentials the origin refuses or one on a machine that is offline,
 fails with `mxv::mirror::fetch_failed` and leaves no workspace behind. A
@@ -4574,11 +4577,12 @@ by `mxv new` and `mxv clean` compare in the same way. Each row reports what the
 archive did:
 
 - A workspace that changed since its decision began stays, and the row's reason
-  names the checkout and what changed. When a unit changed it while the archive
+  says what changed. When a unit changed it while the archive
   stopped the units, they stay stopped, and the reason names them. A new branch
   that is not checked out, a new tag and an ignored file outside the disposable
-  directories do not keep the workspace. The archive holds them, and `mxv
-  restore NAME` brings them back.
+  directories do not keep the workspace. The archive holds them, and
+  `mxv restore NAME` brings them back, except browser-test output that an
+  `mxv.toml` declares, which the sweep deletes.
 - A change made while the archive already deletes the checkouts goes into the
   archive's work-in-progress commits, or ends the archive. The row's
   `uncommitted` lists the checkouts that hold such work, the sweep prints a
