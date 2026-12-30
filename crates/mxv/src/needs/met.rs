@@ -17,6 +17,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::NeedsArgs;
+use super::or_none::or_none;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::run_failures::RunFailure;
@@ -40,8 +41,10 @@ pub(crate) struct NeedMetRow {
     /// The folder of the checkout that meets the need, `deployed:<folder>`
     /// when a `[deployed.<folder>]` table of the workspace manifest meets
     /// it, or null when nothing in the workspace meets it.
+    #[serde(serialize_with = "or_none")]
     met_by: Option<String>,
     /// Each provided variable whose bind names the need.
+    #[serde(serialize_with = "or_none")]
     variables: Vec<MetVariable>,
 }
 

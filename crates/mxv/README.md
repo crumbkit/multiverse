@@ -840,7 +840,8 @@ lists the provided variables of the checkout's starmap files whose bind
 names it, each with its process, its file and whether local mode requires
 it. The provides list each port, route and unit of the manifest and each
 socket of a `[provides.*]` table, which are what another checkout's need
-can name with `from`. Each refused table is a warning with its code, file
+can name with `from`. The text prints `none` for needs or provides that are
+an empty list. Each refused table is a warning with its code, file
 and line, and so is each
 [mistake that `mxv up` warns about](#text-that-reaches-a-program-unchanged). With `--json` the result is the document `mxv/needs/v1`:
 
@@ -878,7 +879,8 @@ says, for each need of each checkout, which checkout meets it and the URL
 that each variable bound to it receives. `met_by` is the folder of the
 checkout whose mirror has the need's origin key, whatever its folder,
 `deployed:<folder>` when a `[deployed.<folder>]` table of the workspace
-manifest meets it, or null. A variable's `url` is the route's URL when the
+manifest meets it, or null when nothing in the workspace does. The text
+prints `none` for that null and for an empty list of variables. A variable's `url` is the route's URL when the
 proxy serves the port and `http://127.0.0.1:<port>` otherwise. It is null
 for a variable that receives a port number, for one that the start leaves
 unset, and before the first `mxv up` gave the workspace its ports. A

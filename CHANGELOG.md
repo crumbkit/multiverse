@@ -10,6 +10,9 @@ workspace may need to act on.
 - The default text tables of mxv leave out a column that is empty in every row,
   such as `PORTS` when no workspace has a port. `--json` and `--fields` still
   hold it.
+- `mxv needs` prints `none` in its text for a checkout that needs or provides
+  nothing, and `mxv needs -w` does for a need that nothing in the workspace
+  meets or that no variable binds. `--json` still holds the empty list or null.
 - At a terminal that allows colour, mxv prints the problem of a row and the
   `error:` label of a failure in bold red, and the commands to run next in bold.
 

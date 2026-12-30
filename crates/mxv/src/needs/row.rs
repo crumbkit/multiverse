@@ -6,6 +6,8 @@ use multiverse::in_quotes;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use super::or_none::or_none;
+
 /// One checkout, as `needs` prints it.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct NeedsRow {
@@ -17,9 +19,11 @@ pub(crate) struct NeedsRow {
     pub(super) origin: String,
     /// Each `[needs.<name>]` table of the checkout's `mxv.toml`, in name
     /// order.
+    #[serde(serialize_with = "or_none")]
     pub(super) needs: Vec<NeedRow>,
     /// Each port, route, unit and socket that a need's `from` can name in
     /// this checkout.
+    #[serde(serialize_with = "or_none")]
     pub(super) provides: Vec<ProvideRow>,
     /// Each `[needs.*]` or `[provides.*]` table that the parser refused,
     /// each top-level table that mxv ignores although its name is close to
