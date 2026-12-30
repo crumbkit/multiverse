@@ -24,6 +24,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::clock::{POLL_INTERVAL, pause};
 pub use crate::engine::host::follow::{LogFollower, MOST_FOLLOW_BYTES};
 pub use crate::engine::host::listen::{Holder, listen_holder};
 use crate::engine::keeper::{BeforeGo, Failed, Kept, Launch, spawn};
@@ -53,18 +54,42 @@ pub(crate) trait HostRunner {
     /// Returns [`Failed`], as `spawn` does.
     fn launch(&self, launch: &Launch<'_>, before_go: BeforeGo<'_>) -> Result<Kept, Failed>;
 
-    /// Stops the keeper and the app that `stop` names, as [`HostStop`]
-    /// says. It gives up the wait for the stop signal at `deadline`, sends
-    /// `KILL`, and waits the kill wait, so it returns by `deadline` plus the
-    /// kill wait. It checks each process's
-    /// identity first, and never signals a process that it cannot prove is
-    /// the one phase started.
+    /// Begins to stop the keeper and the app that `stop` names, as
+    /// [`HostStop`] says, and sends the first signal. The caller looks at
+    /// the returned stop until it ends, and can look at other stops
+    /// meanwhile. The stop gives up the wait for the stop signal at
+    /// `deadline`, sends `KILL`, and waits the kill wait, so it ends by
+    /// `deadline` plus the kill wait. It checks each process's identity
+    /// first, and never signals a process that it cannot prove is the one
+    /// phase started.
     ///
     /// # Errors
     ///
     /// Returns [`PhaseError::ProcessTable`] when the process table cannot
     /// be read or a signal cannot be sent.
-    fn stop(&self, stop: &HostStop<'_>, deadline: Instant) -> Result<HostStopped, PhaseError>;
+    fn begin_stop<'a>(
+        &'a self,
+        stop: HostStop<'a>,
+        deadline: Instant,
+    ) -> Result<Box<dyn HostStopping + 'a>, PhaseError>;
+
+    /// Stops the keeper and the app that `stop` names, as
+    /// [`HostRunner::begin_stop`] does, and returns once the stop has
+    /// ended.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::ProcessTable`] when the process table cannot
+    /// be read or a signal cannot be sent.
+    fn stop(&self, stop: &HostStop<'_>, deadline: Instant) -> Result<HostStopped, PhaseError> {
+        let mut stopping = self.begin_stop(*stop, deadline)?;
+        loop {
+            if let Some(stopped) = stopping.look()? {
+                return Ok(stopped);
+            }
+            pause(POLL_INTERVAL);
+        }
+    }
 
     /// Returns what the recorded `process` is now. It reaps nothing.
     ///
@@ -105,6 +130,21 @@ pub(crate) trait HostRunner {
     ///
     /// Returns [`PhaseError::ProcessTable`] when phase cannot tell.
     fn port_in_use(&self, port: u16) -> Result<bool, PhaseError>;
+}
+
+/// A stop that [`HostRunner::begin_stop`] began.
+pub(crate) trait HostStopping {
+    /// Looks once at what the stop waits for, sends the signal that is due,
+    /// and returns how the stop ended, or `None` while it goes on. It never
+    /// waits. A late look only gives the process more time, because each
+    /// look checks whether the process is gone before it sends `KILL` or
+    /// gives up.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::ProcessTable`] when the process table cannot
+    /// be read or a signal cannot be sent.
+    fn look(&mut self) -> Result<Option<HostStopped>, PhaseError>;
 }
 
 /// The keeper and the app that [`HostRunner::stop`] stops, and how.
@@ -162,8 +202,12 @@ impl HostRunner for System {
         spawn(launch, before_go)
     }
 
-    fn stop(&self, stop: &HostStop<'_>, deadline: Instant) -> Result<HostStopped, PhaseError> {
-        process::stop_host(self, stop, deadline)
+    fn begin_stop<'a>(
+        &'a self,
+        stop: HostStop<'a>,
+        deadline: Instant,
+    ) -> Result<Box<dyn HostStopping + 'a>, PhaseError> {
+        process::begin_stop(self, stop, deadline)
     }
 
     fn identity(&self, process: &HostProcess) -> Result<Identity, PhaseError> {

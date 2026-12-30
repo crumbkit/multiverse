@@ -20,6 +20,7 @@ mod creating;
 mod drift;
 mod oneshot;
 mod pending;
+mod stopping;
 mod together;
 use crate::cancel::Cancel;
 use crate::clock::{now, skip};
@@ -27,7 +28,7 @@ use crate::engine::containers::{
     Before, ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart, ContainerStop,
     ContainerStopped, ContainersStarted, Rewritten, StartedContainer,
 };
-use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped};
+use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped, HostStopping};
 use crate::engine::keeper::{AppEnd, BeforeGo, Failed, KeeperCommand, Kept, Launch};
 use crate::engine::probe::{FollowedLog, LogLines};
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
@@ -147,6 +148,13 @@ struct HostState {
     breaks_record_at_go: Option<String>,
     /// The keeper and the app pid of each `app/process`, as last launched.
     pids: BTreeMap<String, (u32, u32)>,
+    /// The `app/process` whose stop ends only once the stop of the other
+    /// one has begun.
+    stop_held_until: BTreeMap<String, String>,
+    /// The `app/process` that cannot be signalled.
+    unsignallable: BTreeSet<String>,
+    /// The run record as it was when each stop began.
+    records_at_stop: Vec<Option<RunRecord>>,
     /// When each stop was asked for, and its deadline.
     stop_calls: Vec<(Instant, Instant)>,
 }
@@ -329,34 +337,33 @@ impl HostRunner for FakeHost {
         })
     }
 
-    fn stop(&self, stop: &HostStop<'_>, _deadline: Instant) -> Result<HostStopped, PhaseError> {
+    fn begin_stop<'a>(
+        &'a self,
+        stop: HostStop<'a>,
+        deadline: Instant,
+    ) -> Result<Box<dyn HostStopping + 'a>, PhaseError> {
         let mut state = self.state.borrow_mut();
-        state.stop_calls.push((now(), _deadline));
+        state.stop_calls.push((now(), deadline));
         let pid = stop.app.or(stop.keeper).map_or(0, |host| host.pid);
         let name = state.names.get(&pid).cloned().unwrap_or_default();
+        if let Some(dir) = &state.state_dir {
+            let record = RunStore::new(dir).read(&workspace()).unwrap();
+            state.records_at_stop.push(record);
+        }
         state.stops.push(name.clone());
         event(format!("host stop {name}"));
-        if state.not_ours.contains(&name) {
-            return Ok(HostStopped::NotOurs);
+        if state.unsignallable.contains(&name) {
+            return Err(PhaseError::ProcessTable {
+                message: format!("the test cannot signal {name}"),
+            });
         }
-        if state.unstoppable.contains(&name) {
-            return Ok(HostStopped::Unstoppable { group: pid });
-        }
-        if state.unverified.contains(&name) {
-            return Ok(HostStopped::GroupUnverified { group: pid });
-        }
-        let mut any = false;
-        for host in [stop.keeper, stop.app].into_iter().flatten() {
-            any |= state.alive.remove(&host.pid);
-            state
-                .listeners
-                .retain(|_, holder| !matches!(holder, Listener::Held(pid) if *pid == host.pid));
-        }
-        Ok(if any {
-            HostStopped::Stopped
-        } else {
-            HostStopped::AlreadyGone
-        })
+        Ok(Box::new(FakeStop {
+            host: self,
+            stop,
+            pid,
+            name,
+            looks: 0,
+        }))
     }
 
     fn identity(&self, process: &HostProcess) -> Result<Identity, PhaseError> {
@@ -429,6 +436,60 @@ impl HostRunner for FakeHost {
             }
             _ => false,
         })
+    }
+}
+
+/// A stop that the fake host runner began.
+struct FakeStop<'a> {
+    /// The fake host.
+    host: &'a FakeHost,
+    /// What it stops.
+    stop: HostStop<'a>,
+    /// The pid of the app, or else of its keeper.
+    pid: u32,
+    /// The `app/process` that it stops.
+    name: String,
+    /// How many looks found the stop held.
+    looks: u32,
+}
+
+impl HostStopping for FakeStop<'_> {
+    fn look(&mut self) -> Result<Option<HostStopped>, PhaseError> {
+        let mut state = self.host.state.borrow_mut();
+        if let Some(other) = state.stop_held_until.get(&self.name)
+            && !state.stops.contains(other)
+        {
+            self.looks += 1;
+            assert!(
+                self.looks < 100,
+                "{} waits for the stop of {other}, which never began",
+                self.name
+            );
+            return Ok(None);
+        }
+        event(format!("host stopped {}", self.name));
+        let (pid, name) = (self.pid, &self.name);
+        if state.not_ours.contains(name) {
+            return Ok(Some(HostStopped::NotOurs));
+        }
+        if state.unstoppable.contains(name) {
+            return Ok(Some(HostStopped::Unstoppable { group: pid }));
+        }
+        if state.unverified.contains(name) {
+            return Ok(Some(HostStopped::GroupUnverified { group: pid }));
+        }
+        let mut any = false;
+        for host in [self.stop.keeper, self.stop.app].into_iter().flatten() {
+            any |= state.alive.remove(&host.pid);
+            state
+                .listeners
+                .retain(|_, holder| !matches!(holder, Listener::Held(pid) if *pid == host.pid));
+        }
+        Ok(Some(if any {
+            HostStopped::Stopped
+        } else {
+            HostStopped::AlreadyGone
+        }))
     }
 }
 
