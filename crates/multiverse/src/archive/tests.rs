@@ -31,6 +31,7 @@ mod host;
 mod killed;
 mod not_restored;
 mod retiring;
+mod same_second;
 mod started;
 mod test_output;
 

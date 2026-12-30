@@ -7,7 +7,7 @@
 # crates/mxv checks.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.9.5", commit = "1c53251cd75284f4e2da3444e0b567f230724d30" }
+standards = { version = "0.9.6", commit = "cae9cdde6160c7d8b184c121843ea23895b1fe9d" }
 
 # crates/mxv/Cargo.toml names crumbkit, crumbkit-skills and
 # crumbkit-usage, crates/multiverse/Cargo.toml and crates/phase/Cargo.toml

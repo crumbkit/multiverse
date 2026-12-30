@@ -101,7 +101,7 @@ pub(in crate::git) fn wip_trees(
     }
     // A checkout without an index file has nothing staged.
     if own.is_file() {
-        crate::store::copy_file(&own, index, 0o600)?;
+        crate::store::copy_index(&own, index)?;
     }
     // A repository inside the checkout that git does not track would be
     // added as a commit id without its files. The archive refuses it, and

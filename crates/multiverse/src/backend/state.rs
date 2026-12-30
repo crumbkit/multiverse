@@ -259,6 +259,9 @@ pub struct OriginHeads {
     pub default: Option<String>,
     /// Each branch's name, without `refs/heads/`, and the id of its commit.
     pub branches: Vec<(String, String)>,
+    /// Each tag's name, without `refs/tags/`, and the id of the object that it
+    /// names, which is the tag object of an annotated tag.
+    pub tags: Vec<(String, String)>,
     /// The id of the commit at the head of the pull request that the caller
     /// asked about, or `None` when the origin listed no such pull request.
     pub pull_request: Option<String>,

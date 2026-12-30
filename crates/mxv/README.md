@@ -206,7 +206,11 @@ fetches up to four different mirrors at the same time, each under its own lock,
 and then takes each lock again to clone, one repository after another. When
 several fetches fail, it reports the first of them in the order that you gave.
 Another `mxv new` of the same origin waits up to 150 seconds for the lock, which covers a whole fetch,
-and then fails with `mxv::mirror::locked`. A fetch that fails, such as one
+and then fails with `mxv::mirror::locked`. While it waits, it lists the origin's
+branches and tags itself, for up to 10 seconds. It then skips its own fetch when the
+mirror holds exactly the listed branches and tags, its `HEAD` names the default
+branch, and it records the address that you chose. Otherwise, also when the
+listing fails, it fetches the mirror. A fetch that fails, such as one
 whose credentials the origin refuses or one on a machine that is offline,
 fails with `mxv::mirror::fetch_failed` and leaves no workspace behind. A
 fetch from an SSH origin that ssh refuses fails at once with its own code:
@@ -265,7 +269,8 @@ names an origin, also when a directory has its name. mxv asks the origin for its
 default branch with
 `git ls-remote --symref`, fetches the mirror under its lock, and starts the
 clone from the branch that the mirror's `HEAD` then names, before it writes
-the workspace's record. The checkout's folder is the last part of the
+the workspace's record. When the mirror names a default branch already, mxv
+asks and fetches at the same time. The checkout's folder is the last part of the
 origin's path without `.git`, unless `--as` names another, and its record
 names the mirror as its source. No repository on this machine holds the
 origin's ignored directories or `.git/info/exclude`, so mxv copies neither,

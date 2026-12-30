@@ -27,6 +27,9 @@ mod committed;
 mod create;
 mod disposable_set;
 mod existing;
+mod fetching;
+#[cfg(test)]
+mod fetching_tests;
 #[cfg(test)]
 mod host_tests;
 mod leftover;
@@ -113,7 +116,8 @@ pub struct Workspaces<B> {
 }
 
 /// How long `create` waits for another command to finish with a mirror: a
-/// whole fetch and a clone without files, which is what the lock covers.
+/// whole fetch and a clone without files, which is what the lock covers, and up
+/// to 10 seconds in which that command ends its listing of the origin.
 pub const MIRROR_WAIT: Duration = FETCH_DEADLINE.saturating_add(LOCAL_DEADLINE);
 
 /// Whether something is at `path`, without following a symbolic link.
