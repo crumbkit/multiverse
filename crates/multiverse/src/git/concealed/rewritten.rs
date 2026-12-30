@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::unchanged::{Endings, rules_of, unchanged_candidates};
-use super::{git_dir, listed_paths, uncommitted_paths};
+use super::{listed_paths, uncommitted_paths};
 use crate::backend::Rewritten;
 use crate::error::Error;
 use crate::git::archive::index_file;
@@ -311,8 +311,8 @@ fn write_again(checkout: &Path, paths: &[String], scratch: &Path) -> Result<Path
     Ok(out)
 }
 
-/// Returns the attribute rules of the clone's own `info/attributes`, without
-/// its comments, which no other clone has.
-pub(super) fn attribute_rules(checkout: &Path) -> Result<Vec<String>, Error> {
-    super::clone_state::rules(&git_dir(checkout)?.join("info/attributes"))
+/// Returns the attribute rules of the own `info/attributes` of the clone whose
+/// git directory is `dir`, without its comments, which no other clone has.
+pub(super) fn attribute_rules(dir: &Path) -> Result<Vec<String>, Error> {
+    super::clone_state::rules(&dir.join("info/attributes"))
 }

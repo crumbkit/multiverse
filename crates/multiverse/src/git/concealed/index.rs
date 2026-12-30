@@ -11,6 +11,7 @@ use crate::error::Error;
 use crate::git::{
     CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_keeping, run_ok, trimmed,
 };
+use crate::overlap::both;
 use crate::store;
 
 /// The file mode that git gives a gitlink, an entry that names a commit of
@@ -143,38 +144,34 @@ pub(super) fn hidden(checkout: &Path, entries: &[IndexEntry]) -> Result<Vec<Hidd
 /// [`listing_key`].
 pub(super) fn accounted(checkout: &Path, entries: &[IndexEntry]) -> Result<HashSet<String>, Error> {
     const RAW_NAMES: &str = "core.precomposeunicode=false";
-    let untracked = run_keeping(
-        checkout,
-        [
-            "-c",
-            RAW_NAMES,
-            "ls-files",
-            "-z",
-            "-o",
-            "--exclude-standard",
-        ],
-        "ls-files",
-        CHECKOUT_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("ls-files", checkout)?;
-    let status = run_keeping(
-        checkout,
-        [
-            "-c",
-            RAW_NAMES,
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=normal",
-            "--ignored=matching",
-            "-z",
-        ],
-        "status",
-        LOCAL_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("status", checkout)?;
+    let listing = |args: &[&str], operation, deadline| {
+        let raw = ["-c", RAW_NAMES].iter().chain(args);
+        run_keeping(checkout, raw, operation, deadline, MOST_LISTING_BYTES)?.ok(operation, checkout)
+    };
+    let (untracked, status) = both(
+        || {
+            listing(
+                &["ls-files", "-z", "-o", "--exclude-standard"],
+                "ls-files",
+                CHECKOUT_DEADLINE,
+            )
+        },
+        || {
+            listing(
+                &[
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain=v1",
+                    "--untracked-files=normal",
+                    "--ignored=matching",
+                    "-z",
+                ],
+                "status",
+                LOCAL_DEADLINE,
+            )
+        },
+    );
+    let (untracked, status) = (untracked?, status?);
     let tracked = entries
         .iter()
         .filter(|entry| entry.mode != GITLINK)

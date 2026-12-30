@@ -48,7 +48,7 @@ use run::{
     run_unswayed, run_with, run_with_input, trimmed,
 };
 #[cfg(test)]
-pub(crate) use ssh::{with_env, without_config_of_the_person};
+pub(crate) use ssh::{env_of_this_thread, take_env, with_env, without_config_of_the_person};
 pub(crate) use stderr::explanation;
 use stderr::signal;
 use unpushed::origin_refs;

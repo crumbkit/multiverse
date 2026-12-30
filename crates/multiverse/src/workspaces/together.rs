@@ -34,7 +34,7 @@ const MOST_AT_ONCE: usize = 4;
 /// and its result is `None`, as is that of a number in no group. Every lower
 /// number still runs, so the first failure in the results is the one that a
 /// run of one number after another would have stopped at.
-pub(super) fn together<R: Send>(
+pub(crate) fn together<R: Send>(
     count: usize,
     groups: &[Vec<usize>],
     work: impl Fn(usize) -> R + Sync,

@@ -337,7 +337,7 @@ pub(in crate::git) fn local_names(
         hooks,
         config,
         excludes,
-        attributes: attribute_rules(checkout)?,
+        attributes: attribute_rules(&dir)?,
         worktrees: linked_worktrees(checkout)?,
         lfs_objects: holds_file(&dir.join("lfs/objects"))?,
         hides_upstream: rebuilt.hides_upstream(&entries),
