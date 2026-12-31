@@ -12,7 +12,7 @@ use super::rollback::started_from_nothing;
 use super::start_problem::Failed;
 use super::{errored, left};
 use crate::error::Error;
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, Unit};
 use crate::phase_plan::MAIN;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::record::Workspace;
@@ -166,7 +166,12 @@ impl Runs {
             stopped: started_from_nothing(report)
                 .into_iter()
                 .map(|target| target.app.to_string())
-                .filter(|name| manifest.unit(name).is_some())
+                .filter(|name| match manifest.unit(name) {
+                    // A oneshot ran to its end before phase stopped the rest.
+                    Some(Unit::Process(process)) => !process.oneshot,
+                    Some(Unit::Container(_)) => true,
+                    None => false,
+                })
                 .collect(),
         })
     }

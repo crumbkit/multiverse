@@ -2246,11 +2246,12 @@ mxv: web did not start. worker runs, and `mxv down --workspace triage worker` st
 ```
 
 The last line names each other unit that the command was to start and that is
-down now. `web did not start` says that mxv never started it, and after
-`mxv restart` the line says `web did not restart`. `web was stopped again` says
-that mxv started it and stopped it once `api` had failed. After a failed
-`mxv restart`, such a unit may have run before the command. When a process group
-is left that mxv may not stop, the line names no `mxv down`.
+down now, except a `oneshot` that ran to its end. `web did not start` says that
+mxv never started it, and after `mxv restart` the line says `web did not
+restart`. `web was stopped again` says that mxv started it and stopped it once
+`api` had failed. After a failed `mxv restart`, such a unit may have run before
+the command. When a process group is left that mxv may not stop, the line names
+no `mxv down`.
 
 mxv quotes at most the last five lines that are not blank, and only lines that
 reached the log in this start. A process that an older run of the unit left
