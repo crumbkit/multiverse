@@ -27,7 +27,7 @@ mod stopped;
 mod tests;
 
 pub(crate) use add::{NamedBy, add, add_with_warnings};
-pub(crate) use list::{list, show};
+pub(crate) use list::{default_rows, finish_list, show};
 pub(crate) use new::new;
 pub use password_note::password_note;
 pub(crate) use remove::remove;

@@ -383,9 +383,10 @@ mxv reads the file strictly. Any other key, a value of another type, a
 relative path or text that is not TOML fails with `mxv::config::invalid`,
 whose fields name the file and the line.
 
-`mxv new` and `mxv show` print the root they used in `root`, and where it came
-from in `root_source`: `env`, `config` or `default`. Each record keeps its
-workspace's own directory, so changing the root later moves no workspace,
+`mxv show` prints the root it used in `root`, and where it came from in
+`root_source`: `env`, `config` or `default`. `mxv new` prints both with `--long`
+or `--json`. Each record keeps its workspace's own directory, so changing the
+root later moves no workspace,
 and `show`, `cd` and `remove` still find each workspace where it was created.
 
 ## Records
@@ -421,11 +422,20 @@ row names the record without `.json` and says what is wrong in `problem`.
 `mxv list` also marks a workspace whose checkout directories are all gone,
 unless the directory that holds the workspace is gone too, as on a disk that
 is not mounted, and an archive that stopped before it finished. Each broken row comes
-first, and its `repair` column names the command that fixes it, such as
-`mxv remove NAME` or `mxv archive --workspace NAME`. A record that mxv cannot read
-has no command, because mxv never deletes what it cannot read, so its
-`repair` says to move the file aside by hand. When any row has a problem,
+first, and a `Next:` line under the table names the command that fixes it, such
+as `mxv remove NAME` or `mxv archive --workspace NAME`. `--long` and `--json`
+give the same command in the row's `repair`. A record that mxv cannot read
+has no command, because mxv never deletes what it cannot read, so the `Next:`
+line says to move the file aside by hand. When any row has a problem,
 the run exits with 1.
+
+The text names the folder that holds most of the workspaces once, above the
+table, such as `Each workspace is at /home/sam/mxv/<NAME>.` The `PATH` column
+then shows only a workspace that is somewhere else, or `unknown` for a record
+that mxv cannot read. The `BRANCH` column shows only when a branch differs from
+its workspace's name. When the text leaves workspaces out, it says `Each
+workspace below` instead, because one that it leaves out may be somewhere else.
+`--json`, `--fields` and `--long` give the path and the branch of every row.
 
 ## Lifecycle
 
@@ -490,10 +500,11 @@ stopped restore made.
 ### Problems and their repairs
 
 `mxv list` and `mxv list --archived` show a record that a stopped command
-left in the middle of the diagram as a row with a `problem` and a `repair`.
+left in the middle of the diagram as a row with a `problem`, and `--long` and
+`--json` add its `repair`.
 Under the rows, a `Next:` line for each of them gives the command to run, and
 `--json` holds the same steps in `next`. `mxv status` gives the steps of its
-workspace. The command of the `repair` column is one of them. Where that
+workspace. The command of `repair` is one of them. Where that
 command can delete something that a person may need, a step with `--dry-run`
 comes first, and the step after it says that a person takes it and what the
 command deletes. A step says to put a repository or a mirror back first when the
@@ -3435,9 +3446,9 @@ always read and write the copy. The set-user, set-group and sticky bits are
 left out. Text from something other than a regular file, such as a pipe at
 `/dev/stdin`, gets the bits that your umask gives a new file.
 
-The result's `manifest_from` names the file that `new` copied, and
-`manifest` says which manifest the workspace reads. A dry run reports the
-same and writes nothing.
+The result's `manifest_from` names the file that `new` copied. With `--long` or
+`--json`, `manifest` says which manifest the workspace reads. A dry run reports
+the same and writes nothing.
 
 Every command afterwards reads exactly one manifest, from the first file
 that exists:
@@ -5083,7 +5094,8 @@ with `/` and have a literal last name, as the disposable globs of
 checkout's own sources writes it, and a glob that names `target` fails as
 invalid. mxv clones only a directory that `git status` reports as ignored
 as a whole, that is not a symbolic link, and whose place in the checkout is
-empty. `new` prints the cloned directories in `cloned`.
+empty. With `--long` or `--json`, `new` prints the cloned directories in
+`cloned`.
 
 A clone stays inside the checkout and out of its commits. mxv leaves a
 directory out in these cases, and `clone_warning` names each one:
@@ -5096,8 +5108,8 @@ directory out in these cases, and `clone_warning` names each one:
 - The checkout ignores what is in the directory and not the directory itself,
   and the directory holds a `.gitignore`, which could change that.
 
-The other directories are still cloned. A dry run has no checkout to ask, so it
-lists such a directory in `cloned`.
+The other directories are still cloned. A dry run has no checkout to ask, so
+its `cloned` also lists such a directory.
 
 A clone copies symbolic links as they are. An absolute link inside a
 cloned `node_modules/`, such as one that a package manager wrote for a

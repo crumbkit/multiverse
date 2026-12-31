@@ -15,6 +15,14 @@ workspace may need to act on.
   meets or that no variable binds. `--json` still holds the empty list or null.
 - At a terminal that allows colour, mxv prints the problem of a row and the
   `error:` label of a failure in bold red, and the commands to run next in bold.
+- The text of `mxv list` names the folder that holds the workspaces once, above
+  the table. `PATH` shows only a workspace that is somewhere else, and `BRANCH`
+  shows only when a branch differs from its workspace's name. `PORTS` and
+  `REPAIR` print with `--long`, and the steps under the table give each repair.
+  `--json` stays the same.
+- The text of `mxv new` and `mxv add` prints the name, the branch and the path,
+  and any warning. The other columns, such as `ROOT` and `CLONED`, print with
+  `--long`. `--json` stays the same.
 - mxv builds on starmap 0.5.0 and deadband 0.7.1. Its commands, its `--json`
   documents, its 1Password prompts and its wait for a place from deadband stay
   the same.

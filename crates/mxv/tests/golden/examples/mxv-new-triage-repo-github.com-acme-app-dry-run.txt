@@ -1,2 +1,2 @@
-NAME    BRANCH  PATH                    ROOT             ROOT_SOURCE  MANIFEST
-triage  triage  /home/agent/mxv/triage  /home/agent/mxv  config       none
+NAME    BRANCH  PATH
+triage  triage  /home/agent/mxv/triage
