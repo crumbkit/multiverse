@@ -906,6 +906,25 @@ fn the_question_of_remove_shows_each_path_it_deletes_without_a_raw_control_or_fo
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 
+/// The headings of the question of an archive that has a warning and stops no
+/// unit.
+const HEADINGS: [&str; 3] = [
+    "Deletes for good",
+    "Warnings",
+    "Keeps, and `mxv restore triage` puts back",
+];
+
+/// Returns each heading of `question`: each line that is not indented, but for
+/// the first and the last, which ask.
+fn headings(question: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = question
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("  "))
+        .collect();
+    lines.pop();
+    lines.split_off(1)
+}
+
 #[test]
 fn the_question_of_archive_shows_each_path_it_deletes_without_a_raw_control_or_format_character() {
     let setup = Setup::new();
@@ -914,7 +933,7 @@ fn the_question_of_archive_shows_each_path_it_deletes_without_a_raw_control_or_f
     let question = setup.question(&["archive", "-w", "triage"]);
 
     assert_escaped(&question);
-    assert_eq!(question.lines().count(), 2, "{question:?}");
+    assert_eq!(headings(&question), HEADINGS, "{question:?}");
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 
@@ -928,10 +947,16 @@ fn the_question_of_archive_with_force_shows_what_it_loses_and_its_warnings_escap
 
     let question = setup.question(&["archive", "-w", "triage", "--force"]);
 
-    let (_, loses) = question.split_once(" It loses ").unwrap();
+    let loses = question
+        .lines()
+        .find(|line| line.ends_with(", which the archive cannot keep"))
+        .unwrap();
     assert_escaped(loses);
-    assert!(loses.contains("no\\u{200b}tes\\u{1b}[2K"), "{loses:?}");
-    assert_eq!(question.lines().count(), 2, "{question:?}");
+    assert!(
+        question.contains("no\\u{200b}tes\\u{1b}[2K"),
+        "{question:?}"
+    );
+    assert_eq!(headings(&question), HEADINGS, "{question:?}");
 }
 
 #[test]

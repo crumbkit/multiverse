@@ -4294,9 +4294,32 @@ them instead. With `--delete-volumes`, the question of an archive names the
 docker volumes that it deletes, whether the archive is new or an unfinished
 one that a second run finishes.
 
-The question of an archive ends with what a yes does, such as "A yes archives
-the workspace triage and deletes 14 paths that only a mxv.toml declares
-disposable. Archive it?", so a long list never moves the name off the screen.
+The question of an archive has a group of lines for each kind of thing that it
+does, and leaves out a group that would be empty:
+
+```text
+Archive the workspace triage and delete "/Users/sam/mxv/triage"?
+
+Deletes for good
+  the docker volumes "phase-3f9a.data" and "phase-3f9a.search", with their data
+  "app: fixtures", which only the repository's mxv.toml declares disposable
+
+Stops
+  api, web
+
+Keeps, and `mxv restore triage` puts back
+  each checkout's commit
+  the uncommitted work of "app"
+  2 ignored files of "app", in a private file that only you can read
+```
+
+"Deletes for good" also names what `--force` loses. The warnings follow it in a
+group of their own, because most of them name something that a restore does not
+bring back as it was.
+
+The question ends with what a yes does, such as "A yes archives the workspace
+triage and deletes 14 paths that only a mxv.toml declares disposable. Archive
+it?", so a long list never moves the name off the screen.
 The questions of `mxv remove NAME` and `mxv clean` end in the same way. That of
 `mxv clean` gives the number of workspaces when there are several, and does
 not count a path that the archive of a workspace keeps.

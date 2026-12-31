@@ -482,7 +482,7 @@ fn archive_failures_give_their_code_exit_steps_and_fields() {
     assert_eq!(text, ARCHIVE_FAILURES, "\n{text}");
 }
 
-fn names(names: &[&str]) -> Vec<String> {
+pub(super) fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| owned(name)).collect()
 }
 

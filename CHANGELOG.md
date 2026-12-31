@@ -29,6 +29,9 @@ workspace may need to act on.
   variables and the sandbox state print with `--long`. `mxv status` gives the
   `mxv logs` command for each unit that exited with a problem. `--json` stays
   the same.
+- The question of `mxv archive` groups what the archive does: what it deletes for
+  good, its warnings, the units that it stops, and what `mxv restore` puts back.
+  mxv asks in the same cases as before.
 - mxv builds on starmap 0.5.0 and deadband 0.7.1. Its commands, its `--json`
   documents, its 1Password prompts and its wait for a place from deadband stay
   the same.
