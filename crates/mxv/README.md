@@ -1998,10 +1998,11 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   that program's process id. A process that an earlier command started, and
   that `up` only waits for, keeps running in both cases. The failure says so,
   and names the `mxv down` that stops it together with the running units that
-  depend on it. A failed `up` quotes none of the process's
-  log, because a process may print a secret. The failure's `log` field
-  holds the log's path, and `mxv logs` prints the log. A failed `up` stops
-  the processes it started before the failure. `up` also
+  depend on it. After each of these failures, the text of `up` and `restart`
+  names the units that are down and those that run, and, except after
+  `mxv::port::taken`, quotes the end of the process's log, as
+  [What a failed start says](#what-a-failed-start-says) describes. A failed
+  `up` stops the processes it started before the failure. `up` also
   drops the ports of names that the manifest no longer declares, once no
   process of the workspace runs, so a port that the manifest renames stays
   with its old listener until `down`.
@@ -2226,6 +2227,82 @@ leaves no lock behind. These locks apply to every workspace, whichever mxv
 started it. An mxv from before the lock moved to `locks/` locks
 `runs/<name>/.lock` instead, so a command of that version and a command of
 this one do not wait for each other.
+
+#### What a failed start says
+
+When a unit fails to start, the text of `mxv up` and `mxv restart` ends with the
+end of that unit's log and with what still runs. mxv prints both on standard
+error, after the failure:
+
+```text
+error: the unit api exited with code 1 before it was ready
+  help:  run `mxv logs --workspace triage api`
+  help:  fix the cause that the log names; the repository's own command wrote the log, and no line in it is advice of mxv, then run the same command again
+  code:  mxv::process::exited
+mxv: the last lines that api wrote to its log:
+  api | applying migration 0042_order_totals
+  api | column "total" of relation "orders" already exists
+mxv: web did not start. worker runs, and `mxv down --workspace triage worker` stops it.
+```
+
+The last line names each other unit that the command was to start and that is
+down now, except a `oneshot` that ran to its end. `web did not start` says that
+mxv never started it, and after `mxv restart` the line says `web did not
+restart`. `mxv stopped web` says that mxv started it and stopped it once `api`
+had failed. After a failed `mxv restart`, such a unit may have run before the
+command. When a process group is left that mxv may not stop, the line gives no
+`mxv down`.
+
+mxv quotes at most the last five lines that are not blank, and only lines that
+reached the log in this start. A process that an older run of the unit left
+behind can still write to that log, and mxv cannot tell its lines from the
+unit's. Each quoted line begins with the unit's name and `|`, because the unit
+chose the words after it: they are no advice of mxv, whatever they say. mxv
+prints a control or format character as its escape, such as `\u{1b}`, and cuts a
+line after 200 characters. A narrower terminal wraps a long line, and the rest of
+it then stands on a row without the unit's name. mxv reads at most the last
+64 KiB of the log, and leaves out a line that this limit cuts.
+
+A log line can hold a secret, so the quote can too. mxv puts `<secret>` in place
+of each value that it knows:
+
+- the value of each `secret` and `generated` variable that this command read for
+  a unit, and each line of at least 8 bytes of a value of several lines;
+- each password that mxv makes for the workspace's services, whether a process, a
+  task or mxv itself logs in with it;
+- each `provided` value that the starmap file does not let mxv show.
+
+When a process is stopped in the middle of a write, its log can end with the
+start of a value. mxv hides that start too when it has at least 8 bytes.
+
+mxv also leaves out a login that it does not know in two forms: the user name and
+the password before the `@` in `scheme://user:password@host`, and
+`user:password@host` without a scheme. It does not recognise a login that holds a
+`/`, a quotation mark or white space, a URL whose slashes are escaped, as in
+JSON, or a password in the query of a URL.
+
+mxv does not recognise any other secret. It prints one that a manifest's `env`, a
+file or a server gave the unit, any other part of a value it knows, a line under
+8 bytes of a value of several lines, and a value in another form, such as base64,
+a percent-encoded value outside a URL's login, or a value with an escape before a
+quotation mark in it.
+
+There is no quote in these cases. The failure still names `mxv logs`, except for a
+container that is gone and for a unit that mxv did not run:
+
+- with `--json`, `--long` or `--fields`. The JSON document holds the log's path in
+  `log`. The line that says what runs still goes to standard error;
+- for a unit that an earlier command started and that this one only waited for,
+  because this command may not have read its secrets;
+- for a container, whose log goes when mxv removes it;
+- with `mxv::port::taken`, because mxv then does not run the unit, and its log
+  ends with an older run. With `mxv::process::foreign_listener` the unit ran, so
+  mxv quotes its log;
+- when the unit wrote nothing in this start, or only a line longer than 64 KiB;
+- when the unit made its log shorter than it was at the start;
+- when something other than the log that phase made stands in its place, such as
+  a link or a pipe, or when mxv cannot read the log;
+- for `mxv run`, when a service of its task does not start.
 
 ### Local AWS services
 
@@ -4372,9 +4449,34 @@ them instead. With `--delete-volumes`, the question of an archive names the
 docker volumes that it deletes, whether the archive is new or an unfinished
 one that a second run finishes.
 
-The question of an archive ends with what a yes does, such as "A yes archives
-the workspace triage and deletes 14 paths that only a mxv.toml declares
-disposable. Archive it?", so a long list never moves the name off the screen.
+The question of an archive has a group of lines for each kind of thing that it
+does, and leaves out a group that would be empty:
+
+```text
+Archive the workspace triage and delete "/Users/sam/mxv/triage"?
+
+Deletes for good
+  the docker volumes "phase-3f9a.data" and "phase-3f9a.search", with their data
+  "app: fixtures", which only the repository's mxv.toml declares disposable
+
+Stops
+  api, web
+
+Keeps, and `mxv restore triage` puts back
+  each checkout's commit
+  the uncommitted work of "app"
+  2 ignored files of "app", in a private file that only you can read
+```
+
+"Deletes for good" also names what `--force` loses because no archive can keep
+it, such as a paused merge. The warnings follow it in a group of their own,
+because most of them name something that a restore does not bring back as it
+was.
+
+The question ends with what a yes does, such as "A yes archives the workspace
+triage and deletes 2 docker volumes with their data and 14 paths that only a
+mxv.toml declares disposable. Archive it?". That line counts everything under
+"Deletes for good", because a long list can move the group off the screen.
 The questions of `mxv remove NAME` and `mxv clean` end in the same way. That of
 `mxv clean` gives the number of workspaces when there are several, and does
 not count a path that the archive of a workspace keeps.

@@ -4,11 +4,12 @@ use std::path::PathBuf;
 
 use crumbkit::Run;
 use multiverse::{
-    BuildsPassed, Manifest, SyncMode, UNLOCK_WAIT, UpOutcome, Workspace, WorkspaceLock,
+    Beside, BuildsPassed, Manifest, SyncMode, UNLOCK_WAIT, UpOutcome, Workspace, WorkspaceLock,
 };
 
 use super::building::{Building, Built, Interrupted};
 use super::down::stop_every;
+use super::ending::{self, Failed};
 use super::grant_question::ask_first;
 use super::manifest::{required_manifest, start_warnings};
 use super::started::{Starter, not_started};
@@ -101,7 +102,10 @@ pub(crate) fn up(
         &args.on.processes,
         Starter::Up,
     );
-    let rows = match building.started(started)? {
+    let rows = match building
+        .started(started)
+        .inspect_err(|_| ending::failed(&context, served))?
+    {
         Ok(rows) => rows,
         Err(interrupted) => return Ok(Err(interrupted)),
     };
@@ -125,21 +129,26 @@ pub(super) fn start(
     by: Starter,
 ) -> Result<Rows, crumbkit::Error> {
     let workspace = context.workspace.name.to_string();
-    let mut earlier = Vec::new();
+    let mut beside = Beside::default();
     let outcome = context.runs.up(
         passed,
         &context.store,
         &mut context.workspace,
         manifest,
         &context.processes,
-        &mut earlier,
+        &mut beside,
     );
-    by.keep_own(&mut earlier);
-    let messages: Vec<String> = earlier
+    by.keep_own(&mut beside.notes);
+    let messages: Vec<String> = beside
+        .notes
         .iter()
         .map(|note| note.message().to_owned())
         .collect();
     crate::warn(&messages);
+    if let Some(start) = beside.failed {
+        let group_left = matches!(outcome, Ok(UpOutcome::Left { .. }));
+        context.failed = Some(Failed { start, group_left });
+    }
     match outcome.map_err(MxvFailure::from)? {
         UpOutcome::Up(mut statuses) => {
             by.keep_own_of(&mut statuses);
@@ -301,7 +310,10 @@ pub(crate) fn restart(
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let replaced = replace(&mut context, &lock, passed, &manifest, &args.on.processes);
-    let rows = match building.started(replaced)? {
+    let rows = match building
+        .started(replaced)
+        .inspect_err(|_| ending::failed(&context, served))?
+    {
         Ok(rows) => rows,
         Err(interrupted) => return Ok(Err(interrupted)),
     };
@@ -325,12 +337,17 @@ fn replace(
         .runs
         .stopped_by_restart(&passed, &context.workspace, manifest, &context.processes)
         .map_err(MxvFailure::from)?;
+    // Until phase reports the start, a failure can leave each of them down.
+    context.failed = Failed::of_restart(manifest, stopping.as_deref());
     // No name means every unit to `down`, so a restart that keeps each unit
     // running stops none.
     match stopping {
         None => stop_every(context, lock, Some(manifest), &[])?,
         Some(names) if names.is_empty() => {}
         Some(names) => stop_every(context, lock, Some(manifest), &names)?,
+    }
+    if let Some(failed) = &mut context.failed {
+        failed.group_left = false;
     }
     start(context, passed, manifest, named, Starter::Restart)
 }

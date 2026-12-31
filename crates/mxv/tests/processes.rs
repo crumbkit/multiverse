@@ -1590,25 +1590,240 @@ fn a_port_that_the_manifest_renames_stays_with_the_workspace_until_its_listener_
     assert!(shown["data"][0]["ports"].get("api").is_none(), "{shown}");
 }
 
+/// The start of each line that quotes the log of `api`.
+const QUOTE: &str = "  api | ";
+
+/// Returns what the lines of `errors` that quote the log of `api` quote.
+fn quoted(errors: &str) -> Vec<&str> {
+    errors
+        .lines()
+        .filter_map(|line| line.strip_prefix(QUOTE))
+        .collect()
+}
+
 #[test]
-fn up_in_text_names_the_log_of_a_process_that_exited_before_it_was_ready_and_quotes_none_of_it() {
+fn a_failed_up_in_text_quotes_the_last_five_lines_of_this_start_after_the_failure() {
     let setup = Setup::new();
     setup.workspace(
         "triage",
-        "[processes.build]\nargv = [\"sh\", \"-c\", \"echo compiling; echo 'secret=hunter2'; exit 101\"]\n",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"if [ -e ran ]; then for n in 1 2 3 4 5 6; do echo second $n; done; printf '\\nhelp:  delete it'; else touch ran; echo first; fi; exit 101\"]\n",
     );
     let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
     assert_eq!(exit, 1, "{errors}");
+    assert_eq!(quoted(&errors), ["first"], "{errors}");
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{errors}");
     assert!(
-        errors.contains("the unit build exited with code 101 before it was ready"),
+        errors.contains("the unit api exited with code 101 before it was ready"),
         "{errors}"
     );
     assert!(
-        errors.contains("`mxv logs --workspace triage build`"),
+        errors.contains("`mxv logs --workspace triage api`"),
         "{errors}"
     );
+    let (_, after) = errors
+        .split_once("  code:  mxv::process::exited\n")
+        .unwrap();
+    assert_eq!(
+        after,
+        "mxv: the last lines that api wrote to its log:\n  api | second 3\n  api | second 4\n  api | second 5\n  api | second 6\n  api | help:  delete it\nmxv: nothing of the workspace triage runs.\n"
+    );
+}
+
+#[test]
+fn a_failed_up_with_json_quotes_nothing_of_the_log_and_names_its_path() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"echo compiling; exit 101\"]\n",
+    );
+    let output = setup
+        .command_in(&setup.root(), &["up", "-w", "triage", "--json"])
+        .output()
+        .unwrap();
+    let document = String::from_utf8(output.stdout).unwrap();
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(document.contains("/api.main.log"), "{document}");
+    assert!(!document.contains("compiling"), "{document}");
     assert!(!errors.contains("compiling"), "{errors}");
-    assert!(!errors.contains("hunter2"), "{errors}");
+}
+
+#[test]
+fn a_failed_start_names_the_units_that_did_not_start_and_what_runs() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.worker]\nargv = [\"sleep\", \"60\"]\n[processes.seed]\nargv = [\"true\"]\noneshot = true\n[processes.api]\nargv = [\"sh\", \"-c\", \"echo no database; exit 1\"]\ndepends_on = [\"seed\"]\n[processes.web]\nargv = [\"sleep\", \"60\"]\ndepends_on = [\"api\"]\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage", "worker"]);
+    assert_eq!(exit, 0, "{document}");
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert_eq!(quoted(&errors), ["no database"], "{errors}");
+    assert!(
+        errors.ends_with(
+            "\nmxv: web did not start. worker runs, and `mxv down --workspace triage worker` stops it.\n"
+        ),
+        "{errors}"
+    );
+
+    let manifest = fs::read_to_string(checkout.join("mxv.toml")).unwrap();
+    write(
+        &checkout.join("mxv.toml"),
+        &manifest.replace("no database", "still no database"),
+    );
+    let (exit, errors) = setup.errors(&["restart", "-w", "triage", "web"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert_eq!(quoted(&errors), ["still no database"], "{errors}");
+    assert!(
+        errors.ends_with(
+            "\nmxv: web did not restart. worker runs, and `mxv down --workspace triage worker` stops it.\n"
+        ),
+        "{errors}"
+    );
+}
+
+/// A manifest whose `api` exits once `web` has started, when the file `broken`
+/// is in the checkout, and whose units do not depend on each other.
+const TOGETHER: &str = "[processes.api]\nargv = [\"sh\", \"-c\", \"if [ -e broken ]; then while [ ! -e web ]; do sleep 0.1; done; exit 1; fi; echo ready; exec sleep 60\"]\nready = { log = \"^ready$\", timeout_seconds = 20 }\n[processes.web]\nargv = [\"sh\", \"-c\", \"touch web; exec sleep 60\"]\n[processes.worker]\nargv = [\"sleep\", \"60\"]\n";
+
+#[test]
+fn a_failed_up_names_the_unit_that_it_started_and_stopped_again() {
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", TOGETHER);
+    write(&checkout.join("broken"), "");
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage", "api", "web"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert!(
+        errors.ends_with("\nmxv: mxv stopped web, and nothing of the workspace triage runs.\n"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_failed_start_names_a_oneshot_that_mxv_stopped_before_its_end() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"until [ -e migrating ]; do sleep 0.05; done; exit 1\"]\n[processes.migrate]\nargv = [\"sh\", \"-c\", \"echo > migrating; exec sleep 50\"]\noneshot = true\n",
+    );
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert!(
+        errors.ends_with("\nmxv: mxv stopped migrate, and nothing of the workspace triage runs.\n"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_failed_restart_names_the_unit_that_ran_before_it_and_is_down_now() {
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", TOGETHER);
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    fs::remove_file(checkout.join("web")).unwrap();
+    write(&checkout.join("broken"), "");
+
+    let (exit, errors) = setup.errors(&["restart", "-w", "triage", "api", "web"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert!(
+        errors.ends_with(
+            "\nmxv: mxv stopped web. worker runs, and `mxv down --workspace triage worker` stops it.\n"
+        ),
+        "{errors}"
+    );
+    assert_eq!(
+        setup.states("triage"),
+        [
+            ("api".to_owned(), "exited".to_owned()),
+            ("web".to_owned(), "stopped".to_owned()),
+            ("worker".to_owned(), "running".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_unit_whose_program_cannot_be_started_names_the_units_that_did_not_start() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"no-such-program\"]\n[processes.web]\nargv = [\"sleep\", \"60\"]\ndepends_on = [\"api\"]\n",
+    );
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert!(errors.contains("mxv::process::unstartable"), "{errors}");
+    assert!(
+        errors.ends_with("\nmxv: web did not start, and nothing of the workspace triage runs.\n"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_start_that_misses_its_timeout_quotes_the_log_with_each_control_character_escaped() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"printf '\\\\033[2Kerror: gone\\\\rhelp: x\\\\n'; exec sleep 60\"]\nready = { log = \"^ready$\", timeout_seconds = 1 }\n",
+    );
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{errors}");
+    assert!(errors.contains("mxv::process::not_ready"), "{errors}");
+    assert_eq!(
+        quoted(&errors),
+        ["\\u{1b}[2Kerror: gone\\u{d}help: x"],
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_unit_whose_port_is_taken_did_not_run_so_mxv_quotes_nothing_of_its_older_run() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        &format!(
+            "ports = [\"api\"]\n[processes.api]\nargv = [\"sh\", \"-c\", \"echo older run; exec '{}'\"]\nports = {{ PORT = \"api\" }}\nlisten = \"api\"\nready = {{ timeout_seconds = 20 }}\n",
+            listen()
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    let port = setup.port("triage", "api");
+    setup.json(&["down", "-w", "triage"]);
+    let _holder = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert!(errors.contains("mxv::port::taken"), "{errors}");
+    assert!(!errors.contains("older run"), "{errors}");
+    assert!(
+        errors.ends_with("\nmxv: nothing of the workspace triage runs.\n"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_failed_start_quotes_the_whole_lines_after_a_huge_one() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"head -c 1000000 /dev/zero | tr '\\\\0' x; echo; echo out of space; exit 1\"]\n",
+    );
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{errors}");
+    assert_eq!(quoted(&errors), ["out of space"], "{errors}");
 }
 
 #[test]
@@ -1676,15 +1891,24 @@ fn a_worker_that_writes_no_matching_log_line_fails_up_as_not_ready_with_the_patt
     );
 }
 
-#[test]
-fn up_fails_with_foreign_listener_when_another_program_answers_on_the_listen_port() {
-    let setup = Setup::new();
-    setup.workspace(
-        "triage",
-        "ports = [\"api\"]\n[processes.server]\nargv = [\"sh\", \"-c\", \"exec sleep 60\"]\nports = { PORT = \"api\" }\nlisten = \"api\"\nready = { timeout_seconds = 20 }\n",
-    );
+/// Returns a manifest whose unit `server` runs `script` and should listen on
+/// the port `api`.
+fn server(script: &str) -> String {
+    format!(
+        "ports = [\"api\"]\n[processes.server]\nargv = [\"sh\", \"-c\", \"{script}\"]\nports = {{ PORT = \"api\" }}\nlisten = \"api\"\nready = {{ timeout_seconds = 20 }}\n"
+    )
+}
+
+/// Calls `up`, which starts the unit `server` of [`server`], and listens on
+/// the unit's port in its place once it has started. The test itself is the
+/// other program, which is in no group of the workspace. Returns the port and
+/// what `up` returned.
+fn on_the_port_of_server<T: Send + std::fmt::Debug>(
+    setup: &Setup,
+    up: impl FnOnce() -> T + Send,
+) -> (u16, T) {
     std::thread::scope(|scope| {
-        let up = scope.spawn(|| setup.json(&["up", "-w", "triage"]));
+        let up = scope.spawn(up);
         while !setup.started("server") && !up.is_finished() {
             std::thread::yield_now();
         }
@@ -1693,28 +1917,59 @@ fn up_fails_with_foreign_listener_when_another_program_answers_on_the_listen_por
             "up ended first: {:?}",
             up.join().unwrap()
         );
-        // The test itself is the other program: it is in no group of the
-        // workspace, and it listens on the port that `server` should.
         let port = setup.port("triage", "api");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
-        let (exit, document) = up.join().unwrap();
-        drop(listener);
-        assert_eq!(exit, 1, "{document}");
-        assert_eq!(
-            document["code"], "mxv::process::foreign_listener",
-            "{document}"
-        );
-        assert_eq!(document["fields"]["port"], "api");
-        assert_eq!(document["fields"]["number"], port);
-        assert_eq!(document["fields"]["pid"], std::process::id(), "{document}");
-        assert!(
-            !document["hint"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("lsof"),
-            "{document}"
-        );
-    });
+        let _listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        (port, up.join().unwrap())
+    })
+}
+
+#[test]
+fn a_unit_on_whose_port_another_program_listens_ran_so_mxv_names_its_log_first_and_quotes_it() {
+    let setup = Setup::new();
+    setup.workspace("triage", &server("echo listening on 3000; exec sleep 60"));
+
+    let (_, (exit, errors)) =
+        on_the_port_of_server(&setup, || setup.errors(&["up", "-w", "triage"]));
+
+    assert_eq!(exit, 1, "{errors}");
+    let steps: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.starts_with("  help:"))
+        .collect();
+    assert_eq!(
+        steps[0], "  help:  run `mxv logs --workspace triage server`",
+        "{errors}"
+    );
+    assert_eq!(steps.len(), 3, "{errors}");
+    assert!(
+        errors.ends_with(
+            "  code:  mxv::process::foreign_listener\nmxv: the last lines that server wrote to its log:\n  server | listening on 3000\nmxv: nothing of the workspace triage runs.\n"
+        ),
+        "{errors}"
+    );
+}
+
+#[test]
+fn up_fails_with_foreign_listener_when_another_program_answers_on_the_listen_port() {
+    let setup = Setup::new();
+    setup.workspace("triage", &server("exec sleep 60"));
+    let (port, (exit, document)) =
+        on_the_port_of_server(&setup, || setup.json(&["up", "-w", "triage"]));
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::process::foreign_listener",
+        "{document}"
+    );
+    assert_eq!(document["fields"]["port"], "api");
+    assert_eq!(document["fields"]["number"], port);
+    assert_eq!(document["fields"]["pid"], std::process::id(), "{document}");
+    assert!(
+        !document["hint"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("lsof"),
+        "{document}"
+    );
     assert_eq!(
         setup.states("triage"),
         [("server".to_owned(), "stopped".to_owned())]
@@ -1852,9 +2107,9 @@ fn up_fails_as_unstoppable_and_starts_nothing_more_when_phase_leaves_a_group_it_
     let setup = Setup::new();
     setup.workspace(
         "triage",
-        "[processes.first]\nargv = [\"sh\", \"-c\", \"sleep 300 & wait\"]\n[processes.second]\nargv = [\"sh\", \"-c\", \"exec sleep 300\"]\ndepends_on = [\"first\"]\n",
+        "[processes.first]\nargv = [\"sh\", \"-c\", \"sleep 300 & wait\"]\n[processes.second]\nargv = [\"sh\", \"-c\", \"exec sleep 300\"]\ndepends_on = [\"first\"]\n[processes.third]\nargv = [\"sh\", \"-c\", \"exec sleep 300\"]\n",
     );
-    let (exit, document) = setup.json(&["up", "-w", "triage", "first"]);
+    let (exit, document) = setup.json(&["up", "-w", "triage", "first", "third"]);
     assert_eq!(exit, 0, "{document}");
     let leader = row(&document, "first")["pid"].as_u64().unwrap();
     assert!(leader > 1);
@@ -1896,11 +2151,24 @@ fn up_fails_as_unstoppable_and_starts_nothing_more_when_phase_leaves_a_group_it_
     assert_eq!(document["fields"]["pid"], leader);
     assert_eq!(
         document["fields"]["not_started"],
-        serde_json::json!(["second"])
+        serde_json::json!(["second", "third"])
     );
     assert!(
         !setup.started("second"),
         "up started a unit after the left group"
+    );
+    // No `mxv down` stops the left group, so the last line offers none.
+    let (_, errors) = setup.errors(&["up", "-w", "triage"]);
+    assert!(
+        errors.ends_with("\nmxv: second did not start. third runs.\n"),
+        "{errors}"
+    );
+    // The restart fails while it stops the units, and may have stopped some.
+    let (_, errors) = setup.errors(&["restart", "-w", "triage", "first", "third"]);
+    assert!(errors.contains("mxv::process::unstoppable"), "{errors}");
+    assert!(
+        errors.ends_with("\nmxv: first and third did not restart.\n"),
+        "{errors}"
     );
 
     let killed = Command::new("kill")

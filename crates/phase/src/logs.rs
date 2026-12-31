@@ -21,6 +21,9 @@ use crate::record::store::{self, RunStore};
 
 mod last;
 mod line;
+mod start;
+
+pub(crate) use start::log_of_failed_start;
 
 use last::{Ended, pass_last};
 pub use line::{LineSink, LogLine, LogNote, LogRequest, LogStream};
@@ -40,8 +43,12 @@ pub(crate) fn log_path(
     app: &AppName,
     process: &ProcessName,
 ) -> PathBuf {
-    state_dir
-        .join("logs")
+    state_dir.join(log_name(workspace, app, process))
+}
+
+/// Returns the path that [`log_path`] gives, relative to the state directory.
+fn log_name(workspace: &WorkspaceId, app: &AppName, process: &ProcessName) -> PathBuf {
+    Path::new("logs")
         .join(workspace.as_str())
         .join(format!("{app}.{process}.log"))
 }

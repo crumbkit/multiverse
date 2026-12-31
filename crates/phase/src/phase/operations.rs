@@ -17,7 +17,7 @@ use crate::record::Swept;
 use crate::record::process::System;
 use crate::record::store::RunStore;
 use crate::record::sweep::{self, Reach, Waits};
-use crate::report::Report;
+use crate::report::{AppReport, Report};
 use crate::select::Selection;
 use crate::status::Status;
 
@@ -325,6 +325,27 @@ impl Phase {
             sink,
             &System,
         )
+    }
+
+    /// Returns the end of what a host process wrote to its log in the start that
+    /// failed, so a host program can show it. `failed` is the report of its app
+    /// from the operation. The text may hold a secret that the process printed,
+    /// which the host program masks.
+    ///
+    /// It reads at most [`MOST_TAIL_BYTES`](crate::MOST_TAIL_BYTES) bytes. When
+    /// the process wrote more, it leaves out the line that this limit cuts, so
+    /// one huge line gives an empty text. It returns `None` when the operation
+    /// of the report did not start the process, for a container, for a report
+    /// that was read from JSON, and when the log cannot be read. It follows no
+    /// symbolic link and no second hard link in place of the log, and waits for
+    /// no writer of a pipe. It takes no lock.
+    #[must_use]
+    pub fn log_of_failed_start(
+        &self,
+        workspace: &WorkspaceId,
+        failed: &AppReport,
+    ) -> Option<String> {
+        crate::logs::log_of_failed_start(&self.state_dir, workspace, failed)
     }
 
     /// Stops what the run record of the workspace whose stable id is

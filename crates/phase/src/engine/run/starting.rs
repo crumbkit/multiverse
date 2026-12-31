@@ -17,9 +17,9 @@ use crate::engine::run::waiting::Waiting;
 use crate::engine::run::{Op, StopsByApp};
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
-use crate::name::ProcessName;
+use crate::name::{AppName, ProcessName};
 use crate::plan::{AppPlan, ProcessPlan};
-use crate::report::{AppOutcome, Note};
+use crate::report::{AppOutcome, Note, StartProblem, StartedBy};
 
 /// How one app's start ended.
 pub(super) enum AppStep {
@@ -220,5 +220,24 @@ impl Op<'_, '_> {
             self.stop_each(own, &mut StopsByApp::new(), &mut notes)?;
             return Ok(Some(AppStep::Done(outcome, notes)));
         }
+    }
+
+    /// Returns how many bytes the log of the host process of `app` that
+    /// `outcome` says failed held when this operation started the process. It
+    /// returns `None` when this operation did not start it, such as when its
+    /// port was taken, because the record then tells of an older run.
+    pub(super) fn log_start(&self, app: &AppName, outcome: &AppOutcome) -> Option<u64> {
+        let AppOutcome::Failed {
+            process,
+            problem,
+            started_by: StartedBy::ThisOperation,
+        } = outcome
+        else {
+            return None;
+        };
+        if matches!(problem, StartProblem::PortTaken { .. }) {
+            return None;
+        }
+        self.journal.record()?.host_pair(app, process).1?.log_start
     }
 }

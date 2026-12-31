@@ -8,11 +8,12 @@
 
 use std::fs::{self, DirBuilder, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crumbkit_durable::{LockError, Mode, PathLock, WriteStep};
+use rustix::fs::{CWD, Mode as FileMode, OFlags, openat};
 
 use crate::clock::deadline_in;
 use crate::error::PhaseError;
@@ -165,6 +166,33 @@ pub(crate) fn secure_dir(dir: &Path) -> Result<(), PhaseError> {
 )]
 pub(crate) fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
+}
+
+/// Opens the regular file `path`, relative to the state directory `state_dir`,
+/// read-only. It follows no symbolic link below `state_dir`, refuses a file
+/// that has another hard link, and its open waits for no writer of a FIFO, so
+/// it opens only a file that phase made under that name.
+///
+/// # Errors
+///
+/// Returns the error of the open, and an error of its own when something other
+/// than a regular file with one link is at `path`.
+pub(crate) fn open_unlinked(state_dir: &Path, path: &Path) -> io::Result<File> {
+    let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut dir = openat(CWD, state_dir, folder, FileMode::empty())?;
+    for name in path.parent().into_iter().flat_map(Path::components) {
+        let flags = folder | OFlags::NOFOLLOW;
+        dir = openat(&dir, name.as_os_str(), flags, FileMode::empty())?;
+    }
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = File::from(openat(&dir, name, flags, FileMode::empty())?);
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(io::Error::other("it is no regular file with one link"));
+    }
+    Ok(file)
 }
 
 /// Returns the entries of the directory at `path`, as [`fs::read_dir`]

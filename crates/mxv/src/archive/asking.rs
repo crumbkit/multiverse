@@ -1,9 +1,12 @@
 //! When `mxv archive` asks a question, and the words of each question.
 
+use std::path::PathBuf;
+
 use multiverse::{ArchivePlan, DisposableSet, WorkspaceName, in_quotes, printable};
 
 use super::result::IgnoredRow;
 use super::{and_list, counted, volumes_clause};
+use crate::calls;
 use crate::question::ending::{a_yes, declared_paths};
 
 /// Reports whether an archive of `plan`, which stops the units `running` and
@@ -31,59 +34,158 @@ pub(super) fn must_ask(plan: &ArchivePlan, running: &[String], volumes: &[String
             && volumes.is_empty())
 }
 
-/// Returns the question that an archive of `plan` asks.
+/// Returns the question that an archive of `plan` asks, which stops the units
+/// `running` and deletes the docker volumes `volumes`.
 pub(super) fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> String {
-    let workspace = &plan.removal.workspace;
-    let mut text = format!(
-        "Archive the workspace {}? It keeps each checkout's commit in a pin and deletes {}.",
-        workspace.name,
-        crate::question::seen(&workspace.path)
-    );
-    if !running.is_empty() {
-        text.push_str(&format!(" It stops {}.", running.join(", ")));
-    }
-    if !plan.removal.manifest.is_empty() {
-        text.push_str(&format!(
-            " It deletes {}, which only the repository's mxv.toml declares disposable.",
-            crate::question::listed(&plan.removal.manifest)
-        ));
-    }
-    let uncommitted: Vec<String> = plan
-        .uncommitted
-        .iter()
-        .filter(|work| !work.changes.is_empty())
-        .map(|work| in_quotes(&work.folder))
-        .collect();
-    if !uncommitted.is_empty() {
-        text.push_str(&format!(
-            " It keeps the uncommitted work of {} on pins, without a commit on any branch, and restore puts it back uncommitted.",
-            uncommitted.join(", ")
-        ));
-    }
     let ignored = IgnoredRow::planned(plan);
-    if !ignored.is_empty() {
-        let count: usize = ignored.iter().map(|row| row.paths.len()).sum();
-        let folders: Vec<String> = ignored.iter().map(|row| in_quotes(&row.folder)).collect();
-        text.push_str(&format!(
-            " It keeps {} of {} in a private file that only you can read, and restore writes them back.",
-            counted(count, "ignored file", "ignored files"),
-            and_list(&folders)
-        ));
+    let facts = Facts {
+        path: plan.removal.workspace.path.clone(),
+        // With `--force`, `lost` holds the declared paths too, which an archive
+        // could keep.
+        lost: plan
+            .lost
+            .iter()
+            .filter(|item| !plan.removal.manifest.contains(item))
+            .cloned()
+            .collect(),
+        volumes: volumes.to_vec(),
+        declared: plan.removal.manifest.clone(),
+        warnings: plan.warnings.clone(),
+        running: running.to_vec(),
+        uncommitted: plan
+            .uncommitted
+            .iter()
+            .filter(|work| !work.changes.is_empty())
+            .map(|work| work.folder.clone())
+            .collect(),
+        ignored: ignored.iter().map(|row| row.paths.len()).sum(),
+        ignoring: ignored.into_iter().map(|row| row.folder).collect(),
+    };
+    facts.question(&plan.removal.workspace.name)
+}
+
+/// What the question of an archive names.
+struct Facts {
+    /// The workspace's directory.
+    path: PathBuf,
+    /// What the archive loses with `--force` because no archive can keep it,
+    /// such as a paused merge or a repository that git does not track.
+    lost: Vec<String>,
+    /// The docker volumes that it deletes.
+    volumes: Vec<String>,
+    /// The paths that it deletes and that only a repository's `mxv.toml`
+    /// declares disposable.
+    declared: Vec<String>,
+    /// Its warnings, most of which name what a restore does not bring back as it
+    /// was.
+    warnings: Vec<String>,
+    /// The units that it stops.
+    running: Vec<String>,
+    /// The folder of each checkout whose uncommitted work it keeps.
+    uncommitted: Vec<String>,
+    /// How many ignored files it keeps.
+    ignored: usize,
+    /// The folder of each checkout that holds such a file.
+    ignoring: Vec<String>,
+}
+
+impl Facts {
+    /// Returns the question of the archive of the workspace `name`: what no
+    /// restore undoes first, and what a restore puts back last. Each line of a
+    /// group is one item, so no name in it can start a group of its own.
+    fn question(&self, name: &WorkspaceName) -> String {
+        let warnings = self.warnings.iter().map(|warning| printable(warning));
+        let stops = (!self.running.is_empty()).then(|| self.running.join(", "));
+        let keeps = format!(
+            "Keeps, and {} puts back",
+            calls::ticked(&calls::restore(name.as_str()))
+        );
+        let groups = [
+            ("Deletes for good", self.deleted()),
+            ("Warnings", warnings.collect()),
+            ("Stops", stops.into_iter().collect()),
+            (keeps.as_str(), self.kept()),
+        ];
+        let mut text = format!(
+            "Archive the workspace {name} and delete {}?\n",
+            crate::question::seen(&self.path)
+        );
+        for (heading, items) in groups.iter().filter(|(_, items)| !items.is_empty()) {
+            text.push_str(&format!("\n{heading}\n  {}\n", items.join("\n  ")));
+        }
+        let mut does = format!("archives the workspace {name}");
+        let counts = self.deleted_in_short();
+        if !counts.is_empty() {
+            does.push_str(&format!(" and deletes {}", and_list(&counts)));
+        }
+        format!("{text}\n{}", a_yes(&[does], "Archive it?"))
     }
-    if !plan.lost.is_empty() {
-        text.push_str(&format!(
-            " It loses {}.",
-            crate::question::listed(&plan.lost)
-        ));
+
+    /// Returns what the archive deletes and no restore brings back.
+    fn deleted(&self) -> Vec<String> {
+        let mut items = Vec::new();
+        if !self.lost.is_empty() {
+            let lost = all_in_quotes(&self.lost);
+            items.push(format!("{lost}, which the archive cannot keep"));
+        }
+        if !self.volumes.is_empty() {
+            let volumes = all_in_quotes(&self.volumes);
+            items.push(if self.volumes.len() == 1 {
+                format!("the docker volume {volumes}, with its data")
+            } else {
+                format!("the docker volumes {volumes}, with their data")
+            });
+        }
+        if !self.declared.is_empty() {
+            let declared = all_in_quotes(&self.declared);
+            items.push(format!(
+                "{declared}, which only the repository's mxv.toml declares disposable"
+            ));
+        }
+        items
     }
-    for warning in &plan.warnings {
-        text.push_str(&format!(" Warning: {}.", printable(warning)));
+
+    /// Returns how many things of each kind [`deleted`](Self::deleted) names,
+    /// for the last line, which stays on the screen below a long list.
+    fn deleted_in_short(&self) -> Vec<String> {
+        let mut counts = Vec::new();
+        if !self.lost.is_empty() {
+            let things = counted(self.lost.len(), "thing", "things");
+            counts.push(format!("{things} that the archive cannot keep"));
+        }
+        if !self.volumes.is_empty() {
+            counts.push(counted(
+                self.volumes.len(),
+                "docker volume with its data",
+                "docker volumes with their data",
+            ));
+        }
+        counts.extend(declared_paths(self.declared.len()));
+        counts
     }
-    text.push_str(&volumes_clause(volumes));
-    let paths = declared_paths(plan.removal.manifest.len())
-        .map_or_else(String::new, |paths| format!(" and deletes {paths}"));
-    let does = format!("archives the workspace {}{paths}", workspace.name);
-    format!("{text}\n{}", a_yes(&[does], "Archive it?"))
+
+    /// Returns what the archive keeps and a restore puts back.
+    fn kept(&self) -> Vec<String> {
+        let mut items = vec!["each checkout's commit".to_owned()];
+        if !self.uncommitted.is_empty() {
+            let folders = all_in_quotes(&self.uncommitted);
+            items.push(format!("the uncommitted work of {folders}"));
+        }
+        if self.ignored > 0 {
+            let folders = all_in_quotes(&self.ignoring);
+            items.push(format!(
+                "{} of {folders}, in a private file that only you can read",
+                counted(self.ignored, "ignored file", "ignored files")
+            ));
+        }
+        items
+    }
+}
+
+/// Returns `texts`, each in quotation marks, joined as a sentence joins them.
+fn all_in_quotes(texts: &[String]) -> String {
+    let texts: Vec<String> = texts.iter().map(in_quotes).collect();
+    and_list(&texts)
 }
 
 /// Returns the question of the finish of the archive of the workspace
@@ -91,3 +193,6 @@ pub(super) fn question(plan: &ArchivePlan, running: &[String], volumes: &[String
 pub(super) fn finish_question(name: &WorkspaceName, volumes: &[String]) -> String {
     format!("Finish the archive of {name}?{}", volumes_clause(volumes))
 }
+
+#[cfg(test)]
+mod tests;

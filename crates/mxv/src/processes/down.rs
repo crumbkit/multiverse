@@ -151,6 +151,7 @@ pub(crate) fn reclaim_stop(
         restart: false,
         now: false,
         text: false,
+        failed: None,
         approvals: Approvals::none(),
     };
     let lock = match context.lock() {

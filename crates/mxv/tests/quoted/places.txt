@@ -968,18 +968,19 @@ mxv/src/archive.rs | number | 1 | count
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
 mxv/src/archive.rs | words | 1 | rest.join(", ")
-mxv/src/archive/asking.rs | words | 1 | &volumes_clause(volumes)
 mxv/src/archive/asking.rs | words | 1 | a_yes(&[does], "Archive it?")
-mxv/src/archive/asking.rs | words | 1 | and_list(&folders)
-mxv/src/archive/asking.rs | number | 1 | counted(count, "ignored file", "ignored files")
-mxv/src/archive/asking.rs | name | 1 | name
-mxv/src/archive/asking.rs | words | 2 | paths
-mxv/src/archive/asking.rs | words | 1 | printable(warning)
-mxv/src/archive/asking.rs | name | 1 | running.join(", ")
+mxv/src/archive/asking.rs | words | 1 | and_list(&counts)
+mxv/src/archive/asking.rs | number | 1 | counted(self.ignored, "ignored file", "ignored files")
+mxv/src/archive/asking.rs | words | 1 | declared
+mxv/src/archive/asking.rs | words | 2 | folders
+mxv/src/archive/asking.rs | words | 1 | heading
+mxv/src/archive/asking.rs | words | 1 | items.join("\n ")
+mxv/src/archive/asking.rs | words | 1 | lost
+mxv/src/archive/asking.rs | name | 3 | name
 mxv/src/archive/asking.rs | words | 1 | text
-mxv/src/archive/asking.rs | words | 1 | uncommitted.join(", ")
+mxv/src/archive/asking.rs | number | 1 | things
+mxv/src/archive/asking.rs | words | 2 | volumes
 mxv/src/archive/asking.rs | words | 1 | volumes_clause(volumes)
-mxv/src/archive/asking.rs | name | 2 | workspace.name
 mxv/src/archive/delete.rs | words | 1 | failure
 mxv/src/archive/earlier.rs | name | 1 | name
 mxv/src/archive/earlier.rs | name | 1 | to
@@ -1542,11 +1543,19 @@ mxv/src/processes/before_builds.rs | words | 1 | origin(&asked.source)
 mxv/src/processes/before_builds.rs | words | 1 | spoken(*wait)
 mxv/src/processes/before_builds.rs | name | 1 | unit
 mxv/src/processes/before_builds.rs | words | 1 | when
-mxv/src/processes/ending.rs | name | 1 | joined(&names)
-mxv/src/processes/ending.rs | name | 3 | left
+mxv/src/processes/ending.rs | words | 2 | after
+mxv/src/processes/ending.rs | words | 2 | down
+mxv/src/processes/ending.rs | name | 1 | joined(&left)
+mxv/src/processes/ending.rs | name | 1 | joined(&stopped)
+mxv/src/processes/ending.rs | name | 1 | joined(names)
 mxv/src/processes/ending.rs | words | 1 | run
+mxv/src/processes/ending.rs | words | 1 | runs(&names)
+mxv/src/processes/ending.rs | value | 1 | shown
+mxv/src/processes/ending.rs | value | 1 | shown.get(..end).unwrap_or_default()
 mxv/src/processes/ending.rs | words | 1 | them
-mxv/src/processes/ending.rs | words | 2 | verb
+mxv/src/processes/ending.rs | words | 1 | verb
+mxv/src/processes/ending.rs | name | 3 | unit
+mxv/src/processes/ending.rs | words | 1 | words.join(". ")
 mxv/src/processes/ending.rs | name | 1 | workspace
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process
