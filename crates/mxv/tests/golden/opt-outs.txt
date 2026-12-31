@@ -214,9 +214,9 @@ help-budget/command: mxv proxy
   Cost: Each read of the page can cost 60 bytes more than the default, about 15 tokens.
 
 path-budget/command: mxv skills print
-  Budget: 8600 bytes, where the default is 8000 bytes.
-  Reason: An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.
-  Cost: An agent that finds and runs the command can read 600 bytes more than the default, about 150 tokens.
+  Budget: 9000 bytes, where the default is 8000 bytes.
+  Reason: An agent loads the whole mxv skill once. Its lines on reaching a workspace's services, which the owner approved word for word, and the paragraph on the lists of commands and schemas, which cargo-crumbkit writes, take it past 8,000 bytes.
+  Cost: An agent that finds and runs the command can read 1000 bytes more than the default, about 250 tokens.
 
 mxv has 20 declarations.
 

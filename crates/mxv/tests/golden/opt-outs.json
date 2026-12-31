@@ -459,15 +459,15 @@
     {
       "rule": "path-budget/command",
       "applies_to": "mxv skills print",
-      "reason": "An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.",
+      "reason": "An agent loads the whole mxv skill once. Its lines on reaching a workspace's services, which the owner approved word for word, and the paragraph on the lists of commands and schemas, which cargo-crumbkit writes, take it past 8,000 bytes.",
       "costs": [
-        "An agent that finds and runs the command can read 600 bytes more than the default, about 150 tokens."
+        "An agent that finds and runs the command can read 1000 bytes more than the default, about 250 tokens."
       ],
       "budget": {
-        "bytes": 8600,
+        "bytes": 9000,
         "default": 8000,
-        "extra_bytes": 600,
-        "extra_tokens": 150
+        "extra_bytes": 1000,
+        "extra_tokens": 250
       }
     }
   ],

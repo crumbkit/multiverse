@@ -5,7 +5,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Document, Listing};
+use crumbkit::{Document, Listing, TEXT_ROWS};
 
 use super::Listed;
 use crate::next;
@@ -23,11 +23,6 @@ pub(super) const SCREEN: Document<Listing<WorkspaceRow, String>> =
 
 /// The flags that print the rows as they are.
 const VIEW_FLAGS: [&str; 4] = ["--json", "--long", "--full", "--fields"];
-
-/// The most rows that crumbkit's text prints without a flag of
-/// [`PAGE_FLAGS`]. crumbkit 0.10.0 keeps its own constant private, and a test
-/// compares this one with the number in the help of `--limit`.
-const TEXT_ROWS: usize = 20;
 
 /// The flags that choose how many rows print.
 const PAGE_FLAGS: [&str; 2] = ["--limit", "--all"];

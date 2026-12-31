@@ -4,8 +4,12 @@ mxv is the command of [multiverse](../multiverse). It creates task
 workspaces that span several git repositories, with one clone for each
 repository.
 
-`mxv commands list --all` lists every command, and `mxv <command> --help`
-describes each one. [docs/commands.md](docs/commands.md) is the reference.
+<!-- crumbkit:generated lists -->
+`mxv commands list` prints the first 20 top-level groups with the number of commands in each, and `mxv commands list --all` prints one row for each command. `mxv commands list --all --json --full` adds each command's arguments, examples and columns. `mxv schemas list` prints the first 20 document ids, one on each line, and `mxv schemas list --all` prints every one. `mxv schemas show <ID>...` prints the JSON Schema of each.
+<!-- /crumbkit:generated lists -->
+
+`mxv <command> --help` describes a command, and
+[docs/commands.md](docs/commands.md) is the reference.
 
 mxv embeds two agent skills. [skills/mxv/SKILL.md](skills/mxv/SKILL.md)
 tells a coding agent how to work in mxv workspaces, and
