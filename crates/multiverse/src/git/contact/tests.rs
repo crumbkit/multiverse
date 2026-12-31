@@ -94,10 +94,6 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
     }
 }
 
-/// The text is what OpenSSH 10.3 and git print for made-up passwords: ssh
-/// doubles a backslash, writes a byte that is not ASCII as its number, and
-/// names the host of its own configuration. The password, or its login, is
-/// not always in the URL that mxv read.
 #[test]
 fn only_gits_own_line_about_a_reference_says_that_it_moved() {
     let moved =
@@ -117,6 +113,10 @@ fn only_gits_own_line_about_a_reference_says_that_it_moved() {
     }
 }
 
+/// The text is what OpenSSH 10.3 and git print for made-up passwords: ssh
+/// doubles a backslash, writes a byte that is not ASCII as its number, and
+/// names the host of its own configuration. The password, or its login, is
+/// not always in the URL that mxv read.
 #[test]
 fn a_failed_fetch_prints_no_part_of_a_password_whatever_git_and_ssh_print() {
     for (url, stderr) in [
