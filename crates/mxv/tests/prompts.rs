@@ -997,7 +997,11 @@ fn the_question_of_archive_with_force_names_each_loss_once_with_the_reason_that_
                 .collect()
         };
         assert_eq!(lines(declared).len(), paths, "{question}");
-        assert_eq!(question.matches("one/").count(), paths, "{question}");
+        assert_eq!(
+            question.matches("\"app: one/\"").count(),
+            paths,
+            "{question}"
+        );
         let kept_out = lines(unkept);
         assert_eq!(kept_out.len(), usize::from(nested), "{question}");
         assert!(
