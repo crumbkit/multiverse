@@ -700,7 +700,8 @@ fn production_files_where(holds: impl Fn(&str) -> bool) -> BTreeSet<String> {
 }
 
 #[test]
-fn rust_standards_toml_binds_each_rule_the_lane_job_judges_and_standards_toml_opts_out_of_proc_1() {
+fn rust_standards_toml_binds_each_rule_the_lane_job_judges_and_standards_toml_opts_out_of_proc_1_and_repo_7()
+ {
     let map = table("rust-standards.toml");
     let bound: Vec<String> = tables(&map, "binding")
         .into_iter()
