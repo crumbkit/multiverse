@@ -16,6 +16,10 @@ workspace may need to act on.
   - multiverse: `Runs::up` takes a `Beside`, which holds the notes that it took
     before and a `FailedStart` for the start that failed.
   - mxv-phase: `Phase::log_of_failed_start` is new.
+- The question of `mxv archive` groups what the archive does: what it deletes for
+  good, its warnings, the units that it stops, and what `mxv restore` puts back.
+  Its last line counts everything that goes for good. mxv asks in the same cases
+  as before.
 
 ## [0.30.0] - 2026-12-31
 

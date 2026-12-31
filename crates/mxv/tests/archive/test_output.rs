@@ -183,13 +183,15 @@ fn the_question_names_and_counts_a_declared_test_folder_and_keeps_another() {
     let prompted = Prompted::start(&setup, &[]);
     let question = unwrapped(&prompted.question);
     let expected = format!(
-        "Archive the workspace triage? It keeps each checkout's commit in a pin and deletes \"{}\". It deletes \"app: test-results/\", which only the repository's mxv.toml declares disposable. It keeps 1 ignored file of \"app\" in a private file that only you can read, and restore writes them back. Warning: ",
+        "Archive the workspace triage and delete \"{}\"?Deletes for good  \"app: test-results/\", which only the repository's mxv.toml declares disposableWarnings  ",
         setup.workspace().display()
     );
     assert!(question.contains(&expected), "{question}\n{expected}");
     let (_, rest) = question.split_once(&expected).unwrap();
     let (warning, ending) = rest.split_once("A yes ").unwrap();
     assert!(warning.contains("pre-push"), "{question}");
+    let kept = "Keeps, and `mxv restore triage` puts back  each checkout's commit  1 ignored file of \"app\", in a private file that only you can read";
+    assert!(warning.ends_with(kept), "{question}\n{kept}");
     let expected = "archives the workspace triage and deletes 1 path that only a mxv.toml declares disposable. Archive it? [y/N]";
     assert!(ending.contains(expected), "{question}\n{expected}");
     let shown = prompted.answer("y");

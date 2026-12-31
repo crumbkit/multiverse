@@ -1898,7 +1898,7 @@ fn the_question_names_each_checkout_whose_uncommitted_work_it_keeps() {
     let question = prompted.question.clone();
     prompted.answer("n");
     assert!(
-        question.contains("It keeps the uncommitted work of \"app\" on pins"),
+        question.contains("  the uncommitted work of \"app\""),
         "{question}"
     );
     assert_eq!(setup.head(), head, "a declined archive commits nothing");
@@ -1914,9 +1914,7 @@ fn the_question_names_the_ignored_files_that_the_archive_keeps() {
     let question = prompted.question.clone();
     prompted.answer("n");
     assert!(
-        question.contains(
-            "It keeps 1 ignored file of \"app\" in a private file that only you can read, and restore writes them back."
-        ),
+        question.contains("  1 ignored file of \"app\", in a private file that only you can read"),
         "{question}"
     );
     assert!(setup.checkout().join(".env").is_file());
