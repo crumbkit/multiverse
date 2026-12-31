@@ -108,7 +108,7 @@ impl fmt::Display for SourceFailure {
             ),
             Self::Replaced { dir } => write!(
                 formatter,
-                "the folder {} was replaced by another one while mxv read it, so mxv stopped",
+                "the folder {} was replaced by another one while mxv read it",
                 in_quotes(dir)
             ),
             Self::OuterUnknown { dir, .. } => write!(
@@ -193,9 +193,9 @@ fn missing(path: &Path) -> Error {
 /// prints count, because a repository can name another top directory in its
 /// configuration.
 ///
-/// The result says where to read the repository. It names a checkout by the path that
-/// the workspace gives it, and holds the git directory of the other two, so the caller
-/// looks at `given` no second time. For a folder without a repository it is git's
+/// The result says where to read the repository. It names a checkout by its path without
+/// symbolic links, and holds the git directory of the other two, so the caller looks at
+/// `given` no second time. For a folder without a repository it is git's
 /// error, with which the caller can fail.
 pub(crate) fn check(
     environment: &Environment,

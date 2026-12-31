@@ -22,7 +22,8 @@ workspace may need to act on.
     outside the workspace and name that clone. They fail with
     `mxv::repository::inside_state` for a repository in `$XDG_STATE_HOME/mxv/phase`,
     where mxv keeps the files of running processes. `mxv definition` fails with
-    `mxv::repository::replaced` when its folder is replaced while it reads.
+    `mxv::repository::replaced` when it sees that another folder took the place of
+    the one that it reads.
   - A submodule or a git worktree of a checkout that `--repo` names gives `mxv new`
     and `mxv add` its origin, default branch and exclude rules from the git directory
     that the checkout keeps.

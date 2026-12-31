@@ -353,9 +353,12 @@ one fails with `mxv::repository::outer_unknown`, whose cause names the record.
 
 mxv keeps the files of running processes in `$XDG_STATE_HOME/mxv/phase`. It reads no
 repository there, and the command fails with `mxv::repository::inside_state`. Clone
-the repository into a folder of your own and name that clone. When you move or
-replace the folder that `mxv definition` reads, the command fails with
-`mxv::repository::replaced`. Run it again once the folder stays where it is.
+the repository into a folder of your own and name that clone.
+
+When another folder takes the place of the one that `mxv definition` reads, the
+command fails. The code is `mxv::repository::replaced` when mxv itself sees the
+change, and otherwise the code of the step that failed. Run the command again once
+the folder stays where it is.
 
 ## The workspace root
 
