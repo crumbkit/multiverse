@@ -147,27 +147,11 @@ pub(super) fn stash_entries(checkout: &Path) -> Result<Vec<StashEntry>, Error> {
         .collect();
     // The reflog can be gone, and the stash still names its newest entry.
     if !entries.iter().any(|entry| entry.commit == tip) {
-        let subject = run_ok(
-            checkout,
-            [
-                "log",
-                "--no-show-signature",
-                "-1",
-                "--format=%s",
-                &tip,
-                "--",
-            ],
-            "log",
-            LOCAL_DEADLINE,
-        )?;
-        let message = trimmed(&subject);
-        entries.insert(
-            0,
-            StashEntry {
-                commit: tip,
-                message,
-            },
-        );
+        let subject = ["log", "--no-show-signature", "-1", "--format=%s"];
+        let subject = subject.into_iter().chain([tip.as_str(), "--"]);
+        let message = trimmed(&run_ok(checkout, subject, "log", LOCAL_DEADLINE)?);
+        let commit = tip;
+        entries.insert(0, StashEntry { commit, message });
     }
     Ok(entries)
 }
