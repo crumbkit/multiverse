@@ -667,3 +667,60 @@ fn a_push_address_with_a_slash_that_names_nothing_holds_no_commit() {
         assert_eq!(refused(&setup, FORCE).0, 1, "{gone}");
     }
 }
+
+/// Writes a program into the git directory of the repository at `dir`, which
+/// makes a file and then runs `then`, and returns the file and the program.
+fn with_program(dir: &Path, then: &str) -> (PathBuf, String) {
+    let (marker, program) = (dir.join(".git/ran"), dir.join(".git/program"));
+    let script = format!("#!/bin/sh\n: > '{}'\n{then}", marker.display());
+    write(&program, script);
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    (marker, program.to_str().unwrap().to_owned())
+}
+
+#[test]
+fn a_signed_commit_of_a_repository_inside_a_checkout_counts_without_a_check_of_its_signature() {
+    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let library = cloned(&setup, &checkout.join("library"));
+    let signs = "echo '[GNUPG:] SIG_CREATED ' >&2\n\
+                 echo '-----BEGIN PGP SIGNATURE-----'\n\
+                 echo '-----END PGP SIGNATURE-----'\n";
+    let (marker, program) = with_program(&library, signs);
+    for (key, value) in [
+        ("gpg.program", program.as_str()),
+        ("commit.gpgSign", "true"),
+        ("log.showSignature", "true"),
+    ] {
+        git(&library, &["config", key, value]);
+    }
+    commit(&library);
+    fs::remove_file(&marker).unwrap();
+    assert_eq!(
+        refused(&setup, FORCE),
+        (1, vec!["refs/heads/main of library".to_owned()])
+    );
+    assert!(!marker.exists(), "git checked the signature");
+    // The setting makes git check it.
+    git(&library, &["log", "-1"]);
+    assert!(marker.exists());
+}
+
+#[test]
+fn the_patches_of_a_repository_inside_a_checkout_hold_its_files_as_they_are() {
+    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let library = cloned(&setup, &checkout.join("library"));
+    let (marker, program) = with_program(&library, "cat \"$1\"\n");
+    git(&library, &["config", "diff.book.textconv", &program]);
+    fs::create_dir_all(library.join(".git/info")).unwrap();
+    write(library.join(".git/info/attributes"), "*.txt diff=book\n");
+    git(&library, &["switch", "--quiet", "--detach"]);
+    commit(&library);
+    assert_eq!(
+        refused(&setup, FORCE),
+        (1, vec!["HEAD of library".to_owned()])
+    );
+    assert!(!marker.exists(), "git converted a file");
+    // The setting makes git convert it.
+    git(&library, &["log", "-p", "-1"]);
+    assert!(marker.exists());
+}
