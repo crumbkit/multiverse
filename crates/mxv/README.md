@@ -5146,14 +5146,19 @@ under the archive's lock just before it deletes anything, and an archive that
 changed after the question stays.
 
 mxv contacts no remote for the decision. It asks the repository's mirror, which
-holds origin's branches and tags as of its last fetch; `mxv new` fetches it. An
-archive of a branch that merged therefore stays until the mirror has fetched the
-merge. A branch that was squashed into another commit and then deleted on origin
-leaves its commits only in the archive, which then never expires. In the other
-direction, commits that origin lost after the mirror's last fetch still count as
-held by origin, so their last copy can go with the archive. Origin loses them
-when somebody deletes a branch without a merge, and when somebody force-pushes
-one, such as after a rebase.
+is mxv's own copy of origin and holds origin's branches and tags as of its last
+fetch; `mxv new` fetches it, and `mxv sweep` does not. An archive of a branch
+that merged therefore stays until the mirror has fetched the merge. Its row says
+that mxv's own copy of origin does not hold the commits, so the archive can hold
+the last copy. The row says the same when origin has lost the commits. Some
+pushed work keeps the words `exists only on this machine`: a tag, a branch that
+was not checked out, the work of an archive of worktrees, and a commit that the
+clone did not know to be pushed. A branch that was squashed into another commit
+and then deleted on origin leaves its commits only in the archive, which then
+never expires. In the other direction, commits that origin lost after the
+mirror's last fetch still count as held by origin, so their last copy can go
+with the archive. Origin loses them when somebody deletes a branch without a
+merge, and when somebody force-pushes one, such as after a rebase.
 
 An archive of worktrees is compared with the remote-tracking branches of `origin`
 in your repository. A `git fetch` without `--prune` never removes a deleted branch

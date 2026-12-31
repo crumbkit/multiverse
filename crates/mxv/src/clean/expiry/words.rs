@@ -164,19 +164,44 @@ pub(super) fn broken(problem: &str) -> String {
     format!("{problem}; {} gives the next step", calls::ticked(&list))
 }
 
+/// What a row says of [`Held::PushedCommits`]. The copy is the mirror, which a
+/// sweep does not fetch. The words are true before the mirror fetches the push,
+/// and after origin lost the commits.
+const LACKED: &str =
+    "that mxv's own copy of origin does not hold, so this archive can hold the last copy";
+
+/// What the column `EXPIRES` says of them.
+const LACKS: &str = "commits that mxv's own copy of origin lacks";
+
+/// Returns the pushed commits of `held`, when it has some, and the rest.
+fn split_pushed(held: &[Held]) -> (Option<Held>, Vec<Held>) {
+    let (pushed, rest): (Vec<Held>, Vec<Held>) = held
+        .iter()
+        .partition(|held| matches!(held, Held::PushedCommits(_)));
+    (pushed.first().copied(), rest)
+}
+
 /// Returns the reason of an archive that holds `held`, such as `it holds 3
 /// commits that exist only on this machine; do not delete it unless you no
 /// longer need those commits`.
 fn holds(held: &[Held]) -> String {
-    let what: Vec<String> = held.iter().map(counted_held).collect();
-    let (exist, need) = match held {
-        [only] => one_need(*only),
+    let (pushed, here) = split_pushed(held);
+    let what: Vec<String> = here.iter().map(counted_held).collect();
+    let (exist, need) = match (held, here.as_slice()) {
+        ([only], _) => one_need(*only),
+        (_, [one]) => (one_need(*one).0, "any of them"),
         _ => ("exist", "any of them"),
     };
-    format!(
-        "it holds {} that {exist} only on this machine; do not delete it unless you no longer need {need}",
-        and_list(&what)
-    )
+    let here = format!("{} that {exist} only on this machine", and_list(&what));
+    match pushed.map(|pushed| counted_held(&pushed)) {
+        None => format!("it holds {here}; do not delete it unless you no longer need {need}"),
+        Some(pushed) if what.is_empty() => format!(
+            "it holds {pushed} {LACKED}; mxv updates that copy for the next workspace of the repository; do not delete the archive unless you no longer need {need}"
+        ),
+        Some(pushed) => format!(
+            "it holds {here}, and {pushed} {LACKED}; do not delete it unless you no longer need {need}"
+        ),
+    }
 }
 
 /// Returns the verb and the last words of the reason of an archive that holds
@@ -184,8 +209,8 @@ fn holds(held: &[Held]) -> String {
 const fn one_need(held: Held) -> (&'static str, &'static str) {
     match held {
         Held::StoppedRestore => ("exists", "what the restore made"),
-        Held::Commits(1) => ("exists", "that commit"),
-        Held::Commits(_) => ("exist", "those commits"),
+        Held::Commits(1) | Held::PushedCommits(1) => ("exists", "that commit"),
+        Held::Commits(_) | Held::PushedCommits(_) => ("exist", "those commits"),
         Held::UncommittedWork => ("exists", "that work"),
         Held::Stashes(1) => ("exists", "that stash"),
         Held::Stashes(_) => ("exist", "those stashes"),
@@ -205,7 +230,7 @@ const fn one_need(held: Held) -> (&'static str, &'static str) {
 fn counted_held(held: &Held) -> String {
     match *held {
         Held::StoppedRestore => "what a stopped restore made".to_owned(),
-        Held::Commits(count) => counted(count, "commit", "commits"),
+        Held::Commits(count) | Held::PushedCommits(count) => counted(count, "commit", "commits"),
         Held::UncommittedWork => "uncommitted work".to_owned(),
         Held::Stashes(count) => counted(count, "stash", "stashes"),
         Held::Branches(count) => counted(count, "local branch", "local branches"),
@@ -233,12 +258,14 @@ pub(super) fn never(why: &Unexpired) -> String {
             "a restore of it stopped".to_owned()
         }
         Unexpired::Holds(held) => {
-            let what: Vec<String> = held
+            let (pushed, here) = split_pushed(held);
+            let what: Vec<String> = here
                 .iter()
                 .map(|held| {
                     match held {
                         Held::StoppedRestore => "what a stopped restore made",
                         Held::Commits(_) => "local commits",
+                        Held::PushedCommits(_) => "commits",
                         Held::UncommittedWork => "uncommitted work",
                         Held::Stashes(_) => "stashes",
                         Held::Branches(_) => "local branches",
@@ -251,7 +278,11 @@ pub(super) fn never(why: &Unexpired) -> String {
                     .to_owned()
                 })
                 .collect();
-            format!("it holds {}", and_list(&what))
+            match (pushed, what.is_empty()) {
+                (None, _) => format!("it holds {}", and_list(&what)),
+                (Some(_), true) => format!("it holds {LACKS}"),
+                (Some(_), false) => format!("it holds {}, and {LACKS}", and_list(&what)),
+            }
         }
         Unexpired::HalfMoved(_) => "its move to a dated name stopped".to_owned(),
         Unexpired::UsedByWorkspace(_) => "a live workspace uses its data".to_owned(),
