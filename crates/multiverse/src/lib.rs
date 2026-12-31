@@ -79,9 +79,9 @@ pub use crate::archive::{
     path_is_free,
 };
 pub use crate::backend::{
-    Backend, Changes, Concealed, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits, Hidden,
-    INITIALIZING, KnowsOrigin, LargeFile, LinkedWorktree, Listed, ListsCheckouts, LocalNames,
-    Operation, OriginHeads, OwnSubmodules, Paused, RefHolder, Repositories, Repository,
+    Backend, Changes, Concealed, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits,
+    Hidden, INITIALIZING, KnowsOrigin, LargeFile, LinkedWorktree, Listed, ListsCheckouts,
+    LocalNames, Operation, OriginHeads, OwnSubmodules, Paused, RefHolder, Repositories, Repository,
     RepositorySearch, Rewritten, SkipsSubmodules, StashEntry, SubmoduleWork, Unread, WipCommits,
     WipTrees,
 };

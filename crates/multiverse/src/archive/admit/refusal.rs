@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::archive::admit::submodule_items;
 use crate::archive::first_few;
 use crate::archive::{Archive, UnusableReason};
-use crate::backend::{Concealed, Operation, Repositories, Unread};
+use crate::backend::{Concealed, Files, Operation, Repositories, Unread};
 
 /// How git sees a file of a checkout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,13 +45,18 @@ pub enum UnkeptKind {
     /// commits the part holds.
     Unread(Unread),
     /// Work of an initialised submodule, or of the git directory of a
-    /// submodule whose files are gone: a change, an ignored path, a stash
+    /// submodule that no folder leads to: a change, an ignored path, a stash
     /// or an unpushed commit.
     Submodule {
         /// The submodule's path, relative to the checkout.
         path: String,
         /// The work, as `git status` prints a change, or a commit.
         work: String,
+        /// What the submodule's folder holds.
+        files: Files,
+        /// A directory in which git answers for the submodule: its folder, or
+        /// its git directory when `files` is not [`Files::Present`].
+        dir: PathBuf,
     },
     /// A file of the uncommitted work that is larger than the limit.
     TooLarge {
@@ -144,8 +149,14 @@ impl fmt::Display for Unkept {
                 }
             }
             UnkeptKind::Unread(unread) => write!(formatter, "{unread}"),
-            UnkeptKind::Submodule { path, work } => {
-                write!(formatter, "the submodule {path} holds {work}")
+            UnkeptKind::Submodule {
+                path, work, files, ..
+            } => {
+                let clause = match files.clause() {
+                    "" => String::new(),
+                    clause => format!("{clause},"),
+                };
+                write!(formatter, "the submodule {path}{clause} holds {work}")
             }
             UnkeptKind::TooLarge {
                 path, bytes, most, ..
@@ -231,8 +242,17 @@ impl Unkeepable {
                 },
             );
         }
-        for (path, work) in submodule_items(checkout, found) {
-            self.push(folder, checkout, UnkeptKind::Submodule { path, work });
+        for (submodule, work) in submodule_items(checkout, found) {
+            self.push(
+                folder,
+                checkout,
+                UnkeptKind::Submodule {
+                    path: submodule.path.clone(),
+                    work,
+                    files: submodule.files,
+                    dir: submodule.dir.clone(),
+                },
+            );
         }
         for unread in &found.unread {
             self.push(folder, checkout, UnkeptKind::Unread(unread.clone()));

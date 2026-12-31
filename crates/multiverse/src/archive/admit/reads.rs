@@ -13,7 +13,7 @@
 use super::{ArchiveOptions, ArchivePlanned, NotRestored, Uncommitted, Unkeepable, unusable};
 use crate::archive::ignored::IgnoredSource;
 use crate::archive::{Archive, ArchiveId, ArchivedCheckout, Archives, UnusableReason};
-use crate::backend::Backend;
+use crate::backend::{Backend, Concealed};
 use crate::error::Error;
 use crate::overlap::both;
 use crate::record::WorkspaceKind;
@@ -123,19 +123,8 @@ impl<B: Backend> Workspaces<B> {
         );
         let concealed = concealed?;
         if kind == WorkspaceKind::Worktree
-            && let Some(submodule) =
-                concealed
-                    .submodules
-                    .first()
-                    .map(|work| &work.path)
-                    .or_else(|| {
-                        concealed
-                            .unread
-                            .iter()
-                            .find_map(|unread| unread.submodule_path())
-                    })
+            && let Some(reason) = submodule_reason(&concealed)
         {
-            let reason = UnusableReason::Submodule(submodule.clone());
             return Ok(Err(unusable(folder, reason)));
         }
         let mut standing = self.scan_checkout(
@@ -151,4 +140,20 @@ impl<B: Backend> Workspaces<B> {
             standing: Some(standing),
         }))
     }
+}
+
+/// Returns why a worktree with a submodule of `found` cannot be archived, or
+/// `None` when it has none.
+fn submodule_reason(found: &Concealed) -> Option<UnusableReason> {
+    if let Some(work) = found.submodules.first() {
+        return Some(UnusableReason::Submodule(work.path.clone()));
+    }
+    let unread = found.unread.iter();
+    let mut named = unread.filter_map(|one| Some((one, one.submodule_path()?)));
+    let (unread, path) = named.next()?;
+    Some(if unread.hides_changes() {
+        UnusableReason::UnreadSubmodule(path.clone())
+    } else {
+        UnusableReason::Submodule(path.clone())
+    })
 }

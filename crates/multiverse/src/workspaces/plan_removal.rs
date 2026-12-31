@@ -25,12 +25,23 @@ fn is_partial(checkout: &Checkout) -> Result<bool, Error> {
 /// Returns the refusal of a removal of `workspace` without leave to
 /// discard changes, whose worktree named `checkout` [`is_partial`].
 fn partial_refusal(workspace: Workspace, checkout: &str) -> RemovalPlan {
+    let change = format!(
+        "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it",
+        checkout = in_quotes(&checkout)
+    );
+    dirty(workspace, vec![change], false)
+}
+
+/// Returns the refusal of a removal of `workspace` for `changes`.
+const fn dirty(
+    workspace: Workspace,
+    changes: Vec<String>,
+    uncounted_submodule: bool,
+) -> RemovalPlan {
     RemovalPlan::Dirty {
-        changes: vec![format!(
-            "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it",
-            checkout = in_quotes(&checkout)
-        )],
         workspace,
+        changes,
+        uncounted_submodule,
     }
 }
 
@@ -199,11 +210,12 @@ impl<B: Backend> Workspaces<B> {
             disposables,
             warnings,
             manifest,
+            uncounted_submodule,
             ..
         } = sorted;
         if !allow.discard_changes {
             if !changes.is_empty() {
-                return Ok(RemovalPlan::Dirty { workspace, changes });
+                return Ok(dirty(workspace, changes, uncounted_submodule));
             }
             if !ignored.is_empty() {
                 return Ok(RemovalPlan::IgnoredFiles {
@@ -347,9 +359,10 @@ impl<B: Backend> Workspaces<B> {
             let (unseen, apart) = sort_concealed(checkout, &set, concealed);
             sorted.add_unseen(unseen);
             // The changes of such a submodule go with the checkout too.
-            let uncounted = inside.unread.iter().filter(|one| one.hides_changes());
-            let named = uncounted.map(|one| format!("{}: {one}", checkout.name));
-            sorted.changes.extend(named);
+            for one in inside.unread.iter().filter(|one| one.hides_changes()) {
+                sorted.changes.push(format!("{}: {one}", checkout.name));
+                sorted.uncounted_submodule = true;
+            }
             apart
         };
         self.warn_of_commits(checkout, allow, &inside, sorted)?;

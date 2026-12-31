@@ -9,7 +9,7 @@ use super::hidden_repository_tests::with_own_git_directory;
 use super::hidden_work_tests::{
     EVERYTHING, WORKSPACE, refusal, removed_plan_is_ready, with_library,
 };
-use crate::backend::Backend as _;
+use crate::backend::{Backend as _, Files, FindsRewritten as _};
 use crate::git::{Git, with_env};
 use crate::testing::{git, name_programs, replace_repository, write};
 use crate::workspaces::{Allow, RemovalPlan};
@@ -230,5 +230,114 @@ fn the_changes_of_a_submodule_of_a_partial_clone_fetch_nothing() {
     none_ran(&ran);
     if let Ok(changes) = changes {
         assert_eq!(changes.changed, [" M library"]);
+    }
+}
+
+/// Makes a commit on the branch `draft` of the submodule `library`, and a stash
+/// entry.
+fn commit_and_stash(checkout: &Path) {
+    let library = checkout.join("library");
+    git(&library, &["checkout", "--quiet", "-b", "draft"]);
+    git(
+        &library,
+        &["commit", "--quiet", "--allow-empty", "-m", "Mine"],
+    );
+    git(&library, &["checkout", "--quiet", "--detach", "HEAD~"]);
+    write(library.join("book.txt"), "stashed\n");
+    git(&library, &["stash", "push", "--quiet"]);
+}
+
+/// Changes what the folder of the submodule `library` holds, given the folder of the
+/// setup and the checkout.
+type Placed<'a> = dyn Fn(&Path, &Path) + 'a;
+
+/// Puts a linked worktree of another repository into the folder of the submodule
+/// `library`.
+fn link_other(root: &Path, checkout: &Path) {
+    let folder = checkout.join("library");
+    fs::remove_dir_all(&folder).unwrap();
+    git(root, &["clone", "--quiet", "library.git", "person"]);
+    let add = ["worktree", "add", "--quiet", "--detach"];
+    let folder = folder.to_str().unwrap();
+    git(&root.join("person"), &[&add[..], &[folder]].concat());
+}
+
+#[test]
+fn the_commits_that_a_checkout_keeps_for_a_submodule_are_read_where_the_checkout_keeps_them() {
+    let clone = |root: &Path, checkout: &Path| {
+        replace_repository(&checkout.join("library"), &root.join("library.git"));
+    };
+    let unnamed = |root: &Path, checkout: &Path| {
+        clone(root, checkout);
+        let kept = checkout.join(".git/modules/library");
+        git(
+            &kept,
+            &["--work-tree=.", "config", "--unset", "core.worktree"],
+        );
+    };
+    let deinit = |_: &Path, checkout: &Path| {
+        let deinit = ["submodule", "--quiet", "deinit", "--force", "library"];
+        git(checkout, &deinit);
+    };
+    let replaced = "whose folder holds another repository";
+    let places: [(&Placed<'_>, Files, &str); 4] = [
+        (&clone, Files::Replaced, replaced),
+        (&link_other, Files::Replaced, replaced),
+        (&unnamed, Files::Replaced, replaced),
+        (&deinit, Files::Gone, "whose files are gone"),
+    ];
+    for (place, files, clause) in places {
+        let (setup, checkout) = with_library();
+        let root = setup.fixture.dir.path().canonicalize().unwrap();
+        commit_and_stash(&checkout);
+        place(&root, &checkout);
+        let stash = format!("app: the submodule library, {clause}, holds 1 stash entry");
+        assert_eq!(refusal(&setup)[0], stash);
+        let RemovalPlan::Unpushed { held, .. } = plan(&setup, WORKSPACE, FORCE) else {
+            panic!("no commit stops the removal");
+        };
+        let [one] = &held[..] else {
+            panic!("{held:?}");
+        };
+        assert_eq!((one.path.as_str(), one.files), ("library", files));
+        assert_eq!(one.dir, checkout.join(".git/modules/library"));
+        let text = format!("in refs/heads/draft of the submodule library, {clause}");
+        assert!(one.texts()[0].ends_with(&text), "{:?}", one.texts());
+    }
+}
+
+#[test]
+fn the_commits_of_a_submodule_are_read_in_its_folder_when_the_folder_leads_to_them() {
+    let linked = |checkout: &Path| {
+        let library = checkout.join("library");
+        let kept = checkout.join(".git/modules/library");
+        fs::remove_dir_all(&library).unwrap();
+        let add = ["--work-tree=.", "worktree", "add", "--quiet", "--detach"];
+        git(&kept, &[&add[..], &[library.to_str().unwrap()]].concat());
+    };
+    let places: [&dyn Fn(&Path); 2] = [&|_: &Path| {}, &linked];
+    for place in places {
+        let (setup, checkout) = with_library();
+        git(
+            &checkout.join("library"),
+            &["branch", "--quiet", "--no-track", "draft"],
+        );
+        let commit = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Mine"];
+        let commit = git(&checkout.join("library"), &commit);
+        git(
+            &checkout.join("library"),
+            &["update-ref", "refs/heads/draft", commit.trim()],
+        );
+        place(&checkout);
+        let held = Git
+            .held_commits(Some(&checkout), &[], &setup.workspaces.host)
+            .unwrap();
+        let [one] = &held[..] else {
+            panic!("{held:?}");
+        };
+        assert_eq!(
+            (one.files, &one.dir),
+            (Files::Present, &checkout.join("library"))
+        );
     }
 }

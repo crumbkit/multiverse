@@ -51,6 +51,30 @@ impl fmt::Display for HeldCommit {
     }
 }
 
+/// What the folder of a submodule, or of a repository inside a checkout, holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Files {
+    /// The files of the repository, whose git directory git finds from there.
+    #[default]
+    Present,
+    /// No repository: the files are gone, and only the git directory is left.
+    Gone,
+    /// Another repository than the one whose git directory the checkout keeps.
+    Replaced,
+}
+
+impl Files {
+    /// Returns the words after the name of the submodule or the repository.
+    #[must_use]
+    pub const fn clause(self) -> &'static str {
+        match self {
+            Self::Present => "",
+            Self::Gone => ", whose files are gone",
+            Self::Replaced => ", whose folder holds another repository",
+        }
+    }
+}
+
 /// The commits that one repository of a checkout holds and no remote does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldCommits {
@@ -59,10 +83,10 @@ pub struct HeldCommits {
     /// Its path, relative to the checkout: empty for the checkout itself, and
     /// the name of a submodule whose files are gone.
     pub path: String,
-    /// Whether it is a submodule whose files are gone, so only its git
-    /// directory is left.
-    pub gone: bool,
-    /// A directory in which git answers for the repository.
+    /// What its folder holds.
+    pub files: Files,
+    /// A directory in which git answers for the repository: its folder, or its
+    /// git directory when `files` is not [`Files::Present`].
     pub dir: PathBuf,
     /// Each commit.
     pub commits: Vec<HeldCommit>,
@@ -77,15 +101,11 @@ impl HeldCommits {
     /// `1a2b3c4d5e6f in refs/heads/draft of the submodule library`.
     #[must_use]
     pub fn texts(&self) -> Vec<String> {
-        let gone = if self.gone {
-            ", whose files are gone"
-        } else {
-            ""
-        };
+        let files = self.files.clause();
         let of = match self.by {
             HeldBy::Checkout => String::new(),
-            HeldBy::Submodule => format!(" of the submodule {}{gone}", self.path),
-            HeldBy::Repository => format!(" of {}{gone}", self.path),
+            HeldBy::Submodule => format!(" of the submodule {}{files}", self.path),
+            HeldBy::Repository => format!(" of {}{files}", self.path),
         };
         let commits = self.commits.iter();
         commits.map(|commit| format!("{commit}{of}")).collect()
@@ -158,6 +178,28 @@ impl Unread {
             | Self::SubmoduleElsewhere(path) => Some(path),
             Self::Submodule | Self::Repository(_) | Self::Folder(_) | Self::FolderDepth(_) => None,
         }
+    }
+
+    /// Reports whether `path`, below the checkout, is or lies inside a submodule
+    /// whose changes mxv does not read.
+    #[must_use]
+    pub fn covers(&self, path: &str) -> bool {
+        self.hides_changes()
+            && self
+                .submodule_path()
+                .is_some_and(|at| Path::new(path).starts_with(at))
+    }
+
+    /// Returns the path of the submodule that it is, when its folder holds another
+    /// repository and the checkout keeps the git directory `dir` for it.
+    #[must_use]
+    pub(crate) fn replaced(&self, dir: &Path) -> Option<&str> {
+        let Self::SubmoduleReplaced { path, kept } = self else {
+            return None;
+        };
+        let same = kept == dir
+            || matches!((kept.canonicalize(), dir.canonicalize()), (Ok(kept), Ok(dir)) if kept == dir);
+        same.then_some(path)
     }
 
     /// Reports whether it is a submodule whose changes mxv does not read,

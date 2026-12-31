@@ -4046,7 +4046,9 @@ is never followed. It refuses, and changes nothing, in these cases:
     submodule, whatever `ignore` in `.gitmodules`, `diff.ignoreSubmodules` or
     `status.showUntrackedFiles` tells git to hide. Build output that the
     submodule does not ignore counts too. Plain `git status` can show nothing
-    then, and `git status --ignore-submodules=none` shows the submodule;
+    then, and `git status --ignore-submodules=none` shows the submodule. Move a
+    submodule whose changes mxv does not read out of the workspace before you run
+    git in the checkout, because git runs in the submodule's folder too;
   - a stash entry of a submodule, also after `git submodule deinit` took the
     submodule's files;
   - an edit of a file that git's index marks skip-worktree or

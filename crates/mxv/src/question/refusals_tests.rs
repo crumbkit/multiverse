@@ -20,7 +20,7 @@ use crumbkit::{Failure, Recovery};
 use multiverse::phase::StartedBy;
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
 use multiverse::{
-    HeldBy, HeldCommit, HeldCommits, HostName, RepoUrlError, Unread, UnrunnableKind, Waited,
+    Files, HeldBy, HeldCommit, HeldCommits, HostName, RepoUrlError, Unread, UnrunnableKind, Waited,
 };
 
 use super::steps_tests::every;
@@ -116,7 +116,7 @@ fn held() -> Vec<HeldCommits> {
     let of = |by| HeldCommits {
         by,
         path: unusual(),
-        gone: false,
+        files: Files::Present,
         dir: unusual(),
         commits: vec![HeldCommit {
             commit: made("0123"),
@@ -177,7 +177,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Exists { name: WorkspaceName } Worktrees { name: WorkspaceName } RepairChanged { name: WorkspaceName }
             RestoreChanged { name: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
-            Dirty { name: WorkspaceName, changes = vec![unusual()], flags = none(), archives = Some(vec![unusual()]) }
+            Dirty { name: WorkspaceName, changes = vec![unusual()], uncounted_submodule = false, flags = none(), archives = Some(vec![unusual()]) }
             IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![told()], flags = none(), archives = Some(Vec::new()) }
             ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }

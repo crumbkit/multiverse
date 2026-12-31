@@ -9,7 +9,7 @@ use super::changes::changes;
 use super::index::{IndexEntry, accounted, hidden, index, walk};
 use super::known::{Initialised, Submodules, initialised};
 use super::unseen::{odd_names, unseen_folders};
-use crate::backend::{Hidden, Operation, Paused, SubmoduleWork, Unread};
+use crate::backend::{Files, Hidden, Operation, Paused, SubmoduleWork, Unread};
 use crate::error::Error;
 use crate::git::Place;
 use crate::git::unpushed::{stashes, unpushed_in};
@@ -266,7 +266,7 @@ fn read_submodule(
         commits: commits?,
         apart: !reading.counted.contains(dir),
         dir: folder.clone(),
-        gone: false,
+        files: Files::Present,
     });
     found.add(inner?);
     Ok(found)

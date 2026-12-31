@@ -128,7 +128,10 @@ impl Failure for ArchiveFailure {
                 name: of, items, ..
             } => vec![
                 name(of),
-                Field::new("items", FieldValue::list(items.iter().map(item_line))),
+                Field::new(
+                    "items",
+                    FieldValue::list(items.iter().map(|item| item_line(item, items))),
+                ),
             ],
             Self::InUse {
                 name: of, reason, ..

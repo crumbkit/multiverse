@@ -48,7 +48,7 @@ fn fmt_unkeepable(
         "mxv cannot archive {name}, because it holds work an archive cannot keep:"
     )?;
     for item in items {
-        write!(formatter, "\n- {}", printable(&item_line(item)))?;
+        write!(formatter, "\n- {}", printable(&item_line(item, items)))?;
     }
     if !manifest.is_empty() {
         write!(
@@ -277,9 +277,9 @@ pub(crate) fn size(bytes: u64) -> String {
 }
 
 /// Returns the line of the refusal that names `item`, with what keeps it,
-/// from [`remedy::of`].
-pub(super) fn item_line(item: &Unkept) -> String {
-    let remedy = remedy::of(&item.dir, &item.kind);
+/// from [`remedy::of`]. `items` are all the items of the refusal.
+pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
+    let remedy = remedy::of_item(item, items);
     let mut item = item.clone();
     item.kind = in_kind_quotes(item.kind);
     item.folder = in_quotes(&item.folder);
@@ -322,7 +322,7 @@ pub(super) fn item_line(item: &Unkept) -> String {
 fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
     match &mut kind {
         UnkeptKind::Paused { at: path, .. } if path.is_empty() => {}
-        UnkeptKind::Submodule { path, work } => {
+        UnkeptKind::Submodule { path, work, .. } => {
             *path = in_quotes(path);
             *work = in_quotes(work);
         }

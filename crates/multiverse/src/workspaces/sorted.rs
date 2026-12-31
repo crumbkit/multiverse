@@ -17,6 +17,8 @@ use crate::record::Checkout;
 pub(super) struct Sorted {
     /// The uncommitted changes and untracked paths.
     pub(super) changes: Vec<String>,
+    /// Whether one of `changes` is a submodule whose changes mxv does not read.
+    pub(super) uncounted_submodule: bool,
     /// The ignored paths outside the disposable set.
     pub(super) ignored: Vec<String>,
     /// The disposable paths.
@@ -73,13 +75,13 @@ impl Inside {
         let submodules = self.apart.iter().map(|work| ApartCommits {
             by: HeldBy::Submodule,
             path: work.path.clone(),
-            gone: work.gone,
+            files: work.files,
             commits: count(&work.commits),
         });
         let repositories = self.repositories.iter().map(|held| ApartCommits {
             by: held.by,
             path: held.path.clone(),
-            gone: held.gone,
+            files: held.files,
             commits: held.count(),
         });
         submodules.chain(repositories).collect()

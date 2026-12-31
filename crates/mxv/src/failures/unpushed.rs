@@ -4,14 +4,14 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use multiverse::{HeldBy, HeldCommit, HeldCommits, Unread, in_quotes};
+use multiverse::{Files, HeldBy, HeldCommit, HeldCommits, Unread, in_quotes};
 
 use crate::command::{self, Word, git_in};
 use crate::question::{first_listed, seen};
 
-/// The word that makes git work in the git directory of a submodule whose files
-/// are gone. Its config still names their folder, which git would enter.
-const NO_FILES: &str = "--work-tree=.";
+/// The word that makes git work in the git directory of a submodule whose folder
+/// does not lead to it. Its config still names the folder, which git would enter.
+pub(crate) const NO_FILES: &str = "--work-tree=.";
 
 /// The most branches that a command of a repair names.
 const MOST_BRANCHES: usize = 3;
@@ -141,7 +141,9 @@ pub(super) fn text(
 
 /// Returns the repairs of a removal that `work` of the checkout at `path` stops,
 /// each a step of its own, and each only when it applies. With one repository to
-/// repair, a step names its folder and the commit or the branch.
+/// repair, a step names its folder and the commit or the branch. No step runs git
+/// in a submodule whose changes mxv does not read, or in a repository inside one:
+/// the repair of the submodule moves both.
 pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
     let mut repairs = Vec::new();
     let has_branch = |held: &HeldCommits| held.commits.iter().any(|one| one.branch().is_some());
@@ -153,8 +155,13 @@ pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
             "push each branch of the checkout that holds such a commit, the one that is checked out with {push}"
         ));
     }
+    let covered = |at: &str| work.unread.iter().any(|unread| unread.covers(at));
+    let read = work
+        .held
+        .iter()
+        .filter(|held| held.by != HeldBy::Repository || !covered(&held.path));
     let (reached, stranded): (Vec<&HeldCommits>, Vec<&HeldCommits>) =
-        work.held.iter().partition(|held| held.remote.is_some());
+        read.partition(|held| held.remote.is_some());
     repairs.extend(branch_first(&reached));
     let inner: Vec<&HeldCommits> = reached
         .into_iter()
@@ -172,7 +179,11 @@ pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
                 .to_owned(),
         ),
     }
-    let mut unread: Vec<String> = work.unread.iter().map(|one| readable(path, one)).collect();
+    let unread = work
+        .unread
+        .iter()
+        .filter(|one| !matches!(one, Unread::Repository(at) if covered(at)));
+    let mut unread: Vec<String> = unread.map(|one| readable(path, one)).collect();
     unread.dedup();
     repairs.extend(unread);
     repairs
@@ -180,11 +191,29 @@ pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
 
 /// Returns the start of a git command for the folder of each of `held`.
 fn anywhere<'a>(mut held: impl Iterator<Item = &'a HeldCommits>) -> &'static str {
-    if held.any(|one| one.gone) {
+    if held.any(|one| one.files != Files::Present) {
         "git -C <FOLDER> --work-tree=."
     } else {
         "git -C <FOLDER>"
     }
+}
+
+/// Returns the words that say where `<FOLDER>` of [`anywhere`] is for each
+/// submodule of `held` whose folder holds another repository, or nothing without
+/// one.
+fn never_there<'a>(held: impl Iterator<Item = &'a HeldCommits>) -> String {
+    let mut dirs: Vec<String> = held
+        .filter(|one| one.files == Files::Replaced)
+        .map(|one| one.dir.display().to_string())
+        .collect();
+    dirs.dedup();
+    if dirs.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; for a submodule whose folder holds another repository, <FOLDER> is never that folder but the git directory that the checkout keeps: {}",
+        first_listed(&dirs)
+    )
 }
 
 /// Returns the repair that gives each commit of `held` that no branch holds one,
@@ -198,13 +227,14 @@ fn branch_first(held: &[&HeldCommits]) -> Option<String> {
     let (first, commit) = loose.first()?;
     let one_folder = loose.iter().all(|(held, _)| held.dir == first.dir);
     let mut words: Vec<&dyn Word> = Vec::new();
-    if first.gone {
+    if first.files != Files::Present {
         words.push(&NO_FILES);
     }
     words.push(&"branch");
     let branch = if !one_folder {
         let start = anywhere(loose.iter().map(|(held, _)| *held));
-        format!("`{start} branch <NAME> <COMMIT>`")
+        let never = never_there(loose.iter().map(|(held, _)| *held));
+        format!("`{start} branch <NAME> <COMMIT>`{never}")
     } else if loose.len() == 1 {
         let last = format!("<NAME> {}", commit.short());
         git_in(&first.dir, &words, &last, "branch")
@@ -232,7 +262,8 @@ fn push_inner(inner: &[&HeldCommits]) -> Option<String> {
         return (!inner.is_empty()).then(|| {
             let start = anywhere(inner.iter().copied());
             format!(
-                "push each branch that holds such a commit from the folder of its repository, with `{start} push <REMOTE> <BRANCH>`"
+                "push each branch that holds such a commit from the folder of its repository, with `{start} push <REMOTE> <BRANCH>`{}",
+                never_there(inner.iter().copied())
             )
         });
     };
@@ -244,7 +275,7 @@ fn push_inner(inner: &[&HeldCommits]) -> Option<String> {
     // starts with `+` by force.
     let plain = |word: &str| !word.starts_with(['-', '+']);
     let mut words: Vec<&dyn Word> = Vec::new();
-    if one.gone {
+    if one.files != Files::Present {
         words.push(&NO_FILES);
     }
     words.push(&"push");
@@ -281,7 +312,7 @@ pub(crate) fn readable(path: &Path, unread: &Unread) -> String {
             around: Some(around),
         } => own_git_dir(path, around, at).unwrap_or_else(|| move_out(at)),
         Unread::SubmoduleReplaced { path: at, kept } => format!(
-            "compare the folder {} with the git directory that the checkout keeps for it, {}, and move the folder out of the workspace",
+            "run no git command in the folder {}, because it holds another repository, whose config and hooks git would use; compare its files with what the git directory that the checkout keeps for the submodule holds, {}, and move the folder out of the workspace",
             seen(&path.join(at)),
             seen(kept)
         ),
@@ -304,8 +335,8 @@ pub(crate) fn readable(path: &Path, unread: &Unread) -> String {
 
 /// Returns the repair of the submodule at `at` of the checkout at `path`, whose
 /// git directory lies in its own folder. git moves it to those that the checkout
-/// at `around`, a path below `path`, keeps, with its config and those of the
-/// submodules inside it. The person reads them first, because the command makes
+/// at `around`, a path below `path`, keeps, with its config and hooks and those of
+/// the submodules inside it. The person reads them first, because the command makes
 /// each one part of the checkout. Returns `None` when no command line prints the
 /// paths.
 fn own_git_dir(path: &Path, around: &str, at: &str) -> Option<String> {
@@ -323,7 +354,8 @@ fn own_git_dir(path: &Path, around: &str, at: &str) -> Option<String> {
     ];
     let absorb = command::line("git", &words)?;
     Some(format!(
-        "open {} in an editor, and the config of each submodule inside it, because the command makes that config part of the checkout. When every program that it names is one that you know, run `{absorb}`, which moves the git directory to where the checkout keeps the others. Or move the submodule out of the workspace",
-        seen(&path.join(at).join(".git/config"))
+        "open {} in an editor, read each hook in {}, and do both for each submodule inside it, because the command makes that config and those hooks part of the checkout, and git runs the hooks and the programs that the config names. When you know each of them, run `{absorb}`, which moves the git directory to where the checkout keeps the others. Or move the submodule out of the workspace",
+        seen(&path.join(at).join(".git/config")),
+        seen(&path.join(at).join(".git/hooks"))
     ))
 }

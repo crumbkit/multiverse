@@ -1184,7 +1184,10 @@ fn a_clone_that_git_cannot_read_needs_leave_for_a_commit_in_its_submodule() {
         panic!("{refused:?}");
     };
     assert_eq!((*commits, held.len()), (1, 1));
-    assert_eq!((held[0].path.as_str(), held[0].gone), ("sub", false));
+    assert_eq!(
+        (held[0].path.as_str(), held[0].files),
+        ("sub", crate::backend::Files::Present)
+    );
     let allowed = plan(true);
     let RemovalPlan::Ready(removal) = &allowed else {
         panic!("{allowed:?}");

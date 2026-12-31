@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use super::addresses::{MOST_GIT_FILE, Place, lasting_remotes};
 use super::canonical;
 use crate::backend::{
-    HeldBy, HeldCommit, HeldCommits, OwnSubmodules, Repositories, RepositorySearch, Unread,
+    Files, HeldBy, HeldCommit, HeldCommits, OwnSubmodules, Repositories, RepositorySearch, Unread,
 };
 use crate::disk::{self, FoundRepository};
 use crate::error::Error;
 use crate::git::detached::detached_commits;
 use crate::git::modules::{git_dirs, module_dirs};
-use crate::git::unpushed::{Upstream, folder_of, held_by_references};
+use crate::git::unpushed::{Upstream, answers_in, folder_of, held_by_references};
 use crate::git::{Reads, trimmed};
 use crate::store;
 
@@ -25,10 +25,10 @@ struct Repository<'a> {
     dir: &'a Path,
     /// Its path, relative to the checkout, as a reader sees it.
     path: String,
-    /// Its folder, or its git directory when its files are gone.
+    /// The directory in which a reader runs git for it.
     folder: PathBuf,
-    /// Whether its files are gone.
-    gone: bool,
+    /// What its folder holds.
+    files: Files,
 }
 
 /// Returns the repositories of
@@ -142,13 +142,13 @@ impl Reading {
             let dir = dir.canonicalize().unwrap_or(dir);
             self.seen.insert(dir.clone());
             self.read.insert(dir.clone());
-            let folder = folder_of(&self.root, &dir).ok().flatten();
+            let (files, folder) = folder_of(&self.root, &dir).unwrap_or((Files::Gone, None));
             let path = folder.as_deref().unwrap_or(&name);
             self.count(&Repository {
                 by: HeldBy::Submodule,
                 path: path.to_string_lossy().into_owned(),
-                gone: folder.is_none(),
-                folder: folder.map_or_else(|| dir.clone(), |folder| self.root.join(folder)),
+                files,
+                folder: answers_in(files, folder.map(|folder| self.root.join(folder)), &dir),
                 dir: &dir,
             });
         }
@@ -172,7 +172,7 @@ impl Reading {
             dir: &common,
             path: shown,
             folder: self.root.join(&found.folder),
-            gone: false,
+            files: Files::Present,
         });
     }
 
@@ -195,7 +195,7 @@ impl Reading {
                         path: self.shown(&dir),
                         folder: dir.clone(),
                         dir: &dir,
-                        gone: true,
+                        files: Files::Gone,
                     });
                 }
             }
@@ -224,7 +224,7 @@ impl Reading {
                     self.all.held.push(HeldCommits {
                         by: repository.by,
                         path: repository.path.clone(),
-                        gone: repository.gone,
+                        files: repository.files,
                         dir: repository.folder.clone(),
                         commits,
                         remote: remotes.into_iter().next(),

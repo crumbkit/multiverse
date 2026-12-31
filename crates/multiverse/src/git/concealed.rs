@@ -12,7 +12,7 @@ use super::{
     CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, module_dirs, run,
     run_keeping, run_ok, trimmed,
 };
-use crate::backend::{Backend, Concealed, LargeFile, SubmoduleWork};
+use crate::backend::{Backend, Concealed, Files, LargeFile, SubmoduleWork, Unread};
 use crate::error::Error;
 use crate::host::Host;
 use crate::overlap::both;
@@ -28,6 +28,7 @@ mod submodules;
 mod unchanged;
 mod unseen;
 
+pub(super) use addresses::MOST_GIT_FILE;
 pub(super) use changes::{changes, own_changes};
 pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
 pub(super) use index::nested;
@@ -60,12 +61,14 @@ fn canonical(path: &Path) -> Result<PathBuf, Error> {
 /// Returns the stashes and commits of each git directory of a submodule below
 /// one of `entered`, the git directories of the checkout at `checkout` and of
 /// its submodules, that is not one of them. Git keeps a submodule's git
-/// directory after `git submodule deinit` takes its files. `top` is the
+/// directory after `git submodule deinit` takes its files, and when another
+/// repository is in its folder, which `unread` then names. `top` is the
 /// checkout's own git directory.
 fn orphaned(
     checkout: &Path,
     top: &Path,
     entered: &BTreeSet<PathBuf>,
+    unread: &[Unread],
     reading: &Reading<'_>,
 ) -> Result<Vec<SubmoduleWork>, Error> {
     let mut left = BTreeSet::new();
@@ -84,13 +87,14 @@ fn orphaned(
             .strip_prefix(&modules)
             .or_else(|_| dir.strip_prefix(&root))
             .unwrap_or(&dir);
+        let replaced = unread.iter().find_map(|one| one.replaced(&dir));
         let work = SubmoduleWork {
-            path: name.to_string_lossy().into_owned(),
+            path: replaced.map_or_else(|| name.to_string_lossy().into_owned(), str::to_owned),
             stashes: Git.stashes(&dir)?,
             commits: unpushed_in(&dir, reading.host)?,
             apart: !reading.counted.contains(&dir),
+            files: replaced.map_or(Files::Gone, |_| Files::Replaced),
             dir,
-            gone: true,
             ..SubmoduleWork::default()
         };
         if !work.stashes.is_empty() || !work.commits.is_empty() {
@@ -122,7 +126,7 @@ pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Concealed, E
     let mut found = Found::default();
     read_commits(checkout.into(), &top, "", 0, &reading, &mut found)?;
     Ok(Concealed {
-        orphaned: orphaned(checkout, &top, &found.dirs, &reading)?,
+        orphaned: orphaned(checkout, &top, &found.dirs, &found.unread, &reading)?,
         submodules: found.submodules,
         unread: found.unread,
         folders: found.folders,
@@ -144,7 +148,7 @@ pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error
     Ok(Concealed {
         nested: nested?,
         hidden: found.hidden,
-        orphaned: orphaned(checkout, &top, &found.dirs, &reading)?,
+        orphaned: orphaned(checkout, &top, &found.dirs, &found.unread, &reading)?,
         submodules: found.submodules,
         unlisted: found.unlisted,
         paused: found.paused,

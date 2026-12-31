@@ -10,7 +10,7 @@ use crate::git::Reads;
 use crate::store;
 
 /// The most bytes of a `.git` file that mxv reads.
-pub(super) const MOST_GIT_FILE: u64 = 64 * 1024;
+pub(in crate::git) const MOST_GIT_FILE: u64 = 64 * 1024;
 
 /// A directory, by its device and inode, which are the same however a path
 /// spells it.

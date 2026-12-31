@@ -22,7 +22,7 @@ use std::thread::LocalKey;
 
 use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
-use multiverse::{FileStatus, Operation, UnkeptKind, Unread};
+use multiverse::{FileStatus, Files, Operation, UnkeptKind, Unread};
 
 use super::steps_tests::{code_of, every, split};
 use crate::archive::ArchiveFailure;
@@ -453,7 +453,7 @@ const SAFE: &[Safe] = &[
     Safe {
         places: WORDS,
         line: "git -C * -c core.fsmonitor=false submodule absorbgitdirs -- *",
-        beside: &["because the command makes that config part of the checkout"],
+        beside: &["because the command makes that config and those hooks part of the checkout"],
         never: &[],
         _why: "it moves the git directory with everything in it, and the text says to read its config first",
     },
@@ -1089,6 +1089,20 @@ fn kinds() -> Vec<UnkeptKind> {
         UnkeptKind::Submodule {
             path: path(),
             work: path(),
+            files: Files::Present,
+            dir: path().into(),
+        },
+        UnkeptKind::Submodule {
+            path: path(),
+            work: path(),
+            files: Files::Gone,
+            dir: path().into(),
+        },
+        UnkeptKind::Submodule {
+            path: path(),
+            work: path(),
+            files: Files::Replaced,
+            dir: path().into(),
         },
         UnkeptKind::TooLarge {
             path: path(),
@@ -1290,6 +1304,7 @@ fn an_agent_can_run_only_the_commands_that_lose_nothing() {
         let faults = faults(&line).into_iter();
         found.extend(faults.map(|fault| format!("the line of {kind:?}: {fault}")));
     }
+    found.extend(faults(remedy::PART_OF_UNREAD));
     found.sort();
     found.dedup();
     assert!(found.is_empty(), "{found:#?}");

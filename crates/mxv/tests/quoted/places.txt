@@ -1012,7 +1012,7 @@ mxv/src/archive/failure/message.rs | name | 1 | other
 mxv/src/archive/failure/message.rs | name | 1 | owner
 mxv/src/archive/failure/message.rs | words | 2 | path
 mxv/src/archive/failure/message.rs | name | 1 | pinned
-mxv/src/archive/failure/message.rs | words | 1 | printable(&item_line(item))
+mxv/src/archive/failure/message.rs | words | 1 | printable(&item_line(item, items))
 mxv/src/archive/failure/message.rs | words | 1 | printable(item)
 mxv/src/archive/failure/message.rs | words | 2 | printable(reason)
 mxv/src/archive/failure/message.rs | words | 1 | refusal

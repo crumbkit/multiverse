@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::Unread;
+use super::{Files, Unread};
 
 /// A repository that a workspace can check out: its top-level directory
 /// and the name that its checkout directory takes.
@@ -33,10 +33,10 @@ pub struct SubmoduleWork {
     /// directory does not lie below `.git/modules`.
     pub apart: bool,
     /// A directory in which git answers for the submodule: its folder, or its
-    /// git directory when its files are gone.
+    /// git directory when `files` is not [`Files::Present`].
     pub dir: PathBuf,
-    /// Whether its files are gone.
-    pub gone: bool,
+    /// What its folder holds.
+    pub files: Files,
 }
 
 impl SubmoduleWork {
@@ -126,9 +126,10 @@ pub struct Concealed {
     pub unlisted: Vec<String>,
     /// Each git operation that stands paused.
     pub paused: Vec<Paused>,
-    /// The stashes and commits of each git directory of a submodule whose
-    /// working files are gone, as after `git submodule deinit`, with the
-    /// submodule's name as its path.
+    /// The stashes and commits of each git directory of a submodule that no
+    /// folder leads to: the submodule's files are gone, as after `git submodule
+    /// deinit`, with its name as its path, or its folder holds another
+    /// repository.
     pub orphaned: Vec<SubmoduleWork>,
     /// Each submodule that mxv cannot read.
     pub unread: Vec<Unread>,

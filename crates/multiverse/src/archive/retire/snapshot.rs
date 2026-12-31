@@ -291,7 +291,7 @@ impl<B: Backend> Workspaces<B> {
         hidden.extend(
             submodule_items(dir, &concealed)
                 .into_iter()
-                .map(|(path, work)| format!("{path}: {work}")),
+                .map(|(submodule, work)| format!("{}: {work}", submodule.path)),
         );
         hidden.extend(concealed.unlisted.iter().cloned());
         hidden.extend(

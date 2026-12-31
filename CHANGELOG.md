@@ -21,6 +21,14 @@ workspace may need to act on.
     `dirty` is also `true` for a checkout with such a submodule.
   - An untracked file in a submodule counts as a change, also when
     `status.showUntrackedFiles` is `no`.
+  - A refusal that names commits which the checkout keeps for a submodule gives
+    the commands for the git directory that holds them when the submodule's folder
+    holds another repository. No step runs git in a submodule whose changes mxv
+    does not read.
+  - multiverse: `Files` is new, and the field `files` takes the place of `gone` in
+    `HeldCommits`, `ApartCommits` and `SubmoduleWork`. `RemovalPlan::Dirty` has
+    `uncounted_submodule`, `UnkeptKind::Submodule` has `files` and `dir`, and
+    `UnusableReason` has `UnreadSubmodule`. `Unread::covers` is new.
   - multiverse: `Changes` has `unread`. `Unread` has `SubmoduleOwnGitDir`,
     `SubmoduleReplaced`, `SubmoduleElsewhere`, `submodule_path`, `hides_changes` and
     `uncounted`. `Git::changes_inside` is new.

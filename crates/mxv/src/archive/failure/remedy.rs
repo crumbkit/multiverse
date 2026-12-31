@@ -3,10 +3,27 @@
 
 use std::path::{Path, PathBuf};
 
-use multiverse::{Operation, UnkeptKind};
+use multiverse::{Files, Operation, Unkept, UnkeptKind};
 
-use crate::command::{self, Word};
-use crate::failures::readable;
+use crate::command::{self, Word, git_in};
+use crate::failures::{NO_FILES, readable};
+
+/// What keeps a repository that is, or lies inside, a submodule whose changes mxv
+/// does not read.
+pub(crate) const PART_OF_UNREAD: &str = "Move the submodule that it is part of out of the workspace, and run no git command in it, because git would use its config and hooks.";
+
+/// Returns what keeps `item`, one of `items`, which are all that the refusal names.
+pub(super) fn of_item(item: &Unkept, items: &[Unkept]) -> String {
+    if let UnkeptKind::Nested { path, .. } = &item.kind
+        && items.iter().any(|other| {
+            other.dir == item.dir
+                && matches!(&other.kind, UnkeptKind::Unread(unread) if unread.covers(path))
+        })
+    {
+        return PART_OF_UNREAD.to_owned();
+    }
+    of(&item.dir, &item.kind)
+}
 
 /// Returns what keeps `kind`, which an archive of the checkout at `dir` cannot
 /// keep. An agent follows the line, so what loses work says what goes and
@@ -34,6 +51,7 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
             format!("{}{rest}.", first.to_ascii_uppercase())
         }
         UnkeptKind::Unread(_) => "Make it readable, or move it out of the workspace.".to_owned(),
+        UnkeptKind::Submodule { files, dir, .. } if *files != Files::Present => kept(dir, *files),
         UnkeptKind::Submodule { .. } => "Commit and push that work in the submodule. Only a person decides to discard it, which loses it.".to_owned(),
         UnkeptKind::Root { .. } => "Stop what made it, or move it out of the workspace. Only a person decides to delete it.".to_owned(),
         UnkeptKind::TooLarge { .. }
@@ -41,6 +59,21 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
         | UnkeptKind::Unlisted { .. }
         | _ => "Move it out of the workspace. Only a person decides to delete it.".to_owned(),
     }
+}
+
+/// Returns how to save the work in `dir`, the git directory that the checkout
+/// keeps for a submodule whose folder holds `files`.
+fn kept(dir: &Path, files: Files) -> String {
+    let branch = git_in(dir, &[&NO_FILES, &"branch"], "<NAME> <COMMIT>", "branch");
+    let push = git_in(dir, &[&NO_FILES, &"push"], "<REMOTE> <BRANCH>", "push");
+    let why = if files == Files::Replaced {
+        " Run no git command in the submodule's folder, because it holds another repository, whose config and hooks git would use."
+    } else {
+        ""
+    };
+    format!(
+        "To save that work, keep each commit that no branch holds on a branch with {branch}, and push the commits of the branch with {push}.{why} Only a person decides to discard it, which loses it."
+    )
 }
 
 /// Returns the directory of the submodule at `at` of the checkout at `dir`,
