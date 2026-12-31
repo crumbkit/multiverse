@@ -128,16 +128,8 @@ pub enum Unread {
     SubmoduleName(String),
     /// The path of a submodule inside more submodules than mxv reads.
     SubmoduleDepth(String),
-    /// A submodule whose git directory lies in its own folder.
-    SubmoduleOwnGitDir {
-        /// Its path.
-        path: String,
-        /// The path of the checkout in which `git submodule absorbgitdirs` moves
-        /// the git directory to those that the checkout keeps, empty for the top
-        /// checkout and ending with `/` for any other, or `None` when git would
-        /// refuse.
-        around: Option<String>,
-    },
+    /// The path of a submodule whose git directory lies in its own folder.
+    SubmoduleOwnGitDir(String),
     /// A submodule for which the checkout keeps a git directory, and whose folder
     /// holds another repository.
     SubmoduleReplaced {
@@ -173,7 +165,7 @@ impl Unread {
         match self {
             Self::SubmoduleName(path)
             | Self::SubmoduleDepth(path)
-            | Self::SubmoduleOwnGitDir { path, .. }
+            | Self::SubmoduleOwnGitDir(path)
             | Self::SubmoduleReplaced { path, .. }
             | Self::SubmoduleElsewhere(path) => Some(path),
             Self::Submodule | Self::Repository(_) | Self::Folder(_) | Self::FolderDepth(_) => None,
@@ -208,7 +200,7 @@ impl Unread {
     pub const fn hides_changes(&self) -> bool {
         matches!(
             self,
-            Self::SubmoduleOwnGitDir { .. }
+            Self::SubmoduleOwnGitDir(_)
                 | Self::SubmoduleReplaced { .. }
                 | Self::SubmoduleElsewhere(_)
         )
@@ -219,7 +211,7 @@ impl Unread {
     #[must_use]
     pub fn uncounted(&self) -> Option<String> {
         match self {
-            Self::SubmoduleOwnGitDir { path, .. } => Some(format!(
+            Self::SubmoduleOwnGitDir(path) => Some(format!(
                 "{} keeps its git directory in its own folder",
                 in_quotes(path)
             )),
@@ -245,13 +237,8 @@ impl Unread {
     #[must_use]
     pub(crate) fn below(mut self, prefix: &str) -> Self {
         match &mut self {
-            Self::SubmoduleOwnGitDir { path, around } => {
-                path.insert_str(0, prefix);
-                if let Some(around) = around {
-                    around.insert_str(0, prefix);
-                }
-            }
             Self::SubmoduleReplaced { path, .. }
+            | Self::SubmoduleOwnGitDir(path)
             | Self::SubmoduleName(path)
             | Self::SubmoduleDepth(path)
             | Self::SubmoduleElsewhere(path)
@@ -279,7 +266,7 @@ impl fmt::Display for Unread {
                 in_quotes(path),
                 Self::MOST_SUBMODULES
             ),
-            Self::SubmoduleOwnGitDir { .. }
+            Self::SubmoduleOwnGitDir(_)
             | Self::SubmoduleReplaced { .. }
             | Self::SubmoduleElsewhere(_) => write!(
                 formatter,

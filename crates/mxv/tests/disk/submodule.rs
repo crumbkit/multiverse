@@ -105,10 +105,11 @@ fn git_folders(text: &str) -> Vec<&str> {
 /// Returns what each command prints that refuses for the submodule `lib` of the
 /// workspace `fix`, with every step that it offers.
 fn refusals(setup: &Setup) -> Vec<String> {
-    let commands: [&[&str]; 3] = [
+    let commands: [&[&str]; 4] = [
         &["remove", "fix", "--dry-run"],
         &["remove", "fix", "--force", "--dry-run"],
         &["archive", "fix", "--dry-run"],
+        &["remove", "fix", "--delete-unmerged", "--dry-run"],
     ];
     commands
         .map(|command| {
@@ -131,6 +132,10 @@ fn no_step_runs_git_in_the_folder_of_a_submodule_with_another_repository() {
     let commit = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Mine"];
     let commit = git(&lib, &commit);
     git(&lib, &["update-ref", "refs/heads/draft", commit.trim()]);
+    // A commit that no branch holds, for which a refusal can offer a new branch.
+    let loose = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Loose"];
+    let loose = git(&lib, &loose);
+    git(&lib, &["update-ref", "refs/backup/y", loose.trim()]);
     // Another repository takes the folder, with a commit of its own.
     fs::remove_dir_all(&lib).unwrap();
     let origin = setup.root().join("origin.git").display().to_string();
@@ -138,9 +143,9 @@ fn no_step_runs_git_in_the_folder_of_a_submodule_with_another_repository() {
     git(&checkout, &clone);
     git(&lib, &["checkout", "--quiet", "-b", "other"]);
     git(&lib, &["commit", "--quiet", "--allow-empty", "-m", "Other"]);
-    let [changes, commits, archive] = refusals(&setup).try_into().unwrap();
+    let [changes, commits, archive, unmerged] = refusals(&setup).try_into().unwrap();
     let inside = lib.display().to_string();
-    for text in [&changes, &commits, &archive] {
+    for text in [&changes, &commits, &archive, &unmerged] {
         let entered = git_folders(text);
         assert!(!entered.contains(&inside.as_str()), "{text}");
         assert!(!text.contains("--ignore-submodules"), "{text}");
@@ -153,6 +158,8 @@ fn no_step_runs_git_in_the_folder_of_a_submodule_with_another_repository() {
         "{commits}"
     );
     assert!(archive.contains(&push), "{archive}");
+    let branch = format!("git -C {} --work-tree=. branch", kept.display());
+    assert!(commits.contains(&branch), "{commits}");
     git(
         &kept,
         &["--work-tree=.", "push", "--quiet", "origin", "draft"],
@@ -170,6 +177,11 @@ fn no_step_runs_git_in_a_submodule_with_its_own_git_directory() {
     let commit = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Mine"];
     let commit = git(&lib, &commit);
     git(&lib, &["update-ref", "refs/heads/draft", commit.trim()]);
+    // A commit that no branch holds, for which a refusal can offer a new branch.
+    git(&lib, &["update-ref", "refs/backup/x", "refs/heads/draft"]);
+    let commit = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Other"];
+    let commit = git(&lib, &commit);
+    git(&lib, &["update-ref", "refs/backup/y", commit.trim()]);
     // A repository inside the submodule, with a commit of its own.
     let origin = setup.root().join("origin.git").display().to_string();
     git(&lib, &["clone", "--quiet", &origin, "inner"]);

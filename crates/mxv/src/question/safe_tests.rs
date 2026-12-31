@@ -298,6 +298,20 @@ const SAFE: &[Safe] = &[
         never: &[],
         _why: "it makes a branch at a commit, and git refuses a name that is taken",
     },
+    Safe {
+        places: WORDS,
+        line: "git -C * --work-tree=. push * * [*] [*]",
+        beside: &["push the commits of ", "push each branch that holds"],
+        never: &[],
+        _why: "it is the push above, from a git directory without its folder",
+    },
+    Safe {
+        places: WORDS,
+        line: "git -C * --work-tree=. branch * *",
+        beside: &["keep each commit that no branch holds on a branch"],
+        never: &[],
+        _why: "it is the branch above, in a git directory without its folder",
+    },
     safe(
         WORDS,
         "git push origin *",
@@ -450,13 +464,11 @@ const SAFE: &[Safe] = &[
         "git -C * update-index --no-assume-unchanged -- *",
         "it clears a mark in the index and leaves the file as it is",
     ),
-    Safe {
-        places: WORDS,
-        line: "git -C * -c core.fsmonitor=false submodule absorbgitdirs -- *",
-        beside: &["because the command makes that config and those hooks part of the checkout"],
-        never: &[],
-        _why: "it moves the git directory with everything in it, and the text says to read its config first",
-    },
+    safe(
+        WORDS,
+        "git submodule update --init",
+        "it fills the empty folder of a submodule, and the text says to move the old one out first",
+    ),
 ];
 
 /// Every command that asks a person for what no agent can give, such as a
@@ -683,7 +695,7 @@ fn safe_in_words(words: &[String]) -> bool {
     };
     SAFE.iter().any(|safe| {
         let named = safe.line.strip_prefix("git -C * ").unwrap_or_default();
-        let named = named.trim_end_matches([' ', '*', '-']);
+        let named = named.trim_end_matches([' ', '*', '-', '[', ']']);
         safe.places.contains(&Place::Words)
             && !named.is_empty()
             && named.to_lowercase() == words[..end].join(" ")
@@ -1077,10 +1089,7 @@ fn kinds() -> Vec<UnkeptKind> {
         },
         UnkeptKind::Unread(Unread::Submodule),
         UnkeptKind::Unread(Unread::Folder(path())),
-        UnkeptKind::Unread(Unread::SubmoduleOwnGitDir {
-            path: path(),
-            around: Some(String::new()),
-        }),
+        UnkeptKind::Unread(Unread::SubmoduleOwnGitDir(path())),
         UnkeptKind::Unread(Unread::SubmoduleReplaced {
             path: path(),
             kept: path().into(),

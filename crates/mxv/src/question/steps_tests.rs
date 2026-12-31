@@ -93,7 +93,7 @@ const HINTS: &[Hint] = &[
         "only the caller knows the directory",
     ),
     hint(
-        &["mxv::definition::inside_checkout"],
+        &["mxv::repository::inside_checkout"],
         "clone the repository outside the workspace",
         "only the caller knows where the clone belongs",
     ),
@@ -643,6 +643,7 @@ fn the_check_reads_a_step_of_every_code_of_mxv() {
         crate::NEEDS_CODES,
         crate::NEEDED_CODES,
         crate::DEFINITION_CODES,
+        crate::SOURCE_CODES,
         &[REMOVE_UNFINISHED],
     ]
     .into_iter()

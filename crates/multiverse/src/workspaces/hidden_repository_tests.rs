@@ -140,7 +140,15 @@ fn a_forced_removal_with_an_unreadable_git_directory_in_a_submodule_needs_leave_
             move_library(&checkout, place);
         }
         fs::remove_file(checkout.join(place).join("HEAD")).unwrap();
-        refused_unread(&setup);
+        if place == "library/.git" {
+            let refused = plan(&setup, WORKSPACE, FORCE);
+            let RemovalPlan::Unpushed { unread, .. } = refused else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(unread[0], Unread::Repository("library".to_owned()));
+        } else {
+            refused_unread(&setup);
+        }
         removed(&setup, WORKSPACE, EVERYTHING);
         assert!(!checkout.exists());
     }
@@ -438,10 +446,7 @@ fn refused_as_own(setup: &Setup) {
     else {
         panic!("{refused:?}");
     };
-    let own = Unread::SubmoduleOwnGitDir {
-        path: "library".to_owned(),
-        around: Some(String::new()),
-    };
+    let own = Unread::SubmoduleOwnGitDir("library".to_owned());
     assert_eq!(unread, [own]);
 }
 
@@ -455,7 +460,7 @@ fn a_repository_below_a_submodule_with_its_own_git_directory_refuses_the_removal
     refused_as_own(&setup);
     stash_in(&library.join("shelf"));
     git(&library, &deinit);
-    // mxv reads no stash entry of a repository that is not the checkout's.
+    // mxv reads no stash entry of a repository below such a submodule.
     refused_as_own(&setup);
 
     let (setup, checkout) = with_library();

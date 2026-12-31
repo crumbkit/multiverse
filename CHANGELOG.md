@@ -15,23 +15,28 @@ workspace may need to act on.
     says why, and the refusals say what to do.
   - `mxv status` says that the submodule's changes are not counted, and lists it in
     the new field `uncounted_submodules`.
-  - `mxv definition` refuses a repository inside a checkout of a workspace with
-    `mxv::definition::inside_checkout`, unless the checkout keeps its git
-    directory, and with `mxv::definition::outer_unknown` when mxv cannot tell.
-    `dirty` is also `true` for a checkout with such a submodule.
+  - `mxv definition`, `mxv new` and `mxv add` refuse a repository inside a checkout
+    of a workspace with `mxv::repository::inside_checkout`, unless it is a submodule
+    or a git worktree whose git directory the repository of the checkout keeps, and
+    with `mxv::repository::outer_unknown` when mxv cannot tell. Clone the repository
+    outside the workspace and name that clone.
+  - The field `dirty` of `mxv definition` is also `true` for a checkout with a
+    submodule that mxv does not read.
   - An untracked file in a submodule counts as a change, also when
     `status.showUntrackedFiles` is `no`.
   - A refusal that names commits which the checkout keeps for a submodule gives
     the commands for the git directory that holds them when the submodule's folder
     holds another repository. No step runs git in a submodule whose changes mxv
     does not read.
+  - A submodule folder whose `.git` is no repository, such as an empty folder, is
+    named as one that git cannot read, and `mxv archive --force` archives beside it.
   - multiverse: `Files` is new, and the field `files` takes the place of `gone` in
     `HeldCommits`, `ApartCommits` and `SubmoduleWork`. `RemovalPlan::Dirty` has
     `uncounted_submodule`, `UnkeptKind::Submodule` has `files` and `dir`, and
     `UnusableReason` has `UnreadSubmodule`. `Unread::covers` is new.
   - multiverse: `Changes` has `unread`. `Unread` has `SubmoduleOwnGitDir`,
     `SubmoduleReplaced`, `SubmoduleElsewhere`, `submodule_path`, `hides_changes` and
-    `uncounted`. `Git::changes_inside` is new.
+    `uncounted`. `Git::changes_inside` and `Git::keeps` are new.
 
 ## [0.31.0] - 2026-12-31
 

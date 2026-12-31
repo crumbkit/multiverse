@@ -171,10 +171,11 @@ impl<B: Backend> Workspaces<B> {
                     workspace,
                 });
             }
-            if inside.needs_leave() && !allow.delete_unmerged {
+            let commits = inside.count();
+            if sorted.refuses(allow, commits, inside.needs_leave()) {
                 return Ok(RemovalPlan::Unpushed {
                     checkout: checkout.path.clone(),
-                    commits: inside.count(),
+                    commits,
                     held: self.held_inside(&inside)?,
                     worktrees: Vec::new(),
                     unread: inside.unread,
@@ -182,7 +183,7 @@ impl<B: Backend> Workspaces<B> {
                     workspace,
                 });
             }
-            let stray = stray.saturating_add(inside.count());
+            let stray = stray.saturating_add(commits);
             let directory = if entry == Entry::Present {
                 Fate::Removed
             } else {
@@ -352,7 +353,10 @@ impl<B: Backend> Workspaces<B> {
             self.untracked_repositories(workspace, checkout, &found, &set, &concealed)?;
         inside.repositories = held;
         inside.unread = std::mem::take(&mut concealed.unread);
-        inside.unread.extend(unread);
+        // Both readings name a folder of a submodule whose `.git` is no repository.
+        let twice = |one: &Unread| inside.unread.contains(one);
+        let new: Vec<_> = unread.into_iter().filter(|one| !twice(one)).collect();
+        inside.unread.extend(new);
         inside.apart = if allow.discard_changes {
             apart_of(concealed)
         } else {

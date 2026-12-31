@@ -173,7 +173,8 @@ impl<B: Backend> Workspaces<B> {
         lost.extend(commits_of(&repositories));
         let unpushed = count(&lost);
         let worktrees = self.backend.linked_worktrees(&checkout.path)?;
-        if (unpushed > 0 || !unread.is_empty()) && !allow.delete_unmerged {
+        let leave = unpushed > 0 || !unread.is_empty();
+        if sorted.refuses(allow, unpushed, leave) {
             let mut held = self
                 .backend
                 .held_commits(Some(&checkout.path), &apart, &self.host)?;

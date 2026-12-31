@@ -15,11 +15,11 @@ use crate::rows::{CheckoutStateRow, ProcessRow, StatusSummary, UnitRow};
 use crate::run_failures::RunFailure;
 use crate::together::together;
 
-/// How many checkouts one command reads at the same time. Each one runs one
-/// git command at a time, so this is also the most git commands at once. The
-/// `git status` of a checkout with a submodule starts another git process in
-/// the submodule. A workspace with more checkouts reads each further one once
-/// one of these is read.
+/// How many checkouts one command reads at the same time. Each one runs up to two
+/// git commands at once, its status and the search for its submodules, and a
+/// checkout with submodules runs more, because mxv reads several submodules at the
+/// same time, each with git commands of its own. A workspace with more checkouts
+/// reads each further one once one of these is read.
 const MOST_AT_ONCE: usize = 8;
 
 /// What `mxv status` reads.

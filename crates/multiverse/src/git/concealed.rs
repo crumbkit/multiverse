@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::modules::git_dirs;
-use super::unpushed::unpushed_in;
+use super::unpushed::{stashes, unpushed_in};
 use super::{
     CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, module_dirs, run,
     run_keeping, run_ok, trimmed,
@@ -33,6 +33,7 @@ pub(super) use changes::{changes, own_changes};
 pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
 pub(super) use index::nested;
 use index::{GITLINK, index, is_absent};
+use repositories::common_dir;
 pub(super) use repositories::untracked_repositories;
 pub(super) use rewritten::rewritten;
 use submodules::{Found, Reading, read_checkout, read_commits};
@@ -104,6 +105,30 @@ fn orphaned(
     Ok(found)
 }
 
+/// Returns the stash entries of each submodule of `unread` whose changes mxv does
+/// not read, when its repository lies in the checkout at `checkout` and so goes with
+/// it. The commands read only references and objects. A repository that git cannot
+/// read is left out here, because the search for repositories names it.
+fn unread_stashes(checkout: &Path, unread: &[Unread]) -> Result<Vec<SubmoduleWork>, Error> {
+    let root = canonical(checkout)?;
+    let hidden = unread.iter().filter(|one| one.hides_changes());
+    let read = |path: &String| {
+        let dir = common_dir(&root.join(path).join(".git")).ok()?;
+        let own = dir.starts_with(&root);
+        let stashes = own.then(|| stashes(Place::submodule(&dir, &dir)))?.ok()?;
+        (!stashes.is_empty()).then(|| SubmoduleWork {
+            path: path.clone(),
+            stashes,
+            dir: dir.clone(),
+            ..SubmoduleWork::default()
+        })
+    };
+    Ok(hidden
+        .filter_map(Unread::submodule_path)
+        .filter_map(read)
+        .collect())
+}
+
 /// Returns what the reading of the checkout at `checkout` needs to know.
 fn reading<'a>(checkout: &Path, host: &'a Host) -> Result<Reading<'a>, Error> {
     let counted: Result<BTreeSet<PathBuf>, Error> = git_dirs(checkout)?
@@ -144,7 +169,10 @@ pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error
         || read_checkout(checkout.into(), &top, "", 0, &reading),
         || nested(checkout),
     );
-    let found = found?;
+    let mut found = found?;
+    found
+        .submodules
+        .extend(unread_stashes(checkout, &found.unread)?);
     Ok(Concealed {
         nested: nested?,
         hidden: found.hidden,

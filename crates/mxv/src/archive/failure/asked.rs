@@ -245,7 +245,7 @@ fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
             in_quotes(submodule)
         ),
         UnusableReason::UnreadSubmodule(submodule) => format!(
-            "move the submodule {} of the checkout {at} out of the workspace, and run no git command in it, because its folder does not hold the repository that the checkout keeps for it, and git would use the config and the hooks there",
+            "move the submodule {} of the checkout {at} out of the workspace, and run no git command in it, because its folder does not hold the repository that the checkout keeps for it",
             in_quotes(submodule)
         ),
         UnusableReason::Link(link) => format!(

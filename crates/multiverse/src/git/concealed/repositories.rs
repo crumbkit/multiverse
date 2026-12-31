@@ -84,16 +84,21 @@ fn own_git_dir(search: RepositorySearch<'_>) -> Result<Option<PathBuf>, Error> {
     };
     for entry in store::read_dir(&worktrees).map_err(unreadable)? {
         let dir = entry.map_err(unreadable)?.path();
-        // The file names the `.git` file of the worktree, which is gone.
-        let named = store::read_regular(&dir.join("gitdir"), MOST_GIT_FILE)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .map(|text| dir.join(text.trim_end_matches(['\n', '\r'])));
-        let folder = named.as_deref().and_then(Path::parent);
-        if folder.is_some_and(|folder| folder.canonicalize().is_ok_and(|at| at == checkout)) {
+        if folder_of_worktree(&dir).is_some_and(|folder| folder == checkout) {
             return Ok(Some(dir));
         }
     }
     Ok(None)
+}
+
+/// Returns the folder, without symbolic links, of the linked worktree whose git
+/// directory is `dir`, or `None` when it is gone. The file `gitdir` there names the
+/// worktree's `.git` file.
+pub(super) fn folder_of_worktree(dir: &Path) -> Option<PathBuf> {
+    let bytes = store::read_regular(&dir.join("gitdir"), MOST_GIT_FILE)?;
+    let text = String::from_utf8(bytes).ok()?;
+    let file = dir.join(text.trim_end_matches(['\n', '\r']));
+    file.parent()?.canonicalize().ok()
 }
 
 /// Returns each git directory whose commits the caller of `search` counts: those
@@ -244,7 +249,7 @@ impl Reading {
 /// has a git directory of its own, and its repository's holds the references.
 /// Git gets the name of the entry, because it would otherwise answer for the
 /// checkout around an entry that is no repository.
-fn common_dir(git: &Path) -> Result<PathBuf, Error> {
+pub(super) fn common_dir(git: &Path) -> Result<PathBuf, Error> {
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     let printed = Reads::entry(git).run_ok(&args, "rev-parse")?;
     canonical(printed_path(&printed))

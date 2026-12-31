@@ -2,11 +2,11 @@
 //! holds.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use multiverse::{Files, HeldBy, HeldCommit, HeldCommits, Unread, in_quotes};
 
-use crate::command::{self, Word, git_in};
+use crate::command::{Word, git_in};
 use crate::question::{first_listed, seen};
 
 /// The word that makes git work in the git directory of a submodule whose folder
@@ -307,18 +307,16 @@ pub(crate) fn readable(path: &Path, unread: &Unread) -> String {
         Unread::SubmoduleName(_) | Unread::SubmoduleDepth(_) => {
             "move the submodule that mxv cannot read out of the workspace".to_owned()
         }
-        Unread::SubmoduleOwnGitDir {
-            path: at,
-            around: Some(around),
-        } => own_git_dir(path, around, at).unwrap_or_else(|| move_out(at)),
+        Unread::SubmoduleOwnGitDir(at) => format!(
+            "{}, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout",
+            move_out(at)
+        ),
         Unread::SubmoduleReplaced { path: at, kept } => format!(
-            "run no git command in the folder {}, because it holds another repository, whose config and hooks git would use; compare its files with what the git directory that the checkout keeps for the submodule holds, {}, and move the folder out of the workspace",
+            "run no git command in the folder {}, because it holds another repository, with a config and hooks of its own; compare its files with what the git directory that the checkout keeps for the submodule holds, {}, and move the folder out of the workspace",
             seen(&path.join(at)),
             seen(kept)
         ),
-        Unread::SubmoduleOwnGitDir { path: at, .. } | Unread::SubmoduleElsewhere(at) => {
-            move_out(at)
-        }
+        Unread::SubmoduleElsewhere(at) => move_out(at),
         Unread::Repository(at) => format!(
             "repair the repository {} that git cannot read, or move it out of the workspace",
             seen(&path.join(at))
@@ -331,31 +329,4 @@ pub(crate) fn readable(path: &Path, unread: &Unread) -> String {
             "move the deep folder that this error names out of the workspace".to_owned()
         }
     }
-}
-
-/// Returns the repair of the submodule at `at` of the checkout at `path`, whose
-/// git directory lies in its own folder. git moves it to those that the checkout
-/// at `around`, a path below `path`, keeps, with its config and hooks and those of
-/// the submodules inside it. The person reads them first, because the command makes
-/// each one part of the checkout. Returns `None` when no command line prints the
-/// paths.
-fn own_git_dir(path: &Path, around: &str, at: &str) -> Option<String> {
-    // The components leave out the `/` at the end.
-    let dir: PathBuf = path.join(around).components().collect();
-    let words: [&dyn Word; 8] = [
-        &"-C",
-        &dir,
-        &"-c",
-        &"core.fsmonitor=false",
-        &"submodule",
-        &"absorbgitdirs",
-        &"--",
-        &at.strip_prefix(around).unwrap_or(at),
-    ];
-    let absorb = command::line("git", &words)?;
-    Some(format!(
-        "open {} in an editor, read each hook in {}, and do both for each submodule inside it, because the command makes that config and those hooks part of the checkout, and git runs the hooks and the programs that the config names. When you know each of them, run `{absorb}`, which moves the git directory to where the checkout keeps the others. Or move the submodule out of the workspace",
-        seen(&path.join(at).join(".git/config")),
-        seen(&path.join(at).join(".git/hooks"))
-    ))
 }

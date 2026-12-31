@@ -8,7 +8,7 @@ use super::git_dir;
 use super::index::{GITLINK, IndexEntry};
 use crate::backend::Unread;
 use crate::error::Error;
-use crate::git::{LOCAL_DEADLINE, Place, module_dirs, run, run_ok, trimmed};
+use crate::git::{LOCAL_DEADLINE, Place, module_dirs, run, trimmed};
 use crate::overlap::each_inside;
 
 /// One submodule that the walk enters.
@@ -58,9 +58,9 @@ fn through_link(checkout: &Path, path: &str) -> bool {
 /// Returns each submodule that `entries`, the index of the checkout of `at`
 /// with the git directory `dir`, names and that is initialised: git finds a
 /// repository of its own in the submodule's folder. In any other folder, git
-/// would answer for the checkout around it, and an entry `.git` that is no
-/// repository is a failure. A folder behind a symbolic link is
-/// not the submodule's, so the walk reports the link. `prefix` is the
+/// would answer for the checkout around it, so a folder whose entry `.git` is no
+/// repository is an unread one. A folder behind a symbolic link is not the
+/// submodule's, so the walk reports the link. `prefix` is the
 /// checkout's path below the top checkout.
 pub(super) fn initialised<'a>(
     at: Place<'_>,
@@ -98,7 +98,11 @@ fn find<'a>(at: Place<'_>, dir: &Path, path: &'a str, prefix: &str) -> Result<Fo
         // git answers for the checkout around an entry that is no repository, and
         // then this command fails.
         let args = ["rev-parse", "--resolve-git-dir", ".git"];
-        run_ok(&folder, args, "rev-parse", LOCAL_DEADLINE)?;
+        let found = run(&folder, args, "rev-parse", LOCAL_DEADLINE)?;
+        if !found.status.success() {
+            let unread = Unread::Repository(format!("{prefix}{path}"));
+            return Ok(Found::Other(path, unread));
+        }
     } else if own.starts_with(dir) && is_tree_of(&own, &folder, true)? {
         let dir = own;
         return Ok(Found::Known(Initialised { path, folder, dir }));
@@ -108,14 +112,7 @@ fn find<'a>(at: Place<'_>, dir: &Path, path: &'a str, prefix: &str) -> Result<Fo
     let unread = if let Some(kept) = kept_for(dir, name.as_deref(), &folder)? {
         Unread::SubmoduleReplaced { path: shown, kept }
     } else if folder.canonicalize().is_ok_and(|at| own.starts_with(at)) {
-        // `git submodule absorbgitdirs` moves a directory `.git` of a submodule
-        // that has a name and no linked worktree.
-        let plain = folder.join(".git").is_dir() && !folder.join(".git").is_symlink();
-        let moves = plain && name.is_some() && !own.join("worktrees").exists();
-        Unread::SubmoduleOwnGitDir {
-            around: moves.then(|| prefix.to_owned()),
-            path: shown,
-        }
+        Unread::SubmoduleOwnGitDir(shown)
     } else {
         Unread::SubmoduleElsewhere(shown)
     };

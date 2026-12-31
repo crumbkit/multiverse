@@ -18,13 +18,6 @@ pub const DEFINITION_UNKNOWN_UNIT: Code = Code::from_spelling("mxv::definition::
 /// The code of an mxv.toml with a table that mxv refuses, which a
 /// definition would leave out.
 pub const DEFINITION_INCOMPLETE: Code = Code::from_spelling("mxv::definition::incomplete");
-/// The code of a repository inside a checkout of a workspace that keeps no
-/// git directory for it.
-pub const DEFINITION_INSIDE_CHECKOUT: Code =
-    Code::from_spelling("mxv::definition::inside_checkout");
-/// The code of a repository inside another one, when mxv cannot tell whether a
-/// workspace holds them.
-pub const DEFINITION_OUTER_UNKNOWN: Code = Code::from_spelling("mxv::definition::outer_unknown");
 
 /// A failure of `mxv definition`.
 #[derive(Debug, Failure)]
@@ -62,34 +55,6 @@ pub(crate) enum DefinitionFailure {
         /// Why mxv refuses the URL, or `None` for a URL that mxv reads but
         /// that names no hosted repository. It holds no part of the URL.
         refusal: Option<RepoUrlError>,
-    },
-    /// The repository lies inside a checkout of a workspace, and that checkout
-    /// keeps no git directory for it.
-    #[failure(
-        code = DEFINITION_INSIDE_CHECKOUT,
-        hint = "clone the repository outside the workspace, and run the command in that clone",
-        field(dir = dir),
-        field(checkout = checkout)
-    )]
-    InsideCheckout {
-        /// The repository's top directory.
-        dir: String,
-        /// The checkout's top directory.
-        checkout: String,
-    },
-    /// The repository lies inside another one, and mxv cannot read every record
-    /// of a workspace.
-    #[failure(
-        code = DEFINITION_OUTER_UNKNOWN,
-        recovery = retry_after("repair what the cause names"),
-        field(dir = dir),
-        causes = vec![printable(problem).to_string()]
-    )]
-    OuterUnknown {
-        /// The repository's top directory.
-        dir: String,
-        /// Why mxv cannot read the records.
-        problem: String,
     },
     /// A `--unit` names no process or container of mxv.toml.
     #[failure(
@@ -161,17 +126,6 @@ impl fmt::Display for DefinitionFailure {
             Self::NotACheckout { dir } => write!(
                 formatter,
                 "{} is missing or is outside any git checkout, so mxv prints no definition of it",
-                in_quotes(dir)
-            ),
-            Self::InsideCheckout { dir, checkout } => write!(
-                formatter,
-                "the repository {} lies inside the checkout {} of a workspace, and that checkout keeps no git directory for it, so mxv prints no definition of it",
-                in_quotes(dir),
-                in_quotes(checkout)
-            ),
-            Self::OuterUnknown { dir, .. } => write!(
-                formatter,
-                "the repository {} lies inside another one, and mxv cannot tell whether that one is a checkout of a workspace, so it prints no definition",
                 in_quotes(dir)
             ),
             Self::OriginNotHosted {

@@ -33,11 +33,11 @@ use crate::needs::{
     Named, Unnamed, WarningRow, absolute, manifest_warnings, named, starmap_invalid,
 };
 use crate::run_failures::RunFailure;
+use crate::source::{self, SourceFailure};
 
 mod build;
 mod document;
 mod failure;
-mod outer;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -46,8 +46,7 @@ pub(crate) use document::Definition;
 use document::{KindUsed, Mode, NeedEntry, Provide, Task, UnitEntry};
 pub(crate) use failure::DefinitionFailure;
 pub use failure::{
-    DEFINITION_INCOMPLETE, DEFINITION_INSIDE_CHECKOUT, DEFINITION_NO_ORIGIN,
-    DEFINITION_NOT_A_CHECKOUT, DEFINITION_OUTER_UNKNOWN, DEFINITION_UNKNOWN_UNIT,
+    DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT,
 };
 
 /// The document that `mxv definition` prints.
@@ -133,6 +132,7 @@ pub(crate) fn definition(
         Path::new(args.repo.as_deref().unwrap_or(".")),
     );
     let shown = dir.display().to_string();
+    let around = source::check(environment, &dir)?;
     let Named { root, origin } = named(&dir).map_err(|unnamed| match unnamed {
         Unnamed::NotACheckout => DefinitionFailure::NotACheckout { dir: shown.clone() }.into(),
         Unnamed::NoOrigin(root) => DefinitionFailure::NoOrigin {
@@ -146,7 +146,16 @@ pub(crate) fn definition(
         .into(),
         Unnamed::Failed(error) => error,
     })?;
-    let changes = outer::changes(environment, &root)?;
+    let changes = match around {
+        None => Git.changes(&root).map_err(MxvFailure::from)?,
+        Some(checkout) => {
+            let folder = root.canonicalize().unwrap_or_else(|_| root.clone());
+            let inside = Git.changes_inside(&checkout, &folder);
+            inside
+                .map_err(MxvFailure::from)?
+                .ok_or_else(|| SourceFailure::inside(&root, &checkout))?
+        }
+    };
     let read = read_checkout(&root, &shown, args.mode)?;
     let mut definition =
         build::build(&origin, &read, &args.units, args.mode, args.repo.as_deref())?;

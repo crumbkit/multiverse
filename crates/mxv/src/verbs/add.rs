@@ -35,9 +35,9 @@ impl NamedBy<'_> {
     /// `--as` of the person. The `repo` of a need always names an origin, also
     /// when a directory has its name, so the add takes the repository whose
     /// needs the walk read.
-    fn repo(self, args: &AddArgs) -> Result<Repo, MxvFailure> {
+    fn repo(self, environment: &Environment, args: &AddArgs) -> Result<Repo, crumbkit::Error> {
         match self {
-            Self::Argument => repo_of(args.repo.as_deref(), args.folder.as_deref()),
+            Self::Argument => repo_of(environment, args.repo.as_deref(), args.folder.as_deref()),
             Self::Need(origin) => Ok(Repo::of(
                 RepoSource::Origin(origin.clone()),
                 ChosenBy::Committed,
@@ -98,7 +98,7 @@ pub(crate) fn add_with_warnings(
     }
     let given = Given::new(args, name.as_str(), output.is_dry_run());
     let started = || StartGiven::Add(Box::new(given.clone()));
-    let repo = named.repo(args)?;
+    let repo = named.repo(environment, args)?;
     let repo = starting(repo, args.start().as_ref(), 0, started)?;
     let manifest = copied(environment, &workspaces, args, &root.path)?;
     // The record under the lock may differ from the one read before the

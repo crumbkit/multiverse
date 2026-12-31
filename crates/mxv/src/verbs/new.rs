@@ -37,10 +37,14 @@ pub(super) struct Copied {
 /// Returns the repositories that `args` names, each with the folder that
 /// its `--as` gives and the branch that its `--branch` or `--pr` names. The
 /// run is a dry run when `dry_run` is true.
-fn repos(args: &NewArgs, dry_run: bool) -> Result<Vec<Repo>, crumbkit::Error> {
+fn repos(
+    environment: &Environment,
+    args: &NewArgs,
+    dry_run: bool,
+) -> Result<Vec<Repo>, crumbkit::Error> {
     let mut repos = Vec::new();
     for (index, given) in args.repos.repos.iter().enumerate() {
-        let repo = repo_of(Some(&given.path), given.folder.as_deref())?;
+        let repo = repo_of(environment, Some(&given.path), given.folder.as_deref())?;
         repos.push(starting(repo, given.start.as_ref(), index, || {
             Given::new(args, dry_run)
         })?);
@@ -172,13 +176,19 @@ fn create(
         // A taken name is reported before the fetch of the repository.
         Some(from) => match workspaces.find(&name).map_err(MxvFailure::from)? {
             Some(found) => return Err(taken(&name, &found).into()),
-            None => Some(listed(&workspaces, args, from, output.is_dry_run())?),
+            None => Some(listed(
+                environment,
+                &workspaces,
+                args,
+                from,
+                output.is_dry_run(),
+            )?),
         },
         None => None,
     };
     let repos = match &listed {
         Some(listed) => listed.repos.clone(),
-        None => repos(args, output.is_dry_run())?,
+        None => repos(environment, args, output.is_dry_run())?,
     };
     let (copied, warnings) = copied(environment, &workspaces, args, &repos, &root.path)?;
     let manifest = copied.as_ref().map(|copied| &copied.manifest);

@@ -13,6 +13,7 @@ use crate::failures::MxvFailure;
 use crate::failures::start::{Given, StartFailure};
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
+use crate::source;
 
 mod add;
 mod committed;
@@ -110,19 +111,25 @@ pub(crate) fn configured(environment: &Environment) -> Result<Workspaces<Git>, M
 
 /// Returns the repository or origin that the `--repo` value `path` names,
 /// as [`RepoSource::from_argument`] reads it, with the folder `folder`, when
-/// one is given.
-fn repo_of(path: Option<&std::path::Path>, folder: Option<&str>) -> Result<Repo, MxvFailure> {
-    let repo = Repo::of(
-        RepoSource::from_argument(path.unwrap_or("".as_ref()))?,
-        ChosenBy::Person,
-    );
+/// one is given. A repository passes [`source::check`].
+fn repo_of(
+    environment: &Environment,
+    path: Option<&std::path::Path>,
+    folder: Option<&str>,
+) -> Result<Repo, crumbkit::Error> {
+    let source =
+        RepoSource::from_argument(path.unwrap_or("".as_ref())).map_err(MxvFailure::from)?;
+    if let RepoSource::Path(path) = &source {
+        source::check(environment, path)?;
+    }
+    let repo = Repo::of(source, ChosenBy::Person);
     match folder {
-        Some(folder) => repo
+        Some(folder) => Ok(repo
             .with_folder(folder)
             .map_err(|reason| MxvFailure::BadFolder {
                 folder: folder.to_owned(),
                 reason,
-            }),
+            })?),
         None => Ok(repo),
     }
 }

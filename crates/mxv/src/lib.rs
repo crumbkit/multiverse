@@ -42,6 +42,7 @@ mod run;
 mod run_failures;
 mod signals;
 mod skills;
+mod source;
 mod sweep;
 mod terminal;
 #[cfg(test)]
@@ -87,12 +88,11 @@ use crate::cli::{
 #[doc(hidden)]
 pub use crate::codes::{
     ARCHIVE_CODES, CODES, DEFINITION_CODES, EXEC_CODES, NEEDED_CODES, NEEDS_CODES, PROXY_CODES,
-    RUN_CODES,
+    RUN_CODES, SOURCE_CODES,
 };
 #[doc(hidden)]
 pub use crate::definition::{
-    DEFINITION_INCOMPLETE, DEFINITION_INSIDE_CHECKOUT, DEFINITION_NO_ORIGIN,
-    DEFINITION_NOT_A_CHECKOUT, DEFINITION_OUTER_UNKNOWN, DEFINITION_UNKNOWN_UNIT,
+    DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT,
 };
 #[doc(hidden)]
 pub use crate::environment::{Bases, Environment, VARIABLES, Variable};
@@ -157,6 +157,8 @@ pub use crate::run_failures::{
 };
 #[doc(hidden)]
 pub use crate::signals::start_usage_log;
+#[doc(hidden)]
+pub use crate::source::{REPOSITORY_INSIDE_CHECKOUT, REPOSITORY_OUTER_UNKNOWN};
 #[cfg(test)]
 pub(crate) use crate::terminal::answered;
 pub(crate) use crate::terminal::{

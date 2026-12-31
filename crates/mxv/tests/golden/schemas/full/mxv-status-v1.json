@@ -510,7 +510,7 @@
           ]
         },
         "uncounted_submodules": {
-          "description": "Each submodule whose changes `changes` leaves out, because mxv does not\nread them. The field is absent when there is none.",
+          "description": "Each submodule whose changes `changes` leaves out, because mxv does not\nread them. The field is absent when there is none, and when `changes` is\nnull.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/UncountedSubmodule"

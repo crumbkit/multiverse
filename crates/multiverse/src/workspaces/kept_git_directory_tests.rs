@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use super::clone_tests::{FORCE, NOTHING, Setup, plan, removed};
 use super::hidden_repository_tests::with_own_git_directory;
 use super::hidden_work_tests::{
-    EVERYTHING, WORKSPACE, refusal, removed_plan_is_ready, with_library,
+    EVERYTHING, WORKSPACE, refusal, removed_plan_is_ready, stash_in, with_library,
 };
-use crate::backend::{Backend as _, Files, FindsRewritten as _};
+use crate::backend::{Backend as _, Files, FindsRewritten as _, Unread};
 use crate::git::{Git, with_env};
-use crate::testing::{git, name_programs, replace_repository, write};
+use crate::testing::{filter_runs, git, name_programs, replace_repository, write};
 use crate::workspaces::{Allow, RemovalPlan};
 
 /// Puts another repository in the folder of the submodule `library` of a
@@ -44,6 +44,12 @@ const OTHERS: [(Replace, &str); 3] = [
     ),
 ];
 
+/// Leave to delete commits, and none to discard changes.
+const UNMERGED: Allow = Allow {
+    discard_changes: false,
+    delete_unmerged: true,
+};
+
 /// Returns a setup, its checkout, whose submodule `library` `replace` replaced,
 /// and the file that the programs of that repository write.
 fn with_other(replace: Replace) -> (Setup, PathBuf, PathBuf) {
@@ -69,17 +75,15 @@ fn the_changes_of_a_checkout_leave_out_a_submodule_whose_folder_holds_another_re
         let changes = Git.changes(&checkout).unwrap();
         none_ran(&ran);
         assert_eq!(changes.changed, Vec::<String>::new());
-        let unread = format!("{changes:?}");
-        assert!(unread.contains("library"), "{says}: {unread}");
+        let [unread] = &changes.unread[..] else {
+            panic!("{changes:?}");
+        };
+        assert_eq!(unread.uncounted().as_deref(), Some(says));
     }
 }
 
 #[test]
 fn a_removal_with_another_repository_in_the_folder_of_a_submodule_needs_every_leave() {
-    let unmerged = Allow {
-        discard_changes: false,
-        delete_unmerged: true,
-    };
     for (replace, says) in OTHERS {
         let (setup, checkout, ran) = with_other(replace);
         for allow in [NOTHING, FORCE] {
@@ -94,7 +98,7 @@ fn a_removal_with_another_repository_in_the_folder_of_a_submodule_needs_every_le
             assert_eq!(unread.len(), 1, "{unread:?}");
             assert!(unread[0].to_string().ends_with(says), "{}", unread[0]);
         }
-        let refused = plan(&setup, WORKSPACE, unmerged);
+        let refused = plan(&setup, WORKSPACE, UNMERGED);
         let RemovalPlan::Dirty { changes, .. } = refused else {
             panic!("{refused:?}");
         };
@@ -292,7 +296,11 @@ fn the_commits_that_a_checkout_keeps_for_a_submodule_are_read_where_the_checkout
         commit_and_stash(&checkout);
         place(&root, &checkout);
         let stash = format!("app: the submodule library, {clause}, holds 1 stash entry");
-        assert_eq!(refusal(&setup)[0], stash);
+        let refused = plan(&setup, WORKSPACE, UNMERGED);
+        let RemovalPlan::Dirty { changes, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(changes[0], stash);
         let RemovalPlan::Unpushed { held, .. } = plan(&setup, WORKSPACE, FORCE) else {
             panic!("no commit stops the removal");
         };
@@ -340,4 +348,85 @@ fn the_commits_of_a_submodule_are_read_in_its_folder_when_the_folder_leads_to_th
             (Files::Present, &checkout.join("library"))
         );
     }
+}
+
+#[test]
+fn a_removal_names_the_stash_entries_of_a_repository_whose_changes_it_does_not_read() {
+    for (replace, says) in &OTHERS[..2] {
+        let (setup, checkout, ran) = with_other(*replace);
+        let library = checkout.join("library");
+        stash_in(&library);
+        write(library.join("book.txt"), "committee\n");
+        fs::remove_file(&ran).unwrap();
+        for allow in [NOTHING, UNMERGED] {
+            let refused = plan(&setup, WORKSPACE, allow);
+            none_ran(&ran);
+            let RemovalPlan::Dirty { changes, .. } = refused else {
+                panic!("{refused:?}");
+            };
+            let stash = "app: the submodule library holds 1 stash entry";
+            assert_eq!(changes[0], stash);
+            assert!(changes.iter().any(|one| one.ends_with(says)), "{changes:?}");
+        }
+        let refused = plan(&setup, WORKSPACE, FORCE);
+        assert!(
+            matches!(refused, RemovalPlan::Unpushed { .. }),
+            "{refused:?}"
+        );
+        filter_runs(&library, &ran);
+    }
+}
+
+#[test]
+fn a_submodule_whose_git_entry_is_no_repository_stops_no_reading_of_the_checkout() {
+    let empty = |entry: &Path| fs::create_dir(entry).unwrap();
+    let dead = |entry: &Path| std::os::unix::fs::symlink("gone", entry).unwrap();
+    let entries: [&dyn Fn(&Path); 2] = [&empty, &dead];
+    for make in entries {
+        let (setup, checkout) = with_library();
+        let deinit = ["submodule", "--quiet", "deinit", "--force", "library"];
+        git(&checkout, &deinit);
+        make(&checkout.join("library/.git"));
+        write(checkout.join("new.txt"), "mine\n");
+        let changes = Git.changes(&checkout).unwrap();
+        assert_eq!(changes.changed, ["?? new.txt"]);
+        assert_eq!(changes.unread, [Unread::Repository("library".to_owned())]);
+        let refused = plan(&setup, WORKSPACE, FORCE);
+        let RemovalPlan::Unpushed { unread, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(unread, [Unread::Repository("library".to_owned())]);
+        removed(&setup, WORKSPACE, EVERYTHING);
+        assert!(!checkout.exists());
+    }
+}
+
+#[test]
+fn a_checkout_keeps_the_worktrees_and_submodules_below_it_and_no_other_repository() {
+    let (setup, checkout) = with_library();
+    let root = setup.fixture.dir.path().canonicalize().unwrap();
+    let add = |dir: &Path, folder: &Path| {
+        let add = ["worktree", "add", "--quiet", "--detach"];
+        git(dir, &[&add[..], &[folder.to_str().unwrap()]].concat());
+    };
+    let library = checkout.join("library");
+    let (own, inner) = (checkout.join("trees/own"), library.join("trees/inner"));
+    add(&checkout, &own);
+    add(&library, &inner);
+    for folder in [&own, &library, &library.join("shelf"), &inner] {
+        assert!(Git.keeps(&checkout, folder).unwrap(), "{folder:?}");
+    }
+    git(&root, &["clone", "--quiet", "library.git", "person"]);
+    let other = checkout.join("trees/other");
+    add(&root.join("person"), &other);
+    let clone = checkout.join("trees/clone");
+    let from = root.join("library.git").display().to_string();
+    git(&root, &["clone", "--quiet", &from, clone.to_str().unwrap()]);
+    for folder in [&other, &clone] {
+        assert!(!Git.keeps(&checkout, folder).unwrap(), "{folder:?}");
+    }
+    // Another repository in the folder of a worktree is not the worktree.
+    fs::remove_dir_all(&own).unwrap();
+    git(&root, &["clone", "--quiet", &from, own.to_str().unwrap()]);
+    assert!(!Git.keeps(&checkout, &own).unwrap());
 }

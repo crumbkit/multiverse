@@ -330,6 +330,23 @@ such a workspace as it did, and `mxv remove` removes it as
 [Removing a workspace](#removing-a-workspace) describes for worktrees. mxv
 does not convert it to a clone.
 
+### A repository inside a workspace
+
+The `--repo` of `mxv new`, `mxv add` and `mxv definition` can name a checkout of
+a workspace. Inside that checkout it can also name a submodule or a git worktree
+whose git directory the repository of the checkout keeps, such as a worktree that
+`git worktree add` made there. mxv does not read any other repository there, such
+as a clone in an ignored folder, and the command fails with
+`mxv::repository::inside_checkout`, which names the folder and the checkout. Clone
+that repository outside the workspace and name the clone. The folder that you name
+counts, and so does the top directory that git finds for it.
+
+mxv finds the workspace by the file `.deadband-workspace` in the workspace's
+directory. It finds a workspace without that file only by its record, so an mxv
+with another `HOME` or `XDG_STATE_HOME` does not see such a workspace. When mxv
+finds no workspace and cannot read one of its records, a repository inside another
+one fails with `mxv::repository::outer_unknown`, whose cause names the record.
+
 ## The workspace root
 
 The workspace root is the directory that holds one directory for each
@@ -986,11 +1003,8 @@ with `mxv::definition::no_origin`, an undeclared `--unit` with
 `[provides.*]` table, a need whose `repo` is a path on this machine, or a
 starmap bind to a need that mxv.toml does not declare, with
 `mxv::definition::incomplete`, which names each table and bind as a cause. A
-repository inside a checkout of a workspace fails with
-`mxv::definition::inside_checkout`, unless it is a submodule for which the
-checkout keeps a git directory. Run the command in a clone outside the workspace
-then. A repository inside another one fails with
-`mxv::definition::outer_unknown` when mxv cannot read the record of a workspace.
+repository inside a checkout of a workspace fails as
+[a `--repo` inside a workspace](#a-repository-inside-a-workspace) does.
 An empty `--unit` value, such as the one that `--unit server,` leaves, and a
 `--mode` other than `local` or `production` are usage errors that exit 2. A
 `[deployed.*]` table, a table whose name is close to one of mxv's own, and each

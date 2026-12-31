@@ -108,9 +108,9 @@ fn stage_moved_submodules(checkout: &Path, index: &Path) -> Result<(), Error> {
     with_index(checkout, index, &args, "update-index", LOCAL_DEADLINE).map(drop)
 }
 
-/// Returns the path of each submodule in `index` whose folder is a directory of
-/// `checkout` and that the index does not mark as unchanged.
-fn submodule_folders(checkout: &Path, index: &Path) -> Result<Vec<String>, Error> {
+/// Returns the path of each submodule of `checkout` in `index` that the index does
+/// not mark as unchanged, whatever is at the path now.
+fn unmarked_submodules(checkout: &Path, index: &Path) -> Result<Vec<String>, Error> {
     let listed = run_with(
         checkout,
         ["ls-files", "-z", "-v", "-s"],
@@ -124,11 +124,38 @@ fn submodule_folders(checkout: &Path, index: &Path) -> Result<Vec<String>, Error
     let paths = listed
         .split('\0')
         .filter_map(|entry| entry.strip_prefix("H 160000 ")?.split_once('\t'))
-        .map(|(_, path)| path)
-        .filter(|path| {
-            fs::symlink_metadata(checkout.join(path)).is_ok_and(|metadata| metadata.is_dir())
-        });
-    Ok(paths.map(str::to_owned).collect())
+        .map(|(_, path)| path.to_owned());
+    Ok(paths.collect())
+}
+
+/// Stages in `index` each of `submodules` whose folder is gone, which takes the
+/// submodule out, and what else stands in its place, such as a file.
+fn stage_replaced(checkout: &Path, index: &Path, submodules: &[String]) -> Result<(), Error> {
+    let (mut gone, mut other) = (Vec::new(), Vec::new());
+    for path in submodules {
+        let parts: Vec<&Path> = Path::new(path).ancestors().skip(1).collect();
+        let linked = parts.iter().any(|part| checkout.join(part).is_symlink());
+        match fs::symlink_metadata(checkout.join(path)) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) if !linked => other.push(path.as_str()),
+            Ok(_) | Err(_) => gone.push(path.as_str()),
+        }
+    }
+    let remove: &[&str] = &[
+        "--literal-pathspecs",
+        "rm",
+        "--sparse",
+        "--cached",
+        "--quiet",
+    ];
+    let add: &[&str] = &["-c", DURABLE, "update-index"];
+    for (command, paths) in [(remove, gone), (add, other)] {
+        if !paths.is_empty() {
+            let args = [command, &["--"], &paths].concat();
+            with_index(checkout, index, &args, "update-index", LOCAL_DEADLINE)?;
+        }
+    }
+    Ok(())
 }
 
 /// Stages each change of the working files of `checkout` in `index`, and the
@@ -136,7 +163,7 @@ fn submodule_folders(checkout: &Path, index: &Path) -> Result<Vec<String>, Error
 /// each submodule, and none of them goes into the commit, so the index marks the
 /// submodules as unchanged meanwhile.
 fn stage_all(checkout: &Path, index: &Path) -> Result<(), Error> {
-    let submodules = submodule_folders(checkout, index)?;
+    let submodules = unmarked_submodules(checkout, index)?;
     let mark = |option: &str| -> Result<(), Error> {
         if submodules.is_empty() {
             return Ok(());
@@ -157,6 +184,7 @@ fn stage_all(checkout: &Path, index: &Path) -> Result<(), Error> {
         CHECKOUT_DEADLINE,
     )?;
     mark("--no-assume-unchanged")?;
+    stage_replaced(checkout, index, &submodules)?;
     stage_moved_submodules(checkout, index)
 }
 

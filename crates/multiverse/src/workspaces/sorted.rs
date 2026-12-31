@@ -1,10 +1,10 @@
 //! What a removal finds in the checkouts of a workspace, sorted by what it does
 //! with it.
 
-use super::ApartCommits;
 use super::concealed_work::count_apart;
 use super::removal::count;
 use super::untracked::count_held;
+use super::{Allow, ApartCommits};
 #[cfg(doc)]
 use crate::backend::Backend;
 use crate::backend::{HeldBy, HeldCommits, SubmoduleWork, Unread};
@@ -96,6 +96,14 @@ fn put(list: &mut Vec<String>, at: &mut usize, new: Vec<String>) {
 }
 
 impl Sorted {
+    /// Reports whether a removal with `allow` is refused for its `commits` commits,
+    /// or for what mxv cannot read, when it needs `leave`. Without a commit, the
+    /// refusal for changes comes first when it names a stash entry of a submodule.
+    pub(super) const fn refuses(&self, allow: Allow, commits: u32, leave: bool) -> bool {
+        let named = !allow.discard_changes && commits == 0 && self.stashes > 0;
+        leave && !allow.delete_unmerged && !named
+    }
+
     /// Adds `unseen`, the work of a checkout that git's status does not show.
     /// Its changes and ignored paths go before those that the status shows,
     /// because a refusal names only the first ones, and the stash entries go

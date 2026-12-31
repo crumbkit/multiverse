@@ -4,7 +4,7 @@
 use crumbkit::Code;
 
 use crate::needed::NEEDS_UNREACHABLE;
-use crate::{archive, definition, exec, failures, needs, proxy, run_failures};
+use crate::{archive, definition, exec, failures, needs, proxy, run_failures, source};
 
 /// Every failure code of `mxv archive`, `mxv restore` and `mxv remove
 /// --archived`, which the tests pass to crumbkit-test's codes, recovery and
@@ -37,6 +37,12 @@ pub const PROXY_CODES: &[Code<'static>] = proxy::CODES;
 /// to crumbkit-test's codes, recovery and twin checks beside [`CODES`].
 #[doc(hidden)]
 pub const DEFINITION_CODES: &[Code<'static>] = definition::DefinitionFailure::CODES;
+
+/// Every failure code of a repository that a caller names by a folder inside a
+/// checkout, which the tests pass to crumbkit-test's codes, recovery and twin checks
+/// beside [`CODES`].
+#[doc(hidden)]
+pub const SOURCE_CODES: &[Code<'static>] = source::SourceFailure::CODES;
 
 /// Every failure code of the process verbs, which the tests pass to
 /// crumbkit-test's codes, recovery and twin checks beside [`CODES`].

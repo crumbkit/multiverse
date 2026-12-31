@@ -315,7 +315,14 @@ impl Unkeepable {
                         || !matches!(&item.kind, UnkeptKind::Unlisted { path } if path.starts_with(&git_dir))
                 });
             }
-            self.push(folder, checkout, UnkeptKind::Unread(unread.clone()));
+            // [`Unkeepable::add_concealed`] can name the folder of a submodule already.
+            let same = |item: &Unkept| {
+                item.folder == folder
+                    && matches!(&item.kind, UnkeptKind::Unread(one) if one == unread)
+            };
+            if !self.items.iter().any(same) {
+                self.push(folder, checkout, UnkeptKind::Unread(unread.clone()));
+            }
         }
     }
 

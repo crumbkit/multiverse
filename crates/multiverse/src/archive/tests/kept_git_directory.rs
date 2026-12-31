@@ -105,3 +105,102 @@ fn the_working_files_of_a_partial_clone_are_stored_without_a_look_into_a_submodu
     assert!(object.is_file());
     filter_runs(&checkout.join("sub"), &ran);
 }
+
+/// Returns the mode of the entry at `path` in the tree of the working files of the
+/// checkout, or an empty text when the tree has none.
+fn staged_mode(setup: &Setup, path: &str) -> String {
+    let (checkout, index) = (setup.checkout(), setup.base.join("index"));
+    let trees = Git.wip_trees(&checkout, &index, &[]).unwrap();
+    let entry = git(&checkout, &["ls-tree", &trees.worktree, path]);
+    entry
+        .split(' ')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn the_tree_of_the_working_files_holds_what_stands_in_the_place_of_a_submodule() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    add_submodule(&setup);
+    let sub = setup.checkout().join("sub");
+    assert_eq!(staged_mode(&setup, "sub"), "160000");
+    fs::remove_dir_all(&sub).unwrap();
+    assert_eq!(staged_mode(&setup, "sub"), "");
+    fs::create_dir(&sub).unwrap();
+    assert_eq!(staged_mode(&setup, "sub"), "160000");
+    fs::remove_dir(&sub).unwrap();
+    write(&sub, "a file\n");
+    assert_eq!(staged_mode(&setup, "sub"), "100644");
+    fs::remove_file(&sub).unwrap();
+    std::os::unix::fs::symlink("elsewhere", &sub).unwrap();
+    assert_eq!(staged_mode(&setup, "sub"), "120000");
+}
+
+#[test]
+fn a_submodule_folder_that_comes_back_while_git_stages_the_files_is_not_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (setup, ran) = with_other_repository(Kind::Clone, false);
+    let (sub, aside) = (setup.checkout().join("sub"), setup.base.join("aside"));
+    fs::rename(&sub, &aside).unwrap();
+    // This git puts the folder back when mxv adds the changed files.
+    let programs = setup.base.join("programs");
+    fs::create_dir(&programs).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let script = format!(
+        "#!/bin/sh\nPATH='{path}'\ncase \" $* \" in *' add '*'--all'*) mv '{}' '{}';; esac\nexec git \"$@\"\n",
+        aside.display(),
+        sub.display()
+    );
+    write(programs.join("git"), script);
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(programs.join("git"), mode).unwrap();
+    let path = format!("{}:{path}", programs.display());
+    let index = setup.base.join("index");
+    crate::git::with_env(&[("PATH", &path)], || {
+        Git.wip_trees(&setup.checkout(), &index, &[]).unwrap();
+    });
+    none_ran(&ran);
+    assert!(sub.is_dir(), "git added nothing");
+    filter_runs(&sub, &ran);
+}
+
+#[test]
+fn a_submodule_whose_git_entry_is_no_repository_is_named_and_force_archives_beside_it() {
+    let empty = |entry: &Path| fs::create_dir(entry).unwrap();
+    let dead = |entry: &Path| std::os::unix::fs::symlink("gone", entry).unwrap();
+    let entries: [&dyn Fn(&Path); 2] = [&empty, &dead];
+    for make in entries {
+        let setup = setup(Kind::Clone);
+        setup.create();
+        add_submodule(&setup);
+        let checkout = setup.checkout();
+        git(
+            &checkout,
+            &["submodule", "--quiet", "deinit", "--force", "sub"],
+        );
+        make(&checkout.join("sub/.git"));
+        write(checkout.join("draft.txt"), "draft\n");
+        let text = refusal_text(setup.planned(ArchiveOptions::default()));
+        assert_eq!(text.matches("Repository(\"sub\")").count(), 1, "{text}");
+        let archive = format!("{:?}", setup.archive_with(force()));
+        assert!(archive.contains("sub"), "{archive}");
+        setup.restore_with(true);
+        assert!(setup.checkout().join("draft.txt").is_file());
+    }
+}
+
+#[test]
+fn force_records_the_stash_entries_of_a_submodule_with_another_repository_as_lost() {
+    let (setup, ran) = with_other_repository(Kind::Clone, false);
+    let sub = setup.checkout().join("sub");
+    git(&sub, &["stash", "push", "--quiet"]);
+    let stash = git(&sub, &["rev-parse", "refs/stash"]);
+    write(sub.join("book.txt"), "committee\n");
+    fs::remove_file(&ran).unwrap();
+    let archive = format!("{:?}", setup.archive_with(force()));
+    none_ran(&ran);
+    assert!(archive.contains(&stash.trim()[..12]), "{archive}");
+}

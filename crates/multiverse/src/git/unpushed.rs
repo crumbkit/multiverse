@@ -177,8 +177,7 @@ pub(super) fn folder_of(clone: &Path, dir: &Path) -> Result<(Files, Option<PathB
 
 /// Returns what `folder` holds, the one that the submodule with the git
 /// directory `dir` names, or `None` when it holds no repository. It reads the
-/// `.git` entry there without git, which would use the configuration of any
-/// repository that it finds.
+/// `.git` entry there without git.
 fn files_in(folder: &Path, dir: &Path) -> Option<Files> {
     let entry = folder.join(".git");
     let named = if entry.is_dir() {

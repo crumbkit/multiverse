@@ -43,6 +43,7 @@ use crate::run_failures::{
     Asking, GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, Revokee, RunFailure,
     Unfinished,
 };
+use crate::source::SourceFailure;
 
 /// A name with a line feed, a line separator, two format characters, a
 /// quotation mark and a backtick.
@@ -182,7 +183,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
             StrayCommits { name: WorkspaceName, path, gone = false, commits = 1, flags = none() }
-            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { in_worktree: false, commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual()), Unread::SubmoduleOwnGitDir { path: unusual(), around: Some(String::new()) }, Unread::SubmoduleElsewhere(unusual()), Unread::SubmoduleReplaced { path: unusual(), kept: unusual::<String>().into() }], fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
+            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { in_worktree: false, commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual()), Unread::SubmoduleOwnGitDir(unusual()), Unread::SubmoduleElsewhere(unusual()), Unread::SubmoduleReplaced { path: unusual(), kept: unusual::<String>().into() }], fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
             Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = Some(Vec::new()) }
             Locked { name: WorkspaceName, repository, path, gone = false, reason } DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
@@ -251,8 +252,8 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = Some(url) }
             UnknownUnit { unit, declared = Some(vec![unusual()]), repo = none() }
             Incomplete { causes = vec![told()], tables = 1, binds = 1 }
-            InsideCheckout { dir, checkout } OuterUnknown { dir, problem = told() }
         }
+        SourceFailure { InsideCheckout { dir, checkout } OuterUnknown { dir, problem = told() } }
         TaskFailure {
             Unknown { workspace: WorkspaceName, task, names = vec![unusual()], mise_unasked = true }
             JsonRefused {} ; Ambiguous { 0 }

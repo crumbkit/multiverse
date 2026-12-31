@@ -235,7 +235,11 @@ fn an_empty_git_directory_in_the_folder_of_a_submodule_stops_a_removal_without_l
     git(&checkout, &deinit);
     fs::create_dir_all(checkout.join("library/.git")).unwrap();
     write(checkout.join("library/notes.txt"), "mine\n");
-    refused_by_git(&setup);
+    let refused = plan(&setup, WORKSPACE, NOTHING);
+    let RemovalPlan::Unpushed { unread, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(unread, [Unread::Repository("library".to_owned())]);
     assert!(checkout.join("library/notes.txt").exists());
     let removal = removed(&setup, WORKSPACE, EVERYTHING);
     assert_eq!(removal.warnings.len(), 1, "{:?}", removal.warnings);
@@ -381,13 +385,7 @@ fn a_commit_in_a_submodule_with_a_git_directory_of_its_own_refuses_the_removal()
     else {
         panic!("{refused:?}");
     };
-    assert_eq!(
-        unread,
-        [Unread::SubmoduleOwnGitDir {
-            path: "own".to_owned(),
-            around: None,
-        }]
-    );
+    assert_eq!(unread, [Unread::SubmoduleOwnGitDir("own".to_owned())]);
     git(&own, &["checkout", "--quiet", "-b", "draft"]);
     git(&own, &["commit", "--quiet", "--allow-empty", "-m", "Mine"]);
     git(&own, &["checkout", "--quiet", "-"]);

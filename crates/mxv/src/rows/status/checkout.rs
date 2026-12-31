@@ -28,7 +28,8 @@ pub(crate) struct CheckoutStateRow {
     /// gone, or null.
     pub(super) problem: Option<String>,
     /// Each submodule whose changes `changes` leaves out, because mxv does not
-    /// read them. The field is absent when there is none.
+    /// read them. The field is absent when there is none, and when `changes` is
+    /// null.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) uncounted_submodules: Vec<UncountedSubmodule>,
 }
