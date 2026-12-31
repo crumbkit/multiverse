@@ -2,7 +2,7 @@
 //! the one whose git directory the checkout keeps.
 
 use super::*;
-use crate::testing::{name_programs, replace_repository};
+use crate::testing::{filter_runs, name_programs, replace_repository};
 
 /// Makes a workspace of `kind` with the submodule `sub`, whose repository a
 /// clone replaced, and returns it with the file that the clone's programs write.
@@ -26,6 +26,13 @@ fn with_other_repository(kind: Kind) -> (Setup, PathBuf) {
     // An edit of the same length makes git read the file.
     write(sub.join("book.txt"), "committee\n");
     (setup, ran)
+}
+
+/// Makes the edit in the submodule `sub` of `setup` one that git shows.
+fn show_edit(setup: &Setup) -> PathBuf {
+    let sub = setup.checkout().join("sub");
+    git(&sub, &["update-index", "--no-skip-worktree", "book.txt"]);
+    sub
 }
 
 /// Checks that no program wrote the file `ran`.
@@ -71,6 +78,7 @@ fn force_records_a_submodule_whose_folder_holds_another_repository_as_lost() {
 #[test]
 fn the_tree_of_the_working_files_names_a_submodule_by_its_commit_alone() {
     let (setup, ran) = with_other_repository(Kind::Clone);
+    let sub = show_edit(&setup);
     let (checkout, index) = (setup.checkout(), setup.base.join("index"));
     write(checkout.join("draft.txt"), "draft\n");
     let recorded = git(&checkout, &["rev-parse", ":sub"]);
@@ -84,11 +92,13 @@ fn the_tree_of_the_working_files_names_a_submodule_by_its_commit_alone() {
     };
     assert_eq!(names("sub"), recorded);
     assert!(!names("draft.txt").is_empty());
+    filter_runs(&sub, &ran);
 }
 
 #[test]
 fn the_working_files_of_a_partial_clone_are_stored_without_a_look_into_a_submodule() {
     let (setup, ran) = with_other_repository(Kind::Clone);
+    let sub = show_edit(&setup);
     let (checkout, index) = (setup.checkout(), setup.base.join("index"));
     git(&checkout, &["config", "remote.origin.promisor", "true"]);
     write(checkout.join("draft.txt"), "draft\n");
@@ -100,4 +110,5 @@ fn the_working_files_of_a_partial_clone_are_stored_without_a_look_into_a_submodu
     Git.wip_trees(&checkout, &index, &[]).unwrap();
     none_ran(&ran);
     assert!(object.is_file());
+    filter_runs(&sub, &ran);
 }

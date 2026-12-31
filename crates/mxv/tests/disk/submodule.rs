@@ -9,13 +9,17 @@ use crate::support::git;
 use crate::{Setup, write_text};
 
 /// Returns a setup whose workspace `fix` has the submodule `lib`, which keeps its
-/// git directory in its own folder, and the file that its file system monitor
-/// makes.
+/// git directory in its own folder, and the file that its filter makes.
 fn with_own_submodule() -> (Setup, PathBuf) {
     let setup = Setup::new();
     let checkout = setup.created("fix");
     let origin = setup.root().join("origin.git").display().to_string();
     git(&checkout, &["clone", "--quiet", &origin, "lib"]);
+    let lib = checkout.join("lib");
+    write_text(&lib.join("book.txt"), "committed\n");
+    git(&lib, &["add", "book.txt"]);
+    git(&lib, &["commit", "--quiet", "-m", "Book"]);
+    git(&lib, &["push", "--quiet", "origin", "HEAD:refs/heads/lib"]);
     let names = "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n";
     write_text(&checkout.join(".gitmodules"), names);
     git(
@@ -24,14 +28,15 @@ fn with_own_submodule() -> (Setup, PathBuf) {
     );
     git(&checkout, &["commit", "--quiet", "-m", "Add lib"]);
     git(&checkout, &["push", "--quiet", "origin", "HEAD:main"]);
-    let (program, ran) = (setup.root().join("monitor"), setup.root().join("ran"));
-    write_text(&program, &format!("#!/bin/sh\n: > '{}'\n", ran.display()));
+    let (program, ran) = (setup.root().join("filter"), setup.root().join("ran"));
+    let script = format!("#!/bin/sh\n: > '{}'\nexec cat\n", ran.display());
+    write_text(&program, &script);
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let program = program.display().to_string();
-    git(
-        &checkout.join("lib"),
-        &["config", "core.fsmonitor", &program],
-    );
+    git(&lib, &["config", "filter.named.clean", &program]);
+    write_text(&lib.join(".git/info/attributes"), "* filter=named\n");
+    // A new time of the file makes git read it.
+    write_text(&lib.join("book.txt"), "committed\n");
     (setup, ran)
 }
 
@@ -55,7 +60,10 @@ fn no_command_reads_the_changes_of_a_submodule_with_its_own_git_directory() {
         // A usage error would read nothing.
         assert_ne!(output.status.code(), Some(2), "{command:?}");
     }
-    assert!(setup.checkout("fix").exists());
+    let lib = setup.checkout("fix").join("lib");
+    git(&lib, &["--no-optional-locks", "status"]);
+    assert!(ran.exists(), "the filter does not run");
+    fs::remove_file(&ran).unwrap();
     let all = ["remove", "fix", "--force", "--delete-unmerged", "--yes"];
     assert_eq!(setup.exit(&all), 0);
     assert!(!ran.exists(), "{all:?} read the submodule's folder");

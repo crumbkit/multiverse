@@ -285,25 +285,28 @@ pub(crate) fn merged(
         .unwrap()
 }
 
-/// Gives the repository with the git directory `git_dir` a filter for every file
-/// and a file system monitor, which each write a line to the file `ran`.
+/// Gives the repository with the git directory `git_dir` a filter for every
+/// file, which writes a line to the file `ran`.
 pub(crate) fn name_programs(git_dir: &Path, ran: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
-    for (key, name) in [
-        ("filter.named.clean", "filter"),
-        ("core.fsmonitor", "monitor"),
-    ] {
-        let program = git_dir.join(name);
-        // A filter that leaves input unread can stop git with a broken pipe.
-        let script = format!("#!/bin/sh\necho {name} >> '{}'\nexec cat\n", ran.display());
-        write(&program, script);
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let config = git_dir.join("config").display().to_string();
-        let program = program.display().to_string();
-        git(git_dir, &["config", "--file", &config, key, &program]);
-    }
+    let program = git_dir.join("filter");
+    // A filter that leaves input unread can stop git with a broken pipe.
+    let script = format!("#!/bin/sh\necho filter >> '{}'\nexec cat\n", ran.display());
+    write(&program, script);
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = git_dir.join("config").display().to_string();
+    let program = program.display().to_string();
+    let set = ["config", "--file", &config, "filter.named.clean", &program];
+    git(git_dir, &set);
     std::fs::create_dir_all(git_dir.join("info")).unwrap();
     write(git_dir.join("info/attributes"), "* filter=named\n");
+}
+
+/// Checks that the filter of [`name_programs`] runs, and so makes the file `ran`,
+/// once git reads the changes of the repository in `folder`.
+pub(crate) fn filter_runs(folder: &Path, ran: &Path) {
+    git(folder, &["--no-optional-locks", "status"]);
+    assert!(ran.exists(), "the filter does not run");
 }
 
 /// Puts a repository of its own, on the commit of the `HEAD` of `origin`, in the

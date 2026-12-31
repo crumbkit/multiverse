@@ -30,14 +30,17 @@ fn lib(setup: &Setup, folder: &str) -> PathBuf {
     setup.repository(folder, &[("mxv.toml", LIB)], origin)
 }
 
-/// Gives the repository at `dir` a file system monitor that makes the file that
-/// it returns.
-fn with_monitor(setup: &Setup, dir: &Path) -> PathBuf {
-    let (program, ran) = (setup.root().join("monitor"), setup.root().join("ran"));
-    write_text(&program, &format!("#!/bin/sh\n: > '{}'\n", ran.display()));
+/// Gives the repository at `dir` a filter that makes the file that it returns.
+fn with_filter(setup: &Setup, dir: &Path) -> PathBuf {
+    let (program, ran) = (setup.root().join("filter"), setup.root().join("ran"));
+    let script = format!("#!/bin/sh\n: > '{}'\nexec cat\n", ran.display());
+    write_text(&program, &script);
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let program = program.display().to_string();
-    git(dir, &["config", "core.fsmonitor", &program]);
+    git(dir, &["config", "filter.named.clean", &program]);
+    write_text(&dir.join(".git/info/attributes"), "* filter=named\n");
+    // A new time of the file makes git read it.
+    write_text(&dir.join("mxv.toml"), LIB);
     ran
 }
 
@@ -46,7 +49,7 @@ fn a_repository_inside_a_checkout_of_a_workspace_is_refused_and_the_checkout_is_
     let setup = Setup::new();
     let checkout = workspace(&setup);
     let lib = lib(&setup, "workspaces/fix/app/lib");
-    let ran = with_monitor(&setup, &lib);
+    let ran = with_filter(&setup, &lib);
     let given = lib.display().to_string();
     let (exit, document, stderr) = setup.json(&["definition", "--repo", &given]);
     assert!(!ran.exists(), "git read the repository's changes");
@@ -61,6 +64,8 @@ fn a_repository_inside_a_checkout_of_a_workspace_is_refused_and_the_checkout_is_
         "{stderr}"
     );
     assert!(stderr.contains("outside the workspace"), "{stderr}");
+    git(&lib, &["--no-optional-locks", "status"]);
+    assert!(ran.exists(), "the filter does not run");
 }
 
 #[test]
