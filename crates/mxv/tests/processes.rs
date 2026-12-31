@@ -586,7 +586,7 @@ fn status_shows_that_a_running_process_is_ready_and_runs_without_a_sandbox() {
         server["sandbox"], "unsandboxed (its app declares no permissions)",
         "{document}"
     );
-    let (exit, text) = setup.text(&["status", "-w", "triage"]);
+    let (exit, text) = setup.text(&["status", "-w", "triage", "--long"]);
     assert_eq!(exit, 0, "{text}");
     assert!(
         text.contains("unsandboxed (its app declares no permissions)"),
@@ -4480,4 +4480,123 @@ fn up_from_a_shell_with_another_term_restarts_nothing() {
     let second = up("dumb");
 
     assert_eq!(row(&first, "web")["pid"], row(&second, "web")["pid"]);
+}
+
+/// Returns the table that `up`, `restart` and `status` print for the units
+/// of [`server_and_worker`] while both run, with `port` as the server's port.
+fn both_run(port: u16) -> String {
+    format!(
+        "NAME    STATE    ADDRESS\nserver  running  http://127.0.0.1:{port}\nworker  running  -\n"
+    )
+}
+
+#[test]
+fn up_restart_and_status_print_the_same_name_state_and_address_of_each_unit() {
+    let setup = Setup::new();
+    setup.workspace("triage", &server_and_worker());
+    let (exit, up) = setup.text(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{up}");
+    let table = both_run(setup.port("triage", "api"));
+    assert_eq!(up, table);
+    let (exit, status) = setup.text(&["status", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    assert_eq!(
+        status,
+        format!("app is on triage, with 1 uncommitted or untracked entry.\n{table}")
+    );
+    let (exit, restart) = setup.text(&["restart", "-w", "triage"]);
+    assert_eq!(exit, 0, "{restart}");
+    assert_eq!(restart, table);
+}
+
+#[test]
+fn the_long_text_and_the_fields_of_up_and_status_print_the_columns_of_the_json() {
+    let setup = Setup::new();
+    setup.workspace("triage", &server_and_worker());
+    for verb in ["up", "status"] {
+        let (exit, long) = setup.text(&[verb, "-w", "triage", "--long"]);
+        assert_eq!(exit, 0, "{long}");
+        let header = long.lines().find(|line| line.starts_with("NAME")).unwrap();
+        for column in ["KIND", "STATE", "READY", "PID", "PORTS", "SANDBOX", "LOG"] {
+            assert!(header.contains(column), "{verb} {column}: {long}");
+        }
+        let (exit, fields) = setup.text(&[verb, "-w", "triage", "--fields", "name,kind,state"]);
+        assert_eq!(exit, 0, "{fields}");
+        assert!(
+            fields.ends_with(
+                "NAME    KIND     STATE\nserver  process  running\nworker  process  running\n"
+            ),
+            "{fields}"
+        );
+        let (_, document) = setup.json(&[verb, "-w", "triage", "--full"]);
+        let server = row(&document, "server");
+        assert_eq!(server["address"], Value::Null, "{document}");
+        assert_eq!(server["state"], "running", "{document}");
+    }
+}
+
+#[test]
+fn the_text_of_status_gives_the_exit_code_of_a_unit_and_the_command_that_reads_its_log() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        &format!(
+            "{}\n[processes.flaky]\nargv = [\"sh\", \"-c\", \"while [ ! -e crash ]; do sleep 0.05; done; exit 7\"]\n",
+            server_and_worker()
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    write(&checkout.join("crash"), "");
+    for () in waiting() {
+        let (_, status) = setup.json(&["status", "-w", "triage"]);
+        if row(&status, "flaky")["state"] == "exited" {
+            let next = status["next"].as_array().map_or(0, Vec::len);
+            assert_eq!(next, 0, "the JSON gives no new step: {status}");
+            break;
+        }
+    }
+    let (exit, text) = setup.text(&["status", "-w", "triage"]);
+    assert_eq!(exit, 1, "{text}");
+    let mut lines = text.lines().map(|line| {
+        line.split("  ")
+            .map(str::trim)
+            .filter(|cell| !cell.is_empty())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        lines.next(),
+        Some(vec![
+            "app is on triage, with 2 uncommitted or untracked entries."
+        ])
+    );
+    assert_eq!(lines.next(), Some(vec!["NAME", "STATE", "ADDRESS"]));
+    assert!(
+        text.contains("\nflaky   exited with 7  -\n"),
+        "the state holds the code: {text}"
+    );
+    let output = setup
+        .command_in(&setup.root(), &["status", "-w", "triage"])
+        .output()
+        .unwrap();
+    let shown = [output.stdout, output.stderr].concat();
+    let shown = String::from_utf8(shown).unwrap();
+    assert!(
+        shown.contains("Next: Read the log of flaky.\n  mxv logs --workspace triage flaky\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_text_of_status_gives_no_address_of_a_stopped_unit_which_answers_nowhere() {
+    let setup = Setup::new();
+    setup.workspace("triage", &server_and_worker());
+    setup.json(&["up", "-w", "triage"]);
+    setup.json(&["down", "-w", "triage"]);
+    let (exit, text) = setup.text(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{text}");
+    assert_eq!(
+        text,
+        "app is on triage, with 1 uncommitted or untracked entry.\nNAME    STATE\nserver  stopped\nworker  stopped\n"
+    );
 }

@@ -121,10 +121,7 @@ pub(crate) fn sync(
     match proxy.sync(store, mode, declares) {
         Ok(synced) => {
             if mode == SyncMode::Start {
-                let urls = synced.urls_of(&workspace.name);
-                if !urls.is_empty() {
-                    served.lines.push(format!("mxv serves {}.", join(&urls)));
-                }
+                served.urls.extend(synced.urls_of(&workspace.name));
                 served.lines.extend(extra_lines(
                     &synced.extra_urls_of(&workspace.name),
                     &synced.extra_hosts_of(&workspace.name),

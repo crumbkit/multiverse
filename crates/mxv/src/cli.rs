@@ -101,6 +101,8 @@ pub(crate) enum Verb {
     /// Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit needs a person's yes to run outside the sandbox, to receive a secret and to write to anything but a build folder that git ignores: `target`, `node_modules`, `dist`, `build` or `.cache`. Its other permissions are routine and need none. When a person runs it at a terminal, mxv names what no person granted and asks before it goes on, `d` prints every detail, and a yes adds what the question named to the grant of its repository, which every workspace that contains the repository shares, or to the grant of the workspace itself, which covers that workspace only. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not_granted and builds, stops and starts nothing. No flag or variable approves a grant. mxv then reads the units' secrets, before the first build, and names each one that no person approved. When every named unit lacks one, it builds and starts nothing. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a [service.<name>] key starts every backend of the manifest, but for another one that this machine cannot start, and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
     ///
     /// The builds wait for one place from deadband. With --now, mxv asks deadband nothing and starts the builds at once, one after another, with no thread limits. A `deadband run`, `mxv run` or `mxv exec` inside a build then starts at once too.
+    ///
+    /// The text prints the table of `mxv status`: NAME, STATE and ADDRESS. With --json, --fields or --long, each row has the columns below.
     Up(StartArgs),
     /// Stop a workspace's units with SIGTERM, then SIGKILL after 10 seconds.
     ///
@@ -109,8 +111,12 @@ pub(crate) enum Verb {
     /// Build a workspace's units through deadband, then stop them and start them again.
     ///
     /// Before anything builds, stops or starts, mxv checks the selected host units' permissions against the repository's grant and asks a person at a terminal, as `mxv up` does. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not_granted and builds, stops and starts nothing. A unit that a running unit depends on still restarts. The builds wait for one place from deadband, and --now starts them at once, as in `mxv up`.
+    ///
+    /// The text prints the table of `mxv status`: NAME, STATE and ADDRESS. With --json, --fields or --long, each row has the columns below.
     Restart(StartArgs),
     /// Report whether each unit of a workspace is running, exited or stopped.
+    ///
+    /// The text prints NAME, STATE and ADDRESS. STATE holds the exit code or the signal that ended a unit, such as `exited with 1`, and says `running, not ready` for a unit that runs and is not ready. ADDRESS is where a running unit answers: the proxy's URL while the running proxy forwards it to the unit, or else the unit's own port on 127.0.0.1. It is empty for a unit that does not run or waits for its restart, and for a process without `listen` in the manifest, because only `listen` says which port the process itself serves. A line above the table names the branch of each checkout and counts its uncommitted entries. With --json, --fields or --long, each row has the columns below, and --long also prints the paths of the manifest and the checkouts.
     Status(StatusArgs),
     /// Grant, at one yes, the permissions and the secrets that the units of many workspaces' repositories wait for, or list them with --list.
     ///

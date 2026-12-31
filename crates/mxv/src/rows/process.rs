@@ -164,6 +164,27 @@ impl ProcessRow {
         self.state == StateName::Exited && self.code != Some(0)
     }
 
+    /// Returns the state with what ended the unit, such as `exited with 1`,
+    /// or `running, not ready` for a unit that runs and is not ready.
+    pub(super) fn state_and_end(&self) -> String {
+        match (self.state, self.code, self.signal) {
+            (StateName::Exited, Some(code), _) => format!("exited with {code}"),
+            (StateName::Exited, None, Some(signal)) => format!("ended by signal {signal}"),
+            (StateName::Running, _, _) if self.ready == Some(false) => {
+                "running, not ready".to_owned()
+            }
+            (state, _, _) => state.as_str().to_owned(),
+        }
+    }
+
+    /// Returns the line that says why mxv cannot tell the state or the exit
+    /// code, or `None` when it can.
+    pub(super) fn reason_line(&self) -> Option<String> {
+        self.reason
+            .as_ref()
+            .map(|reason| format!("reason: {reason}"))
+    }
+
     /// Returns one line for each note, which starts with `warning:` or
     /// `info:`.
     pub(crate) fn child_lines(&self) -> Vec<String> {

@@ -23,6 +23,8 @@ mod show;
 mod status;
 #[cfg(test)]
 pub(crate) mod tests;
+mod text;
+mod unit;
 
 pub(crate) use archived::{deleted_branches, left_directory};
 pub(crate) use expires::Expires;
@@ -32,6 +34,8 @@ pub(crate) use process::{LogLine, PortRow, ProcessRow};
 pub(crate) use removal_result::{LifecycleState, RemovalResult, stashes};
 pub(crate) use show::ShowRow;
 pub(crate) use status::{CheckoutStateRow, StatusSummary};
+pub(crate) use text::bare_or_quoted;
+pub(crate) use unit::UnitRow;
 
 /// One workspace, as `list` prints it.
 #[derive(Debug, Serialize, JsonSchema)]

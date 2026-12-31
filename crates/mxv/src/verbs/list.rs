@@ -47,9 +47,7 @@ pub(crate) fn finish_list(
         return crumbkit::finish(output, LIST, crate::archive::list(environment, args));
     }
     let listed = list(environment, args);
-    if let Some(most) = default
-        && !output.is_json()
-    {
+    if let Some(most) = default {
         let text = listed.map(|listed| screen::screen(listed, most));
         return crumbkit::finish(output, screen::SCREEN, text);
     }

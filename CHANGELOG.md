@@ -23,6 +23,12 @@ workspace may need to act on.
 - The text of `mxv new` and `mxv add` prints the name, the branch and the path,
   and any warning. The other columns, such as `ROOT` and `CLONED`, print with
   `--long`. `--json` stays the same.
+- The text of `mxv status`, `mxv up` and `mxv restart` prints `NAME`, `STATE`
+  and `ADDRESS`. `STATE` holds the exit code, such as `exited with 1`, and
+  `ADDRESS` shows where a running unit answers. The process ids, the port
+  variables and the sandbox state print with `--long`. `mxv status` gives the
+  `mxv logs` command for each unit that exited with a problem. `--json` stays
+  the same.
 - mxv builds on starmap 0.5.0 and deadband 0.7.1. Its commands, its `--json`
   documents, its 1Password prompts and its wait for a place from deadband stay
   the same.

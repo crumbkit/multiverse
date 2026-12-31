@@ -1,9 +1,16 @@
 //! What a sync is asked, and what it served, renamed or left out.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::time::Duration;
 
-use super::routes::{ProxyProblem, Route, Shadowed, ShadowedHost};
+use super::routes::{Declared, ProxyProblem, Route, Shadowed, ShadowedHost, derive_under};
+use super::{Proxy, caddy_config};
 use crate::name::WorkspaceName;
+
+/// How long [`Proxy::served_urls`] waits for Caddy. A caller that gets no URL
+/// shows the unit's own port, so it need not wait for a Caddy that hangs.
+const URLS_WAIT: Duration = Duration::from_secs(1);
 
 /// What a sync does when Caddy does not run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +32,28 @@ pub struct Ensured {
     /// How many routes Caddy serves after the call. A Caddy that ran holds
     /// exactly these.
     pub routes: usize,
+}
+
+impl Proxy {
+    /// Returns the URL of each route of `declared` whose host Caddy forwards
+    /// to the route's own port, by the route's name. The configuration that
+    /// Caddy has loaded decides, because a manifest or a record may have
+    /// changed since. It returns none when Caddy does not answer within
+    /// one second. It starts nothing and takes no lock.
+    #[must_use]
+    pub fn served_urls(&self, declared: Declared) -> BTreeMap<String, String> {
+        let Some(loaded) = self.current_within(URLS_WAIT) else {
+            return BTreeMap::new();
+        };
+        let mode = self.mode();
+        let https = mode.url_address(self.settings.https);
+        derive_under(vec![declared], self.host.proxy_domain())
+            .served
+            .into_iter()
+            .filter(|route| caddy_config::forwards(&self.settings, &loaded, mode.listen(), route))
+            .map(|route| (route.name.clone(), route.url(https)))
+            .collect()
+    }
 }
 
 /// What a sync left served.

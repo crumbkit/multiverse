@@ -58,7 +58,7 @@ fn a_process_without_notes_prints_no_child_lines() {
 }
 
 /// Returns a workspace `reading-list` with no checkouts and the id `id`.
-fn workspace(id: Option<&str>) -> Workspace {
+pub(crate) fn workspace(id: Option<&str>) -> Workspace {
     let mut workspace = Workspace::new(
         "reading-list".parse().unwrap(),
         PathBuf::from("/home/agent/mxv/reading-list"),
@@ -211,5 +211,65 @@ fn the_readme_problem_table_has_a_row_for_every_problem() {
     assert!(
         missing.is_empty(),
         "the table under ### Problems and their repairs in crates/mxv/README.md has no row for {missing:?}"
+    );
+}
+
+/// Returns the state and the notes of the text of `row`.
+fn text_of(row: &ProcessRow) -> (String, Vec<String>) {
+    let row = serde_json::to_value(super::UnitRow::new(row, None)).unwrap();
+    let notes = row["notes"].as_array().unwrap().iter();
+    (
+        row["state"].as_str().unwrap().to_owned(),
+        notes
+            .map(|note| note.as_str().unwrap().to_owned())
+            .collect(),
+    )
+}
+
+#[test]
+fn the_text_of_a_unit_says_with_its_state_what_ended_it_and_that_it_is_not_ready() {
+    let ended = |code, signal| ProcessRow {
+        state: StateName::Exited,
+        ready: None,
+        code,
+        signal,
+        ..row(&[])
+    };
+    let unready = ProcessRow {
+        ready: Some(false),
+        ..row(&[])
+    };
+    let starting = ProcessRow {
+        state: StateName::Starting,
+        ready: Some(false),
+        ..row(&[])
+    };
+    for (row, state) in [
+        (row(&[]), "running"),
+        (unready, "running, not ready"),
+        (starting, "starting"),
+        (ended(Some(0), None), "exited with 0"),
+        (ended(Some(7), None), "exited with 7"),
+        (ended(None, Some(9)), "ended by signal 9"),
+        (ended(None, None), "exited"),
+    ] {
+        assert_eq!(text_of(&row), (state.to_owned(), Vec::new()));
+    }
+}
+
+#[test]
+fn the_text_of_a_unit_whose_state_mxv_cannot_tell_gives_the_reason_below_it() {
+    let unknown = ProcessRow {
+        state: StateName::Unknown,
+        ready: None,
+        reason: Some("docker did not answer".to_owned()),
+        ..row(&[])
+    };
+    assert_eq!(
+        text_of(&unknown),
+        (
+            "unknown".to_owned(),
+            vec!["reason: docker did not answer".to_owned()]
+        )
     );
 }

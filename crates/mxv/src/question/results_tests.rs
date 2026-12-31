@@ -220,7 +220,11 @@ const WRITTEN: &[Prose] = &[
         FAILS,
     ),
     prose("processes/down.rs", "mxv new did not finish", TELLS),
-    prose("processes/up.rs", "`mxv reclaim` stopped is refused", TELLS),
+    prose(
+        "processes/up/rows.rs",
+        "`mxv reclaim` stopped is refused",
+        TELLS,
+    ),
     prose("proxy/install.rs", "`mxv up` serves each route", TELLS),
     prose("reclaim/idle.rs", "mxv unpin lets reclaim stop it", TELLS),
     prose("reclaim.rs", "the idle age of mxv clean", TELLS),

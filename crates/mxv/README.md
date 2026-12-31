@@ -504,7 +504,8 @@ left in the middle of the diagram as a row with a `problem`, and `--long` and
 `--json` add its `repair`.
 Under the rows, a `Next:` line for each of them gives the command to run, and
 `--json` holds the same steps in `next`. `mxv status` gives the steps of its
-workspace. The command of `repair` is one of them. Where that
+workspace. Its default text also gives the step that reads the log of a unit
+that exited with a problem, and `next` leaves that one out. The command of `repair` is one of them. Where that
 command can delete something that a person may need, a step with `--dry-run`
 comes first, and the step after it says that a person takes it and what the
 command deletes. A step says to put a repository or a mirror back first when the
@@ -1423,7 +1424,8 @@ depends_on = ["server", "auth"]
 permissions = { write = ["web/node_modules/.vite"], listen = ["web"], connect = ["server", "auth"] }
 ```
 
-The `sandbox` column of `up`, `down`, `restart` and `status` shows how
+The `sandbox` column of `up`, `down`, `restart` and `status`, which the text
+of all but `down` prints only with `--long`, shows how
 phase runs each host process: `seatbelt (partial: <reason>)` on macOS, or
 `unsandboxed (<reason>)`, such as `unsandboxed (its app declares no
 permissions)`. On macOS the reason is that the sandbox cannot limit the
@@ -2042,6 +2044,33 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   keeper or docker restarted it. `sandbox` says whether phase runs a
   host process under its sandbox, as
   [Sandboxed processes](#sandboxed-processes) describes.
+
+  The text of `mxv status` prints three columns, and `mxv up` and
+  `mxv restart` print the same table:
+
+  ```text
+  app is on triage, with 3 uncommitted or untracked entries.
+  NAME    STATE          ADDRESS
+  worker  exited with 1  -
+  api     running        http://127.0.0.1:22157
+  web     running        https://web.triage.mxv.localhost
+  ```
+
+  `STATE` holds the exit code or the signal, and says `running, not ready`
+  when `ready` is false. A `reason:` line follows a unit whose state or exit
+  code mxv cannot tell. `ADDRESS` shows where a running unit answers: the
+  proxy's URL while the configuration that the proxy has loaded forwards it to
+  the unit, or else the unit's own port on `127.0.0.1`. mxv waits one second
+  for the proxy's answer and shows the port when none comes. A port of a
+  container has `http://` only when `routes` lists it. A unit that does not
+  run, or that waits for its restart, has no address. A process has one only
+  when the manifest gives it `listen`, because `ports` may also hold the ports
+  that it calls. The text of `up` and `restart` names a proxy URL on standard
+  error only when no row holds it. For each unit that exited with a problem,
+  the default text of `status` prints the `mxv logs` command that reads its
+  log. `--long`, `--fields` and `next` in the JSON leave that step out, because
+  their rows hold `log`. `--long` and `--fields` print the columns of the JSON,
+  and `--long` also prints the paths of the manifest and of each checkout.
   `--long` adds `log`, `checkout` and `endpoints`. `checkout` is the folder
   of the checkout whose mxv.toml declares the unit, or null for a unit of
   the workspace manifest or of mxv's own services. `endpoints` lists each

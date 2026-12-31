@@ -4,11 +4,10 @@
 //! `[secrets.*]` table named after the variable only when a person
 //! approved that `sign_in` with the table's current check.
 
-use crumbkit::Batch;
+use crumbkit::{Batch, Row};
 use multiverse::{ProcessNote, ProcessStatus, SecretFailure, SecretProblem};
 
-use super::{Context, Started};
-use crate::rows::ProcessRow;
+use super::Context;
 use crate::run_failures::secrets::Withheld;
 use crate::run_failures::{RunFailure, TaskCall};
 
@@ -61,21 +60,22 @@ pub(super) fn not_started(status: &ProcessStatus) -> bool {
 }
 
 /// Returns the batch of the command `command` in the workspace of
-/// `context`: a row for each of `statuses`, in order, then a failure for
+/// `context`: the `row` of each of `statuses`, in order, then a failure for
 /// each unit of `withheld`, keyed by the units' names.
-pub(super) fn started(
+pub(super) fn started<R: Row>(
     command: &'static [&'static str],
     context: &Context,
     statuses: &[ProcessStatus],
     withheld: Vec<SecretFailure>,
-) -> Started {
+    row: impl Fn(&ProcessStatus) -> R,
+) -> Batch<R, RunFailure> {
     let keys: Vec<&str> = statuses
         .iter()
         .map(|status| status.name.as_str())
         .chain(withheld.iter().map(|failure| failure.consumer.entry()))
         .collect();
     let mut batch = Batch::new(command, "processes", &keys);
-    batch.extend(statuses.iter().map(|status| Ok(ProcessRow::from(status))));
+    batch.extend(statuses.iter().map(|status| Ok(row(status))));
     let running = if withheld.is_empty() {
         Vec::new()
     } else {

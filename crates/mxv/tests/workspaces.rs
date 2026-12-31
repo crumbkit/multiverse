@@ -2284,7 +2284,7 @@ fn list_and_show_name_the_manifest_that_each_workspace_reads() {
         ],
         "{listed}"
     );
-    let (exit, text) = setup.text(&["status", "-w", "own"]);
+    let (exit, text) = setup.text(&["status", "-w", "own", "--long"]);
     assert_eq!(exit, 0, "{text}");
     assert!(
         text.contains("The manifest is the workspace manifest"),
