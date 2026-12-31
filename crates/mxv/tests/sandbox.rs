@@ -14,9 +14,9 @@
     reason = "the tests read the real clock and the files and directories that they and the code under test write"
 )]
 
-#[cfg(target_os = "macos")]
 #[path = "support/build_dir.rs"]
 mod build_dir;
+#[cfg(target_os = "macos")]
 #[path = "support/grants.rs"]
 mod grants;
 #[cfg(target_os = "macos")]
