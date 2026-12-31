@@ -313,11 +313,14 @@ jobs:
   # runner, which has no docker daemon.
   #
   # The tests are split into parts by a hash of each test's name, so a test
-  # stays in the same part from run to run. One job took up to 28 of its 30
-  # minutes for them in December 2026, and some runs were cancelled at the
-  # limit. Each part runs its own share of every test, and the first part
-  # also runs clippy and the doctests. To change the number of parts, edit
-  # the partition list. The `macos` job below gives the parts one result.
+  # stays in the same part from run to run. Each part runs its own share of
+  # every test, and the first part also runs clippy and the doctests, which
+  # take less than a minute together. With two parts, the first took up to 29
+  # of its 30 minutes in December 2026, 25 of them for its tests, and a run was
+  # cancelled at the limit. The same tests take up to a third longer on one of
+  # GitHub's machines than on another, so a part needs that much room. To
+  # change the number of parts, edit the partition list. The `macos` job below
+  # gives the parts one result.
   macos-tests:
     needs: sandbox-changes
     # !cancelled() lets the lane run when sandbox-changes was skipped, as it
@@ -327,11 +330,11 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || needs.sandbox-changes.outputs.sandbox == 'true')
     strategy:
-      # A part that fails does not stop the other, so one run reports every
+      # A part that fails does not stop the others, so one run reports every
       # failing test.
       fail-fast: false
       matrix:
-        partition: [1, 2]
+        partition: [1, 2, 3]
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:

@@ -21,6 +21,10 @@ workspace may need to act on.
   pipe, a file and `--json` get no such line.
   - multiverse: `Runs::with_wait_notice` is new.
   - mxv-phase: `Phase::with_wait_notice`, `WaitNotice` and `LongWait` are new.
+- The question of `mxv archive` groups what the archive does: what it deletes for
+  good, its warnings, the units that it stops, and what `mxv restore` puts back.
+  Its last line counts everything that goes for good. mxv asks in the same cases
+  as before.
 
 ## [0.30.0] - 2026-12-31
 

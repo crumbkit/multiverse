@@ -906,6 +906,25 @@ fn the_question_of_remove_shows_each_path_it_deletes_without_a_raw_control_or_fo
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 
+/// The headings of the question of an archive that has a warning and stops no
+/// unit.
+const HEADINGS: [&str; 3] = [
+    "Deletes for good",
+    "Warnings",
+    "Keeps, and `mxv restore triage` puts back",
+];
+
+/// Returns each heading of `question`: each line that is not indented, but for
+/// the first and the last, which ask.
+fn headings(question: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = question
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("  "))
+        .collect();
+    lines.pop();
+    lines.split_off(1)
+}
+
 #[test]
 fn the_question_of_archive_shows_each_path_it_deletes_without_a_raw_control_or_format_character() {
     let setup = Setup::new();
@@ -914,7 +933,7 @@ fn the_question_of_archive_shows_each_path_it_deletes_without_a_raw_control_or_f
     let question = setup.question(&["archive", "-w", "triage"]);
 
     assert_escaped(&question);
-    assert_eq!(question.lines().count(), 2, "{question:?}");
+    assert_eq!(headings(&question), HEADINGS, "{question:?}");
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 
@@ -928,10 +947,72 @@ fn the_question_of_archive_with_force_shows_what_it_loses_and_its_warnings_escap
 
     let question = setup.question(&["archive", "-w", "triage", "--force"]);
 
-    let (_, loses) = question.split_once(" It loses ").unwrap();
-    assert_escaped(loses);
-    assert!(loses.contains("no\\u{200b}tes\\u{1b}[2K"), "{loses:?}");
-    assert_eq!(question.lines().count(), 2, "{question:?}");
+    let deletes = question
+        .lines()
+        .find(|line| line.ends_with(", which only the repository's mxv.toml declares disposable"))
+        .unwrap();
+    assert_escaped(deletes);
+    assert!(
+        question.contains("no\\u{200b}tes\\u{1b}[2K"),
+        "{question:?}"
+    );
+    assert_eq!(headings(&question), HEADINGS, "{question:?}");
+}
+
+/// Makes a repository in the checkout's folder `nested`, which git does not
+/// track, so no archive can keep it.
+fn with_nested_repository(setup: &Setup) {
+    let nested = setup.checkout().join("nested");
+    write(&nested.join("notes.md"), "notes\n");
+    git(&nested, &["init", "--quiet"]);
+    git(&nested, &["add", "notes.md"]);
+    git(&nested, &["commit", "--quiet", "-m", "Notes"]);
+}
+
+#[test]
+fn the_question_of_archive_with_force_names_each_loss_once_with_the_reason_that_is_true_for_it() {
+    let declared = "which only the repository's mxv.toml declares disposable";
+    let unkept = "which the archive cannot keep";
+    for (paths, nested, last) in [
+        (1, false, "1 path that only a mxv.toml declares disposable"),
+        (0, true, "1 thing that the archive cannot keep"),
+        (
+            1,
+            true,
+            "1 thing that the archive cannot keep and 1 path that only a mxv.toml declares disposable",
+        ),
+    ] {
+        let setup = Setup::new();
+        with_declared(&setup, paths, true);
+        if nested {
+            with_nested_repository(&setup);
+        }
+
+        let question = setup.question(&["archive", "-w", "triage", "--force"]);
+
+        let lines = |reason: &str| -> Vec<&str> {
+            question
+                .lines()
+                .filter(|line| line.starts_with("  ") && line.ends_with(reason))
+                .collect()
+        };
+        assert_eq!(lines(declared).len(), paths, "{question}");
+        assert_eq!(
+            question.matches("\"app: one/\"").count(),
+            paths,
+            "{question}"
+        );
+        let kept_out = lines(unkept);
+        assert_eq!(kept_out.len(), usize::from(nested), "{question}");
+        assert!(
+            kept_out.iter().all(|line| line.contains("nested/")),
+            "{question}"
+        );
+        assert_eq!(
+            question.lines().last().unwrap().trim_end(),
+            format!("A yes archives the workspace triage and deletes {last}. Archive it?"),
+        );
+    }
 }
 
 #[test]
