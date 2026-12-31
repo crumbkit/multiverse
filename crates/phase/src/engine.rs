@@ -13,3 +13,4 @@ pub mod keeper;
 pub(crate) mod probe;
 pub(crate) mod restart;
 pub(crate) mod run;
+pub(crate) mod wait_notice;

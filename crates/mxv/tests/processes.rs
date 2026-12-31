@@ -20,6 +20,12 @@ mod held_lock;
 mod listen;
 #[path = "support/git.rs"]
 mod support;
+#[path = "support/terminal.rs"]
+#[expect(
+    dead_code,
+    reason = "the tests read the text that a terminal showed, never a JSON document"
+)]
+mod terminal;
 #[path = "support/ports.rs"]
 mod test_ports;
 
@@ -292,6 +298,31 @@ impl Setup {
         (
             output.status.code().unwrap(),
             String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    /// Runs `mxv` with `args` at a pseudo-terminal that allows colour, and
+    /// returns the exit code and what the terminal showed.
+    fn at_a_terminal(&self, args: &[&str]) -> (i32, String) {
+        self.grant_before(args);
+        let root = self.root();
+        let mut words = vec![env!("CARGO_BIN_EXE_mxv").to_owned()];
+        words.extend(args.iter().map(|&arg| arg.to_owned()));
+        let output = terminal::script(&words)
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", PATH)
+            .env("TERM", "xterm-256color")
+            .envs(GIT_ENV.iter().copied())
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("MXV_ROOT", root.join("workspaces"))
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap(),
+            terminal::without_echo(std::str::from_utf8(&output.stdout).unwrap()),
         )
     }
 
@@ -1688,6 +1719,86 @@ fn a_failed_start_names_the_units_that_did_not_start_and_what_runs() {
     );
 }
 
+/// Returns a manifest whose `api` accepts connections after 8 seconds, whose
+/// `worker` writes its ready line after 8 seconds, whose `migrate` exits after
+/// as long, and whose `quick` nothing checks. No unit depends on another. The
+/// time in which phase launches one unit does not count towards the wait for
+/// another, so the 8 seconds leave a slow machine 5 seconds for the launches.
+fn slow_units() -> String {
+    format!(
+        r#"ports = ["http"]
+
+[processes.api]
+argv = ["sh", "-c", "sleep 8; exec {listen}"]
+ports = {{ PORT = "http" }}
+listen = "http"
+ready = {{ timeout_seconds = 40 }}
+
+[processes.worker]
+argv = ["sh", "-c", "sleep 8; echo ready; exec sleep 60"]
+ready = {{ log = "^ready$", timeout_seconds = 50 }}
+
+[processes.migrate]
+argv = ["sleep", "8"]
+oneshot = true
+
+[processes.quick]
+argv = ["sleep", "60"]
+"#,
+        listen = listen()
+    )
+}
+
+/// Returns the lines of `shown`, what a terminal showed, that say what mxv
+/// waits for, in alphabetical order.
+fn waits_in(shown: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.contains("mxv waits"))
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+#[test]
+fn at_a_terminal_up_and_restart_name_each_unit_that_they_wait_long_for_once() {
+    let setup = Setup::new();
+    setup.workspace("triage", &slow_units());
+
+    let (exit, shown) = setup.at_a_terminal(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{shown}");
+    let api = format!(
+        "\u{1b}[2mmxv waits up to 40 seconds for api to accept connections on port {}.\u{1b}[0m",
+        setup.port("triage", "http")
+    );
+    assert_eq!(
+        waits_in(&shown),
+        [
+            &*api,
+            "\u{1b}[2mmxv waits up to 50 seconds for worker to write the log line that says it is ready.\u{1b}[0m",
+            "\u{1b}[2mmxv waits up to 60 seconds for migrate to finish.\u{1b}[0m",
+        ],
+        "{shown}"
+    );
+
+    let (exit, shown) = setup.at_a_terminal(&["restart", "-w", "triage", "api"]);
+
+    assert_eq!(exit, 0, "{shown}");
+    assert_eq!(waits_in(&shown), [api], "{shown}");
+}
+
+#[test]
+fn in_a_pipe_up_says_nothing_of_a_unit_that_it_waits_long_for() {
+    let setup = Setup::new();
+    setup.workspace("triage", &slow_units());
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{errors}");
+    assert!(!errors.contains("mxv waits"), "{errors}");
+}
+
 /// A manifest whose `api` exits once `web` has started, when the file `broken`
 /// is in the checkout, and whose units do not depend on each other.
 const TOGETHER: &str = "[processes.api]\nargv = [\"sh\", \"-c\", \"if [ -e broken ]; then while [ ! -e web ]; do sleep 0.1; done; exit 1; fi; echo ready; exec sleep 60\"]\nready = { log = \"^ready$\", timeout_seconds = 20 }\n[processes.web]\nargv = [\"sh\", \"-c\", \"touch web; exec sleep 60\"]\n[processes.worker]\nargv = [\"sleep\", \"60\"]\n";
@@ -1702,7 +1813,7 @@ fn a_failed_up_names_the_unit_that_it_started_and_stopped_again() {
 
     assert_eq!(exit, 1, "{errors}");
     assert!(
-        errors.ends_with("\nmxv: mxv stopped web, and nothing of the workspace triage runs.\n"),
+        errors.ends_with("\nmxv: web was stopped, and nothing of the workspace triage runs.\n"),
         "{errors}"
     );
 }
@@ -1719,7 +1830,7 @@ fn a_failed_start_names_a_oneshot_that_mxv_stopped_before_its_end() {
 
     assert_eq!(exit, 1, "{errors}");
     assert!(
-        errors.ends_with("\nmxv: mxv stopped migrate, and nothing of the workspace triage runs.\n"),
+        errors.ends_with("\nmxv: migrate was stopped, and nothing of the workspace triage runs.\n"),
         "{errors}"
     );
 }
@@ -1738,7 +1849,7 @@ fn a_failed_restart_names_the_unit_that_ran_before_it_and_is_down_now() {
     assert_eq!(exit, 1, "{errors}");
     assert!(
         errors.ends_with(
-            "\nmxv: mxv stopped web. worker runs, and `mxv down --workspace triage worker` stops it.\n"
+            "\nmxv: web was stopped. worker runs, and `mxv down --workspace triage worker` stops it.\n"
         ),
         "{errors}"
     );

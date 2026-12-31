@@ -22,9 +22,9 @@ fn the_line_says_which_units_mxv_stopped_but_for_one_that_still_runs() {
     };
     assert_eq!(
         said(&["db"], &["api", "web"], &["worker"]),
-        "db did not restart. mxv stopped api and web"
+        "db did not restart. api and web were stopped"
     );
-    assert_eq!(said(&[], &["api", "web"], &["web"]), "mxv stopped api");
+    assert_eq!(said(&[], &["api", "web"], &["web"]), "api was stopped");
     assert_eq!(said(&[], &["web"], &["web"]), "");
 }
 

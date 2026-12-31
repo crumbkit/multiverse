@@ -1030,6 +1030,7 @@ fn run_built_exec_of_a_link(retargeted: bool) -> (ExitStatus, String) {
         keeper: Some(&keeper),
         inherited: &inherited,
         protected: &protected,
+        wait_notice: None,
     };
     let app = &plan.apps()[0];
     let (command, session) = super::host_command(

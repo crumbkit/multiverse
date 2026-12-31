@@ -196,6 +196,26 @@ pub(super) fn warning_line(warning: &str) -> String {
     format!("warning: {}.", multiverse::printable(warning))
 }
 
+/// Prints `line` on standard error, dim where the terminal and the colour
+/// variables allow styles, as what the command does at the moment. Call it only
+/// when crumbkit's `Output::progress_allowed` is true, so a pipe, a file and
+/// `--json` receive no progress line.
+pub(crate) fn progress(line: &str) {
+    use std::io::Write as _;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/mxv/src/terminal.rs owns standard error, and this progress line is drawn only when crumbkit allows progress"
+    )]
+    let stderr = std::io::stderr();
+    let dim = clap::builder::styling::Style::new().dimmed();
+    // A progress line that cannot be written changes nothing the command
+    // does, so its failure is ignored.
+    drop(writeln!(
+        anstream::AutoStream::auto(stderr),
+        "{dim}{line}{dim:#}"
+    ));
+}
+
 /// Tells the person at a terminal that `mxv new` waits up to `wait` for
 /// another mxv command to release the lock of `mirror`. `mxv new` passes
 /// it to the library only when crumbkit's `Output::progress_allowed` is

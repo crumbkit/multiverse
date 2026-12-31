@@ -31,6 +31,7 @@ use crate::engine::containers::{
     ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart, ContainerStop,
     ContainerStopped, ContainersStart, Rewritten,
 };
+use crate::engine::wait_notice::Notices;
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
@@ -91,6 +92,8 @@ pub(crate) struct ComposeRunner {
     /// The prefix of the keys of the labels of the objects that the runner
     /// creates and finds.
     labels: LabelPrefix,
+    /// What the runner tells of a long wait, or `None` for nothing.
+    wait_notice: Option<Notices>,
     /// Set once docker's daemon has answered a start of this runner, so one
     /// command asks once however many apps it starts. A failure is not
     /// kept.
@@ -110,6 +113,7 @@ impl ComposeRunner {
             docker_environment: None,
             helper_image: ImageReference::of_volume_helper(),
             labels,
+            wait_notice: None,
             docker_answered: OnceCell::new(),
             compose_answered: OnceCell::new(),
         }
@@ -131,6 +135,19 @@ impl ComposeRunner {
     ) -> Self {
         self.docker_environment = vars;
         self
+    }
+
+    /// Returns this runner with `notices` as what it tells of a long wait, or
+    /// nothing when it is `None`.
+    pub(crate) fn with_wait_notice(mut self, notices: Option<Notices>) -> Self {
+        self.wait_notice = notices;
+        self
+    }
+
+    /// Returns what this runner tells of a long wait, which the host apps of
+    /// the same operation tell too.
+    pub(crate) const fn wait_notice(&self) -> Option<&Notices> {
+        self.wait_notice.as_ref()
     }
 
     /// Returns the scope of `app` in `workspace`.

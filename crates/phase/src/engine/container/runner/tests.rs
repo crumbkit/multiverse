@@ -29,6 +29,7 @@ use crate::cancel::Cancel;
 use crate::clock::{POLL_INTERVAL, now, pause};
 use crate::engine::container::ContainerState;
 use crate::engine::probe::{Check, Outcome};
+use crate::engine::wait_notice::WaitNotice;
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::phase::{Phase, UpDeadlines};
@@ -419,7 +420,12 @@ fn a_tcp_probe_waits_for_a_listener_inside_the_container_and_not_for_dockers_pro
     if !docker_ready() {
         return;
     }
-    let world = World::new();
+    let mut world = World::new();
+    let (sender, told) = std::sync::mpsc::channel();
+    let notice = WaitNotice::new(Duration::from_secs(1), move |wait| {
+        sender.send(wait.app.to_string()).unwrap();
+    });
+    world.phase = world.phase.clone().with_wait_notice(notice);
     let (port, holder) = free_port();
     let mut web = app("web", "sleep 4; exec nc -lk -p 8080 -e cat");
     web.ports.insert("http".parse().unwrap(), port);
@@ -443,6 +449,7 @@ fn a_tcp_probe_waits_for_a_listener_inside_the_container_and_not_for_dockers_pro
         "{:?}",
         began.elapsed()
     );
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), ["web"]);
     world.down();
 }
 

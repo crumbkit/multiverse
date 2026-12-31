@@ -228,7 +228,7 @@ impl Runs {
         let now = clock::now();
         let deadlines = UpDeadlines::new(now + BUILD_WAIT, now + ready_wait + START_MARGIN);
         let report = self
-            .phase
+            .telling_phase(workspace, manifest)
             .up(&built.plan, &selected, &environment, deadlines, &cancel)
             .map_err(|error| self.phase_error(&id, error))?;
         // The plan's notes of the selected units, such as the provided

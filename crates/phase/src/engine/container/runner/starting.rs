@@ -140,6 +140,7 @@ impl<'a> ComposeStart<'a> {
                 let name = waiting.name();
                 match waiting.look(self.start.cancel) {
                     None => {
+                        waiting.tell(self.runner.wait_notice.as_ref());
                         self.prepared = Some(prepared);
                         return Ok(Advanced::Waits);
                     }

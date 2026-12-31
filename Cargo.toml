@@ -124,6 +124,10 @@ reflink-copy = { version = "0.1.32", default-features = false }
 # link during the deletion.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs"] }
 
+# anstream writes styles to a stream only when it is a terminal that allows
+# them. Its `auto` feature reads the terminal and the colour variables.
+anstream = { version = "1.0.0", default-features = false, features = ["auto"] }
+
 # tar writes and reads the private file in which `mxv archive` keeps a
 # workspace's ignored files, such as `.env`, with each file's permission
 # bits and each symbolic link's target, which the standard library cannot

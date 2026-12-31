@@ -43,6 +43,7 @@ mod ending;
 mod grant_question;
 mod lock;
 mod logs;
+mod long_waits;
 mod manifest;
 mod ports_reset;
 mod services;
