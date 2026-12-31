@@ -159,6 +159,7 @@ impl<B: Backend> Workspaces<B> {
                 .chain(of_folder(&removal.disposable, folder))
                 .map(str::to_owned)
                 .collect(),
+            ..Changes::default()
         };
         let (set, _) = self.disposable_set(&removal.workspace, &planned.checkout);
         let repositories = self.untracked_repositories(

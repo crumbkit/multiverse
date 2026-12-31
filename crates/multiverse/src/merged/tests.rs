@@ -305,6 +305,26 @@ fn an_edit_in_a_submodule_that_git_is_told_to_hide_keeps_a_merged_workspace() {
 }
 
 #[test]
+fn a_submodule_whose_folder_holds_another_repository_keeps_a_merged_workspace() {
+    let setup = setup();
+    let workspace = created(&setup);
+    let checkout = &workspace.checkouts[0].path;
+    let origin = setup.fixture.origin.to_str().unwrap();
+    git(checkout, &["clone", "--quiet", origin, "library"]);
+    git(checkout, &["add", "library"]);
+    commit(checkout, "notes.md", "draft");
+    merge_by_fast_forward(checkout);
+    let ran = setup.root.join("ran");
+    crate::testing::name_programs(&checkout.join("library/.git"), &ran);
+    let refused = verdict(&setup, &workspace, true);
+    assert!(!ran.exists(), "git read the submodule's folder");
+    assert_eq!(
+        kept(&refused),
+        r#"the checkout "app" has a submodule that mxv cannot read, because "library" keeps its git directory in its own folder, so mxv cannot tell whether it has uncommitted changes"#
+    );
+}
+
+#[test]
 fn a_stash_keeps_a_merged_workspace() {
     let setup = setup();
     let workspace = created(&setup);

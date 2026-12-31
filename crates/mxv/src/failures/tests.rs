@@ -822,6 +822,57 @@ fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodul
 }
 
 #[test]
+fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
+    let told = |unread: Unread| {
+        let failure = MxvFailure::Unpushed {
+            name: "fix".to_owned(),
+            path: "/work/fix/app".into(),
+            work: Box::new(Unpushed {
+                unread: vec![unread],
+                ..Unpushed::default()
+            }),
+            flags: flags(true, false, false),
+            archives: None,
+        };
+        (failure.to_string(), repair(&failure))
+    };
+    let own = |path: &str, around: Option<&str>| {
+        told(Unread::SubmoduleOwnGitDir {
+            path: path.to_owned(),
+            around: around.map(str::to_owned),
+        })
+    };
+    let says = r#"has a submodule that mxv cannot read, because "lib" keeps its git directory in its own folder, so mxv cannot tell which changes it holds"#;
+    let (text, step) = own("lib", Some(""));
+    assert!(text.ends_with(says), "{text}");
+    let first = r#"open "/work/fix/app/lib/.git/config" in an editor, and the config of each submodule inside it, because the command makes that config part of the checkout. When every program that it names is one that you know, run `git -C /work/fix/app -c core.fsmonitor=false submodule absorbgitdirs -- lib`, which moves the git directory to where the checkout keeps the others. Or move the submodule out of the workspace"#;
+    assert!(step.starts_with(first), "{step}");
+    let (_, inner) = own("outer/lib", Some("outer/"));
+    let command =
+        "`git -C /work/fix/app/outer -c core.fsmonitor=false submodule absorbgitdirs -- lib`";
+    assert!(inner.contains(command), "{inner}");
+
+    let elsewhere = told(Unread::SubmoduleElsewhere("lib".to_owned()));
+    let says = r#"because the git directory of "lib" is outside the checkout's, so"#;
+    assert!(elsewhere.0.contains(says), "{}", elsewhere.0);
+    for (_, step) in [own("lib", None), elsewhere] {
+        let out = r#"move the submodule "/work/fix/app/lib" out of the workspace"#;
+        assert!(step.starts_with(out), "{step}");
+        assert!(!step.contains("absorbgitdirs"), "{step}");
+    }
+
+    let (text, step) = told(Unread::SubmoduleReplaced {
+        path: "lib".to_owned(),
+        kept: "/work/fix/app/.git/modules/lib".into(),
+    });
+    let says = r#"because the folder "lib" holds another repository than the checkout expects, so"#;
+    assert!(text.contains(says), "{text}");
+    let compare = r#"compare the folder "/work/fix/app/lib" with the git directory that the checkout keeps for it, "/work/fix/app/.git/modules/lib", and move the folder out of the workspace"#;
+    assert!(step.starts_with(compare), "{step}");
+    assert!(!step.contains("absorbgitdirs"), "{step}");
+}
+
+#[test]
 fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
     let refused = |in_worktree| {
         let commits = (1..=12).map(|number| HeldCommit {

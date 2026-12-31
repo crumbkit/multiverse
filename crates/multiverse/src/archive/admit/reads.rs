@@ -123,9 +123,19 @@ impl<B: Backend> Workspaces<B> {
         );
         let concealed = concealed?;
         if kind == WorkspaceKind::Worktree
-            && let Some(submodule) = concealed.submodules.first()
+            && let Some(submodule) =
+                concealed
+                    .submodules
+                    .first()
+                    .map(|work| &work.path)
+                    .or_else(|| {
+                        concealed
+                            .unread
+                            .iter()
+                            .find_map(|unread| unread.submodule_path())
+                    })
         {
-            let reason = UnusableReason::Submodule(submodule.path.clone());
+            let reason = UnusableReason::Submodule(submodule.clone());
             return Ok(Err(unusable(folder, reason)));
         }
         let mut standing = self.scan_checkout(

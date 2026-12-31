@@ -2,11 +2,11 @@
 //! holds.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use multiverse::{HeldBy, HeldCommit, HeldCommits, Unread, in_quotes};
 
-use crate::command::{Word, git_in};
+use crate::command::{self, Word, git_in};
 use crate::question::{first_listed, seen};
 
 /// The word that makes git work in the git directory of a submodule whose files
@@ -123,10 +123,14 @@ pub(super) fn text(
         "the {kind} {} of the workspace {name}",
         seen(path)
     )?;
-    let unread = work
-        .unread
-        .iter()
-        .map(|unread| format!("has {unread}, so mxv cannot tell which commits it holds"));
+    let unread = work.unread.iter().map(|unread| {
+        let what = if unread.hides_changes() {
+            "changes"
+        } else {
+            "commits"
+        };
+        format!("has {unread}, so mxv cannot tell which {what} it holds")
+    });
     let clauses = work.own_text().into_iter().chain(work.untracked_text());
     for (at, clause) in clauses.chain(unread).enumerate() {
         let before = if at == 0 { " " } else { "; it also " };
@@ -262,11 +266,27 @@ fn push_inner(inner: &[&HeldCommits]) -> Option<String> {
 }
 
 /// Returns the repair of `unread`, a part of the checkout at `path`.
-fn readable(path: &Path, unread: &Unread) -> String {
+pub(crate) fn readable(path: &Path, unread: &Unread) -> String {
+    let move_out = |at: &str| {
+        let folder = seen(&path.join(at));
+        format!("move the submodule {folder} out of the workspace")
+    };
     match unread {
         Unread::Submodule => "repair or move out the submodule that git cannot read".to_owned(),
         Unread::SubmoduleName(_) | Unread::SubmoduleDepth(_) => {
             "move the submodule that mxv cannot read out of the workspace".to_owned()
+        }
+        Unread::SubmoduleOwnGitDir {
+            path: at,
+            around: Some(around),
+        } => own_git_dir(path, around, at).unwrap_or_else(|| move_out(at)),
+        Unread::SubmoduleReplaced { path: at, kept } => format!(
+            "compare the folder {} with the git directory that the checkout keeps for it, {}, and move the folder out of the workspace",
+            seen(&path.join(at)),
+            seen(kept)
+        ),
+        Unread::SubmoduleOwnGitDir { path: at, .. } | Unread::SubmoduleElsewhere(at) => {
+            move_out(at)
         }
         Unread::Repository(at) => format!(
             "repair the repository {} that git cannot read, or move it out of the workspace",
@@ -280,4 +300,30 @@ fn readable(path: &Path, unread: &Unread) -> String {
             "move the deep folder that this error names out of the workspace".to_owned()
         }
     }
+}
+
+/// Returns the repair of the submodule at `at` of the checkout at `path`, whose
+/// git directory lies in its own folder. git moves it to those that the checkout
+/// at `around`, a path below `path`, keeps, with its config and those of the
+/// submodules inside it. The person reads them first, because the command makes
+/// each one part of the checkout. Returns `None` when no command line prints the
+/// paths.
+fn own_git_dir(path: &Path, around: &str, at: &str) -> Option<String> {
+    // The components leave out the `/` at the end.
+    let dir: PathBuf = path.join(around).components().collect();
+    let words: [&dyn Word; 8] = [
+        &"-C",
+        &dir,
+        &"-c",
+        &"core.fsmonitor=false",
+        &"submodule",
+        &"absorbgitdirs",
+        &"--",
+        &at.strip_prefix(around).unwrap_or(at),
+    ];
+    let absorb = command::line("git", &words)?;
+    Some(format!(
+        "open {} in an editor, and the config of each submodule inside it, because the command makes that config part of the checkout. When every program that it names is one that you know, run `{absorb}`, which moves the git directory to where the checkout keeps the others. Or move the submodule out of the workspace",
+        seen(&path.join(at).join(".git/config"))
+    ))
 }

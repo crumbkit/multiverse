@@ -248,6 +248,9 @@ pub struct Changes {
     /// Each path that the repository's ignore rules ignore, such as
     /// `target/` or `.env`. An ignored directory is one path.
     pub ignored: Vec<String>,
+    /// Each submodule, at any depth, whose git directory the checkout does not
+    /// keep. mxv does not read its changes, so `changed` leaves them out.
+    pub unread: Vec<Unread>,
 }
 
 /// What a checkout has checked out.

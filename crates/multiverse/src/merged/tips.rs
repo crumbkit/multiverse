@@ -5,11 +5,24 @@ use std::collections::BTreeMap;
 
 use phase::WorkspaceId;
 
-use crate::backend::{Backend, Head};
+use crate::backend::{Backend, Changes, Head};
 use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::record::Workspace;
 use crate::workspaces::Workspaces;
+
+/// Returns why `changes`, those of the checkout in `folder`, keep its workspace,
+/// or `None` when they do not.
+pub(super) fn unmerged(folder: &str, changes: &Changes) -> Option<String> {
+    let folder = in_quotes(&folder);
+    if !changes.changed.is_empty() {
+        return Some(format!("the checkout {folder} has uncommitted changes"));
+    }
+    let unread = changes.unread.first()?;
+    Some(format!(
+        "the checkout {folder} has {unread}, so mxv cannot tell whether it has uncommitted changes"
+    ))
+}
 
 /// What each checkout of a workspace had checked out when the check whether
 /// its change merged began, from [`Workspaces::merge_tips`].
@@ -74,10 +87,9 @@ impl<B: Backend> Workspaces<B> {
                     "the checkout {folder} has another commit or branch checked out"
                 )));
             }
-            if !self.backend.changes(&checkout.path)?.changed.is_empty() {
-                return Ok(Some(format!(
-                    "the checkout {folder} has uncommitted changes"
-                )));
+            let changes = self.backend.changes(&checkout.path)?;
+            if let Some(reason) = unmerged(&checkout.name, &changes) {
+                return Ok(Some(reason));
             }
             if !self.backend.stashes(&checkout.path)?.is_empty() {
                 return Ok(Some(format!("the checkout {folder} has stashes")));

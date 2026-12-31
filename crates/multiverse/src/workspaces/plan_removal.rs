@@ -346,6 +346,10 @@ impl<B: Backend> Workspaces<B> {
         } else {
             let (unseen, apart) = sort_concealed(checkout, &set, concealed);
             sorted.add_unseen(unseen);
+            // The changes of such a submodule go with the checkout too.
+            let uncounted = inside.unread.iter().filter(|one| one.hides_changes());
+            let named = uncounted.map(|one| format!("{}: {one}", checkout.name));
+            sorted.changes.extend(named);
             apart
         };
         self.warn_of_commits(checkout, allow, &inside, sorted)?;

@@ -5,13 +5,14 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::git_dir;
-use super::index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
+use super::changes::changes;
+use super::index::{IndexEntry, accounted, hidden, index, walk};
+use super::known::{Initialised, Submodules, initialised};
 use super::unseen::{odd_names, unseen_folders};
-use crate::backend::{Backend as _, Hidden, Operation, Paused, SubmoduleWork, Unread};
+use crate::backend::{Hidden, Operation, Paused, SubmoduleWork, Unread};
 use crate::error::Error;
-use crate::git::Git;
-use crate::git::unpushed::unpushed_in;
+use crate::git::Place;
+use crate::git::unpushed::{stashes, unpushed_in};
 use crate::host::Host;
 use crate::overlap::{both, each_inside};
 
@@ -86,78 +87,38 @@ impl Found {
     }
 }
 
-/// One submodule that the walk enters.
-pub(super) struct Initialised<'a> {
-    /// Its path in the checkout around it.
-    pub(super) path: &'a str,
-    /// Its folder.
-    pub(super) folder: PathBuf,
-    /// Its git directory.
-    dir: PathBuf,
-}
-
-/// Reports whether a part of `path`, below the checkout at `checkout`, is a
-/// symbolic link.
-fn through_link(checkout: &Path, path: &str) -> bool {
-    let mut at = checkout.to_path_buf();
-    Path::new(path).components().any(|part| {
-        at.push(part);
-        at.is_symlink()
-    })
-}
-
-/// Returns each submodule that `entries`, the index of the checkout at
-/// `checkout` with the git directory `dir`, names and that is initialised:
-/// git finds a repository of its own in the submodule's folder. In any other
-/// folder, git would answer for the checkout around it. A folder behind a
-/// symbolic link is not the submodule's, so the walk reports the link.
-fn initialised<'a>(
-    checkout: &Path,
-    dir: &Path,
-    entries: &'a [IndexEntry],
-) -> Result<Vec<Initialised<'a>>, Error> {
-    // A conflict gives one submodule several entries.
-    let paths: BTreeSet<&str> = entries
-        .iter()
-        .filter(|entry| entry.mode == GITLINK)
-        .map(|entry| entry.path.as_str())
-        .filter(|path| fs::symlink_metadata(checkout.join(path).join(".git")).is_ok())
-        .filter(|path| !through_link(checkout, path))
-        .collect();
-    let paths: Vec<&str> = paths.into_iter().collect();
-    let mut found = each_inside(&paths, &|path: &&'a str| {
-        let folder = checkout.join(path);
-        let dir = git_dir(&folder)?;
-        Ok::<_, Error>(Initialised { path, folder, dir })
-    })?;
-    found.retain(|submodule| submodule.dir != dir);
-    Ok(found)
-}
-
-/// Returns what the checkout at `checkout`, whose git directory is `dir`,
+/// Returns what the checkout of `at`, whose git directory is `dir`,
 /// does not show, and the work of each initialised submodule and of the
 /// submodules inside it. `prefix` is the checkout's path below the top
 /// checkout. Past [`Unread::MOST_SUBMODULES`] levels mxv reads no further
 /// submodule, so the walk reports every file below one as unlisted.
 pub(super) fn read_checkout(
-    checkout: &Path,
+    at: Place<'_>,
     dir: &Path,
     prefix: &str,
     depth: usize,
     reading: &Reading<'_>,
 ) -> Result<Found, Error> {
-    let entries = index(checkout)?;
-    let mut submodules = initialised(checkout, dir, &entries)?;
+    let checkout = at.dir();
+    let entries = index(at)?;
+    let Submodules {
+        known: mut submodules,
+        unread: others,
+    } = initialised(at, dir, &entries, prefix)?;
     let folders = unseen_folders(checkout, &entries, &submodules, prefix);
     let mut unread = odd_names(checkout, &entries, prefix);
+    // mxv names an unread submodule as a whole, so it lists none of its files.
+    let mut whole: BTreeSet<String> = others.iter().map(|(path, _)| (*path).to_owned()).collect();
+    unread.extend(others.into_iter().map(|(_, unread)| unread));
     if depth > Unread::MOST_SUBMODULES {
         unread.extend(too_deep(&mut submodules, prefix, reading));
         submodules.clear();
     }
+    whole.extend(submodules.iter().map(|one| one.path.to_owned()));
     // The files of a submodule are its own reading's, so neither waits for
     // the other.
     let (own, inner) = both(
-        || own_files(checkout, &entries, &submodules, prefix),
+        || own_files(at, &entries, &submodules, &whole, prefix),
         || {
             each_inside(&submodules, &|submodule: &Initialised<'_>| {
                 read_submodule(submodule, prefix, depth, reading)
@@ -193,76 +154,82 @@ fn too_deep(
 }
 
 /// Adds to `found` what a removal that may discard changes needs of the checkout
-/// at `checkout`, whose git directory is `dir`, and of the submodules inside it:
+/// of `at`, whose git directory is `dir`, and of the submodules inside it:
 /// the commits that `reading` does not count, the changes of each submodule,
 /// whose folders can hold a repository, and what
 /// [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
 /// names beside them. The arguments are those of [`read_checkout`].
 pub(super) fn read_commits(
-    checkout: &Path,
+    at: Place<'_>,
     dir: &Path,
     prefix: &str,
     depth: usize,
     reading: &Reading<'_>,
     found: &mut Found,
 ) -> Result<(), Error> {
+    let checkout = at.dir();
     found.dirs.insert(dir.to_path_buf());
-    let entries = index(checkout)?;
-    let mut submodules = initialised(checkout, dir, &entries)?;
+    let entries = index(at)?;
+    let Submodules {
+        known: mut submodules,
+        unread: others,
+    } = initialised(at, dir, &entries, prefix)?;
     let folders = unseen_folders(checkout, &entries, &submodules, prefix);
     found.folders.extend(folders);
     found.unread.extend(odd_names(checkout, &entries, prefix));
+    let others = others.into_iter().map(|(_, unread)| unread);
+    found.unread.extend(others);
     if depth > Unread::MOST_SUBMODULES {
         found
             .unread
             .extend(too_deep(&mut submodules, prefix, reading));
     }
     for submodule in submodules {
-        let Initialised { path, folder, dir } = submodule;
-        let path = format!("{prefix}{path}");
+        let place = submodule.place();
+        let path = format!("{prefix}{}", submodule.path);
         read_commits(
-            &folder,
-            &dir,
+            place,
+            &submodule.dir,
             &format!("{path}/"),
             depth + 1,
             reading,
             found,
         )?;
-        let apart = !reading.counted.contains(&dir);
+        let apart = !reading.counted.contains(&submodule.dir);
         found.submodules.push(SubmoduleWork {
             path,
-            changes: Git.changes(&folder)?,
+            changes: changes(place)?,
             commits: if apart {
-                unpushed_in(&folder, reading.host)?
+                unpushed_in(place, reading.host)?
             } else {
                 Vec::new()
             },
             apart,
-            dir: folder,
+            dir: submodule.folder.clone(),
             ..SubmoduleWork::default()
         });
     }
     Ok(())
 }
 
-/// Returns the files of the checkout at `checkout`, whose index holds
-/// `entries`, that git does not account for and those that the index hides,
-/// without the files of `submodules`. `prefix` is the checkout's path below
-/// the top checkout.
+/// Returns the files of the checkout of `at`, whose index holds `entries`, that
+/// git does not account for and those that the index hides, without the files of
+/// the folders of `whole`, which are `submodules` and the unread ones. `prefix`
+/// is the checkout's path below the top checkout.
 fn own_files(
-    checkout: &Path,
+    at: Place<'_>,
     entries: &[IndexEntry],
     submodules: &[Initialised<'_>],
+    whole: &BTreeSet<String>,
     prefix: &str,
 ) -> Result<Found, Error> {
-    let listed = accounted(checkout, entries)?;
-    let entered = submodules.iter().map(|one| one.path.to_owned()).collect();
+    let listed = accounted(at, entries)?;
     let mut unlisted = Vec::new();
-    walk(checkout, checkout, &listed, &entered, &mut unlisted)?;
+    walk(at.dir(), at.dir(), &listed, whole, &mut unlisted)?;
     let unlisted = unlisted.into_iter().map(|path| format!("{prefix}{path}"));
     Ok(Found {
         unlisted: unlisted.collect(),
-        hidden: hidden(checkout, entries, submodules, prefix)?,
+        hidden: hidden(at, entries, submodules, prefix)?,
         ..Found::default()
     })
 }
@@ -277,24 +244,25 @@ fn read_submodule(
     reading: &Reading<'_>,
 ) -> Result<Found, Error> {
     let Initialised { path, folder, dir } = submodule;
+    let place = submodule.place();
     let path = format!("{prefix}{path}");
     // The status takes about as long as the listings of the other reading, so
     // the short reads follow the status.
-    let (inner, (changes, stashes, commits)) = both(
-        || read_checkout(folder, dir, &format!("{path}/"), depth + 1, reading),
+    let (inner, (changed, stashed, commits)) = both(
+        || read_checkout(place, dir, &format!("{path}/"), depth + 1, reading),
         || {
             (
-                Git.changes(folder),
-                Git.stashes(folder),
-                unpushed_in(folder, reading.host),
+                changes(place),
+                stashes(place),
+                unpushed_in(place, reading.host),
             )
         },
     );
     let mut found = Found::default();
     found.submodules.push(SubmoduleWork {
         path: path.clone(),
-        changes: changes?,
-        stashes: stashes?,
+        changes: changed?,
+        stashes: stashed?,
         commits: commits?,
         apart: !reading.counted.contains(dir),
         dir: folder.clone(),

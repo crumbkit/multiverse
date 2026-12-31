@@ -23,7 +23,8 @@ pub(crate) struct Definition {
     /// first commit.
     pub(crate) commit: Option<String>,
     /// Whether the checkout's working tree has changes or untracked files
-    /// that the commit does not hold.
+    /// that the commit does not hold. It is also true when mxv cannot read a
+    /// submodule of the checkout.
     pub(crate) dirty: bool,
     /// The units that `--unit` chose, or null for every unit.
     pub(crate) selection: Option<Vec<String>>,

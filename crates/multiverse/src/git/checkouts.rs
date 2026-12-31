@@ -5,16 +5,17 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
+use super::concealed::own_changes;
 use super::{
-    CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed,
-    run_keeping, run_ok, trimmed,
+    CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed, run_ok,
+    trimmed,
 };
 use crate::backend::{Changes, Head, Listed, Repository, SkipsSubmodules};
 use crate::error::Error;
 
 impl SkipsSubmodules for Git {
     fn changes_outside_submodules(&self, checkout: &Path) -> Result<Changes, Error> {
-        changes(checkout, "--ignore-submodules=all")
+        own_changes(checkout, "--ignore-submodules=all")
     }
 }
 
@@ -166,52 +167,6 @@ pub(super) fn head(checkout: &Path) -> Result<Head, Error> {
         branch: named(&branch),
         commit: named(&commit),
     })
-}
-
-/// Returns the changes of `checkout`, with `submodules`, the option of `git
-/// status` that says whether a submodule's changes count.
-pub(super) fn changes(checkout: &Path, submodules: &str) -> Result<Changes, Error> {
-    // `--ignored=matching` names each path that an ignore rule
-    // matches, and names a matched directory once, such as
-    // `web/node_modules/`, so a large build directory costs one line
-    // and keeps the name that marks it disposable.
-    let status = run_keeping(
-        checkout,
-        [
-            // A status refreshes the index when it can, which would
-            // count as a change of the checkout. `--no-optional-locks`
-            // keeps it from writing anything.
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=normal",
-            "--ignored=matching",
-            // Count a submodule's changes whatever the configuration says.
-            submodules,
-            // `-z` ends each entry with NUL and never quotes a path,
-            // so a path with a space or a non-ASCII character keeps
-            // its name.
-            "-z",
-        ],
-        "status",
-        LOCAL_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("status", checkout)?;
-    let mut changes = Changes::default();
-    let mut entries = status.split('\0').filter(|entry| !entry.is_empty());
-    while let Some(entry) = entries.next() {
-        if let Some(path) = entry.strip_prefix("!! ") {
-            changes.ignored.push(path.to_owned());
-            continue;
-        }
-        // A rename or a copy names its source in the next entry.
-        if entry.starts_with(['R', 'C']) {
-            entries.next();
-        }
-        changes.changed.push(entry.to_owned());
-    }
-    Ok(changes)
 }
 
 pub(super) fn tracks(checkout: &Path, path: &str) -> Result<bool, Error> {

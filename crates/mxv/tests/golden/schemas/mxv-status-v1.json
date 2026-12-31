@@ -505,6 +505,13 @@
             "string",
             "null"
           ]
+        },
+        "uncounted_submodules": {
+          "description": "Each submodule whose changes `changes` leaves out, because mxv does not\nread them. The field is absent when there is none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UncountedSubmodule"
+          }
         }
       },
       "required": [
@@ -514,6 +521,24 @@
         "commit",
         "changes",
         "problem"
+      ]
+    },
+    "UncountedSubmodule": {
+      "description": "A submodule whose changes `mxv status` does not count.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The submodule's path in the checkout.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why mxv does not read its changes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
       ]
     },
     "ReclaimedRow": {

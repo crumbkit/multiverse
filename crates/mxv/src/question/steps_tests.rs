@@ -93,6 +93,11 @@ const HINTS: &[Hint] = &[
         "only the caller knows the directory",
     ),
     hint(
+        &["mxv::definition::inside_checkout"],
+        "clone the repository outside the workspace",
+        "only the caller knows where the clone belongs",
+    ),
+    hint(
         &["mxv::template::invalid", "mxv::template::ambiguous"],
         "pass `--manifest <FILE>`",
         "only the caller knows the file",

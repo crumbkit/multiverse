@@ -54,7 +54,7 @@ pub use codes::{
 };
 pub(crate) use recovery::GIT;
 pub(crate) use removal::{RemoveFlags, volumes_kept};
-pub(crate) use unpushed::Unpushed;
+pub(crate) use unpushed::{Unpushed, readable};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line

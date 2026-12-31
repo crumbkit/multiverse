@@ -15,6 +15,8 @@
 )]
 mod support;
 
+#[path = "definition/inside.rs"]
+mod inside;
 #[path = "definition/mode.rs"]
 mod mode;
 #[path = "definition/roles.rs"]

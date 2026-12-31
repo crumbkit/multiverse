@@ -51,14 +51,19 @@ pub(super) fn count_held(held: &[HeldCommits]) -> u32 {
 }
 
 /// Returns a warning for each part of `checkout` that the removal deletes
-/// although mxv cannot tell which commits go: each of `unread`, but for a
+/// although mxv cannot tell which commits or changes go: each of `unread`, but for a
 /// submodule that git cannot read, whose warning gives git's reason.
 pub(super) fn unread_warnings(checkout: &Checkout, unread: &[Unread]) -> Vec<String> {
     let unread = unread.iter().filter(|one| **one != Unread::Submodule);
     unread
         .map(|one| {
+            let what = if one.hides_changes() {
+                "changes"
+            } else {
+                "commits"
+            };
             format!(
-                "mxv cannot tell which commits of the checkout {} the removal deletes, because it has {one}",
+                "mxv cannot tell which {what} of the checkout {} the removal deletes, because it has {one}",
                 in_quotes(&checkout.name)
             )
         })

@@ -411,6 +411,9 @@ fn store(setup: &Setup) -> PathBuf {
     store
 }
 
+/// The `.gitmodules` of a checkout whose submodule is in the folder `d`.
+const NAMES_D: &str = "[submodule \"d\"]\n\tpath = d\n\turl = ./d\n";
+
 #[test]
 fn a_submodule_deeper_than_mxv_reads_needs_every_leave() {
     let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
@@ -418,9 +421,28 @@ fn a_submodule_deeper_than_mxv_reads_needs_every_leave() {
     let deepest = checkout.join(["d"; 10].join("/"));
     fs::create_dir_all(&deepest).unwrap();
     for (level, dir) in deepest.ancestors().take(10).enumerate() {
+        if level > 0 {
+            write(dir.join(".gitmodules"), NAMES_D);
+        }
         pushed_repository(dir, &store, &format!("level-{level}"));
     }
+    write(checkout.join(".gitmodules"), NAMES_D);
     all_pushed(&checkout);
+    git(&checkout, &["submodule", "--quiet", "absorbgitdirs"]);
+    // mxv counts the commits of each git directory below `modules` at any depth.
+    let around = (0..9).fold(checkout.join(".git"), |dir, _| dir.join("modules/d"));
+    let aside = around.join("aside");
+    fs::rename(around.join("modules/d"), &aside).unwrap();
+    write(
+        deepest.join(".git"),
+        format!("gitdir: {}\n", aside.display()),
+    );
+    let config = aside.join("config").display().to_string();
+    let tree = deepest.display().to_string();
+    git(
+        &checkout,
+        &["config", "--file", &config, "core.worktree", &tree],
+    );
     refused_as_unread(&setup, "more than 8 levels deep");
     let removal = removed(&setup, WORKSPACE, EVERYTHING);
     assert_eq!(removal.warnings.len(), 1);

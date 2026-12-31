@@ -108,6 +108,26 @@ pub enum Unread {
     SubmoduleName(String),
     /// The path of a submodule inside more submodules than mxv reads.
     SubmoduleDepth(String),
+    /// A submodule whose git directory lies in its own folder.
+    SubmoduleOwnGitDir {
+        /// Its path.
+        path: String,
+        /// The path of the checkout in which `git submodule absorbgitdirs` moves
+        /// the git directory to those that the checkout keeps, empty for the top
+        /// checkout and ending with `/` for any other, or `None` when git would
+        /// refuse.
+        around: Option<String>,
+    },
+    /// A submodule for which the checkout keeps a git directory, and whose folder
+    /// holds another repository.
+    SubmoduleReplaced {
+        /// Its path.
+        path: String,
+        /// The git directory that the checkout keeps.
+        kept: PathBuf,
+    },
+    /// The path of a submodule whose git directory lies outside the checkout.
+    SubmoduleElsewhere(String),
     /// The path of a repository that git does not track and cannot read.
     Repository(String),
     /// The path of a folder that mxv cannot search for repositories.
@@ -124,10 +144,81 @@ impl Unread {
     /// repository that git does not track.
     #[must_use]
     pub const fn is_submodule(&self) -> bool {
+        matches!(self, Self::Submodule) || self.submodule_path().is_some()
+    }
+
+    /// Returns the path of the submodule that it is, when mxv knows it.
+    #[must_use]
+    pub const fn submodule_path(&self) -> Option<&String> {
+        match self {
+            Self::SubmoduleName(path)
+            | Self::SubmoduleDepth(path)
+            | Self::SubmoduleOwnGitDir { path, .. }
+            | Self::SubmoduleReplaced { path, .. }
+            | Self::SubmoduleElsewhere(path) => Some(path),
+            Self::Submodule | Self::Repository(_) | Self::Folder(_) | Self::FolderDepth(_) => None,
+        }
+    }
+
+    /// Reports whether it is a submodule whose changes mxv does not read,
+    /// although it reads the commits of the repository in its folder.
+    #[must_use]
+    pub const fn hides_changes(&self) -> bool {
         matches!(
             self,
-            Self::Submodule | Self::SubmoduleName(_) | Self::SubmoduleDepth(_)
+            Self::SubmoduleOwnGitDir { .. }
+                | Self::SubmoduleReplaced { .. }
+                | Self::SubmoduleElsewhere(_)
         )
+    }
+
+    /// Returns why mxv does not read the changes of the submodule that it is, or
+    /// `None` when [`Unread::hides_changes`] is false.
+    #[must_use]
+    pub fn uncounted(&self) -> Option<String> {
+        match self {
+            Self::SubmoduleOwnGitDir { path, .. } => Some(format!(
+                "{} keeps its git directory in its own folder",
+                in_quotes(path)
+            )),
+            Self::SubmoduleReplaced { path, .. } => Some(format!(
+                "the folder {} holds another repository than the checkout expects",
+                in_quotes(path)
+            )),
+            Self::SubmoduleElsewhere(path) => Some(format!(
+                "the git directory of {} is outside the checkout's",
+                in_quotes(path)
+            )),
+            Self::Submodule
+            | Self::SubmoduleName(_)
+            | Self::SubmoduleDepth(_)
+            | Self::Repository(_)
+            | Self::Folder(_)
+            | Self::FolderDepth(_) => None,
+        }
+    }
+
+    /// Returns it with its path below `prefix`, the path of the checkout around
+    /// it, which ends with `/`.
+    #[must_use]
+    pub(crate) fn below(mut self, prefix: &str) -> Self {
+        match &mut self {
+            Self::SubmoduleOwnGitDir { path, around } => {
+                path.insert_str(0, prefix);
+                if let Some(around) = around {
+                    around.insert_str(0, prefix);
+                }
+            }
+            Self::SubmoduleReplaced { path, .. }
+            | Self::SubmoduleName(path)
+            | Self::SubmoduleDepth(path)
+            | Self::SubmoduleElsewhere(path)
+            | Self::Repository(path)
+            | Self::Folder(path)
+            | Self::FolderDepth(path) => path.insert_str(0, prefix),
+            Self::Submodule => {}
+        }
+        self
     }
 }
 
@@ -145,6 +236,13 @@ impl fmt::Display for Unread {
                 "a submodule that mxv cannot read, because {} lies more than {} levels deep",
                 in_quotes(path),
                 Self::MOST_SUBMODULES
+            ),
+            Self::SubmoduleOwnGitDir { .. }
+            | Self::SubmoduleReplaced { .. }
+            | Self::SubmoduleElsewhere(_) => write!(
+                formatter,
+                "a submodule that mxv cannot read, because {}",
+                self.uncounted().unwrap_or_default()
             ),
             Self::Repository(path) => write!(
                 formatter,

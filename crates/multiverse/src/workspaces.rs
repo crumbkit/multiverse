@@ -37,6 +37,8 @@ mod hidden_repository_tests;
 mod hidden_work_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod kept_git_directory_tests;
 mod leftover;
 mod listing;
 mod make;

@@ -284,3 +284,40 @@ pub(crate) fn merged(
         .units_renamed(&rename)
         .unwrap()
 }
+
+/// Gives the repository with the git directory `git_dir` a filter for every file
+/// and a file system monitor, which each write a line to the file `ran`.
+pub(crate) fn name_programs(git_dir: &Path, ran: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (key, name) in [
+        ("filter.named.clean", "filter"),
+        ("core.fsmonitor", "monitor"),
+    ] {
+        let program = git_dir.join(name);
+        // A filter that leaves input unread can stop git with a broken pipe.
+        let script = format!("#!/bin/sh\necho {name} >> '{}'\nexec cat\n", ran.display());
+        write(&program, script);
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = git_dir.join("config").display().to_string();
+        let program = program.display().to_string();
+        git(git_dir, &["config", "--file", &config, key, &program]);
+    }
+    std::fs::create_dir_all(git_dir.join("info")).unwrap();
+    write(git_dir.join("info/attributes"), "* filter=named\n");
+}
+
+/// Puts a repository of its own, on the commit of the `HEAD` of `origin`, in the
+/// place of the one in `folder`, whose files stay, and returns its git directory.
+pub(crate) fn replace_repository(folder: &Path, origin: &Path) -> PathBuf {
+    let own = folder.join(".git");
+    std::fs::remove_file(&own).unwrap();
+    git(folder, &["init", "--quiet"]);
+    git(
+        folder,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(folder, &["fetch", "--quiet", "origin"]);
+    let commit = git(origin, &["rev-parse", "HEAD"]);
+    git(folder, &["reset", "--quiet", commit.trim()]);
+    own
+}

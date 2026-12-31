@@ -26,6 +26,23 @@ workspace may need to act on.
   good, its warnings, the units that it stops, and what `mxv restore` puts back.
   Its last line counts everything that goes for good. mxv asks in the same cases
   as before.
+- mxv reads the changes of a submodule through the git directory that the checkout
+  keeps for it. It does not read those of a submodule whose folder holds another
+  repository, such as one that keeps its git directory in its own folder.
+  - `mxv remove` needs `--force` and `--delete-unmerged` for a checkout with such a
+    submodule, `mxv archive` refuses it, and `mxv sweep` keeps the workspace. Each
+    says why, and the refusals say what to do.
+  - `mxv status` says that the submodule's changes are not counted, and lists it in
+    the new field `uncounted_submodules`.
+  - `mxv definition` refuses a repository inside a checkout of a workspace with
+    `mxv::definition::inside_checkout`, unless the checkout keeps its git
+    directory, and with `mxv::definition::outer_unknown` when mxv cannot tell.
+    `dirty` is also `true` for a checkout with such a submodule.
+  - An untracked file in a submodule counts as a change, also when
+    `status.showUntrackedFiles` is `no`.
+  - multiverse: `Changes` has `unread`. `Unread` has `SubmoduleOwnGitDir`,
+    `SubmoduleReplaced`, `SubmoduleElsewhere`, `submodule_path`, `hides_changes` and
+    `uncounted`. `Git::changes_inside` is new.
 - `mxv remove` needs `--delete-unmerged`, also with `--force`, for commits that no
   remote holds in a repository inside a checkout that git does not track, and in
   a submodule of a worktree without its `.git` file or of an unfinished clone. It

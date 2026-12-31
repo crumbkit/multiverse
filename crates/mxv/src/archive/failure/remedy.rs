@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use multiverse::{Operation, UnkeptKind};
 
 use crate::command::{self, Word};
+use crate::failures::readable;
 
 /// Returns what keeps `kind`, which an archive of the checkout at `dir` cannot
 /// keep. An agent follows the line, so what loses work says what goes and
@@ -27,6 +28,11 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
             hidden(&place(dir, at), path, flag)
         }
         UnkeptKind::Nested { .. } => "Push it to a remote of its own and move it out of the workspace, or add it as a submodule.".to_owned(),
+        UnkeptKind::Unread(unread) if unread.hides_changes() => {
+            let repair = readable(dir, unread);
+            let (first, rest) = repair.split_at(1);
+            format!("{}{rest}.", first.to_ascii_uppercase())
+        }
         UnkeptKind::Unread(_) => "Make it readable, or move it out of the workspace.".to_owned(),
         UnkeptKind::Submodule { .. } => "Commit and push that work in the submodule. Only a person decides to discard it, which loses it.".to_owned(),
         UnkeptKind::Root { .. } => "Stop what made it, or move it out of the workspace. Only a person decides to delete it.".to_owned(),

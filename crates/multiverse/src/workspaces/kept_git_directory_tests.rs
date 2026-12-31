@@ -1,0 +1,240 @@
+//! The tests of which repository mxv reads in the folder of a submodule: the one
+//! whose git directory the checkout keeps, and no other.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests read the files and directories that they and git write"
+)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::clone_tests::{FORCE, NOTHING, Setup, plan, removed};
+use super::hidden_repository_tests::with_own_git_directory;
+use super::hidden_work_tests::{
+    EVERYTHING, WORKSPACE, refusal, removed_plan_is_ready, with_library,
+};
+use crate::backend::Backend as _;
+use crate::git::{Git, with_env};
+use crate::testing::{git, name_programs, replace_repository, write};
+use crate::workspaces::{Allow, RemovalPlan};
+
+/// Puts another repository in the folder of the submodule `library` of a
+/// checkout, in a setup with the given root, and returns its git directory.
+type Replace = fn(&Path, &Path) -> PathBuf;
+
+/// Each repository that the checkout keeps no git directory for, with what mxv
+/// says about the submodule.
+const OTHERS: [(Replace, &str); 3] = [
+    (
+        |root, checkout| replace_repository(&checkout.join("library"), &root.join("library.git")),
+        r#"the folder "library" holds another repository than the checkout expects"#,
+    ),
+    (
+        |_, checkout| with_own_git_directory(checkout).join(".git"),
+        r#""library" keeps its git directory in its own folder"#,
+    ),
+    (
+        |root, checkout| {
+            let folder = checkout.join("library");
+            fs::remove_dir_all(&folder).unwrap();
+            fs::remove_dir_all(checkout.join(".git/modules/library")).unwrap();
+            git(root, &["clone", "--quiet", "library.git", "person"]);
+            let add = ["worktree", "add", "--quiet", "--detach"];
+            let folder = folder.to_str().unwrap();
+            git(&root.join("person"), &[&add[..], &[folder]].concat());
+            root.join("person/.git")
+        },
+        r#"the git directory of "library" is outside the checkout's"#,
+    ),
+];
+
+/// Returns a setup, its checkout, whose submodule `library` `replace` replaced,
+/// and the file that the programs of that repository write.
+fn with_other(replace: Replace) -> (Setup, PathBuf, PathBuf) {
+    let (setup, checkout) = with_library();
+    let root = setup.fixture.dir.path().canonicalize().unwrap();
+    let git_dir = replace(&root, &checkout);
+    let ran = root.join("ran");
+    name_programs(&git_dir, &ran);
+    // An edit of the same length makes git read the file.
+    write(checkout.join("library/book.txt"), "committee\n");
+    (setup, checkout, ran)
+}
+
+/// Checks that no program wrote the file `ran`.
+fn none_ran(ran: &Path) {
+    let ran = fs::read_to_string(ran).unwrap_or_default();
+    assert_eq!(ran, "", "git read the submodule's folder");
+}
+
+#[test]
+fn the_changes_of_a_checkout_leave_out_a_submodule_whose_folder_holds_another_repository() {
+    for (replace, says) in OTHERS {
+        let (_setup, checkout, ran) = with_other(replace);
+        let changes = Git.changes(&checkout).unwrap();
+        none_ran(&ran);
+        assert_eq!(changes.changed, Vec::<String>::new());
+        let unread = format!("{changes:?}");
+        assert!(unread.contains("library"), "{says}: {unread}");
+    }
+}
+
+#[test]
+fn a_removal_with_another_repository_in_the_folder_of_a_submodule_needs_every_leave() {
+    let unmerged = Allow {
+        discard_changes: false,
+        delete_unmerged: true,
+    };
+    for (replace, says) in OTHERS {
+        let (setup, checkout, ran) = with_other(replace);
+        for allow in [NOTHING, FORCE] {
+            let refused = plan(&setup, WORKSPACE, allow);
+            none_ran(&ran);
+            let RemovalPlan::Unpushed {
+                commits: 0, unread, ..
+            } = refused
+            else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(unread.len(), 1, "{unread:?}");
+            assert!(unread[0].to_string().ends_with(says), "{}", unread[0]);
+        }
+        let refused = plan(&setup, WORKSPACE, unmerged);
+        let RemovalPlan::Dirty { changes, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert!(changes[0].ends_with(says), "{changes:?}");
+        let removal = removed(&setup, WORKSPACE, EVERYTHING);
+        none_ran(&ran);
+        let [warning] = removal.warnings.try_into().unwrap();
+        assert!(warning.contains("cannot tell which changes"), "{warning}");
+        assert!(warning.contains(says), "{warning}");
+        assert!(!checkout.exists());
+    }
+}
+
+#[test]
+fn another_repository_in_the_folder_of_a_submodule_of_a_submodule_is_not_read() {
+    let (setup, checkout) = with_library();
+    let root = setup.fixture.dir.path().canonicalize().unwrap();
+    let shelf = checkout.join("library/shelf");
+    let git_dir = replace_repository(&shelf, &root.join("shelf.git"));
+    let ran = root.join("ran");
+    name_programs(&git_dir, &ran);
+    write(shelf.join("book.txt"), "committee\n");
+    let refused = plan(&setup, WORKSPACE, FORCE);
+    none_ran(&ran);
+    let RemovalPlan::Unpushed { unread, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    let says = r#"the folder "library/shelf" holds another repository than the checkout expects"#;
+    assert!(unread[0].to_string().ends_with(says), "{unread:?}");
+}
+
+/// Makes the filter `case` of the configuration that `args` name turn an edit of
+/// `book.txt` back into the committed text.
+fn undo_edit(dir: &Path, args: &[&str]) {
+    let set = [args, &["filter.case.clean", "tr A-Z a-z"]].concat();
+    git(dir, &[&["config"][..], &set].concat());
+}
+
+#[test]
+fn a_filter_of_the_git_directory_that_the_checkout_keeps_decides_what_changed() {
+    let absorbed = |checkout: &Path| {
+        with_own_git_directory(checkout);
+        git(checkout, &["submodule", "--quiet", "absorbgitdirs"]);
+    };
+    let places: [&dyn Fn(&Path); 2] = [&|_: &Path| {}, &absorbed];
+    for place in places {
+        let (setup, checkout) = with_library();
+        place(&checkout);
+        let library = checkout.join("library");
+        let attributes = checkout.join(".git/modules/library/info/attributes");
+        write(attributes, "book.txt filter=case\n");
+        write(library.join("book.txt"), "COMMITTED\n");
+        assert_eq!(
+            refusal(&setup),
+            ["app:  M library/book.txt", "app:  M library"]
+        );
+        undo_edit(&library, &[]);
+        assert_eq!(
+            Git.changes(&checkout).unwrap().changed,
+            Vec::<String>::new()
+        );
+        removed_plan_is_ready(&setup);
+    }
+}
+
+#[test]
+fn a_filter_of_the_persons_own_configuration_decides_what_changed_in_a_submodule() {
+    let (setup, checkout) = with_library();
+    let home = setup.fixture.dir.path().canonicalize().unwrap();
+    let config = home.join(".gitconfig").display().to_string();
+    let attributes = home.join("attributes");
+    write(&attributes, "book.txt filter=case\n");
+    let file = ["--file", config.as_str()];
+    let attributes = attributes.display().to_string();
+    undo_edit(&home, &file);
+    git(
+        &home,
+        &[
+            &["config"][..],
+            &file,
+            &["core.attributesFile", &attributes],
+        ]
+        .concat(),
+    );
+    write(checkout.join("library/book.txt"), "COMMITTED\n");
+    let home = home.display().to_string();
+    with_env(&[("HOME", &home), ("GIT_CONFIG_GLOBAL", &config)], || {
+        removed_plan_is_ready(&setup);
+    });
+}
+
+#[test]
+fn the_changes_of_a_checkout_name_a_submodule_with_an_untracked_file_whatever_git_shows() {
+    for submodule in ["library", "library/shelf"] {
+        let (_setup, checkout) = with_library();
+        let dir = checkout.join(submodule);
+        git(&dir, &["config", "status.showUntrackedFiles", "no"]);
+        write(dir.join("new.txt"), "mine\n");
+        let changes = Git.changes(&checkout).unwrap();
+        assert_eq!(changes.changed, [" M library"]);
+    }
+}
+
+#[test]
+fn the_changes_of_a_submodule_of_a_partial_clone_fetch_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (setup, checkout) = with_library();
+    let root = setup.fixture.dir.path().canonicalize().unwrap();
+    let library = checkout.join("library");
+    let object = git(&library, &["rev-parse", "HEAD:book.txt"]);
+    let (folder, name) = object.trim().split_at(2);
+    let objects = checkout.join(".git/modules/library/objects");
+    fs::remove_file(objects.join(folder).join(name)).unwrap();
+    let (program, ran) = (root.join("pack"), root.join("ran"));
+    write(
+        &program,
+        format!("#!/bin/sh\necho pack >> '{}'\nexit 1\n", ran.display()),
+    );
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.uploadpack", program.to_str().unwrap()),
+        // git reads the committed text before it converts the line ends.
+        ("core.autocrlf", "true"),
+    ] {
+        git(&library, &["config", key, value]);
+    }
+    write(library.join("book.txt"), "commits\r\n\n");
+    let changes = Git.changes(&checkout);
+    none_ran(&ran);
+    if let Ok(changes) = changes {
+        assert_eq!(changes.changed, [" M library"]);
+    }
+}

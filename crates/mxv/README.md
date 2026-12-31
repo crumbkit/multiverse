@@ -985,7 +985,12 @@ with `mxv::definition::no_origin`, an undeclared `--unit` with
 `mxv::definition::unknown_unit`, and a refused `[needs.*]` or
 `[provides.*]` table, a need whose `repo` is a path on this machine, or a
 starmap bind to a need that mxv.toml does not declare, with
-`mxv::definition::incomplete`, which names each table and bind as a cause.
+`mxv::definition::incomplete`, which names each table and bind as a cause. A
+repository inside a checkout of a workspace fails with
+`mxv::definition::inside_checkout`, unless it is a submodule for which the
+checkout keeps a git directory. Run the command in a clone outside the workspace
+then. A repository inside another one fails with
+`mxv::definition::outer_unknown` when mxv cannot read the record of a workspace.
 An empty `--unit` value, such as the one that `--unit server,` leaves, and a
 `--mode` other than `local` or `production` are usage errors that exit 2. A
 `[deployed.*]` table, a table whose name is close to one of mxv's own, and each
@@ -2056,6 +2061,11 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   api     running        http://127.0.0.1:22157
   web     running        https://web.triage.mxv.localhost
   ```
+
+  The count of a checkout leaves out the changes of a submodule that mxv does not
+  read, such as one that keeps its git directory in its own folder. A sentence
+  after the count then names the submodule and says why, and the JSON lists it in
+  `uncounted_submodules`.
 
   `STATE` holds the exit code or the signal, and says `running, not ready`
   when `ready` is false. A `reason:` line follows a unit whose state or exit
@@ -4112,7 +4122,12 @@ is never followed. It refuses, and changes nothing, in these cases:
   alone deletes none of these commits. A clone or a worktree with a submodule that mxv cannot
   read is refused under `--force` in the same way, because mxv cannot tell which
   commits the submodule holds. mxv reads no submodule whose path is not UTF-8,
-  and none that lies more than 8 levels deep in other submodules. The refusal is
+  and none that lies more than 8 levels deep in other submodules. It reads the
+  changes of a submodule through the git directory that the checkout keeps for it
+  in its own git directory, as `git submodule update` makes it. It does not read
+  the changes of one whose folder holds another repository, such as a submodule
+  that keeps its git directory in its own folder. The refusal says why, and what
+  to do. The refusal is
   `mxv::checkout::unpushed_commits`, and `--delete-unmerged` deletes the
   commits with the checkout. A dry run, the question and the result then say how
   many commits of the checkout, of each such submodule and of each repository
@@ -4577,7 +4592,7 @@ only the listed items. These refuse:
   commit of the repository that no remote of it holds, and `mxv archive --force`
   records them with what it deletes.
 - A checkout holds a submodule, a repository or a folder that mxv cannot read, so
-  mxv cannot tell which commits it holds.
+  mxv cannot tell which commits or changes it holds.
 - An initialised submodule holds changes, ignored files outside the built-in
   disposable set, stashes or commits that no remote holds.
 - A file marked skip-worktree or assume-unchanged, in the checkout or in a

@@ -37,6 +37,7 @@ use crate::run_failures::RunFailure;
 mod build;
 mod document;
 mod failure;
+mod outer;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -45,7 +46,8 @@ pub(crate) use document::Definition;
 use document::{KindUsed, Mode, NeedEntry, Provide, Task, UnitEntry};
 pub(crate) use failure::DefinitionFailure;
 pub use failure::{
-    DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT,
+    DEFINITION_INCOMPLETE, DEFINITION_INSIDE_CHECKOUT, DEFINITION_NO_ORIGIN,
+    DEFINITION_NOT_A_CHECKOUT, DEFINITION_OUTER_UNKNOWN, DEFINITION_UNKNOWN_UNIT,
 };
 
 /// The document that `mxv definition` prints.
@@ -144,16 +146,13 @@ pub(crate) fn definition(
         .into(),
         Unnamed::Failed(error) => error,
     })?;
+    let changes = outer::changes(environment, &root)?;
     let read = read_checkout(&root, &shown, args.mode)?;
     let mut definition =
         build::build(&origin, &read, &args.units, args.mode, args.repo.as_deref())?;
     let head = Git.head(&root).map_err(MxvFailure::from)?;
     definition.commit = head.commit;
-    definition.dirty = !Git
-        .changes(&root)
-        .map_err(MxvFailure::from)?
-        .changed
-        .is_empty();
+    definition.dirty = !changes.changed.is_empty() || !changes.unread.is_empty();
     Ok(Prose::new(definition).note(note(args)))
 }
 

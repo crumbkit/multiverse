@@ -450,6 +450,13 @@ const SAFE: &[Safe] = &[
         "git -C * update-index --no-assume-unchanged -- *",
         "it clears a mark in the index and leaves the file as it is",
     ),
+    Safe {
+        places: WORDS,
+        line: "git -C * -c core.fsmonitor=false submodule absorbgitdirs -- *",
+        beside: &["because the command makes that config part of the checkout"],
+        never: &[],
+        _why: "it moves the git directory with everything in it, and the text says to read its config first",
+    },
 ];
 
 /// Every command that asks a person for what no agent can give, such as a
@@ -1070,6 +1077,15 @@ fn kinds() -> Vec<UnkeptKind> {
         },
         UnkeptKind::Unread(Unread::Submodule),
         UnkeptKind::Unread(Unread::Folder(path())),
+        UnkeptKind::Unread(Unread::SubmoduleOwnGitDir {
+            path: path(),
+            around: Some(String::new()),
+        }),
+        UnkeptKind::Unread(Unread::SubmoduleReplaced {
+            path: path(),
+            kept: path().into(),
+        }),
+        UnkeptKind::Unread(Unread::SubmoduleElsewhere(path())),
         UnkeptKind::Submodule {
             path: path(),
             work: path(),

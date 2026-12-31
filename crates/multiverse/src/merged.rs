@@ -230,11 +230,9 @@ impl<B: Backend> Workspaces<B> {
                     folder = in_quotes(&folder)
                 )));
             };
-            if !self.backend.changes(&checkout.path)?.changed.is_empty() {
-                return Ok(Verdict::Kept(format!(
-                    "the checkout {folder} has uncommitted changes",
-                    folder = in_quotes(&folder)
-                )));
+            let changes = self.backend.changes(&checkout.path)?;
+            if let Some(reason) = tips::unmerged(folder, &changes) {
+                return Ok(Verdict::Kept(reason));
             }
             if !self.backend.stashes(&checkout.path)?.is_empty() {
                 return Ok(Verdict::Kept(format!(

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use super::modules::git_dirs;
 use super::unpushed::unpushed_in;
 use super::{
-    CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, module_dirs, run, run_keeping,
-    run_ok, trimmed,
+    CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, module_dirs, run,
+    run_keeping, run_ok, trimmed,
 };
 use crate::backend::{Backend, Concealed, LargeFile, SubmoduleWork};
 use crate::error::Error;
@@ -18,14 +18,17 @@ use crate::host::Host;
 use crate::overlap::both;
 
 mod addresses;
+mod changes;
 mod clone_state;
 mod index;
+mod known;
 mod repositories;
 mod rewritten;
 mod submodules;
 mod unchanged;
 mod unseen;
 
+pub(super) use changes::{changes, own_changes};
 pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
 pub(super) use index::nested;
 use index::{GITLINK, index, is_absent};
@@ -33,12 +36,12 @@ pub(super) use repositories::untracked_repositories;
 pub(super) use rewritten::rewritten;
 use submodules::{Found, Reading, read_checkout, read_commits};
 
-/// Returns the absolute path of the git directory of the checkout at `dir`,
+/// Returns the absolute path of the git directory of the checkout of `at`,
 /// without symbolic links. It holds the state of a paused operation and the
 /// submodules' git directories.
-fn git_dir(dir: &Path) -> Result<PathBuf, Error> {
+fn git_dir<'a>(at: impl Into<Place<'a>>) -> Result<PathBuf, Error> {
     let printed = run_ok(
-        dir,
+        at,
         ["rev-parse", "--absolute-git-dir"],
         "rev-parse",
         LOCAL_DEADLINE,
@@ -117,7 +120,7 @@ pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Concealed, E
     let top = git_dir(checkout)?;
     let reading = reading(checkout, host)?;
     let mut found = Found::default();
-    read_commits(checkout, &top, "", 0, &reading, &mut found)?;
+    read_commits(checkout.into(), &top, "", 0, &reading, &mut found)?;
     Ok(Concealed {
         orphaned: orphaned(checkout, &top, &found.dirs, &reading)?,
         submodules: found.submodules,
@@ -134,7 +137,7 @@ pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error
     let top = git_dir(checkout)?;
     let reading = reading(checkout, host)?;
     let (found, nested) = both(
-        || read_checkout(checkout, &top, "", 0, &reading),
+        || read_checkout(checkout.into(), &top, "", 0, &reading),
         || nested(checkout),
     );
     let found = found?;

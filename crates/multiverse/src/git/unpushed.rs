@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use super::modules::git_dirs;
 use super::origin_copies::copy_mirror_refs;
-use super::{LOCAL_DEADLINE, MOST_LISTING_BYTES, Reads, detached, lines, run, run_ok, trimmed};
+use super::{
+    LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, Reads, detached, lines, run, run_ok, trimmed,
+};
 use crate::backend::{HeldBy, HeldCommit, HeldCommits, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
@@ -89,12 +91,12 @@ fn only_here(upstream: Upstream<'_>) -> Vec<String> {
     args
 }
 
-/// Returns the commits that only the repository at `dir` holds: those of
+/// Returns the commits that only the repository of `at` holds: those of
 /// [`only_here`], and those that only the reflog of a detached `HEAD` holds.
 /// It writes nothing.
-pub(super) fn unpushed_in(dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
+pub(super) fn unpushed_in<'a>(at: impl Into<Place<'a>>, host: &Host) -> Result<Vec<String>, Error> {
     let upstream = Upstream::Origin(host);
-    let reads = Reads::found_from(dir);
+    let reads = Reads::at(at);
     // `HEAD` is named, so that git fails when it cannot read it.
     let mut args = ["rev-list", "HEAD"].map(str::to_owned).to_vec();
     args.extend(only_here(upstream));
@@ -217,12 +219,13 @@ pub(super) fn held_commits(
     Ok(held)
 }
 
-/// Returns the commit that `refs/stash` of the repository at `checkout` names,
+/// Returns the commit that `refs/stash` of the repository of `at` names,
 /// or `None` when that reference does not exist.
-pub(super) fn stash_tip(checkout: &Path) -> Result<Option<String>, Error> {
+pub(super) fn stash_tip<'a>(at: impl Into<Place<'a>>) -> Result<Option<String>, Error> {
+    let at = at.into();
     const OPERATION: &str = "for-each-ref";
     let args = [OPERATION, "--format=%(objectname)", "refs/stash"];
-    let found = Reads::found_from(checkout).run(&args, OPERATION)?;
+    let found = Reads::at(at).run(&args, OPERATION)?;
     // git leaves out a reference that it cannot read, with a warning alone. A
     // trace that the caller asked for names the reference too.
     let unread = found.stderr.lines().any(|line| {
@@ -232,17 +235,18 @@ pub(super) fn stash_tip(checkout: &Path) -> Result<Option<String>, Error> {
         warns && line.contains("refs/stash")
     });
     if !found.status.success() || unread {
-        return Err(found.failure(OPERATION, checkout));
+        return Err(found.failure(OPERATION, at.dir()));
     }
     Ok(Some(trimmed(&found.stdout)).filter(|commit| !commit.is_empty()))
 }
 
-pub(super) fn stashes(checkout: &Path) -> Result<Vec<String>, Error> {
-    let Some(tip) = stash_tip(checkout)? else {
+pub(super) fn stashes<'a>(at: impl Into<Place<'a>>) -> Result<Vec<String>, Error> {
+    let at = at.into();
+    let Some(tip) = stash_tip(at)? else {
         return Ok(Vec::new());
     };
     let args = ["rev-list", "--walk-reflogs", "refs/stash", "--"];
-    let listed = Reads::found_from(checkout).run_ok(&args, "rev-list")?;
+    let listed = Reads::at(at).run_ok(&args, "rev-list")?;
     let mut stashes = lines(&listed);
     // The reflog can be gone, and the stash still names its newest entry.
     if !stashes.contains(&tip) {
