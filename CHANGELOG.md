@@ -15,6 +15,15 @@ workspace may need to act on.
 - The mxv skill says what `mxv commands list` and `mxv schemas list` print. Run
   `mxv skills install` after the upgrade.
 
+### Fixed
+
+- `mxv clean --expire` and `mxv list --archived` no longer say that a commit exists
+  only on this machine when it was pushed before the archive. They say that origin
+  did not hold it when mxv last fetched origin. mxv keeps the same archives as
+  before.
+  - multiverse: `Held::PushedCommits` is new, and `Held::Commits` no longer counts
+    these commits.
+
 ## [0.31.0] - 2026-12-31
 
 ### Changed

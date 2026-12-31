@@ -5111,12 +5111,15 @@ changed after the question stays.
 mxv contacts no remote for the decision. It asks the repository's mirror, which
 holds origin's branches and tags as of its last fetch; `mxv new` fetches it. An
 archive of a branch that merged therefore stays until the mirror has fetched the
-merge. A branch that was squashed into another commit and then deleted on origin
-leaves its commits only in the archive, which then never expires. In the other
-direction, commits that origin lost after the mirror's last fetch still count as
-held by origin, so their last copy can go with the archive. Origin loses them
-when somebody deletes a branch without a merge, and when somebody force-pushes
-one, such as after a rebase.
+merge. Its row says that origin did not hold the commits when mxv last fetched
+origin. The row says the same when origin has lost commits that it held on the
+day of the archive, so the archive can then hold the last copy. A branch that
+was squashed into another commit and then deleted on origin leaves its commits
+only in the archive, which then never expires. In the other direction, commits
+that origin lost after the mirror's last fetch still count as held by origin, so
+their last copy can go with the archive. Origin loses them when somebody deletes
+a branch without a merge, and when somebody force-pushes one, such as after a
+rebase.
 
 An archive of worktrees is compared with the remote-tracking branches of `origin`
 in your repository. A `git fetch` without `--prune` never removes a deleted branch

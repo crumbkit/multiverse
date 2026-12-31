@@ -174,7 +174,7 @@ fn a_merged_archive_stays_until_the_mirror_has_fetched_the_merge() {
     setup.merged();
     let archive = setup.archive();
     assert_eq!(archive.checkouts[0].local_only, [] as [String; 0]);
-    setup.assert_held(&archive, &[Held::Commits(1)]);
+    setup.assert_held(&archive, &[Held::PushedCommits(1)]);
 
     setup.mirror_moves_on(&archive);
 
@@ -232,6 +232,22 @@ fn commits_that_origin_lacked_on_the_day_of_the_archive_keep_it() {
 }
 
 #[test]
+fn a_local_commit_above_a_pushed_one_is_counted_apart_until_the_mirror_fetches() {
+    let setup = clones();
+    let checkout = setup.create().checkouts[0].path.clone();
+    commit(&checkout, "pushed.txt");
+    git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
+    commit(&checkout, "local.txt");
+    let archive = setup.archive();
+    assert_eq!(archive.checkouts[0].local_only.len(), 1);
+    setup.assert_held(&archive, &[Held::Commits(1), Held::PushedCommits(1)]);
+
+    setup.mirror_moves_on(&archive);
+
+    setup.assert_held(&archive, &[Held::Commits(1)]);
+}
+
+#[test]
 fn a_branch_that_origin_deleted_without_a_merge_keeps_the_archive() {
     let setup = clones();
     let checkout = setup.create().checkouts[0].path.clone();
@@ -245,7 +261,7 @@ fn a_branch_that_origin_deleted_without_a_merge_keeps_the_archive() {
     git(&setup.fixture.origin, &["branch", "-D", "triage"]);
     setup.mirror_moves_on(&archive);
 
-    setup.assert_held(&archive, &[Held::Commits(1)]);
+    setup.assert_held(&archive, &[Held::PushedCommits(1)]);
 }
 
 #[test]
@@ -462,7 +478,7 @@ fn a_mirror_without_any_branch_holds_nothing_for_origin() {
     let held = setup.unexpired(&archive);
 
     assert!(
-        matches!(&held, Some(Unexpired::Holds(held)) if matches!(held[..], [Held::Commits(_), Held::Branches(1)])),
+        matches!(&held, Some(Unexpired::Holds(held)) if matches!(held[..], [Held::PushedCommits(2), Held::Branches(1)])),
         "{held:?}"
     );
 }
