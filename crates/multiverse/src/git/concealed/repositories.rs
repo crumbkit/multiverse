@@ -4,19 +4,23 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::addresses::{Place, lasting_remotes};
+use super::addresses::{MOST_GIT_FILE, Place, lasting_remotes};
 use super::canonical;
-use crate::backend::{HeldBy, HeldCommit, HeldCommits, Repositories, RepositorySearch, Unread};
+use crate::backend::{
+    HeldBy, HeldCommit, HeldCommits, OwnSubmodules, Repositories, RepositorySearch, Unread,
+};
 use crate::disk::{self, FoundRepository};
 use crate::error::Error;
 use crate::git::detached::detached_commits;
 use crate::git::modules::{git_dirs, module_dirs};
-use crate::git::unpushed::{Upstream, held_by_references};
-use crate::git::{LOCAL_DEADLINE, lines, run, run_ok, trimmed};
+use crate::git::unpushed::{Upstream, folder_of, held_by_references};
+use crate::git::{Reads, trimmed};
 use crate::store;
 
-/// One repository, or one git directory of a submodule whose files are gone.
+/// One repository, or one git directory of a submodule.
 struct Repository<'a> {
+    /// Which repository it is.
+    by: HeldBy,
     /// The git directory with its references, without symbolic links.
     dir: &'a Path,
     /// Its path, relative to the checkout, as a reader sees it.
@@ -33,12 +37,13 @@ pub(in crate::git) fn untracked_repositories(
     search: RepositorySearch<'_>,
 ) -> Result<Repositories, Error> {
     let mut all = Repositories::default();
-    if search.folders.is_empty() {
+    let own = own_git_dir(search)?;
+    if search.folders.is_empty() && own.is_none() {
         return Ok(all);
     }
     let found = disk::repositories(search.checkout, search.folders, search.skip);
     all.unread.extend(found.unread);
-    if found.repositories.is_empty() {
+    if found.repositories.is_empty() && own.is_none() {
         return Ok(all);
     }
     let root = canonical(search.checkout)?;
@@ -50,11 +55,45 @@ pub(in crate::git) fn untracked_repositories(
         read: BTreeSet::new(),
         all,
     };
+    if let Some(own) = own {
+        reading.add_own(&own);
+    }
     for repository in &found.repositories {
         reading.add(repository);
     }
     reading.add_gone();
     Ok(reading.all)
+}
+
+/// Returns the git directory of the checkout of `search`, when the search counts
+/// the submodules that it keeps, or `None` otherwise, also when the repository
+/// of a worktree knows it no more and so keeps none for it.
+fn own_git_dir(search: RepositorySearch<'_>) -> Result<Option<PathBuf>, Error> {
+    let repository = match search.submodules {
+        OwnSubmodules::Counted => return Ok(None),
+        OwnSubmodules::OfClone => return canonical(&search.checkout.join(".git")).map(Some),
+        OwnSubmodules::OfWorktreeOf(repository) => repository,
+    };
+    let checkout = canonical(search.checkout)?;
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let common = Reads::found_from(repository).run_ok(&args, "rev-parse")?;
+    let worktrees = printed_path(&common).join("worktrees");
+    let unreadable = |source| Error::Inaccessible {
+        path: worktrees.clone(),
+        source,
+    };
+    for entry in store::read_dir(&worktrees).map_err(unreadable)? {
+        let dir = entry.map_err(unreadable)?.path();
+        // The file names the `.git` file of the worktree, which is gone.
+        let named = store::read_regular(&dir.join("gitdir"), MOST_GIT_FILE)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map(|text| dir.join(text.trim_end_matches(['\n', '\r'])));
+        let folder = named.as_deref().and_then(Path::parent);
+        if folder.is_some_and(|folder| folder.canonicalize().is_ok_and(|at| at == checkout)) {
+            return Ok(Some(dir));
+        }
+    }
+    Ok(None)
 }
 
 /// Returns each git directory whose commits the caller of `search` counts: those
@@ -90,6 +129,31 @@ struct Reading {
 }
 
 impl Reading {
+    /// Adds the commits of each submodule below `own`, the git directory of the
+    /// checkout. When its folder is there, the submodule is named by it.
+    fn add_own(&mut self, own: &Path) {
+        let modules = own.join("modules");
+        let Ok(dirs) = module_dirs(&modules) else {
+            self.all.unread.push(Unread::Submodule);
+            return;
+        };
+        for dir in dirs {
+            let name = dir.strip_prefix(&modules).unwrap_or(&dir).to_path_buf();
+            let dir = dir.canonicalize().unwrap_or(dir);
+            self.seen.insert(dir.clone());
+            self.read.insert(dir.clone());
+            let folder = folder_of(&self.root, &dir).ok().flatten();
+            let path = folder.as_deref().unwrap_or(&name);
+            self.count(&Repository {
+                by: HeldBy::Submodule,
+                path: path.to_string_lossy().into_owned(),
+                gone: folder.is_none(),
+                folder: folder.map_or_else(|| dir.clone(), |folder| self.root.join(folder)),
+                dir: &dir,
+            });
+        }
+    }
+
     /// Adds the commits of `found`. A repository that git cannot read is added
     /// to the unread ones, also when git gives no answer in time.
     fn add(&mut self, found: &FoundRepository) {
@@ -104,6 +168,7 @@ impl Reading {
         }
         self.read.insert(common.clone());
         self.count(&Repository {
+            by: HeldBy::Repository,
             dir: &common,
             path: shown,
             folder: self.root.join(&found.folder),
@@ -126,6 +191,7 @@ impl Reading {
                         continue;
                     }
                     self.count(&Repository {
+                        by: HeldBy::Repository,
                         path: self.shown(&dir),
                         folder: dir.clone(),
                         dir: &dir,
@@ -149,13 +215,14 @@ impl Reading {
 
     /// Adds the commits of `repository` that none of its remotes holds.
     fn count(&mut self, repository: &Repository<'_>) {
-        let read = lasting_remotes(repository.dir, &repository.folder, &self.workspace)
+        let reads = Reads::git_dir(repository.dir);
+        let read = lasting_remotes(reads, &repository.folder, &self.workspace)
             .and_then(|remotes| Ok((commits(repository.dir, &remotes)?, remotes)));
         match read {
             Ok((Some(commits), remotes)) => {
                 if !commits.is_empty() {
                     self.all.held.push(HeldCommits {
-                        by: HeldBy::Repository,
+                        by: repository.by,
                         path: repository.path.clone(),
                         gone: repository.gone,
                         dir: repository.folder.clone(),
@@ -163,6 +230,9 @@ impl Reading {
                         remote: remotes.into_iter().next(),
                     });
                 }
+            }
+            Ok((None, _)) | Err(_) if repository.by == HeldBy::Submodule => {
+                self.all.unread.push(Unread::Submodule);
             }
             Ok((None, _)) | Err(_) => self.unread(repository.path.clone()),
         }
@@ -175,21 +245,15 @@ impl Reading {
 /// Git gets the name of the entry, because it would otherwise answer for the
 /// checkout around an entry that is no repository.
 fn common_dir(git: &Path) -> Result<PathBuf, Error> {
-    let folder = git.parent().unwrap_or(git);
-    let mut named = std::ffi::OsString::from("--git-dir=");
-    named.push(git);
-    let printed = run_ok(
-        folder,
-        [
-            named.as_os_str(),
-            "rev-parse".as_ref(),
-            "--path-format=absolute".as_ref(),
-            "--git-common-dir".as_ref(),
-        ],
-        "rev-parse",
-        LOCAL_DEADLINE,
-    )?;
-    canonical(Path::new(&trimmed(&printed)))
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let printed = Reads::entry(git).run_ok(&args, "rev-parse")?;
+    canonical(printed_path(&printed))
+}
+
+/// Returns the path that git printed as `line`, whose name can end with a line
+/// break of its own.
+fn printed_path(line: &str) -> &Path {
+    Path::new(line.strip_suffix('\n').unwrap_or(line))
 }
 
 /// Returns each commit that the repository with the git directory `common` holds
@@ -199,7 +263,7 @@ fn common_dir(git: &Path) -> Result<PathBuf, Error> {
 /// does, because git then reads no reflog of it.
 fn commits(common: &Path, remotes: &[String]) -> Result<Option<Vec<HeldCommit>>, Error> {
     let upstream = Upstream::Remotes(remotes);
-    let mut held = held_by_references(common, upstream)?;
+    let mut held = held_by_references(Reads::git_dir(common), upstream)?;
     let mut heads = vec![common.to_path_buf()];
     let worktrees = common.join("worktrees");
     if worktrees.is_dir() {
@@ -215,14 +279,15 @@ fn commits(common: &Path, remotes: &[String]) -> Result<Option<Vec<HeldCommit>>,
         }
     }
     for head in heads {
-        if !names_commit(&head)? {
+        let reads = Reads::git_dir(&head);
+        if !names_commit(reads)? {
             let logged = fs::metadata(head.join("logs/HEAD"));
             if logged.is_ok_and(|log| log.len() > 0) {
                 return Ok(None);
             }
             continue;
         }
-        for commit in detached_commits(&head, upstream)? {
+        for commit in detached_commits(reads, upstream)? {
             if !held.iter().any(|one| one.commit == commit) {
                 held.push(HeldCommit {
                     commit,
@@ -234,30 +299,21 @@ fn commits(common: &Path, remotes: &[String]) -> Result<Option<Vec<HeldCommit>>,
     Ok(Some(held))
 }
 
-/// Reports whether the `HEAD` in the git directory `dir` names a commit. It
+/// Reports whether the `HEAD` of the repository of `reads` names a commit. It
 /// names none before the first commit of a branch. A `HEAD` that names anything
 /// else is a failure.
-fn names_commit(dir: &Path) -> Result<bool, Error> {
-    let verify = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
-    if run(dir, verify, "rev-parse", LOCAL_DEADLINE)?
-        .status
-        .success()
-    {
+fn names_commit(reads: Reads<'_>) -> Result<bool, Error> {
+    let args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+    if reads.run(&args, "rev-parse")?.status.success() {
         return Ok(true);
     }
-    let named = run_ok(
-        dir,
-        ["symbolic-ref", "--quiet", "HEAD"],
-        "symbolic-ref",
-        LOCAL_DEADLINE,
-    )?;
-    let named = lines(&named);
-    let mut args = vec!["show-ref".to_owned(), "--quiet".to_owned()];
-    args.push("--verify".to_owned());
-    args.extend(named);
-    let born = run(dir, &args, "show-ref", LOCAL_DEADLINE)?;
-    if born.status.success() {
-        return Err(born.failure("show-ref", dir));
+    let args = ["symbolic-ref", "--quiet", "HEAD"];
+    let named = trimmed(&reads.run_ok(&args, "symbolic-ref")?);
+    let args = ["show-ref", "--quiet", "--verify", &named];
+    let born = reads.run(&args, "show-ref")?;
+    // Git exits with 1 for a reference that does not exist.
+    if born.status.code() == Some(1) {
+        return Ok(false);
     }
-    Ok(false)
+    Err(born.failure("show-ref", reads.dir()))
 }

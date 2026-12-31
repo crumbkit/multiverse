@@ -48,7 +48,8 @@ pub(super) struct Inside {
     /// leaves out.
     pub(super) apart: Vec<SubmoduleWork>,
     /// The repositories that git does not track and that hold commits which no
-    /// remote of theirs holds.
+    /// remote of theirs holds, and such submodules of a checkout that git cannot
+    /// read.
     pub(super) repositories: Vec<HeldCommits>,
     /// Each part of the checkout that mxv cannot read.
     pub(super) unread: Vec<Unread>,

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use super::OwnSubmodules;
 use crate::printable::in_quotes;
 
 /// Which repository of a checkout holds commits.
@@ -179,12 +180,15 @@ pub struct RepositorySearch<'a> {
     pub skip: &'a BTreeSet<String>,
     /// Each git directory whose commits the caller counts by itself.
     pub known: &'a BTreeSet<PathBuf>,
+    /// Whether it counts the submodules of the checkout too.
+    pub submodules: OwnSubmodules<'a>,
 }
 
 /// The repositories inside a checkout that git does not track.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Repositories {
-    /// Each one that holds commits which none of its remotes holds.
+    /// Each one that holds commits which none of its remotes holds, and each such
+    /// submodule of [`RepositorySearch::submodules`].
     pub held: Vec<HeldCommits>,
     /// What mxv could not read.
     pub unread: Vec<Unread>,

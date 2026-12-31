@@ -12,10 +12,9 @@ use std::time::Duration;
 
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
-use super::ssh::git_command;
 use super::unpushed::Upstream;
 use super::{
-    Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, lines, run_ok, unpushed,
+    Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, Reads, concealed, lines, unpushed,
 };
 use crate::backend::{
     Concealed, FindsRewritten, HeldCommits, LocalNames, Repositories, RepositorySearch, Rewritten,
@@ -36,11 +35,11 @@ impl FindsRewritten for Git {
     }
 
     fn detached_commits(&self, dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
-        detached_commits(dir, Upstream::Origin(host))
+        detached_commits(Reads::found_from(dir), Upstream::Origin(host))
     }
 
     fn head_reflog(&self, dir: &Path) -> Result<Vec<String>, Error> {
-        reflog(dir, &["HEAD".to_owned()])
+        reflog(Reads::found_from(dir), &["HEAD".to_owned()])
     }
 
     fn apart_commits(&self, dir: &Path, host: &Host) -> Result<Concealed, Error> {
@@ -66,20 +65,20 @@ impl FindsRewritten for Git {
 /// copy was made does not hide it.
 const COPY_MARGIN: i64 = 24 * 60 * 60;
 
-/// Returns the commit of each entry in the reflogs of `refs` in the git
-/// directory `dir`. `git log -g` would read the person's `log` settings, of
+/// Returns the commit of each entry in the reflogs of `refs` in the
+/// repository of `reads`. `git log -g` would read the person's `log` settings, of
 /// which `log.showSignature` runs a program for each entry. `git rev-list`
 /// reads none of them.
-fn reflog(dir: &Path, refs: &[String]) -> Result<Vec<String>, Error> {
+fn reflog(reads: Reads<'_>, refs: &[String]) -> Result<Vec<String>, Error> {
     let mut args: Vec<String> = ["rev-list", "--walk-reflogs"].map(str::to_owned).to_vec();
     args.extend(refs.iter().cloned());
     args.push("--".to_owned());
-    let logged = run_ok(dir, &args, "rev-list", LOCAL_DEADLINE)?;
+    let logged = reads.run_ok(&args, "rev-list")?;
     Ok(lines(&logged))
 }
 
-/// Returns the commits made on a detached `HEAD` in the git directory
-/// `dir` that nothing else holds, which deleting the clone loses and git
+/// Returns the commits made on a detached `HEAD` in the repository
+/// of `reads` that nothing else holds, which deleting the clone loses and git
 /// itself warns about when `HEAD` leaves them.
 ///
 /// A commit counts when only the reflog of `HEAD` holds it: the reflog of
@@ -90,20 +89,19 @@ fn reflog(dir: &Path, refs: &[String]) -> Result<Vec<String>, Error> {
 /// commit whose patch matches a commit that `upstream` or a local branch
 /// holds, such as one that was cherry-picked onto the branch, does not
 /// count either.
-pub(super) fn detached_commits(dir: &Path, upstream: Upstream<'_>) -> Result<Vec<String>, Error> {
-    let branches = run_ok(
-        dir,
-        ["for-each-ref", "--format=%(refname)", "refs/heads"],
-        "for-each-ref",
-        LOCAL_DEADLINE,
-    )?;
+pub(super) fn detached_commits(
+    reads: Reads<'_>,
+    upstream: Upstream<'_>,
+) -> Result<Vec<String>, Error> {
+    let args = ["for-each-ref", "--format=%(refname)", "refs/heads"];
+    let branches = reads.run_ok(&args, "for-each-ref")?;
     let branches = lines(&branches);
     let on_branches = if branches.is_empty() {
         Vec::new()
     } else {
-        reflog(dir, &branches)?
+        reflog(reads, &branches)?
     };
-    let mut only_head: Vec<String> = reflog(dir, &["HEAD".to_owned()])?
+    let mut only_head: Vec<String> = reflog(reads, &["HEAD".to_owned()])?
         .into_iter()
         .filter(|commit| !on_branches.contains(commit))
         .collect();
@@ -118,7 +116,7 @@ pub(super) fn detached_commits(dir: &Path, upstream: Upstream<'_>) -> Result<Vec
     args.extend(upstream.branches());
     args.extend(on_branches);
     args.push("--".to_owned());
-    let candidates = lines(&run_ok(dir, &args, "rev-list", LOCAL_DEADLINE)?);
+    let candidates = lines(&reads.run_ok(&args, "rev-list")?);
     if candidates.is_empty() {
         return Ok(candidates);
     }
@@ -127,20 +125,21 @@ pub(super) fn detached_commits(dir: &Path, upstream: Upstream<'_>) -> Result<Vec
         .to_vec();
     args.extend(candidates.iter().cloned());
     args.push("--".to_owned());
-    let oldest = run_ok(dir, &args, "log", LOCAL_DEADLINE)?
+    let oldest = reads
+        .run_ok(&args, "log")?
         .lines()
         .filter_map(|line| line.trim().parse::<i64>().ok())
         .min()
         .unwrap_or(0);
     let mut args: Vec<String> = vec!["--no-walk".to_owned()];
     args.extend(candidates.iter().cloned());
-    let patches = patch_ids(dir, &args)?;
+    let patches = patch_ids(reads, &args)?;
     let mut args = vec![
         format!("--max-age={}", oldest.saturating_sub(COPY_MARGIN).max(0)),
         "--branches".to_owned(),
     ];
     args.extend(upstream.branches());
-    let known = patch_ids(dir, &args)?;
+    let known = patch_ids(reads, &args)?;
     let known: Vec<&String> = known.values().collect();
     Ok(candidates
         .into_iter()
@@ -153,12 +152,17 @@ pub(super) fn detached_commits(dir: &Path, upstream: Upstream<'_>) -> Result<Vec
 }
 
 /// Returns the stable patch ID of each commit that `git log` lists with
-/// `revisions` in the git directory `dir`, by commit. A merge and a commit
-/// that changes nothing have no patch ID and are left out. mxv copies the
+/// `revisions` in the repository of `reads`, by commit. A merge and a commit
+/// that changes nothing have no patch ID and are left out, and a log that fails
+/// gives none, so each commit then counts as one of its own. mxv copies the
 /// output of `git log -p` into the input of `git patch-id` through a pipe,
 /// as it reads it, and keeps none of it.
-fn patch_ids(dir: &Path, revisions: &[String]) -> Result<HashMap<String, String>, Error> {
-    patch_ids_within(dir, patch_id_commands(dir, revisions), LOCAL_DEADLINE)
+fn patch_ids(reads: Reads<'_>, revisions: &[String]) -> Result<HashMap<String, String>, Error> {
+    patch_ids_within(
+        reads.dir(),
+        patch_id_commands(reads, revisions),
+        LOCAL_DEADLINE,
+    )
 }
 
 /// Runs `commands`, the log and the patch-id command of [`patch_ids`], in
@@ -242,9 +246,11 @@ pub(super) fn patch_ids_within(
         Ok(Err(_)) | Err(_) => return Err(timed_out()),
     };
     let status = ran_to_its_end(&finished).ok_or_else(timed_out)?;
-    // The log's own exit status does not count, as `git patch-id` reports
-    // what it read, but a log cut short at the deadline does.
-    produced?;
+    // A log that failed, such as one of a commit whose contents the repository
+    // lacks, can end inside a patch, so none of its patch IDs count.
+    if !produced?.success() {
+        return Ok(HashMap::new());
+    }
     let (stdout, stderr) = finished.into_output();
     let finished = Finished {
         status,
@@ -264,13 +270,10 @@ pub(super) fn patch_ids_within(
 /// Returns the two commands of [`patch_ids`]: `git log -p` with
 /// `revisions`, and `git patch-id --stable`, whose standard input
 /// [`patch_ids_within`] connects to the log's standard output. Both come
-/// from [`git_command`], so neither can let ssh ask a question.
-pub(super) fn patch_id_commands(dir: &Path, revisions: &[String]) -> [Command; 2] {
-    let mut log = git_command(dir);
-    // As in every other command, git asks no file system monitor.
+/// from [`Reads`], so neither fetches an object or lets ssh ask a question.
+pub(super) fn patch_id_commands(reads: Reads<'_>, revisions: &[String]) -> [Command; 2] {
+    let mut log = reads.command();
     log.args([
-        "-c",
-        "core.fsmonitor=false",
         "log",
         "--no-show-signature",
         "-p",
@@ -282,7 +285,7 @@ pub(super) fn patch_id_commands(dir: &Path, revisions: &[String]) -> [Command; 2
     ])
     .args(revisions)
     .arg("--");
-    let mut patch_id = git_command(dir);
+    let mut patch_id = reads.command();
     patch_id.args(["patch-id", "--stable"]);
     [log, patch_id]
 }

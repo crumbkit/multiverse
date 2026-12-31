@@ -7,12 +7,12 @@ use std::time::SystemTime;
 use super::leftover::Leftover;
 use super::removal::count;
 use super::sorted::{Inside, Sorted};
-use super::untracked::{repository_warning, unread_warnings};
+use super::untracked::{commit_warnings, unread_warnings};
 use super::{
     Allow, BranchFate, CheckoutRemoval, Entry, Fate, RemovalKind, RemovalPlan, Workspaces,
 };
 use crate::archive::stops_working;
-use crate::backend::{Backend, HeldCommits, Unread};
+use crate::backend::{Backend, HeldCommits, OwnSubmodules, Unread};
 use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::record::{Checkout, Workspace};
@@ -208,7 +208,8 @@ impl<B: Backend> Workspaces<B> {
 
     /// Plans the removal of the clone of `planned`, which holds files and which
     /// git cannot read. The files go with the leave to discard changes, and the
-    /// commits of a repository among them need leave of their own.
+    /// commits of its submodules and of a repository among them need leave of their
+    /// own.
     fn plan_unreadable(
         &self,
         workspace: &Workspace,
@@ -221,7 +222,7 @@ impl<B: Backend> Workspaces<B> {
             return Ok(Ok(planned));
         }
         let checkout = &planned.checkout;
-        let found = self.repositories_anywhere(workspace, checkout)?;
+        let found = self.repositories_anywhere(workspace, checkout, OwnSubmodules::OfClone)?;
         let inside = Inside {
             repositories: found.held,
             unread: found.unread,
@@ -234,11 +235,11 @@ impl<B: Backend> Workspaces<B> {
                 held: inside.repositories,
                 worktrees: Vec::new(),
                 unread: inside.unread,
-                fetched: None,
+                fetched: checkout.mirror().and_then(crate::mirror::fetched_at),
             }));
         }
-        let warning = repository_warning(checkout, &inside.repositories);
-        sorted.warnings.extend(warning);
+        let warnings = commit_warnings(checkout, &inside.repositories);
+        sorted.warnings.extend(warnings);
         let warnings = unread_warnings(checkout, &inside.unread);
         sorted.warnings.extend(warnings);
         planned.apart = inside.apart_commits();

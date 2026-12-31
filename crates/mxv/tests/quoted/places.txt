@@ -955,8 +955,8 @@ multiverse/src/workspaces/repo.rs | words | 1 | text
 multiverse/src/workspaces/sorted.rs | item | 1 | checkout.name
 multiverse/src/workspaces/sorted.rs | item | 1 | path
 multiverse/src/workspaces/start.rs | value | 1 | default
-multiverse/src/workspaces/untracked.rs | words | 1 | named(&held)
-multiverse/src/workspaces/untracked.rs | words | 1 | named(&texts)
+multiverse/src/workspaces/untracked.rs | words | 1 | named(&own)
+multiverse/src/workspaces/untracked.rs | words | 1 | named(&untracked)
 multiverse/src/workspaces/untracked.rs | words | 1 | one
 multiverse/src/workspaces/untracked.rs | value | 1 | path
 multiverse/src/workspaces/untracked.rs | value | 1 | prefix
@@ -1372,6 +1372,7 @@ mxv/src/failures/unpushed.rs | words | 1 | kind
 mxv/src/failures/unpushed.rs | name | 1 | name
 mxv/src/failures/unpushed.rs | words | 1 | place
 mxv/src/failures/unpushed.rs | words | 2 | push
+mxv/src/failures/unpushed.rs | words | 2 | start
 mxv/src/failures/unpushed.rs | words | 1 | unread
 mxv/src/failures/unpushed.rs | words | 1 | when
 mxv/src/failures/unpushed.rs | words | 1 | why

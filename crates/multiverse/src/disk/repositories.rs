@@ -67,7 +67,7 @@ pub(crate) fn on_disk(root: &Path, relative: &str) -> Vec<PathBuf> {
 /// Returns each repository in `folders` of the checkout at `root`, at any
 /// depth, without those in a folder of `skip`: a folder that holds an entry
 /// named `.git` in any case, or `HEAD`, `objects/` and `refs/` as a bare
-/// repository does. It follows no symbolic link, looks into no git directory
+/// repository does, whose `HEAD` can be a symbolic link. It follows no symbolic link, looks into no git directory
 /// and reads no file. A folder that is gone holds nothing.
 pub(crate) fn repositories(
     root: &Path,
@@ -138,7 +138,7 @@ impl Search {
             return;
         };
         let has = |name: &str, kind| entries.iter().any(|(at, is)| at == name && *is == kind);
-        let bare = has("HEAD", FileType::RegularFile)
+        let bare = (has("HEAD", FileType::RegularFile) || has("HEAD", FileType::Symlink))
             && has("objects", FileType::Directory)
             && has("refs", FileType::Directory);
         let mut add = |git: PathBuf| {

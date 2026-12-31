@@ -20,6 +20,27 @@ workspace may need to act on.
   good, its warnings, the units that it stops, and what `mxv restore` puts back.
   Its last line counts everything that goes for good. mxv asks in the same cases
   as before.
+- `mxv remove` needs `--delete-unmerged`, also with `--force`, for commits that no
+  remote holds in a repository inside a checkout that git does not track, and in
+  a submodule of a worktree without its `.git` file or of an unfinished clone. It
+  needs both flags for such a repository that git cannot read, a folder that mxv
+  cannot search, and a submodule whose path is not UTF-8 or that is more than 8
+  levels deep. mxv reads these repositories without contacting their remotes.
+  - A repeated `mxv add` keeps an unfinished clone that holds such commits, and
+    `mxv archive` names them.
+  - The refusal, the dry run, the question and the result name each repository
+    whose commits stop the removal or go with it.
+  - In `--json`, the refusal has the new field `unread_repository`, and
+    `unread_submodule` covers the submodules above. `unmerged_commits` of a
+    removed clone leaves out its submodules, which `stray_commits` counts.
+  - multiverse: `FindsRewritten` needs the new method `untracked_repositories`,
+    its `apart_commits` returns `Concealed`, and its `held_commits` returns a
+    list of `HeldCommits`, as `RemovalPlan::Unpushed` holds in `held`. `unread`
+    there is a list of `Unread`. `UnkeptKind::Nested` has `held`, and
+    `UnkeptKind::Unread` is new. `CheckoutRemoval` has `apart` and `unread`,
+    `SubmoduleWork` has `gone`, and `Concealed` has `unread`, `folders` and
+    `git_dirs`. `ApartCommits`, `HeldBy`, `HeldCommit`, `HeldCommits`,
+    `OwnSubmodules`, `Repositories`, `RepositorySearch` and `Unread` are new.
 
 ## [0.30.0] - 2026-12-31
 

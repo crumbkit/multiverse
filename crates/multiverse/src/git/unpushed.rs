@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::modules::git_dirs;
 use super::origin_copies::copy_mirror_refs;
-use super::{
-    LOCAL_DEADLINE, MOST_LISTING_BYTES, detached, lines, run, run_keeping, run_ok, trimmed,
-};
+use super::{LOCAL_DEADLINE, MOST_LISTING_BYTES, Reads, detached, lines, run, run_ok, trimmed};
 use crate::backend::{HeldBy, HeldCommit, HeldCommits, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
@@ -96,28 +94,29 @@ fn only_here(upstream: Upstream<'_>) -> Vec<String> {
 /// It writes nothing.
 pub(super) fn unpushed_in(dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
     let upstream = Upstream::Origin(host);
+    let reads = Reads::found_from(dir);
     // `HEAD` is named, so that git fails when it cannot read it.
     let mut args = ["rev-list", "HEAD"].map(str::to_owned).to_vec();
     args.extend(only_here(upstream));
-    let held = lines(&run_ok(dir, &args, "rev-list", LOCAL_DEADLINE)?);
-    let mut unpushed = detached::detached_commits(dir, upstream)?;
+    let held = lines(&reads.run_ok(&args, "rev-list")?);
+    let mut unpushed = detached::detached_commits(reads, upstream)?;
     unpushed.retain(|commit| !held.contains(commit));
     unpushed.extend(held);
     Ok(unpushed)
 }
 
-/// Returns each commit of [`only_here`] of the repository at `dir`, with the
+/// Returns each commit of [`only_here`] of the repository of `reads`, with the
 /// first reference that reaches it.
 pub(super) fn held_by_references(
-    dir: &Path,
+    reads: Reads<'_>,
     upstream: Upstream<'_>,
 ) -> Result<Vec<HeldCommit>, Error> {
     let mut args = ["log", "--no-show-signature", "--format=%H %S"]
         .map(str::to_owned)
         .to_vec();
     args.extend(only_here(upstream));
-    let listed = run_keeping(dir, &args, "log", LOCAL_DEADLINE, MOST_LISTING_BYTES)?;
-    let listed = listed.ok("log", dir)?;
+    let listed = reads.run_keeping(&args, "log", MOST_LISTING_BYTES)?;
+    let listed = listed.ok("log", reads.dir())?;
     let commits = listed.lines().filter_map(|line| line.split_once(' '));
     Ok(commits
         .map(|(commit, holder)| HeldCommit {
@@ -130,7 +129,7 @@ pub(super) fn held_by_references(
 /// Returns each commit of [`unpushed_in`] for the repository at `dir`, with the
 /// first reference that reaches it.
 fn held_in(dir: &Path, host: &Host) -> Result<Vec<HeldCommit>, Error> {
-    let listed = held_by_references(dir, Upstream::Origin(host))?;
+    let listed = held_by_references(Reads::found_from(dir), Upstream::Origin(host))?;
     let holders: HashMap<String, Option<String>> = listed
         .into_iter()
         .map(|held| (held.commit, held.holder))
@@ -151,9 +150,9 @@ fn origin_of(dir: &Path) -> Result<Option<String>, Error> {
 }
 
 /// Returns the folder of the submodule whose git directory is `dir`, relative
-/// to the clone at `clone`, or `None` when its files are gone. Git writes the
+/// to the checkout at `clone`, or `None` when its files are gone. Git writes the
 /// folder into the submodule's own configuration.
-fn folder_of(clone: &Path, dir: &Path) -> Result<Option<PathBuf>, Error> {
+pub(super) fn folder_of(clone: &Path, dir: &Path) -> Result<Option<PathBuf>, Error> {
     let read = ["config", "--get", "core.worktree"];
     let found = run(dir, read, "config", LOCAL_DEADLINE)?;
     let folder = dir.join(trimmed(&found.stdout));
@@ -222,12 +221,8 @@ pub(super) fn held_commits(
 /// or `None` when that reference does not exist.
 pub(super) fn stash_tip(checkout: &Path) -> Result<Option<String>, Error> {
     const OPERATION: &str = "for-each-ref";
-    let found = run(
-        checkout,
-        [OPERATION, "--format=%(objectname)", "refs/stash"],
-        OPERATION,
-        LOCAL_DEADLINE,
-    )?;
+    let args = [OPERATION, "--format=%(objectname)", "refs/stash"];
+    let found = Reads::found_from(checkout).run(&args, OPERATION)?;
     // git leaves out a reference that it cannot read, with a warning alone. A
     // trace that the caller asked for names the reference too.
     let unread = found.stderr.lines().any(|line| {
@@ -246,12 +241,8 @@ pub(super) fn stashes(checkout: &Path) -> Result<Vec<String>, Error> {
     let Some(tip) = stash_tip(checkout)? else {
         return Ok(Vec::new());
     };
-    let listed = run_ok(
-        checkout,
-        ["rev-list", "--walk-reflogs", "refs/stash", "--"],
-        "rev-list",
-        LOCAL_DEADLINE,
-    )?;
+    let args = ["rev-list", "--walk-reflogs", "refs/stash", "--"];
+    let listed = Reads::found_from(checkout).run_ok(&args, "rev-list")?;
     let mut stashes = lines(&listed);
     // The reflog can be gone, and the stash still names its newest entry.
     if !stashes.contains(&tip) {

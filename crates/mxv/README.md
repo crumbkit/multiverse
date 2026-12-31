@@ -4110,17 +4110,25 @@ is never followed. It refuses, and changes nothing, in these cases:
   that has no such submodule. The refusal is `mxv::checkout::unpushed_commits`
   too, and names each commit and the repository's folder. mxv finds such a
   repository in each untracked folder and in each ignored one outside the
-  disposable set, at any depth, a bare one included, and also inside a submodule
-  or another such repository. In a disposable folder, such as `node_modules/`,
-  `--force` is enough. A commit counts as held when a remote branch of any
-  remote of the repository holds it, as the repository last fetched or pushed
-  it, because mxv fetches nothing. A remote whose address is a folder of the
+  disposable set, at any depth, a bare one included, and also inside a
+  submodule or another such repository. In a disposable folder, such as
+  `node_modules/`, `--force` is enough. In a worktree that has lost its `.git`
+  file, and in an unfinished clone that git cannot read, mxv searches every
+  folder, a disposable one too, and also counts the commits of the checkout's
+  submodules. A commit counts as held when a remote branch of any remote of the
+  repository holds it, as the repository last fetched or pushed it, because mxv
+  contacts none of its remotes. A remote whose address is a folder of the
   workspace holds no commit, because it is deleted too, and every commit of a
-  repository without a remote counts. A linked worktree of a repository
-  elsewhere counts nothing, because its commits stay there. When git cannot
-  read such a repository, or mxv cannot read a folder or stops at one that is
+  repository without a remote counts. A push address that is a relative path to
+  nothing, such as `no_push`, changes nothing about its remote. A linked
+  worktree of a repository elsewhere counts nothing, because that repository
+  keeps its branches. mxv does not name a commit that only the detached `HEAD`
+  of such a worktree holds, and that commit has no reference once git prunes
+  the worktree. When git cannot read such a repository, a partial clone that
+  lacks a commit included, or mxv cannot read a folder or stops at one that is
   more than 100 folders deep, the removal needs both `--force` and
-  `--delete-unmerged`.
+  `--delete-unmerged`. `git status` does not name a folder that holds nothing
+  but a `.git` that git cannot read, so for such a folder `--force` is enough.
 - A clone holds stash entries. The refusal is `mxv::checkout::stashes`, and
   `--force` deletes them with the clone. The prompt says how many stash
   entries the removal deletes.
@@ -4247,10 +4255,11 @@ can run again:
   `.git` file still in place, is checked again as any checkout is. A
   tracked file that git had already deleted counts as a change, as git
   counts it, so the next removal needs `--force`.
-- A worktree whose `.git` file git had already deleted cannot be read by
-  git, so mxv cannot tell what is left in it. Without `--force`, the
-  removal refuses with `mxv::workspace::dirty`, which says so. With
-  `--force`, mxv deletes what is left by file descriptor and runs
+- A worktree whose `.git` file git had already deleted cannot be read by git,
+  so mxv cannot tell what is left in it. Without `--force`, the removal refuses
+  with `mxv::workspace::dirty`, which says so. With `--force`, and with
+  `--delete-unmerged` when a submodule or a repository inside it holds commits
+  that no remote holds, mxv deletes what is left by file descriptor and runs
   `git worktree prune`, which drops the repository's entry for it.
 
 mxv deletes the run files, the docker volumes and the service data after

@@ -7,7 +7,8 @@ use super::sorted::{Inside, Sorted};
 use super::{Allow, Entry, Workspaces};
 use crate::archive::named;
 use crate::backend::{
-    Backend, Changes, Concealed, HeldCommits, Repositories, RepositorySearch, Unread,
+    Backend, Changes, Concealed, HeldBy, HeldCommits, OwnSubmodules, Repositories,
+    RepositorySearch, Unread,
 };
 use crate::disposable::DisposableSet;
 use crate::error::Error;
@@ -64,17 +65,32 @@ pub(super) fn unread_warnings(checkout: &Checkout, unread: &[Unread]) -> Vec<Str
         .collect()
 }
 
-/// Returns the warning that the removal deletes the commits of `held`, the
-/// repositories of `checkout` that git does not track, or `None` without any.
-pub(super) fn repository_warning(checkout: &Checkout, held: &[HeldCommits]) -> Option<String> {
-    let texts: Vec<String> = held.iter().flat_map(HeldCommits::texts).collect();
-    (!texts.is_empty()).then(|| {
-        format!(
+/// Returns the warnings that the removal deletes the commits of `held`: one for
+/// the submodules of `checkout` and one for the repositories that git does not
+/// track, each when there is one.
+pub(super) fn commit_warnings(checkout: &Checkout, held: &[HeldCommits]) -> Vec<String> {
+    let texts = |untracked: bool| -> Vec<String> {
+        let held = held.iter();
+        let held = held.filter(|one| (one.by == HeldBy::Repository) == untracked);
+        held.flat_map(HeldCommits::texts).collect()
+    };
+    let (own, untracked) = (texts(false), texts(true));
+    let mut warnings = Vec::new();
+    if !own.is_empty() {
+        warnings.push(format!(
+            "the removal deletes commits of the checkout {} that origin does not hold: {}",
+            in_quotes(&checkout.name),
+            named(&own)
+        ));
+    }
+    if !untracked.is_empty() {
+        warnings.push(format!(
             "the removal deletes commits of the checkout {} that no remote holds, in repositories that git does not track: {}",
             in_quotes(&checkout.name),
-            named(&texts)
-        )
-    })
+            named(&untracked)
+        ));
+    }
+    warnings
 }
 
 impl<B: Backend> Workspaces<B> {
@@ -103,16 +119,18 @@ impl<B: Backend> Workspaces<B> {
             folders: &places.folders,
             skip: &places.skip,
             known: &known,
+            submodules: OwnSubmodules::Counted,
         })
     }
 
     /// Returns the repositories in every folder of `checkout`, a checkout of
     /// `workspace` whose own repository git cannot read, so no status names the
-    /// folders.
+    /// folders and no index the submodules, which `submodules` finds.
     pub(super) fn repositories_anywhere(
         &self,
         workspace: &Workspace,
         checkout: &Checkout,
+        submodules: OwnSubmodules<'_>,
     ) -> Result<Repositories, Error> {
         let mut folders = BTreeSet::new();
         let unreadable = |source| Error::Inaccessible {
@@ -132,13 +150,15 @@ impl<B: Backend> Workspaces<B> {
             folders: &folders,
             skip: &BTreeSet::new(),
             known: &BTreeSet::new(),
+            submodules,
         })
     }
 
     /// Returns what the worktree `checkout` of `workspace`, which has
-    /// lost its `.git` file, holds beside its files: the commits of repositories
-    /// that git does not track. It adds a warning to `sorted` when `allow` permits
-    /// deleting them.
+    /// lost its `.git` file, holds beside its files: the commits of its
+    /// submodules, whose git directories its repository keeps for it until a
+    /// prune, and of repositories that git does not track. It adds a warning to
+    /// `sorted` when `allow` permits deleting them.
     pub(super) fn inside_partial(
         &self,
         workspace: &Workspace,
@@ -146,7 +166,9 @@ impl<B: Backend> Workspaces<B> {
         allow: Allow,
         sorted: &mut Sorted,
     ) -> Result<Inside, Error> {
-        let Repositories { held, unread } = self.repositories_anywhere(workspace, checkout)?;
+        let submodules = OwnSubmodules::OfWorktreeOf(&checkout.source);
+        let Repositories { held, unread } =
+            self.repositories_anywhere(workspace, checkout, submodules)?;
         let inside = Inside {
             repositories: held,
             unread,
@@ -177,17 +199,8 @@ impl<B: Backend> Workspaces<B> {
         if !allow.delete_unmerged {
             return Ok(());
         }
-        if !inside.apart.is_empty() {
-            let held = self.backend.held_commits(None, &inside.apart, &self.host)?;
-            let held: Vec<String> = held.iter().flat_map(HeldCommits::texts).collect();
-            sorted.warnings.push(format!(
-                "the removal deletes commits of the checkout {} that origin does not hold: {}",
-                in_quotes(&checkout.name),
-                named(&held)
-            ));
-        }
-        let warning = repository_warning(checkout, &inside.repositories);
-        sorted.warnings.extend(warning);
+        let held = self.held_inside(inside)?;
+        sorted.warnings.extend(commit_warnings(checkout, &held));
         let warnings = unread_warnings(checkout, &inside.unread);
         sorted.warnings.extend(warnings);
         Ok(())

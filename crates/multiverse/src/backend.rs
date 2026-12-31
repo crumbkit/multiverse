@@ -19,7 +19,7 @@ mod state;
 
 pub use held::{HeldBy, HeldCommit, HeldCommits, Repositories, RepositorySearch, Unread};
 pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
-pub use rewritten::{FindsRewritten, Rewritten};
+pub use rewritten::{FindsRewritten, OwnSubmodules, Rewritten};
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, LinkedWorktree, Listed, LocalNames,
     Operation, OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits,

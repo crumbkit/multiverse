@@ -27,6 +27,20 @@ pub struct Rewritten {
     pub late_attributes: Vec<String>,
 }
 
+/// Whether a [`RepositorySearch`] counts the submodules of the checkout itself,
+/// which it does for a checkout that git cannot read.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum OwnSubmodules<'a> {
+    /// It does not, because the caller counts them.
+    Counted,
+    /// It counts those whose git directories the checkout's `.git` holds.
+    OfClone,
+    /// It counts those whose git directories the repository in this folder holds
+    /// for the checkout, which is a worktree of it.
+    OfWorktreeOf(&'a Path),
+}
+
 /// The operations of a [`Backend`](super::Backend) that find what a restore of a
 /// checkout would write otherwise or leave out.
 pub trait FindsRewritten {
@@ -104,7 +118,9 @@ pub trait FindsRewritten {
     /// `search` and that holds commits which none of its remotes holds, as the
     /// repository last fetched and pushed them. It counts the submodules of
     /// such a repository too, and leaves out a repository whose git directory
-    /// does not lie in the checkout, because the removal does not delete it.
+    /// does not lie in the checkout, because the removal does not delete it. It
+    /// counts the checkout's own submodules as [`RepositorySearch::submodules`]
+    /// says. It contacts no remote.
     /// What git or mxv cannot read is in [`Repositories::unread`].
     ///
     /// # Errors

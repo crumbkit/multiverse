@@ -9,6 +9,10 @@ use multiverse::{HeldBy, HeldCommit, HeldCommits, Unread, in_quotes};
 use crate::command::{Word, git_in};
 use crate::question::{first_listed, seen};
 
+/// The word that makes git work in the git directory of a submodule whose files
+/// are gone. Its config still names their folder, which git would enter.
+const NO_FILES: &str = "--work-tree=.";
+
 /// The most branches that a command of a repair names.
 const MOST_BRANCHES: usize = 3;
 
@@ -170,6 +174,15 @@ pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
     repairs
 }
 
+/// Returns the start of a git command for the folder of each of `held`.
+fn anywhere<'a>(mut held: impl Iterator<Item = &'a HeldCommits>) -> &'static str {
+    if held.any(|one| one.gone) {
+        "git -C <FOLDER> --work-tree=."
+    } else {
+        "git -C <FOLDER>"
+    }
+}
+
 /// Returns the repair that gives each commit of `held` that no branch holds one,
 /// or `None` when a branch holds each.
 fn branch_first(held: &[&HeldCommits]) -> Option<String> {
@@ -180,13 +193,19 @@ fn branch_first(held: &[&HeldCommits]) -> Option<String> {
         .collect();
     let (first, commit) = loose.first()?;
     let one_folder = loose.iter().all(|(held, _)| held.dir == first.dir);
+    let mut words: Vec<&dyn Word> = Vec::new();
+    if first.gone {
+        words.push(&NO_FILES);
+    }
+    words.push(&"branch");
     let branch = if !one_folder {
-        "`git -C <FOLDER> branch <NAME> <COMMIT>`".to_owned()
+        let start = anywhere(loose.iter().map(|(held, _)| *held));
+        format!("`{start} branch <NAME> <COMMIT>`")
     } else if loose.len() == 1 {
         let last = format!("<NAME> {}", commit.short());
-        git_in(&first.dir, &[&"branch"], &last, "branch")
+        git_in(&first.dir, &words, &last, "branch")
     } else {
-        git_in(&first.dir, &[&"branch"], "<NAME> <COMMIT>", "branch")
+        git_in(&first.dir, &words, "<NAME> <COMMIT>", "branch")
     };
     let marked = loose.iter().any(|(_, one)| {
         let holder = one.holder.as_deref().unwrap_or_default();
@@ -207,8 +226,10 @@ fn branch_first(held: &[&HeldCommits]) -> Option<String> {
 fn push_inner(inner: &[&HeldCommits]) -> Option<String> {
     let [one] = inner else {
         return (!inner.is_empty()).then(|| {
-            "push each branch that holds such a commit from the folder of its repository, with `git -C <FOLDER> push <REMOTE> <BRANCH>`"
-                .to_owned()
+            let start = anywhere(inner.iter().copied());
+            format!(
+                "push each branch that holds such a commit from the folder of its repository, with `{start} push <REMOTE> <BRANCH>`"
+            )
         });
     };
     let mut branches: Vec<&str> = one.commits.iter().filter_map(HeldCommit::branch).collect();
@@ -218,7 +239,11 @@ fn push_inner(inner: &[&HeldCommits]) -> Option<String> {
     // Git reads a word that starts with `-` as an option, and pushes one that
     // starts with `+` by force.
     let plain = |word: &str| !word.starts_with(['-', '+']);
-    let mut words: Vec<&dyn Word> = vec![&"push"];
+    let mut words: Vec<&dyn Word> = Vec::new();
+    if one.gone {
+        words.push(&NO_FILES);
+    }
+    words.push(&"push");
     let placeholder = if !plain(remote) {
         "<REMOTE> <BRANCH>"
     } else if branches.len() > MOST_BRANCHES || !branches.iter().all(|branch| plain(branch)) {
