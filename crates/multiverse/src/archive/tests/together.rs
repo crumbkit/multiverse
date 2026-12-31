@@ -446,11 +446,12 @@ fn an_archive_runs_no_signature_program_for_the_log_settings_of_the_person() {
     let setup = setup(Kind::Worktree);
     setup.create();
     let checkout = setup.checkout();
-    // A program that signs and verifies for git, and leaves a mark.
+    // A program that signs and verifies for git, and leaves a mark. It reads
+    // all of its input, because git fails when it cannot write it all.
     let mark = setup.base.join("ran");
     let program = setup.base.join("gpg");
     let script = format!(
-        "#!/bin/sh\ntouch '{}'\n\
+        "#!/bin/sh\ntouch '{}'\ncat > /dev/null\n\
          echo '[GNUPG:] SIG_CREATED ' >&2\n\
          echo '-----BEGIN PGP SIGNATURE-----'\n\
          echo '-----END PGP SIGNATURE-----'\n",

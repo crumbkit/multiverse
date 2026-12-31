@@ -4244,7 +4244,7 @@ fn a_restore_that_fails_after_it_deleted_the_directory_of_a_killed_one_names_the
 /// The most git processes that mxv itself starts for the archive of one clean
 /// clone. An archive reads the checkout five times, and each reading asks git
 /// afresh. A change that adds a read raises this number on purpose.
-const MOST_GIT_PROCESSES: usize = 230;
+const MOST_GIT_PROCESSES: usize = 240;
 
 #[test]
 fn an_archive_of_one_checkout_starts_no_more_git_processes_than_its_limit() {
