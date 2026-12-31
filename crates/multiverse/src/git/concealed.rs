@@ -27,7 +27,7 @@ pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, workt
 pub(super) use index::nested;
 use index::{GITLINK, index, is_absent};
 pub(super) use rewritten::rewritten;
-use submodules::{Reading, read_checkout};
+use submodules::{Found, Reading, read_checkout, read_commits};
 
 /// Returns the absolute path of the git directory of the checkout at `dir`,
 /// without symbolic links. It holds the state of a paused operation and the
@@ -80,8 +80,9 @@ fn orphaned(
         let work = SubmoduleWork {
             path: name.to_string_lossy().into_owned(),
             stashes: Git.stashes(&dir)?,
-            commits: unpushed_in(&dir, false, reading.host)?,
+            commits: unpushed_in(&dir, reading.host)?,
             apart: !reading.counted.contains(&dir),
+            dir,
             ..SubmoduleWork::default()
         };
         if !work.stashes.is_empty() || !work.commits.is_empty() {
@@ -91,18 +92,38 @@ fn orphaned(
     Ok(found)
 }
 
-/// Returns what `git status` does not show about the checkout at
-/// `checkout`. It writes nothing.
-pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
-    let top = git_dir(checkout)?;
+/// Returns what the reading of the checkout at `checkout` needs to know.
+fn reading<'a>(checkout: &Path, host: &'a Host) -> Result<Reading<'a>, Error> {
     let counted: Result<BTreeSet<PathBuf>, Error> = git_dirs(checkout)?
         .iter()
         .map(|dir| canonical(dir))
         .collect();
-    let reading = Reading {
+    Ok(Reading {
         host,
         counted: counted?,
-    };
+    })
+}
+
+/// Returns each submodule of the checkout at `checkout` that holds commits
+/// which no remote branch holds and which the count of the checkout leaves out,
+/// as [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
+/// describes. It writes nothing.
+pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Vec<SubmoduleWork>, Error> {
+    let top = git_dir(checkout)?;
+    let reading = reading(checkout, host)?;
+    let mut found = Found::default();
+    read_commits(checkout, &top, "", 0, &reading, &mut found)?;
+    let orphaned = orphaned(checkout, &top, &found.dirs, &reading)?;
+    found.submodules.extend(orphaned);
+    found.submodules.retain(SubmoduleWork::holds_apart);
+    Ok(found.submodules)
+}
+
+/// Returns what `git status` does not show about the checkout at
+/// `checkout`. It writes nothing.
+pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
+    let top = git_dir(checkout)?;
+    let reading = reading(checkout, host)?;
     let (found, nested) = both(
         || read_checkout(checkout, &top, "", 0, &reading),
         || nested(checkout),

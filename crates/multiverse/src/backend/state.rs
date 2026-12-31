@@ -29,6 +29,28 @@ pub struct SubmoduleWork {
     /// of the checkout leaves out those commits, because the submodule's git
     /// directory does not lie below `.git/modules`.
     pub apart: bool,
+    /// A directory in which git answers for the submodule: its folder, or its
+    /// git directory when its files are gone.
+    pub dir: PathBuf,
+}
+
+impl SubmoduleWork {
+    /// Reports whether it holds commits that
+    /// [`Backend::unpushed_commits`](super::Backend::unpushed_commits) leaves
+    /// out.
+    pub(crate) fn holds_apart(&self) -> bool {
+        self.apart && !self.commits.is_empty()
+    }
+}
+
+/// A worktree made from a clone, which needs the clone's git directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LinkedWorktree {
+    /// Its directory.
+    pub path: String,
+    /// The commit of its `HEAD`, or `None` when git names none.
+    pub head: Option<String>,
 }
 
 /// A git operation that can stand paused in a checkout, whose state its git
@@ -63,8 +85,8 @@ pub struct Paused {
     pub operation: Operation,
 }
 
-/// A file that the index hides from `git status` and whose content differs
-/// from the index.
+/// A file or a submodule that the index hides from `git status` and that
+/// differs from the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Hidden {
@@ -76,6 +98,9 @@ pub struct Hidden {
     /// Whether the file is marked skip-worktree. Otherwise it is marked
     /// assume-unchanged.
     pub skip_worktree: bool,
+    /// Whether the path is a submodule, which has another commit checked out
+    /// than the index names.
+    pub submodule: bool,
 }
 
 /// What `git status` does not show about a checkout.

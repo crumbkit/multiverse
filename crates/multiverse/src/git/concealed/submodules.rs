@@ -171,6 +171,47 @@ pub(super) fn read_checkout(
     Ok(found)
 }
 
+/// Adds to `found` the git directory `dir` of the checkout at `checkout`, and
+/// the commits of each initialised submodule and of the submodules inside it
+/// that `reading` does not count, with the arguments of [`read_checkout`]. It
+/// reads nothing else.
+pub(super) fn read_commits(
+    checkout: &Path,
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    reading: &Reading<'_>,
+    found: &mut Found,
+) -> Result<(), Error> {
+    found.dirs.insert(dir.to_path_buf());
+    if depth > MOST_SUBMODULE_DEPTH {
+        return Ok(());
+    }
+    let entries = index(checkout)?;
+    for submodule in initialised(checkout, dir, &entries)? {
+        let Initialised { path, folder, dir } = submodule;
+        let path = format!("{prefix}{path}");
+        read_commits(
+            &folder,
+            &dir,
+            &format!("{path}/"),
+            depth + 1,
+            reading,
+            found,
+        )?;
+        if !reading.counted.contains(&dir) {
+            found.submodules.push(SubmoduleWork {
+                path,
+                commits: unpushed_in(&folder, reading.host)?,
+                apart: true,
+                dir: folder,
+                ..SubmoduleWork::default()
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Returns the files of the checkout at `checkout`, whose index holds
 /// `entries`, that git does not account for and those that the index hides,
 /// without the files of `submodules`. `prefix` is the checkout's path below
@@ -212,7 +253,7 @@ fn read_submodule(
             (
                 Git.changes(folder),
                 Git.stashes(folder),
-                unpushed_in(folder, false, reading.host),
+                unpushed_in(folder, reading.host),
             )
         },
     );
@@ -223,6 +264,7 @@ fn read_submodule(
         stashes: stashes?,
         commits: commits?,
         apart: !reading.counted.contains(dir),
+        dir: folder.clone(),
     });
     found.add(inner?);
     Ok(found)

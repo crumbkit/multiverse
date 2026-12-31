@@ -5,16 +5,17 @@
 use std::mem;
 
 use super::plan_removal::Sorted;
+use super::removal::count;
+use super::{Allow, Workspaces};
 use crate::archive::Unkeepable;
-#[cfg(doc)]
-use crate::backend::Backend;
-use crate::backend::{Concealed, SubmoduleWork};
+use crate::backend::{Backend, Concealed, SubmoduleWork};
 use crate::disposable::DisposableSet;
+use crate::error::Error;
 use crate::record::Checkout;
 
-/// Returns `count` and the noun for that many, such as `1 commit`.
-fn counted(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+/// Returns `number` and the noun for that many, such as `1 commit`.
+fn counted(number: usize, one: &str, many: &str) -> String {
+    format!("{number} {}", if number == 1 { one } else { many })
 }
 
 /// Returns `change`, an entry of the status of the submodule at `submodule`,
@@ -38,24 +39,20 @@ fn stashed(named: &str, work: &SubmoduleWork) -> Option<String> {
     })
 }
 
-/// Returns the sentence for the commits of the submodule that `named` names, or
-/// `None` when it holds none or [`Backend::unpushed_commits`] of the checkout
-/// counts them.
-fn committed(named: &str, work: &SubmoduleWork) -> Option<String> {
-    (work.apart && !work.commits.is_empty()).then(|| {
-        format!(
-            "{named} holds {} that no remote branch holds",
-            counted(work.commits.len(), "commit", "commits")
-        )
-    })
+/// Returns the number of the commits of `apart`.
+pub(super) fn count_apart(apart: &[SubmoduleWork]) -> u32 {
+    apart
+        .iter()
+        .fold(0_u32, |sum, work| sum.saturating_add(count(&work.commits)))
 }
 
 /// Returns the work of `checkout`, whose directory exists, that
 /// [`Backend::concealed`] finds and the checkout's own status does not
 /// show. An ignored path of a submodule is sorted by `set` like one of the
 /// checkout, by its path from the checkout, such as
-/// `library/node_modules/`. Everything else is a change. The status already
-/// shows a repository that git does not track.
+/// `library/node_modules/`. Everything else is a change, the stash entries of
+/// the submodules first. The status already shows a repository that git does not
+/// track, and a refusal of its own names the commits of a submodule.
 pub(super) fn sort_concealed(
     checkout: &Checkout,
     set: &DisposableSet,
@@ -63,7 +60,7 @@ pub(super) fn sort_concealed(
 ) -> Sorted {
     let mut sorted = Sorted::default();
     found.nested.clear();
-    let mut changes = Vec::new();
+    let (mut stashes, mut changes) = (Vec::new(), Vec::new());
     for work in mem::take(&mut found.submodules) {
         let path = &work.path;
         let shown = work.changes.changed.iter();
@@ -71,21 +68,39 @@ pub(super) fn sort_concealed(
         for ignored in &work.changes.ignored {
             sorted.add_ignored(checkout, set, &format!("{path}/{ignored}"));
         }
-        let named = format!("the submodule {path}");
-        changes.extend(stashed(&named, &work));
-        changes.extend(committed(&named, &work));
+        stashes.extend(stashed(&format!("the submodule {path}"), &work));
     }
     for work in mem::take(&mut found.orphaned) {
         let named = format!("the submodule {}, whose files are gone,", work.path);
-        changes.extend(stashed(&named, &work));
-        changes.extend(committed(&named, &work));
+        stashes.extend(stashed(&named, &work));
     }
     let named = |change: String| format!("{}: {change}", checkout.name);
-    sorted.changes.extend(changes.into_iter().map(named));
+    let first = stashes.into_iter().chain(changes);
+    sorted.changes.extend(first.map(named));
     let mut rest = Unkeepable::default();
     rest.add_concealed(&checkout.name, &checkout.path, &found);
     sorted
         .changes
         .extend(rest.items.iter().map(ToString::to_string));
     sorted
+}
+
+impl<B: Backend> Workspaces<B> {
+    /// Returns the submodules of `checkout` that hold commits which
+    /// [`Backend::unpushed_commits`] leaves out and, unless `allow` permits
+    /// discarding changes, what git's status does not show in the checkout.
+    pub(super) fn inside(
+        &self,
+        checkout: &Checkout,
+        allow: Allow,
+    ) -> Result<(Vec<SubmoduleWork>, Option<Concealed>), Error> {
+        if allow.discard_changes {
+            let apart = self.backend.apart_commits(&checkout.path, &self.host)?;
+            return Ok((apart, None));
+        }
+        let concealed = self.backend.concealed(&checkout.path, &self.host)?;
+        let submodules = concealed.submodules.iter().chain(&concealed.orphaned);
+        let apart = submodules.filter(|work| work.holds_apart());
+        Ok((apart.cloned().collect(), Some(concealed)))
+    }
 }

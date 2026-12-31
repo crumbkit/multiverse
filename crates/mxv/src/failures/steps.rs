@@ -276,12 +276,13 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     if let MxvFailure::Unpushed {
         name,
         path,
+        work,
         flags,
         archives,
-        ..
     } = failure
     {
-        return or_archive(archives.is_some(), &unpushed(path), name, flags.unmerged());
+        let push = unpushed(path, work.unread);
+        return or_archive(archives.is_some(), &push, name, flags.unmerged());
     }
     let MxvFailure::Stashed {
         name,

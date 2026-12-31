@@ -19,8 +19,10 @@ use super::hidden_work_tests::{
 use crate::backend::Backend as _;
 use crate::disposable::PathGlob;
 use crate::git::{Git, with_env};
+use crate::record::WorkspaceKind;
+use crate::store::Store;
 use crate::testing::{git, named_pipe, open_pull_request, push_branch, silent_monitor, write};
-use crate::workspaces::{Allow, Mode, RemovalPlan};
+use crate::workspaces::{Allow, Mode, RemovalPlan, Workspaces};
 
 /// Commits on the branch `draft` of the repository at `dir`, and checks out
 /// again what was checked out before.
@@ -63,6 +65,37 @@ fn refused_unread(setup: &Setup) {
 /// Returns how many commits the refusal of a removal with `allow` counts.
 fn unpushed(setup: &Setup, allow: Allow) -> u32 {
     unpushed_refusal(setup, allow).0
+}
+
+/// Returns what holds each commit that the refusal of a removal with `allow`
+/// names, without the commit.
+fn holders(setup: &Setup, allow: Allow) -> Vec<String> {
+    let refused = plan(setup, WORKSPACE, allow);
+    let RemovalPlan::Unpushed { commits, held, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(usize::try_from(commits).unwrap(), held.len(), "{held:?}");
+    held.iter()
+        .map(|held| {
+            let (commit, holder) = held.split_once(" in ").unwrap();
+            assert_eq!(commit.len(), 12, "{held}");
+            holder.to_owned()
+        })
+        .collect()
+}
+
+/// Checks that no removal of the workspace at `checkout` deletes its commit,
+/// which `holder` holds, without the leave to delete commits, and that one with
+/// every leave names the commit in a warning.
+fn refused_until_commits_may_go(setup: &Setup, checkout: &Path, holder: &str) {
+    for allow in [NOTHING, FORCE] {
+        assert_eq!(holders(setup, allow), [holder], "{allow:?}");
+    }
+    assert!(checkout.exists());
+    let removal = removed(setup, WORKSPACE, EVERYTHING);
+    let [warning] = removal.warnings.try_into().unwrap();
+    assert!(warning.contains(holder), "{warning}");
+    assert!(!checkout.exists());
 }
 
 /// Moves the git directory of the submodule `library` to `to`, a path
@@ -231,8 +264,8 @@ fn the_disposable_paths_of_a_checkout_are_read_beside_an_unreadable_submodule() 
 fn a_commit_that_only_another_reference_holds_refuses_the_removal() {
     let (setup, checkout) = with_library();
     commit_under(&checkout, "refs/backup/x");
-    assert_eq!(unpushed(&setup, NOTHING), 1);
-    assert_eq!(unpushed(&setup, FORCE), 1);
+    assert_eq!(holders(&setup, NOTHING), ["refs/backup/x"]);
+    assert_eq!(holders(&setup, FORCE), ["refs/backup/x"]);
     removed(&setup, WORKSPACE, EVERYTHING);
     assert!(!checkout.exists());
 }
@@ -257,6 +290,44 @@ fn a_commit_that_only_a_linked_worktree_holds_refuses_the_removal_and_names_it()
         unpushed_refusal(&setup, NOTHING),
         (1, vec![linked.display().to_string()], false)
     );
+    assert_eq!(holders(&setup, NOTHING), ["worktrees/linked/HEAD"]);
+}
+
+#[test]
+fn a_linked_worktree_that_holds_no_unpushed_commit_is_not_named_beside_one() {
+    let (setup, checkout) = with_library();
+    linked_worktree(&setup, &checkout);
+    commit_under(&checkout, "refs/backup/x");
+    assert_eq!(unpushed_refusal(&setup, NOTHING), (1, Vec::new(), false));
+}
+
+#[test]
+fn a_linked_worktree_whose_directory_is_gone_is_in_no_warning_and_its_commit_counts() {
+    let (setup, checkout) = with_library();
+    let linked = linked_worktree(&setup, &checkout);
+    let aside = linked.with_extension("aside");
+    fs::rename(&linked, &aside).unwrap();
+    let planned = plan(&setup, WORKSPACE, NOTHING);
+    let RemovalPlan::Ready(removal) = planned else {
+        panic!("{planned:?}");
+    };
+    assert!(removal.warnings.is_empty(), "{:?}", removal.warnings);
+    fs::rename(&aside, &linked).unwrap();
+    commit_under(&linked, "HEAD");
+    fs::remove_dir_all(&linked).unwrap();
+    assert_eq!(unpushed_refusal(&setup, NOTHING), (1, Vec::new(), false));
+}
+
+#[test]
+fn a_commit_of_a_detached_head_that_was_left_is_named_by_the_reflog() {
+    let (setup, checkout) = with_library();
+    git(&checkout, &["checkout", "--quiet", "--detach"]);
+    git(
+        &checkout,
+        &["commit", "--quiet", "--allow-empty", "-m", "Mine"],
+    );
+    git(&checkout, &["checkout", "--quiet", WORKSPACE]);
+    assert_eq!(holders(&setup, NOTHING), ["the reflog of HEAD"]);
 }
 
 #[test]
@@ -377,13 +448,11 @@ fn a_repository_below_a_submodule_with_its_own_git_directory_refuses_the_removal
     let library = with_own_git_directory(&checkout);
     commit_on_draft(&library.join("shelf"));
     git(&library, &deinit);
-    assert_eq!(
-        refusal_of_hidden(&setup, &checkout),
-        [format!(
-            "app: the submodule {name}, whose files are gone, holds 1 commit that no remote branch holds"
-        )]
+    refused_until_commits_may_go(
+        &setup,
+        &checkout,
+        &format!("refs/heads/draft of the submodule {name}"),
     );
-    removed_with_force(&setup, &checkout);
 }
 
 #[test]
@@ -401,17 +470,14 @@ fn a_commit_in_a_submodule_whose_git_directory_is_anywhere_refuses_the_removal()
         );
     };
     let places: [&dyn Fn(&Path); 3] = [&own, &side, &link];
-    for (index, place) in places.into_iter().enumerate() {
+    for place in places {
         for reference in ["refs/heads/draft", "refs/backup/x"] {
             let (setup, checkout) = with_library();
             place(&checkout);
             removed_plan_is_ready(&setup);
             commit_under(&checkout.join("library"), reference);
-            assert_eq!(
-                refusal_of_hidden(&setup, &checkout),
-                ["app: the submodule library holds 1 commit that no remote branch holds"],
-                "{index} {reference}"
-            );
+            let holder = format!("{reference} of the submodule library");
+            refused_until_commits_may_go(&setup, &checkout, &holder);
         }
     }
 }
@@ -421,6 +487,53 @@ fn a_commit_that_only_another_reference_of_a_submodule_holds_refuses_the_removal
     let (setup, checkout) = with_library();
     commit_under(&checkout.join("library"), "refs/backup/x");
     assert_eq!(unpushed(&setup, NOTHING), 1);
+    assert_eq!(
+        holders(&setup, FORCE),
+        ["refs/backup/x of the submodule library"]
+    );
+}
+
+#[test]
+fn a_pull_request_that_a_submodule_fetched_under_its_own_name_adds_no_commit() {
+    for own in [false, true] {
+        let (setup, checkout) = with_library();
+        if own {
+            with_own_git_directory(&checkout);
+        }
+        for reference in ["refs/pull/5/head", "refs/merge-requests/5/head"] {
+            commit_under(&checkout.join("library"), reference);
+        }
+        removed_plan_is_ready(&setup);
+    }
+}
+
+#[test]
+fn a_commit_in_a_submodule_of_a_worktree_needs_leave_of_its_own() {
+    let mut setup = with_library().0;
+    // Without mirrors, a new workspace is a worktree.
+    let state = setup.fixture.dir.path().canonicalize().unwrap();
+    setup.workspaces = Workspaces::new(Store::new(state.join("records")), Git);
+    let name = "in-a-worktree";
+    let workspace = created(&setup, name);
+    assert_eq!(workspace.kind, WorkspaceKind::Worktree);
+    let checkout = workspace.checkouts[0].path.clone();
+    let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    let update = ["update", "--init", "--recursive"];
+    git(&checkout, &[&local[..], &update].concat());
+    assert!(matches!(plan(&setup, name, NOTHING), RemovalPlan::Ready(_)));
+    commit_on_draft(&checkout.join("library"));
+    for allow in [NOTHING, FORCE] {
+        let refused = plan(&setup, name, allow);
+        let RemovalPlan::Unpushed { commits, held, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(commits, 1);
+        let holder = " in refs/heads/draft of the submodule library";
+        assert!(held[0].ends_with(holder), "{held:?}");
+    }
+    let removal = removed(&setup, name, EVERYTHING);
+    assert_eq!(removal.checkouts[0].lost_commits(), 1);
+    assert!(!checkout.exists());
 }
 
 #[test]
@@ -441,7 +554,7 @@ fn another_commit_of_a_submodule_that_the_index_marks_refuses_the_removal() {
         assert_eq!(
             refusal_of_hidden(&setup, &checkout),
             [format!(
-                "app: the file library is marked {flag} and has local edits"
+                "app: the submodule library is marked {flag} and has another commit checked out than the index names"
             )]
         );
         removed_with_force(&setup, &checkout);
@@ -515,9 +628,39 @@ fn a_file_that_the_status_shows_comes_after_the_work_that_it_does_not_show() {
 }
 
 #[test]
-fn an_attribute_source_that_the_caller_names_reaches_no_command() {
+fn a_stash_entry_of_any_submodule_comes_before_the_changes_of_each() {
+    let (setup, checkout) = with_library();
+    for number in 0..12 {
+        write(checkout.join(format!("library/{number}.txt")), "mine\n");
+    }
+    stash_in(&checkout.join("library/shelf"));
+    let named = refusal(&setup);
+    assert_eq!(
+        named[0],
+        "app: the submodule library/shelf holds 1 stash entry"
+    );
+    assert!(named.len() > 12, "{named:?}");
+}
+
+#[test]
+fn a_repository_part_that_the_caller_names_reaches_no_command() {
     let (setup, _) = with_library();
-    with_env(&[("GIT_ATTR_SOURCE", "no-such-tree")], || {
+    for (name, value) in [
+        ("GIT_ATTR_SOURCE", "no-such-tree"),
+        ("GIT_REFERENCE_BACKEND", "no-such-format"),
+    ] {
+        with_env(&[(name, value)], || removed_plan_is_ready(&setup));
+    }
+}
+
+#[test]
+fn a_trace_that_the_caller_asks_for_stops_no_removal_and_hides_no_stash() {
+    let (setup, checkout) = with_library();
+    let library = checkout.join("library");
+    with_env(&[("GIT_TRACE", "1")], || {
         removed_plan_is_ready(&setup);
+        assert!(Git.stash_entries(&library).unwrap().is_empty());
+        stash_in(&library);
+        assert_eq!(Git.stash_entries(&library).unwrap().len(), 1);
     });
 }

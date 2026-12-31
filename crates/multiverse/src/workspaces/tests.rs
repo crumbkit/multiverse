@@ -883,6 +883,23 @@ impl crate::backend::FindsRewritten for Scripted {
         }
         Git.head_reflog(checkout)
     }
+
+    fn apart_commits(
+        &self,
+        checkout: &Path,
+        host: &Host,
+    ) -> Result<Vec<crate::backend::SubmoduleWork>, Error> {
+        Git.apart_commits(checkout, host)
+    }
+
+    fn held_commits(
+        &self,
+        clone: Option<&Path>,
+        apart: &[crate::backend::SubmoduleWork],
+        host: &Host,
+    ) -> Result<Vec<String>, Error> {
+        Git.held_commits(clone, apart, host)
+    }
 }
 
 impl SkipsSubmodules for Scripted {
@@ -900,7 +917,10 @@ impl ListsCheckouts for Scripted {
         Git.checkouts_on(repository, branch)
     }
 
-    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+    fn linked_worktrees(
+        &self,
+        checkout: &Path,
+    ) -> Result<Vec<crate::backend::LinkedWorktree>, Error> {
         Git.linked_worktrees(checkout)
     }
 

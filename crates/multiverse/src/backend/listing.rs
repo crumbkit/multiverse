@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Changes, Listed, RefHolder};
+use super::{Changes, LinkedWorktree, Listed, RefHolder};
 use crate::error::Error;
 
 /// The operations of a [`Backend`](super::Backend) that read a repository's
@@ -28,13 +28,14 @@ pub trait ListsCheckouts {
     /// Returns the failure of the listing.
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error>;
 
-    /// Returns the directory of each linked worktree made from the clone at
-    /// `checkout`, which stops working when the clone is deleted.
+    /// Returns each linked worktree made from the clone at `checkout`, which
+    /// stops working when the clone is deleted. A worktree that git would
+    /// prune, because its directory is gone, is left out.
     ///
     /// # Errors
     ///
     /// Returns the failure of the listing.
-    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<String>, Error>;
+    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<LinkedWorktree>, Error>;
 
     /// Returns the working tree of the repository that holds the one at
     /// `repository` as a submodule, or `None` when none does.

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use multiverse::printable;
 
-use crate::question::{listed, seen};
+use crate::question::{first_listed, listed, seen};
 
 /// Writes why the config file at `path` is invalid, at `line` when the
 /// parser names one.
@@ -32,12 +32,17 @@ pub(super) fn bad_config(
     }
 }
 
-/// The commits of a clone that no remote branch of its `origin` holds.
+/// The commits of a clone, or of a worktree's submodules, that no remote branch
+/// of the `origin` holds.
 #[derive(Debug, Default)]
 pub(crate) struct Unpushed {
-    /// The number of commits that deleting the clone would lose.
+    /// Whether the checkout is a worktree, whose submodules hold the commits.
+    pub(crate) in_worktree: bool,
+    /// The number of commits that deleting the checkout would lose.
     pub(crate) commits: u32,
-    /// Each linked worktree made from the clone.
+    /// Each of those commits with the reference that holds it.
+    pub(crate) held: Vec<String>,
+    /// Each linked worktree made from the clone whose `HEAD` is one of them.
     pub(crate) worktrees: Vec<String>,
     /// Whether git cannot read a submodule of the clone, whose commits
     /// `commits` then leaves out.
@@ -50,10 +55,10 @@ pub(crate) struct Unpushed {
 }
 
 /// Writes the text of [`MxvFailure::Unpushed`](super::MxvFailure::Unpushed): the
-/// clone's unpushed commits, counted against the clone's remote branches and the
-/// heads and tags that the clone's mirror last fetched from origin, when the
-/// mirror did so, a submodule that git cannot read, and the linked worktrees
-/// whose commits the clone holds.
+/// checkout's unpushed commits, for a clone counted against the clone's remote
+/// branches and the heads and tags that the clone's mirror last fetched from
+/// origin, when the mirror did so, a submodule that git cannot read, the first
+/// commits with what holds each, and the linked worktrees that are at one.
 pub(super) fn unpushed_text(
     formatter: &mut fmt::Formatter<'_>,
     name: &str,
@@ -62,7 +67,12 @@ pub(super) fn unpushed_text(
 ) -> fmt::Result {
     write!(
         formatter,
-        "the clone {} of the workspace {name}",
+        "the {} {} of the workspace {name}",
+        if work.in_worktree {
+            "checkout"
+        } else {
+            "clone"
+        },
         seen(path)
     )?;
     let commits = work.commits;
@@ -73,6 +83,7 @@ pub(super) fn unpushed_text(
             if commits == 1 { "commit" } else { "commits" }
         )?;
         match &work.fetched_ago {
+            None if work.in_worktree => formatter.write_str(" in its submodules"),
             Some(age) => write!(formatter, " when its mirror last fetched origin {age} ago"),
             None => write!(formatter, " and its mirror has never fetched origin"),
         }?;
@@ -85,11 +96,14 @@ pub(super) fn unpushed_text(
             " has a submodule that git cannot read, so mxv cannot tell which commits the submodule holds",
         )?;
     }
+    if !work.held.is_empty() {
+        write!(formatter, "; origin lacks {}", first_listed(&work.held))?;
+    }
     if !work.worktrees.is_empty() {
         write!(
             formatter,
-            "; the clone also holds the commits of the linked worktrees made from it: {}",
-            listed(&work.worktrees)
+            "; such a commit is checked out in a linked worktree made from the clone: {}",
+            first_listed(&work.worktrees)
         )?;
     }
     Ok(())

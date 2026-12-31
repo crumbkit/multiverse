@@ -28,7 +28,7 @@ mod submodules;
 
 pub use earlier::EarlierArchive;
 use earlier::{Beside, half_moved};
-pub(crate) use not_restored::{NotRestored, stops_working};
+pub(crate) use not_restored::{NotRestored, named, stops_working};
 #[cfg(test)]
 pub(super) use plan::RecordStart;
 pub(super) use plan::record_start;

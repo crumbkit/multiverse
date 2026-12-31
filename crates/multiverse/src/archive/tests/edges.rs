@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::*;
+use crate::workspaces::{Allow, RemovalPlan};
 
 /// Adds the submodule `sub` and takes its working files away, as
 /// `git submodule deinit` does, so git sees only a commit id at `sub`.
@@ -139,6 +140,35 @@ fn a_commit_only_another_reference_keeps_comes_back_as_a_kept_reference() {
         git(&setup.checkout(), &["rev-parse", &reference]).trim(),
         commit
     );
+}
+
+#[test]
+fn a_commit_that_a_restore_kept_refuses_the_removal_of_the_workspace() {
+    let ready = |setup: &Setup| {
+        let planned = setup
+            .workspaces
+            .plan_removal(&name(), Allow::default())
+            .unwrap();
+        if matches!(planned, RemovalPlan::Ready(_)) {
+            return None;
+        }
+        let RemovalPlan::Unpushed { commits, held, .. } = planned else {
+            panic!("{planned:?}");
+        };
+        Some((commits, held))
+    };
+    let setup = setup(Kind::Clone);
+    setup.create();
+    // A restored workspace without such a commit is removed as before.
+    setup.archive();
+    setup.restore();
+    assert_eq!(ready(&setup), None);
+    let commit = leave_detached_commit(&setup.checkout());
+    setup.archive();
+    setup.restore();
+    let short = &commit[..12];
+    let held = format!("{short} in {KEPT_NAMESPACE}{commit}");
+    assert_eq!(ready(&setup), Some((1, vec![held])));
 }
 
 #[test]

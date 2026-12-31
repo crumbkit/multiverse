@@ -57,7 +57,9 @@ pub enum UnkeptKind {
         /// How git sees the file.
         status: FileStatus,
     },
-    /// A file marked skip-worktree or assume-unchanged with local edits.
+    /// A file marked skip-worktree or assume-unchanged with local edits, or a
+    /// submodule with such a mark that has another commit checked out than the
+    /// index names.
     Hidden {
         /// The directory whose index marks the file: empty for the checkout
         /// itself, or a submodule's path with `/` after it.
@@ -66,6 +68,8 @@ pub enum UnkeptKind {
         path: String,
         /// Whether it is marked skip-worktree, or else assume-unchanged.
         skip_worktree: bool,
+        /// Whether it is a submodule.
+        submodule: bool,
     },
     /// A file below the checkout that no listing of git accounts for, such
     /// as a file in a submodule directory that is not initialised.
@@ -136,12 +140,19 @@ impl fmt::Display for Unkept {
                 at,
                 path,
                 skip_worktree,
+                submodule,
             } => {
                 let flag = if *skip_worktree {
                     "skip-worktree"
                 } else {
                     "assume-unchanged"
                 };
+                if *submodule {
+                    return write!(
+                        formatter,
+                        "the submodule {at}{path} is marked {flag} and has another commit checked out than the index names"
+                    );
+                }
                 write!(
                     formatter,
                     "the file {at}{path} is marked {flag} and has local edits"
@@ -192,6 +203,7 @@ impl Unkeepable {
                     at: hidden.at.clone(),
                     path: hidden.path.clone(),
                     skip_worktree: hidden.skip_worktree,
+                    submodule: hidden.submodule,
                 },
             );
         }

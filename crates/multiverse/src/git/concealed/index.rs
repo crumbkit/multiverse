@@ -185,6 +185,7 @@ pub(super) fn hidden(
             at: at.to_owned(),
             path: entry.path.clone(),
             skip_worktree: entry.tag == "S",
+            submodule: entry.mode == GITLINK,
         })
         .collect())
 }

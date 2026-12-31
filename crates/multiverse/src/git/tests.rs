@@ -676,9 +676,15 @@ fn a_fetch_over_ssh_that_the_fake_server_accepts_succeeds() {
 }
 
 #[test]
-fn the_patch_id_commands_carry_the_settings_that_stop_ssh_asking() {
+fn the_patch_id_commands_let_ssh_ask_nothing_and_start_no_monitor() {
     let fixture = fixture();
-    for command in super::detached::patch_id_commands(&fixture.clone, &["HEAD".to_owned()]) {
+    let commands = super::detached::patch_id_commands(&fixture.clone, &["HEAD".to_owned()]);
+    let args: Vec<_> = commands[0].get_args().collect();
+    assert!(
+        args.contains(&std::ffi::OsStr::new("core.fsmonitor=false")),
+        "{args:?}"
+    );
+    for command in commands {
         let envs: Vec<_> = command.get_envs().collect();
         for (name, value) in [
             ("GIT_TERMINAL_PROMPT", "0"),

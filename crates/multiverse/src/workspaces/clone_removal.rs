@@ -28,7 +28,9 @@ pub(super) enum CloneRefusal {
         checkout: PathBuf,
         /// The number of such commits.
         commits: u32,
-        /// Each linked worktree made from the clone.
+        /// Each of them with the reference that holds it.
+        held: Vec<String>,
+        /// Each linked worktree made from the clone whose `HEAD` is one of them.
         worktrees: Vec<String>,
         /// Whether git cannot read a submodule of the clone.
         unread: bool,
@@ -55,6 +57,7 @@ impl CloneRefusal {
             Self::Unpushed {
                 checkout,
                 commits,
+                held,
                 worktrees,
                 unread,
                 fetched,
@@ -62,6 +65,7 @@ impl CloneRefusal {
                 workspace,
                 checkout,
                 commits,
+                held,
                 worktrees,
                 unread,
                 fetched,
@@ -140,6 +144,7 @@ impl<B: Backend> Workspaces<B> {
         }
         planned.disposable = self.sort(workspace, checkout, allow, sorted)?;
         let unread = mem::take(&mut sorted.unread);
+        let apart = mem::take(&mut sorted.apart);
         let stashes = self.backend.stashes(&checkout.path)?;
         if !stashes.is_empty() && !allow.discard_changes {
             return refused(CloneRefusal::Stashed {
@@ -147,21 +152,29 @@ impl<B: Backend> Workspaces<B> {
                 stashes: count(&stashes),
             });
         }
-        let lost = self.backend.unpushed_commits(&checkout.path, &self.host)?;
+        let mut lost = self.backend.unpushed_commits(&checkout.path, &self.host)?;
+        lost.extend(apart.iter().flat_map(|work| work.commits.iter().cloned()));
         let unpushed = count(&lost);
         let worktrees = self.backend.linked_worktrees(&checkout.path)?;
         if (unpushed > 0 || unread) && !allow.delete_unmerged {
             return refused(CloneRefusal::Unpushed {
                 checkout: checkout.path.clone(),
                 commits: unpushed,
-                worktrees,
+                held: self
+                    .backend
+                    .held_commits(Some(&checkout.path), &apart, &self.host)?,
+                worktrees: worktrees
+                    .into_iter()
+                    .filter(|one| one.head.as_ref().is_some_and(|head| lost.contains(head)))
+                    .map(|one| one.path)
+                    .collect(),
                 unread,
                 fetched: checkout.mirror().and_then(crate::mirror::fetched_at),
             });
         }
         let folder = in_quotes(&checkout.name);
         let linked = worktrees.iter();
-        let warned = linked.map(|worktree| stops_working(worktree, &folder));
+        let warned = linked.map(|worktree| stops_working(&worktree.path, &folder));
         sorted.warnings.extend(warned);
         planned.directory = Fate::Removed;
         planned.kind = RemovalKind::Clone { lost, stashes };

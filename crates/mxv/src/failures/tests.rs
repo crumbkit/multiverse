@@ -793,7 +793,7 @@ fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodul
             commits,
             worktrees,
             unread,
-            fetched_ago: None,
+            ..Unpushed::default()
         }),
         flags: flags(true, false, false),
         archives: None,
@@ -810,4 +810,45 @@ fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodul
     let both = refused(2, Vec::new(), true).to_string();
     assert!(both.contains("holds 2 commits"), "{both}");
     assert!(both.contains("a submodule that git cannot read"), "{both}");
+    // The step speaks of such a submodule only when there is one.
+    for unread in [false, true] {
+        let step = format!("{:?}", refused(1, Vec::new(), unread).recovery());
+        assert_eq!(step.contains("git cannot read"), unread, "{step}");
+    }
+}
+
+#[test]
+fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
+    let refused = |in_worktree| {
+        let held = (1..=12).map(|number| format!("{number} in refs/backup/x"));
+        let failure = MxvFailure::Unpushed {
+            name: "triage".to_owned(),
+            path: "/w/app".into(),
+            work: Box::new(Unpushed {
+                in_worktree,
+                commits: 12,
+                held: held.collect(),
+                ..Unpushed::default()
+            }),
+            flags: flags(true, false, false),
+            archives: None,
+        };
+        failure.to_string()
+    };
+    let clone = refused(false);
+    assert!(clone.starts_with("the clone "), "{clone}");
+    assert!(
+        clone.contains(r#"; origin lacks "1 in refs/backup/x", "#),
+        "{clone}"
+    );
+    assert!(
+        clone.ends_with(r#""10 in refs/backup/x" and 2 more"#),
+        "{clone}"
+    );
+    let worktree = refused(true);
+    assert!(worktree.starts_with("the checkout "), "{worktree}");
+    assert!(
+        worktree.contains("12 commits that origin did not hold in its submodules"),
+        "{worktree}"
+    );
 }

@@ -54,9 +54,9 @@ impl Drop for Scratch {
     }
 }
 
-/// Returns the first [`MOST_NAMED`] of `files` in quotation marks, and how many
-/// more there are.
-fn named(files: &[String]) -> String {
+/// Returns the first [`MOST_NAMED`] of `files`, or of other items, in quotation
+/// marks, and how many more there are.
+pub(crate) fn named(files: &[String]) -> String {
     let shown: Vec<String> = files.iter().take(MOST_NAMED).map(in_quotes).collect();
     let shown = shown.join(", ");
     match files.len().saturating_sub(MOST_NAMED) {

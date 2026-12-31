@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use crate::address::Address;
 use crate::backend::{
-    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, Listed, ListsCheckouts, LocalNames,
-    OriginHeads, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, LinkedWorktree, Listed,
+    ListsCheckouts, LocalNames, OriginHeads, RefHolder, Repository, StashEntry, WipCommits,
+    WipTrees,
 };
 use crate::error::Error;
 use crate::host::Host;
@@ -90,7 +91,7 @@ impl ListsCheckouts for Git {
         checkouts::checkouts_on(repository, branch)
     }
 
-    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<LinkedWorktree>, Error> {
         concealed::linked_worktrees(checkout)
     }
 

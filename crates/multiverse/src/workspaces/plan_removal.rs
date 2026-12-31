@@ -1,12 +1,14 @@
 //! Plans the removal of a workspace by reading each of its checkouts.
 
 use std::fs;
+use std::mem;
 
-use super::concealed_work::sort_concealed;
+use super::concealed_work::{count_apart, sort_concealed};
 use super::{
     Allow, BranchFate, CheckoutRemoval, Entry, Fate, Removal, RemovalKind, RemovalPlan, Workspaces,
 };
-use crate::backend::{Backend, INITIALIZING};
+use crate::archive::named;
+use crate::backend::{Backend, INITIALIZING, SubmoduleWork};
 use crate::disposable::{DisposableSet, DisposableSource};
 use crate::error::Error;
 use crate::name::WorkspaceName;
@@ -32,6 +34,9 @@ pub(super) struct Sorted {
     /// Whether git cannot read a submodule of the checkout that was sorted
     /// last.
     pub(super) unread: bool,
+    /// The submodules of the checkout that was sorted last that hold commits
+    /// which [`Backend::unpushed_commits`] leaves out.
+    pub(super) apart: Vec<SubmoduleWork>,
     /// How many of `changes`, and of `ignored`, each at the front, git's status
     /// of the checkout does not show.
     unseen: (usize, usize),
@@ -112,7 +117,8 @@ impl<B: Backend> Workspaces<B> {
     ///   the checkout, which [`Backend::concealed`] reads, such as a stash or
     ///   an ignored file of a submodule. With `allow.discard_changes` the plan
     ///   does not look for it;
-    /// - a clone holds commits that origin does not hold, or a submodule that
+    /// - a clone or a submodule of a checkout holds commits that origin does
+    ///   not hold, or a clone holds a submodule that
     ///   git cannot read ([`RemovalPlan::Unpushed`]), and
     ///   `allow.delete_unmerged` is not set;
     /// - a checkout's `HEAD` holds commits that no branch holds
@@ -213,30 +219,25 @@ impl<B: Backend> Workspaces<B> {
                     workspace,
                 });
             }
+            let apart = mem::take(&mut sorted.apart);
+            if !apart.is_empty() && !allow.delete_unmerged {
+                return Ok(RemovalPlan::Unpushed {
+                    checkout: checkout.path.clone(),
+                    commits: count_apart(&apart),
+                    held: self.backend.held_commits(None, &apart, &self.host)?,
+                    worktrees: Vec::new(),
+                    unread: false,
+                    fetched: None,
+                    workspace,
+                });
+            }
+            let stray = stray.saturating_add(count_apart(&apart));
             let directory = if entry == Entry::Present {
                 Fate::Removed
             } else {
                 Fate::Missing
             };
-            let tip = if source {
-                self.backend
-                    .branch_tip(&checkout.source, &checkout.branch)?
-            } else {
-                None
-            };
-            let branch = match &tip {
-                None => BranchFate::Missing,
-                Some(tip) => {
-                    match self
-                        .backend
-                        .unmerged_commits(&checkout.source, tip, &checkout.base)?
-                    {
-                        Some(0) => BranchFate::Deleted,
-                        commits if allow.delete_unmerged => BranchFate::DeletedUnmerged { commits },
-                        commits => BranchFate::KeptUnmerged { commits },
-                    }
-                }
-            };
+            let (tip, branch) = self.plan_branch(checkout, source, allow)?;
             checkouts.push(CheckoutRemoval {
                 checkout: checkout.clone(),
                 directory,
@@ -288,12 +289,42 @@ impl<B: Backend> Workspaces<B> {
         }))
     }
 
+    /// Returns the tip of the branch of `checkout`, a worktree, and what the
+    /// removal does with the branch. `source` says whether its repository is
+    /// there.
+    fn plan_branch(
+        &self,
+        checkout: &Checkout,
+        source: bool,
+        allow: Allow,
+    ) -> Result<(Option<String>, BranchFate), Error> {
+        let repository = &checkout.source;
+        let tip = if source {
+            self.backend.branch_tip(repository, &checkout.branch)?
+        } else {
+            None
+        };
+        let Some(tip) = tip else {
+            return Ok((None, BranchFate::Missing));
+        };
+        let unmerged = self
+            .backend
+            .unmerged_commits(repository, &tip, &checkout.base)?;
+        let fate = match unmerged {
+            Some(0) => BranchFate::Deleted,
+            commits if allow.delete_unmerged => BranchFate::DeletedUnmerged { commits },
+            commits => BranchFate::KeptUnmerged { commits },
+        };
+        Ok((Some(tip), fate))
+    }
+
     /// Reads the changes of the checkout `checkout`, whose directory
     /// exists, and adds each to `sorted`: a change, a disposable path, a
     /// path that only the manifest makes disposable, or another ignored
     /// path. Unless `allow` permits discarding changes, it adds what git's
     /// status does not show in the checkout too, as
-    /// [`sort_concealed`] does. It returns the checkout's
+    /// [`sort_concealed`] does. It always adds the submodules whose commits
+    /// need leave of their own. It returns the checkout's
     /// disposable paths, relative to it, without those of its submodules.
     pub(super) fn sort(
         &self,
@@ -303,11 +334,12 @@ impl<B: Backend> Workspaces<B> {
         sorted: &mut Sorted,
     ) -> Result<Vec<String>, Error> {
         // Neither read writes anything, and the first failure is the status's.
-        let (found, concealed) = both(
+        let (found, inside) = both(
             || self.backend.changes(&checkout.path),
-            || (!allow.discard_changes).then(|| self.backend.concealed(&checkout.path, &self.host)),
+            || self.inside(checkout, allow),
         );
-        let found = match found {
+        let read = found.and_then(|found| Ok((found, inside?)));
+        let (found, (apart, concealed)) = match read {
             // A submodule that git cannot read stops no removal that may
             // discard what the submodule holds, its commits included. The plan
             // of a clone asks for the leave that is missing.
@@ -321,10 +353,19 @@ impl<B: Backend> Workspaces<B> {
                     "git cannot read a submodule of the checkout {}, so mxv lists nothing that its submodules hold: {error}",
                     in_quotes(&checkout.name)
                 ));
-                found
+                (found, (Vec::new(), None))
             }
-            found => found?,
+            read => read?,
         };
+        if allow.delete_unmerged && !apart.is_empty() {
+            let held = self.backend.held_commits(None, &apart, &self.host)?;
+            sorted.warnings.push(format!(
+                "the removal deletes commits of the checkout {} that no remote branch holds: {}",
+                in_quotes(&checkout.name),
+                named(&held)
+            ));
+        }
+        sorted.apart = apart;
         let (set, warning) = self.disposable_set(workspace, checkout);
         sorted.warnings.extend(warning);
         let named = |item: &String| format!("{}: {item}", checkout.name);
@@ -335,7 +376,7 @@ impl<B: Backend> Workspaces<B> {
             .filter(|path| sorted.add_ignored(checkout, &set, path))
             .collect();
         if let Some(concealed) = concealed {
-            sorted.add_unseen(sort_concealed(checkout, &set, concealed?));
+            sorted.add_unseen(sort_concealed(checkout, &set, concealed));
         }
         Ok(own)
     }

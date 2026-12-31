@@ -1061,11 +1061,13 @@ fn kinds() -> Vec<UnkeptKind> {
             at: String::new(),
             path: path(),
             skip_worktree: true,
+            submodule: true,
         },
         UnkeptKind::Hidden {
             at: String::new(),
             path: path(),
             skip_worktree: false,
+            submodule: false,
         },
         UnkeptKind::Unlisted { path: path() },
         UnkeptKind::Ignored { path: path() },

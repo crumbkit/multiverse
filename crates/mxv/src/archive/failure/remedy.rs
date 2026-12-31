@@ -17,6 +17,7 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
             at,
             path,
             skip_worktree,
+            ..
         } => {
             let flag = if *skip_worktree {
                 "--no-skip-worktree"

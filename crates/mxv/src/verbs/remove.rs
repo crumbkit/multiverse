@@ -2,7 +2,8 @@
 
 use crumbkit::{Prose, Run};
 use multiverse::{
-    Lifecycle, Removal, RemovalPlan, RemoveAsked, Removed, Workspace, WorkspaceName, printable,
+    Lifecycle, Removal, RemovalPlan, RemoveAsked, Removed, Workspace, WorkspaceKind, WorkspaceName,
+    printable,
 };
 
 use super::stopped::stopped_archive;
@@ -295,18 +296,21 @@ fn refusal(
             flags,
         },
         RemovalPlan::Unpushed {
+            workspace,
             checkout,
             commits,
+            held,
             worktrees,
             unread,
             fetched,
-            ..
         } => MxvFailure::Unpushed {
             archives: archives(),
             name,
             path: checkout,
             work: Box::new(Unpushed {
+                in_worktree: workspace.kind == WorkspaceKind::Worktree,
                 commits,
+                held,
                 worktrees,
                 unread,
                 fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),

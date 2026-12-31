@@ -370,11 +370,17 @@ fn a_commit_in_a_submodule_with_a_git_directory_of_its_own_refuses_the_removal()
     git(&own, &["checkout", "--quiet", "-b", "draft"]);
     git(&own, &["commit", "--quiet", "--allow-empty", "-m", "Mine"]);
     git(&own, &["checkout", "--quiet", "-"]);
-    assert_eq!(
-        refusal_of_hidden(&setup, &checkout),
-        ["app: the submodule own holds 1 commit that no remote branch holds"]
-    );
-    removed_with_force(&setup, &checkout);
+    for allow in [NOTHING, FORCE] {
+        let refused = plan(&setup, WORKSPACE, allow);
+        let RemovalPlan::Unpushed { commits, held, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(commits, 1);
+        let holder = " in refs/heads/draft of the submodule own";
+        assert!(held[0].ends_with(holder), "{held:?}");
+    }
+    removed(&setup, WORKSPACE, EVERYTHING);
+    assert!(!checkout.exists());
 }
 
 #[test]

@@ -9,16 +9,16 @@ use sha2::{Digest as _, Sha256};
 use super::git_dir;
 use super::rewritten::attribute_rules;
 use crate::address::holds_sign_in;
-use crate::backend::{Backend as _, LocalNames};
+use crate::backend::{Backend as _, LinkedWorktree, LocalNames};
 use crate::error::Error;
 use crate::git::{Git, LOCAL_DEADLINE, lines, run, run_ok, trimmed};
 use crate::store;
 
-/// Returns the directory of each linked worktree that the repository of
-/// the clone at `checkout` lists, leaving out the clone itself. Git keeps each
-/// one below `.git/worktrees`, so a clone without that directory starts no
-/// process.
-pub(in crate::git) fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, Error> {
+/// Returns each linked worktree that the repository of the clone at `checkout`
+/// lists, leaving out the clone itself and a worktree that git would prune,
+/// because its directory is gone. Git keeps each one below `.git/worktrees`, so
+/// a clone without that directory starts no process.
+pub(in crate::git) fn linked_worktrees(checkout: &Path) -> Result<Vec<LinkedWorktree>, Error> {
     if !checkout.join(".git/worktrees").is_dir() {
         return Ok(Vec::new());
     }
@@ -29,10 +29,16 @@ pub(in crate::git) fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, E
         LOCAL_DEADLINE,
     )?;
     Ok(listed
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
+        .split("\n\n")
         .skip(1)
-        .map(str::to_owned)
+        .filter(|block| !block.lines().any(|line| line.starts_with("prunable")))
+        .filter_map(|block| {
+            let value = |name: &str| block.lines().find_map(|line| line.strip_prefix(name));
+            Some(LinkedWorktree {
+                path: value("worktree ")?.to_owned(),
+                head: value("HEAD ").map(str::to_owned),
+            })
+        })
         .collect())
 }
 
@@ -343,7 +349,10 @@ pub(in crate::git) fn local_names(
         config,
         excludes,
         attributes: attribute_rules(&dir)?,
-        worktrees: linked_worktrees(checkout)?,
+        worktrees: linked_worktrees(checkout)?
+            .into_iter()
+            .map(|worktree| worktree.path)
+            .collect(),
         lfs_objects: holds_file(&dir.join("lfs/objects"))?,
         hides_upstream: rebuilt.hides_upstream(&entries),
         remotes,

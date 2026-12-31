@@ -43,8 +43,9 @@ const QUIET: [(&str, &str); 4] = [
 /// another repository, index, object store or commit graph for it.
 ///
 /// `git rev-parse --local-env-vars` prints these, except `GIT_ATTR_SOURCE`, which
-/// names a tree of one repository that git takes the attributes from, and two
-/// more, which reach git:
+/// names a tree of one repository that git takes the attributes from, and
+/// `GIT_REFERENCE_BACKEND`, which names the place of a repository's references.
+/// It prints two more, which reach git:
 /// `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`. They hold the settings of
 /// `git -c`, and of a machine or a CI job that configures git through its
 /// environment, such as a credential helper, a proxy or an `insteadOf` rule,
@@ -52,7 +53,7 @@ const QUIET: [(&str, &str); 4] = [
 /// `core.worktree` and `core.bare` only from the repository's own config while
 /// it looks for one. A setting that hides work from `git status`, such as
 /// `status.showUntrackedFiles`, is answered by the options of the command.
-const REPOSITORY_VARIABLES: [&str; 14] = [
+const REPOSITORY_VARIABLES: [&str; 15] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
     "GIT_OBJECT_DIRECTORY",
@@ -67,6 +68,7 @@ const REPOSITORY_VARIABLES: [&str; 14] = [
     "GIT_SHALLOW_FILE",
     "GIT_COMMON_DIR",
     "GIT_ATTR_SOURCE",
+    "GIT_REFERENCE_BACKEND",
 ];
 
 /// Returns the command `git -C <dir>`, with the caller's environment without

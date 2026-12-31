@@ -3902,15 +3902,16 @@ is never followed. It refuses, and changes nothing, in these cases:
 - A checkout holds work that `git status` does not show in it. The refusal is
   `mxv::workspace::dirty` too, its `changes` name each item, and `--force`
   deletes them. The message names the first ten items, those that `git status`
-  does not show before the others, and says how many more there are. mxv looks for the same work before `mxv archive`:
+  does not show before the others and the stash entries of submodules before
+  everything else, and says how many more there are. mxv looks for the same work
+  before `mxv archive`:
   - a changed or untracked file in a submodule, also in a submodule of a
     submodule, whatever `ignore` in `.gitmodules`, `diff.ignoreSubmodules` or
     `status.showUntrackedFiles` tells git to hide. Build output that the
     submodule does not ignore counts too. Plain `git status` can show nothing
     then, and `git status --ignore-submodules=none` shows the submodule;
   - a stash entry of a submodule, also after `git submodule deinit` took the
-    submodule's files, and a commit that no remote branch holds of a submodule
-    whose git directory lies outside `.git/modules`, such as in its own folder;
+    submodule's files;
   - an edit of a file that git's index marks skip-worktree or
     assume-unchanged, in the checkout or in a submodule, anything but a file in
     such a file's place, and a submodule with such a mark that has another
@@ -3961,24 +3962,37 @@ is never followed. It refuses, and changes nothing, in these cases:
   the `HEAD` of each linked worktree that was made from the clone, and the
   commits made on a detached `HEAD` that nothing else holds, such as a commit made there before switching back to
   the branch, which git warns about when `HEAD` leaves it. The references that
-  copy what a remote holds add nothing to the count: remote branches, mxv's own
-  references, `refs/prefetch`, and a pull request that was fetched into
-  `refs/pull` or `refs/merge-requests`. The refusal names each linked worktree,
-  and a removal that goes ahead warns that each one stops working. A commit counts
+  copy what a remote holds add nothing to the count: remote branches, mxv's
+  copies of the mirror's heads and tags in `refs/mxv/origin`, `refs/prefetch`,
+  and a pull request that was fetched into `refs/pull` or `refs/merge-requests`.
+  A commit that `mxv restore` keeps in `refs/mxv/kept` counts. The refusal names
+  the first ten commits, each with a reference that holds it, and each linked
+  worktree that has such a commit checked out. A removal that goes ahead warns
+  that each linked worktree stops working, except one whose directory is
+  already gone. A commit counts
   as detached when only the reflog of `HEAD` holds it, and the reflog of no
   local branch does. A commit that was rewritten or undone on a branch,
   such as by `git rebase`, `git commit --amend` or `git reset`, stays in the
   branch's reflog, was given up on purpose, and does not count. A detached
   commit whose patch matches a commit that the origin or a local branch
   holds, such as one that was cherry-picked onto the branch, does not count
-  either. A tag counts as pushed only while a remote branch holds its commit. Each submodule that the
-  clone has initialised, whose git directory git keeps below
-  `.git/modules`, is counted the same way, because its commits
-  are deleted with the clone. A clone with a submodule that git cannot read is
+  either. A tag counts as pushed only while a remote branch holds its commit. Each submodule is
+  counted the same way, wherever its git directory lies in the checkout and also
+  after `git submodule deinit`, because its commits are deleted with the clone.
+  The commits in a submodule of a worktree are refused in the same way. `--force`
+  alone deletes none of these commits. A clone with a submodule that git cannot read is
   refused under `--force` in the same way, because mxv cannot tell which commits
   the submodule holds. The refusal is
   `mxv::checkout::unpushed_commits`, and `--delete-unmerged` deletes the
-  commits with the clone.
+  commits with the checkout. A dry run, the question and the result then name the
+  commits of a submodule whose git directory lies outside the clone's
+  `.git/modules`, or that belongs to a worktree, in a warning. In the JSON
+  document of the refusal, `commits` is the number of commits, and 0 when only a
+  submodule that git cannot read stops the removal. `worktrees` lists the linked
+  worktrees that have such a commit checked out, and `unread_submodule` is `true`
+  when git cannot read a submodule. Each of these two is left out when it does
+  not apply. `fetched_ago` is the age of the mirror's last fetch, and is left out
+  when mxv knows of none.
 - A clone holds stash entries. The refusal is `mxv::checkout::stashes`, and
   `--force` deletes them with the clone. The prompt says how many stash
   entries the removal deletes.
