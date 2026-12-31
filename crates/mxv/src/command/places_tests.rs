@@ -16,7 +16,7 @@ use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
 use crate::failures::add::{Given, Resume};
 use crate::failures::origin::repository_origin_recovery;
-use crate::failures::{MxvFailure, RemoveFlags};
+use crate::failures::{MxvFailure, RemoveFlags, Unpushed};
 use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::SharedTask;
@@ -355,8 +355,10 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
             MxvFailure::Unpushed {
                 name: name.clone(),
                 path: at.clone(),
-                commits: 1,
-                fetched_ago: None,
+                work: Box::new(Unpushed {
+                    commits: 1,
+                    ..Unpushed::default()
+                }),
                 flags,
                 archives: None,
             },

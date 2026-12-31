@@ -13,8 +13,10 @@ use std::time::Duration;
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
 use super::ssh::git_command;
-use super::{Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, lines, run_ok};
-use crate::backend::{FindsRewritten, LocalNames, Rewritten};
+use super::{
+    Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, lines, run_ok, unpushed,
+};
+use crate::backend::{FindsRewritten, LocalNames, Rewritten, SubmoduleWork};
 use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::host::Host;
@@ -35,6 +37,19 @@ impl FindsRewritten for Git {
 
     fn head_reflog(&self, dir: &Path) -> Result<Vec<String>, Error> {
         reflog(dir, &["HEAD".to_owned()])
+    }
+
+    fn apart_commits(&self, dir: &Path, host: &Host) -> Result<Vec<SubmoduleWork>, Error> {
+        concealed::apart_commits(dir, host)
+    }
+
+    fn held_commits(
+        &self,
+        clone: Option<&Path>,
+        apart: &[SubmoduleWork],
+        host: &Host,
+    ) -> Result<Vec<String>, Error> {
+        unpushed::held_commits(clone, apart, host)
     }
 }
 
@@ -257,7 +272,10 @@ pub(super) fn patch_ids_within(
 /// from [`git_command`], so neither can let ssh ask a question.
 pub(super) fn patch_id_commands(dir: &Path, revisions: &[String]) -> [Command; 2] {
     let mut log = git_command(dir);
+    // As in every other command, git asks no file system monitor.
     log.args([
+        "-c",
+        "core.fsmonitor=false",
         "log",
         "--no-show-signature",
         "-p",

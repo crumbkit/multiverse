@@ -184,7 +184,12 @@ pub(crate) fn archive_while_merged(
             .into());
         }
     };
-    warnings.extend(done.removal.warnings.iter().cloned());
+    for warning in &done.removal.warnings {
+        // Both plans name a linked worktree.
+        if !warnings.contains(warning) {
+            warnings.push(warning.clone());
+        }
+    }
     warnings.extend(processes::held_sentences(&name, done.finished.finish.held));
     sync_after_archive(environment, &workspace, served)?;
     let result = Done {

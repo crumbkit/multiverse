@@ -15,7 +15,9 @@
 //!   commands are on a mirror. mxv does not infer it from the directory's
 //!   contents, because a checkout's tracked files could imitate a git
 //!   directory.
-//! - Environment: the caller's environment, plus `GIT_TERMINAL_PROMPT=0`,
+//! - Environment: the caller's environment without the variables that tie git
+//!   to one repository, such as `GIT_DIR` and `GIT_WORK_TREE`, so a command is
+//!   about the directory that it names, plus `GIT_TERMINAL_PROMPT=0`,
 //!   so a fetch that needs a password fails instead of waiting for an
 //!   answer that nobody gives, `SSH_ASKPASS_REQUIRE=force` and
 //!   `SSH_ASKPASS=false`, so the ssh that git starts fails where it would
@@ -305,9 +307,11 @@ pub(super) fn run_sealed(
 }
 
 /// Returns the command `git -C <dir>`, for a submodule's git directory with a
-/// work tree that exists.
+/// work tree that exists. git reads every file itself, and asks no file system
+/// monitor which ones changed, because a monitor's answer can leave one out.
 fn command_in(dir: &Path) -> Command {
     let mut command = ssh::git_command(dir);
+    command.args(["-c", "core.fsmonitor=false"]);
     if is_module_git_dir(dir) {
         // A submodule's git directory names its work tree in
         // `core.worktree`. After `git rm` deletes the submodule, that

@@ -47,6 +47,16 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// Makes a named pipe at `path`.
+pub(crate) fn named_pipe(path: &Path) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "no limit: mkfifo makes one directory entry and waits for nothing"
+    )]
+    let made = Command::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
 /// Returns the `PATH` of the test alone, as the caller's environment of a sealed
 /// git command, so the command runs the git that [`git`] runs.
 pub(crate) fn own_path() -> std::collections::BTreeMap<String, String> {
@@ -153,6 +163,21 @@ pub(crate) fn write(path: impl AsRef<Path>, text: impl AsRef<[u8]>) {
         reason = "the tests write files that a person would edit by hand"
     )]
     std::fs::write(path, text).unwrap();
+}
+
+/// Gives the repository at `checkout` a file system monitor, a script in
+/// `dir`, that tells git that no file ever changes.
+pub(crate) fn silent_monitor(checkout: &Path, dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = dir.join("silent-monitor");
+    write(&script, "#!/bin/sh\nprintf 'token\\0'\n");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        checkout,
+        &["config", "core.fsmonitor", script.to_str().unwrap()],
+    );
+    git(checkout, &["update-index", "--fsmonitor"]);
+    git(checkout, &["status", "--porcelain"]);
 }
 
 /// Returns how a checkout of a workspace of clones is made, for a test

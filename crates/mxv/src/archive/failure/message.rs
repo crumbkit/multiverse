@@ -325,10 +325,14 @@ fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
             *path = in_quotes(path);
             *work = in_quotes(work);
         }
+        // The sentence prints the two as one path.
+        UnkeptKind::Hidden { at, path, .. } => {
+            *path = in_quotes(&format!("{at}{path}"));
+            at.clear();
+        }
         UnkeptKind::Paused { at: path, .. }
         | UnkeptKind::Nested { path }
         | UnkeptKind::TooLarge { path, .. }
-        | UnkeptKind::Hidden { path, .. }
         | UnkeptKind::Unlisted { path }
         | UnkeptKind::Ignored { path }
         | UnkeptKind::Root { entry: path } => *path = in_quotes(path),

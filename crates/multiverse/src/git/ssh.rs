@@ -37,9 +37,44 @@ const QUIET: [(&str, &str); 4] = [
     ("LC_ALL", "C"),
 ];
 
-/// Returns the command `git -C <dir>`, with the variables of [`QUIET`]
-/// added to the caller's environment. Every git command of the backend
-/// starts here.
+/// The variables that tie git to one repository, which no git command of the
+/// backend gets from the caller. A git hook runs its programs with some of them
+/// set. A command is about the directory that it names, so no variable may name
+/// another repository, index, object store or commit graph for it.
+///
+/// `git rev-parse --local-env-vars` prints these, except `GIT_ATTR_SOURCE`, which
+/// names a tree of one repository that git takes the attributes from, and
+/// `GIT_REFERENCE_BACKEND`, which names the place of a repository's references.
+/// It prints two more, which reach git:
+/// `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`. They hold the settings of
+/// `git -c`, and of a machine or a CI job that configures git through its
+/// environment, such as a credential helper, a proxy or an `insteadOf` rule,
+/// which a fetch needs. They choose no repository, because git reads
+/// `core.worktree` and `core.bare` only from the repository's own config while
+/// it looks for one. A setting that hides work from `git status`, such as
+/// `status.showUntrackedFiles`, is answered by the options of the command.
+const REPOSITORY_VARIABLES: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_ATTR_SOURCE",
+    "GIT_REFERENCE_BACKEND",
+];
+
+/// Returns the command `git -C <dir>`, with the caller's environment without
+/// [`REPOSITORY_VARIABLES`], and with the variables of [`QUIET`] added. Every
+/// git command of the backend starts here. A command that needs one of the
+/// removed variables, such as `GIT_INDEX_FILE`, sets it afterwards.
 pub(super) fn git_command(dir: &Path) -> Command {
     #[expect(
         clippy::disallowed_methods,
@@ -51,6 +86,9 @@ pub(super) fn git_command(dir: &Path) -> Command {
     TEST_ENV.with_borrow(|variables| {
         command.envs(variables.iter().map(|(name, value)| (name, value)));
     });
+    for name in REPOSITORY_VARIABLES {
+        command.env_remove(name);
+    }
     command
 }
 
