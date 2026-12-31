@@ -10,15 +10,18 @@ workspace may need to act on.
 ### Changed
 
 - mxv reads the changes of a submodule through the git directory that the checkout
-  keeps for it, which is where `git submodule update` puts it. It does not read a
-  submodule whose folder holds another repository, such as one that keeps its git
-  directory in its own folder, or whose git directory is damaged.
-  - `mxv archive` refuses a workspace with such a submodule, `mxv sweep` keeps it,
-    and `mxv remove` needs `--force` and `--delete-unmerged`. Each says why. Follow
-    the steps that the refusal gives, and then archive or remove the workspace.
+  keeps for it, which is where `git submodule update` puts it. It does not read the
+  changes of a submodule whose folder holds another repository, such as one that
+  keeps its git directory in its own folder, or whose git directory is damaged.
+  - Without `--force`, `mxv archive` refuses a workspace with such a submodule.
+    `mxv sweep` keeps it, and `mxv remove` needs `--force` and `--delete-unmerged`.
+    Each says why. Follow the steps that the refusal gives, and then archive or
+    remove the workspace.
   - `mxv status` names each submodule that it does not count, and its `--json` lists
-    them in the new field `uncounted_submodules`. The field `dirty` of
-    `mxv definition` is `true` for a checkout with such a submodule.
+    them in the new field `uncounted_submodules`. If a script takes a `changes` of 0
+    to mean that a checkout is clean, let it also check that `uncounted_submodules`
+    is absent. The field `dirty` of `mxv definition` is `true` for a checkout with
+    such a submodule.
   - multiverse: `HeldCommits`, `ApartCommits` and `SubmoduleWork` have the field
     `files`, of the new type `Files`, in place of `gone`. `Changes` has `unread`,
     `RemovalPlan::Dirty` has `uncounted_submodule`, `UnkeptKind::Submodule` has
@@ -33,15 +36,19 @@ workspace may need to act on.
 - The `--repo` of `mxv new`, `mxv add` and `mxv definition` still names a checkout of
   a workspace, and a submodule or a git worktree in it whose git directory the
   checkout's repository keeps. They refuse any other repository inside a checkout.
-  Clone it outside the workspace and name that clone. The section "A repository
-  inside a workspace" of the README gives the codes of the refusals.
+  Clone it outside the workspace and name that clone. A repository inside another
+  one fails with `mxv::repository::outer_unknown` when mxv finds no workspace and
+  cannot read one of its records, and a repository in `$XDG_STATE_HOME/mxv/phase`,
+  where mxv keeps the files of running processes, fails with
+  `mxv::repository::inside_state`. The section "A repository inside a workspace" of
+  the README gives the codes of the refusals.
 - A text table prints a list as `a, b`, a map as `a=1, b=2`, and an empty list or
   map as `-`. It printed JSON before, such as `["PORT=28190"]`. If a script reads
   these cells, let it read `--json`, which has not changed. A list or map that
   holds an object, a list, null or an empty string is still JSON.
-- `mxv clean --expire` and `mxv list --archived` say of a commit that the clone knew
-  to be pushed that mxv's own copy of origin does not hold it. mxv keeps the same
-  archives as before.
+- When an archive holds a commit that was pushed and that mxv's own copy of origin
+  lacks, `mxv clean --expire` and `mxv list --archived` now say so. mxv keeps the
+  same archives as before.
   - multiverse: `Held::PushedCommits` is new, and `Held::Commits` does not count
     these commits.
 - `mxv archive --dry-run` and `mxv remove --dry-run` try once more when another mxv
