@@ -150,6 +150,7 @@ pub(crate) fn reclaim_stop(
         processes: Vec::new(),
         restart: false,
         now: false,
+        text: false,
         approvals: Approvals::none(),
     };
     let lock = match context.lock() {

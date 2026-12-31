@@ -4,6 +4,8 @@ Before anything builds, stops or starts, mxv compares the permissions of the sel
 
 The builds wait for one place from deadband. With --now, mxv asks deadband nothing and starts the builds at once, one after another, with no thread limits. A `deadband run`, `mxv run` or `mxv exec` inside a build then starts at once too.
 
+The text prints the table of `mxv status`: NAME, STATE and ADDRESS. With --json, --fields or --long, each row has the columns below.
+
 Usage: mxv up [OPTIONS] [UNIT]...
 
 Arguments:

@@ -165,6 +165,7 @@ impl Place {
             processes: Vec::new(),
             restart: false,
             now: false,
+            text: false,
             approvals: multiverse::Approvals::none(),
         }
     }
@@ -636,6 +637,7 @@ fn context_of_up(runs: Runs, store: Store, workspace: Workspace) -> Context {
         processes: Vec::new(),
         restart: false,
         now: false,
+        text: false,
         approvals: multiverse::Approvals::none(),
     }
 }

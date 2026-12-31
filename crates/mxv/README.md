@@ -1423,7 +1423,8 @@ depends_on = ["server", "auth"]
 permissions = { write = ["web/node_modules/.vite"], listen = ["web"], connect = ["server", "auth"] }
 ```
 
-The `sandbox` column of `up`, `down`, `restart` and `status` shows how
+The `sandbox` column of `up`, `down`, `restart` and `status`, which the text
+of all but `down` prints only with `--long`, shows how
 phase runs each host process: `seatbelt (partial: <reason>)` on macOS, or
 `unsandboxed (<reason>)`, such as `unsandboxed (its app declares no
 permissions)`. On macOS the reason is that the sandbox cannot limit the
@@ -2042,6 +2043,29 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   keeper or docker restarted it. `sandbox` says whether phase runs a
   host process under its sandbox, as
   [Sandboxed processes](#sandboxed-processes) describes.
+
+  The text of `mxv status` prints three columns, and `mxv up` and
+  `mxv restart` print the same table:
+
+  ```text
+  app is on triage, with 3 uncommitted or untracked entries.
+  NAME    STATE          ADDRESS
+  worker  exited with 1  -
+  api     running        http://127.0.0.1:22157
+  web     running        https://web.triage.mxv.localhost
+  ```
+
+  `STATE` holds the exit code or the signal, and says `running, not ready`
+  when `ready` is false. A `reason:` line follows a unit whose state or exit
+  code mxv cannot tell. `ADDRESS` shows where a running unit answers: the
+  proxy's URL while the proxy serves the port, or else the unit's own port on
+  `127.0.0.1`. A port of a container has `http://` only when `routes` lists
+  it. A unit that does not run, or that has no port of its own, has no
+  address. The text of `up` and `restart` names a proxy URL on standard error
+  only when no row holds it. For each unit that exited with a problem,
+  `status` prints the `mxv logs` command that reads its log. `--long` and
+  `--fields` print the columns of the JSON, and `--long` also prints the paths
+  of the manifest and of each checkout.
   `--long` adds `log`, `checkout` and `endpoints`. `checkout` is the folder
   of the checkout whose mxv.toml declares the unit, or null for a unit of
   the workspace manifest or of mxv's own services. `endpoints` lists each

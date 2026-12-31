@@ -1,4 +1,6 @@
-Report whether each unit of a workspace is running, exited or stopped
+Report whether each unit of a workspace is running, exited or stopped.
+
+The text prints NAME, STATE and ADDRESS. STATE holds the exit code or the signal that ended a unit, such as `exited with 1`, and says `running, not ready` for a unit that runs and is not ready. ADDRESS is where a running unit answers: the proxy's URL while the proxy serves the port, or else the unit's own port on 127.0.0.1. It is empty for a unit that does not run or has no port of its own. A line above the table names the branch of each checkout and counts its uncommitted entries. With --json, --fields or --long, each row has the columns below, and --long also prints the paths of the manifest and the checkouts.
 
 Usage: mxv status [OPTIONS] [NAME]
 

@@ -1,9 +1,12 @@
 //! What a sync is asked, and what it served, renamed or left out.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use super::routes::{ProxyProblem, Route, Shadowed, ShadowedHost};
+use super::Proxy;
+use super::routes::{ProxyProblem, Route, Shadowed, ShadowedHost, declared, derive_under};
 use crate::name::WorkspaceName;
+use crate::store::Store;
 
 /// What a sync does when Caddy does not run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,34 @@ pub struct Ensured {
     /// How many routes Caddy serves after the call. A Caddy that ran holds
     /// exactly these.
     pub routes: usize,
+}
+
+impl Proxy {
+    /// Returns the URL of each route of `workspace` that the running proxy
+    /// serves, by the route's name. It returns none when Caddy does not
+    /// answer or the records of `store` cannot be read, and it leaves out a
+    /// route whose host label another workspace keeps. It starts nothing and
+    /// takes no lock.
+    #[must_use]
+    pub fn served_urls(
+        &self,
+        store: &Store,
+        workspace: &WorkspaceName,
+    ) -> BTreeMap<String, String> {
+        if !self.answering() {
+            return BTreeMap::new();
+        }
+        let Ok((found, _)) = declared(store, &self.host) else {
+            return BTreeMap::new();
+        };
+        let https = self.url_address();
+        derive_under(found, self.host.proxy_domain())
+            .served
+            .into_iter()
+            .filter(|route| &route.workspace == workspace)
+            .map(|route| (route.name.clone(), route.url(https)))
+            .collect()
+    }
 }
 
 /// What a sync left served.

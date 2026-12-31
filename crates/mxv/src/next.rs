@@ -301,6 +301,19 @@ fn reclaimed(name: &str, usable: bool) -> Next {
     )
 }
 
+/// Returns the step that reads the log of the unit `unit`, which ended with a
+/// problem in the workspace `workspace`.
+pub(crate) fn of_ended(workspace: &str, unit: &str) -> Next {
+    Next::new(
+        format!("Read the log of {unit}"),
+        Recovery::Run(
+            Call::new(&["logs"])
+                .value("workspace", workspace)
+                .value("process", unit),
+        ),
+    )
+}
+
 /// Returns the step of an empty list, which makes a workspace.
 pub(crate) fn of_empty() -> Next {
     Next::new(

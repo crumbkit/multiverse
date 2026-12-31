@@ -16,7 +16,7 @@ use multiverse::{
     WorkspaceLock,
 };
 
-use super::{Context, Started};
+use super::{Context, STARTED_TEXT, Started, StartedRows};
 use crate::admission::{Deadband, Gate};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -48,11 +48,16 @@ impl Interrupted {
 pub(crate) fn finish_interruptible(
     output: Run,
     document: Document<Started>,
-    result: Result<Result<Started, Interrupted>, crumbkit::Error>,
+    result: Result<Result<StartedRows, Interrupted>, crumbkit::Error>,
 ) -> ExitCode {
     match result {
         Ok(Err(interrupted)) => interrupted.finish(),
-        Ok(Ok(rows)) => crumbkit::finish(output, document, Ok::<_, crumbkit::Error>(rows)),
+        Ok(Ok(StartedRows::Document(rows))) => {
+            crumbkit::finish(output, document, Ok::<_, crumbkit::Error>(rows))
+        }
+        Ok(Ok(StartedRows::Text(rows))) => {
+            crumbkit::finish(output, STARTED_TEXT, Ok::<_, crumbkit::Error>(rows))
+        }
         Err(error) => crumbkit::finish(output, document, Err::<Started, _>(error)),
     }
 }

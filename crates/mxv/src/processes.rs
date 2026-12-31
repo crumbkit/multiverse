@@ -20,7 +20,7 @@ use crate::endpoints::StatusRow;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::proxy::{self, Served};
-use crate::rows::{LogLine, PortRow, ProcessRow, StatusSummary};
+use crate::rows::{LogLine, PortRow, ProcessRow, StatusSummary, UnitRow};
 use crate::run_failures::{RunFailure, Start};
 use crate::verbs;
 pub(crate) use building::{Interrupted, finish_interruptible};
@@ -32,7 +32,7 @@ pub(crate) use manifest::{refuse_creating, refuse_unfinished, required_manifest}
 pub(crate) use ports_reset::ports_reset;
 pub(crate) use services::{name_stopped, start_services, warn_left_out};
 pub(crate) use started::task_secret_failure;
-pub(crate) use status::status;
+pub(crate) use status::finish_status;
 pub(crate) use up::{restart, up, wait_for_person};
 
 pub(crate) mod before_builds;
@@ -53,6 +53,20 @@ mod up;
 
 /// The rows and failures that `mxv up` and `mxv restart` print.
 pub(crate) type Started = Batch<ProcessRow, RunFailure>;
+
+/// What a start prints: the rows of its document, or those of its default
+/// text.
+pub(crate) enum StartedRows {
+    /// The rows that `--json`, `--long` and `--fields` print.
+    Document(Started),
+    /// The rows of the default text.
+    Text(Batch<UnitRow, RunFailure>),
+}
+
+/// The document of the default text of `mxv up` and `mxv restart`. mxv prints
+/// it as text alone, so the JSON keeps the schemas of [`UP`] and [`RESTART`].
+const STARTED_TEXT: Document<Batch<UnitRow, RunFailure>> =
+    Document::new("mxv", "up", 1, "The started units, as text.");
 
 /// The document that `mxv up` prints.
 pub(crate) const UP: Document<Started> = Document::new(
@@ -85,7 +99,16 @@ pub(crate) const STATUS: Document<Listing<StatusRow, StatusSummary>> = Document:
     1,
     "Each unit of the workspace's manifest in start order, then each other unit that its run record holds, with its state, and the manifest's error when it does not parse.",
 )
-.when_empty("the workspace has no manifest that declares units, and its run record holds no unit");
+.when_empty(NO_UNITS);
+
+/// The document of the default text of `mxv status`, which mxv prints as text
+/// alone, so the JSON keeps the schema of [`STATUS`].
+const STATUS_TEXT: Document<Listing<UnitRow, String>> =
+    Document::new("mxv", "status", 1, "Each unit of the workspace, as text.").when_empty(NO_UNITS);
+
+/// The note of a status without a unit.
+const NO_UNITS: &str =
+    "the workspace has no manifest that declares units, and its run record holds no unit";
 
 /// The document that `mxv logs` prints.
 pub(crate) const LOGS: Document<Stream<LogLine>> = Document::new(
@@ -119,6 +142,9 @@ pub(crate) struct Context {
     /// Whether the builds start without asking deadband for a place, which
     /// `--now` says.
     now: bool,
+    /// Whether the command prints its default text, whose rows are
+    /// [`UnitRow`]s.
+    text: bool,
     /// The checks and `sign_in`s that a person approved for the workspace.
     approvals: Approvals,
 }
@@ -211,6 +237,7 @@ pub(crate) fn context(
         processes: processes.to_vec(),
         restart: false,
         now: false,
+        text: false,
     })
 }
 

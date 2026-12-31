@@ -735,6 +735,96 @@ fn a_caddy_that_refuses_its_first_load_is_stopped_and_its_answer_is_shown() {
     fake.assert_gone();
 }
 
+/// Returns [`site`] with a unit `worker` that has no address, so a test can
+/// start one unit without the one that the route needs.
+fn site_and_worker() -> String {
+    format!(
+        "{}\n[processes.worker]\nargv = [\"sleep\", \"60\"]\n",
+        site()
+    )
+}
+
+/// Returns the host port that the workspace `name` holds for `web`.
+fn web_port(setup: &Setup, name: &str) -> u64 {
+    let (_, shown) = setup.json(&["show", name]);
+    shown["data"][0]["ports"]["web"].as_u64().unwrap()
+}
+
+#[test]
+fn the_address_of_a_unit_is_its_route_while_the_proxy_serves_it_and_its_own_port_otherwise() {
+    let setup = Setup::new();
+    let _fake = FakeCaddy::new(&setup, false);
+    setup.workspace("triage", &site_and_worker());
+    let route = format!("https://web.triage.mxv.localhost:{}", setup.https_port());
+    let served = format!("mxv serves web at {route}.\n");
+
+    // The table of this start does not hold the unit behind the route.
+    let (exit, table, errors) = setup.text(&["up", "-w", "triage", "worker"]);
+    assert_eq!(exit, 0, "{table}{errors}");
+    assert_eq!(table, "NAME    STATE\nworker  running\n");
+    assert!(errors.contains(&served), "{errors}");
+
+    let (exit, table, errors) = setup.text(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{table}{errors}");
+    let row = format!("web     running  {route}\n");
+    assert!(table.contains(&row), "{table}");
+    assert!(!errors.contains("mxv serves"), "{errors}");
+    let (_, status, _) = setup.text(&["status", "-w", "triage"]);
+    assert!(status.contains(&row), "{status}");
+
+    for flags in [&["--json"][..], &["--long"], &["--fields", "name"]] {
+        let (_, _, errors) = setup.text(&[&["up", "-w", "triage"], flags].concat());
+        assert!(errors.contains(&served), "{flags:?}: {errors}");
+    }
+
+    let (exit, document) = setup.json(&["proxy", "stop"]);
+    assert_eq!(exit, 0, "{document}");
+    let (_, status, _) = setup.text(&["status", "-w", "triage"]);
+    let port = web_port(&setup, "triage");
+    assert!(
+        status.contains(&format!("web     running  http://127.0.0.1:{port}\n")),
+        "{status}"
+    );
+}
+
+#[test]
+fn a_unit_whose_host_label_another_workspace_keeps_has_the_address_of_its_own_port() {
+    let setup = Setup::new();
+    let _fake = FakeCaddy::new(&setup, false);
+    for name in ["my_notes", "my.notes"] {
+        setup.workspace(name, &site());
+        let (exit, table, errors) = setup.text(&["up", "-w", name]);
+        assert_eq!(exit, 0, "{table}{errors}");
+    }
+    let route = format!("https://web.my-notes.mxv.localhost:{}", setup.https_port());
+    let port = web_port(&setup, "my_notes");
+    for (name, address) in [
+        ("my.notes", route),
+        ("my_notes", format!("http://127.0.0.1:{port}")),
+    ] {
+        let (_, status, _) = setup.text(&["status", "-w", name]);
+        assert!(
+            status.contains(&format!("web   running  {address}\n")),
+            "{name}: {status}"
+        );
+    }
+}
+
+#[test]
+fn up_without_caddy_prints_the_units_own_port_as_its_address() {
+    let setup = Setup::new();
+    setup.without_caddy();
+    setup.workspace("triage", &site());
+    let (exit, table, errors) = setup.text(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{table}{errors}");
+    let port = web_port(&setup, "triage");
+    assert_eq!(
+        table,
+        format!("NAME  STATE    ADDRESS\nweb   running  http://127.0.0.1:{port}\n")
+    );
+    assert!(errors.contains("mxv::proxy::caddy_missing"), "{errors}");
+}
+
 #[test]
 fn an_address_that_mxvs_own_silent_caddy_holds_names_the_stop_that_frees_it() {
     let setup = Setup::new();
