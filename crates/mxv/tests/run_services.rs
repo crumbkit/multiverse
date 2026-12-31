@@ -15,6 +15,8 @@
     reason = "a test holds the mxv that it started, so that it can signal it and read what it wrote"
 )]
 
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[path = "support/fake_postgres.rs"]
 mod fake_postgres;
 #[path = "support/grants.rs"]
@@ -91,7 +93,7 @@ impl Setup {
     fn of(repos: &[&str]) -> Self {
         // The sandbox denies the per-user temporary directory, so the
         // test's files lie in the build's target directory.
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let dir = build_dir::test_dir();
         repository(&dir.path().canonicalize().unwrap());
         let setup = Self {
             dir,

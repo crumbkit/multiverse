@@ -9,6 +9,8 @@
     reason = "the tests read the real clock and the files that the code under test writes, listen on a port in place of another program, and start mxv as a child so that they can kill it"
 )]
 
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -49,7 +51,7 @@ impl Setup {
     fn new(manifest: &str) -> Self {
         // The sandbox denies the per-user temporary directory, so the
         // test's files lie in the build's target directory.
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let dir = build_dir::test_dir();
         repository(&dir.path().canonicalize().unwrap());
         let setup = Self {
             dir,

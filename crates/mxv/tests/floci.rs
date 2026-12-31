@@ -22,6 +22,8 @@
     reason = "the workspace also serves the tests of Rustack in services.rs"
 )]
 mod aws_workspace;
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "floci/roles.rs"]
