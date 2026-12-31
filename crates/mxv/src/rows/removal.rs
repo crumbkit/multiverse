@@ -106,7 +106,7 @@ impl fmt::Display for RemovalResult {
             if checkout.stray_commits > 0 {
                 writeln!(
                     formatter,
-                    "mxv {deletes} {} that no branch holds from the checkout {path}.",
+                    "mxv {deletes} {} that only the checkout {path} holds.",
                     commits(checkout.stray_commits)
                 )?;
             }

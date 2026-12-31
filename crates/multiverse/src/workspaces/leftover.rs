@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::concealed_work::sort_concealed;
-use super::plan_removal::Sorted;
+use super::sorted::{Inside, Sorted};
 use super::{Allow, Entry, Workspaces};
 use crate::backend::Backend;
 use crate::disposable::DisposableSet;
@@ -34,7 +34,8 @@ pub(super) enum Leftover {
 impl<B: Backend> Workspaces<B> {
     /// Returns what work the clone of `checkout`, a checkout of
     /// `workspace`, holds that deleting it would lose, in a sentence, or
-    /// `None` when it holds none: a stash, a commit that origin lacks, work
+    /// `None` when it holds none: a stash, a commit that origin lacks, also
+    /// in a submodule wherever its git directory lies, work
     /// that git's status does not show, such as a stash of a submodule, and,
     /// when `tree` is set, an uncommitted change, an untracked path, or an
     /// ignored path outside the checkout's disposable set, such as `.env`,
@@ -66,15 +67,32 @@ impl<B: Backend> Workspaces<B> {
         let mut sorted = Sorted::default();
         let read = if tree {
             self.sort(workspace, checkout, Allow::default(), &mut sorted)
-                .map(drop)
         } else {
             let concealed = self.backend.concealed(&checkout.path, &self.host);
             concealed.map(|found| {
-                sorted = sort_concealed(checkout, &DisposableSet::built_in(), found);
+                let (found, apart) = sort_concealed(checkout, &DisposableSet::built_in(), found);
+                sorted = found;
+                Inside {
+                    disposable: Vec::new(),
+                    apart,
+                    unread: false,
+                }
             })
         };
-        if read.is_err() {
+        let Ok(Inside {
+            disposable: _,
+            apart,
+            unread: false,
+        }) = read
+        else {
             return unknown();
+        };
+        if !apart.is_empty() {
+            let paths: Vec<String> = apart.into_iter().map(|work| work.path).collect();
+            return Some(format!(
+                "the clone holds commits that origin does not in its submodules: {}",
+                each_in_quotes(&paths, ", ")
+            ));
         }
         if !sorted.changes.is_empty() {
             return Some(format!(

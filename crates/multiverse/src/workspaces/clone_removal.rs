@@ -1,13 +1,12 @@
 //! Plans the removal of a clone from what it holds that no other repository
 //! holds.
 
-use std::mem;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use super::leftover::Leftover;
-use super::plan_removal::Sorted;
 use super::removal::count;
+use super::sorted::{Inside, Sorted};
 use super::{
     Allow, BranchFate, CheckoutRemoval, Entry, Fate, RemovalKind, RemovalPlan, Workspaces,
 };
@@ -142,9 +141,12 @@ impl<B: Backend> Workspaces<B> {
                 Leftover::Absent | Leftover::Finished(_) | Leftover::Kept(_) => {}
             }
         }
-        planned.disposable = self.sort(workspace, checkout, allow, sorted)?;
-        let unread = mem::take(&mut sorted.unread);
-        let apart = mem::take(&mut sorted.apart);
+        let Inside {
+            disposable,
+            apart,
+            unread,
+        } = self.sort(workspace, checkout, allow, sorted)?;
+        planned.disposable = disposable;
         let stashes = self.backend.stashes(&checkout.path)?;
         if !stashes.is_empty() && !allow.discard_changes {
             return refused(CloneRefusal::Stashed {

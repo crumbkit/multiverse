@@ -50,6 +50,7 @@ mod removal;
 mod remove;
 mod repo;
 mod resume;
+mod sorted;
 mod source;
 mod start;
 #[cfg(test)]

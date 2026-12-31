@@ -4,8 +4,8 @@
 
 use std::mem;
 
-use super::plan_removal::Sorted;
 use super::removal::count;
+use super::sorted::Sorted;
 use super::{Allow, RemovalPlan, Workspaces};
 use crate::archive::Unkeepable;
 use crate::backend::{Backend, Concealed, SubmoduleWork};
@@ -53,15 +53,17 @@ pub(super) fn count_apart(apart: &[SubmoduleWork]) -> u32 {
 /// checkout, by its path from the checkout, such as
 /// `library/node_modules/`. Everything else is a change, the stash entries of
 /// the submodules first. The status already shows a repository that git does not
-/// track, and a refusal of its own names the commits of a submodule.
+/// track. It also returns the submodules that hold commits which
+/// [`Backend::unpushed_commits`] leaves out, for which the caller has an answer
+/// of its own.
 pub(super) fn sort_concealed(
     checkout: &Checkout,
     set: &DisposableSet,
     mut found: Concealed,
-) -> Sorted {
+) -> (Sorted, Vec<SubmoduleWork>) {
     let mut sorted = Sorted::default();
     found.nested.clear();
-    let (mut stashes, mut changes) = (Vec::new(), Vec::new());
+    let (mut stashes, mut changes, mut apart) = (Vec::new(), Vec::new(), Vec::new());
     for work in mem::take(&mut found.submodules) {
         let path = &work.path;
         let shown = work.changes.changed.iter();
@@ -70,12 +72,15 @@ pub(super) fn sort_concealed(
             sorted.add_ignored(checkout, set, &format!("{path}/{ignored}"));
         }
         stashes.extend(stashed(&format!("the submodule {path}"), &work));
+        apart.extend(Some(work).filter(SubmoduleWork::holds_apart));
     }
     for work in mem::take(&mut found.orphaned) {
         let named = format!("the submodule {}, whose files are gone,", work.path);
         stashes.extend(stashed(&named, &work));
+        apart.extend(Some(work).filter(SubmoduleWork::holds_apart));
     }
     let named = |change: String| format!("{}: {change}", checkout.name);
+    sorted.stashes = stashes.len();
     let first = stashes.into_iter().chain(changes);
     sorted.changes.extend(first.map(named));
     let mut rest = Unkeepable::default();
@@ -83,7 +88,7 @@ pub(super) fn sort_concealed(
     sorted
         .changes
         .extend(rest.items.iter().map(ToString::to_string));
-    sorted
+    (sorted, apart)
 }
 
 impl<B: Backend> Workspaces<B> {
@@ -99,11 +104,12 @@ impl<B: Backend> Workspaces<B> {
         self.plan_with(name, allow, true)
     }
 
-    /// Returns the submodules of `checkout` that hold commits which
-    /// [`Backend::unpushed_commits`] leaves out and, unless `allow` permits
-    /// discarding changes, what git's status does not show in the checkout. It
-    /// reads neither when `for_archive` is set.
-    pub(super) fn inside(
+    /// Returns what git's status does not show in `checkout`, for
+    /// [`sort_concealed`]. When `allow` permits discarding changes, it returns
+    /// only the submodules that hold commits which
+    /// [`Backend::unpushed_commits`] leaves out. It reads nothing when
+    /// `for_archive` is set.
+    pub(super) fn read_inside(
         &self,
         checkout: &Checkout,
         allow: Allow,
@@ -117,8 +123,6 @@ impl<B: Backend> Workspaces<B> {
             return Ok((apart, None));
         }
         let concealed = self.backend.concealed(&checkout.path, &self.host)?;
-        let submodules = concealed.submodules.iter().chain(&concealed.orphaned);
-        let apart = submodules.filter(|work| work.holds_apart());
-        Ok((apart.cloned().collect(), Some(concealed)))
+        Ok((Vec::new(), Some(concealed)))
     }
 }

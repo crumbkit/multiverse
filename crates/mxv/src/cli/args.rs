@@ -158,7 +158,7 @@ pub(crate) struct RemoveArgs {
     #[arg(long)]
     pub(crate) delete_volumes: bool,
 
-    /// Delete branches with unmerged commits, commits on a detached HEAD, and a clone's commits that origin does not hold
+    /// Delete branches with unmerged commits, commits on a detached HEAD, a clone's commits that origin does not hold, and such commits in the submodules of a worktree
     #[arg(long)]
     pub(crate) delete_unmerged: bool,
 

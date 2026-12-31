@@ -935,14 +935,15 @@ multiverse/src/workspaces/concealed_work.rs | item | 2 | submodule
 multiverse/src/workspaces/concealed_work.rs | item | 1 | work.path
 multiverse/src/workspaces/disposable_set.rs | system | 4 | error
 multiverse/src/workspaces/existing.rs | value | 1 | default
-multiverse/src/workspaces/plan_removal.rs | item | 2 | checkout.name
+multiverse/src/workspaces/plan_removal.rs | item | 1 | checkout.name
 multiverse/src/workspaces/plan_removal.rs | words | 1 | error
 multiverse/src/workspaces/plan_removal.rs | item | 1 | item
 multiverse/src/workspaces/plan_removal.rs | words | 1 | named(&held)
-multiverse/src/workspaces/plan_removal.rs | item | 1 | path
 multiverse/src/workspaces/remove.rs | name | 2 | name
 multiverse/src/workspaces/remove.rs | value | 1 | suffix
 multiverse/src/workspaces/repo.rs | words | 1 | text
+multiverse/src/workspaces/sorted.rs | item | 1 | checkout.name
+multiverse/src/workspaces/sorted.rs | item | 1 | path
 multiverse/src/workspaces/start.rs | value | 1 | default
 mxv/src/admission.rs | words | 1 | line
 mxv/src/admission.rs | words | 1 | now_goes

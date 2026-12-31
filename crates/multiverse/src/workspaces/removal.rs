@@ -31,8 +31,9 @@ pub struct CheckoutRemoval {
 
 impl CheckoutRemoval {
     /// Returns the number of commits that the removal loses: for a
-    /// worktree, those that its `HEAD` holds and no branch holds, and for
-    /// a clone, those that `origin` does not hold.
+    /// worktree, those that its `HEAD` holds and no branch holds and those of
+    /// its submodules that no remote branch holds, and for a clone, those that
+    /// `origin` does not hold.
     #[must_use]
     pub fn lost_commits(&self) -> u32 {
         match &self.kind {
@@ -146,8 +147,9 @@ pub struct Allow {
     /// [`DISPOSABLE`]: crate::DISPOSABLE
     pub discard_changes: bool,
     /// Allows deleting commits that are on no other branch: an unmerged
-    /// branch, and commits on a detached `HEAD`, as
-    /// `mxv remove --delete-unmerged` does.
+    /// branch, commits on a detached `HEAD`, the commits of a clone that
+    /// `origin` does not hold, and such commits in the submodules of a clone
+    /// or of a worktree, as `mxv remove --delete-unmerged` does.
     pub delete_unmerged: bool,
 }
 

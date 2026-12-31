@@ -25,7 +25,7 @@ Options:
           Delete the workspace's docker volumes and the data in them
 
       --delete-unmerged
-          Delete branches with unmerged commits, commits on a detached HEAD, and a clone's commits that origin does not hold
+          Delete branches with unmerged commits, commits on a detached HEAD, a clone's commits that origin does not hold, and such commits in the submodules of a worktree
 
       --dry-run
           Report what the command would change, and change nothing
