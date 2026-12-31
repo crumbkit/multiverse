@@ -4103,23 +4103,58 @@ is never followed. It refuses, and changes nothing, in these cases:
   branch's reflog, was given up on purpose, and does not count. A detached
   commit whose patch matches a commit that the origin or a local branch
   holds, such as one that was cherry-picked onto the branch, does not count
-  either. A tag counts as pushed only while a remote branch holds its commit. Each submodule is
+  either. In a partial clone that lacks the contents of a commit, git cannot
+  compare the patches, so such a cherry-picked commit can count as unpushed.
+  A tag counts as pushed only while a remote branch holds its commit. Each submodule is
   counted the same way, wherever its git directory lies in the checkout and also
   after `git submodule deinit`, because its commits are deleted with the clone.
   The commits in a submodule of a worktree are refused in the same way. `--force`
-  alone deletes none of these commits. A clone with a submodule that git cannot read is
-  refused under `--force` in the same way, because mxv cannot tell which commits
-  the submodule holds. The refusal is
+  alone deletes none of these commits. A clone or a worktree with a submodule that mxv cannot
+  read is refused under `--force` in the same way, because mxv cannot tell which
+  commits the submodule holds. mxv reads no submodule whose path is not UTF-8,
+  and none that lies more than 8 levels deep in other submodules. The refusal is
   `mxv::checkout::unpushed_commits`, and `--delete-unmerged` deletes the
-  commits with the checkout. A dry run, the question and the result then name the
+  commits with the checkout. A dry run, the question and the result then say how
+  many commits of the checkout, of each such submodule and of each repository
+  inside it go, and a warning names the
   commits of a submodule whose git directory lies outside the clone's
-  `.git/modules`, or that belongs to a worktree, in a warning. In the JSON
-  document of the refusal, `commits` is the number of commits, and 0 when only a
-  submodule that git cannot read stops the removal. `worktrees` lists the linked
-  worktrees that have such a commit checked out, and `unread_submodule` is `true`
-  when git cannot read a submodule. Each of these two is left out when it does
+  `.git/modules`, or that belongs to a worktree. In the JSON
+  document of the refusal, `commits` is the number of all these commits, and 0 when only
+  something that mxv cannot read stops the removal. `worktrees` lists the linked
+  worktrees that have such a commit checked out, `unread_submodule` is `true`
+  when mxv cannot read a submodule, and `unread_repository` is `true` when it
+  cannot read a repository that git does not track, or a folder that can hold one.
+  Each of these three is left out when it does
   not apply. `fetched_ago` is the age of the mirror's last fetch, and is left out
   when mxv knows of none.
+- A checkout, a clone or a worktree, holds a git repository that git does not
+  track, with commits that no remote of that repository holds. It also happens
+  when you add a submodule on one branch, commit in it, and switch to a branch
+  that has no such submodule. The refusal is `mxv::checkout::unpushed_commits`
+  too, and names each commit and the repository's folder. mxv finds such a
+  repository in each untracked folder and in each ignored one outside the
+  disposable set, at any depth, a bare one included, and also inside a
+  submodule or another such repository. In a disposable folder, such as
+  `node_modules/`, `--force` is enough. In a worktree that has lost its `.git`
+  file, and in an unfinished clone that git cannot read, mxv searches every
+  folder, a disposable one too, and also counts the commits of the checkout's
+  submodules. A commit counts as held when a remote branch of any remote of the
+  repository holds it, as the repository last fetched or pushed it, because mxv
+  contacts none of its remotes. A remote whose address is a folder of the
+  workspace holds no commit, because it is deleted too, and every commit of a
+  repository without a remote counts. A push address that is one word and names
+  nothing, such as `no_push`, changes nothing about its remote. A remote that
+  git reaches through a helper program which mxv does not know, such as
+  `gcrypt::`, holds no commit. mxv ignores replacement references and grafts
+  when it counts, also in the checkout itself. A linked worktree of a
+  repository elsewhere counts nothing, because that repository keeps its
+  branches. mxv does not name a commit that only the detached `HEAD` of such a
+  worktree holds, and that commit has no reference once git prunes the
+  worktree. When git cannot read such a repository, a partial clone that lacks
+  a commit included, or mxv cannot read a folder or stops at one that is more
+  than 100 folders deep, the removal needs both `--force` and
+  `--delete-unmerged`. `git status` does not name a folder that holds nothing
+  but a `.git` that git cannot read, so for such a folder `--force` is enough.
 - A clone holds stash entries. The refusal is `mxv::checkout::stashes`, and
   `--force` deletes them with the clone. The prompt says how many stash
   entries the removal deletes.
@@ -4165,7 +4200,8 @@ unmerged and is kept.
 With `--force`, mxv does not look for work that `git status` does not show, and
 deletes it with the checkout. With `--delete-unmerged` too, it removes a
 checkout with a submodule that git cannot read, such as one whose `.git` file
-names a missing directory, and a warning says so. The dry run, the question and each step of a
+names a missing directory, or with a repository or a folder that it cannot read,
+and a warning says so. The dry run, the question and each step of a
 removal with `--force` name the kinds of such work. A removal also deletes the
 workspace manifest, which a person may have written, the service data, and the
 secrets that mxv saved for the workspace in the login Keychain. The dry run,
@@ -4179,7 +4215,7 @@ the git commands that mxv runs for its own work. The settings of `git -c`,
 `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, do. Those commands ask no file
 system monitor (`core.fsmonitor`) which files changed, and read them all.
 
-When uncommitted changes, ignored files, commits that origin lacks or stash
+When uncommitted changes, ignored files, commits that no remote holds or stash
 entries stop a removal, and `mxv archive` would keep all of them without a
 question, the first step is `mxv archive --workspace NAME`, and the message says
 so. When that archive would delete browser-test output that `mxv.toml` declares
@@ -4245,10 +4281,11 @@ can run again:
   `.git` file still in place, is checked again as any checkout is. A
   tracked file that git had already deleted counts as a change, as git
   counts it, so the next removal needs `--force`.
-- A worktree whose `.git` file git had already deleted cannot be read by
-  git, so mxv cannot tell what is left in it. Without `--force`, the
-  removal refuses with `mxv::workspace::dirty`, which says so. With
-  `--force`, mxv deletes what is left by file descriptor and runs
+- A worktree whose `.git` file git had already deleted cannot be read by git,
+  so mxv cannot tell what is left in it. Without `--force`, the removal refuses
+  with `mxv::workspace::dirty`, which says so. With `--force`, and with
+  `--delete-unmerged` when a submodule or a repository inside it holds commits
+  that no remote holds, mxv deletes what is left by file descriptor and runs
   `git worktree prune`, which drops the repository's entry for it.
 
 mxv deletes the run files, the docker volumes and the service data after
@@ -4536,7 +4573,11 @@ only the listed items. These refuse:
 - The workspace's directory holds a file that mxv cannot copy, such as a
   socket.
 - A checkout holds a git repository that it does not track. A commit would
-  store that repository as a commit id without its files.
+  store that repository as a commit id without its files. The failure names each
+  commit of the repository that no remote of it holds, and `mxv archive --force`
+  records them with what it deletes.
+- A checkout holds a submodule, a repository or a folder that mxv cannot read, so
+  mxv cannot tell which commits it holds.
 - An initialised submodule holds changes, ignored files outside the built-in
   disposable set, stashes or commits that no remote holds.
 - A file marked skip-worktree or assume-unchanged, in the checkout or in a

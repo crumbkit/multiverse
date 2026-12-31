@@ -1045,12 +1045,142 @@ fn a_removal_of_an_unfinished_clone_asks_for_leave_for_the_commits_of_its_submod
         };
         assert_eq!(commits, 1);
         assert!(
-            held[0].ends_with(" in refs/heads/draft of the submodule sub"),
+            held[0].texts()[0].ends_with(" in refs/heads/draft of the submodule sub"),
             "{held:?}"
         );
     }
     let allowed = plan(false, true);
     assert!(matches!(allowed, RemovalPlan::Ready(_)), "{allowed:?}");
+}
+
+#[test]
+fn the_same_add_refuses_to_delete_a_clone_with_a_commit_in_a_repository_that_git_does_not_track() {
+    // The second clone is finished, and the merged manifest fails.
+    for finished in [false, true] {
+        let setup = setup();
+        let path = stopped_add(&setup);
+        cloned_at(&setup, &path);
+        let origin = setup.web.origin.to_str().unwrap();
+        git(&path, &["clone", "--quiet", origin, "sub"]);
+        commit_on_draft(&path.join("sub"));
+        if finished {
+            git(&path, &["switch", "--quiet", "-c", "triage"]);
+        }
+        let reason = kept_by_the_same_add(&setup, finished.then_some(BROKEN));
+        assert!(
+            reason.contains(
+                r#"commits that no remote holds in repositories that git does not track: "sub""#
+            ),
+            "{finished}: {reason}"
+        );
+        git(
+            &path.join("sub"),
+            &["rev-parse", "--verify", "refs/heads/draft"],
+        );
+    }
+}
+
+#[test]
+fn the_same_add_refuses_to_delete_a_clone_with_an_untracked_repository_that_git_cannot_read() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap();
+    git(&path, &["clone", "--quiet", origin, "sub"]);
+    write(path.join("sub/draft.txt"), "mine\n");
+    fs::rename(path.join("sub/.git/HEAD"), path.join("sub/.git/HEAD.aside")).unwrap();
+    let reason = kept_by_the_same_add(&setup, None);
+    assert!(reason.contains("mxv cannot tell"), "{reason}");
+}
+
+#[test]
+fn a_removal_of_an_unfinished_clone_asks_for_leave_for_the_commits_of_an_untracked_repository() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap();
+    git(&path, &["clone", "--quiet", origin, "sub"]);
+    commit_on_draft(&path.join("sub"));
+    let plan = |delete_unmerged| {
+        let allow = Allow {
+            discard_changes: true,
+            delete_unmerged,
+        };
+        setup
+            .workspaces
+            .plan_removal(&name("triage"), allow)
+            .unwrap()
+    };
+    let refused = plan(false);
+    assert!(
+        matches!(refused, RemovalPlan::Unpushed { commits: 1, .. }),
+        "{refused:?}"
+    );
+    let allowed = plan(true);
+    assert!(matches!(allowed, RemovalPlan::Ready(_)), "{allowed:?}");
+}
+
+#[test]
+fn a_clone_that_git_cannot_read_needs_leave_for_a_commit_in_a_repository_inside_it() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap();
+    git(&path, &["clone", "--quiet", origin, "sub"]);
+    commit_on_draft(&path.join("sub"));
+    fs::rename(path.join(".git/HEAD"), path.join(".git/HEAD.aside")).unwrap();
+    for (delete_unmerged, ready) in [(false, false), (true, true)] {
+        let allow = Allow {
+            discard_changes: true,
+            delete_unmerged,
+        };
+        let planned = setup
+            .workspaces
+            .plan_removal(&name("triage"), allow)
+            .unwrap();
+        if ready {
+            assert!(matches!(planned, RemovalPlan::Ready(_)), "{planned:?}");
+        } else {
+            assert!(
+                matches!(planned, RemovalPlan::Unpushed { commits: 1, .. }),
+                "{planned:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_clone_that_git_cannot_read_needs_leave_for_a_commit_in_its_submodule() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap();
+    let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    git(&path, &[&local[..], &["add", origin, "sub"]].concat());
+    commit_on_draft(&path.join("sub"));
+    fs::rename(path.join(".git/HEAD"), path.join(".git/HEAD.aside")).unwrap();
+    let plan = |delete_unmerged| {
+        let allow = Allow {
+            discard_changes: true,
+            delete_unmerged,
+        };
+        setup
+            .workspaces
+            .plan_removal(&name("triage"), allow)
+            .unwrap()
+    };
+    let refused = plan(false);
+    let RemovalPlan::Unpushed { commits, held, .. } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!((*commits, held.len()), (1, 1));
+    assert_eq!((held[0].path.as_str(), held[0].gone), ("sub", false));
+    let allowed = plan(true);
+    let RemovalPlan::Ready(removal) = &allowed else {
+        panic!("{allowed:?}");
+    };
+    let named = |warning: &String| warning.contains("of the submodule sub");
+    assert!(removal.warnings.iter().any(named), "{removal:?}");
 }
 
 #[test]

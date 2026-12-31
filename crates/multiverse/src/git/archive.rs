@@ -6,10 +6,10 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-use super::unpushed::stash_tip;
+use super::unpushed::{Upstream, stash_tip};
 use super::{
-    CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, detached, lines, origin_refs, run,
-    run_in_holder, run_in_mirror, run_ok, run_with_input, trimmed,
+    CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, Reads, detached, lines, origin_refs, run,
+    run_in_holder, run_in_mirror, run_ok, run_unswayed, trimmed,
 };
 use crate::backend::{RefHolder, StashEntry};
 use crate::error::Error;
@@ -169,6 +169,7 @@ pub(super) fn orphans(
     let mut held: Vec<String> = vec!["--not".to_owned(), "HEAD".to_owned()];
     held.extend(kept.iter().cloned());
     let mut found = Vec::new();
+    let reads = Reads::found_from(checkout);
     if !shared {
         // Every reference counts except the copies of other repositories'
         // branches. A stash, a branch, a tag and a per-worktree reference
@@ -189,15 +190,15 @@ pub(super) fn orphans(
             origin_refs(host),
             "--".to_owned(),
         ]);
-        found.extend(lines(&run_ok(checkout, &args, "rev-list", LOCAL_DEADLINE)?));
+        found.extend(lines(&reads.run_ok(&args, "rev-list")?));
     }
-    let detached = detached::detached_commits(checkout, host)?;
+    let detached = detached::detached_commits(reads, Upstream::Origin(host))?;
     if !detached.is_empty() {
         let mut args: Vec<String> = vec!["rev-list".to_owned(), "--ignore-missing".to_owned()];
         args.extend(detached.iter().cloned());
         args.extend(held.iter().cloned());
         args.push("--".to_owned());
-        let unreached = lines(&run_ok(checkout, &args, "rev-list", LOCAL_DEADLINE)?);
+        let unreached = lines(&reads.run_ok(&args, "rev-list")?);
         for commit in detached {
             if unreached.contains(&commit) && !found.contains(&commit) {
                 found.push(commit);
@@ -216,16 +217,12 @@ pub(super) fn orphans(
             input.push_str(commit);
             input.push_str("^@\n");
         }
-        found = lines(
-            &run_with_input(
-                checkout,
-                ["rev-list", "--stdin"],
-                input.into_bytes(),
-                "rev-list",
-                LOCAL_DEADLINE,
-            )?
-            .ok("rev-list", checkout)?,
-        );
+        found = lines(&run_unswayed(
+            RefHolder::Repository(checkout),
+            ["rev-list", "--stdin"],
+            Some(input.into_bytes()),
+            "rev-list",
+        )?);
     }
     found.sort_unstable();
     Ok(found)
@@ -319,19 +316,15 @@ pub(super) fn local_only_commits(
     host: &Host,
 ) -> Result<Vec<String>, Error> {
     let origin = origin_refs(host);
-    let listed = run_ok(
-        dir,
-        [
-            "rev-list",
-            revision,
-            "--not",
-            "--remotes=origin",
-            &origin,
-            "--",
-        ],
+    let args = [
         "rev-list",
-        LOCAL_DEADLINE,
-    )?;
+        revision,
+        "--not",
+        "--remotes=origin",
+        &origin,
+        "--",
+    ];
+    let listed = Reads::found_from(dir).run_ok(&args, "rev-list")?;
     Ok(lines(&listed))
 }
 

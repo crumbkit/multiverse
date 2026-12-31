@@ -47,6 +47,13 @@ pub(super) fn count_apart(apart: &[SubmoduleWork]) -> u32 {
         .fold(0_u32, |sum, work| sum.saturating_add(count(&work.commits)))
 }
 
+/// Returns the submodules of `found` that hold commits which
+/// [`Backend::unpushed_commits`] leaves out.
+pub(super) fn apart_of(found: Concealed) -> Vec<SubmoduleWork> {
+    let works = found.submodules.into_iter().chain(found.orphaned);
+    works.filter(SubmoduleWork::holds_apart).collect()
+}
+
 /// Returns the work of `checkout`, whose directory exists, that
 /// [`Backend::concealed`] finds and the checkout's own status does not
 /// show. An ignored path of a submodule is sorted by `set` like one of the
@@ -106,23 +113,23 @@ impl<B: Backend> Workspaces<B> {
 
     /// Returns what git's status does not show in `checkout`, for
     /// [`sort_concealed`]. When `allow` permits discarding changes, it returns
-    /// only the submodules that hold commits which
-    /// [`Backend::unpushed_commits`] leaves out. It reads nothing when
-    /// `for_archive` is set.
+    /// only what
+    /// [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
+    /// reads. It reads nothing when `for_archive` is set.
     pub(super) fn read_inside(
         &self,
         checkout: &Checkout,
         allow: Allow,
         for_archive: bool,
-    ) -> Result<(Vec<SubmoduleWork>, Option<Concealed>), Error> {
+    ) -> Result<Option<Concealed>, Error> {
         if for_archive {
-            return Ok((Vec::new(), None));
+            return Ok(None);
         }
         if allow.discard_changes {
             let apart = self.backend.apart_commits(&checkout.path, &self.host)?;
-            return Ok((apart, None));
+            return Ok(Some(apart));
         }
         let concealed = self.backend.concealed(&checkout.path, &self.host)?;
-        Ok((Vec::new(), Some(concealed)))
+        Ok(Some(concealed))
     }
 }

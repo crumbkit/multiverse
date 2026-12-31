@@ -79,9 +79,10 @@ pub use crate::archive::{
     path_is_free,
 };
 pub use crate::backend::{
-    Backend, Changes, Concealed, FindsRewritten, Head, Hidden, INITIALIZING, KnowsOrigin,
-    LargeFile, LinkedWorktree, Listed, ListsCheckouts, LocalNames, Operation, OriginHeads, Paused,
-    RefHolder, Repository, Rewritten, SkipsSubmodules, StashEntry, SubmoduleWork, WipCommits,
+    Backend, Changes, Concealed, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits, Hidden,
+    INITIALIZING, KnowsOrigin, LargeFile, LinkedWorktree, Listed, ListsCheckouts, LocalNames,
+    Operation, OriginHeads, OwnSubmodules, Paused, RefHolder, Repositories, Repository,
+    RepositorySearch, Rewritten, SkipsSubmodules, StashEntry, SubmoduleWork, Unread, WipCommits,
     WipTrees,
 };
 pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
@@ -182,9 +183,10 @@ pub use crate::template::{
     Found as FoundTemplate, TEMPLATE_TABLE, Template, find as find_template,
 };
 pub use crate::workspaces::{
-    AddOutcome, Allow, BranchFate, CheckoutRemoval, CommittedFile, CommittedRepos, CreateOptions,
-    DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome,
-    RemovalPlan, Repo, RepoSource, Start, StartRefusal, StartRefused, Workspaces, folder_name,
+    AddOutcome, Allow, ApartCommits, BranchFate, CheckoutRemoval, CommittedFile, CommittedRepos,
+    CreateOptions, DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalKind,
+    RemovalOutcome, RemovalPlan, Repo, RepoSource, Start, StartRefusal, StartRefused, Workspaces,
+    folder_name,
 };
 pub use phase;
 #[cfg(test)]

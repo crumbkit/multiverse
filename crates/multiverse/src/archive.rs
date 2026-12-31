@@ -50,7 +50,7 @@ pub use admit::{
     ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, DeclaredPaths, EarlierArchive,
     FileStatus, TestOutput, Uncommitted, Unkeepable, Unkept, UnkeptKind,
 };
-pub(crate) use admit::{named, stops_working};
+pub(crate) use admit::{first_few, named, stops_working};
 pub use expiry::Held;
 pub(crate) use expiry::held;
 pub(crate) use host_files::Hook;

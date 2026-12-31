@@ -1,4 +1,4 @@
-use multiverse::printable;
+use multiverse::{in_quotes, printable};
 
 use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, leaves_out, words};
 use crate::question::results_tests::check_text;
@@ -36,6 +36,7 @@ fn removal(fate: BranchState, planned: bool) -> RemovalResult {
             branch_fate: fate,
             unmerged_commits: Some(1),
             stray_commits: 1,
+            lost: vec![format!("1 commit of the checkout {}", in_quotes(NAME))],
             stashes: 1,
         }],
         force: true,
@@ -74,11 +75,7 @@ fn a_removal_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
                 "{text}"
             );
             assert!(text.contains("login Keychain"), "{text}");
-            // A branch of a submodule can hold such a commit.
-            assert!(
-                text.contains(" 1 commit that only the checkout \""),
-                "{text}"
-            );
+            assert!(text.contains(" 1 commit of the checkout \""), "{text}");
             assert_eq!(text.contains("skip-worktree"), planned, "{text}");
         }
     }

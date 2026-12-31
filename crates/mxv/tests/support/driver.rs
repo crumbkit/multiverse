@@ -221,6 +221,13 @@ impl Setup {
     /// Answers yes to `mxv` with `args` in a terminal, once it asks, and
     /// returns the exit code and the document.
     pub(crate) fn answered(&self, args: &[&str]) -> (i32, Value) {
+        let (_, code, document) = self.asked(args);
+        (code, document)
+    }
+
+    /// Does as [`Setup::answered`] does, and also returns what the terminal
+    /// showed up to the end of the question.
+    pub(crate) fn asked(&self, args: &[&str]) -> (String, i32, Value) {
         let words: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_mxv"))
             .chain(args.iter().copied())
             .chain(["--json"])
@@ -249,7 +256,8 @@ impl Setup {
         stdout.read_to_string(&mut rest).unwrap();
         drop(stdin);
         let code = child.wait().unwrap().code().unwrap();
-        (code, document(&args.join(" "), &rest))
+        let question = String::from_utf8(shown).unwrap();
+        (question, code, document(&args.join(" "), &rest))
     }
 
     /// Takes `step`, whose repair the test has made, with `values` in place

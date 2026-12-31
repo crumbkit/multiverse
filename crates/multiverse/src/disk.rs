@@ -42,6 +42,7 @@ use crate::store;
 use crate::workspaces::{Entry, Workspaces};
 
 mod clean;
+mod repositories;
 pub(crate) mod service_data;
 #[cfg(test)]
 mod tests;
@@ -50,7 +51,8 @@ mod volume;
 mod walk;
 
 pub use clean::{Cleaned, FailedPath};
-pub(crate) use tree::keep_reason;
+pub(crate) use repositories::{FoundRepository, on_disk, repositories};
+pub(crate) use tree::{MOST_DEPTH, keep_reason};
 use walk::{Walk, git_dir, walk};
 pub(crate) use walk::{freeable, links};
 

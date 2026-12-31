@@ -26,6 +26,7 @@ pub(crate) mod steps;
 mod tests;
 mod texts;
 pub(crate) mod unfinished;
+mod unpushed;
 
 pub(crate) use codes::CODES;
 pub use codes::{
@@ -53,7 +54,7 @@ pub use codes::{
 };
 pub(crate) use recovery::GIT;
 pub(crate) use removal::{RemoveFlags, volumes_kept};
-pub(crate) use texts::Unpushed;
+pub(crate) use unpushed::Unpushed;
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line

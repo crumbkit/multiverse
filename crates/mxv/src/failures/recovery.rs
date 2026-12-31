@@ -53,21 +53,6 @@ pub(super) fn stray(path: &Path, gone: bool) -> String {
     format!("keep the commits on a branch with {switch}")
 }
 
-/// Returns the repair of a removal that commits which origin does not hold
-/// stop in the checkout at `path`. `unread` says whether git cannot read a
-/// submodule of it.
-pub(super) fn unpushed(path: &Path, unread: bool) -> String {
-    let push = git_in(path, &[&"push", &"origin", &"HEAD"], "", "push origin HEAD");
-    let repair = if unread {
-        "repair or move out the submodule that git cannot read; "
-    } else {
-        ""
-    };
-    format!(
-        "push each branch that holds such a commit, in the submodule when a submodule holds it, the one that is checked out with {push}, after you give the commits of a detached HEAD, of a linked worktree and of any other reference a branch; {repair}a tag is cleared only by a later workspace of the repository, and a note never"
-    )
-}
-
 /// Returns the repair of a removal that stash entries of the clone at `path`
 /// stop.
 pub(super) fn stashed(path: &Path) -> String {

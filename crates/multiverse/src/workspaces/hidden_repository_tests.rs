@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use super::clone_tests::{FORCE, NOTHING, Setup, created, plan, removed, setup};
 use super::hidden_work_tests::{
     EVERYTHING, WORKSPACE, refusal, refusal_of_hidden, removed_plan_is_ready, removed_with_force,
-    stash_in, with_library,
+    stash_in, texts, with_library,
 };
-use crate::backend::Backend as _;
+use crate::backend::{Backend as _, Unread};
 use crate::disposable::PathGlob;
 use crate::git::{Git, with_env};
 use crate::record::WorkspaceKind;
@@ -53,7 +53,7 @@ fn unpushed_refusal(setup: &Setup, allow: Allow) -> (u32, Vec<String>, bool) {
     else {
         panic!("{refused:?}");
     };
-    (commits, worktrees, unread)
+    (commits, worktrees, unread == [Unread::Submodule])
 }
 
 /// Checks that a removal with `--force` alone is refused, because git cannot
@@ -74,6 +74,7 @@ fn holders(setup: &Setup, allow: Allow) -> Vec<String> {
     let RemovalPlan::Unpushed { commits, held, .. } = refused else {
         panic!("{refused:?}");
     };
+    let held = texts(&held);
     assert_eq!(usize::try_from(commits).unwrap(), held.len(), "{held:?}");
     held.iter()
         .map(|held| {
@@ -451,7 +452,7 @@ fn a_repository_below_a_submodule_with_its_own_git_directory_refuses_the_removal
     refused_until_commits_may_go(
         &setup,
         &checkout,
-        &format!("refs/heads/draft of the submodule {name}"),
+        &format!("refs/heads/draft of the submodule {name}, whose files are gone"),
     );
 }
 
@@ -529,7 +530,7 @@ fn a_commit_in_a_submodule_of_a_worktree_needs_leave_of_its_own() {
         };
         assert_eq!(commits, 1);
         let holder = " in refs/heads/draft of the submodule library";
-        assert!(held[0].ends_with(holder), "{held:?}");
+        assert!(texts(&held)[0].ends_with(holder), "{held:?}");
     }
     let removal = removed(&setup, name, EVERYTHING);
     assert_eq!(removal.checkouts[0].lost_commits(), 1);

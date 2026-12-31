@@ -22,7 +22,7 @@ use std::thread::LocalKey;
 
 use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
-use multiverse::{FileStatus, Operation, UnkeptKind};
+use multiverse::{FileStatus, Operation, UnkeptKind, Unread};
 
 use super::steps_tests::{code_of, every, split};
 use crate::archive::ArchiveFailure;
@@ -284,6 +284,20 @@ const SAFE: &[Safe] = &[
         "git -C * push origin HEAD",
         "it sends commits, and git refuses it when origin's branch holds other ones",
     ),
+    Safe {
+        places: WORDS,
+        line: "git -C * push * * [*] [*]",
+        beside: &["push the commits of ", "push each branch that holds"],
+        never: &[],
+        _why: "it sends the commits of the branches that it names, and mxv leaves a placeholder in place of a name that git would read as an option or push by force",
+    },
+    Safe {
+        places: WORDS,
+        line: "git -C * branch * *",
+        beside: &["keep each commit that no branch holds on a branch"],
+        never: &[],
+        _why: "it makes a branch at a commit, and git refuses a name that is taken",
+    },
     safe(
         WORDS,
         "git push origin *",
@@ -1046,7 +1060,16 @@ fn kinds() -> Vec<UnkeptKind> {
         })
         .collect();
     kinds.extend([
-        UnkeptKind::Nested { path: path() },
+        UnkeptKind::Nested {
+            path: path(),
+            held: Vec::new(),
+        },
+        UnkeptKind::Nested {
+            path: path(),
+            held: vec!["1a2b3c4d5e6f in refs/heads/fix".to_owned()],
+        },
+        UnkeptKind::Unread(Unread::Submodule),
+        UnkeptKind::Unread(Unread::Folder(path())),
         UnkeptKind::Submodule {
             path: path(),
             work: path(),

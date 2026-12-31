@@ -970,6 +970,50 @@ fn with_nested_repository(setup: &Setup) {
 }
 
 #[test]
+fn the_question_of_archive_counts_a_repository_with_commits_and_one_that_git_cannot_read() {
+    let setup = Setup::new();
+    with_nested_repository(&setup);
+    let nested = setup.checkout().join("nested");
+    git(&nested, &["branch", "--move", "main"]);
+    let commit = git(&nested, &["rev-parse", "HEAD"]);
+    let broken = setup.checkout().join("broken");
+    write(&broken.join("notes.md"), "notes\n");
+    git(&broken, &["init", "--quiet"]);
+    fs::rename(broken.join(".git/HEAD"), broken.join(".git/HEAD.aside")).unwrap();
+
+    let (_, refusal) = setup.piped(&["archive", "-w", "triage"]);
+    let question = setup.question(&["archive", "-w", "triage", "--force"]);
+
+    let message = refusal["message"].as_str().unwrap();
+    let held = format!(
+        "\"app\": the repository \"nested/\", which git does not track, holds 1 commit that no remote of it holds: \"{} in refs/heads/main\". ",
+        &commit[..12]
+    );
+    assert!(message.contains(&held), "{refusal}");
+    let (_, group) = question.split_once("\nDeletes for good\n").unwrap();
+    let (group, _) = group.split_once("\n\n").unwrap();
+    for part in [
+        format!(
+            "app: the repository nested/, which git does not track, holds 1 commit that no remote of it holds: {} in refs/heads/main",
+            &commit[..12]
+        ),
+        "a repository that git does not track and cannot read".to_owned(),
+    ] {
+        assert_eq!(group.matches(&part).count(), 1, "{question}");
+        assert_eq!(question.matches(&part).count(), 1, "{question}");
+    }
+    assert!(
+        group.ends_with("which the archive cannot keep"),
+        "{question}"
+    );
+    assert_eq!(
+        question.lines().last().unwrap().trim_end(),
+        "A yes archives the workspace triage and deletes 2 things that the archive cannot keep. Archive it?",
+        "{question}"
+    );
+}
+
+#[test]
 fn the_question_of_archive_with_force_names_each_loss_once_with_the_reason_that_is_true_for_it() {
     let declared = "which only the repository's mxv.toml declares disposable";
     let unkept = "which the archive cannot keep";

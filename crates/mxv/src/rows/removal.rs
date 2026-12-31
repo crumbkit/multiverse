@@ -12,8 +12,8 @@ use crate::command;
 use crate::failures::RemoveFlags;
 
 use super::removal_result::{
-    BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult, commits,
-    stashes, unmerged,
+    BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult, stashes,
+    unmerged,
 };
 
 #[cfg(test)]
@@ -103,12 +103,8 @@ impl fmt::Display for RemovalResult {
                     stashes(checkout.stashes)
                 )?;
             }
-            if checkout.stray_commits > 0 {
-                writeln!(
-                    formatter,
-                    "mxv {deletes} {} that only the checkout {path} holds.",
-                    commits(checkout.stray_commits)
-                )?;
+            for commits in &checkout.lost {
+                writeln!(formatter, "mxv {deletes} {commits}.")?;
             }
             match checkout.branch_fate {
                 BranchState::Deleted => writeln!(formatter, "mxv {deletes} the branch {branch}.")?,

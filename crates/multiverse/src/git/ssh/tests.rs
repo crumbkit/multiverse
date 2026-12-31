@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::{REPOSITORY_VARIABLES, git_command, with_env};
 use crate::error::{Error, SshRefusal};
+use crate::git::Reads;
 
 const ORIGIN: &str = "ssh://git@example.invalid/acme/app.git";
 
@@ -129,6 +130,36 @@ fn every_git_command_carries_the_settings_that_stop_ssh_asking() {
     assert_eq!(command.get_program(), "git");
     let args: Vec<&OsStr> = command.get_args().collect();
     assert_eq!(args, [OsStr::new("-C"), OsStr::new("/srv/app")]);
+}
+
+#[test]
+fn a_read_that_decides_what_is_deleted_contacts_no_remote_and_reads_a_commits_own_parents() {
+    let dir = Path::new("/srv/app");
+    let entry = Path::new("/srv/app/library/.git");
+    for (reads, named) in [
+        (Reads::found_from(dir), None),
+        (Reads::git_dir(dir), Some("--git-dir=.")),
+        (Reads::entry(entry), Some("--git-dir=/srv/app/library/.git")),
+    ] {
+        let command = reads.command();
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = command.get_envs().collect();
+        for (name, value) in [
+            ("GIT_NO_LAZY_FETCH", "1"),
+            ("GIT_ALLOW_PROTOCOL", ""),
+            ("GIT_NO_REPLACE_OBJECTS", "1"),
+            ("GIT_GRAFT_FILE", "/dev/null"),
+        ] {
+            assert!(
+                envs.contains(&(OsStr::new(name), Some(OsStr::new(value)))),
+                "{name}={value} is missing from {envs:?}"
+            );
+        }
+        let args: Vec<&OsStr> = command.get_args().collect();
+        let given = args
+            .iter()
+            .find(|arg| arg.to_string_lossy().starts_with("--git-dir"));
+        assert_eq!(given.copied(), named.map(OsStr::new), "{args:?}");
+    }
 }
 
 #[test]

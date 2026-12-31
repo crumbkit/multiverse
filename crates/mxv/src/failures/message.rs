@@ -4,7 +4,8 @@ use std::fmt;
 
 use multiverse::{in_quotes, printable};
 
-use super::texts::{bad_config, kept_clause, stashed_text, unpushed_text};
+use super::texts::{bad_config, kept_clause, stashed_text};
+use super::unpushed;
 use super::{MxvFailure, origin};
 use crate::question::seen;
 
@@ -186,7 +187,7 @@ impl fmt::Display for MxvFailure {
                 if *commits == 1 { "commit" } else { "commits" }
             ),
             Self::Unpushed { name, path, work, archives, .. } => {
-                unpushed_text(formatter, name, path, work)?;
+                unpushed::text(formatter, name, path, work)?;
                 formatter.write_str(&kept_clause(archives.as_deref()))
             }
             Self::Stashed {

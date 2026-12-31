@@ -2,8 +2,8 @@
 
 use crumbkit::{Prose, Run};
 use multiverse::{
-    Lifecycle, Removal, RemovalPlan, RemoveAsked, Removed, Workspace, WorkspaceKind, WorkspaceName,
-    printable,
+    CheckoutRemoval, Lifecycle, Removal, RemovalPlan, RemoveAsked, Removed, Workspace,
+    WorkspaceKind, WorkspaceName, printable,
 };
 
 use super::stopped::stopped_archive;
@@ -55,9 +55,18 @@ fn stash_clause(removal: &Removal) -> String {
     )
 }
 
+/// Returns the sentences of a removal's question that count the commits that it
+/// deletes and that no remote or no branch holds, as its result prints them, or
+/// nothing.
+fn commits_clause(checkouts: &[CheckoutRemoval]) -> String {
+    let lost = checkouts.iter().flat_map(crate::rows::lost_commits);
+    lost.map(|commits| format!(" It deletes {commits}."))
+        .collect()
+}
+
 /// Returns the question of `removal` of the workspace `name`, which names
 /// the paths that only the repository's mxv.toml declares disposable when
-/// `from_manifest` is set, and the stash entries it deletes.
+/// `from_manifest` is set, and the commits and stash entries it deletes.
 fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool) -> String {
     // A person may have edited the workspace manifest by hand, so the
     // question names it.
@@ -76,6 +85,7 @@ fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool
     } else {
         format!("Remove the workspace {name}, {parts}?")
     };
+    question.push_str(&commits_clause(&removal.checkouts));
     question.push_str(&stash_clause(removal));
     question
 }

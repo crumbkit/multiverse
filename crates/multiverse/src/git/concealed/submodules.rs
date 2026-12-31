@@ -7,15 +7,13 @@ use std::path::{Path, PathBuf};
 
 use super::git_dir;
 use super::index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
-use crate::backend::{Backend as _, Hidden, Operation, Paused, SubmoduleWork};
+use super::unseen::{odd_names, unseen_folders};
+use crate::backend::{Backend as _, Hidden, Operation, Paused, SubmoduleWork, Unread};
 use crate::error::Error;
 use crate::git::Git;
 use crate::git::unpushed::unpushed_in;
 use crate::host::Host;
 use crate::overlap::{both, each_inside};
-
-/// The most levels of nested submodules that mxv reads.
-const MOST_SUBMODULE_DEPTH: usize = 8;
 
 /// The operation that each file or directory of a git directory says
 /// stands paused. A cherry-pick or a revert of one commit writes its own
@@ -69,6 +67,10 @@ pub(super) struct Found {
     pub(super) hidden: Vec<Hidden>,
     /// The git directory of the checkout and of each initialised submodule.
     pub(super) dirs: BTreeSet<PathBuf>,
+    /// Each submodule that mxv cannot read.
+    pub(super) unread: Vec<Unread>,
+    /// Each folder of [`unseen_folders`].
+    pub(super) folders: Vec<String>,
 }
 
 impl Found {
@@ -79,6 +81,8 @@ impl Found {
         self.paused.extend(inner.paused);
         self.hidden.extend(inner.hidden);
         self.dirs.extend(inner.dirs);
+        self.unread.extend(inner.unread);
+        self.folders.extend(inner.folders);
     }
 }
 
@@ -133,7 +137,7 @@ fn initialised<'a>(
 /// Returns what the checkout at `checkout`, whose git directory is `dir`,
 /// does not show, and the work of each initialised submodule and of the
 /// submodules inside it. `prefix` is the checkout's path below the top
-/// checkout. Past [`MOST_SUBMODULE_DEPTH`] levels mxv reads no further
+/// checkout. Past [`Unread::MOST_SUBMODULES`] levels mxv reads no further
 /// submodule, so the walk reports every file below one as unlisted.
 pub(super) fn read_checkout(
     checkout: &Path,
@@ -143,11 +147,13 @@ pub(super) fn read_checkout(
     reading: &Reading<'_>,
 ) -> Result<Found, Error> {
     let entries = index(checkout)?;
-    let submodules = if depth <= MOST_SUBMODULE_DEPTH {
-        initialised(checkout, dir, &entries)?
-    } else {
-        Vec::new()
-    };
+    let mut submodules = initialised(checkout, dir, &entries)?;
+    let folders = unseen_folders(checkout, &entries, &submodules, prefix);
+    let mut unread = odd_names(checkout, &entries, prefix);
+    if depth > Unread::MOST_SUBMODULES {
+        unread.extend(too_deep(&mut submodules, prefix, reading));
+        submodules.clear();
+    }
     // The files of a submodule are its own reading's, so neither waits for
     // the other.
     let (own, inner) = both(
@@ -165,16 +171,33 @@ pub(super) fn read_checkout(
     });
     found.paused.extend(paused);
     found.dirs.insert(dir.to_path_buf());
+    found.folders = folders;
+    found.unread = unread;
     for inner in inner? {
         found.add(inner);
     }
     Ok(found)
 }
 
-/// Adds to `found` the git directory `dir` of the checkout at `checkout`, and
-/// the commits of each initialised submodule and of the submodules inside it
-/// that `reading` does not count, with the arguments of [`read_checkout`]. It
-/// reads nothing else.
+/// Takes those of `submodules` out whose commits `reading` does not count, and
+/// returns them as submodules too deep to read. Their surrounding checkout is at
+/// `prefix` below the top checkout.
+fn too_deep(
+    submodules: &mut Vec<Initialised<'_>>,
+    prefix: &str,
+    reading: &Reading<'_>,
+) -> Vec<Unread> {
+    let deep = submodules.extract_if(.., |one| !reading.counted.contains(&one.dir));
+    deep.map(|one| Unread::SubmoduleDepth(format!("{prefix}{}", one.path)))
+        .collect()
+}
+
+/// Adds to `found` what a removal that may discard changes needs of the checkout
+/// at `checkout`, whose git directory is `dir`, and of the submodules inside it:
+/// the commits that `reading` does not count, the changes of each submodule,
+/// whose folders can hold a repository, and what
+/// [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
+/// names beside them. The arguments are those of [`read_checkout`].
 pub(super) fn read_commits(
     checkout: &Path,
     dir: &Path,
@@ -184,11 +207,17 @@ pub(super) fn read_commits(
     found: &mut Found,
 ) -> Result<(), Error> {
     found.dirs.insert(dir.to_path_buf());
-    if depth > MOST_SUBMODULE_DEPTH {
-        return Ok(());
-    }
     let entries = index(checkout)?;
-    for submodule in initialised(checkout, dir, &entries)? {
+    let mut submodules = initialised(checkout, dir, &entries)?;
+    let folders = unseen_folders(checkout, &entries, &submodules, prefix);
+    found.folders.extend(folders);
+    found.unread.extend(odd_names(checkout, &entries, prefix));
+    if depth > Unread::MOST_SUBMODULES {
+        found
+            .unread
+            .extend(too_deep(&mut submodules, prefix, reading));
+    }
+    for submodule in submodules {
         let Initialised { path, folder, dir } = submodule;
         let path = format!("{prefix}{path}");
         read_commits(
@@ -199,15 +228,19 @@ pub(super) fn read_commits(
             reading,
             found,
         )?;
-        if !reading.counted.contains(&dir) {
-            found.submodules.push(SubmoduleWork {
-                path,
-                commits: unpushed_in(&folder, reading.host)?,
-                apart: true,
-                dir: folder,
-                ..SubmoduleWork::default()
-            });
-        }
+        let apart = !reading.counted.contains(&dir);
+        found.submodules.push(SubmoduleWork {
+            path,
+            changes: Git.changes(&folder)?,
+            commits: if apart {
+                unpushed_in(&folder, reading.host)?
+            } else {
+                Vec::new()
+            },
+            apart,
+            dir: folder,
+            ..SubmoduleWork::default()
+        });
     }
     Ok(())
 }
@@ -265,6 +298,7 @@ fn read_submodule(
         commits: commits?,
         apart: !reading.counted.contains(dir),
         dir: folder.clone(),
+        gone: false,
     });
     found.add(inner?);
     Ok(found)

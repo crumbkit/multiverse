@@ -30,7 +30,9 @@
 //!   index under the archive's directory, so the checkout's own index
 //!   stays as it is, and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE`, the
 //!   time of the archive's record, so the same work gives the same
-//!   commits. [`run_sealed`] passes on nothing of the caller's environment but
+//!   commits. The commands that decide which commits are deleted go through
+//!   [`Reads`], which lets git neither fetch a missing object nor read other
+//!   parents than a commit's own. [`run_sealed`] passes on nothing of the caller's environment but
 //!   `PATH` and `HOME`.
 //! - Streams and deadline: standard input is empty, except for a command
 //!   that reads a list of commits from it, which could be longer than a
@@ -68,7 +70,7 @@ use crate::process::ran_to_its_end;
 
 mod unswayed;
 
-pub(super) use unswayed::run_unswayed;
+pub(super) use unswayed::{Reads, run_unswayed};
 
 /// The options of [`run_sealed`]. git reads them after every config file, so the
 /// repository's config changes none of them:

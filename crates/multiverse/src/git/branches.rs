@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::contact::contact;
-use super::{LOCAL_DEADLINE, run, run_ok, settings, trimmed};
+use super::{LOCAL_DEADLINE, Reads, run, run_ok, settings, trimmed};
 use crate::error::Error;
 use crate::repo_url::{GitRemote, RepoUrl};
 
@@ -156,31 +156,23 @@ pub(super) fn unmerged_commits(
         return Ok(None);
     }
     let range = format!("{base}..{revision}");
-    let counted = run_ok(
-        repository,
-        ["rev-list", "--count", range.as_str(), "--"],
-        "rev-list",
-        LOCAL_DEADLINE,
-    )?;
+    let args = ["rev-list", "--count", range.as_str(), "--"];
+    let counted = Reads::found_from(repository).run_ok(&args, "rev-list")?;
     Ok(Some(count(&counted)))
 }
 
 pub(super) fn stray_commits(dir: &Path, revision: &str) -> Result<u32, Error> {
-    let counted = run_ok(
-        dir,
-        [
-            "rev-list",
-            "--count",
-            revision,
-            "--not",
-            "--branches",
-            "--tags",
-            "--remotes",
-            "--",
-        ],
+    let args = [
         "rev-list",
-        LOCAL_DEADLINE,
-    )?;
+        "--count",
+        revision,
+        "--not",
+        "--branches",
+        "--tags",
+        "--remotes",
+        "--",
+    ];
+    let counted = Reads::found_from(dir).run_ok(&args, "rev-list")?;
     Ok(count(&counted))
 }
 

@@ -1,6 +1,6 @@
 //! The result of `mxv remove`.
 
-use multiverse::{BranchFate, CheckoutRemoval, Fate};
+use multiverse::{BranchFate, CheckoutRemoval, Fate, HeldBy, RemovalKind, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -122,12 +122,15 @@ pub(crate) struct CheckoutRemovalRow {
     /// unknown and the branch counts as unmerged, or when the branch moved
     /// after mxv planned the removal.
     pub(super) unmerged_commits: Option<u32>,
-    /// The number of commits that only the checkout holds, which
-    /// `--delete-unmerged` allowed the removal to delete: commits on a
-    /// worktree's detached `HEAD` that no branch holds, commits of a
-    /// worktree's submodules that no remote branch holds, and commits of a
-    /// clone or its submodules that no remote branch holds.
+    /// The number of commits that `--delete-unmerged` allowed the removal to
+    /// delete: commits of a clone, and of the submodules of a clone or a
+    /// worktree, that origin does not hold, commits on a worktree's detached
+    /// `HEAD` that no branch holds, and commits of a repository in the checkout
+    /// that git does not track which no remote of it holds.
     pub(super) stray_commits: u32,
+    /// The parts of `stray_commits`, as [`lost_commits`] prints them.
+    #[serde(skip)]
+    pub(super) lost: Vec<String>,
     /// The number of stash entries of a clone, which `--force` allowed
     /// the removal to delete, or 0 for a worktree.
     pub(super) stashes: u32,
@@ -195,12 +198,49 @@ impl From<&CheckoutRemoval> for CheckoutRemovalRow {
             branch_fate,
             unmerged_commits,
             stray_commits: removal.lost_commits(),
+            lost: lost_commits(removal),
             stashes: u32::try_from(removal.stashes().len()).unwrap_or(u32::MAX),
         }
     }
 }
 
-/// Returns `count` commits as words, such as `1 commit` or `3 commits`.
+/// Returns the commits that `removal` loses, in one text for the checkout and one
+/// for each submodule or repository inside it that is counted apart, such as
+/// `2 commits of the checkout "/w/app" that are not on origin`.
+pub(crate) fn lost_commits(removal: &CheckoutRemoval) -> Vec<String> {
+    let checkout = format!(
+        "the checkout {}",
+        in_quotes(&removal.checkout.path.display())
+    );
+    let not_on_origin = |count: u32| {
+        let are = if count == 1 { "is" } else { "are" };
+        format!("that {are} not on origin")
+    };
+    let apart: u32 = removal.apart.iter().map(|one| one.commits).sum();
+    let own = removal.lost_commits().saturating_sub(apart);
+    let mut lost = Vec::new();
+    if own > 0 {
+        let why = match &removal.kind {
+            RemovalKind::Worktree { .. } => "that no branch holds".to_owned(),
+            RemovalKind::Clone { .. } => not_on_origin(own),
+        };
+        lost.push(format!("{} of {checkout} {why}", commits(own)));
+    }
+    for one in &removal.apart {
+        let (count, path) = (commits(one.commits), in_quotes(&one.path));
+        lost.push(match one.by {
+            HeldBy::Checkout | HeldBy::Submodule => format!(
+                "{count} of the submodule {path} in {checkout} {}",
+                not_on_origin(one.commits)
+            ),
+            HeldBy::Repository => format!(
+                "{count} of the repository {path} in {checkout}, which no remote of it holds"
+            ),
+        });
+    }
+    lost
+}
+
 /// Returns `count` stash entries in words, such as `1 stash entry`.
 pub(crate) fn stashes(count: u32) -> String {
     if count == 1 {
@@ -210,7 +250,8 @@ pub(crate) fn stashes(count: u32) -> String {
     }
 }
 
-pub(super) fn commits(count: u32) -> String {
+/// Returns `count` commits as words, such as `1 commit` or `3 commits`.
+fn commits(count: u32) -> String {
     if count == 1 {
         "1 commit".to_owned()
     } else {

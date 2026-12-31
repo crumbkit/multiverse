@@ -19,7 +19,9 @@ use std::path::Path;
 use crumbkit::{Failure, Recovery};
 use multiverse::phase::StartedBy;
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
-use multiverse::{HostName, RepoUrlError, UnrunnableKind, Waited};
+use multiverse::{
+    HeldBy, HeldCommit, HeldCommits, HostName, RepoUrlError, Unread, UnrunnableKind, Waited,
+};
 
 use super::steps_tests::every;
 use crate::archive::failure::{ArchiveFailure, Finisher, Holder, Occupant, PinHolder};
@@ -107,6 +109,24 @@ fn made(by: &'static str) -> String {
     by.to_owned()
 }
 
+/// Returns the commits that a clone, a submodule and a repository hold, with
+/// [`UNUSUAL`] as each text of a repository.
+fn held() -> Vec<HeldCommits> {
+    let by = [HeldBy::Checkout, HeldBy::Submodule, HeldBy::Repository];
+    let of = |by| HeldCommits {
+        by,
+        path: unusual(),
+        gone: false,
+        dir: unusual(),
+        commits: vec![HeldCommit {
+            commit: made("0123"),
+            holder: Some(format!("refs/heads/{UNUSUAL}")),
+        }],
+        remote: Some(unusual()),
+    };
+    by.map(of).into()
+}
+
 /// Returns a value that holds no text of a repository: a number, a flag,
 /// or a value that the library alone can build, which other tests cover.
 fn none<T: Default>() -> T {
@@ -162,7 +182,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
             StrayCommits { name: WorkspaceName, path, gone = false, commits = 1, flags = none() }
-            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { in_worktree: false, commits: 1, held: vec![unusual()], worktrees: vec![unusual()], unread: true, fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
+            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { in_worktree: false, commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual())], fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
             Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = Some(Vec::new()) }
             Locked { name: WorkspaceName, repository, path, gone = false, reason } DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }

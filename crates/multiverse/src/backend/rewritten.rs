@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{LocalNames, SubmoduleWork};
+use super::{Concealed, HeldCommits, LocalNames, Repositories, RepositorySearch, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
 
@@ -25,6 +25,20 @@ pub struct Rewritten {
     /// Each ignored `.gitattributes` that lies above a path of `uncommitted`.
     /// A restore writes it after that path, so its rules do not apply then.
     pub late_attributes: Vec<String>,
+}
+
+/// Whether a [`RepositorySearch`] counts the submodules of the checkout itself,
+/// which it does for a checkout that git cannot read.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum OwnSubmodules<'a> {
+    /// It does not, because the caller counts them.
+    Counted,
+    /// It counts those whose git directories the checkout's `.git` holds.
+    OfClone,
+    /// It counts those whose git directories the repository in this folder holds
+    /// for the checkout, which is a worktree of it.
+    OfWorktreeOf(&'a Path),
 }
 
 /// The operations of a [`Backend`](super::Backend) that find what a restore of a
@@ -73,21 +87,22 @@ pub trait FindsRewritten {
     /// Returns the failure of the listing.
     fn head_reflog(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
-    /// Returns each submodule of `checkout` that holds commits which no remote
-    /// branch holds and which
+    /// Returns what a removal of `checkout` that may discard changes still needs
+    /// to know: each submodule whose commits
     /// [`Backend::unpushed_commits`](super::Backend::unpushed_commits) leaves
-    /// out, because its git directory does not lie below `.git/modules`. It
-    /// holds the commits and nothing else of the submodule's work.
+    /// out, because its git directory does not lie below `.git/modules`, with
+    /// its commits and its changes, each submodule that mxv cannot read, the
+    /// folders of [`Concealed::folders`] and the git directories. It leaves out
+    /// everything else of [`Backend::concealed`](super::Backend::concealed).
     ///
     /// # Errors
     ///
     /// Returns the failure of a listing.
-    fn apart_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<SubmoduleWork>, Error>;
+    fn apart_commits(&self, checkout: &Path, host: &Host) -> Result<Concealed, Error>;
 
-    /// Returns a text for each commit that the clone at `clone`, when given,
-    /// and the submodules `apart` hold and no remote branch does: the commit's
-    /// short name and a reference that reaches it, such as
-    /// `1a2b3c4d5e6f in refs/heads/draft of the submodule library`.
+    /// Returns the commits that the clone at `clone`, when given, and the
+    /// submodules `apart` hold and no remote branch does, each with a reference
+    /// that reaches it.
     ///
     /// # Errors
     ///
@@ -97,5 +112,19 @@ pub trait FindsRewritten {
         clone: Option<&Path>,
         apart: &[SubmoduleWork],
         host: &Host,
-    ) -> Result<Vec<String>, Error>;
+    ) -> Result<Vec<HeldCommits>, Error>;
+
+    /// Returns each repository that git does not track in the folders of
+    /// `search` and that holds commits which none of its remotes holds, as the
+    /// repository last fetched and pushed them. It counts the submodules of
+    /// such a repository too, and leaves out a repository whose git directory
+    /// does not lie in the checkout, because the removal does not delete it. It
+    /// counts the checkout's own submodules as [`RepositorySearch::submodules`]
+    /// says. It contacts no remote.
+    /// What git or mxv cannot read is in [`Repositories::unread`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure to read the checkout itself.
+    fn untracked_repositories(&self, search: RepositorySearch<'_>) -> Result<Repositories, Error>;
 }

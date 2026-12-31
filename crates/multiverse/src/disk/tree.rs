@@ -39,7 +39,7 @@ pub(crate) const MOST_DEPTH: usize = 100;
 pub(crate) type Failure = (PathBuf, io::Error);
 
 /// The flags that open a directory without following a symbolic link.
-fn directory_flags() -> OFlags {
+pub(super) fn directory_flags() -> OFlags {
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
 
