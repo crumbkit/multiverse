@@ -200,7 +200,7 @@ where
 {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     let word = command_word(&args).map(ToOwned::to_owned);
-    let default_view = verbs::is_default(&args);
+    let default_rows = verbs::default_rows(&args);
     misplaced::remember(environment);
     let (cli, mut output) = match crumbkit::parse_from::<Cli>(&TOOL, args) {
         Ok(parsed) => parsed,
@@ -219,7 +219,7 @@ where
             let result = verbs::add(&output, environment, &args);
             crumbkit::finish(output, verbs::ADD, result)
         }
-        Verb::List(args) => verbs::finish_list(output, environment, &args, default_view),
+        Verb::List(args) => verbs::finish_list(output, environment, &args, default_rows),
         Verb::Show(args) => crumbkit::finish(output, verbs::SHOW, verbs::show(environment, &args)),
         Verb::Cd(args) => crumbkit::finish(output, verbs::CD, verbs::cd(environment, &args)),
         Verb::Needs(args) => needs::finish(output, environment, &args),

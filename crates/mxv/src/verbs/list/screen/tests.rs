@@ -25,7 +25,7 @@ fn words(line: &str) -> Vec<OsString> {
 #[test]
 fn only_a_view_flag_takes_the_default_text_away() {
     for line in ["mxv list", "mxv ls --limit 5", "mxv list --sizes --all"] {
-        assert!(is_default(&words(line)), "{line}");
+        assert!(default_rows(&words(line)).is_some(), "{line}");
     }
     for line in [
         "mxv list --json",
@@ -34,8 +34,32 @@ fn only_a_view_flag_takes_the_default_text_away() {
         "mxv list --fields=name",
         "mxv list --json --full",
     ] {
-        assert!(!is_default(&words(line)), "{line}");
+        assert_eq!(default_rows(&words(line)), None, "{line}");
     }
+}
+
+#[test]
+fn a_page_flag_prints_every_row_of_the_page() {
+    assert_eq!(default_rows(&words("mxv list --sizes")), Some(TEXT_ROWS));
+    for line in ["mxv list --all", "mxv ls --limit 25", "mxv list --limit=25"] {
+        assert_eq!(default_rows(&words(line)), Some(usize::MAX), "{line}");
+    }
+}
+
+#[test]
+fn the_text_of_crumbkit_prints_as_many_rows_as_mxv_reads() {
+    let command = <crate::cli::ListArgs as clap::Args>::augment_args(clap::Command::new("list"));
+    let limit = command
+        .get_arguments()
+        .find(|argument| argument.get_id() == "limit")
+        .unwrap();
+
+    let help = limit.get_help().unwrap().to_string();
+
+    assert!(
+        help.ends_with(&format!("text prints at most {TEXT_ROWS}")),
+        "{help}"
+    );
 }
 
 #[test]
@@ -87,14 +111,14 @@ fn a_directory_with_another_name_keeps_its_path_and_gives_no_sentence() {
 }
 
 #[test]
-fn a_workspace_that_the_page_leaves_out_does_not_change_the_text() {
+fn a_workspace_that_the_text_leaves_out_changes_only_which_ones_the_sentence_speaks_of() {
     let mut elsewhere = row("/old", "b");
     "fix".clone_into(&mut elsewhere.branch);
     let mut rows = vec![row("/new", "a"), elsewhere];
 
     assert_eq!(
         named_once(&mut rows, 1),
-        "Each workspace is at /new/<NAME>."
+        "Each workspace below is at /new/<NAME>."
     );
     assert_eq!(rows[0].branch, "");
     assert_eq!(rows[1].branch, "fix");

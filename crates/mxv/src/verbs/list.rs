@@ -17,7 +17,7 @@ use crate::rows::{ShowRow, WorkspaceRow};
 
 mod screen;
 
-pub(crate) use screen::is_default;
+pub(crate) use screen::default_rows;
 
 /// The workspaces, before `mxv list` prints a page of them.
 struct Listed {
@@ -34,20 +34,24 @@ struct Listed {
     show: Option<Next>,
 }
 
-/// Runs `mxv list` and prints its result. With `default`, the caller chose no
-/// view, and the text says once what is the same for every workspace.
+/// Runs `mxv list` and prints its result. `default` is the most rows of the
+/// default text, which says once what is the same for every workspace, or
+/// `None` when the caller chose another view.
 pub(crate) fn finish_list(
     output: Run,
     environment: &Environment,
     args: &ListArgs,
-    default: bool,
+    default: Option<usize>,
 ) -> ExitCode {
     if args.archived {
         return crumbkit::finish(output, LIST, crate::archive::list(environment, args));
     }
     let listed = list(environment, args);
-    if default && !output.is_json() {
-        return crumbkit::finish(output, screen::SCREEN, listed.map(screen::screen));
+    if let Some(most) = default
+        && !output.is_json()
+    {
+        let text = listed.map(|listed| screen::screen(listed, most));
+        return crumbkit::finish(output, screen::SCREEN, text);
     }
     let listing = listed.map(|mut listed| {
         listed.steps.extend(listed.show);

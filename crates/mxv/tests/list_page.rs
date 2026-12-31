@@ -335,6 +335,102 @@ fn fields_long_and_json_of_list_hold_the_path_and_the_branch_and_no_sentence() {
     assert_eq!(document.get("summary"), None);
 }
 
+/// Returns a setup with `total` workspaces, `workspace-01` onwards. The
+/// workspace whose number is `elsewhere` has its directory in `old`, and the
+/// one whose number is `other_branch` has a branch that is not its name. The
+/// others are in the workspace root, on the branch of their name.
+fn page_of(total: usize, elsewhere: usize, other_branch: usize) -> Setup {
+    let setup = Setup::new();
+    for number in 1..=total {
+        let name = format!("workspace-{number:02}");
+        let path = if number == elsewhere {
+            setup.root().join("old").join(&name)
+        } else {
+            setup.workspace_path(&name)
+        };
+        let branch = if number == other_branch { "fix" } else { &name };
+        setup.record(&name, branch, &path, &json!({}));
+    }
+    setup
+}
+
+/// Runs `mxv` with `args` on `setup`, and returns the sentence above the
+/// table, with `ROOT` in place of the workspace root, and the columns of the
+/// table's header.
+fn sentence_and_columns(setup: &Setup, args: &[&str]) -> (String, Vec<String>) {
+    let text = stdout(&setup.mxv(args));
+    let mut lines = text.lines();
+    let root = setup.root().join("workspaces");
+    let sentence = lines
+        .next()
+        .unwrap()
+        .replace(root.to_str().unwrap(), "ROOT");
+    let header = lines.next().unwrap().split_whitespace();
+    (sentence, header.map(str::to_owned).collect())
+}
+
+/// The sentence of a list that prints every workspace.
+const EACH: &str = "Each workspace is at ROOT/<NAME>.";
+
+/// The sentence of a list that leaves workspaces out.
+const EACH_BELOW: &str = "Each workspace below is at ROOT/<NAME>.";
+
+#[test]
+fn the_sentence_of_list_speaks_of_the_workspaces_below_when_the_text_leaves_some_out() {
+    for (total, args, expected) in [
+        (20, &["list"][..], EACH),
+        (21, &["list"], EACH_BELOW),
+        (25, &["list"], EACH_BELOW),
+        (26, &["list"], EACH_BELOW),
+        (25, &["list", "--limit", "25"], EACH),
+        (26, &["list", "--limit=25"], EACH_BELOW),
+        (26, &["list", "--all"], EACH),
+    ] {
+        let setup = page_of(total, 0, 0);
+
+        let (sentence, columns) = sentence_and_columns(&setup, args);
+
+        assert_eq!(sentence, expected, "{total} {args:?}");
+        assert_eq!(columns, ["NAME"], "{total} {args:?}");
+    }
+}
+
+#[test]
+fn a_workspace_that_the_text_of_list_leaves_out_decides_no_column() {
+    for total in [21, 25, 26] {
+        for left_out in 21..=total {
+            let setup = page_of(total, left_out, left_out);
+
+            let (sentence, columns) = sentence_and_columns(&setup, &["list"]);
+
+            assert_eq!(sentence, EACH_BELOW, "{left_out} of {total}");
+            assert_eq!(columns, ["NAME"], "{left_out} of {total}");
+        }
+    }
+}
+
+#[test]
+fn the_last_workspace_that_the_text_of_list_prints_decides_its_columns() {
+    let every = "Each workspace with no PATH below is at ROOT/<NAME>.";
+    let some = "Each workspace below with no PATH is at ROOT/<NAME>.";
+    for (total, last, args, expected) in [
+        (20, 20, &["list"][..], every),
+        (21, 20, &["list"], some),
+        (25, 20, &["list"], some),
+        (26, 20, &["list"], some),
+        (25, 25, &["list", "--limit", "25"], every),
+        (26, 25, &["list", "--limit=25"], some),
+        (26, 26, &["list", "--all"], every),
+    ] {
+        let setup = page_of(total, last, last);
+
+        let (sentence, columns) = sentence_and_columns(&setup, args);
+
+        assert_eq!(sentence, expected, "{total} {args:?}");
+        assert_eq!(columns, ["NAME", "BRANCH", "PATH"], "{total} {args:?}");
+    }
+}
+
 #[test]
 fn an_empty_list_prints_no_sentence_about_a_folder() {
     let output = Setup::new().mxv(&["list"]);

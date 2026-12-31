@@ -25,23 +25,41 @@ pub(super) const SCREEN: Document<Listing<WorkspaceRow, String>> =
 /// The flags that print the rows as they are.
 const VIEW_FLAGS: [&str; 4] = ["--json", "--long", "--full", "--fields"];
 
-/// Reports whether `args`, the whole command line of a `list`, has none of the
-/// flags that choose what prints. crumbkit reads those flags and tells a
-/// command only whether `--json` is on.
-pub(crate) fn is_default(args: &[OsString]) -> bool {
-    !args.iter().filter_map(|arg| arg.to_str()).any(|arg| {
-        let flag = arg.split_once('=').map_or(arg, |(flag, _)| flag);
-        VIEW_FLAGS.contains(&flag)
-    })
+/// The most rows that crumbkit's text prints without a flag of
+/// [`PAGE_FLAGS`]. crumbkit 0.10.0 keeps its own constant private, and a test
+/// compares this one with the number in the help of `--limit`.
+const TEXT_ROWS: usize = 20;
+
+/// The flags that choose how many rows print.
+const PAGE_FLAGS: [&str; 2] = ["--limit", "--all"];
+
+/// Returns the most rows that the default text prints for `args`, the whole
+/// command line of a `list`, or `None` when a flag chooses what prints.
+/// crumbkit reads those flags and tells a command only whether `--json` is on
+/// and how many rows the page holds.
+pub(crate) fn default_rows(args: &[OsString]) -> Option<usize> {
+    let has = |flags: &[&str]| {
+        args.iter().filter_map(|arg| arg.to_str()).any(|arg| {
+            let flag = arg.split_once('=').map_or(arg, |(flag, _)| flag);
+            flags.contains(&flag)
+        })
+    };
+    if has(&VIEW_FLAGS) {
+        None
+    } else if has(&PAGE_FLAGS) {
+        Some(usize::MAX)
+    } else {
+        Some(TEXT_ROWS)
+    }
 }
 
-/// Returns the default text of `listed`: the sentence that names the folder of
-/// the workspaces, the rows without what the sentence or the name already
-/// says, and the steps. A page with a problem gives only the steps of its
-/// problems.
-pub(super) fn screen(mut listed: Listed) -> Listing<WorkspaceRow, String> {
-    let shown = listed.shown;
-    let sentence = named_once(&mut listed.rows, shown);
+/// Returns the default text of `listed`, which prints at most `most` rows: the
+/// sentence that names the folder of the workspaces, the rows without what
+/// the sentence or the name already says, and the steps. A page with a problem
+/// gives only the steps of its problems.
+pub(super) fn screen(mut listed: Listed, most: usize) -> Listing<WorkspaceRow, String> {
+    let printed = listed.shown.min(most);
+    let sentence = named_once(&mut listed.rows, printed);
     if listed.steps.is_empty() {
         listed.steps.extend(listed.show);
     }
@@ -52,15 +70,20 @@ pub(super) fn screen(mut listed: Listed) -> Listing<WorkspaceRow, String> {
     )
 }
 
-/// Clears each path of the first `shown` of `rows` that the returned sentence
-/// gives, and each of their branches when every one has its workspace's name.
-/// The table leaves out a column that is empty in every row it prints.
+/// Clears each path of the first `printed` of `rows` that the returned
+/// sentence gives, and each of their branches when every one has its
+/// workspace's name. The table leaves out a column that is empty in every row
+/// it prints.
 ///
-/// The sentence names the folder that holds the most of the workspaces, and
-/// the first of two that hold as many. It is empty when no row has its
-/// workspace's name as its directory.
-fn named_once(rows: &mut [WorkspaceRow], shown: usize) -> String {
-    let rows = rows.get_mut(..shown).unwrap_or_default();
+/// The sentence names the folder that holds the most of the printed
+/// workspaces, and the first of two that hold as many. It speaks of the
+/// workspaces below when `rows` holds one that does not print, because that
+/// one may be elsewhere. It is empty when no printed row has its workspace's
+/// name as its directory.
+fn named_once(rows: &mut [WorkspaceRow], printed: usize) -> String {
+    let whole = rows.len() <= printed;
+    let printed = printed.min(rows.len());
+    let rows = rows.get_mut(..printed).unwrap_or_default();
     if rows
         .iter()
         .all(|row| row.branch.is_empty() || row.branch == row.name)
@@ -97,10 +120,11 @@ fn named_once(rows: &mut [WorkspaceRow], shown: usize) -> String {
             }
         }
     }
-    let which = if elsewhere {
-        "Each workspace with no PATH below"
-    } else {
-        "Each workspace"
+    let which = match (whole, elsewhere) {
+        (true, false) => "Each workspace",
+        (true, true) => "Each workspace with no PATH below",
+        (false, false) => "Each workspace below",
+        (false, true) => "Each workspace below with no PATH",
     };
     format!("{which} is at {}.", shown_place(common))
 }
