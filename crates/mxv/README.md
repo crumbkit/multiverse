@@ -4060,7 +4060,7 @@ A worktree's branch with commits that are not on its base stays, and the result 
 `--delete-unmerged` deletes it and reports `deleted_unmerged`. When the
 base that the record names is gone, mxv cannot count the commits, so it
 treats the branch as unmerged and reports `unmerged_commits` as null. `--force`
-never deletes an unmerged branch. The merge check reads the base as the
+alone never deletes such a branch. The merge check reads the base as the
 repository last fetched it, so a branch that was merged by squashing reads as
 unmerged and is kept.
 
