@@ -59,6 +59,8 @@ mod start_tests;
 pub(crate) mod tests;
 mod together;
 mod undo;
+#[cfg(test)]
+mod untracked_repository_tests;
 
 pub(crate) use clone::CloneStart;
 pub use committed::{CommittedFile, CommittedRepos};

@@ -2370,6 +2370,56 @@ fn force_records_an_untracked_nested_repository_as_lost() {
     );
 }
 
+#[test]
+fn the_commits_of_a_repository_that_git_does_not_track_are_named_by_the_archive() {
+    for folder in ["nested", "vendor/nested"] {
+        for kind in [Kind::Clone, Kind::Worktree] {
+            let setup = setup(kind);
+            setup.create();
+            let exclude = git(
+                &setup.checkout(),
+                &["rev-parse", "--git-path", "info/exclude"],
+            );
+            write(setup.checkout().join(exclude.trim()), "vendor/\n");
+            let nested = setup.checkout().join(folder);
+            fs::create_dir_all(&nested).unwrap();
+            git(&nested, &["init", "--quiet", "--initial-branch=main"]);
+            write(nested.join("work.txt"), "important\n");
+            git(&nested, &["add", "work.txt"]);
+            git(&nested, &["commit", "--quiet", "-m", "Nested"]);
+            let commit = git(&nested, &["rev-parse", "HEAD"]);
+            let named = [
+                format!(
+                    "the repository {folder}/, which git does not track, holds 1 commit that no remote of it holds"
+                ),
+                format!("{} in refs/heads/main", &commit[..12]),
+            ];
+            let text = refusal_text(setup.planned(ArchiveOptions::default()));
+            let archive = setup.archive_with(force());
+            let lost = archive.lost.join("\n");
+            for part in named {
+                assert!(text.contains(&part), "{kind:?}: {text}");
+                assert!(lost.contains(&part), "{kind:?}: {lost}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_repository_that_git_cannot_read_refuses_the_archive_and_is_named() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    add_nested_repository(&setup);
+    let git_dir = setup.checkout().join("nested/.git");
+    fs::rename(git_dir.join("HEAD"), git_dir.join("HEAD.aside")).unwrap();
+    let text = refusal_text(setup.planned(ArchiveOptions::default()));
+    assert!(
+        text.contains("a repository that git does not track and cannot read, \"nested\""),
+        "{text}"
+    );
+    assert!(setup.checkout().join("nested/work.txt").is_file());
+}
+
 fn add_submodule(setup: &Setup) {
     let checkout = setup.checkout();
     let origin = setup.fixture.origin.to_string_lossy().into_owned();
