@@ -481,6 +481,85 @@ fn clean_expire_keeps_each_archive_that_holds_work_found_nowhere_else_also_with_
 }
 
 #[test]
+fn an_archive_of_pushed_commits_does_not_say_that_they_exist_only_on_this_machine() {
+    let setup = Setup::new();
+    let names = ["pushed", "deleted", "both"];
+    // Each `mxv new` makes the mirror fetch, so every push comes after them.
+    let checkouts = names.map(|name| setup.created(name, &[]));
+    let commit = |checkout: &Path, message: &str| {
+        git(
+            checkout,
+            &["commit", "--quiet", "--allow-empty", "-m", message],
+        );
+    };
+    for (name, checkout) in names.iter().zip(&checkouts) {
+        commit(checkout, &format!("Pushed from {name}"));
+        git(checkout, &["push", "--quiet", "origin", "HEAD"]);
+    }
+    commit(&checkouts[2], "Local");
+    for name in names {
+        setup.put_away(name);
+        setup.age(name, 52);
+    }
+
+    let one = (
+        "archived 52d ago, but it holds 1 commit that mxv's own copy of origin does not hold, so this archive can hold the last copy; mxv updates that copy for the next workspace of the repository; do not delete the archive unless you no longer need that commit",
+        "it holds commits that mxv's own copy of origin lacks",
+    );
+    let two = (
+        "archived 52d ago, but it holds 1 commit that exists only on this machine, and 1 commit that mxv's own copy of origin does not hold, so this archive can hold the last copy; do not delete it unless you no longer need any of them",
+        "it holds local commits, and commits that mxv's own copy of origin lacks",
+    );
+    let check = |expected: &[(&str, (&str, &str))]| {
+        let (exit, cleaned) = setup.json(&["clean", "--expire", "--dry-run"]);
+        assert_eq!(exit, 0, "{cleaned}");
+        let (_, listed) = setup.json(&["list", "--archived"]);
+        for (name, (why, never)) in expected {
+            assert_eq!(row(&cleaned, name)["state"], "kept", "{cleaned}");
+            assert_eq!(reason(&cleaned, name), *why);
+            assert_eq!(row(&listed, name)["expires"]["never"], *never);
+        }
+        cleaned
+    };
+    check(&[("pushed", one), ("deleted", one), ("both", two)]);
+
+    // The next workspace of the repository makes the mirror fetch. Origin
+    // then holds one of the commits, and has lost another.
+    git(
+        &setup.root().join("origin.git"),
+        &["branch", "--quiet", "-D", "deleted"],
+    );
+    setup.created("next", &[]);
+    let cleaned = check(&[("deleted", one)]);
+    assert_eq!(row(&cleaned, "pushed")["state"], "would_delete");
+    assert_eq!(
+        reason(&cleaned, "both"),
+        "archived 52d ago, but it holds 1 commit that exists only on this machine; do not delete it unless you no longer need that commit"
+    );
+}
+
+#[test]
+fn an_archive_that_a_sweep_made_names_the_copy_of_origin_that_lacks_its_commit() {
+    let setup = Setup::new();
+    setup.merged("swept", &[]);
+    // A sweep fetches origin in the clone, and finds the merge there. It does
+    // not fetch the mirror.
+    let (exit, swept) = setup.json(&["sweep", "--yes"]);
+    assert_eq!(exit, 0, "{swept}");
+    assert_eq!(row(&swept, "swept")["state"], "archived", "{swept}");
+    setup.age("swept", 52);
+
+    let (_, cleaned) = setup.json(&["clean", "--expire", "--dry-run"]);
+    assert_eq!(
+        reason(&cleaned, "swept"),
+        "archived 52d ago, but it holds 1 commit that mxv's own copy of origin does not hold, so this archive can hold the last copy; mxv updates that copy for the next workspace of the repository; do not delete the archive unless you no longer need that commit"
+    );
+    setup.created("next", &[]);
+    let (_, cleaned) = setup.json(&["clean", "--expire", "--dry-run"]);
+    assert_eq!(row(&cleaned, "swept")["state"], "would_delete", "{cleaned}");
+}
+
+#[test]
 fn an_archive_whose_mirror_is_gone_is_kept_with_the_reason() {
     let setup = Setup::new();
     setup.expired(&[("spike", 34)]);
