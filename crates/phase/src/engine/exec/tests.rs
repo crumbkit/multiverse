@@ -1146,7 +1146,8 @@ fn a_sandboxed_exec_never_reads_a_file_outside_the_apps_paths_while_its_link_fli
     // A run whose link changed between the grant and the launcher's check
     // is refused. A run whose link changed while phase resolved it gets no
     // grant, so the shell's exec of the program by its name is denied and
-    // exits 126. Every other run executes the file that it granted.
+    // exits 126. A run whose link changed while the shell opened it exits 126
+    // too. Every other run executes the file that it granted.
     for ran in runs {
         assert!(!ran.output.contains("TOPSECRET"), "{}", ran.output);
         let status = ran.result.unwrap();
@@ -1162,6 +1163,8 @@ fn a_sandboxed_exec_never_reads_a_file_outside_the_apps_paths_while_its_link_fli
 /// that the sandbox denied: success, the launcher's refusal, a shell's 126
 /// for a program it may not exec, or `SIGKILL`, which macOS sends when it
 /// denies the new program's image after `execve` has replaced the old one.
+/// It also accepts a run in which the link changed while the shell opened
+/// it, as [`never_opened`] says.
 #[cfg(target_os = "macos")]
 fn denied_or_ran(status: &ExitStatus, output: &str) -> bool {
     use crate::sandbox::SANDBOX_REFUSED;
@@ -1169,7 +1172,43 @@ fn denied_or_ran(status: &ExitStatus, output: &str) -> bool {
     status.success()
         || status.code() == Some(i32::from(SANDBOX_REFUSED))
         || (status.code() == Some(126) && output.contains("Operation not permitted"))
+        || never_opened(status, output)
         || status.signal() == Some(9)
+}
+
+/// Reports whether `status`, with `output`, is that of a run in which
+/// `/bin/sh` could not open the link `./tool` that it was to read its script
+/// from, and neither script of [`granted_and_evil`] ran. macOS 26 answers
+/// `open`, `readlink` and `execve` with "Invalid argument" when another
+/// process renames a new link over the one that it reads, with or without a
+/// sandbox. The call then opens no file.
+#[cfg(target_os = "macos")]
+fn never_opened(status: &ExitStatus, output: &str) -> bool {
+    status.code() == Some(126)
+        && output.contains("/bin/sh: ./tool: Invalid argument")
+        && ["granted-ran", "secret-denied", "TOPSECRET"]
+            .iter()
+            .all(|ran| !output.contains(ran))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_that_the_shell_could_not_open_counts_as_denied_only_when_no_script_ran() {
+    let failed = ExitStatus::from_raw(126 << 8);
+    let refused = "/bin/sh: ./tool: Invalid argument\n";
+
+    assert!(denied_or_ran(&failed, refused));
+    for ran in ["granted-ran", "secret-denied", "# TOPSECRET"] {
+        assert!(
+            !denied_or_ran(&failed, &format!("{ran}\n{refused}")),
+            "{ran}"
+        );
+    }
+    assert!(!denied_or_ran(
+        &failed,
+        "/bin/sh: ./other: Invalid argument\n"
+    ));
+    assert!(!denied_or_ran(&ExitStatus::from_raw(1 << 8), refused));
 }
 
 #[cfg(target_os = "macos")]
