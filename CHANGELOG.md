@@ -28,9 +28,8 @@ workspace may need to act on.
   archives as before.
   - multiverse: `Held::PushedCommits` is new, and `Held::Commits` no longer counts
     these commits.
-- `mxv archive --dry-run` and `mxv remove --dry-run` no longer fail with git's
-  `cannot lock ref` when another mxv command reads the same workspace at the same
-  time and origin has moved since the last read.
+- `mxv archive --dry-run` and `mxv remove --dry-run` no longer fail when another mxv
+  command that reads the same workspace has moved the same reference meanwhile.
 
 ## [0.31.0] - 2026-12-31
 
