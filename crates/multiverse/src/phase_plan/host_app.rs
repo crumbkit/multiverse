@@ -197,7 +197,7 @@ pub(super) fn host_app(
         plan,
         vars: vars.into_iter().collect(),
         compared: compared.into_iter().collect(),
-        hidden: hidden(inputs, process, &login, &provision),
+        hidden: hidden(&provision),
         notes,
         needs: needs::UnitPlan {
             provided: provision.met,
@@ -208,21 +208,12 @@ pub(super) fn host_app(
     })
 }
 
-/// Returns each secret value that the plan gives `process`: its passwords from
-/// `login`, and each value of `provision` that starmap holds as a secret.
-fn hidden(
-    inputs: &Inputs<'_>,
-    process: &Process,
-    login: &Login,
-    provision: &provided::Provided,
-) -> Vec<Redacted> {
-    let mut hidden = login.passwords(inputs.manifest.needed(process));
-    hidden.extend(
-        provision
-            .values
-            .iter()
-            .filter(|(variable, _)| provision.secret.contains(*variable))
-            .map(|(_, value)| Redacted::new(value.clone())),
-    );
-    hidden
+/// Returns each value of `provision` that starmap holds as a secret.
+fn hidden(provision: &provided::Provided) -> Vec<Redacted> {
+    provision
+        .values
+        .iter()
+        .filter(|(variable, _)| provision.secret.contains(*variable))
+        .map(|(_, value)| Redacted::new(value.clone()))
+        .collect()
 }

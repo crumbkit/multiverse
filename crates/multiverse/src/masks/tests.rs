@@ -70,3 +70,20 @@ fn the_login_of_a_url_is_left_out_also_when_mxv_does_not_know_it() {
         "dial redis://127.0.0.1:6379/0"
     );
 }
+
+#[test]
+fn the_start_of_a_value_that_the_end_of_the_text_cuts_off_is_hidden_from_8_bytes_on() {
+    let secret = "fake-client-secret";
+    let key = "-----BEGIN KEY-----\nMIIEvQIBADANBg\n-----END KEY-----\n";
+
+    assert_eq!(
+        hide(&[secret], "ready\nkey=fake-client-sec"),
+        "ready\nkey=<secret>"
+    );
+    assert_eq!(hide(&[key], "-----BEGIN KEY-----\nMII"), "<secret>");
+    assert_eq!(hide(&["clé-secrète"], "x clé-secrè"), "x <secret>");
+    // Seven bytes are as likely to be other text.
+    assert_eq!(hide(&[secret], "key=fake-cl"), "key=fake-cl");
+    // A line that ends is whole, so nothing of it is lost.
+    assert_eq!(hide(&[secret], "fake-client-sec\n"), "fake-client-sec\n");
+}

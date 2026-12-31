@@ -33,6 +33,7 @@ use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostServer};
 use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
+use crate::service::native::mysql::server::ADMIN;
 use crate::service::native::postgres::SUPERUSER;
 use crate::service::native::{redis, smtp};
 use crate::service::{Backend, Extension, HOST, REDIS_APP, SMTP_APP, ServiceKind};
@@ -217,14 +218,19 @@ fn binary(
     }
 }
 
-/// Returns the workspace's secret and the admin's password that derives from
-/// it, or none before the secret is written.
+/// Returns the workspace's secret and every password that derives from it: the
+/// admin's of each server, and the one of each login that the provisioning
+/// sets. It returns none before the secret is written.
 pub(super) fn own_secrets(inputs: &Inputs<'_>) -> Vec<Redacted> {
-    inputs
-        .native
-        .secret
-        .iter()
-        .flat_map(|secret| [secret.hex(), secret.password(SUPERUSER)])
+    let Some(secret) = &inputs.native.secret else {
+        return Vec::new();
+    };
+    let spec = super::services::spec(inputs);
+    [SUPERUSER, ADMIN]
+        .into_iter()
+        .chain(spec.logins())
+        .map(|login| secret.password(login))
+        .chain([secret.hex()])
         .collect()
 }
 

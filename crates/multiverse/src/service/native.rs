@@ -92,22 +92,6 @@ impl Login {
             .map_or("<password>", ExposeSecret::expose_secret)
     }
 
-    /// Returns every password that a process with this login receives for the
-    /// services `needed`, or none before the workspace has a secret.
-    pub(crate) fn passwords<'s>(
-        &self,
-        needed: impl IntoIterator<Item = (&'s String, &'s Service)>,
-    ) -> Vec<Redacted> {
-        if self.secret.is_none() {
-            return Vec::new();
-        }
-        let accounts = needed
-            .into_iter()
-            .filter(|(_, service)| service.kind == ServiceKind::Mysql)
-            .map(|(name, _)| Redacted::new(self.mysql_account(&self.mysql_database(name)).1));
-        self.password.iter().cloned().chain(accounts).collect()
-    }
-
     /// Returns the database of the mysql service `name`.
     pub(crate) fn mysql_database(&self, name: &str) -> String {
         mysql::database(self.prefix.as_deref(), name)
