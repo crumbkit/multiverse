@@ -322,7 +322,7 @@ impl Setup {
             .unwrap();
         (
             output.status.code().unwrap(),
-            String::from_utf8(output.stdout).unwrap(),
+            terminal::without_echo(std::str::from_utf8(&output.stdout).unwrap()),
         )
     }
 

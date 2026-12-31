@@ -43,12 +43,19 @@ pub(crate) fn script_args(words: &[String]) -> Vec<String> {
     ]
 }
 
+/// Returns `text`, what a terminal showed, without the echo of the end of its
+/// input. macOS's `script` passes that end on, and the terminal shows it as
+/// `^D` and two backspaces before what the command prints next.
+pub(crate) fn without_echo(text: &str) -> String {
+    text.replace("^D\u{8}\u{8}", "")
+}
+
 /// Returns the JSON document in `text`, what a command that printed one
 /// document showed at the terminal, or panics naming `what`. The terminal
-/// joins standard output and standard error, ends lines with a carriage
-/// return, and echoes the end of input that `script` passes on, so the
-/// document is the text between the first brace and the last.
+/// joins standard output and standard error and ends lines with a carriage
+/// return, so the document is the text between the first brace and the last.
 pub(crate) fn document(what: &str, text: &str) -> Value {
+    let text = without_echo(text);
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
         panic!("{what} printed no JSON document at the terminal: {text}");
     };
