@@ -35,8 +35,8 @@ struct Read {
 }
 
 /// Prints each process of the workspace that `args` names and its state, and
-/// returns the exit code. `text` says that no flag chooses another view than
-/// the default text.
+/// returns the exit code. `text` says whether the command prints its default
+/// text.
 pub(crate) fn finish_status(
     output: Run,
     environment: &Environment,
@@ -44,7 +44,7 @@ pub(crate) fn finish_status(
     text: bool,
 ) -> ExitCode {
     let read = read(environment, args);
-    if text && !output.is_json() {
+    if text {
         return crumbkit::finish(output, STATUS_TEXT, read.map(|read| read.text(environment)));
     }
     let listing = read.map(|read| {
@@ -91,8 +91,7 @@ impl Read {
     /// unit that ended with a problem.
     fn text(self, environment: &Environment) -> Listing<UnitRow, String> {
         let workspace = &self.context.workspace;
-        let addresses =
-            endpoints::addresses(environment, &self.context.store, workspace, &self.statuses);
+        let addresses = endpoints::addresses(environment, workspace, &self.statuses);
         let rows: Vec<UnitRow> = self
             .statuses
             .iter()

@@ -201,12 +201,14 @@ where
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     let word = command_word(&args).map(ToOwned::to_owned);
     let default_rows = verbs::default_rows(&args);
-    let text = default_rows.is_some();
     misplaced::remember(environment);
     let (cli, mut output) = match crumbkit::parse_from::<Cli>(&TOOL, args) {
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit_code(),
     };
+    // The default text is what no flag and no `--json` replaces.
+    let default_rows = default_rows.filter(|_| !output.is_json());
+    let text = default_rows.is_some();
     if matches!(cli.verb, Verb::List(_)) && word.as_deref() == Some(LIST_ALIAS) {
         say(&[format!("note: mxv {LIST_ALIAS} runs mxv list")]);
     }

@@ -84,3 +84,10 @@ fn a_mail_service_has_the_address_that_takes_mail_and_the_page_that_shows_it() {
 fn a_unit_that_does_not_run_has_no_address() {
     assert_eq!(found(&[], &["api"]).of("web"), None);
 }
+
+#[test]
+fn a_unit_that_waits_for_its_restart_has_no_address() {
+    assert!(!answers(&ProcessState::Restarting, Some(false)));
+    assert!(answers(&ProcessState::Starting { pid: None }, Some(false)));
+    assert!(!answers(&ProcessState::Stopped, None));
+}

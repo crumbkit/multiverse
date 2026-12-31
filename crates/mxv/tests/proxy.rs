@@ -739,6 +739,12 @@ impl FakeCaddy {
         write(&self.dir.join("silent"), "");
     }
 
+    /// Makes the program reply again, so the end of the test can stop it
+    /// without a wait.
+    fn speak(&self) {
+        fs::remove_file(self.dir.join("silent")).unwrap();
+    }
+
     /// Asserts that the program ran, and that its process is gone and its
     /// HTTP address free.
     fn assert_gone(&self) {
@@ -911,6 +917,7 @@ fn a_caddy_that_never_replies_delays_status_briefly_and_never_fails_it() {
     let begun = Instant::now();
     let (exit, table, errors) = setup.text(&["status", "-w", "triage"]);
     let took = begun.elapsed();
+    fake.speak();
     assert_eq!(exit, 0, "{table}{errors}");
     assert_own_port(&setup, "triage", &table);
     assert!(took < Duration::from_secs(6), "{took:?}");
@@ -1110,6 +1117,9 @@ fn a_real_caddy_answers_a_route_over_http_and_https_and_explains_a_stopped_works
         real.wait_for("https", host, "200")
             .contains("hello-from-web")
     );
+    let (_, table, _) = setup.text(&["status", "-w", "reading-list"]);
+    let url = format!("web   running  https://{host}:{}\n", setup.https_port());
+    assert!(table.contains(&url), "{table}");
     let (_, text, _) = setup.text(&["proxy", "status"]);
     assert!(text.contains("proxy: running (caddy "), "{text}");
     // Only macOS can ask the system whether it trusts the root, so any other

@@ -2142,7 +2142,10 @@ host. A nono release that changed the order
 would fail the macOS test, and the exact pin means only a pull request
 that moves the pin can bring one in.
 
-On macOS the sandbox is partial, and `status` shows it as `seatbelt
+The JSON of `mxv status` and its `--long` text show whether phase
+sandboxes a process. The default text of `mxv status` leaves it out.
+
+On macOS the sandbox is partial, and `status` reports it as `seatbelt
 (partial: the sandbox cannot limit its listening ports to the loopback
 interface)`.
 Seatbelt restricts a bind by port and never by address, and its
@@ -2158,7 +2161,7 @@ only on ::1. The macOS test checks both on a machine with an IPv6
 loopback address. On Linux, Landlock restricts TCP ports with no address,
 so the same holds there.
 
-On Linux `status` shows a process under Landlock as `unsandboxed
+On Linux `status` reports a process under Landlock as `unsandboxed
 (Landlock cannot restrict Unix sockets (nono does not yet enforce
 ResolveUnix), so a process could leave the sandbox through Docker or
 D-Bus; phase still applies Landlock to files and TCP ports)`. Luke chose

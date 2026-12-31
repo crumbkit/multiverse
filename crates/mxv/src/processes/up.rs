@@ -60,7 +60,7 @@ pub(crate) fn wait_for_person(output: &Run, context: &mut Context) {
 }
 
 /// Starts the units that `args` names and their dependencies, then warns of unused databases.
-/// `text` says that no flag chooses another view than the default text.
+/// `text` says whether the command prints its default text.
 pub(crate) fn up(
     output: &mut Run,
     environment: &Environment,
@@ -70,7 +70,7 @@ pub(crate) fn up(
 ) -> Result<Result<StartedRows, Interrupted>, crumbkit::Error> {
     let mut context = context(environment, args.on.workspace.as_ref(), &args.on.processes)?;
     context.now = args.now;
-    context.text = text && !output.is_json();
+    context.text = text;
     wait_for_person(output, &mut context);
     // The question names the units that `up` starts, which the reclaim
     // mark narrows when the command line names none.
@@ -264,7 +264,7 @@ pub(super) fn start(
 /// them again with their dependencies, once their secrets are read and their
 /// builds have passed, so a build that fails leaves them running. A unit whose
 /// secret cannot be read keeps running, and the others restart. `text` says
-/// that no flag chooses another view than the default text.
+/// whether the command prints its default text.
 pub(crate) fn restart(
     output: &mut Run,
     environment: &Environment,
@@ -274,7 +274,7 @@ pub(crate) fn restart(
 ) -> Result<Result<StartedRows, Interrupted>, crumbkit::Error> {
     let mut context = context(environment, args.on.workspace.as_ref(), &args.on.processes)?;
     context.now = args.now;
-    context.text = text && !output.is_json();
+    context.text = text;
     context.restart = true;
     wait_for_person(output, &mut context);
     let manifest = required_manifest(&context)?;

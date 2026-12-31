@@ -498,7 +498,7 @@ Children: one indented line under a unit for each note of `up` or `restart`, whi
 
 Report whether each unit of a workspace is running, exited or stopped.
 
-The text prints NAME, STATE and ADDRESS. STATE holds the exit code or the signal that ended a unit, such as `exited with 1`, and says `running, not ready` for a unit that runs and is not ready. ADDRESS is where a running unit answers: the proxy's URL while the proxy serves the port, or else the unit's own port on 127.0.0.1. It is empty for a unit that does not run or has no port of its own. A line above the table names the branch of each checkout and counts its uncommitted entries. With --json, --fields or --long, each row has the columns below, and --long also prints the paths of the manifest and the checkouts.
+The text prints NAME, STATE and ADDRESS. STATE holds the exit code or the signal that ended a unit, such as `exited with 1`, and says `running, not ready` for a unit that runs and is not ready. ADDRESS is where a running unit answers: the proxy's URL while the running proxy forwards it to the unit, or else the unit's own port on 127.0.0.1. It is empty for a unit that does not run or waits for its restart, and for a process without `listen` in the manifest, because only `listen` says which port the process itself serves. A line above the table names the branch of each checkout and counts its uncommitted entries. With --json, --fields or --long, each row has the columns below, and --long also prints the paths of the manifest and the checkouts.
 
 ### Arguments
 

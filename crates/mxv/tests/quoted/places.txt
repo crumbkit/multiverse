@@ -743,11 +743,10 @@ multiverse/src/provision/role.rs | value | 1 | form_value(name)
 multiverse/src/provision/role.rs | words | 2 | resource
 multiverse/src/proxy/admin.rs | value | 1 | method
 multiverse/src/proxy/admin.rs | value | 1 | path
-multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTPS_SOCKET).display()
-multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTP_SOCKET).display()
 multiverse/src/proxy/caddy_config.rs | value | 1 | route.host
 multiverse/src/proxy/caddy_config.rs | value | 1 | route.port
 multiverse/src/proxy/caddy_config.rs | value | 2 | route.workspace
+multiverse/src/proxy/caddy_config.rs | value | 1 | settings.dir().join(name).display()
 multiverse/src/proxy/caddy_config.rs | value | 1 | settings.socket().display()
 multiverse/src/proxy/check.rs | name | 8 | address
 multiverse/src/proxy/check.rs | system | 1 | error

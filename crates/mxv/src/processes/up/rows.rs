@@ -85,7 +85,7 @@ impl Rows {
             let row = |status: &ProcessStatus| ProcessRow::from(status);
             return StartedRows::Document(started(command, context, &statuses, withheld, row));
         }
-        let addresses = addresses(environment, &context.store, &context.workspace, &statuses);
+        let addresses = addresses(environment, &context.workspace, &statuses);
         served.leave_out(&addresses.routes);
         let row = |status: &ProcessStatus| {
             UnitRow::new(&ProcessRow::from(status), addresses.of(&status.name))

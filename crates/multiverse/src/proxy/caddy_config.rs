@@ -104,7 +104,6 @@ pub(super) fn render(settings: &Settings, routes: &[Route], listen: Listen<'_>) 
 /// `https.sock`, and the TCP addresses, on both loopback addresses, held by
 /// a server that redirects each route's host to its URL without a port.
 fn sockets(settings: &Settings, routes: &[Route], token: Option<&str>, domain: &str) -> Value {
-    let dir = settings.dir();
     let mut served: Vec<Value> = token
         .map(|token| probe(token, domain))
         .into_iter()
@@ -126,13 +125,13 @@ fn sockets(settings: &Settings, routes: &[Route], token: Option<&str>, domain: &
         "https_port": settings.https().port(),
         "servers": {
             "mxv-http": {
-                "listen": [format!("unix/{}|0600", dir.join(HTTP_SOCKET).display())],
+                "listen": [socket(settings, HTTP_SOCKET)],
                 "routes": served,
                 "errors": { "routes": errors },
                 "automatic_https": { "disable": true },
             },
             "mxv-https": {
-                "listen": [format!("unix/{}|0600", dir.join(HTTPS_SOCKET).display())],
+                "listen": [socket(settings, HTTPS_SOCKET)],
                 "routes": served,
                 "errors": { "routes": errors },
                 "tls_connection_policies": [{}],
@@ -145,6 +144,12 @@ fn sockets(settings: &Settings, routes: &[Route], token: Option<&str>, domain: &
             },
         },
     })
+}
+
+/// Returns the listen address of the socket `name`, one of the two that the
+/// forwarder passes ports 80 and 443 to.
+fn socket(settings: &Settings, name: &str) -> String {
+    format!("unix/{}|0600", settings.dir().join(name).display())
 }
 
 /// Returns `address`, and the other loopback address at its port when it
@@ -214,6 +219,43 @@ fn forward(route: &Route) -> Value {
         }],
         "terminal": true,
     })
+}
+
+/// Returns whether the configuration `loaded` forwards an HTTPS request for
+/// the host of `route` to the route's port, when Caddy serves the routes at
+/// `listen`. Caddy takes the first route that names the host.
+pub(super) fn forwards(
+    settings: &Settings,
+    loaded: &Value,
+    listen: Listen<'_>,
+    route: &Route,
+) -> bool {
+    let listener = match listen {
+        Listen::Ports => settings.https().to_string(),
+        Listen::Sockets { .. } => socket(settings, HTTPS_SOCKET),
+    };
+    let handle = forward(route).get("handle").cloned();
+    loaded
+        .pointer("/apps/http/servers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::values)
+        .filter(|server| holds(server.get("listen"), &listener))
+        .flat_map(|server| items(server.get("routes")))
+        .find(|served| {
+            items(served.get("match")).any(|matched| holds(matched.get("host"), &route.host))
+        })
+        .is_some_and(|served| served.get("handle").cloned() == handle)
+}
+
+/// Returns the items of `list`, or none when it is no list.
+fn items(list: Option<&Value>) -> impl Iterator<Item = &Value> {
+    list.and_then(Value::as_array).into_iter().flatten()
+}
+
+/// Returns whether `list` holds the text `item`.
+fn holds(list: Option<&Value>, item: &str) -> bool {
+    items(list).any(|found| found == item)
 }
 
 /// Returns the error route that answers a host whose upstream does not
