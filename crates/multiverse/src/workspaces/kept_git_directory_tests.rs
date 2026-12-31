@@ -1,11 +1,6 @@
 //! The tests of which repository mxv reads in the folder of a submodule: the one
 //! whose git directory the checkout keeps, and no other.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the tests read the files and directories that they and git write"
-)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
