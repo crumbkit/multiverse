@@ -60,17 +60,25 @@ impl Setup {
             fs::remove_dir_all(&dir).unwrap();
             fs::create_dir(&dir).unwrap();
         }
-        let lines: String = held
-            .iter()
+        write(self.mirror().join("packed-refs"), self.packed(held));
+    }
+
+    /// Returns the text of a file of packed references that holds `held`.
+    fn packed(&self, held: &[(&str, usize)]) -> String {
+        held.iter()
             .map(|(name, commit)| format!("{} refs/{name}\n", self.commits[*commit]))
-            .collect();
-        write(self.mirror().join("packed-refs"), lines);
+            .collect()
     }
 
     /// Copies the references, and checks that the copies name exactly the
     /// commits that the mirror holds.
     fn copied(&self) {
         copy_mirror_refs(&self.clone(), &Host::mxv()).unwrap();
+        self.assert_copied();
+    }
+
+    /// Checks that the copies name exactly the commits that the mirror holds.
+    fn assert_copied(&self) {
         let objects = |dir: &PathBuf, options: &[&str], prefix: &str| {
             let mut objects: Vec<String> = listed(dir, options, &[prefix.to_owned()])
                 .unwrap()
@@ -300,8 +308,9 @@ fn a_mirror_that_lost_names_before_a_fetch_counts_no_commit_too_few() {
 ///
 /// git runs the program below after a copy has read where the clone's
 /// references are and before it moves them, so the other copy moves them first.
-/// The mirror's `main` then goes to the next commit of `moves`. A copy that
-/// comes after the last of `moves` is alone.
+/// The mirror's `main` then goes to the next commit of `moves`, or the mirror
+/// gets the references of the file `next`, when there is one. A copy that comes
+/// after the last of `moves` is alone.
 fn counted_beside_others(setup: &Setup, moves: &[usize]) -> (Result<Vec<String>, Error>, usize) {
     let root = setup.dir.path();
     let (program, log) = (root.join("beside"), root.join("log"));
@@ -323,8 +332,13 @@ shift "$(wc -l < '{log}')"
 echo overtaken >> '{log}'
 git -C '{clone}' fetch --quiet --no-tags --prune '{mirror}' \
   '+refs/heads/*:refs/mxv/origin/heads/*' '+refs/tags/*:refs/mxv/origin/tags/*' > /dev/null 2>&1
-git --git-dir='{mirror}' update-ref refs/heads/main "$1"
+if [ -f '{next}' ]; then
+  cp '{next}' '{mirror}/packed-refs'
+else
+  git --git-dir='{mirror}' update-ref refs/heads/main "$1"
+fi
 "#,
+            next = root.join("next").display(),
             moves = moves.join(" "),
             log = log.display(),
             clone = setup.clone().display(),
@@ -391,4 +405,96 @@ fn a_copy_that_another_copy_overtakes_twice_fails_and_counts_nothing() {
     let failed = counted.unwrap_err().to_string();
     assert!(failed.contains("but expected"), "{failed}");
     assert_eq!(overtaken, 2);
+}
+
+/// Copies the references while the mirror changes. It holds `during` from just
+/// before git fetches from it, and `after` from just after.
+fn copied_while_the_mirror_changes(
+    setup: &Setup,
+    during: &[(&str, usize)],
+    after: &[(&str, usize)],
+) {
+    let root = setup.dir.path();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    write(root.join("during"), setup.packed(during));
+    write(root.join("after"), setup.packed(after));
+    write(
+        bin.join("git"),
+        format!(
+            r#"#!/bin/sh
+PATH="${{PATH#*:}}"
+case " $* " in
+*' fetch '*)
+  cp '{root}/during' '{mirror}/packed-refs'
+  git "$@"
+  code=$?
+  cp '{root}/after' '{mirror}/packed-refs'
+  exit $code
+  ;;
+esac
+exec git "$@"
+"#,
+            root = root.display(),
+            mirror = setup.mirror().display(),
+        ),
+    );
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    with_env(
+        &[
+            ("PATH", path.as_str()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+        || copy_mirror_refs(&setup.clone(), &Host::mxv()),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(setup.mirror().join("packed-refs")).unwrap(),
+        setup.packed(after),
+        "the mirror changed"
+    );
+    setup.assert_copied();
+}
+
+/// Returns a setup whose clone has packed copies of `main` and `feat/b`.
+fn with_packed_copies() -> Setup {
+    let setup = Setup::new();
+    setup.hold(&[("heads/main", 0), ("heads/feat/b", 1)]);
+    setup.copied();
+    git(&setup.clone(), &["pack-refs", "--all"]);
+    setup
+}
+
+/// The mirror's names after one more branch came, in another letter case.
+const ONE_MORE: &[(&str, usize)] = &[("heads/main", 0), ("heads/Feat/a", 0), ("heads/feat/b", 2)];
+
+#[test]
+fn a_copy_reads_the_names_that_the_mirror_got_since_it_first_read_them() {
+    copied_while_the_mirror_changes(&with_packed_copies(), ONE_MORE, ONE_MORE);
+}
+
+#[test]
+fn a_copy_reads_the_names_that_the_mirror_had_only_while_git_copied() {
+    copied_while_the_mirror_changes(
+        &with_packed_copies(),
+        ONE_MORE,
+        &[("heads/main", 0), ("heads/feat/b", 2)],
+    );
+}
+
+#[test]
+fn a_second_copy_reads_the_names_that_the_mirror_got_since_the_first() {
+    let setup = with_packed_copies();
+    setup.hold(&[("heads/main", 2), ("heads/feat/b", 1)]);
+    write(
+        setup.dir.path().join("next"),
+        setup.packed(&[("heads/main", 2), ("heads/Feat/a", 0), ("heads/feat/b", 2)]),
+    );
+
+    let (counted, overtaken) = counted_beside_others(&setup, &[2]);
+
+    assert_eq!((counted.unwrap(), overtaken), (Vec::new(), 1));
+    setup.assert_copied();
 }

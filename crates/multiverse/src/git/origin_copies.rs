@@ -39,26 +39,59 @@ fn shared_mirror(checkout: &Path) -> Option<PathBuf> {
 /// checkout's origin namespace of `host`, so that the count of unpushed
 /// commits treats them as pushed. The mirror holds origin's heads and tags as
 /// of its last fetch, and the copy contacts no remote. Afterwards every copy
-/// names an object that the mirror holds now.
+/// names an object that the mirror held when mxv last read its names. When git
+/// copied them under their own names, mxv reads them again after that.
 pub(super) fn copy_mirror_refs(checkout: &Path, host: &Host) -> Result<(), Error> {
     let Some(mirror) = shared_mirror(checkout) else {
         return Ok(());
     };
-    let held = listed(
-        &mirror,
-        &["--git-dir=."],
-        &["refs/heads/".to_owned(), "refs/tags/".to_owned()],
-    )?;
+    let read = || {
+        listed(
+            &mirror,
+            &["--git-dir=."],
+            &["refs/heads/".to_owned(), "refs/tags/".to_owned()],
+        )
+    };
+    let share = |held: &[Held]| share_a_file(held.iter().map(|copy| copy.name.as_str()));
     let origin = host.origin_namespace();
-    if share_a_file(held.iter().map(|copy| copy.name.as_str())) {
-        copy_by_commit(checkout, &origin, &held)
-    } else {
-        let copied = copy_by_name(checkout, &origin, &mirror);
-        if copied.is_ok() || !delete_gone_copies(checkout, &origin, &held)? {
+    let before = read()?;
+    if share(&before) {
+        return copy_by_commit(checkout, &origin, &before);
+    }
+    let copied = copy_by_name(checkout, &origin, &mirror);
+    if copied.is_err() {
+        if !delete_gone_copies(checkout, &origin, &before)? {
             return copied;
         }
-        copy_by_name(checkout, &origin, &mirror)
+        copy_by_name(checkout, &origin, &mirror)?;
     }
+    // Another mxv command can fetch the mirror while git copies.
+    let now = read()?;
+    if share(&now) || !are_right(checkout, &origin, &now)? {
+        copy_by_commit(checkout, &origin, &now)?;
+    }
+    Ok(())
+}
+
+/// Reports whether each copy in the namespace `origin` of `checkout` is right,
+/// as [`copy_by_commit`] describes, where the mirror holds `held`.
+fn are_right(checkout: &Path, origin: &str, held: &[Held]) -> Result<bool, Error> {
+    let present = listed(checkout, &[], &[origin.to_owned(), "refs/tags/".to_owned()])?;
+    let (copies, own): (Vec<Held>, Vec<Held>) = present
+        .into_iter()
+        .partition(|copy| copy.name.starts_with(origin));
+    let same: HashSet<&Held> = held.iter().collect();
+    let objects: HashSet<&str> = held.iter().map(|copy| copy.object.as_str()).collect();
+    Ok(copies.iter().all(|copy| {
+        let source = Held {
+            object: copy.object.clone(),
+            name: copy.name.replacen(origin, "refs/", 1),
+        };
+        // Nearly every copy is one of these, and a repository can have
+        // thousands of tags.
+        same.contains(&source)
+            || objects.contains(copy.object.as_str()) && !hides_a_tag(copy, origin, &own, held)
+    }))
 }
 
 /// Deletes from the namespace `origin` of `checkout` the copies that
@@ -83,9 +116,8 @@ fn delete_gone_copies(checkout: &Path, origin: &str, held: &[Held]) -> Result<bo
 ///
 /// Another mxv command can copy into the same clone at the same time, and git
 /// then refuses to move a reference that the other copy has moved. Only for
-/// that answer the copy runs once more. It reads the mirror again and does all
-/// of its work again, so a copy that succeeds the second time leaves what one
-/// that succeeds the first time leaves.
+/// that answer the copy runs once more, and git then reads the mirror again.
+/// The caller reads the names of the mirror after a copy that succeeds.
 fn copy_by_name(checkout: &Path, origin: &str, mirror: &Path) -> Result<(), Error> {
     let heads = format!("+refs/heads/*:{origin}heads/*");
     let tags = format!("+refs/tags/*:{origin}tags/*");

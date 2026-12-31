@@ -18,7 +18,7 @@ use crate::error::Error;
 mod tests;
 
 /// A reference and the object that it names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Held {
     /// The object's id.
     pub(super) object: String,
