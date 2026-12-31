@@ -16,18 +16,15 @@ fn ended(left_out: &[&str], running: &[&str], restart: bool) -> String {
 }
 
 #[test]
-fn the_line_says_which_units_were_stopped_again_but_for_one_that_still_runs() {
+fn the_line_says_which_units_mxv_stopped_but_for_one_that_still_runs() {
     let said = |left_out: &[&str], stopped: &[&str], running: &[&str]| {
         down(&owned(left_out), &owned(stopped), &owned(running), true)
     };
     assert_eq!(
         said(&["db"], &["api", "web"], &["worker"]),
-        "db did not restart. api and web were stopped again"
+        "db did not restart. mxv stopped api and web"
     );
-    assert_eq!(
-        said(&[], &["api", "web"], &["web"]),
-        "api was stopped again"
-    );
+    assert_eq!(said(&[], &["api", "web"], &["web"]), "mxv stopped api");
     assert_eq!(said(&[], &["web"], &["web"]), "");
 }
 

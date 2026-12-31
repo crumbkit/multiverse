@@ -138,9 +138,11 @@ impl Runs {
     /// Returns what the start of the first app of `report` that failed leaves
     /// to say, or `None` when none failed. `order` holds the units of
     /// `manifest` that `up` was to start, and `environment` the secret values
-    /// that the lines of the app's log hide.
+    /// that the lines of the app's log hide. The caller calls it before it
+    /// stops what `up` started, while phase still says which oneshot runs.
     pub(super) fn failed_start(
         &self,
+        workspace: &Workspace,
         manifest: &Manifest,
         id: &WorkspaceId,
         order: &[AppName],
@@ -155,6 +157,10 @@ impl Runs {
                 .iter()
                 .any(|app| app.app == *name && has_started(&app.outcome))
         };
+        let rows = self
+            .phase_rows(workspace, Some(manifest))
+            .unwrap_or_default();
+        let may_run = |name: &str| rows.get(name).is_none_or(|row| row.state.may_run());
         Some(FailedStart {
             unit: unit.to_string(),
             last_lines: self.last_lines(id, failed, environment),
@@ -167,8 +173,8 @@ impl Runs {
                 .into_iter()
                 .map(|target| target.app.to_string())
                 .filter(|name| match manifest.unit(name) {
-                    // A oneshot ran to its end before phase stopped the rest.
-                    Some(Unit::Process(process)) => !process.oneshot,
+                    // Nothing stops a oneshot that ran to its end.
+                    Some(Unit::Process(process)) => !process.oneshot || may_run(name),
                     Some(Unit::Container(_)) => true,
                     None => false,
                 })

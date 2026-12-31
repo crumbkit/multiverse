@@ -44,8 +44,8 @@ pub struct FailedStart {
     /// unit that runs since an earlier operation can be among them.
     pub not_started: Vec<String>,
     /// Every other unit that `up` started and, once this one had failed,
-    /// stopped again. One that it could not stop is among them too, and a
-    /// oneshot, which ran to its end, is not.
+    /// stopped. One that it could not stop is among them too, and a oneshot
+    /// that ran to its end is not.
     pub stopped: Vec<String>,
 }
 

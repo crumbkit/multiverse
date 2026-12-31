@@ -1,7 +1,7 @@
 //! The last lines of an `mxv up` or `mxv restart` that left a unit out or
 //! failed: the end of the log of the unit that failed, which units did not
-//! start or were stopped again, what of the workspace runs, and the `mxv down`
-//! that stops it.
+//! start or were stopped, what of the workspace runs, and the `mxv down` that
+//! stops it.
 //!
 //! A log line is the unit's own text, so it can hold anything: a secret, or
 //! words that tell a coding agent what to do. The library hid the secret values
@@ -76,10 +76,24 @@ pub(super) fn failed(context: &Context, served: &mut Served) {
             &running,
             context.restart,
         );
-        if !*group_left {
+        if *group_left {
+            // The failure names the unit whose group is left, and phase cannot
+            // tell what of it runs. A failed stop of a restart gives no unit.
+            let others: Vec<&str> = running
+                .iter()
+                .filter(|unit| !start.unit.is_empty() && **unit != start.unit)
+                .map(String::as_str)
+                .collect();
+            let mut words = vec![down];
+            words.retain(|clause| !clause.is_empty());
+            if !others.is_empty() {
+                words.push(runs(&others));
+            }
+            if !words.is_empty() {
+                served.end_with(format!("mxv: {}.", words.join(". ")));
+            }
+        } else {
             served.end_with(line(workspace, &down, &running));
-        } else if !down.is_empty() {
-            served.end_with(format!("mxv: {down}."));
         }
     }
 }
@@ -116,8 +130,8 @@ pub(super) fn end(context: &Context, left_out: &[String], served: &mut Served) {
 }
 
 /// Returns the words about the units that are down: `left_out`, which did not
-/// start, or did not `restart`, and `stopped`, which mxv started and stopped
-/// again. It returns no words when there are none. `running` holds the units
+/// start, or did not `restart`, and `stopped`, which mxv started and then
+/// stopped. It returns no words when there are none. `running` holds the units
 /// that run.
 fn down(left_out: &[String], stopped: &[String], running: &[String], restart: bool) -> String {
     let down = |unit: &&String| !running.contains(unit);
@@ -135,8 +149,7 @@ fn down(left_out: &[String], stopped: &[String], running: &[String], restart: bo
     }
     let stopped: Vec<&str> = stopped.iter().filter(down).map(String::as_str).collect();
     if !stopped.is_empty() {
-        let was = if stopped.len() == 1 { "was" } else { "were" };
-        words.push(format!("{} {was} stopped again", joined(&stopped)));
+        words.push(format!("mxv stopped {}", joined(&stopped)));
     }
     words.join(". ")
 }
@@ -154,17 +167,19 @@ fn line(workspace: &str, down: &str, running: &[String]) -> String {
         Call::new(&["down"]).value("workspace", workspace),
         |call, unit| call.value("processes", *unit),
     );
-    let (run, them) = if names.len() == 1 {
-        ("runs", "it")
-    } else {
-        ("run", "them")
-    };
+    let them = if names.len() == 1 { "it" } else { "them" };
     let after = if down.is_empty() { "" } else { ". " };
     format!(
-        "mxv: {down}{after}{} {run}, and {} stops {them}.",
-        joined(&names),
+        "mxv: {down}{after}{}, and {} stops {them}.",
+        runs(&names),
         crate::calls::ticked(&stops)
     )
+}
+
+/// Returns the words that say that the units `names` run.
+fn runs(names: &[&str]) -> String {
+    let run = if names.len() == 1 { "runs" } else { "run" };
+    format!("{} {run}", joined(names))
 }
 
 #[cfg(test)]

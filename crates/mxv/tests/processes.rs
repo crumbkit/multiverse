@@ -1702,8 +1702,24 @@ fn a_failed_up_names_the_unit_that_it_started_and_stopped_again() {
 
     assert_eq!(exit, 1, "{errors}");
     assert!(
-        errors
-            .ends_with("\nmxv: web was stopped again, and nothing of the workspace triage runs.\n"),
+        errors.ends_with("\nmxv: mxv stopped web, and nothing of the workspace triage runs.\n"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_failed_start_names_a_oneshot_that_mxv_stopped_before_its_end() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"until [ -e migrating ]; do sleep 0.05; done; exit 1\"]\n[processes.migrate]\nargv = [\"sh\", \"-c\", \"echo > migrating; exec sleep 50\"]\noneshot = true\n",
+    );
+
+    let (exit, errors) = setup.errors(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{errors}");
+    assert!(
+        errors.ends_with("\nmxv: mxv stopped migrate, and nothing of the workspace triage runs.\n"),
         "{errors}"
     );
 }
@@ -1722,7 +1738,7 @@ fn a_failed_restart_names_the_unit_that_ran_before_it_and_is_down_now() {
     assert_eq!(exit, 1, "{errors}");
     assert!(
         errors.ends_with(
-            "\nmxv: web was stopped again. worker runs, and `mxv down --workspace triage worker` stops it.\n"
+            "\nmxv: mxv stopped web. worker runs, and `mxv down --workspace triage worker` stops it.\n"
         ),
         "{errors}"
     );
@@ -2144,7 +2160,7 @@ fn up_fails_as_unstoppable_and_starts_nothing_more_when_phase_leaves_a_group_it_
     // No `mxv down` stops the left group, so the last line offers none.
     let (_, errors) = setup.errors(&["up", "-w", "triage"]);
     assert!(
-        errors.ends_with("\nmxv: second did not start.\n"),
+        errors.ends_with("\nmxv: second did not start. third runs.\n"),
         "{errors}"
     );
     // The restart fails while it stops the units, and may have stopped some.

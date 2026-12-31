@@ -9,7 +9,7 @@ workspace may need to act on.
 
 - When a unit fails to start, the text of `mxv up` and `mxv restart` quotes up to
   five of the last lines that the unit wrote to its log in this start, and says
-  which units did not start or were stopped again, and which run. mxv hides the
+  which units did not start or were stopped, and which run. mxv hides the
   secret values that it gave the units, and cannot recognise any other secret.
   `--json` holds no quote. The failure `mxv::process::foreign_listener` names
   `mxv logs` first.

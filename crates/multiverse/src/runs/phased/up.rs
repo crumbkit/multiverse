@@ -252,7 +252,7 @@ impl Runs {
                 message: "up was cancelled, so phase stopped what it had started".to_owned(),
             }))
         } else {
-            *start = self.failed_start(manifest, &id, order, &report, &environment);
+            *start = self.failed_start(workspace, manifest, &id, order, &report, &environment);
             self.failure(workspace, manifest, &id, &report).transpose()
         };
         if let Some(failed) = failed {
