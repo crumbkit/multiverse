@@ -17,15 +17,19 @@ use crate::error::Error;
 use crate::host::Host;
 use crate::overlap::both;
 
+mod addresses;
 mod clone_state;
 mod index;
+mod repositories;
 mod rewritten;
 mod submodules;
 mod unchanged;
+mod unseen;
 
 pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
 pub(super) use index::nested;
 use index::{GITLINK, index, is_absent};
+pub(super) use repositories::untracked_repositories;
 pub(super) use rewritten::rewritten;
 use submodules::{Found, Reading, read_checkout, read_commits};
 
@@ -83,6 +87,7 @@ fn orphaned(
             commits: unpushed_in(&dir, reading.host)?,
             apart: !reading.counted.contains(&dir),
             dir,
+            gone: true,
             ..SubmoduleWork::default()
         };
         if !work.stashes.is_empty() || !work.commits.is_empty() {
@@ -104,19 +109,23 @@ fn reading<'a>(checkout: &Path, host: &'a Host) -> Result<Reading<'a>, Error> {
     })
 }
 
-/// Returns each submodule of the checkout at `checkout` that holds commits
-/// which no remote branch holds and which the count of the checkout leaves out,
-/// as [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
+/// Returns what a removal of the checkout at `checkout` that may discard changes
+/// still needs to know, as
+/// [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
 /// describes. It writes nothing.
-pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Vec<SubmoduleWork>, Error> {
+pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
     let top = git_dir(checkout)?;
     let reading = reading(checkout, host)?;
     let mut found = Found::default();
     read_commits(checkout, &top, "", 0, &reading, &mut found)?;
-    let orphaned = orphaned(checkout, &top, &found.dirs, &reading)?;
-    found.submodules.extend(orphaned);
-    found.submodules.retain(SubmoduleWork::holds_apart);
-    Ok(found.submodules)
+    Ok(Concealed {
+        orphaned: orphaned(checkout, &top, &found.dirs, &reading)?,
+        submodules: found.submodules,
+        unread: found.unread,
+        folders: found.folders,
+        git_dirs: found.dirs,
+        ..Concealed::default()
+    })
 }
 
 /// Returns what `git status` does not show about the checkout at
@@ -136,6 +145,9 @@ pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error
         submodules: found.submodules,
         unlisted: found.unlisted,
         paused: found.paused,
+        unread: found.unread,
+        folders: found.folders,
+        git_dirs: found.dirs,
     })
 }
 

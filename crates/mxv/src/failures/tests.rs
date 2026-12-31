@@ -1,5 +1,7 @@
+use std::path::Path;
+
 use crumbkit::{Call, Failure as _, Recovery, Then};
-use multiverse::{Allow, SshRefusal};
+use multiverse::{Allow, HeldBy, HeldCommit, HeldCommits, SshRefusal, Unread};
 
 use super::{
     MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RemoveFlags,
@@ -798,36 +800,41 @@ fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodul
         flags: flags(true, false, false),
         archives: None,
     };
-    let linked = refused(1, vec!["/w/linked".to_owned()], false).to_string();
+    let linked = refused(1, vec!["/w/linked".to_owned()], Vec::new()).to_string();
     assert!(linked.contains("holds 1 commit"), "{linked}");
     assert!(linked.contains(r#""/w/linked""#), "{linked}");
-    let unread = refused(0, Vec::new(), true).to_string();
+    let unread = refused(0, Vec::new(), vec![Unread::Submodule]).to_string();
     assert!(!unread.contains("0 commits"), "{unread}");
     assert!(
         unread.contains("a submodule that git cannot read"),
         "{unread}"
     );
-    let both = refused(2, Vec::new(), true).to_string();
+    let both = refused(2, Vec::new(), vec![Unread::Submodule]).to_string();
     assert!(both.contains("holds 2 commits"), "{both}");
     assert!(both.contains("a submodule that git cannot read"), "{both}");
     // The step speaks of such a submodule only when there is one.
-    for unread in [false, true] {
-        let step = format!("{:?}", refused(1, Vec::new(), unread).recovery());
-        assert_eq!(step.contains("git cannot read"), unread, "{step}");
+    for unread in [Vec::new(), vec![Unread::Submodule]] {
+        let has = !unread.is_empty();
+        let steps = refused(1, Vec::new(), unread).alternatives();
+        let says = format!("{steps:?}").contains("git cannot read");
+        assert_eq!(says, has, "{steps:?}");
     }
 }
 
 #[test]
 fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
     let refused = |in_worktree| {
-        let held = (1..=12).map(|number| format!("{number} in refs/backup/x"));
+        let commits = (1..=12).map(|number| HeldCommit {
+            commit: number.to_string(),
+            holder: Some("refs/backup/x".to_owned()),
+        });
         let failure = MxvFailure::Unpushed {
             name: "triage".to_owned(),
             path: "/w/app".into(),
             work: Box::new(Unpushed {
                 in_worktree,
                 commits: 12,
-                held: held.collect(),
+                held: vec![held(HeldBy::Checkout, "", commits.collect())],
                 ..Unpushed::default()
             }),
             flags: flags(true, false, false),
@@ -851,4 +858,94 @@ fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
         worktree.contains("12 commits that origin did not hold in its submodules"),
         "{worktree}"
     );
+}
+
+/// Returns `commits` of the repository at `path` of the checkout `/w/app`, which
+/// has the remote `origin`.
+fn held(by: HeldBy, path: &str, commits: Vec<HeldCommit>) -> HeldCommits {
+    HeldCommits {
+        by,
+        path: path.to_owned(),
+        gone: false,
+        dir: Path::new("/w/app").join(path),
+        commits,
+        remote: Some("origin".to_owned()),
+    }
+}
+
+/// Returns the repairs of a refused removal of `/w/app` for `held`.
+fn repairs_of(held: Vec<HeldCommits>) -> Vec<String> {
+    let failure = MxvFailure::Unpushed {
+        name: "triage".to_owned(),
+        path: "/w/app".into(),
+        work: Box::new(Unpushed {
+            commits: held.iter().map(HeldCommits::count).sum(),
+            held,
+            ..Unpushed::default()
+        }),
+        flags: flags(true, false, false),
+        archives: None,
+    };
+    let mut steps = vec![failure.recovery()];
+    steps.extend(failure.alternatives());
+    // A person takes the last step.
+    steps.pop();
+    steps.iter().map(crate::command::testing::advice).collect()
+}
+
+/// Returns a commit that the reference `holder` holds.
+fn on(holder: &str) -> HeldCommit {
+    HeldCommit {
+        commit: "1a2b3c4d5e6f7a8b".to_owned(),
+        holder: Some(holder.to_owned()),
+    }
+}
+
+#[test]
+fn a_repair_of_unpushed_commits_names_the_folder_and_what_holds_them() {
+    let library = |holders: &[&str]| {
+        let commits = holders.iter().map(|holder| on(holder)).collect();
+        held(HeldBy::Repository, "library", commits)
+    };
+    for (holders, command) in [
+        (&["refs/heads/fix"][..], "push origin fix"),
+        (
+            &["refs/heads/b", "refs/heads/a", "refs/heads/a"],
+            "push origin a b",
+        ),
+        // Git reads the one as an option, and pushes the other by force.
+        (&["refs/heads/-f"], "push origin <BRANCH>"),
+        (&["refs/heads/+fix"], "push origin <BRANCH>"),
+        (&["refs/tags/v1"], "branch <NAME> 1a2b3c4d5e6f"),
+        (&["HEAD", "refs/tags/v1"], "branch <NAME> <COMMIT>"),
+    ] {
+        let repairs = repairs_of(vec![library(holders)]);
+        let [repair] = &repairs[..] else {
+            panic!("{repairs:?}");
+        };
+        let command = format!("`git -C /w/app/library {command}`");
+        assert!(repair.contains(&command), "{repair}");
+        let tag = holders.contains(&"refs/tags/v1");
+        assert_eq!(repair.contains("pushed tag"), tag, "{repair}");
+    }
+}
+
+#[test]
+fn unpushed_commits_get_a_repair_for_each_kind_of_repository() {
+    let branch = || vec![on("refs/heads/fix")];
+    let mut stranded = held(HeldBy::Repository, "sketch", branch());
+    stranded.remote = None;
+    let repairs = repairs_of(vec![
+        held(HeldBy::Checkout, "", branch()),
+        held(HeldBy::Submodule, "shelf", branch()),
+        held(HeldBy::Repository, "library", branch()),
+        stranded,
+    ]);
+    let [own, inner, moved] = &repairs[..] else {
+        panic!("{repairs:?}");
+    };
+    assert!(own.contains("`git -C /w/app push origin HEAD`"), "{own}");
+    let push = "`git -C <FOLDER> push <REMOTE> <BRANCH>`";
+    assert!(inner.contains(push), "{inner}");
+    assert!(moved.contains("move \"/w/app/sketch\" out"), "{moved}");
 }

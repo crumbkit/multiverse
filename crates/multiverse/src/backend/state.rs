@@ -1,6 +1,9 @@
 //! What a backend reports about repositories, checkouts and references.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+use super::Unread;
 
 /// A repository that a workspace can check out: its top-level directory
 /// and the name that its checkout directory takes.
@@ -32,6 +35,8 @@ pub struct SubmoduleWork {
     /// A directory in which git answers for the submodule: its folder, or its
     /// git directory when its files are gone.
     pub dir: PathBuf,
+    /// Whether its files are gone.
+    pub gone: bool,
 }
 
 impl SubmoduleWork {
@@ -125,6 +130,14 @@ pub struct Concealed {
     /// working files are gone, as after `git submodule deinit`, with the
     /// submodule's name as its path.
     pub orphaned: Vec<SubmoduleWork>,
+    /// Each submodule that mxv cannot read.
+    pub unread: Vec<Unread>,
+    /// Each folder that can hold a repository which `git status` does not
+    /// show: one with a `.git` whose files the checkout or a submodule tracks,
+    /// and the folder of a submodule that is not initialised.
+    pub folders: Vec<String>,
+    /// The git directory of the checkout and of each submodule.
+    pub git_dirs: BTreeSet<PathBuf>,
 }
 
 /// A stash entry of a clone.

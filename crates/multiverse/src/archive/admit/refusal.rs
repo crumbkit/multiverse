@@ -4,8 +4,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::archive::admit::submodule_items;
+use crate::archive::named;
 use crate::archive::{Archive, UnusableReason};
-use crate::backend::{Concealed, Operation};
+use crate::backend::{Concealed, Operation, Repositories, Unread};
 
 /// How git sees a file of a checkout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +37,13 @@ pub enum UnkeptKind {
     Nested {
         /// Its path, relative to the checkout, with `/` after it.
         path: String,
+        /// Each of its commits that no remote of it holds, with the reference
+        /// that holds the commit.
+        held: Vec<String>,
     },
+    /// A part of the checkout that mxv cannot read, so it cannot tell which
+    /// commits the part holds.
+    Unread(Unread),
     /// Work of an initialised submodule, or of the git directory of a
     /// submodule whose files are gone: a change, an ignored path, a stash
     /// or an unpushed commit.
@@ -124,9 +131,19 @@ impl fmt::Display for Unkept {
                     }
                 }
             }
-            UnkeptKind::Nested { path } => {
-                write!(formatter, "the repository {path}, which git does not track")
+            UnkeptKind::Nested { path, held } => {
+                write!(formatter, "the repository {path}, which git does not track")?;
+                match held.len() {
+                    0 => Ok(()),
+                    number => write!(
+                        formatter,
+                        ", holds {number} {} that no remote of it holds: {}",
+                        if number == 1 { "commit" } else { "commits" },
+                        named(held)
+                    ),
+                }
             }
+            UnkeptKind::Unread(unread) => write!(formatter, "{unread}"),
             UnkeptKind::Submodule { path, work } => {
                 write!(formatter, "the submodule {path} holds {work}")
             }
@@ -193,7 +210,14 @@ impl Unkeepable {
     /// `folder`.
     pub(crate) fn add_concealed(&mut self, folder: &str, checkout: &Path, found: &Concealed) {
         for path in &found.nested {
-            self.push(folder, checkout, UnkeptKind::Nested { path: path.clone() });
+            self.push(
+                folder,
+                checkout,
+                UnkeptKind::Nested {
+                    path: path.clone(),
+                    held: Vec::new(),
+                },
+            );
         }
         for hidden in &found.hidden {
             self.push(
@@ -209,6 +233,9 @@ impl Unkeepable {
         }
         for (path, work) in submodule_items(checkout, found) {
             self.push(folder, checkout, UnkeptKind::Submodule { path, work });
+        }
+        for unread in &found.unread {
+            self.push(folder, checkout, UnkeptKind::Unread(unread.clone()));
         }
         for path in &found.unlisted {
             self.push(
@@ -226,6 +253,40 @@ impl Unkeepable {
                     operation: paused.operation,
                 },
             );
+        }
+    }
+
+    /// Adds `found`, the repositories of the checkout at `checkout`, in
+    /// `folder`, that git does not track: the commits of each one go to its item,
+    /// or to a new one when git's listing leaves the repository out.
+    pub(super) fn add_repositories(&mut self, folder: &str, checkout: &Path, found: &Repositories) {
+        for repository in &found.held {
+            let at = format!("{}/", repository.path);
+            let texts = repository.commits.iter().map(ToString::to_string).collect();
+            let own = self.items.iter_mut().filter(|item| item.folder == folder);
+            let listed = own.map(|item| &mut item.kind).find_map(|kind| {
+                if let UnkeptKind::Nested { path, held } = kind
+                    && *path == at
+                {
+                    Some(held)
+                } else {
+                    None
+                }
+            });
+            match listed {
+                Some(held) => *held = texts,
+                None => self.push(
+                    folder,
+                    checkout,
+                    UnkeptKind::Nested {
+                        path: at,
+                        held: texts,
+                    },
+                ),
+            }
+        }
+        for unread in &found.unread {
+            self.push(folder, checkout, UnkeptKind::Unread(unread.clone()));
         }
     }
 

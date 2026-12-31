@@ -31,6 +31,11 @@ multiverse/src/archive/admit/refusal.rs | item | 1 | self.folder
 multiverse/src/archive/admit/refusal.rs | item | 1 | submodule
 multiverse/src/archive/admit/refusal.rs | words | 2 | what
 multiverse/src/archive/admit/refusal.rs | item | 1 | work
+multiverse/src/archive/admit/refusal.rs | words | 1 | if number == 1 { "commit" } else { "commits" }
+multiverse/src/archive/admit/refusal.rs | words | 1 | named(held)
+multiverse/src/archive/admit/refusal.rs | number | 1 | number
+multiverse/src/archive/admit/refusal.rs | item | 1 | repository.path
+multiverse/src/archive/admit/refusal.rs | words | 1 | unread
 multiverse/src/archive/admit/settle.rs | item | 1 | folder
 multiverse/src/archive/admit/settle.rs | item | 1 | found.checkout
 multiverse/src/archive/admit/settle.rs | item | 1 | found.path
@@ -114,6 +119,12 @@ multiverse/src/archive/root.rs | value | 1 | relative
 multiverse/src/archive/root.rs | item | 1 | special.name
 multiverse/src/archive/root/write_back.rs | words | 1 | host.host.manifest_file()
 multiverse/src/archive/unusable.rs | words | 1 | entries.iter().map(in_quotes).collect::<Vec<_>>().join(", ")
+multiverse/src/backend/held.rs | item | 1 | commit
+multiverse/src/backend/held.rs | words | 2 | gone
+multiverse/src/backend/held.rs | item | 1 | holder
+multiverse/src/backend/held.rs | item | 1 | of
+multiverse/src/backend/held.rs | item | 2 | self.path
+multiverse/src/backend/held.rs | name | 1 | self.short()
 multiverse/src/braces.rs | value | 1 | before
 multiverse/src/braces.rs | value | 1 | rest
 multiverse/src/branch_name.rs | name | 1 | &self.0
@@ -225,7 +236,11 @@ multiverse/src/git/concealed/index.rs | value | 1 | &entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | key
 multiverse/src/git/concealed/submodules.rs | value | 5 | path
-multiverse/src/git/concealed/submodules.rs | value | 3 | prefix
+multiverse/src/git/concealed/submodules.rs | value | 4 | prefix
+multiverse/src/git/concealed/submodules.rs | item | 1 | one.path
+multiverse/src/git/concealed/unseen.rs | value | 2 | entry.path
+multiverse/src/git/concealed/unseen.rs | value | 1 | folder
+multiverse/src/git/concealed/unseen.rs | value | 3 | prefix
 multiverse/src/git/contact.rs | name | 1 | host
 multiverse/src/git/contact.rs | words | 3 | named
 multiverse/src/git/contact.rs | name | 16 | origin
@@ -255,12 +270,8 @@ multiverse/src/git/ssh.rs | name | 1 | user
 multiverse/src/git/stderr.rs | words | 1 | explained
 multiverse/src/git/stderr.rs | number | 2 | signal
 multiverse/src/git/unpushed.rs | value | 1 | copies
-multiverse/src/git/unpushed.rs | item | 1 | holder
 multiverse/src/git/unpushed.rs | value | 1 | host.origin_namespace()
-multiverse/src/git/unpushed.rs | item | 1 | name.display()
-multiverse/src/git/unpushed.rs | item | 1 | of
-multiverse/src/git/unpushed.rs | name | 1 | short
-multiverse/src/git/unpushed.rs | item | 1 | work.path
+multiverse/src/git/unpushed.rs | value | 1 | name
 multiverse/src/health/orphans/sweep.rs | number | 1 | phase::CREATION_WAIT.as_secs() / 60
 multiverse/src/health/orphans/sweep.rs | name | 1 | unit
 multiverse/src/health/repair.rs | value | 2 | date
@@ -938,13 +949,18 @@ multiverse/src/workspaces/existing.rs | value | 1 | default
 multiverse/src/workspaces/plan_removal.rs | item | 1 | checkout.name
 multiverse/src/workspaces/plan_removal.rs | words | 1 | error
 multiverse/src/workspaces/plan_removal.rs | item | 1 | item
-multiverse/src/workspaces/plan_removal.rs | words | 1 | named(&held)
 multiverse/src/workspaces/remove.rs | name | 2 | name
 multiverse/src/workspaces/remove.rs | value | 1 | suffix
 multiverse/src/workspaces/repo.rs | words | 1 | text
 multiverse/src/workspaces/sorted.rs | item | 1 | checkout.name
 multiverse/src/workspaces/sorted.rs | item | 1 | path
 multiverse/src/workspaces/start.rs | value | 1 | default
+multiverse/src/workspaces/untracked.rs | words | 1 | named(&held)
+multiverse/src/workspaces/untracked.rs | words | 1 | named(&texts)
+multiverse/src/workspaces/untracked.rs | words | 1 | one
+multiverse/src/workspaces/untracked.rs | value | 1 | path
+multiverse/src/workspaces/untracked.rs | value | 1 | prefix
+multiverse/src/workspaces/untracked.rs | value | 1 | submodule.path
 mxv/src/admission.rs | words | 1 | line
 mxv/src/admission.rs | words | 1 | now_goes
 mxv/src/archive.rs | words | 1 | and_list(&names)
@@ -1279,8 +1295,6 @@ mxv/src/failures/recovery.rs | name | 1 | name
 mxv/src/failures/recovery.rs | words | 2 | operation
 mxv/src/failures/recovery.rs | name | 1 | owner
 mxv/src/failures/recovery.rs | words | 1 | pop
-mxv/src/failures/recovery.rs | words | 1 | push
-mxv/src/failures/recovery.rs | words | 1 | repair
 mxv/src/failures/recovery.rs | name | 1 | service
 mxv/src/failures/recovery.rs | words | 1 | set_head
 mxv/src/failures/recovery.rs | words | 1 | switch
@@ -1312,16 +1326,10 @@ mxv/src/failures/steps.rs | words | 1 | move_away(path)
 mxv/src/failures/steps.rs | words | 1 | names.join(", ")
 mxv/src/failures/steps.rs | words | 2 | settings()
 mxv/src/failures/steps.rs | name | 1 | name
-mxv/src/failures/texts.rs | number | 1 | age
-mxv/src/failures/texts.rs | number | 1 | commits
-mxv/src/failures/texts.rs | words | 1 | first_listed(&work.held)
-mxv/src/failures/texts.rs | words | 1 | first_listed(&work.worktrees)
-mxv/src/failures/texts.rs | words | 1 | if commits == 1 { "commit" } else { "commits" }
 mxv/src/failures/texts.rs | words | 1 | if stashes == 1 { "entry" } else { "entries" }
-mxv/src/failures/texts.rs | words | 1 | if work.in_worktree { "checkout" } else { "clone" }
 mxv/src/failures/texts.rs | words | 1 | kept_clause(archives)
 mxv/src/failures/texts.rs | number | 1 | line
-mxv/src/failures/texts.rs | name | 2 | name
+mxv/src/failures/texts.rs | name | 1 | name
 mxv/src/failures/texts.rs | words | 2 | printable(reason)
 mxv/src/failures/texts.rs | number | 1 | stashes
 mxv/src/failures/unfinished.rs | words | 1 | cause
@@ -1348,6 +1356,24 @@ mxv/src/failures/unfinished/steps.rs | words | 1 | kept
 mxv/src/failures/unfinished/steps.rs | name | 2 | name
 mxv/src/failures/unfinished/steps.rs | words | 1 | stay
 mxv/src/failures/unfinished/steps.rs | words | 1 | when
+mxv/src/failures/unpushed.rs | words | 1 | &first_listed(&held)
+mxv/src/failures/unpushed.rs | words | 1 | &first_listed(&self.worktrees)
+mxv/src/failures/unpushed.rs | number | 1 | age
+mxv/src/failures/unpushed.rs | words | 1 | before
+mxv/src/failures/unpushed.rs | words | 1 | branch
+mxv/src/failures/unpushed.rs | words | 1 | clause
+mxv/src/failures/unpushed.rs | name | 1 | commit.short()
+mxv/src/failures/unpushed.rs | number | 1 | count
+mxv/src/failures/unpushed.rs | number | 2 | counted(commits)
+mxv/src/failures/unpushed.rs | words | 1 | first_listed(&texts(self.held_by(true)))
+mxv/src/failures/unpushed.rs | words | 1 | if count == 1 { "commit" } else { "commits" }
+mxv/src/failures/unpushed.rs | words | 1 | kind
+mxv/src/failures/unpushed.rs | name | 1 | name
+mxv/src/failures/unpushed.rs | words | 1 | place
+mxv/src/failures/unpushed.rs | words | 2 | push
+mxv/src/failures/unpushed.rs | words | 1 | unread
+mxv/src/failures/unpushed.rs | words | 1 | when
+mxv/src/failures/unpushed.rs | words | 1 | why
 mxv/src/grants.rs | words | 1 | last
 mxv/src/grants.rs | name | 1 | names.join(" ")
 mxv/src/grants.rs | words | 1 | rest.join(", ")
@@ -1672,13 +1698,12 @@ mxv/src/rows/process.rs | words | 1 | reason
 mxv/src/rows/process.rs | number | 1 | signal
 mxv/src/rows/removal.rs | words | 5 | branch
 mxv/src/rows/removal.rs | words | 1 | command::pasted(command::line("git", &words), &instead)
-mxv/src/rows/removal.rs | number | 1 | commits(checkout.stray_commits)
 mxv/src/rows/removal.rs | words | 1 | crate::failures::removal::forced_clause()
 mxv/src/rows/removal.rs | words | 12 | deletes
 mxv/src/rows/removal.rs | words | 1 | discards
 mxv/src/rows/removal.rs | words | 3 | keeps
 mxv/src/rows/removal.rs | words | 2 | log(checkout)
-mxv/src/rows/removal.rs | words | 4 | path
+mxv/src/rows/removal.rs | words | 3 | path
 mxv/src/rows/removal.rs | name | 2 | printable(&self.name)
 mxv/src/rows/removal.rs | words | 1 | printable(warning)
 mxv/src/rows/removal.rs | words | 3 | removes
@@ -1687,7 +1712,14 @@ mxv/src/rows/removal.rs | number | 1 | stashes(checkout.stashes)
 mxv/src/rows/removal.rs | words | 2 | unmerged(checkout.unmerged_commits)
 mxv/src/rows/removal.rs | name | 1 | volume
 mxv/src/rows/removal.rs | words | 1 | what
-mxv/src/rows/removal_result.rs | number | 3 | count
+mxv/src/rows/removal.rs | words | 1 | commits
+mxv/src/rows/removal_result.rs | number | 5 | count
+mxv/src/rows/removal_result.rs | words | 1 | are
+mxv/src/rows/removal_result.rs | words | 3 | checkout
+mxv/src/rows/removal_result.rs | number | 1 | commits(own)
+mxv/src/rows/removal_result.rs | words | 1 | not_on_origin(one.commits)
+mxv/src/rows/removal_result.rs | words | 2 | path
+mxv/src/rows/removal_result.rs | words | 1 | why
 mxv/src/rows/show.rs | words | 1 | kept.reason
 mxv/src/rows/status.rs | name | 2 | consumer.variable
 mxv/src/rows/status.rs | system | 1 | error
@@ -1877,6 +1909,8 @@ mxv/src/verbs/remove.rs | name | 3 | name
 mxv/src/verbs/remove.rs | words | 2 | parts
 mxv/src/verbs/remove.rs | words | 2 | paths
 mxv/src/verbs/remove.rs | words | 1 | reason
+mxv/src/verbs/remove.rs | words | 1 | &commits_clause(&removal.checkouts)
+mxv/src/verbs/remove.rs | words | 1 | commits
 mxv/src/verbs/services.rs | words | 1 | servers
 mxv/src/verbs/stopped.rs | name | 3 | name
 phase/src/engine/container/app.rs | value | 1 | byte

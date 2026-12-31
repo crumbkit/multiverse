@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::backend::{HeldBy, HeldCommits, Unread};
 use crate::record::{Checkout, Workspace};
 
 /// What removing a workspace does, or did, to one of its checkouts.
@@ -27,13 +28,35 @@ pub struct CheckoutRemoval {
     pub disposable: Vec<String>,
     /// What only a worktree or only a clone has.
     pub kind: RemovalKind,
+    /// The commits among [`CheckoutRemoval::lost_commits`] that a submodule or
+    /// a repository which git does not track holds, one entry for each, but for
+    /// those of a submodule whose git directory a clone keeps.
+    pub apart: Vec<ApartCommits>,
+    /// Each part of the checkout that mxv cannot read, so it cannot tell which
+    /// commits of it the removal deletes.
+    pub unread: Vec<Unread>,
+}
+
+/// The commits of a repository inside a checkout that a removal loses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ApartCommits {
+    /// Whether it is a submodule or a repository that git does not track.
+    pub by: HeldBy,
+    /// Its path, relative to the checkout, or the name of a submodule whose
+    /// files are gone.
+    pub path: String,
+    /// Whether its files are gone.
+    pub gone: bool,
+    /// The number of its commits that no remote of it holds.
+    pub commits: u32,
 }
 
 impl CheckoutRemoval {
     /// Returns the number of commits that the removal loses: for a
-    /// worktree, those that its `HEAD` holds and no branch holds and those of
-    /// its submodules that no remote branch holds, and for a clone, those that
-    /// `origin` does not hold.
+    /// worktree, those that its `HEAD` holds and no branch holds, and for a
+    /// clone, those that `origin` does not hold, both with those of
+    /// `apart`.
     #[must_use]
     pub fn lost_commits(&self) -> u32 {
         match &self.kind {
@@ -69,8 +92,7 @@ pub enum RemovalKind {
     Worktree {
         /// The number of commits that the checkout's `HEAD` holds and no
         /// branch holds, such as commits on a detached `HEAD`, and of those of
-        /// its submodules that no remote branch holds, which the removal
-        /// loses.
+        /// [`CheckoutRemoval::apart`], which the removal loses.
         stray_commits: u32,
         /// Whether the removal unlocks the checkout first, because a
         /// killed `git worktree add` left it locked with the reason
@@ -88,8 +110,8 @@ pub enum RemovalKind {
     /// A clone of its own, whose branch and commits live only in its
     /// `.git`.
     Clone {
-        /// The commits that `origin` does not hold, which the removal
-        /// loses.
+        /// The commits that `origin` does not hold and those of
+        /// [`CheckoutRemoval::apart`], which the removal loses.
         lost: Vec<String>,
         /// The commit of each stash entry, which the removal deletes.
         stashes: Vec<String>,
@@ -148,18 +170,29 @@ pub struct Allow {
     pub discard_changes: bool,
     /// Allows deleting commits that are on no other branch: an unmerged
     /// branch, commits on a detached `HEAD`, the commits of a clone that
-    /// `origin` does not hold, and such commits in the submodules of a clone
-    /// or of a worktree, as `mxv remove --delete-unmerged` does.
+    /// `origin` does not hold, such commits in the submodules of a clone or of a
+    /// worktree, and commits of a repository that git does not track in one
+    /// which no remote of it holds, as `mxv remove --delete-unmerged` does.
     pub delete_unmerged: bool,
 }
 
 /// Reports whether `fresh`, a new plan of the removal that the caller
 /// confirmed as `confirmed`, would lose more than `confirmed` showed: a
 /// different record, more commits that no branch holds in a checkout, a
-/// clone's commit or stash that `confirmed` did not list, or a change or
-/// ignored path to discard that `confirmed` did not list.
+/// clone's commit or stash that `confirmed` did not list, a part of a checkout
+/// that mxv could read then, or a change or ignored path to discard that
+/// `confirmed` did not list.
 pub(super) fn loses_more(fresh: &Removal, confirmed: &Removal) -> bool {
     fresh.workspace != confirmed.workspace
+        || fresh
+            .checkouts
+            .iter()
+            .zip(&confirmed.checkouts)
+            .any(|(now, seen)| {
+                now.unread
+                    .iter()
+                    .any(|unread| !seen.unread.contains(unread))
+            })
         || fresh
             .checkouts
             .iter()
@@ -291,9 +324,11 @@ pub enum RemovalPlan {
         commits: u32,
     },
     /// A clone holds commits that no remote branch of its `origin` holds,
-    /// as the clone last fetched them, and the caller did not allow
-    /// deleting unmerged commits. Deleting the clone would lose them. For a
-    /// worktree, the commits are those of its submodules.
+    /// as the clone last fetched them, a submodule of a clone or a worktree
+    /// does, or a repository in one that git does not track holds commits that
+    /// no remote of it holds. Deleting the checkout would lose them, and the
+    /// caller did not allow deleting unmerged commits. The same holds when mxv
+    /// cannot tell which commits a part of the checkout holds.
     Unpushed {
         /// The workspace's record.
         workspace: Workspace,
@@ -301,16 +336,14 @@ pub enum RemovalPlan {
         checkout: PathBuf,
         /// The number of commits that deleting the checkout would lose.
         commits: u32,
-        /// Each of those commits with the reference that holds it, as
-        /// [`FindsRewritten::held_commits`](crate::FindsRewritten::held_commits)
-        /// names them.
-        held: Vec<String>,
+        /// Those commits, by the repository that holds them.
+        held: Vec<HeldCommits>,
         /// Each linked worktree made from the clone whose `HEAD` is one of
         /// those commits, by its directory.
         worktrees: Vec<String>,
-        /// Whether git cannot read a submodule of the clone, whose commits
-        /// are then not counted.
-        unread: bool,
+        /// Each part of the checkout that mxv cannot read, whose commits are
+        /// then not counted.
+        unread: Vec<Unread>,
         /// When the clone's mirror last fetched from origin, which is the
         /// state of origin that the count compares against.
         fetched: Option<SystemTime>,

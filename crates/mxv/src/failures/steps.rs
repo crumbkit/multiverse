@@ -14,8 +14,9 @@ use multiverse::in_quotes;
 use super::MxvFailure;
 use super::add::Resume;
 use super::origin::origin_recovery;
-use super::recovery::{library_steps, locked, move_away, stashed, stray, unpushed};
+use super::recovery::{library_steps, locked, move_away, stashed, stray};
 use super::removal::{RemoveFlags, manifest_disposable};
+use super::unpushed;
 use crate::command::git_in;
 use crate::formats;
 use crate::question::seen;
@@ -244,10 +245,15 @@ fn clean_all_dry_run(idle: Option<std::time::Duration>, disposable: bool) -> Cal
 /// command after `repair`, which loses nothing, and then the removal with
 /// `flags`, which a person takes, because it loses what stopped the first.
 fn or_removal(repair: &str, name: &str, flags: RemoveFlags) -> Steps {
-    Steps::from(retry_after(repair)).or(flags.person(
+    Steps::from(retry_after(repair)).or(or_person(name, flags))
+}
+
+/// Returns the last step of [`or_removal`].
+fn or_person(name: &str, flags: RemoveFlags) -> Recovery {
+    flags.person(
         name,
         "check that you need nothing that this error names and nothing else that goes",
-    ))
+    )
 }
 
 /// Returns the steps of `failure`, a removal that work stops: uncommitted
@@ -261,7 +267,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     } = failure
     {
         let commit = "commit each change, or move it out of the workspace, and discard nothing without asking a person; do the same inside a submodule, whose changes `git status --ignore-submodules=none` shows, apply a stash entry of a submodule there first, clear a file's skip-worktree or assume-unchanged mark so that git can commit it, and finish a paused operation; move a checkout that has no .git or that git cannot read out of the workspace whole";
-        return or_archive(archives.is_some(), commit, name, flags.forced());
+        return or_archive(archives.is_some(), &[commit], name, flags.forced());
     }
     if let MxvFailure::IgnoredFiles {
         name,
@@ -271,7 +277,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     } = failure
     {
         let away = "move each ignored file that this error lists out of the workspace, to a directory that you keep";
-        return or_archive(archives.is_some(), away, name, flags.forced());
+        return or_archive(archives.is_some(), &[away], name, flags.forced());
     }
     if let MxvFailure::Unpushed {
         name,
@@ -281,8 +287,9 @@ fn work_steps(failure: &MxvFailure) -> Steps {
         archives,
     } = failure
     {
-        let push = unpushed(path, work.unread);
-        return or_archive(archives.is_some(), &push, name, flags.unmerged());
+        let repairs = unpushed::repairs(path, work);
+        let repairs: Vec<&str> = repairs.iter().map(String::as_str).collect();
+        return or_archive(archives.is_some(), &repairs, name, flags.unmerged());
     }
     let MxvFailure::Stashed {
         name,
@@ -294,26 +301,29 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     else {
         return Recovery::Retry.into();
     };
-    or_archive(archives.is_some(), &stashed(path), name, flags.forced())
+    or_archive(archives.is_some(), &[&stashed(path)], name, flags.forced())
 }
 
-/// Returns the steps of [`or_removal`], after the archive of the workspace when
-/// `archives`, because the archive keeps what stopped the removal and changes
-/// nothing by hand. After a dry run it is a dry run too.
-fn or_archive(archives: bool, repair: &str, name: &str, flags: RemoveFlags) -> Steps {
-    let rest = or_removal(repair, name, flags);
-    if !archives {
-        return rest;
-    }
-    let archive = crate::calls::archive(name);
-    let archive = if flags.dry_run {
-        crate::calls::dry_run(archive)
-    } else {
-        archive
+/// Returns the steps of [`or_removal`], with one for each of `repairs`, after
+/// the archive of the workspace when `archives`, because the archive keeps what
+/// stopped the removal and changes nothing by hand. After a dry run it is a dry
+/// run too.
+fn or_archive(archives: bool, repairs: &[&str], name: &str, flags: RemoveFlags) -> Steps {
+    let archive = archives.then(|| {
+        let archive = crate::calls::archive(name);
+        Recovery::Run(if flags.dry_run {
+            crate::calls::dry_run(archive)
+        } else {
+            archive
+        })
+    });
+    let repairs = repairs.iter().map(|repair| retry_after(*repair));
+    let mut steps = archive.into_iter().chain(repairs);
+    let Some(first) = steps.next() else {
+        return or_person(name, flags).into();
     };
-    let mut steps = Steps::from(Recovery::Run(archive)).or(rest.recovery);
-    steps.alternatives.extend(rest.alternatives);
-    steps
+    let steps = steps.fold(Steps::from(first), Steps::or);
+    steps.or(or_person(name, flags))
 }
 
 /// Returns the steps of a repair of the records of `name` that changed after

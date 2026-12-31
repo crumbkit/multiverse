@@ -27,6 +27,7 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
             hidden(&place(dir, at), path, flag)
         }
         UnkeptKind::Nested { .. } => "Push it to a remote of its own and move it out of the workspace, or add it as a submodule.".to_owned(),
+        UnkeptKind::Unread(_) => "Make it readable, or move it out of the workspace.".to_owned(),
         UnkeptKind::Submodule { .. } => "Commit and push that work in the submodule. Only a person decides to discard it, which loses it.".to_owned(),
         UnkeptKind::Root { .. } => "Stop what made it, or move it out of the workspace. Only a person decides to delete it.".to_owned(),
         UnkeptKind::TooLarge { .. }

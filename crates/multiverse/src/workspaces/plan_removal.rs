@@ -2,13 +2,12 @@
 
 use std::fs;
 
-use super::concealed_work::{count_apart, sort_concealed};
+use super::concealed_work::{apart_of, sort_concealed};
 use super::sorted::{Inside, Sorted};
 use super::{
     Allow, BranchFate, CheckoutRemoval, Entry, Fate, Removal, RemovalKind, RemovalPlan, Workspaces,
 };
-use crate::archive::named;
-use crate::backend::{Backend, INITIALIZING, Listed};
+use crate::backend::{Backend, Concealed, INITIALIZING, Listed, Repositories, Unread};
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::overlap::both;
@@ -49,8 +48,10 @@ impl<B: Backend> Workspaces<B> {
     ///   an ignored file of a submodule. With `allow.discard_changes` the plan
     ///   does not look for it;
     /// - a clone or a submodule of a checkout holds commits that origin does
-    ///   not hold, or a clone holds a submodule that git cannot read
-    ///   ([`RemovalPlan::Unpushed`]), and `allow.delete_unmerged` is not set;
+    ///   not hold, a repository in a checkout that git does not track holds
+    ///   commits that no remote of it holds, or a checkout has a part that mxv
+    ///   cannot read ([`RemovalPlan::Unpushed`]), and `allow.delete_unmerged`
+    ///   is not set;
     /// - a checkout's `HEAD` holds commits that no branch holds
     ///   ([`RemovalPlan::StrayCommits`]), and `allow.delete_unmerged` is not
     ///   set.
@@ -143,19 +144,15 @@ impl<B: Backend> Workspaces<B> {
                 let checkout = checkout.name.clone();
                 return Ok(partial_refusal(workspace, &checkout));
             }
-            let (mut disposable, mut apart) = (Vec::new(), Vec::new());
-            let stray = if entry == Entry::Present && !partial {
-                // With every leave the submodule's warning is enough, and
-                // without it an unreadable submodule fails the reading.
-                Inside {
-                    disposable,
-                    apart,
-                    unread: _,
-                } = self.sort(&workspace, checkout, allow, &mut sorted)?;
-                self.backend.stray_commits(&checkout.path, "HEAD")?
-            } else {
-                self.stray_of_gone(checkout, listed.as_ref())?
+            let inside = match entry {
+                Entry::Present if partial => {
+                    self.inside_partial(&workspace, checkout, allow, &mut sorted)?
+                }
+                Entry::Present => self.sort(&workspace, checkout, allow, &mut sorted)?,
+                Entry::Absent | Entry::Link => Inside::default(),
             };
+            let readable = entry == Entry::Present && !partial;
+            let stray = self.stray_of(checkout, listed.as_ref(), readable)?;
             if stray > 0 && !allow.delete_unmerged {
                 return Ok(RemovalPlan::StrayCommits {
                     checkout: checkout.path.clone(),
@@ -163,18 +160,18 @@ impl<B: Backend> Workspaces<B> {
                     workspace,
                 });
             }
-            if !apart.is_empty() && !allow.delete_unmerged {
+            if inside.needs_leave() && !allow.delete_unmerged {
                 return Ok(RemovalPlan::Unpushed {
                     checkout: checkout.path.clone(),
-                    commits: count_apart(&apart),
-                    held: self.backend.held_commits(None, &apart, &self.host)?,
+                    commits: inside.count(),
+                    held: self.held_inside(&inside)?,
                     worktrees: Vec::new(),
-                    unread: false,
+                    unread: inside.unread,
                     fetched: None,
                     workspace,
                 });
             }
-            let stray = stray.saturating_add(count_apart(&apart));
+            let stray = stray.saturating_add(inside.count());
             let directory = if entry == Entry::Present {
                 Fate::Removed
             } else {
@@ -186,12 +183,14 @@ impl<B: Backend> Workspaces<B> {
                 directory,
                 branch,
                 tip,
-                disposable,
                 kind: RemovalKind::Worktree {
                     stray_commits: stray,
                     unlock,
                     partial,
                 },
+                apart: inside.apart_commits(),
+                disposable: inside.disposable,
+                unread: inside.unread,
             });
         }
         let Sorted {
@@ -233,9 +232,18 @@ impl<B: Backend> Workspaces<B> {
     }
 
     /// Returns the number of commits that no branch holds of the worktree
-    /// `checkout`, whose directory is gone. Until a prune the repository still
-    /// lists the checkout's `HEAD`, as `listed`, which may name such commits.
-    fn stray_of_gone(&self, checkout: &Checkout, listed: Option<&Listed>) -> Result<u32, Error> {
+    /// `checkout`. When git cannot read its directory, because the directory or
+    /// its `.git` is gone, the repository still lists the checkout's `HEAD` until
+    /// a prune, as `listed`, which may name such commits.
+    fn stray_of(
+        &self,
+        checkout: &Checkout,
+        listed: Option<&Listed>,
+        readable: bool,
+    ) -> Result<u32, Error> {
+        if readable {
+            return self.backend.stray_commits(&checkout.path, "HEAD");
+        }
         match listed.and_then(|listed| listed.head.as_deref()) {
             Some(head) => self.backend.stray_commits(&checkout.source, head),
             None => Ok(0),
@@ -276,7 +284,8 @@ impl<B: Backend> Workspaces<B> {
     /// path that only the manifest makes disposable, or another ignored
     /// path. Unless `allow` permits discarding changes, it adds what git's
     /// status does not show in the checkout too, as [`sort_concealed`] does. It
-    /// returns what [`Inside`] describes.
+    /// returns what [`Inside`] describes, which is empty but for the disposable
+    /// paths when the plan is for an archive.
     pub(super) fn sort(
         &self,
         workspace: &Workspace,
@@ -290,9 +299,8 @@ impl<B: Backend> Workspaces<B> {
             || self.backend.changes(&checkout.path),
             || self.read_inside(checkout, allow, for_archive),
         );
-        let mut unread = false;
         let read = found.and_then(|found| Ok((found, inside?)));
-        let (found, (mut apart, concealed)) = match read {
+        let (found, concealed) = match read {
             // A submodule that git cannot read stops no removal that may
             // discard what the submodule holds, its commits included. The plan
             // of a clone asks for the leave that is missing.
@@ -300,13 +308,16 @@ impl<B: Backend> Workspaces<B> {
                 if allow.discard_changes
                     && (allow.delete_unmerged || workspace.kind == WorkspaceKind::Clone) =>
             {
-                unread = true;
                 let found = self.backend.changes_outside_submodules(&checkout.path)?;
                 sorted.warnings.push(format!(
                     "git cannot read a submodule of the checkout {}, so mxv lists nothing that its submodules hold: {error}",
                     in_quotes(&checkout.name)
                 ));
-                (found, (Vec::new(), None))
+                let concealed = (!for_archive).then(|| Concealed {
+                    unread: vec![Unread::Submodule],
+                    ..Concealed::default()
+                });
+                (found, concealed)
             }
             read => read?,
         };
@@ -314,28 +325,30 @@ impl<B: Backend> Workspaces<B> {
         sorted.warnings.extend(warning);
         let of_checkout = |item: &String| format!("{}: {item}", checkout.name);
         sorted.changes.extend(found.changed.iter().map(of_checkout));
-        let disposable = found
-            .ignored
-            .into_iter()
-            .filter(|path| sorted.add_ignored(checkout, &set, path))
-            .collect();
-        if let Some(concealed) = concealed {
-            let (unseen, held) = sort_concealed(checkout, &set, concealed);
+        let ignored = found.ignored.iter();
+        let mut inside = Inside {
+            disposable: ignored
+                .filter(|path| sorted.add_ignored(checkout, &set, path))
+                .cloned()
+                .collect(),
+            ..Inside::default()
+        };
+        let Some(mut concealed) = concealed else {
+            return Ok(inside);
+        };
+        let Repositories { held, unread } =
+            self.untracked_repositories(workspace, checkout, &found, &set, &concealed)?;
+        inside.repositories = held;
+        inside.unread = std::mem::take(&mut concealed.unread);
+        inside.unread.extend(unread);
+        inside.apart = if allow.discard_changes {
+            apart_of(concealed)
+        } else {
+            let (unseen, apart) = sort_concealed(checkout, &set, concealed);
             sorted.add_unseen(unseen);
-            apart = held;
-        }
-        if allow.delete_unmerged && !apart.is_empty() {
-            let held = self.backend.held_commits(None, &apart, &self.host)?;
-            sorted.warnings.push(format!(
-                "the removal deletes commits of the checkout {} that no remote branch holds: {}",
-                in_quotes(&checkout.name),
-                named(&held)
-            ));
-        }
-        Ok(Inside {
-            disposable,
-            apart,
-            unread,
-        })
+            apart
+        };
+        self.warn_of_commits(checkout, allow, &inside, sorted)?;
+        Ok(inside)
     }
 }

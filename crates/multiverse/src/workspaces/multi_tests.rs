@@ -1045,7 +1045,7 @@ fn a_removal_of_an_unfinished_clone_asks_for_leave_for_the_commits_of_its_submod
         };
         assert_eq!(commits, 1);
         assert!(
-            held[0].ends_with(" in refs/heads/draft of the submodule sub"),
+            held[0].texts()[0].ends_with(" in refs/heads/draft of the submodule sub"),
             "{held:?}"
         );
     }

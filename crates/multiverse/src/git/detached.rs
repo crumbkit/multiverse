@@ -13,10 +13,14 @@ use std::time::Duration;
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
 use super::ssh::git_command;
+use super::unpushed::Upstream;
 use super::{
     Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, lines, run_ok, unpushed,
 };
-use crate::backend::{FindsRewritten, LocalNames, Rewritten, SubmoduleWork};
+use crate::backend::{
+    Concealed, FindsRewritten, HeldCommits, LocalNames, Repositories, RepositorySearch, Rewritten,
+    SubmoduleWork,
+};
 use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::host::Host;
@@ -32,14 +36,14 @@ impl FindsRewritten for Git {
     }
 
     fn detached_commits(&self, dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
-        detached_commits(dir, host)
+        detached_commits(dir, Upstream::Origin(host))
     }
 
     fn head_reflog(&self, dir: &Path) -> Result<Vec<String>, Error> {
         reflog(dir, &["HEAD".to_owned()])
     }
 
-    fn apart_commits(&self, dir: &Path, host: &Host) -> Result<Vec<SubmoduleWork>, Error> {
+    fn apart_commits(&self, dir: &Path, host: &Host) -> Result<Concealed, Error> {
         concealed::apart_commits(dir, host)
     }
 
@@ -48,8 +52,12 @@ impl FindsRewritten for Git {
         clone: Option<&Path>,
         apart: &[SubmoduleWork],
         host: &Host,
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<Vec<HeldCommits>, Error> {
         unpushed::held_commits(clone, apart, host)
+    }
+
+    fn untracked_repositories(&self, search: RepositorySearch<'_>) -> Result<Repositories, Error> {
+        concealed::untracked_repositories(search)
     }
 }
 
@@ -76,14 +84,13 @@ fn reflog(dir: &Path, refs: &[String]) -> Result<Vec<String>, Error> {
 ///
 /// A commit counts when only the reflog of `HEAD` holds it: the reflog of
 /// no local branch holds it or a descendant of it, and no branch, tag,
-/// note or copy of `origin` holds it. A commit that was rewritten on a
+/// note or copy of `upstream` holds it. A commit that was rewritten on a
 /// branch, by `git rebase`, `git commit --amend` or `git reset`, is in the
 /// branch's reflog and was given up on purpose, so it does not count. A
-/// commit whose patch matches a commit that `origin` or a local branch
+/// commit whose patch matches a commit that `upstream` or a local branch
 /// holds, such as one that was cherry-picked onto the branch, does not
 /// count either.
-pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
-    let origin = super::origin_refs(host);
+pub(super) fn detached_commits(dir: &Path, upstream: Upstream<'_>) -> Result<Vec<String>, Error> {
     let branches = run_ok(
         dir,
         ["for-each-ref", "--format=%(refname)", "refs/heads"],
@@ -107,17 +114,8 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
     }
     let mut args: Vec<String> = ["rev-list", "--ignore-missing"].map(str::to_owned).to_vec();
     args.extend(only_head);
-    args.extend(
-        [
-            "--not",
-            "--branches",
-            "--tags",
-            "--glob=refs/notes/*",
-            "--remotes=origin",
-            &origin,
-        ]
-        .map(str::to_owned),
-    );
+    args.extend(["--not", "--branches", "--tags", "--glob=refs/notes/*"].map(str::to_owned));
+    args.extend(upstream.branches());
     args.extend(on_branches);
     args.push("--".to_owned());
     let candidates = lines(&run_ok(dir, &args, "rev-list", LOCAL_DEADLINE)?);
@@ -137,15 +135,12 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
     let mut args: Vec<String> = vec!["--no-walk".to_owned()];
     args.extend(candidates.iter().cloned());
     let patches = patch_ids(dir, &args)?;
-    let known = patch_ids(
-        dir,
-        &[
-            format!("--max-age={}", oldest.saturating_sub(COPY_MARGIN).max(0)),
-            "--branches".to_owned(),
-            "--remotes=origin".to_owned(),
-            origin,
-        ],
-    )?;
+    let mut args = vec![
+        format!("--max-age={}", oldest.saturating_sub(COPY_MARGIN).max(0)),
+        "--branches".to_owned(),
+    ];
+    args.extend(upstream.branches());
+    let known = patch_ids(dir, &args)?;
     let known: Vec<&String> = known.values().collect();
     Ok(candidates
         .into_iter()

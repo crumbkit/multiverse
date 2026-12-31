@@ -2,7 +2,7 @@
 //! document.
 
 use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
-use multiverse::{Error, SshRefusal};
+use multiverse::{Error, SshRefusal, Unread};
 
 use super::codes::{
     BRANCH_EXISTS, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_LOCKED,
@@ -209,8 +209,11 @@ impl Failure for MxvFailure {
                     let worktrees = FieldValue::list(work.worktrees.iter());
                     fields.push(Field::new("worktrees", worktrees));
                 }
-                if work.unread {
+                if work.unread.iter().any(Unread::is_submodule) {
                     fields.push(Field::new("unread_submodule", true));
+                }
+                if !work.unread.iter().all(Unread::is_submodule) {
+                    fields.push(Field::new("unread_repository", true));
                 }
                 if let Some(age) = &work.fetched_ago {
                     fields.push(Field::new("fetched_ago", age.to_string()));

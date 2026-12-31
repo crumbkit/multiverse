@@ -155,7 +155,8 @@ fn a_commit_that_a_restore_kept_refuses_the_removal_of_the_workspace() {
         let RemovalPlan::Unpushed { commits, held, .. } = planned else {
             panic!("{planned:?}");
         };
-        Some((commits, held))
+        let texts = held.iter().flat_map(crate::backend::HeldCommits::texts);
+        Some((commits, texts.collect()))
     };
     let setup = setup(Kind::Clone);
     setup.create();

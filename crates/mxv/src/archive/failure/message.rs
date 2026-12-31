@@ -308,6 +308,7 @@ pub(super) fn item_line(item: &Unkept) -> String {
         }
         UnkeptKind::Paused { .. }
         | UnkeptKind::Nested { .. }
+        | UnkeptKind::Unread(_)
         | UnkeptKind::Submodule { .. }
         | UnkeptKind::Hidden { .. }
         | UnkeptKind::Unlisted { .. }
@@ -325,18 +326,23 @@ fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
             *path = in_quotes(path);
             *work = in_quotes(work);
         }
+        UnkeptKind::Nested { path, held } => {
+            *path = in_quotes(path);
+            for commit in held {
+                *commit = in_quotes(commit);
+            }
+        }
         // The sentence prints the two as one path.
         UnkeptKind::Hidden { at, path, .. } => {
             *path = in_quotes(&format!("{at}{path}"));
             at.clear();
         }
         UnkeptKind::Paused { at: path, .. }
-        | UnkeptKind::Nested { path }
         | UnkeptKind::TooLarge { path, .. }
         | UnkeptKind::Unlisted { path }
         | UnkeptKind::Ignored { path }
         | UnkeptKind::Root { entry: path } => *path = in_quotes(path),
-        _ => {}
+        UnkeptKind::Unread(_) | _ => {}
     }
     kind
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 use super::reads::Standing;
 use crate::archive::admit::{FileStatus, Uncommitted, Unkeepable, UnkeptKind};
 use crate::archive::ignored::IgnoredSource;
-use crate::backend::{Backend, Concealed, LargeFile};
+use crate::backend::{Backend, Changes, Concealed, LargeFile};
 use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::store;
@@ -94,7 +94,8 @@ impl<B: Backend> Workspaces<B> {
     /// - Each ignored file and link outside the disposable set, which the
     ///   archive keeps.
     /// - What an archive cannot keep: an ignored path that holds a repository
-    ///   or is neither a file, a link nor a directory, an ignored file over
+    ///   or is neither a file, a link nor a directory, the commits of a repository
+    ///   that git does not track, an ignored file over
     ///   `max_file` bytes, what `concealed` found, and each file of `large`,
     ///   the files of the uncommitted work over `max_file` bytes.
     /// - The uncommitted changes that the archive keeps, without the ignored
@@ -150,6 +151,24 @@ impl<B: Backend> Workspaces<B> {
             )?;
         }
         unkeepable.add_concealed(folder, path, concealed);
+        let status = Changes {
+            changed: of_folder(&removal.discarded, folder)
+                .map(str::to_owned)
+                .collect(),
+            ignored: of_folder(&removal.ignored, folder)
+                .chain(of_folder(&removal.disposable, folder))
+                .map(str::to_owned)
+                .collect(),
+        };
+        let (set, _) = self.disposable_set(&removal.workspace, &planned.checkout);
+        let repositories = self.untracked_repositories(
+            &removal.workspace,
+            &planned.checkout,
+            &status,
+            &set,
+            concealed,
+        )?;
+        unkeepable.add_repositories(folder, path, &repositories);
         let mut left_out = Vec::new();
         for large in large? {
             left_out.push(large.path.clone());

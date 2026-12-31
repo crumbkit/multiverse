@@ -7,11 +7,12 @@ use std::time::SystemTime;
 use super::leftover::Leftover;
 use super::removal::count;
 use super::sorted::{Inside, Sorted};
+use super::untracked::{repository_warning, unread_warnings};
 use super::{
     Allow, BranchFate, CheckoutRemoval, Entry, Fate, RemovalKind, RemovalPlan, Workspaces,
 };
 use crate::archive::stops_working;
-use crate::backend::Backend;
+use crate::backend::{Backend, HeldCommits, Unread};
 use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::record::{Checkout, Workspace};
@@ -27,12 +28,12 @@ pub(super) enum CloneRefusal {
         checkout: PathBuf,
         /// The number of such commits.
         commits: u32,
-        /// Each of them with the reference that holds it.
-        held: Vec<String>,
+        /// Those commits, by the repository that holds them.
+        held: Vec<HeldCommits>,
         /// Each linked worktree made from the clone whose `HEAD` is one of them.
         worktrees: Vec<String>,
-        /// Whether git cannot read a submodule of the clone.
-        unread: bool,
+        /// Each part of the clone that mxv cannot read.
+        unread: Vec<Unread>,
         /// When the clone's mirror last fetched from origin.
         fetched: Option<SystemTime>,
     },
@@ -78,6 +79,13 @@ impl CloneRefusal {
     }
 }
 
+/// Returns each commit of `held`.
+fn commits_of(held: &[HeldCommits]) -> impl Iterator<Item = String> {
+    held.iter()
+        .flat_map(|one| &one.commits)
+        .map(|one| one.commit.clone())
+}
+
 impl<B: Backend> Workspaces<B> {
     /// Plans the removal of `checkout`, a clone, for
     /// [`Workspaces::plan_removal`], and adds its changes to `sorted`.
@@ -87,8 +95,9 @@ impl<B: Backend> Workspaces<B> {
     /// Unless `allow` permits deleting unmerged commits, the plan first
     /// fetches the clone's `origin`, deleting the remote branches that
     /// `origin` no longer has, and then refuses a clone with commits that
-    /// no remote branch holds, or with a submodule that git cannot read, which
-    /// may hold some. It refuses a clone with stashes unless
+    /// no remote branch holds, one with a repository that git does not track and
+    /// whose commits no remote of it holds, and one with a part that mxv cannot
+    /// read, which may hold some. It refuses a clone with stashes unless
     /// `allow` permits discarding changes. A directory whose `.git` is not
     /// a directory of its own is not the workspace's clone. A clone that an
     /// unfinished `add` left with nothing but `.git` is deleted without a
@@ -113,6 +122,8 @@ impl<B: Backend> Workspaces<B> {
                 lost: Vec::new(),
                 stashes: Vec::new(),
             },
+            apart: Vec::new(),
+            unread: Vec::new(),
         };
         match entry {
             Entry::Link => return refused(CloneRefusal::Unowned(checkout.path.clone())),
@@ -135,17 +146,19 @@ impl<B: Backend> Workspaces<B> {
                 }
                 Leftover::Kept(reason) if self.own_head(&checkout.path).is_none() => {
                     sorted.changes.push(format!("{}: {reason}", checkout.name));
-                    planned.directory = Fate::Removed;
-                    return Ok(Ok(planned));
+                    return self.plan_unreadable(workspace, planned, allow, sorted);
                 }
                 Leftover::Absent | Leftover::Finished(_) | Leftover::Kept(_) => {}
             }
         }
+        let inside = self.sort(workspace, checkout, allow, sorted)?;
+        planned.apart = inside.apart_commits();
         let Inside {
             disposable,
             apart,
+            repositories,
             unread,
-        } = self.sort(workspace, checkout, allow, sorted)?;
+        } = inside;
         planned.disposable = disposable;
         let stashes = self.backend.stashes(&checkout.path)?;
         if !stashes.is_empty() && !allow.discard_changes {
@@ -155,16 +168,20 @@ impl<B: Backend> Workspaces<B> {
             });
         }
         let mut lost = self.backend.unpushed_commits(&checkout.path, &self.host)?;
+        let own = count(&lost);
         lost.extend(apart.iter().flat_map(|work| work.commits.iter().cloned()));
+        lost.extend(commits_of(&repositories));
         let unpushed = count(&lost);
         let worktrees = self.backend.linked_worktrees(&checkout.path)?;
-        if (unpushed > 0 || unread) && !allow.delete_unmerged {
+        if (unpushed > 0 || !unread.is_empty()) && !allow.delete_unmerged {
+            let mut held = self
+                .backend
+                .held_commits(Some(&checkout.path), &apart, &self.host)?;
+            held.extend(repositories);
             return refused(CloneRefusal::Unpushed {
                 checkout: checkout.path.clone(),
                 commits: unpushed,
-                held: self
-                    .backend
-                    .held_commits(Some(&checkout.path), &apart, &self.host)?,
+                held,
                 worktrees: worktrees
                     .into_iter()
                     .filter(|one| one.head.as_ref().is_some_and(|head| lost.contains(head)))
@@ -179,14 +196,57 @@ impl<B: Backend> Workspaces<B> {
         let warned = linked.map(|worktree| stops_working(&worktree.path, &folder));
         sorted.warnings.extend(warned);
         planned.directory = Fate::Removed;
+        planned.unread = unread;
         planned.kind = RemovalKind::Clone { lost, stashes };
-        planned.branch = if unpushed == 0 {
+        planned.branch = if own == 0 {
             BranchFate::Deleted
         } else {
-            BranchFate::DeletedUnmerged {
-                commits: Some(unpushed),
-            }
+            BranchFate::DeletedUnmerged { commits: Some(own) }
         };
+        Ok(Ok(planned))
+    }
+
+    /// Plans the removal of the clone of `planned`, which holds files and which
+    /// git cannot read. The files go with the leave to discard changes, and the
+    /// commits of a repository among them need leave of their own.
+    fn plan_unreadable(
+        &self,
+        workspace: &Workspace,
+        mut planned: CheckoutRemoval,
+        allow: Allow,
+        sorted: &mut Sorted,
+    ) -> Result<Result<CheckoutRemoval, CloneRefusal>, Error> {
+        planned.directory = Fate::Removed;
+        if !allow.discard_changes {
+            return Ok(Ok(planned));
+        }
+        let checkout = &planned.checkout;
+        let found = self.repositories_anywhere(workspace, checkout)?;
+        let inside = Inside {
+            repositories: found.held,
+            unread: found.unread,
+            ..Inside::default()
+        };
+        if inside.needs_leave() && !allow.delete_unmerged {
+            return Ok(Err(CloneRefusal::Unpushed {
+                checkout: checkout.path.clone(),
+                commits: inside.count(),
+                held: inside.repositories,
+                worktrees: Vec::new(),
+                unread: inside.unread,
+                fetched: None,
+            }));
+        }
+        let warning = repository_warning(checkout, &inside.repositories);
+        sorted.warnings.extend(warning);
+        let warnings = unread_warnings(checkout, &inside.unread);
+        sorted.warnings.extend(warnings);
+        planned.apart = inside.apart_commits();
+        planned.kind = RemovalKind::Clone {
+            lost: commits_of(&inside.repositories).collect(),
+            stashes: Vec::new(),
+        };
+        planned.unread = inside.unread;
         Ok(Ok(planned))
     }
 }

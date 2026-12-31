@@ -12,10 +12,12 @@ use crate::error::Error;
 use crate::host::Host;
 use crate::repo_url::GitRemote;
 
+mod held;
 mod listing;
 mod rewritten;
 mod state;
 
+pub use held::{HeldBy, HeldCommit, HeldCommits, Repositories, RepositorySearch, Unread};
 pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
 pub use rewritten::{FindsRewritten, Rewritten};
 pub use state::{
@@ -348,11 +350,9 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
 
     /// Returns the commits of the checkout at `checkout` that `origin` does not
     /// hold and that neither `HEAD` nor any of `kept` reaches, each one that no
-    /// other of them reaches. For a clone they come from its branches, tags,
-    /// notes and other references, and from the commits that only the reflog of
-    /// a detached `HEAD` holds. With `shared`, the checkout is a worktree,
-    /// whose branches, tags and other references stay in its repository, and
-    /// they come only from the reflog of its detached `HEAD`.
+    /// other of them reaches: those of a clone's references and of the reflog of
+    /// a detached `HEAD`. With `shared`, the checkout is a worktree, whose
+    /// references stay in its repository, so only the reflog counts.
     ///
     /// # Errors
     ///

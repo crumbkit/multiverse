@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::clone_tests::{FORCE, NOTHING, Setup, created, plan, removed, setup};
-use crate::backend::Backend as _;
+use crate::backend::{Backend as _, HeldCommits};
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::{Git, with_env};
@@ -25,6 +25,11 @@ pub(super) const EVERYTHING: Allow = Allow {
 
 /// The options that let git clone a submodule from a local directory.
 const LOCAL: [&str; 3] = ["-c", "protocol.file.allow=always", "submodule"];
+
+/// Returns the text of each commit of `held`.
+pub(super) fn texts(held: &[HeldCommits]) -> Vec<String> {
+    held.iter().flat_map(HeldCommits::texts).collect()
+}
 
 /// Makes the origin `<name>.git` with one commit of the file `book.txt`, and
 /// with `inner` as its submodule when given, and returns the origin.
@@ -377,7 +382,7 @@ fn a_commit_in_a_submodule_with_a_git_directory_of_its_own_refuses_the_removal()
         };
         assert_eq!(commits, 1);
         let holder = " in refs/heads/draft of the submodule own";
-        assert!(held[0].ends_with(holder), "{held:?}");
+        assert!(texts(&held)[0].ends_with(holder), "{held:?}");
     }
     removed(&setup, WORKSPACE, EVERYTHING);
     assert!(!checkout.exists());

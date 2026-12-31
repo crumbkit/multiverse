@@ -1,9 +1,13 @@
 //! What a removal finds in the checkouts of a workspace, sorted by what it does
 //! with it.
 
+use super::ApartCommits;
+use super::concealed_work::count_apart;
+use super::removal::count;
+use super::untracked::count_held;
 #[cfg(doc)]
 use crate::backend::Backend;
-use crate::backend::SubmoduleWork;
+use crate::backend::{HeldBy, HeldCommits, SubmoduleWork, Unread};
 use crate::disposable::{DisposableSet, DisposableSource};
 use crate::record::Checkout;
 
@@ -34,6 +38,7 @@ pub(super) struct Sorted {
 
 /// What the reading of one checkout found beside what it added to [`Sorted`].
 /// Each reader takes it apart by all of its fields, so none is left out.
+#[derive(Default)]
 #[must_use]
 pub(super) struct Inside {
     /// The checkout's disposable paths, relative to it, without those of its
@@ -42,8 +47,42 @@ pub(super) struct Inside {
     /// The submodules that hold commits which [`Backend::unpushed_commits`]
     /// leaves out.
     pub(super) apart: Vec<SubmoduleWork>,
-    /// Whether git cannot read a submodule.
-    pub(super) unread: bool,
+    /// The repositories that git does not track and that hold commits which no
+    /// remote of theirs holds.
+    pub(super) repositories: Vec<HeldCommits>,
+    /// Each part of the checkout that mxv cannot read.
+    pub(super) unread: Vec<Unread>,
+}
+
+impl Inside {
+    /// Reports whether a removal deletes a commit of `apart` or `repositories`,
+    /// or mxv cannot tell.
+    pub(super) const fn needs_leave(&self) -> bool {
+        !self.apart.is_empty() || !self.repositories.is_empty() || !self.unread.is_empty()
+    }
+
+    /// Returns the number of the commits of `apart` and `repositories`.
+    pub(super) fn count(&self) -> u32 {
+        count_apart(&self.apart).saturating_add(count_held(&self.repositories))
+    }
+
+    /// Returns the commits of `apart` and `repositories`, one entry for each
+    /// repository.
+    pub(super) fn apart_commits(&self) -> Vec<ApartCommits> {
+        let submodules = self.apart.iter().map(|work| ApartCommits {
+            by: HeldBy::Submodule,
+            path: work.path.clone(),
+            gone: work.gone,
+            commits: count(&work.commits),
+        });
+        let repositories = self.repositories.iter().map(|held| ApartCommits {
+            by: held.by,
+            path: held.path.clone(),
+            gone: held.gone,
+            commits: held.count(),
+        });
+        submodules.chain(repositories).collect()
+    }
 }
 
 /// Puts `new` into `list` after its first `at` items, and counts them in `at`.

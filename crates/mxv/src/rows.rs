@@ -31,7 +31,7 @@ pub(crate) use expires::Expires;
 pub(crate) use new::NewRow;
 use placed::{KindRow, ManifestRow, PlacedRow};
 pub(crate) use process::{LogLine, PortRow, ProcessRow};
-pub(crate) use removal_result::{LifecycleState, RemovalResult, stashes};
+pub(crate) use removal_result::{LifecycleState, RemovalResult, lost_commits, stashes};
 pub(crate) use show::ShowRow;
 pub(crate) use status::{CheckoutStateRow, StatusSummary};
 pub(crate) use text::bare_or_quoted;

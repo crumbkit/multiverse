@@ -11,7 +11,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 
 use super::clone_tests::{FORCE, NOTHING, Setup, created, plan, removed, setup};
-use super::hidden_work_tests::{EVERYTHING, WORKSPACE, with_library};
+use super::hidden_work_tests::{EVERYTHING, WORKSPACE, texts, with_library};
 use crate::git::Git;
 use crate::record::WorkspaceKind;
 use crate::store::Store;
@@ -57,6 +57,7 @@ fn refused(setup: &Setup, allow: Allow) -> (u32, Vec<String>) {
     let RemovalPlan::Unpushed { commits, held, .. } = refused else {
         panic!("{refused:?}");
     };
+    let held = texts(&held);
     let holders = held.iter().map(|held| {
         let (commit, holder) = held.split_once(" in ").unwrap();
         assert_eq!(commit.len(), 12, "{held}");

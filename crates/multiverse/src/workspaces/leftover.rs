@@ -35,7 +35,8 @@ impl<B: Backend> Workspaces<B> {
     /// Returns what work the clone of `checkout`, a checkout of
     /// `workspace`, holds that deleting it would lose, in a sentence, or
     /// `None` when it holds none: a stash, a commit that origin lacks, also
-    /// in a submodule wherever its git directory lies, work
+    /// in a submodule wherever its git directory lies, a commit of a repository
+    /// that git does not track which no remote of it holds, work
     /// that git's status does not show, such as a stash of a submodule, and,
     /// when `tree` is set, an uncommitted change, an untracked path, or an
     /// ignored path outside the checkout's disposable set, such as `.env`,
@@ -70,27 +71,41 @@ impl<B: Backend> Workspaces<B> {
         } else {
             let concealed = self.backend.concealed(&checkout.path, &self.host);
             concealed.map(|found| {
+                // The clone holds nothing but `.git`, so no folder of it can
+                // hold another repository.
+                let unread = found.unread.clone();
                 let (found, apart) = sort_concealed(checkout, &DisposableSet::built_in(), found);
                 sorted = found;
                 Inside {
-                    disposable: Vec::new(),
                     apart,
-                    unread: false,
+                    unread,
+                    ..Inside::default()
                 }
             })
         };
         let Ok(Inside {
             disposable: _,
             apart,
-            unread: false,
+            repositories,
+            unread,
         }) = read
         else {
             return unknown();
         };
+        if !unread.is_empty() {
+            return unknown();
+        }
         if !apart.is_empty() {
             let paths: Vec<String> = apart.into_iter().map(|work| work.path).collect();
             return Some(format!(
                 "the clone holds commits that origin does not in its submodules: {}",
+                each_in_quotes(&paths, ", ")
+            ));
+        }
+        if !repositories.is_empty() {
+            let paths: Vec<String> = repositories.into_iter().map(|held| held.path).collect();
+            return Some(format!(
+                "the clone holds commits that no remote holds in repositories that git does not track: {}",
                 each_in_quotes(&paths, ", ")
             ));
         }

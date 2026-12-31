@@ -6,7 +6,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-use super::unpushed::stash_tip;
+use super::unpushed::{Upstream, stash_tip};
 use super::{
     CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, detached, lines, origin_refs, run,
     run_in_holder, run_in_mirror, run_ok, run_with_input, trimmed,
@@ -191,7 +191,7 @@ pub(super) fn orphans(
         ]);
         found.extend(lines(&run_ok(checkout, &args, "rev-list", LOCAL_DEADLINE)?));
     }
-    let detached = detached::detached_commits(checkout, host)?;
+    let detached = detached::detached_commits(checkout, Upstream::Origin(host))?;
     if !detached.is_empty() {
         let mut args: Vec<String> = vec!["rev-list".to_owned(), "--ignore-missing".to_owned()];
         args.extend(detached.iter().cloned());

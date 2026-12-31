@@ -888,7 +888,7 @@ impl crate::backend::FindsRewritten for Scripted {
         &self,
         checkout: &Path,
         host: &Host,
-    ) -> Result<Vec<crate::backend::SubmoduleWork>, Error> {
+    ) -> Result<crate::backend::Concealed, Error> {
         Git.apart_commits(checkout, host)
     }
 
@@ -897,8 +897,15 @@ impl crate::backend::FindsRewritten for Scripted {
         clone: Option<&Path>,
         apart: &[crate::backend::SubmoduleWork],
         host: &Host,
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<Vec<crate::backend::HeldCommits>, Error> {
         Git.held_commits(clone, apart, host)
+    }
+
+    fn untracked_repositories(
+        &self,
+        search: crate::backend::RepositorySearch<'_>,
+    ) -> Result<crate::backend::Repositories, Error> {
+        Git.untracked_repositories(search)
     }
 }
 
