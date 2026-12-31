@@ -43,7 +43,8 @@ enum Cause {
 
 /// The words, in lower case, by which [`Cause::of`] knows each cause. The
 /// first row that the text holds decides. Each is more than one word, so a
-/// word of a host or a path does not name a cause.
+/// word of a host or a path does not name a cause. Words with an `…` name the
+/// cause only as [`holds`] says.
 const CAUSES: [(Cause, &[&str]); 13] = [
     (Cause::DiskFull, &["no space left on device"]),
     (Cause::Locked, &[".lock': file exists"]),
@@ -51,9 +52,15 @@ const CAUSES: [(Cause, &[&str]); 13] = [
         Cause::SharedNames,
         &["references that only differ in casing"],
     ),
-    // git writes "cannot lock ref '<name>': is at <commit> but expected
-    // <commit>".
-    (Cause::Moved, &["but expected"]),
+    // git writes "error: cannot lock ref '<name>': is at <commit> but
+    // expected <commit>". The whole line has to be there, because a second
+    // fetch follows from it and other programs write such words too. The line
+    // is no proof that git wrote it. A wrong match costs one more fetch from
+    // the same place, and the result of that fetch counts.
+    (
+        Cause::Moved,
+        &["error: cannot lock ref '…': is at …but expected"],
+    ),
     (
         Cause::UnknownHost,
         &[
@@ -131,6 +138,23 @@ const CAUSES: [(Cause, &[&str]); 13] = [
     (Cause::ServerFault, &["returned error: 5"]),
 ];
 
+/// Reports whether `stderr` holds `words`. Words with an `…` are the start of
+/// one line and later parts of it, in their order.
+fn holds(stderr: &str, words: &str) -> bool {
+    let Some((start, parts)) = words.split_once('…') else {
+        return stderr.contains(words);
+    };
+    stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix(start))
+        .any(|line| {
+            parts
+                .split('…')
+                .try_fold(line, |rest, part| Some(rest.split_once(part)?.1))
+                .is_some()
+        })
+}
+
 impl Cause {
     /// Returns the cause that `stderr`, the standard error of a failed
     /// command, names.
@@ -138,7 +162,7 @@ impl Cause {
         let stderr = stderr.to_ascii_lowercase();
         CAUSES
             .iter()
-            .find(|(_, words)| words.iter().any(|word| stderr.contains(word)))
+            .find(|(_, words)| words.iter().any(|word| holds(&stderr, word)))
             .map_or(Self::Unknown, |(cause, _)| *cause)
     }
 
@@ -283,7 +307,7 @@ impl Failed {
     /// reference had moved since it read it, as when another git command
     /// fetches in the same repository at the same time.
     pub(super) const fn found_a_moved_reference(&self) -> bool {
-        self.signal.is_none() && matches!(self.cause, Cause::Moved)
+        self.signal.is_none() && self.refusal.is_none() && matches!(self.cause, Cause::Moved)
     }
 
     /// Returns the failure, with `proxy` as the proxy that git's settings
@@ -329,6 +353,12 @@ impl Failed {
             None => self.cause.sentence(&origin, proxy.as_ref()),
         })
     }
+}
+
+/// Reports whether `finished`, a git command that moves references and
+/// contacts no origin, failed as [`Failed::found_a_moved_reference`] says.
+pub(super) fn moved_a_reference(finished: &Finished) -> bool {
+    !finished.status.success() && Failed::of(finished).found_a_moved_reference()
 }
 
 /// Reports whether `stderr` holds curl's words for a failure to reach a

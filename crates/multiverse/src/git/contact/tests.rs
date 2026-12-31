@@ -5,18 +5,24 @@ use crate::git::{Git, ssh};
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::testing::{FakeSsh, by_person, fake_ssh, fixture, git, write};
 
-/// Returns what mxv says when a fetch from `url` fails and git, ssh and the
-/// server together wrote `stderr`.
-fn said(url: Option<&str>, stderr: &str) -> Error {
-    let url = url.map(|url| RepoUrl::from_remote(url).unwrap());
-    let failed = Failed {
+/// Returns the failure of a fetch in which git, ssh and the server together
+/// wrote `stderr`.
+fn failed(stderr: &str) -> Failed {
+    Failed {
         code: Some(128),
         signal: None,
         refusal: ssh::refusal(stderr),
         cause: Cause::of(stderr),
         proxied: super::proxied(stderr),
         proxy: None,
-    };
+    }
+}
+
+/// Returns what mxv says when a fetch from `url` fails and git, ssh and the
+/// server together wrote `stderr`.
+fn said(url: Option<&str>, stderr: &str) -> Error {
+    let url = url.map(|url| RepoUrl::from_remote(url).unwrap());
+    let failed = failed(stderr);
     failed.about(url.as_ref().map(GitRemote::url), |message| {
         Error::CommandFailed {
             operation: "fetch origin",
@@ -85,6 +91,25 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
             panic!("{stderr}");
         };
         assert_eq!(message, sentence, "{stderr}");
+    }
+}
+
+#[test]
+fn only_the_whole_line_about_a_reference_says_that_it_moved() {
+    let moved =
+        "error: cannot lock ref 'refs/remotes/origin/main': is at 5e1c309d but expected 557db03d";
+    assert!(failed(moved).found_a_moved_reference());
+    assert!(failed(&format!("From /srv/app\n{moved}\n")).found_a_moved_reference());
+    for other in [
+        "protocol 2 found, but expected 1; Permission denied (publickey).",
+        "protocol 2 found, but expected 1",
+        "fatal: read 3 bytes of object data, but expected 4 bytes",
+        "error: cannot lock ref 'refs/remotes/origin/x': unable to resolve reference 'refs/remotes/origin/x'",
+        "error: cannot lock ref 'refs/remotes/origin/x': reference already exists\nremote: is at 2 but expected 3",
+        &format!("remote: {moved}"),
+        &format!("{moved}\ngit@example.invalid: Permission denied (publickey)."),
+    ] {
+        assert!(!failed(other).found_a_moved_reference(), "{other}");
     }
 }
 
