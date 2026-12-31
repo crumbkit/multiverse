@@ -64,7 +64,7 @@ const LINE_LIMIT: usize = 1_000;
 /// `JOB_RULES`.
 const GATES: [&str; 3] = ["lane", "multiverse", "postgres-18"];
 
-/// Each profile of crumbkit 0.10.0 with the prefix of its rule ids. The
+/// Each profile of crumbkit 0.11.0 with the prefix of its rule ids. The
 /// `crumbkit` profile's ids are `KIT-<number>`, so it comes last.
 const PROFILES: [(&str, &str); 5] = [
     ("crumbkit-durable", "KIT-DUR-"),
@@ -139,7 +139,7 @@ fn profile_of(rule: &str) -> &'static str {
                 .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
         })
         .map(|(profile, _)| *profile)
-        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.10.0"))
+        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.11.0"))
 }
 
 /// Returns the ids of the rules that the index standards/crumbkit.toml
@@ -196,7 +196,7 @@ fn standards_toml_adopts_the_rust_standards_and_crumbkits_standard_with_their_in
     let map = table("crumbkit-standards.toml");
     assert_eq!(string(&map, "schema"), "crumbkit/adoption/v1");
     let version = map_standards(&map);
-    assert_eq!(string(version, "version"), "0.10.0");
+    assert_eq!(string(version, "version"), "0.11.0");
     assert_eq!(
         string(version, "commit"),
         string(&table("standards/crumbkit.toml"), "commit"),

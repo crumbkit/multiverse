@@ -26,8 +26,9 @@ starmap = { version = "0.5.0", default-features = false }
 # entry turns off its default features, and multiverse turns on the three
 # resolvers it uses. It moves with starmap. 0.4.11 stops the 1Password reads
 # of a unit after more of op's messages that say a person dismissed its
-# prompt or is signed out. 0.5.0 is the first release that uses crumbkit 0.10,
-# as multiverse and phase do, so the build holds one version of each crate.
+# prompt or is signed out. 0.5.0 uses crumbkit 0.10, so Cargo.lock holds that
+# version of some crumbkit crates beside the one that multiverse and phase use.
+# No type of those crates passes between them.
 starmap-resolve = { version = "0.5.0", default-features = false }
 
 # secrecy holds the secrets that multiverse and phase pass to a process or a
@@ -49,7 +50,7 @@ clap = { version = "4.6.7", default-features = false, features = ["std"] }
 # no feature, and mxv enables the ones it uses. 0.6.10 is the first release
 # whose `agent::detect` is public, which mxv asks before it asks a person a
 # question.
-crumbkit = { version = "0.10.0", default-features = false }
+crumbkit = { version = "0.11.0", default-features = false }
 
 # serde reads and writes the workspace records of the multiverse library,
 # and mxv derives `Serialize` for the documents it prints.
@@ -81,7 +82,7 @@ schemars = { version = "1.2.3", default-features = false, features = ["std", "de
 # queue for `docker logs` relies on. phase runs a sandboxed command of
 # `mxv exec` and each sandboxed build with `Scope::Session`, which 0.6.15
 # added, because the sandbox's launcher starts a session of its own.
-crumbkit-process = "0.10.0"
+crumbkit-process = "0.11.0"
 
 # etcetera finds the XDG base directories of mxv, as crumbkit does. It has
 # no features.
@@ -144,21 +145,21 @@ signal-hook = { version = "0.4.6", default-features = false, features = ["iterat
 # crumbkit-usage keeps the `mxv` command's local usage log and adds
 # `self usage`, `self figures list`, `self runs list` and `self runs export`
 # (KIT-8, KIT-USE-1 and KIT-USE-2 of crumbkit's standard).
-crumbkit-usage = "0.10.0"
+crumbkit-usage = "0.11.0"
 
 # crumbkit-skills gives the `mxv` command `skills install`, `skills check`
 # and `skills print`, which install the agent skill that mxv embeds into the
 # agent skills directories and check the installed copies.
-crumbkit-skills = "0.10.0"
+crumbkit-skills = "0.11.0"
 
 # crumbkit-durable replaces a file atomically and takes a file lock with a
 # deadline, for the state stores of the multiverse library and of phase
 # (DUR-1, DUR-2). It depends on no other crumbkit crate and has no features.
-crumbkit-durable = "0.10.0"
+crumbkit-durable = "0.11.0"
 
 # crumbkit-test checks the `mxv` command against crumbkit's conventions
 # (KIT-6). Only tests use it.
-crumbkit-test = "0.10.0"
+crumbkit-test = "0.11.0"
 
 # snapbox runs the built `mxv` binary in the end-to-end tests. Only tests
 # use it.

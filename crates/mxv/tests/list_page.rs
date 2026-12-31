@@ -335,6 +335,20 @@ fn fields_long_and_json_of_list_hold_the_path_and_the_branch_and_no_sentence() {
     assert_eq!(document.get("summary"), None);
 }
 
+#[test]
+fn a_table_of_list_prints_ports_as_names_and_numbers_and_no_ports_as_a_dash() {
+    let setup = Setup::new();
+    let ports = json!({"ports": {"api": 28190, "web": 25409}});
+    setup.record("shop", "shop", &setup.workspace_path("shop"), &ports);
+    let none = json!({"ports": {}});
+    setup.record("bare", "bare", &setup.workspace_path("bare"), &none);
+
+    let text = stdout(&setup.mxv(&["list", "--fields", "name,ports"]));
+    let mut rows: Vec<&str> = text.lines().skip(1).collect();
+    rows.sort_unstable();
+    assert_eq!(rows, ["bare  -", "shop  api=28190, web=25409"], "{text}");
+}
+
 /// Returns a setup with `total` workspaces, `workspace-01` onwards. The
 /// workspace whose number is `elsewhere` has its directory in `old`, and the
 /// one whose number is `other_branch` has a branch that is not its name. The

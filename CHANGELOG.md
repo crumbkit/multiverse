@@ -5,6 +5,16 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- A text table prints a list as `a, b`, a map as `a=1, b=2`, and an empty list or
+  map as `-`, through a pipe too. It printed JSON before, such as
+  `["PORT=28190"]`. A list or map that holds an object, a list, null or an empty
+  string is still JSON, such as the endpoints of `mxv status --long`. A script
+  that reads these cells reads `--json` instead, which has not changed.
+- The mxv skill says what `mxv commands list` and `mxv schemas list` print. Run
+  `mxv skills install` after the upgrade.
+
 ## [0.31.0] - 2026-12-31
 
 ### Changed

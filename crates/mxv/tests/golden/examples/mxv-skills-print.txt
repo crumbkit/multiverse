@@ -101,10 +101,12 @@ When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `
 
 ## Find everything else
 
-`mxv commands list --all` lists every command; `mxv <command> --help`
-describes one. `--json` prints JSON, which `mxv schemas list --all` and
-`mxv schemas show <ID>` describe. Before you write `mxv.toml`,
-read `mxv schemas show mxv/manifest/v1`.
+<!-- crumbkit:generated lists -->
+`mxv commands list` prints the first 20 top-level groups with the number of commands in each, and `mxv commands list --all` prints one row for each command. `mxv commands list --all --json --full` adds each command's arguments, examples and columns. `mxv schemas list` prints the first 20 document ids, one on each line, and `mxv schemas list --all` prints every one. `mxv schemas show <ID>...` prints the JSON Schema of each.
+<!-- /crumbkit:generated lists -->
+
+Schemas describe `--json` output. `mxv <command> --help` describes a command.
+Before you write `mxv.toml`, read `mxv schemas show mxv/manifest/v1`.
 `{port.<name>}` works only in a process's `env`. A `multiverse/url` bind gives a
 process its own URL.
 
