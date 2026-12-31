@@ -2,7 +2,8 @@
 
 use crumbkit::{Prose, Run};
 use multiverse::{
-    Lifecycle, Removal, RemovalPlan, RemoveAsked, Removed, Workspace, WorkspaceName, printable,
+    Lifecycle, Removal, RemovalPlan, RemoveAsked, Removed, Workspace, WorkspaceKind, WorkspaceName,
+    printable,
 };
 
 use super::stopped::stopped_archive;
@@ -11,7 +12,7 @@ use crate::cli::RemoveArgs;
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::unfinished::RemoveUnfinished;
-use crate::failures::{MxvFailure, RemoveFlags};
+use crate::failures::{MxvFailure, RemoveFlags, Unpushed};
 use crate::processes;
 use crate::question::ending::{a_yes, declared_paths};
 use crate::rows::RemovalResult;
@@ -192,7 +193,7 @@ pub(crate) fn remove(
     }
     let mut question = removal_question(&name, &removal, from_manifest);
     question.push_str(&services_clause(services.as_deref()));
-    question.push_str(crate::failures::removal::UNLISTED_CLAUSE);
+    question.push_str(&crate::failures::removal::unlisted_clause(args.force));
     question.push_str(&outside_clause(outside.as_deref().map(printable)));
     if args.delete_volumes {
         question.push_str(&crate::archive::volumes_clause(&names));
@@ -295,16 +296,25 @@ fn refusal(
             flags,
         },
         RemovalPlan::Unpushed {
+            workspace,
             checkout,
             commits,
+            held,
+            worktrees,
+            unread,
             fetched,
-            ..
         } => MxvFailure::Unpushed {
             archives: archives(),
             name,
             path: checkout,
-            commits,
-            fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
+            work: Box::new(Unpushed {
+                in_worktree: workspace.kind == WorkspaceKind::Worktree,
+                commits,
+                held,
+                worktrees,
+                unread,
+                fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
+            }),
             flags,
         },
         RemovalPlan::Stashed {

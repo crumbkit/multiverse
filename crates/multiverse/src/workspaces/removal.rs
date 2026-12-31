@@ -31,8 +31,9 @@ pub struct CheckoutRemoval {
 
 impl CheckoutRemoval {
     /// Returns the number of commits that the removal loses: for a
-    /// worktree, those that its `HEAD` holds and no branch holds, and for
-    /// a clone, those that `origin` does not hold.
+    /// worktree, those that its `HEAD` holds and no branch holds and those of
+    /// its submodules that no remote branch holds, and for a clone, those that
+    /// `origin` does not hold.
     #[must_use]
     pub fn lost_commits(&self) -> u32 {
         match &self.kind {
@@ -67,8 +68,9 @@ pub enum RemovalKind {
     /// A worktree of the person's repository.
     Worktree {
         /// The number of commits that the checkout's `HEAD` holds and no
-        /// branch holds, such as commits on a detached `HEAD`, which the
-        /// removal loses.
+        /// branch holds, such as commits on a detached `HEAD`, and of those of
+        /// its submodules that no remote branch holds, which the removal
+        /// loses.
         stray_commits: u32,
         /// Whether the removal unlocks the checkout first, because a
         /// killed `git worktree add` left it locked with the reason
@@ -145,8 +147,9 @@ pub struct Allow {
     /// [`DISPOSABLE`]: crate::DISPOSABLE
     pub discard_changes: bool,
     /// Allows deleting commits that are on no other branch: an unmerged
-    /// branch, and commits on a detached `HEAD`, as
-    /// `mxv remove --delete-unmerged` does.
+    /// branch, commits on a detached `HEAD`, the commits of a clone that
+    /// `origin` does not hold, and such commits in the submodules of a clone
+    /// or of a worktree, as `mxv remove --delete-unmerged` does.
     pub delete_unmerged: bool,
 }
 
@@ -289,14 +292,25 @@ pub enum RemovalPlan {
     },
     /// A clone holds commits that no remote branch of its `origin` holds,
     /// as the clone last fetched them, and the caller did not allow
-    /// deleting unmerged commits. Deleting the clone would lose them.
+    /// deleting unmerged commits. Deleting the clone would lose them. For a
+    /// worktree, the commits are those of its submodules.
     Unpushed {
         /// The workspace's record.
         workspace: Workspace,
-        /// The clone's directory.
+        /// The checkout's directory.
         checkout: PathBuf,
-        /// The number of commits that deleting the clone would lose.
+        /// The number of commits that deleting the checkout would lose.
         commits: u32,
+        /// Each of those commits with the reference that holds it, as
+        /// [`FindsRewritten::held_commits`](crate::FindsRewritten::held_commits)
+        /// names them.
+        held: Vec<String>,
+        /// Each linked worktree made from the clone whose `HEAD` is one of
+        /// those commits, by its directory.
+        worktrees: Vec<String>,
+        /// Whether git cannot read a submodule of the clone, whose commits
+        /// are then not counted.
+        unread: bool,
         /// When the clone's mirror last fetched from origin, which is the
         /// state of origin that the count compares against.
         fetched: Option<SystemTime>,

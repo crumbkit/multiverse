@@ -91,6 +91,17 @@ pub(crate) fn listed(texts: &[String]) -> String {
     texts.join(", ")
 }
 
+/// Returns the first ten of `texts` as [`listed`] shows them, and how many more
+/// there are, so that a message with many stays short.
+pub(crate) fn first_listed(texts: &[String]) -> String {
+    const MOST: usize = 10;
+    let shown = listed(texts.get(..MOST).unwrap_or(texts));
+    match texts.len().saturating_sub(MOST) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// Returns `texts`, which are sentences of mxv, each as [`printable`] shows it, joined by `separator`.
 pub(crate) fn joined(texts: &[String], separator: &str) -> String {
     let texts: Vec<String> = texts.iter().map(|text| printable(text)).collect();

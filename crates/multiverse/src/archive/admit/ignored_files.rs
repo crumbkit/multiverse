@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::FileTypeExt as _;
 use std::path::Path;
 
 use super::reads::Standing;
@@ -32,13 +33,14 @@ enum Found {
     Kept(String, u64),
     /// A file of so many bytes, over the limit.
     TooLarge(String, u64),
-    /// Neither a file, a link nor a directory, such as a socket.
+    /// Neither a file, a link nor a directory, such as a device.
     Other(String),
 }
 
 /// Calls `visit` with each file and link at or below `relative` in the
 /// checkout at `checkout`, without following links, a directory's entries
-/// in name order. A file over `max_file` bytes is too large.
+/// in name order. A file over `max_file` bytes is too large. A socket and a
+/// named pipe hold no work, so `visit` never sees one.
 fn walk_ignored(
     checkout: &Path,
     relative: &str,
@@ -79,7 +81,7 @@ fn walk_ignored(
             };
             walk_ignored(checkout, &format!("{relative}/{name}"), max_file, visit)?;
         }
-    } else {
+    } else if !kind.is_socket() && !kind.is_fifo() {
         visit(Found::Other(relative.to_owned()));
     }
     Ok(())

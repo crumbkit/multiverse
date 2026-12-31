@@ -128,20 +128,22 @@ impl fmt::Display for MxvFailure {
             Self::BadName { name, .. } => write!(formatter, "{} is not a workspace name", in_quotes(name)),
             Self::Dirty { name, changes, archives, .. } => write!(
                 formatter,
-                "the workspace {name} has {} uncommitted or untracked {}{}",
+                "the workspace {name} has {} uncommitted or untracked {}: {}{}",
                 changes.len(),
                 if changes.len() == 1 {
                     "change"
                 } else {
                     "changes"
                 },
+                crate::question::first_listed(changes),
                 kept_clause(archives.as_deref())
             ),
             Self::IgnoredFiles { name, paths, archives, .. } => write!(
                 formatter,
-                "the workspace {name} has {} ignored {} that mxv does not treat as disposable{}",
+                "the workspace {name} has {} ignored {} that mxv does not treat as disposable: {}{}",
                 paths.len(),
                 if paths.len() == 1 { "path" } else { "paths" },
+                crate::question::first_listed(paths),
                 kept_clause(archives.as_deref())
             ),
             Self::ManifestDisposable { name, paths, .. } => write!(
@@ -183,15 +185,8 @@ impl fmt::Display for MxvFailure {
                 seen(path),
                 if *commits == 1 { "commit" } else { "commits" }
             ),
-            Self::Unpushed {
-                name,
-                path,
-                commits,
-                fetched_ago,
-                archives,
-                ..
-            } => {
-                unpushed_text(formatter, name, path, *commits, fetched_ago.as_ref())?;
+            Self::Unpushed { name, path, work, archives, .. } => {
+                unpushed_text(formatter, name, path, work)?;
                 formatter.write_str(&kept_clause(archives.as_deref()))
             }
             Self::Stashed {

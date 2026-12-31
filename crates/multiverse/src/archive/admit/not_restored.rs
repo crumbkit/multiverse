@@ -54,15 +54,24 @@ impl Drop for Scratch {
     }
 }
 
-/// Returns the first [`MOST_NAMED`] of `files` in quotation marks, and how many
-/// more there are.
-fn named(files: &[String]) -> String {
+/// Returns the first [`MOST_NAMED`] of `files`, or of other items, in quotation
+/// marks, and how many more there are.
+pub(crate) fn named(files: &[String]) -> String {
     let shown: Vec<String> = files.iter().take(MOST_NAMED).map(in_quotes).collect();
     let shown = shown.join(", ");
     match files.len().saturating_sub(MOST_NAMED) {
         0 => shown,
         more => format!("{shown} and {more} more"),
     }
+}
+
+/// Returns the warning that the linked worktree `worktree` stops working when
+/// mxv deletes the clone `clone`, which is in quotation marks.
+pub(crate) fn stops_working(worktree: &str, clone: &str) -> String {
+    format!(
+        "the worktree {} was made from the clone {clone}, and it stops working when mxv deletes the clone",
+        in_quotes(worktree)
+    )
 }
 
 impl NotRestored {
@@ -88,12 +97,8 @@ impl NotRestored {
             )
         })
         .collect();
-        warnings.extend(names.worktrees.iter().map(|worktree| {
-            format!(
-                "the worktree {} was made from the clone {folder}, and it stops working when mxv deletes the clone",
-                in_quotes(worktree)
-            )
-        }));
+        let linked = names.worktrees.iter();
+        warnings.extend(linked.map(|worktree| stops_working(worktree, &folder)));
         if names.lfs_objects {
             warnings.push(format!(
                 "the clone {folder} holds contents of Git LFS, and those that were never pushed are deleted with it"

@@ -6,6 +6,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
+use super::unpushed::stash_tip;
 use super::{
     CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, detached, lines, origin_refs, run,
     run_in_holder, run_in_mirror, run_ok, run_with_input, trimmed,
@@ -118,15 +119,9 @@ pub(super) fn refs_under(
 
 /// Returns each stash entry of `checkout`, newest first.
 pub(super) fn stash_entries(checkout: &Path) -> Result<Vec<StashEntry>, Error> {
-    let found = run(
-        checkout,
-        ["rev-parse", "--verify", "--quiet", "refs/stash"],
-        "rev-parse",
-        LOCAL_DEADLINE,
-    )?;
-    if !found.status.success() {
+    let Some(tip) = stash_tip(checkout)? else {
         return Ok(Vec::new());
-    }
+    };
     let listed = run_ok(
         checkout,
         [
@@ -140,7 +135,7 @@ pub(super) fn stash_entries(checkout: &Path) -> Result<Vec<StashEntry>, Error> {
         "log -g",
         LOCAL_DEADLINE,
     )?;
-    Ok(lines(&listed)
+    let mut entries: Vec<StashEntry> = lines(&listed)
         .iter()
         .filter_map(|line| {
             let (commit, message) = line.split_once('\0')?;
@@ -149,7 +144,16 @@ pub(super) fn stash_entries(checkout: &Path) -> Result<Vec<StashEntry>, Error> {
                 message: message.to_owned(),
             })
         })
-        .collect())
+        .collect();
+    // The reflog can be gone, and the stash still names its newest entry.
+    if !entries.iter().any(|entry| entry.commit == tip) {
+        let subject = ["log", "--no-show-signature", "-1", "--format=%s"];
+        let subject = subject.into_iter().chain([tip.as_str(), "--"]);
+        let message = trimmed(&run_ok(checkout, subject, "log", LOCAL_DEADLINE)?);
+        let commit = tip;
+        entries.insert(0, StashEntry { commit, message });
+    }
+    Ok(entries)
 }
 
 /// Returns the commits of `checkout` that `origin` does not hold and that

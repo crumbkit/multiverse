@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use crate::backend::{Backend, Changes, Head, Listed, ListsCheckouts, RefHolder, Repository};
+use crate::backend::{
+    Backend, Changes, Head, Listed, ListsCheckouts, RefHolder, Repository, SkipsSubmodules,
+};
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::Git;
@@ -881,6 +883,29 @@ impl crate::backend::FindsRewritten for Scripted {
         }
         Git.head_reflog(checkout)
     }
+
+    fn apart_commits(
+        &self,
+        checkout: &Path,
+        host: &Host,
+    ) -> Result<Vec<crate::backend::SubmoduleWork>, Error> {
+        Git.apart_commits(checkout, host)
+    }
+
+    fn held_commits(
+        &self,
+        clone: Option<&Path>,
+        apart: &[crate::backend::SubmoduleWork],
+        host: &Host,
+    ) -> Result<Vec<String>, Error> {
+        Git.held_commits(clone, apart, host)
+    }
+}
+
+impl SkipsSubmodules for Scripted {
+    fn changes_outside_submodules(&self, checkout: &Path) -> Result<Changes, Error> {
+        Git.changes_outside_submodules(checkout)
+    }
 }
 
 impl ListsCheckouts for Scripted {
@@ -890,6 +915,13 @@ impl ListsCheckouts for Scripted {
 
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
         Git.checkouts_on(repository, branch)
+    }
+
+    fn linked_worktrees(
+        &self,
+        checkout: &Path,
+    ) -> Result<Vec<crate::backend::LinkedWorktree>, Error> {
+        Git.linked_worktrees(checkout)
     }
 
     fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {

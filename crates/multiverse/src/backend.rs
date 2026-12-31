@@ -16,11 +16,12 @@ mod listing;
 mod rewritten;
 mod state;
 
-pub use listing::{KnowsOrigin, ListsCheckouts};
+pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
 pub use rewritten::{FindsRewritten, Rewritten};
 pub use state::{
-    Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames, Operation,
-    OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
+    Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, LinkedWorktree, Listed, LocalNames,
+    Operation, OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits,
+    WipTrees,
 };
 
 /// The operations that a workspace needs from a version-control system.
@@ -29,7 +30,7 @@ pub use state::{
 /// several threads at once, and returns [`Error`] for a failure that the domain
 /// does not expect. A backend that runs a program states the program, its
 /// arguments, environment, streams and deadline, and who ends it, itself.
-pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
+pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// Returns the repository that holds `path`, which has a remote named
     /// `origin`.
     ///
@@ -101,8 +102,7 @@ pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
     /// Returns the failure of the unlock.
     fn unlock_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error>;
 
-    /// Returns the uncommitted changes, untracked paths and ignored paths
-    /// in `checkout`.
+    /// Returns the changed, untracked and ignored paths in `checkout`.
     ///
     /// # Errors
     ///
@@ -274,7 +274,7 @@ pub trait Backend: ListsCheckouts + FindsRewritten + Sync {
     fn switch_branch(&self, checkout: &Path, branch: &str) -> Result<String, Error>;
 
     /// Returns the commits that the clone at `checkout`, or a submodule it
-    /// has initialised, holds in its `HEAD`, branches, tags or notes, and
+    /// has initialised, holds in its `HEAD` or in any reference, and
     /// that no branch, tag or note of `origin` holds, with the commits made
     /// on a detached `HEAD` that only the reflog of `HEAD` holds and whose
     /// patch no commit of `origin` or of a local branch has. Deleting the

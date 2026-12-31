@@ -879,6 +879,219 @@ fn the_same_add_refuses_to_delete_a_partial_clone_that_holds_an_ignored_file() {
 }
 
 #[test]
+fn the_same_add_refuses_to_delete_a_partial_clone_with_an_edit_that_the_index_hides() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    write(path.join("local.txt"), "committed\n");
+    git(&path, &["add", "local.txt"]);
+    git(&path, &["commit", "--quiet", "-m", "Local"]);
+    git(&path, &["push", "--quiet", "origin", "HEAD"]);
+    git(&path, &["update-index", "--skip-worktree", "local.txt"]);
+    write(path.join("local.txt"), "edited\n");
+    let outcome = setup
+        .workspaces
+        .add(
+            &name("triage"),
+            &Repo::new(&setup.web.clone),
+            Mode::Change,
+            None,
+        )
+        .unwrap();
+    assert!(
+        matches!(outcome, AddOutcome::ResumeBlocked { ref reason, .. } if reason.contains("local.txt is marked skip-worktree")),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("local.txt")).unwrap(),
+        "edited\n"
+    );
+}
+
+/// Commits a submodule `sub`, whose git directory is its own folder's `.git`, in
+/// the checkout at `path`, and pushes the commit. Git's status of the checkout
+/// shows nothing then.
+fn with_own_submodule(setup: &Setup, path: &Path) -> PathBuf {
+    let origin = setup.web.origin.to_str().unwrap();
+    git(path, &["clone", "--quiet", origin, "sub"]);
+    git(path, &["add", "sub"]);
+    git(path, &["commit", "--quiet", "-m", "Add the submodule"]);
+    git(path, &["push", "--quiet", "origin", "HEAD"]);
+    assert_eq!(git(path, &["status", "--porcelain"]), "");
+    path.join("sub")
+}
+
+/// Commits on the branch `draft` of the repository at `dir`, and checks out
+/// again what was checked out before.
+fn commit_on_draft(dir: &Path) {
+    git(dir, &["switch", "--quiet", "-c", "draft"]);
+    git(dir, &["commit", "--quiet", "--allow-empty", "-m", "Mine"]);
+    git(dir, &["switch", "--quiet", "-"]);
+}
+
+/// Stashes a new file in the repository at `dir`.
+fn stash_in(dir: &Path) {
+    write(dir.join("draft.txt"), "mine\n");
+    git(dir, &["add", "draft.txt"]);
+    git(dir, &["stash", "--quiet"]);
+}
+
+/// Moves the git directory of the submodule `sub` of the clone at `path` below
+/// `.git/modules`, and deletes everything else but `.git`.
+fn only_git_left(path: &Path) {
+    let modules = path.join(".git/modules");
+    fs::create_dir_all(&modules).unwrap();
+    fs::rename(path.join("sub/.git"), modules.join("sub")).unwrap();
+    fs::remove_dir_all(path.join("sub")).unwrap();
+    for entry in fs::read_dir(path).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != ".git" {
+            fs::remove_file(entry.path()).unwrap();
+        }
+    }
+}
+
+/// Runs the same `add` again with `manifest`, and returns why it keeps the
+/// clone.
+fn kept_by_the_same_add(setup: &Setup, manifest: Option<&str>) -> String {
+    let manifest = manifest.map(Into::into);
+    let web = Repo::new(&setup.web.clone);
+    let outcome = setup
+        .workspaces
+        .add(&name("triage"), &web, Mode::Change, manifest.as_ref())
+        .unwrap();
+    let AddOutcome::ResumeBlocked { reason, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    reason
+}
+
+#[test]
+fn the_same_add_refuses_to_delete_a_clone_of_only_git_whose_submodule_holds_a_stash() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap();
+    git(&path, &["clone", "--quiet", origin, "sub"]);
+    stash_in(&path.join("sub"));
+    only_git_left(&path);
+    let reason = kept_by_the_same_add(&setup, None);
+    assert!(
+        reason.contains("the submodule sub, whose files are gone, holds 1 stash entry"),
+        "{reason}"
+    );
+    assert!(path.join(".git/modules/sub").is_dir());
+}
+
+#[test]
+fn the_same_add_refuses_to_delete_a_clone_of_only_git_whose_submodule_holds_a_commit() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap();
+    git(&path, &["clone", "--quiet", origin, "sub"]);
+    commit_on_draft(&path.join("sub"));
+    only_git_left(&path);
+    let reason = kept_by_the_same_add(&setup, None);
+    assert!(
+        reason.contains("holds 1 commits that origin does not"),
+        "{reason}"
+    );
+    assert!(path.join(".git/modules/sub").is_dir());
+}
+
+#[test]
+fn the_same_add_refuses_to_delete_a_clone_with_a_commit_in_a_submodule_with_its_own_git_directory()
+{
+    // The second clone is finished, and the merged manifest fails.
+    for finished in [false, true] {
+        let setup = setup();
+        let path = stopped_add(&setup);
+        cloned_at(&setup, &path);
+        let sub = with_own_submodule(&setup, &path);
+        commit_on_draft(&sub);
+        if finished {
+            git(&path, &["switch", "--quiet", "-c", "triage"]);
+        }
+        let reason = kept_by_the_same_add(&setup, finished.then_some(BROKEN));
+        assert!(
+            reason.contains(r#"commits that origin does not in its submodules: "sub""#),
+            "{finished}: {reason}"
+        );
+        git(&sub, &["rev-parse", "--verify", "refs/heads/draft"]);
+    }
+}
+
+#[test]
+fn a_removal_of_an_unfinished_clone_asks_for_leave_for_the_commits_of_its_submodule() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    commit_on_draft(&with_own_submodule(&setup, &path));
+    let plan = |discard_changes, delete_unmerged| {
+        let allow = Allow {
+            discard_changes,
+            delete_unmerged,
+        };
+        setup
+            .workspaces
+            .plan_removal(&name("triage"), allow)
+            .unwrap()
+    };
+    for force in [false, true] {
+        let refused = plan(force, false);
+        let RemovalPlan::Unpushed { commits, held, .. } = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(commits, 1);
+        assert!(
+            held[0].ends_with(" in refs/heads/draft of the submodule sub"),
+            "{held:?}"
+        );
+    }
+    let allowed = plan(false, true);
+    assert!(matches!(allowed, RemovalPlan::Ready(_)), "{allowed:?}");
+}
+
+#[test]
+fn a_stash_entry_of_a_submodule_comes_before_the_changes_of_every_checkout() {
+    let setup = setup();
+    let workspace = created(&setup, "triage", &both(&setup));
+    let [api, web] = [0, 1].map(|index| {
+        let path = &workspace.checkouts[index].path;
+        with_own_submodule(&setup, path)
+    });
+    for number in 0..12 {
+        write(api.join(format!("{number}.txt")), "mine\n");
+    }
+    stash_in(&api);
+    stash_in(&web);
+    write(web.join("last.txt"), "mine\n");
+    let plan = setup
+        .workspaces
+        .plan_removal(&name("triage"), Allow::default())
+        .unwrap();
+    let RemovalPlan::Dirty { changes, .. } = plan else {
+        panic!("{plan:?}");
+    };
+    assert_eq!(
+        changes[..2],
+        [
+            "api: the submodule sub holds 1 stash entry",
+            "web: the submodule sub holds 1 stash entry",
+        ]
+    );
+    let hidden = &changes[2..15];
+    assert!(
+        hidden[..12]
+            .iter()
+            .all(|item| item.starts_with("api: ?? sub/")),
+        "{changes:?}"
+    );
+    assert_eq!(hidden[12], "web: ?? sub/last.txt");
+}
+
+#[test]
 fn add_refuses_a_workspace_whose_one_checkout_has_a_folder_that_cannot_be_a_prefix() {
     let setup = setup();
     let infra = fixture_named("_infra");

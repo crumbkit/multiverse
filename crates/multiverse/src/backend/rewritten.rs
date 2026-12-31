@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::LocalNames;
+use super::{LocalNames, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
 
@@ -72,4 +72,30 @@ pub trait FindsRewritten {
     ///
     /// Returns the failure of the listing.
     fn head_reflog(&self, checkout: &Path) -> Result<Vec<String>, Error>;
+
+    /// Returns each submodule of `checkout` that holds commits which no remote
+    /// branch holds and which
+    /// [`Backend::unpushed_commits`](super::Backend::unpushed_commits) leaves
+    /// out, because its git directory does not lie below `.git/modules`. It
+    /// holds the commits and nothing else of the submodule's work.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of a listing.
+    fn apart_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<SubmoduleWork>, Error>;
+
+    /// Returns a text for each commit that the clone at `clone`, when given,
+    /// and the submodules `apart` hold and no remote branch does: the commit's
+    /// short name and a reference that reaches it, such as
+    /// `1a2b3c4d5e6f in refs/heads/draft of the submodule library`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of a listing.
+    fn held_commits(
+        &self,
+        clone: Option<&Path>,
+        apart: &[SubmoduleWork],
+        host: &Host,
+    ) -> Result<Vec<String>, Error>;
 }

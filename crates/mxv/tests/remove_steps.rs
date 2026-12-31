@@ -388,28 +388,32 @@ fn a_retry_of_a_removal_names_what_goes_in_any_case_and_then_deletes_it() {
     write(&secret, "own");
     let manifest = setup.workspace().join("mxv.toml");
     write(&manifest, "# mine\n");
-    // git hides this edit, so no refusal lists it.
-    setup.commit();
-    git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
-    let hide = ["update-index", "--skip-worktree", "local.txt"];
-    git(&setup.checkout(), &hide);
-    write(&setup.checkout().join("local.txt"), "hidden\n");
     write(&setup.checkout().join("notes.md"), "mine\n");
 
     let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
 
-    assert_eq!(lines(&steps), ["retry", "mxv remove triage --force"]);
+    assert_eq!(
+        lines(&steps),
+        [ARCHIVE, "retry", "mxv remove triage --force"]
+    );
+    let steps = &steps[1..];
     let goes = [
         "service data",
         "the secrets that mxv saved for it in the login Keychain",
         "workspace manifest, which a person may have written",
-        "work that no refusal lists",
-        "skip-worktree",
-        "ignored file inside a submodule",
     ];
-    for step in &steps {
+    for step in steps {
         for goes in goes {
             assert!(repair(step).contains(goes), "{goes}: {step}");
+        }
+    }
+    // Only the removal with --force deletes work that no refusal listed.
+    for (step, forced) in steps.iter().zip([false, true]) {
+        for goes in [
+            "skip-worktree or assume-unchanged, each",
+            "ignored file inside a submodule",
+        ] {
+            assert_eq!(repair(step).contains(goes), forced, "{goes}: {step}");
         }
     }
     let notes = setup.moved(&setup.checkout().join("notes.md"));
@@ -419,11 +423,10 @@ fn a_retry_of_a_removal_names_what_goes_in_any_case_and_then_deletes_it() {
         data.to_str().unwrap(),
         manifest.to_str().unwrap(),
         "login Keychain",
-        "skip-worktree",
-        "ignored file inside a submodule",
     ] {
         assert!(dry.contains(goes), "{goes}: {dry}");
     }
+    assert!(!dry.contains("skip-worktree"), "{dry}");
     assert!(secret.exists() && data.exists());
     setup.follow(&steps[0], REMOVE);
     assert!(!data.exists() && !secret.exists() && notes.exists());
@@ -521,4 +524,34 @@ fn a_restore_of_a_worktree_waits_for_its_repository_and_names_no_flag_that_it_la
     fs::rename(moved, setup.source()).unwrap();
     setup.follow(&steps[0], restore);
     assert!(setup.checkout().is_dir());
+}
+
+#[test]
+fn an_edit_that_the_index_hides_refuses_a_removal_until_the_mark_and_the_edit_are_gone() {
+    let setup = Setup::new();
+    setup.commit();
+    git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
+    let hide = ["update-index", "--skip-worktree", "local.txt"];
+    git(&setup.checkout(), &hide);
+    write(&setup.checkout().join("local.txt"), "hidden\n");
+
+    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
+
+    // An archive cannot keep the edit, so no step offers one.
+    assert_eq!(lines(&steps), ["retry", "mxv remove triage --force"]);
+    assert!(
+        repair(&steps[0]).contains("clear a file's skip-worktree"),
+        "{steps:?}"
+    );
+    let dry = setup.output(&["remove", "triage", "--force", "--dry-run"]);
+    let dry = String::from_utf8(dry.stdout).unwrap();
+    assert!(
+        dry.contains("each edit of a file that git's index marks"),
+        "{dry}"
+    );
+    let show = ["update-index", "--no-skip-worktree", "local.txt"];
+    git(&setup.checkout(), &show);
+    git(&setup.checkout(), &["checkout", "--quiet", "local.txt"]);
+    setup.follow(&steps[0], REMOVE);
+    assert!(!setup.workspace().exists());
 }

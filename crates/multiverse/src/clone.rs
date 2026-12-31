@@ -147,7 +147,7 @@ impl<B: Backend> Workspaces<B> {
             let Some(source) = checkout.working_source().filter(|_| !globs.is_empty()) else {
                 continue;
             };
-            let changes = self.backend.changes(source)?;
+            let changes = self.backend.changes_outside_submodules(source)?;
             for path in changes.ignored {
                 let Some(body) = path.strip_suffix('/') else {
                     continue;
