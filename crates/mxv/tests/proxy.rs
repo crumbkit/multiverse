@@ -133,6 +133,12 @@ impl Setup {
     fn workspace(&self, name: &str, manifest: &str) {
         let (exit, document) = self.json(&["new", name, "--repo", "app"]);
         assert_eq!(exit, 0, "{document}");
+        self.manifest(name, manifest);
+    }
+
+    /// Writes `manifest` in the checkout of the workspace `name`, as a move
+    /// to another branch does. Nothing syncs the proxy.
+    fn manifest(&self, name: &str, manifest: &str) {
         write(
             &self
                 .root()
@@ -640,8 +646,10 @@ fn a_caddy_that_ends_at_its_start_names_the_file_that_holds_its_output() {
 
 /// A program that stands in for Caddy. It listens on its HTTP address and on
 /// its admin socket, and writes its process id to the file `pid` beside it.
-/// It refuses every admin request while the file `mute` is beside it, and
-/// accepts every one otherwise.
+/// It keeps the configuration that it started with or loaded last, and returns
+/// it to every other request. It refuses every admin request while the file
+/// `mute` is beside it and every load while `refuse` is, and it never replies
+/// while `silent` is.
 const FAKE_CADDY: &str = r#"#!/usr/bin/perl
 use strict;
 use IO::Socket::INET;
@@ -660,10 +668,23 @@ $| = 1;
 $SIG{PIPE} = 'IGNORE';
 print STDERR "serving initial configuration\n";
 print "serving initial configuration\n";
+my @held;
 while (my $client = $admin->accept()) {
-    sysread($client, my $seen, 1 << 20);
-    my ($status, $body) = -e "$FindBin::Bin/mute"
-        ? ('403 Forbidden', 'host not allowed') : ('200 OK', '{}');
+    if (-e "$FindBin::Bin/silent") { push @held, $client; next; }
+    my ($seen, $head, $sent) = ('', '', '');
+    while (sysread($client, $seen, 1 << 16, length $seen)) {
+        next unless $seen =~ /\r\n\r\n/;
+        ($head, $sent) = split /\r\n\r\n/, $seen, 2;
+        my $length = $head =~ /Content-Length: (\d+)/ ? $1 : 0;
+        last if length $sent >= $length;
+    }
+    my $load = $head =~ /^POST/;
+    my ($status, $body) = ('200 OK', $config);
+    if (-e "$FindBin::Bin/mute" || ($load && -e "$FindBin::Bin/refuse")) {
+        ($status, $body) = ('403 Forbidden', 'host not allowed');
+    } elsif ($load) {
+        ($config, $body) = ($sent, '');
+    }
     print $client "HTTP/1.1 $status\r\nConnection: close\r\n\r\n$body";
     close($client);
 }
@@ -704,6 +725,18 @@ impl FakeCaddy {
     /// Makes the program refuse every admin request from now on.
     fn mute(&self) {
         write(&self.dir.join("mute"), "");
+    }
+
+    /// Makes the program refuse every load from now on, and keep serving
+    /// what it loaded before.
+    fn refuse_loads(&self) {
+        write(&self.dir.join("refuse"), "");
+    }
+
+    /// Makes the program accept every admin request from now on and never
+    /// reply.
+    fn silence(&self) {
+        write(&self.dir.join("silent"), "");
     }
 
     /// Asserts that the program ran, and that its process is gone and its
@@ -808,6 +841,79 @@ fn a_unit_whose_host_label_another_workspace_keeps_has_the_address_of_its_own_po
             "{name}: {status}"
         );
     }
+}
+
+/// Asserts that the table `table` gives the unit `web` of the workspace
+/// `name` the address of its own port.
+fn assert_own_port(setup: &Setup, name: &str, table: &str) {
+    let port = web_port(setup, name);
+    assert!(
+        table.contains(&format!("web   running  http://127.0.0.1:{port}\n")),
+        "{name}: {table}"
+    );
+}
+
+#[test]
+fn a_host_that_caddy_still_forwards_to_another_workspace_is_no_address() {
+    let setup = Setup::new();
+    let _fake = FakeCaddy::new(&setup, false);
+    for name in ["my_notes", "my.notes"] {
+        setup.workspace(name, &site());
+        let (exit, table, errors) = setup.text(&["up", "-w", name]);
+        assert_eq!(exit, 0, "{table}{errors}");
+    }
+    // `my.notes` no longer declares the route, so the files on disk give the
+    // host label to `my_notes`, and Caddy still forwards it to `my.notes`.
+    setup.manifest("my.notes", &site().replace("routes = [\"web\"]\n", ""));
+    for name in ["my_notes", "my.notes"] {
+        let (_, table, _) = setup.text(&["status", "-w", name]);
+        assert_own_port(&setup, name, &table);
+    }
+}
+
+#[test]
+fn a_route_that_caddy_refused_to_load_is_no_address() {
+    let setup = Setup::new();
+    let fake = FakeCaddy::new(&setup, false);
+    setup.workspace("my_notes", &site());
+    let (exit, table, errors) = setup.text(&["up", "-w", "my_notes"]);
+    assert_eq!(exit, 0, "{table}{errors}");
+    fake.refuse_loads();
+    setup.workspace("my.notes", &site());
+    let (exit, table, errors) = setup.text(&["up", "-w", "my.notes"]);
+    assert_eq!(exit, 0, "{table}{errors}");
+    assert!(errors.contains("mxv::proxy::load_failed"), "{errors}");
+    assert_own_port(&setup, "my.notes", &table);
+}
+
+#[test]
+fn a_route_that_the_manifest_gained_after_the_start_is_no_address() {
+    let setup = Setup::new();
+    let _fake = FakeCaddy::new(&setup, false);
+    setup.workspace("triage", &site().replace("routes = [\"web\"]\n", ""));
+    for name in ["reading-list", "triage"] {
+        let (exit, table, errors) = setup.text(&["up", "-w", name]);
+        assert_eq!(exit, 0, "{table}{errors}");
+    }
+    setup.manifest("triage", &site());
+    let (_, table, _) = setup.text(&["status", "-w", "triage"]);
+    assert_own_port(&setup, "triage", &table);
+}
+
+#[test]
+fn a_caddy_that_never_replies_delays_status_briefly_and_never_fails_it() {
+    let setup = Setup::new();
+    let fake = FakeCaddy::new(&setup, false);
+    setup.workspace("triage", &site());
+    let (exit, table, errors) = setup.text(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{table}{errors}");
+    fake.silence();
+    let begun = Instant::now();
+    let (exit, table, errors) = setup.text(&["status", "-w", "triage"]);
+    let took = begun.elapsed();
+    assert_eq!(exit, 0, "{table}{errors}");
+    assert_own_port(&setup, "triage", &table);
+    assert!(took < Duration::from_secs(6), "{took:?}");
 }
 
 #[test]
