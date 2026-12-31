@@ -149,7 +149,8 @@ fn down(left_out: &[String], stopped: &[String], running: &[String], restart: bo
     }
     let stopped: Vec<&str> = stopped.iter().filter(down).map(String::as_str).collect();
     if !stopped.is_empty() {
-        words.push(format!("mxv stopped {}", joined(&stopped)));
+        let were = if stopped.len() == 1 { "was" } else { "were" };
+        words.push(format!("{} {were} stopped", joined(&stopped)));
     }
     words.join(". ")
 }

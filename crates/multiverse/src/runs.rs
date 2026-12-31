@@ -130,6 +130,9 @@ pub struct Runs {
     /// The directory that holds each workspace's service data under its
     /// stable id, or `None` until [`Runs::with_services`] names it.
     services: Option<PathBuf>,
+    /// What [`Runs::up`] tells of a long wait, or `None` until
+    /// [`Runs::with_wait_notice`] names it.
+    long_waits: Option<phased::LongWaits>,
 }
 
 impl Runs {
@@ -155,6 +158,7 @@ impl Runs {
             proxy_urls: None,
             mirrors: None,
             services: None,
+            long_waits: None,
             host: Host::mxv(),
             stores: SecretStores::system(KeychainPlace::Login),
             keychain: KeychainPlace::Login,
@@ -266,6 +270,23 @@ impl Runs {
     #[must_use]
     pub const fn with_unlock_wait(mut self, wait: Duration) -> Self {
         self.unlock_wait = wait;
+        self
+    }
+
+    /// Returns these run files with `tell` as what [`Runs::up`] calls once for
+    /// each unit that it has waited for longer than `after`, and still waits
+    /// for. `tell` receives the unit, which can be one of mxv's own apps, what
+    /// `up` waits for, and how long it waits for that unit in all. A unit that
+    /// no readiness check tells of gives no call, and neither does one that `up`
+    /// waits for no longer than `after` in all. `tell` must not panic, and the
+    /// time that it takes does not count towards the limit of any unit.
+    #[must_use]
+    pub const fn with_wait_notice(
+        mut self,
+        after: Duration,
+        tell: fn(unit: &str, waited: &Waited, limit: Duration),
+    ) -> Self {
+        self.long_waits = Some((after, tell));
         self
     }
 

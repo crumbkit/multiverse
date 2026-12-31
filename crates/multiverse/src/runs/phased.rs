@@ -30,6 +30,7 @@ mod down;
 mod exec;
 mod forget;
 mod grants;
+mod long_waits;
 mod needs_met;
 mod not_started;
 mod prepared;
@@ -55,6 +56,7 @@ pub use grants::{
     Access, AskedUnit, AskedWrite, GrantRepository, Granting, Outside, PermissionAsk, Routine,
     WriteReason,
 };
+pub(super) use long_waits::LongWaits;
 use status::pid;
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
 pub use usage::LogOutput;

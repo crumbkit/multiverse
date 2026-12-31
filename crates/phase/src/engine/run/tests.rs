@@ -128,6 +128,8 @@ struct HostState {
     /// now still running, and the pids that are gone after them, or `None`
     /// when a look ends nothing.
     gone_after_looks: Option<(u32, BTreeSet<u32>)>,
+    /// How far each look at a process moves the clock on.
+    look_takes: Duration,
     /// The position of each log that the engine followed from one.
     followed_after: Vec<u64>,
     /// Hears of each follow of a log, which the engine makes only while it
@@ -370,6 +372,7 @@ impl HostRunner for FakeHost {
 
     fn identity(&self, process: &HostProcess) -> Result<Identity, PhaseError> {
         let mut state = self.state.borrow_mut();
+        crate::clock::skip(state.look_takes);
         match state.gone_after_looks.take() {
             Some((0, gone)) => state.alive.retain(|pid| !gone.contains(pid)),
             Some((looks, gone)) => state.gone_after_looks = Some((looks - 1, gone)),
@@ -1051,6 +1054,7 @@ impl World {
                 keeper: Some(&self.keeper),
                 inherited: &self.inherited,
                 protected: &[],
+                wait_notice: None,
             },
             host: &self.host,
             containers: &self.containers,
@@ -3105,6 +3109,7 @@ fn up_with_a_real_keeper(script: &str) -> Report {
             keeper: Some(&keeper),
             inherited: &inherited,
             protected: &[],
+            wait_notice: None,
         },
         host: &crate::record::process::System,
         containers: &containers,

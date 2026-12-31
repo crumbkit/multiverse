@@ -16,6 +16,12 @@ workspace may need to act on.
   - multiverse: `Runs::up` takes a `Beside`, which holds the notes that it took
     before and a `FailedStart` for the start that failed.
   - mxv-phase: `Phase::log_of_failed_start` is new.
+- At a terminal, `mxv up` and `mxv restart` name each unit that they have waited
+  for longer than 3 seconds, with what they wait for and for how long at most. A
+  pipe, a file and `--json` get no such line.
+  - multiverse: `Runs::with_wait_notice` is new.
+  - mxv-phase: `Phase::with_wait_notice`, `WaitNotice` and `LongWait` are new.
+  - `Phase` and `Runs` are no longer `UnwindSafe` or `RefUnwindSafe`.
 - The question of `mxv archive` groups what the archive does: what it deletes for
   good, its warnings, the units that it stops, and what `mxv restore` puts back.
   Its last line counts everything that goes for good. mxv asks in the same cases

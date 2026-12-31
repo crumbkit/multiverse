@@ -11,6 +11,7 @@ use super::building::{Building, Built, Interrupted};
 use super::down::stop_every;
 use super::ending::{self, Failed};
 use super::grant_question::ask_first;
+use super::long_waits::tell_of_long_waits;
 use super::manifest::{required_manifest, start_warnings};
 use super::started::{Starter, not_started};
 use super::{Context, StartedRows, context, sync_proxy};
@@ -73,6 +74,7 @@ pub(crate) fn up(
     context.now = args.now;
     context.text = text;
     wait_for_person(output, &mut context);
+    tell_of_long_waits(output, &mut context);
     // The question names the units that `up` starts, which the reclaim
     // mark narrows when the command line names none.
     ask_first(output, &context, |manifest| {
@@ -286,6 +288,7 @@ pub(crate) fn restart(
     context.text = text;
     context.restart = true;
     wait_for_person(output, &mut context);
+    tell_of_long_waits(output, &mut context);
     let manifest = required_manifest(&context)?;
     if let Err(unknown) = manifest.start_order(&context.processes) {
         return Err(RunFailure::UnknownProcess {

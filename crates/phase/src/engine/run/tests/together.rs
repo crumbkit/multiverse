@@ -11,9 +11,11 @@ use super::{
     Env, World, container_app, deadlines, host_app, name, notes, outcome, plan, soon, state_of,
 };
 use crate::cancel::Cancel;
+use crate::clock::skip;
+use crate::engine::wait_notice::{Notices, WaitNotice};
 use crate::phase::UpDeadlines;
 use crate::plan::probe::{Probe, ProbeCheck};
-use crate::plan::{AppPlan, Plan, ProcessPlan};
+use crate::plan::{AppPlan, Plan, ProcessKind, ProcessPlan};
 use crate::record::run::{EntryState, RunRecord};
 use crate::report::{AppOutcome, Note, Report};
 use crate::select::Selection;
@@ -331,4 +333,98 @@ fn a_container_start_that_outlasts_the_ready_timeout_of_a_waiting_app_does_not_f
     for app in ["a", "db", "web"] {
         assert_eq!(outcome(&report, app), &AppOutcome::Started, "{report:?}");
     }
+}
+
+/// Returns the notice of a wait longer than `after`. It notes the wait as an
+/// event and moves the clock on by `takes`.
+fn noted(after: Duration, takes: Duration) -> Notices {
+    Notices::new(WaitNotice::new(after, move |wait| {
+        super::event(format!(
+            "waits {}/{} {}",
+            wait.app,
+            wait.process,
+            wait.limit.as_secs()
+        ));
+        skip(takes);
+    }))
+}
+
+/// Runs `up` with `notices` and a deadline that no test reaches.
+fn up_noted(world: &World, plan: &Plan, notices: &Notices) -> Report {
+    let mut engine = world.engine();
+    engine.settings.wait_notice = Some(notices);
+    let late = soon() + PATIENT * 1000;
+    super::events();
+    engine
+        .up(
+            plan,
+            &Selection::All,
+            &Env::default(),
+            UpDeadlines::new(late, late),
+            &Cancel::new(),
+        )
+        .unwrap()
+}
+
+#[test]
+fn up_tells_once_of_each_process_and_the_time_that_this_takes_fails_none_of_them() {
+    let world = World::new();
+    let mut seed = host_app("seed", None, &[]);
+    seed.processes[0].kind = ProcessKind::oneshot(false);
+    seed.processes[0].ready_timeout = PATIENT * 11;
+    let mut a = logging("a", &[]);
+    a.processes[0].ready_timeout = PATIENT * 10;
+    // Each look moves the clock on, so the short limit of `last` ends the
+    // test long before the limits of the others.
+    let last = logging("last", &[]);
+    world.host.state.borrow_mut().look_takes = PATIENT / 20;
+    let plan = plan(vec![a, seed, last]);
+
+    let report = up_noted(&world, &plan, &noted(PATIENT / 4, PATIENT * 100));
+
+    assert_eq!(outcome(&report, "a"), &AppOutcome::Started, "{report:?}");
+    assert_eq!(outcome(&report, "seed"), &AppOutcome::Started, "{report:?}");
+    assert!(
+        matches!(outcome(&report, "last"), AppOutcome::Failed { .. }),
+        "{report:?}"
+    );
+    let mut told: Vec<String> = super::events()
+        .into_iter()
+        .filter(|event| event.starts_with("waits "))
+        .collect();
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            "waits a/server 600",
+            "waits last/server 60",
+            "waits seed/server 660"
+        ]
+    );
+}
+
+#[test]
+fn up_tells_nothing_of_a_process_that_its_first_look_finds_ready_or_ended() {
+    let world = World::new();
+    ready_at_once(&world, "a");
+    world.host.ends("b/server");
+    let plan = plan(vec![
+        logging("a", &[]),
+        host_app("unchecked", None, &["a"]),
+        logging("b", &["unchecked"]),
+    ]);
+
+    let report = up_noted(&world, &plan, &noted(Duration::ZERO, Duration::ZERO));
+
+    assert_eq!(outcome(&report, "a"), &AppOutcome::Started);
+    assert_eq!(outcome(&report, "unchecked"), &AppOutcome::Started);
+    assert!(
+        matches!(outcome(&report, "b"), AppOutcome::Failed { .. }),
+        "{report:?}"
+    );
+    let events = super::events();
+    assert!(
+        events.iter().all(|event| !event.starts_with("waits ")),
+        "{events:?}"
+    );
 }
