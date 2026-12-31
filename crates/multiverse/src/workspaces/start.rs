@@ -124,11 +124,11 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<(PathBuf, Address, Option<String>), Error> {
         Ok(match found {
             Found::Repository(repository) => {
-                let url = self.backend.origin_url(&repository.root)?;
+                let url = self.source_origin(&repository.root)?;
                 let origin = Origin::of(url, &repository.root).ok_or_else(|| Error::NoOrigin {
                     repository: repository.root.clone(),
                 })?;
-                let base = self.backend.base(&repository.root)?;
+                let base = self.source_base(&repository.root)?;
                 let mirror = mirrors.join(&origin.key);
                 let named = (repository.root.as_path(), named_by);
                 let address = self.address_in(named, origin.url, &mirror, mirrors)?;

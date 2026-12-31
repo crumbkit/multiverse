@@ -157,7 +157,7 @@ impl<B: Backend> Workspaces<B> {
         let Some(source) = checkout.working_source().filter(|source| source.is_dir()) else {
             return Ok(());
         };
-        let from = self.backend.exclude_file(source)?;
+        let from = self.source_excludes(source)?;
         let rules = match store::read(&from) {
             Ok(rules) => rules,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

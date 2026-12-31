@@ -139,33 +139,20 @@ impl<B: Backend> Workspaces<B> {
         each: &[(&Checkout, Vec<PathGlob>)],
         mode: Mode,
     ) -> Result<Cloned, Error> {
-        let mut read = Vec::new();
-        for (checkout, globs) in each {
-            // A clone made from an origin has no working tree to clone
-            // ignored directories from.
-            if let Some(source) = checkout.working_source().filter(|_| !globs.is_empty()) {
-                let changes = self.backend.changes_outside_submodules(source)?;
-                read.push((*checkout, globs.clone(), changes));
-            }
-        }
-        self.clone_read_each(read, mode)
-    }
-
-    /// Clones as [`Workspaces::clone_ignored_each`] does, for a caller that read
-    /// the changes of the repository of each checkout itself and gives them.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Inaccessible`] for a place of a clone that failed which
-    /// mxv cannot look at.
-    pub fn clone_read_each(
-        &self,
-        each: Vec<(&Checkout, Vec<PathGlob>, Changes)>,
-        mode: Mode,
-    ) -> Result<Cloned, Error> {
+        // Each repository is read before mxv clones anything.
+        let read: Vec<Changes> = (each.iter())
+            .map(|(checkout, globs)| {
+                // A clone made from an origin has no working tree to clone
+                // ignored directories from.
+                match checkout.working_source().filter(|_| !globs.is_empty()) {
+                    Some(source) => self.source_changes(source),
+                    None => Ok(Changes::default()),
+                }
+            })
+            .collect::<Result<_, _>>()?;
         let mut cloned = Cloned::default();
         let mut warnings: Vec<String> = Vec::new();
-        for (checkout, globs, changes) in each {
+        for ((checkout, globs), changes) in each.iter().zip(read) {
             let Some(source) = checkout.working_source() else {
                 continue;
             };

@@ -12,7 +12,7 @@ use super::contact::{Failed, contact};
 use super::heads::origin_names;
 use super::shared_names::{delete_each, gone_beside_another, listed};
 use super::{
-    CHECKOUT_DEADLINE, LOCAL_DEADLINE, concealed, mirror_record, run, run_in_mirror, run_ok,
+    CHECKOUT_DEADLINE, LOCAL_DEADLINE, Place, concealed, mirror_record, run, run_in_mirror, run_ok,
     trimmed,
 };
 use crate::address::{Address, ChosenBy};
@@ -20,14 +20,15 @@ use crate::backend::RefHolder;
 use crate::error::Error;
 use crate::repo_url::{GitRemote, RepoUrl};
 
-pub(super) fn origin_url(repository: &Path) -> Result<GitRemote, Error> {
+pub(super) fn origin_url<'a>(at: impl Into<Place<'a>>) -> Result<GitRemote, Error> {
+    let at = at.into();
     let origin = run(
-        repository,
+        at,
         ["remote", "get-url", "origin"],
         "remote get-url",
         LOCAL_DEADLINE,
     )?;
-    let repository = repository.to_path_buf();
+    let repository = at.dir().to_path_buf();
     if !origin.status.success() {
         return Err(Error::NoOrigin { repository });
     }

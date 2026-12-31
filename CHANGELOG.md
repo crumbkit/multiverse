@@ -19,9 +19,13 @@ workspace may need to act on.
     of a workspace with `mxv::repository::inside_checkout`, unless it is a submodule
     or a git worktree whose git directory the repository of the checkout keeps, and
     with `mxv::repository::outer_unknown` when mxv cannot tell. Clone the repository
-    outside the workspace and name that clone. `mxv definition` fails with
-    `mxv::repository::replaced` when another repository takes the place of the one
-    that it reads.
+    outside the workspace and name that clone. They fail with
+    `mxv::repository::inside_state` for a repository in `$XDG_STATE_HOME/mxv/phase`,
+    where mxv keeps the files of running processes. `mxv definition` fails with
+    `mxv::repository::replaced` when its folder is replaced while it reads.
+  - A submodule or a git worktree of a checkout that `--repo` names gives `mxv new`
+    and `mxv add` its origin, default branch and exclude rules from the git directory
+    that the checkout keeps.
   - The field `dirty` of `mxv definition` is also `true` for a checkout with a
     submodule that mxv does not read.
   - An untracked file in a submodule counts as a change, also when
@@ -41,8 +45,9 @@ workspace may need to act on.
     `UnusableReason` has `UnreadSubmodule`. `Unread::covers` is new.
   - multiverse: `Changes` has `unread`. `Unread` has `SubmoduleOwnGitDir`,
     `SubmoduleReplaced`, `SubmoduleElsewhere`, `SubmoduleDamaged`, `submodule_path`,
-    `hides_changes`, `uncounted` and `untold`. `Git::kept`, `InnerRepository` and
-    `Workspaces::clone_read_each` are new.
+    `hides_changes`, `uncounted` and `untold`. `Git::kept`, `InnerRepository`,
+    `Workspaces::read_through`, `Workspaces::inner`, `Workspaces::source_origin` and
+    `phase_state` are new.
 - A text table prints a list as `a, b`, a map as `a=1, b=2`, and an empty list or
   map as `-`, through a pipe too. It printed JSON before, such as
   `["PORT=28190"]`. A list or map that holds an object, a list, null or an empty

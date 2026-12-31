@@ -2,17 +2,16 @@
 //! person's repository into each new checkout.
 
 use std::fmt;
-use std::path::Path;
 
 use multiverse::{
-    Changes, Checkout, Cloned, DEFAULT_CLONE_ON_NEW, Git, Manifest, Mode, PathGlob, Workspace,
-    Workspaces, in_quotes,
+    Checkout, Cloned, DEFAULT_CLONE_ON_NEW, Git, Manifest, Mode, PathGlob, Workspace, Workspaces,
+    in_quotes,
 };
 
 use super::new::Copied;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::source::{self, Judged};
+use crate::source;
 
 /// Returns the globs of the ignored directories that `new` or `add` clones
 /// from the repository of `checkout`: the config file's `clone_on_new`, or
@@ -88,15 +87,13 @@ fn clone_globs(
     Ok((globs, warning))
 }
 
-/// Returns the changes of the repository at `source`, which name its ignored paths.
-/// [`source::check`] judges it again, because fetching its origin takes a while, and
-/// the reading goes through the git directory that the check found.
-fn ignored_paths(environment: &Environment, source: &Path) -> Result<Changes, crumbkit::Error> {
-    let judged = source::check(environment, source)?;
-    let judged = Judged::same(judged.as_ref(), source, source)?;
-    Ok(judged
-        .changes_outside_submodules()
-        .map_err(MxvFailure::from)?)
+/// Fails unless the folder of the repository of `checkout` is the one that the command
+/// checked, because mxv clones the ignored directories from what is there now.
+fn in_place(workspaces: &Workspaces<Git>, checkout: &Checkout) -> Result<(), crumbkit::Error> {
+    match workspaces.inner(&checkout.source) {
+        Some(inner) => source::in_place(&checkout.source, inner.is_in_place()),
+        None => Ok(()),
+    }
 }
 
 /// Clones the ignored directories of the repositories of `checkouts`, which
@@ -137,19 +134,17 @@ pub(super) fn clone_into(
             each.push((*checkout, globs));
         }
     }
-    let read = each.into_iter().map(|(checkout, globs)| {
-        let changes = ignored_paths(environment, &checkout.source)?;
-        Ok((checkout, globs, changes))
-    });
-    let read: Result<Vec<_>, crumbkit::Error> = read.collect();
+    let placed = each
+        .iter()
+        .try_for_each(|(checkout, _)| in_place(workspaces, checkout));
     let failed = |error: &dyn fmt::Display| {
         let mut failed = Cloned::default();
         failed.warning = Some(format!("mxv cloned no ignored directory: {error}"));
         failed
     };
-    let mut cloned = match read {
-        Ok(read) => workspaces
-            .clone_read_each(read, mode)
+    let mut cloned = match placed {
+        Ok(()) => workspaces
+            .clone_ignored_each(&each, mode)
             .unwrap_or_else(|error| failed(&error)),
         Err(error) => failed(&error),
     };

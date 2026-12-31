@@ -161,7 +161,7 @@ pub use crate::runs::{
     MiseTaskName, Needed, Outside, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState,
     ProcessStatus, RenamedVolume, Routine, Runs, STOP_GRACE, SecretAsk, SecretAsks, Starting,
     StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher, Unapproved, Unstoppable, UpOutcome,
-    Volumes, Waited, WorkspaceLock, WriteReason,
+    Volumes, Waited, WorkspaceLock, WriteReason, phase_state,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
 pub use crate::service::native::mysql::server::{

@@ -111,19 +111,25 @@ pub(crate) fn configured(environment: &Environment) -> Result<Workspaces<Git>, M
 
 /// Returns the repository or origin that the `--repo` value `path` names,
 /// as [`RepoSource::from_argument`] reads it, with the folder `folder`, when
-/// one is given. A repository passes [`source::check`], and
-/// its path is then the top directory that the check found.
+/// one is given. A repository passes [`source::check`], and its path is then the top
+/// directory that the check found. A path without a repository fails here, so that
+/// no later step looks at it again. `workspaces` then read a submodule or a linked
+/// worktree through the git directory that the check found.
 fn repo_of(
     environment: &Environment,
+    workspaces: &mut Workspaces<Git>,
     path: Option<&std::path::Path>,
     folder: Option<&str>,
 ) -> Result<Repo, crumbkit::Error> {
     let mut source =
         RepoSource::from_argument(path.unwrap_or("".as_ref())).map_err(MxvFailure::from)?;
-    if let RepoSource::Path(path) = &mut source
-        && let Some(judged) = source::check(environment, path)?
-    {
+    if let RepoSource::Path(path) = &mut source {
+        let judged = source::check(environment, path)?;
+        let judged = judged.map_err(MxvFailure::from)?;
         *path = judged.root;
+        if let Some(inner) = judged.inner {
+            workspaces.read_through(inner);
+        }
     }
     let repo = Repo::of(source, ChosenBy::Person);
     match folder {

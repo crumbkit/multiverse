@@ -33,12 +33,12 @@ pub(super) struct Listed {
 /// origin on a dry run too, and contacts no listed one.
 pub(super) fn listed(
     environment: &Environment,
-    workspaces: &Workspaces<Git>,
+    workspaces: &mut Workspaces<Git>,
     args: &NewArgs,
     from: &Path,
     dry_run: bool,
 ) -> Result<Listed, crumbkit::Error> {
-    let repo = repo_of(environment, Some(from), None)?;
+    let repo = repo_of(environment, workspaces, Some(from), None)?;
     // The step gives a listed origin in the short form, because the person's
     // `--repo` of its URL would set the address that its mirror records.
     let given = |origins: &[RepoOrigin]| {

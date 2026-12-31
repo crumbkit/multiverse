@@ -6,17 +6,17 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::support::{PATH, git};
+use crate::support::git;
 use crate::{Setup, write_text};
 
 /// The manifest of the repository `github.com/acme/lib`.
-const LIB: &str = "version = 1\n\n[processes.server]\nargv = [\"bin/lib\"]\n";
+pub(crate) const LIB: &str = "version = 1\n\n[processes.server]\nargv = [\"bin/lib\"]\n";
 
 /// The origin of that repository, by which `mxv definition` names its service.
-const LIB_URL: &str = "https://github.com/acme/lib.git";
+pub(crate) const LIB_URL: &str = "https://github.com/acme/lib.git";
 
 /// Makes a workspace of a clone of a repository, and returns the clone.
-fn workspace(setup: &Setup) -> PathBuf {
+pub(crate) fn workspace(setup: &Setup) -> PathBuf {
     let root = setup.root();
     let origin = root.join("origin.git").display().to_string();
     let app = setup.repository("app", &[], &origin);
@@ -29,18 +29,18 @@ fn workspace(setup: &Setup) -> PathBuf {
 
 /// Makes the repository `github.com/acme/lib` in the folder `folder` of the
 /// setup's root.
-fn lib(setup: &Setup, folder: &str) -> PathBuf {
+pub(crate) fn lib(setup: &Setup, folder: &str) -> PathBuf {
     setup.repository(folder, &[("mxv.toml", LIB)], LIB_URL)
 }
 
 /// Returns the repository `lib.git` on this disk, from which `mxv new` and `mxv add`
 /// can clone.
-fn origin(setup: &Setup) -> String {
+pub(crate) fn origin(setup: &Setup) -> String {
     setup.root().join("lib.git").display().to_string()
 }
 
 /// Copies the repository at `dir` to its [`origin`], and fetches the branch there.
-fn with_origin(setup: &Setup, dir: &Path) {
+pub(crate) fn with_origin(setup: &Setup, dir: &Path) {
     let origin = origin(setup);
     git(dir, &["clone", "--quiet", "--bare", ".", &origin]);
     let branch = "main:refs/remotes/origin/main";
@@ -48,7 +48,7 @@ fn with_origin(setup: &Setup, dir: &Path) {
 }
 
 /// Gives the repository at `dir` a filter that makes the file that it returns.
-fn with_filter(setup: &Setup, dir: &Path) -> PathBuf {
+pub(crate) fn with_filter(setup: &Setup, dir: &Path) -> PathBuf {
     let (program, ran) = (setup.root().join("filter"), setup.root().join("ran"));
     let script = format!("#!/bin/sh\n: > '{}'\nexec cat\n", ran.display());
     write_text(&program, &script);
@@ -332,172 +332,4 @@ fn a_worktree_inside_a_checkout_is_read_when_the_repository_of_the_checkout_keep
         git(&other, &["--no-optional-locks", "status"]);
         assert!(ran.exists(), "the filter does not run");
     }
-}
-
-/// Runs `command` of mxv again and again, each time with a git that runs the shell
-/// line `change` before another one of its commands, until it makes no change any
-/// more. Checks after each run that no filter ran, and undoes the change with
-/// `restore`. Returns what each run printed, the one without a change last.
-fn changed_before_each(
-    setup: &Setup,
-    command: &[&str],
-    change: &str,
-    restore: &dyn Fn(),
-) -> Vec<String> {
-    let root = setup.root();
-    let (programs, count) = (root.join("programs"), root.join("count"));
-    let script = format!(
-        "#!/bin/sh\nPATH='{PATH}'\necho x >> '{count}'\nif [ $(grep -c x '{count}') -ge \"$AT\" ] && mkdir '{count}.done' 2>/dev/null; then {change}; fi\nexec git \"$@\"\n",
-        count = count.display()
-    );
-    write_text(&programs.join("git"), &script);
-    let mode = fs::Permissions::from_mode(0o755);
-    fs::set_permissions(programs.join("git"), mode).unwrap();
-    let done = root.join("count.done");
-    let mut printed = Vec::new();
-    loop {
-        write_text(&count, "");
-        let at = printed.len() + 1;
-        let run = setup
-            .command(command)
-            .arg("--json")
-            .env("AT", at.to_string());
-        let run = run.env("PATH", format!("{}:{PATH}", programs.display()));
-        let output = run.output().unwrap();
-        let text = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            !root.join("ran").exists(),
-            "{command:?} read the other repository after a change before its git command {at}: {text}"
-        );
-        if !done.exists() {
-            printed.push(text);
-            return printed;
-        }
-        fs::remove_dir(&done).unwrap();
-        restore();
-        printed.push(text);
-    }
-}
-
-/// Makes a workspace with the linked worktree `.claude/worktrees/x`, and a repository
-/// elsewhere with a filter. Returns the worktree's folder, the text of its `.git`
-/// file, and the text that leads to the other repository.
-fn worktree_and_other(setup: &Setup) -> (PathBuf, String, String) {
-    let checkout = workspace(setup);
-    git(&checkout, &["remote", "set-url", "origin", LIB_URL]);
-    let kept = checkout.join(".claude/worktrees/x");
-    let add = ["worktree", "add", "--quiet", "--detach"];
-    git(&checkout, &[&add[..], &[kept.to_str().unwrap()]].concat());
-    let manifest = format!("clone_on_new = [\"cache/\"]\n{LIB}");
-    let other = setup.repository("other", &[("mxv.toml", &manifest)], LIB_URL);
-    with_filter(setup, &other);
-    let common = ["rev-parse", "--path-format=absolute", "--git-dir"];
-    let own = format!("gitdir: {}", git(&kept, &common));
-    let leads = format!("gitdir: {}\n", other.join(".git").display());
-    write_text(&kept.join("mxv.toml"), &manifest);
-    write_text(&kept.join(".gitignore"), "cache/\n");
-    write_text(&kept.join("cache/kept.txt"), "kept\n");
-    (kept, own, leads)
-}
-
-/// Gives `from` the name `to`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test moves a folder as another program does"
-)]
-fn rename(from: &Path, to: &Path) {
-    fs::rename(from, to).unwrap();
-}
-
-/// Checks that the filter of [`with_filter`] runs once git reads `folder`.
-fn filter_runs(setup: &Setup, folder: &Path) {
-    git(folder, &["--no-optional-locks", "status"]);
-    assert!(setup.root().join("ran").exists(), "the filter does not run");
-}
-
-#[test]
-fn a_definition_does_not_read_a_repository_that_appears_after_the_check() {
-    let setup = Setup::new();
-    let checkout = workspace(&setup);
-    let url = "https://github.com/acme/app.git";
-    git(&checkout, &["remote", "set-url", "origin", url]);
-    let lib = lib(&setup, "workspaces/fix/app/target/lib");
-    with_filter(&setup, &lib);
-    let (own, aside) = (lib.join(".git"), setup.root().join("aside"));
-    let back = || rename(&own, &aside);
-    rename(&own, &aside);
-    let named = lib.display().to_string();
-    let change = format!("mv '{}' '{}'", aside.display(), own.display());
-    let command = ["definition", "--repo", &named];
-    let printed = changed_before_each(&setup, &command, &change, &back);
-    let has = |code: &str| printed.iter().any(|text| text.contains(code));
-    assert!(has("mxv::repository::inside_checkout"), "{printed:?}");
-    assert!(!has("\"service\":\"github.com/acme/lib\""), "{printed:?}");
-    rename(&aside, &own);
-    filter_runs(&setup, &lib);
-}
-
-#[test]
-fn a_definition_reads_a_worktree_through_the_git_directory_that_the_check_found() {
-    let setup = Setup::new();
-    let (kept, own, leads) = worktree_and_other(&setup);
-    let (file, other) = (kept.join(".git"), setup.root().join("leads"));
-    write_text(&other, &leads);
-    let named = kept.display().to_string();
-    let change = format!("cp '{}' '{}'", other.display(), file.display());
-    let command = ["definition", "--repo", &named];
-    let back = || write_text(&file, &own);
-    changed_before_each(&setup, &command, &change, &back);
-    // Without its file, git finds the checkout around the folder.
-    let change = format!("rm '{}'", file.display());
-    let printed = changed_before_each(&setup, &command, &change, &back);
-    let replaced = "mxv::repository::replaced";
-    let has = printed.iter().any(|text| text.contains(replaced));
-    assert!(has, "{printed:?}");
-    write_text(&file, &leads);
-    filter_runs(&setup, &kept);
-}
-
-#[test]
-fn a_new_checkout_takes_ignored_folders_through_the_git_directory_that_the_checkout_keeps() {
-    let setup = Setup::new();
-    let (kept, own, leads) = worktree_and_other(&setup);
-    let url = setup.root().join("origin.git").display().to_string();
-    git(&kept, &["remote", "set-url", "origin", &url]);
-    let person = setup.root().join("app");
-    let listing = "version = 1\n\n[workspace]\nrepos = [\"github.com/acme/person\"]\n";
-    write_text(&person.join("mxv.toml"), listing);
-    git(&person, &["add", "mxv.toml"]);
-    git(&person, &["commit", "--quiet", "-m", "List"]);
-    git(&person, &["push", "--quiet", "origin", "HEAD:main"]);
-    let second = setup.root().join("other");
-    with_origin(&setup, &second);
-    git(&second, &["remote", "set-url", "origin", &origin(&setup)]);
-    let (exit, document, stderr) = setup.json(&["new", "second", "--repo", "app"]);
-    assert_eq!(exit, 0, "{document}{stderr}");
-    let (file, other) = (kept.join(".git"), setup.root().join("leads"));
-    write_text(&other, &leads);
-    let named = kept.display().to_string();
-    let change = format!("cp '{}' '{}'", other.display(), file.display());
-    let commands: [&[&str]; 3] = [
-        &["new", "next", "--from", &named, "--dry-run"],
-        &["new", "next", "--repo", &named, "--dry-run"],
-        &[
-            "add",
-            "--workspace",
-            "second",
-            "--repo",
-            &named,
-            "--as",
-            "next",
-            "--dry-run",
-        ],
-    ];
-    for command in commands {
-        let printed = changed_before_each(&setup, command, &change, &|| write_text(&file, &own));
-        let last = printed.last().unwrap();
-        assert!(last.contains(": cache/"), "{last}");
-    }
-    write_text(&file, &leads);
-    filter_runs(&setup, &kept);
 }

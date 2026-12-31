@@ -101,11 +101,13 @@ impl<B: Backend> Workspaces<B> {
     fn origin_chosen_by(&self, repository: &Path, mirrors: &Path) -> Result<ChosenBy, Error> {
         // The exclude file is `info/exclude` in the git directory that a
         // repository shares with each of its worktrees.
-        let exclude = self.backend.exclude_file(repository)?;
+        let exclude = self.source_excludes(repository)?;
         let Some(git_dir) = exclude.parent().and_then(Path::parent) else {
             return Ok(ChosenBy::Committed);
         };
-        if self.backend.superproject(repository)?.is_some()
+        // The git directory alone tells of a repository that is read through it.
+        let inner = self.inner(repository).is_some();
+        if (!inner && self.backend.superproject(repository)?.is_some())
             || in_submodule(git_dir)
             || borrows_from(&git_dir.join("objects"), mirrors)?
         {

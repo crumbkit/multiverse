@@ -350,8 +350,12 @@ directory. It finds a workspace without that file only by its record, so an mxv
 with another `HOME` or `XDG_STATE_HOME` does not see such a workspace. When mxv
 finds no workspace and cannot read one of its records, a repository inside another
 one fails with `mxv::repository::outer_unknown`, whose cause names the record.
-`mxv definition` fails with `mxv::repository::replaced` when git finds another
-repository in the folder while it reads than before.
+
+mxv keeps the files of running processes in `$XDG_STATE_HOME/mxv/phase`. It reads no
+repository there, and the command fails with `mxv::repository::inside_state`. Clone
+the repository into a folder of your own and name that clone. When you move or
+replace the folder that `mxv definition` reads, the command fails with
+`mxv::repository::replaced`. Run it again once the folder stays where it is.
 
 ## The workspace root
 

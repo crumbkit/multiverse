@@ -141,6 +141,15 @@ fn the_tree_of_the_working_files_holds_what_stands_in_the_place_of_a_submodule()
 
 #[test]
 fn a_submodule_folder_that_comes_back_before_any_command_of_the_staging_is_not_read() {
+    for sparse in [false, true] {
+        comes_back_during_the_staging(sparse);
+    }
+}
+
+/// Puts the folder of a submodule back before each git command of the staging in
+/// turn, and checks that none reads it. With `sparse`, a sparse checkout leaves the
+/// submodule out.
+fn comes_back_during_the_staging(sparse: bool) {
     use std::os::unix::fs::PermissionsExt as _;
     let (setup, ran) = with_other_repository(Kind::Clone, false);
     let (sub, aside) = (setup.checkout().join("sub"), setup.base.join("aside"));
@@ -150,6 +159,16 @@ fn a_submodule_folder_that_comes_back_before_any_command_of_the_staging_is_not_r
     name_programs(&planted, &ran);
     write(sub.join(".git"), format!("gitdir: {}\n", planted.display()));
     fs::rename(&sub, &aside).unwrap();
+    let before = git(&setup.checkout(), &["ls-files", "-s", "sub"]);
+    if sparse {
+        // git takes such a mark away when the folder is there again.
+        git(
+            &setup.checkout(),
+            &["config", "core.sparseCheckout", "true"],
+        );
+        let left_out = ["update-index", "--skip-worktree", "sub"];
+        git(&setup.checkout(), &left_out);
+    }
     let nested = setup.checkout().join("nested");
     fs::create_dir(&nested).unwrap();
     git(&nested, &["init", "--quiet"]);
@@ -172,13 +191,16 @@ fn a_submodule_folder_that_comes_back_before_any_command_of_the_staging_is_not_r
     fs::set_permissions(programs.join("git"), mode).unwrap();
     let path = format!("{}:{path}", programs.display());
     let index = setup.base.join("index");
-    let mut at = 1;
+    let (mut at, mut last) = (1, None);
     loop {
         write(&count, "");
         let number = at.to_string();
         crate::git::with_env(&[("PATH", &path), ("at", &number)], || {
             // A command can refuse a folder that changed under it.
-            let _ = Git.wip_trees(&setup.checkout(), &index, &["book.txt".to_owned()]);
+            let trees = Git.wip_trees(&setup.checkout(), &index, &["book.txt".to_owned()]);
+            if !sub.exists() {
+                last = Some(trees.unwrap().worktree);
+            }
         });
         assert!(!ran.exists(), "command {at} read the submodule's folder");
         if !sub.exists() {
@@ -188,6 +210,10 @@ fn a_submodule_folder_that_comes_back_before_any_command_of_the_staging_is_not_r
         at += 1;
     }
     assert!(at > 10, "the staging ran {at} commands");
+    // A submodule that the sparse checkout leaves out stays in the commit.
+    let listed = git(&setup.checkout(), &["ls-tree", &last.unwrap(), "sub"]);
+    let commit = before.split_whitespace().nth(1).unwrap();
+    assert_eq!(listed.contains(commit), sparse, "{listed}");
     fs::rename(&aside, &sub).unwrap();
     filter_runs(&sub, &ran);
 }

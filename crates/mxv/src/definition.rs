@@ -23,17 +23,17 @@ use clap::Args;
 use crumbkit::{Call, Document, Prose, Run, ViewFlags};
 use multiverse::needs::{self, Refusal};
 use multiverse::unit_variables::{UnitVariables, unit_variables};
-use multiverse::{MANIFEST_FILE, Manifest, canonical};
+use multiverse::{Error, MANIFEST_FILE, Manifest, canonical};
 use serde::Serialize;
 
 use crate::calls;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::needs::{
-    Named, Unnamed, WarningRow, absolute, manifest_warnings, named, starmap_invalid,
+    Named, Unnamed, WarningRow, absolute, manifest_warnings, named_by, starmap_invalid,
 };
 use crate::run_failures::RunFailure;
-use crate::source::{self, Judged};
+use crate::source;
 
 mod build;
 mod document;
@@ -132,10 +132,15 @@ pub(crate) fn definition(
         Path::new(args.repo.as_deref().unwrap_or(".")),
     );
     let shown = dir.display().to_string();
-    let judged = source::check(environment, &dir)?;
-    let judged = judged.as_ref();
+    let judged = match source::check(environment, &dir)? {
+        Ok(judged) => judged,
+        Err(Error::RepositoryNotFound { .. }) => {
+            return Err(DefinitionFailure::NotACheckout { dir: shown }.into());
+        }
+        Err(error) => return Err(MxvFailure::from(error).into()),
+    };
     let Named { root, origin } =
-        named(judged.map_or(&dir, |judged| &judged.root)).map_err(|unnamed| match unnamed {
+        named_by(judged.root.clone(), judged.origin_url()).map_err(|unnamed| match unnamed {
             Unnamed::NotACheckout => DefinitionFailure::NotACheckout { dir: shown.clone() }.into(),
             Unnamed::NoOrigin(root) => DefinitionFailure::NoOrigin {
                 dir: root.display().to_string(),
@@ -148,8 +153,8 @@ pub(crate) fn definition(
             .into(),
             Unnamed::Failed(error) => error,
         })?;
-    let judged = Judged::same(judged, &root, &dir)?;
     let changes = judged.changes().map_err(MxvFailure::from)?;
+    judged.same()?;
     let read = read_checkout(&root, &shown, args.mode)?;
     let mut definition =
         build::build(&origin, &read, &args.units, args.mode, args.repo.as_deref())?;

@@ -112,7 +112,7 @@ impl<B: Backend> Workspaces<B> {
         }
         grouped(placed.iter().map(|one| match &one.found {
             Found::Repository(repository) => {
-                let url = self.backend.origin_url(&repository.root).ok()?;
+                let url = self.source_origin(&repository.root).ok()?;
                 let origin = Origin::of(url, &repository.root)?;
                 Some(mirrors.join(origin.key))
             }

@@ -12,6 +12,7 @@ use super::{
 };
 use crate::backend::{Changes, Head, Listed, Repository, SkipsSubmodules};
 use crate::error::Error;
+use crate::mirror::redacted;
 
 impl SkipsSubmodules for Git {
     fn changes_outside_submodules(&self, checkout: &Path) -> Result<Changes, Error> {
@@ -20,8 +21,10 @@ impl SkipsSubmodules for Git {
 }
 
 pub(super) fn repository(path: &Path) -> Result<Repository, Error> {
+    // A path that names nothing is shown as the person gave it, which may be a URL
+    // with a password that names no origin.
     let not_found = || Error::RepositoryNotFound {
-        path: path.to_path_buf(),
+        path: PathBuf::from(redacted(&path.to_string_lossy())),
     };
     if !path.is_dir() {
         return Err(not_found());
@@ -246,16 +249,17 @@ pub(super) fn superproject(repository: &Path) -> Result<Option<PathBuf>, Error> 
     Ok((!holder.is_empty()).then(|| PathBuf::from(holder)))
 }
 
-pub(super) fn exclude_file(repository: &Path) -> Result<PathBuf, Error> {
+pub(super) fn exclude_file<'a>(at: impl Into<Place<'a>>) -> Result<PathBuf, Error> {
+    let at = at.into();
     let path = run_ok(
-        repository,
+        at,
         ["rev-parse", "--git-path", "info/exclude"],
         "rev-parse",
         LOCAL_DEADLINE,
     )?;
     // git prints the path relative to the directory it ran in, unless
     // it is absolute.
-    Ok(repository.join(trimmed(&path)))
+    Ok(at.dir().join(trimmed(&path)))
 }
 
 pub(super) fn switch_branch(checkout: &Path, branch: &str) -> Result<String, Error> {

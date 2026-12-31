@@ -1,133 +1,17 @@
 //! Reads the changes of a checkout and of the submodules inside it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use super::addresses::Place as Folder;
+use super::git_dir;
 use super::index::{GITLINK, index};
 use super::known::initialised;
-use super::repositories::folder_of_worktree;
-use super::{canonical, git_dir};
-use crate::backend::{Changes, Head, Unread};
+use crate::backend::{Changes, Unread};
 use crate::error::Error;
-use crate::git::checkouts::head;
-use crate::git::{Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run_keeping, run_ok, trimmed};
+use crate::git::{LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run_keeping};
 use crate::overlap::{both, each_inside};
-use crate::store;
-
-/// A submodule or a linked worktree in a checkout, with the git directory that the
-/// repository of the checkout keeps for it. Each reading names that git directory,
-/// whatever the `.git` file in the folder says by then.
-#[derive(Clone, Debug)]
-pub struct InnerRepository {
-    /// The folder.
-    tree: PathBuf,
-    /// The git directory.
-    dir: PathBuf,
-}
-
-impl InnerRepository {
-    /// Returns where each git command about it runs.
-    fn place(&self) -> Place<'_> {
-        Place::submodule(&self.tree, &self.dir)
-    }
-
-    /// Returns its changes, as [`Backend::changes`](crate::backend::Backend::changes)
-    /// describes.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of git.
-    pub fn changes(&self) -> Result<Changes, Error> {
-        changes(self.place())
-    }
-
-    /// Returns its changes without those of its submodules, as
-    /// [`SkipsSubmodules`](crate::backend::SkipsSubmodules) describes.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of git.
-    pub fn changes_outside_submodules(&self) -> Result<Changes, Error> {
-        own_changes(self.place(), "--ignore-submodules=all")
-    }
-
-    /// Returns what it has checked out.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of git.
-    pub fn head(&self) -> Result<Head, Error> {
-        head(self.place())
-    }
-}
-
-impl Git {
-    /// Returns the submodule or the linked worktree at `folder`, a path without
-    /// symbolic links at any depth in the checkout at `checkout`, for which the
-    /// repository of the checkout keeps the git directory. Returns `None` when
-    /// `folder` holds neither.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of git when it cannot read the checkout.
-    pub fn kept(&self, checkout: &Path, folder: &Path) -> Result<Option<InnerRepository>, Error> {
-        kept(checkout.into(), folder)
-    }
-}
-
-/// Returns what [`Git::kept`] returns for the checkout of `at`.
-fn kept(at: Place<'_>, folder: &Path) -> Result<Option<InnerRepository>, Error> {
-    let wanted = Folder::of(folder)?;
-    let enter = |found: InnerRepository| {
-        if wanted.holds(&found.tree) {
-            Ok(Some(found))
-        } else {
-            kept(found.place(), folder)
-        }
-    };
-    if let Some((tree, dir)) = worktree_around(at, folder)? {
-        return enter(InnerRepository { tree, dir });
-    }
-    let entries = index(at)?;
-    for submodule in initialised(at, &own_git_dir(at)?, &entries, "")?.known {
-        if Folder::of(&submodule.folder)?.holds(folder) {
-            return enter(InnerRepository {
-                tree: submodule.folder,
-                dir: submodule.dir,
-            });
-        }
-    }
-    Ok(None)
-}
-
-/// Returns the linked worktree of the repository of `at` that lies below the
-/// checkout and is or holds `folder`, with its git directory, which that repository
-/// keeps. A worktree whose folder leads to another git directory now is none.
-fn worktree_around(at: Place<'_>, folder: &Path) -> Result<Option<(PathBuf, PathBuf)>, Error> {
-    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    let common = run_ok(at, args, "rev-parse", LOCAL_DEADLINE)?;
-    let worktrees = canonical(Path::new(&trimmed(&common)))?.join("worktrees");
-    let checkout = Folder::of(at.dir())?;
-    let unreadable = |source| Error::Inaccessible {
-        path: worktrees.clone(),
-        source,
-    };
-    for entry in store::entries_if_present(&worktrees).map_err(unreadable)? {
-        let dir = canonical(&entry.path())?;
-        let Some(tree) = folder_of_worktree(&dir) else {
-            continue;
-        };
-        // A checkout can be a linked worktree itself, and its repository lists it.
-        let below = checkout.holds(&tree) && !Folder::of(&tree)?.holds(at.dir());
-        if below && Folder::of(&tree)?.holds(folder) && git_dir(tree.as_path())? == dir {
-            return Ok(Some((tree, dir)));
-        }
-    }
-    Ok(None)
-}
 
 /// Returns the git directory of the checkout of `at`.
-fn own_git_dir(at: Place<'_>) -> Result<PathBuf, Error> {
+pub(super) fn own_git_dir(at: Place<'_>) -> Result<PathBuf, Error> {
     match at.git_dir() {
         Some(dir) => Ok(dir.to_path_buf()),
         None => git_dir(at),

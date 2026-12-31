@@ -14,6 +14,7 @@ pub(in crate::git) const MOST_GIT_FILE: u64 = 64 * 1024;
 
 /// A directory, by its device and inode, which are the same however a path
 /// spells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Place(u64, u64);
 
 impl Place {

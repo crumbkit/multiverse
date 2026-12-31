@@ -220,15 +220,7 @@ impl<B: Backend> Workspaces<B> {
     /// file whose address only the person can give.
     pub(super) fn found(&self, repo: &Repo) -> Result<Found, Error> {
         match &repo.source {
-            // A path that names nothing is shown as the person gave it, which
-            // may be a URL with a password that names no origin.
-            RepoSource::Path(path) => match self.backend.repository(path) {
-                Ok(repository) => Ok(Found::Repository(repository)),
-                Err(Error::RepositoryNotFound { path }) => Err(Error::RepositoryNotFound {
-                    path: PathBuf::from(crate::mirror::redacted(&path.to_string_lossy())),
-                }),
-                Err(error) => Err(error),
-            },
+            RepoSource::Path(path) => self.source_repository(path).map(Found::Repository),
             RepoSource::Origin(origin) => self.found_origin(origin, repo.chosen_by),
         }
     }

@@ -98,6 +98,11 @@ const HINTS: &[Hint] = &[
         "only the caller knows where the clone belongs",
     ),
     hint(
+        &["mxv::repository::inside_state"],
+        "clone the repository into a folder of your own",
+        "only the caller knows where the clone belongs",
+    ),
+    hint(
         &["mxv::template::invalid", "mxv::template::ambiguous"],
         "pass `--manifest <FILE>`",
         "only the caller knows the file",

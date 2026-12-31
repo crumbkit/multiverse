@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crumbkit::{Code, Failure};
 use multiverse::{
-    Backend as _, Changes, Error, Git, Head, InnerRepository, MARKER_FILE, SkipsSubmodules as _,
-    in_quotes, printable,
+    Backend as _, Changes, Error, Git, GitRemote, Head, InnerRepository, MARKER_FILE, in_quotes,
+    phase_state, printable,
 };
 
 use crate::environment::Environment;
@@ -21,6 +21,8 @@ use crate::verbs::store;
 /// keeps no git directory for it.
 pub const REPOSITORY_INSIDE_CHECKOUT: Code =
     Code::from_spelling("mxv::repository::inside_checkout");
+/// The code of a repository in the directory where phase keeps its state.
+pub const REPOSITORY_INSIDE_STATE: Code = Code::from_spelling("mxv::repository::inside_state");
 /// The code of a repository that was replaced while a command read it.
 pub const REPOSITORY_REPLACED: Code = Code::from_spelling("mxv::repository::replaced");
 /// The code of a repository inside another one, when mxv cannot tell whether a
@@ -44,7 +46,17 @@ pub(crate) enum SourceFailure {
         /// The checkout's top directory.
         checkout: String,
     },
-    /// git finds another repository in the folder than the one that [`check`] judged.
+    /// The repository lies in the directory where phase keeps its state.
+    #[failure(
+        code = REPOSITORY_INSIDE_STATE,
+        hint = "clone the repository into a folder of your own, and name that clone",
+        field(dir = dir)
+    )]
+    InsideState {
+        /// The folder, without symbolic links.
+        dir: String,
+    },
+    /// The folder is another one than when [`check`] judged it.
     #[failure(
         code = REPOSITORY_REPLACED,
         recovery = retry_after("find out what changes the folder that this error names"),
@@ -89,9 +101,14 @@ impl fmt::Display for SourceFailure {
                 in_quotes(dir),
                 in_quotes(checkout)
             ),
+            Self::InsideState { dir } => write!(
+                formatter,
+                "the folder {} lies where mxv keeps the files of running processes, so mxv does not read a repository there",
+                in_quotes(dir)
+            ),
             Self::Replaced { dir } => write!(
                 formatter,
-                "git found another repository in the folder {} than before, while mxv read it, so mxv does not read it",
+                "the folder {} was replaced by another one while mxv read it, so mxv stopped",
                 in_quotes(dir)
             ),
             Self::OuterUnknown { dir, .. } => write!(
@@ -105,101 +122,140 @@ impl fmt::Display for SourceFailure {
 
 impl std::error::Error for SourceFailure {}
 
-/// A repository that [`check`] accepted.
+/// A repository that [`check`] accepted. Each reading runs where the check decided, so
+/// it is of this repository whatever is in the folder by then.
 #[derive(Debug)]
 pub(crate) struct Judged {
-    /// Its top directory, as git prints it.
+    /// Its top directory, without symbolic links.
     pub(crate) root: PathBuf,
+    /// The device and inode of that directory at the check.
+    at: (u64, u64),
     /// How to read it when it lies inside a checkout of a workspace.
-    kept: Option<InnerRepository>,
+    pub(crate) inner: Option<InnerRepository>,
 }
 
 impl Judged {
-    /// Returns its changes.
-    pub(crate) fn changes(&self) -> Result<Changes, Error> {
-        match &self.kept {
-            Some(kept) => kept.changes(),
-            None => Git.changes(&self.root),
+    /// Returns the URL of its `origin`.
+    pub(crate) fn origin_url(&self) -> Result<GitRemote, Error> {
+        match &self.inner {
+            Some(inner) => inner.origin_url(),
+            None => Git.origin_url(&self.root),
         }
     }
 
-    /// Returns its changes without those of its submodules.
-    pub(crate) fn changes_outside_submodules(&self) -> Result<Changes, Error> {
-        match &self.kept {
-            Some(kept) => kept.changes_outside_submodules(),
-            None => Git.changes_outside_submodules(&self.root),
+    /// Returns its changes.
+    pub(crate) fn changes(&self) -> Result<Changes, Error> {
+        match &self.inner {
+            Some(inner) => inner.changes(),
+            None => Git.changes(&self.root),
         }
     }
 
     /// Returns what it has checked out.
     pub(crate) fn head(&self) -> Result<Head, Error> {
-        match &self.kept {
-            Some(kept) => kept.head(),
+        match &self.inner {
+            Some(inner) => inner.head(),
             None => Git.head(&self.root),
         }
     }
 
-    /// Fails unless `root`, the top directory that a later look at the folder `dir`
-    /// found, is that of the repository that `judged` holds.
-    pub(crate) fn same<'a>(
-        judged: Option<&'a Self>,
-        root: &Path,
-        dir: &Path,
-    ) -> Result<&'a Self, SourceFailure> {
-        judged
-            .filter(|judged| same(&judged.root, root))
-            .ok_or_else(|| SourceFailure::Replaced {
-                dir: dir.display().to_string(),
-            })
+    /// Fails unless its top directory is the directory that it was at the check.
+    pub(crate) fn same(&self) -> Result<(), crumbkit::Error> {
+        let now = identity(&self.root).ok_or_else(|| missing(&self.root));
+        in_place(&self.root, now.map(|now| now == self.at))
     }
 }
 
-/// Checks the repository that git finds in `given`, a folder that the caller
-/// names, before a command reads its files. Inside a checkout of a workspace, it
-/// is the checkout itself, or a submodule or a linked worktree whose git
-/// directory the repository of the checkout keeps. Returns the repository, so
-/// that the caller reads the one that was judged, also when another one takes its
-/// place. Both `given` and the top directory that git prints count, because a
-/// repository can name another top directory in its configuration. Returns `None`
-/// for a folder without a repository, which each command reports in words of its
-/// own.
+/// Fails unless `is_in_place` says that the folder `dir` is the one that it was.
+pub(crate) fn in_place(
+    dir: &Path,
+    is_in_place: Result<bool, Error>,
+) -> Result<(), crumbkit::Error> {
+    if is_in_place.map_err(MxvFailure::from)? {
+        return Ok(());
+    }
+    let dir = dir.display().to_string();
+    Err(SourceFailure::Replaced { dir }.into())
+}
+
+/// Returns the failure of a folder `path` that holds no repository.
+fn missing(path: &Path) -> Error {
+    Error::RepositoryNotFound {
+        path: path.to_path_buf(),
+    }
+}
+
+/// Checks the repository that git finds in `given`, a folder that the caller names,
+/// before a command reads its files. Inside a checkout of a workspace, it is the
+/// checkout itself, or a submodule or a linked worktree whose git directory the
+/// repository of the checkout keeps. Both `given` and the top directory that git
+/// prints count, because a repository can name another top directory in its
+/// configuration.
+///
+/// The result says where to read the repository. It names a checkout by the path that
+/// the workspace gives it, and holds the git directory of the other two, so the caller
+/// looks at `given` no second time. For a folder without a repository it is git's
+/// error, with which the caller can fail.
 pub(crate) fn check(
     environment: &Environment,
     given: &Path,
-) -> Result<Option<Judged>, crumbkit::Error> {
+) -> Result<Result<Judged, Error>, crumbkit::Error> {
     let found = match Git.repository(given) {
         Ok(repository) => repository.root,
         Err(Error::NoOrigin { repository }) => repository,
-        Err(_) => return Ok(None),
+        Err(error) => return Ok(Err(error)),
     };
-    let (Ok(given), Ok(root)) = (given.canonicalize(), found.canonicalize()) else {
-        return Ok(None);
+    let (Ok(given), Ok(found)) = (given.canonicalize(), found.canonicalize()) else {
+        return Ok(Err(missing(given)));
     };
-    let mut kept = None;
-    for dir in [&root, &given] {
+    // From here on this identity is the repository, whatever the path leads to.
+    let Some(at) = identity(&found) else {
+        return Ok(Err(missing(&found)));
+    };
+    let mut judged = Judged {
+        root: found.clone(),
+        at,
+        inner: None,
+    };
+    for dir in [&found, &given] {
+        if in_state(environment, dir) {
+            let dir = dir.display().to_string();
+            return Err(SourceFailure::InsideState { dir }.into());
+        }
         let (checkout, problem) = outer(environment, dir);
         if let Some(checkout) = checkout {
-            if same(&checkout, &root) {
+            if identity(&checkout) == Some(at) {
+                judged.root = checkout;
                 continue;
             }
-            kept = Git.kept(&checkout, &root).map_err(MxvFailure::from)?;
-            if kept.is_none() {
+            let inner = Git.kept(&checkout, &found).map_err(MxvFailure::from)?;
+            let Some(inner) = inner else {
                 return Err(SourceFailure::inside(dir, &checkout).into());
-            }
+            };
+            inner.folder().clone_into(&mut judged.root);
+            judged.inner = Some(inner);
         } else if let Some(problem) = problem
             && dir.ancestors().any(|up| {
                 // Only a repository inside another one can be inside a checkout.
-                up.join(".git").symlink_metadata().is_ok() && !same(up, &root)
+                up.join(".git").symlink_metadata().is_ok() && identity(up) != Some(at)
             })
         {
             return Err(SourceFailure::OuterUnknown {
-                dir: root.display().to_string(),
+                dir: found.display().to_string(),
                 problem: problem.to_string(),
             }
             .into());
         }
     }
-    Ok(Some(Judged { root: found, kept }))
+    Ok(Ok(judged))
+}
+
+/// Reports whether `dir`, a path without symbolic links, lies in the directory where
+/// phase keeps its state.
+fn in_state(environment: &Environment, dir: &Path) -> bool {
+    let state = environment.state().ok().map(|state| phase_state(&state));
+    let state = state.and_then(|state| identity(&state));
+    state.is_some() && dir.ancestors().any(|up| identity(up) == state)
 }
 
 /// Returns the device and inode of the directory at `path`, which are the same
@@ -207,11 +263,6 @@ pub(crate) fn check(
 fn identity(path: &Path) -> Option<(u64, u64)> {
     let metadata = fs::metadata(path).ok()?;
     Some((metadata.dev(), metadata.ino()))
-}
-
-/// Reports whether `one` and `other` are the same directory.
-fn same(one: &Path, other: &Path) -> bool {
-    identity(one).is_some_and(|one| Some(one) == identity(other))
 }
 
 /// Returns the checkout of a workspace that `dir`, a path without symbolic links, is
