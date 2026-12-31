@@ -7,3 +7,39 @@ schema = "repo-standards/adoption/v1"
 rule = "REPO-1"
 owners = ["AGENTS.md"]
 checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
+
+# Every ecosystem of the repository has an entry in .github/dependabot.yml.
+[[binding]]
+rule = "REPO-2"
+owners = [".github/dependabot.yml"]
+checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
+
+# Every .github/dependabot.yml entry asks for weekly version updates with a
+# seven-day cooldown and groups its updates.
+[[binding]]
+rule = "REPO-3"
+owners = [".github/dependabot.yml"]
+checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
+
+# Every .github/dependabot.yml entry of an ecosystem that GitHub gives
+# security updates for has one security-updates group.
+[[binding]]
+rule = "REPO-4"
+owners = [".github/dependabot.yml"]
+checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
+
+# Every secret that the repository uses or stores has a record in
+# secrets.toml. No workflow or Dependabot file here reads a stored secret,
+# so the file is absent until one does, and the rule passes without it.
+[[binding]]
+rule = "REPO-10"
+owners = ["secrets.toml", ".github/workflows", ".github/dependabot.yml"]
+checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
+
+# Every secret that gives access is replaced on its record's schedule by a
+# script that needs no person, or that waits for the one step a person must
+# do.
+[[binding]]
+rule = "REPO-11"
+owners = ["secrets.toml"]
+checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]

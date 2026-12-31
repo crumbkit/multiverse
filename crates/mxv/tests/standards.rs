@@ -48,6 +48,10 @@ const RUST_LANE_RULES: [&str; 6] = ["BASE-5", "BASE-21", "BASE-24", "BASE-50", "
 /// The rules of the Rust standards that standards.toml opts out of.
 const RUST_OPT_OUTS: [&str; 1] = ["PROC-1"];
 
+/// The repo-standards rules that multiverse opts out of: trew 0.9.0 reports
+/// that it does not meet REPO-7, because it has no DOCS.md yet.
+const REPO_OPT_OUTS: [&str; 1] = ["REPO-7"];
+
 /// BASE-21's limit: the most lines a production `.rs` file has.
 const LINE_LIMIT: usize = 1_000;
 
@@ -185,7 +189,7 @@ fn standards_toml_adopts_the_rust_standards_and_crumbkits_standard_with_their_in
     for (index, schema) in [
         ("standards/rust-standards.toml", "trew/index/v3"),
         ("standards/crumbkit.toml", "trew/index/v5"),
-        ("standards/repo-standards.toml", "trew/index/v3"),
+        ("standards/repo-standards.toml", "trew/index/v5"),
     ] {
         assert_eq!(string(&table(index), "schema"), schema, "{index}");
     }
@@ -604,21 +608,42 @@ fn the_standards_job_gates_each_pull_request_with_trew_v0_9_0() {
 }
 
 #[test]
-fn repo_standards_toml_binds_repo_1_to_agents_md_with_no_exception() {
+fn repo_standards_toml_binds_the_rules_multiverse_meets_with_no_exception() {
     let map = table("repo-standards.toml");
     assert_eq!(string(&map, "schema"), "repo-standards/adoption/v1");
     let bindings = tables(&map, "binding");
-    let [binding] = bindings.as_slice() else {
-        panic!("repo-standards.toml binds one rule: {bindings:?}");
+    let [repo_1, repo_2, repo_3, repo_4, repo_10, repo_11] = bindings.as_slice() else {
+        panic!("repo-standards.toml binds six rules: {bindings:?}");
     };
-    assert_eq!(string(binding, "rule"), "REPO-1");
+    assert_eq!(string(repo_1, "rule"), "REPO-1");
     assert_eq!(
-        strings(binding, "owners"),
+        strings(repo_1, "owners"),
         BTreeSet::from(["AGENTS.md".to_owned()])
+    );
+    // REPO-2 to REPO-4 judge .github/dependabot.yml.
+    for (binding, rule) in [(repo_2, "REPO-2"), (repo_3, "REPO-3"), (repo_4, "REPO-4")] {
+        assert_eq!(string(binding, "rule"), rule);
+        assert_eq!(
+            strings(binding, "owners"),
+            BTreeSet::from([".github/dependabot.yml".to_owned()])
+        );
+    }
+    // No workflow here reads a stored secret, so secrets.toml is absent and
+    // both secrets rules pass; the first secret that a workflow reads needs
+    // its record there.
+    assert_eq!(string(repo_10, "rule"), "REPO-10");
+    assert!(
+        strings(repo_10, "owners").contains("secrets.toml"),
+        "REPO-10 is owned by secrets.toml: {repo_10:?}"
+    );
+    assert_eq!(string(repo_11, "rule"), "REPO-11");
+    assert_eq!(
+        strings(repo_11, "owners"),
+        BTreeSet::from(["secrets.toml".to_owned()])
     );
     assert!(
         tables(&map, "exception").is_empty(),
-        "REPO-1 holds every AGENTS.md to its limit"
+        "no binding of repo-standards.toml has an exception"
     );
 }
 
@@ -675,7 +700,8 @@ fn production_files_where(holds: impl Fn(&str) -> bool) -> BTreeSet<String> {
 }
 
 #[test]
-fn rust_standards_toml_binds_each_rule_the_lane_job_judges_and_standards_toml_opts_out_of_proc_1() {
+fn rust_standards_toml_binds_each_rule_the_lane_job_judges_and_standards_toml_opts_out_of_proc_1_and_repo_7()
+ {
     let map = table("rust-standards.toml");
     let bound: Vec<String> = tables(&map, "binding")
         .into_iter()
@@ -719,7 +745,11 @@ fn rust_standards_toml_binds_each_rule_the_lane_job_judges_and_standards_toml_op
             .iter()
             .map(|(rule, _)| rule.clone())
             .collect::<Vec<_>>(),
-        RUST_OPT_OUTS.map(|rule| format!("rust-standards/{rule}")),
+        RUST_OPT_OUTS
+            .map(|rule| format!("rust-standards/{rule}"))
+            .into_iter()
+            .chain(REPO_OPT_OUTS.map(|rule| format!("repo-standards/{rule}")))
+            .collect::<Vec<_>>(),
     );
     for (rule, reason) in &opted {
         assert!(
