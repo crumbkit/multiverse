@@ -90,6 +90,10 @@ impl ListsCheckouts for Git {
         checkouts::checkouts_on(repository, branch)
     }
 
+    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+        concealed::linked_worktrees(checkout)
+    }
+
     fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
         checkouts::superproject(repository)
     }

@@ -46,6 +46,7 @@ mod root;
 mod tests;
 mod unusable;
 
+pub(crate) use admit::stops_working;
 pub use admit::{
     ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, DeclaredPaths, EarlierArchive,
     FileStatus, TestOutput, Uncommitted, Unkeepable, Unkept, UnkeptKind,

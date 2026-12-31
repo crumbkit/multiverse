@@ -58,7 +58,7 @@ pub(super) fn stray(path: &Path, gone: bool) -> String {
 pub(super) fn unpushed(path: &Path) -> String {
     let push = git_in(path, &[&"push", &"origin", &"HEAD"], "", "push origin HEAD");
     format!(
-        "push each branch that holds such a commit, the one that is checked out with {push}, after you give the commits of a detached HEAD a branch; a tag is cleared only by a later workspace of the repository, and a note never"
+        "push each branch that holds such a commit, the one that is checked out with {push}, after you give the commits of a detached HEAD, of a linked worktree and of any other reference a branch; repair or move out a submodule that git cannot read; a tag is cleared only by a later workspace of the repository, and a note never"
     )
 }
 

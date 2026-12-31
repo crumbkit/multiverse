@@ -10,6 +10,7 @@ use super::index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
 use crate::backend::{Backend as _, Hidden, Operation, Paused, SubmoduleWork};
 use crate::error::Error;
 use crate::git::Git;
+use crate::git::unpushed::unpushed_in;
 use crate::host::Host;
 use crate::overlap::{both, each_inside};
 
@@ -45,6 +46,16 @@ fn paused_in(dir: &Path) -> Vec<Operation> {
     found
 }
 
+/// What the reading of a checkout and its submodules needs to know.
+pub(super) struct Reading<'a> {
+    /// The host whose references copy what `origin` holds.
+    pub(super) host: &'a Host,
+    /// Each git directory, without symbolic links, whose commits
+    /// [`Backend::unpushed_commits`](crate::backend::Backend::unpushed_commits)
+    /// counts for the checkout.
+    pub(super) counted: BTreeSet<PathBuf>,
+}
+
 /// What the walk over a checkout and its submodules found.
 #[derive(Default)]
 pub(super) struct Found {
@@ -72,19 +83,30 @@ impl Found {
 }
 
 /// One submodule that the walk enters.
-struct Initialised<'a> {
+pub(super) struct Initialised<'a> {
     /// Its path in the checkout around it.
-    path: &'a str,
+    pub(super) path: &'a str,
     /// Its folder.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     /// Its git directory.
     dir: PathBuf,
+}
+
+/// Reports whether a part of `path`, below the checkout at `checkout`, is a
+/// symbolic link.
+fn through_link(checkout: &Path, path: &str) -> bool {
+    let mut at = checkout.to_path_buf();
+    Path::new(path).components().any(|part| {
+        at.push(part);
+        at.is_symlink()
+    })
 }
 
 /// Returns each submodule that `entries`, the index of the checkout at
 /// `checkout` with the git directory `dir`, names and that is initialised:
 /// git finds a repository of its own in the submodule's folder. In any other
-/// folder, git would answer for the checkout around it.
+/// folder, git would answer for the checkout around it. A folder behind a
+/// symbolic link is not the submodule's, so the walk reports the link.
 fn initialised<'a>(
     checkout: &Path,
     dir: &Path,
@@ -96,6 +118,7 @@ fn initialised<'a>(
         .filter(|entry| entry.mode == GITLINK)
         .map(|entry| entry.path.as_str())
         .filter(|path| fs::symlink_metadata(checkout.join(path).join(".git")).is_ok())
+        .filter(|path| !through_link(checkout, path))
         .collect();
     let paths: Vec<&str> = paths.into_iter().collect();
     let mut found = each_inside(&paths, &|path: &&'a str| {
@@ -117,7 +140,7 @@ pub(super) fn read_checkout(
     dir: &Path,
     prefix: &str,
     depth: usize,
-    host: &Host,
+    reading: &Reading<'_>,
 ) -> Result<Found, Error> {
     let entries = index(checkout)?;
     let submodules = if depth <= MOST_SUBMODULE_DEPTH {
@@ -131,7 +154,7 @@ pub(super) fn read_checkout(
         || own_files(checkout, &entries, &submodules, prefix),
         || {
             each_inside(&submodules, &|submodule: &Initialised<'_>| {
-                read_submodule(submodule, prefix, depth, host)
+                read_submodule(submodule, prefix, depth, reading)
             })
         },
     );
@@ -165,7 +188,7 @@ fn own_files(
     let unlisted = unlisted.into_iter().map(|path| format!("{prefix}{path}"));
     Ok(Found {
         unlisted: unlisted.collect(),
-        hidden: hidden(checkout, entries, prefix)?,
+        hidden: hidden(checkout, entries, submodules, prefix)?,
         ..Found::default()
     })
 }
@@ -177,19 +200,19 @@ fn read_submodule(
     submodule: &Initialised<'_>,
     prefix: &str,
     depth: usize,
-    host: &Host,
+    reading: &Reading<'_>,
 ) -> Result<Found, Error> {
     let Initialised { path, folder, dir } = submodule;
     let path = format!("{prefix}{path}");
     // The status takes about as long as the listings of the other reading, so
     // the short reads follow the status.
     let (inner, (changes, stashes, commits)) = both(
-        || read_checkout(folder, dir, &format!("{path}/"), depth + 1, host),
+        || read_checkout(folder, dir, &format!("{path}/"), depth + 1, reading),
         || {
             (
                 Git.changes(folder),
                 Git.stashes(folder),
-                Git.unpushed_commits(folder, host),
+                unpushed_in(folder, false, reading.host),
             )
         },
     );
@@ -199,6 +222,7 @@ fn read_submodule(
         changes: changes?,
         stashes: stashes?,
         commits: commits?,
+        apart: !reading.counted.contains(dir),
     });
     found.add(inner?);
     Ok(found)

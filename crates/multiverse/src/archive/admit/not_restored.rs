@@ -65,6 +65,15 @@ fn named(files: &[String]) -> String {
     }
 }
 
+/// Returns the warning that the linked worktree `worktree` stops working when
+/// mxv deletes the clone `clone`, which is in quotation marks.
+pub(crate) fn stops_working(worktree: &str, clone: &str) -> String {
+    format!(
+        "the worktree {} was made from the clone {clone}, and it stops working when mxv deletes the clone",
+        in_quotes(worktree)
+    )
+}
+
 impl NotRestored {
     /// Returns one warning for each kind of thing in the checkout `folder`
     /// that a restore does not bring back as it was.
@@ -88,12 +97,8 @@ impl NotRestored {
             )
         })
         .collect();
-        warnings.extend(names.worktrees.iter().map(|worktree| {
-            format!(
-                "the worktree {} was made from the clone {folder}, and it stops working when mxv deletes the clone",
-                in_quotes(worktree)
-            )
-        }));
+        let linked = names.worktrees.iter();
+        warnings.extend(linked.map(|worktree| stops_working(worktree, &folder)));
         if names.lfs_objects {
             warnings.push(format!(
                 "the clone {folder} holds contents of Git LFS, and those that were never pushed are deleted with it"

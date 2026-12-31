@@ -13,9 +13,15 @@ use crate::git::{Git, with_env};
 use crate::record::WorkspaceKind;
 use crate::store::Store;
 use crate::testing::{git, write};
-use crate::workspaces::{RemovalOutcome, RemovalPlan, Workspaces};
+use crate::workspaces::{Allow, RemovalOutcome, RemovalPlan, Workspaces};
 
-const WORKSPACE: &str = "reading-list";
+pub(super) const WORKSPACE: &str = "reading-list";
+
+/// The leave to discard changes and to delete commits that no origin holds.
+pub(super) const EVERYTHING: Allow = Allow {
+    discard_changes: true,
+    delete_unmerged: true,
+};
 
 /// The options that let git clone a submodule from a local directory.
 const LOCAL: [&str; 3] = ["-c", "protocol.file.allow=always", "submodule"];
@@ -41,7 +47,7 @@ fn origin(root: &Path, name: &str, inner: Option<(&str, &Path)>) -> PathBuf {
 /// Returns a setup and the checkout of its workspace [`WORKSPACE`], whose
 /// submodule `library` holds the submodule `shelf`. No origin lacks a
 /// commit, and nothing is changed.
-fn with_library() -> (Setup, PathBuf) {
+pub(super) fn with_library() -> (Setup, PathBuf) {
     let setup = setup();
     let root = setup.fixture.dir.path().canonicalize().unwrap();
     let shelf = origin(&root, "shelf", None);
@@ -63,13 +69,13 @@ fn with_library() -> (Setup, PathBuf) {
 
 /// Returns what the refusal of a removal without `--force` names, and
 /// checks that git's own status in `checkout` shows nothing.
-fn refusal_of_hidden(setup: &Setup, checkout: &Path) -> Vec<String> {
+pub(super) fn refusal_of_hidden(setup: &Setup, checkout: &Path) -> Vec<String> {
     assert_eq!(git(checkout, &["status", "--porcelain"]), "");
     refusal(setup)
 }
 
 /// Returns what the refusal of a removal without `--force` names.
-fn refusal(setup: &Setup) -> Vec<String> {
+pub(super) fn refusal(setup: &Setup) -> Vec<String> {
     match plan(setup, WORKSPACE, NOTHING) {
         RemovalPlan::Dirty { changes, .. } => changes,
         RemovalPlan::IgnoredFiles { paths, .. } => paths,
@@ -84,7 +90,7 @@ fn refusal(setup: &Setup) -> Vec<String> {
 }
 
 /// Checks that `--force` still removes the workspace at `checkout`.
-fn removed_with_force(setup: &Setup, checkout: &Path) {
+pub(super) fn removed_with_force(setup: &Setup, checkout: &Path) {
     removed(setup, WORKSPACE, FORCE);
     assert!(!checkout.exists());
 }
@@ -159,7 +165,7 @@ fn a_new_file_in_a_submodule_that_shows_no_untracked_files_refuses_the_removal()
 }
 
 /// Leaves one stash entry and no change in the submodule at `dir`.
-fn stash_in(dir: &Path) {
+pub(super) fn stash_in(dir: &Path) {
     write(dir.join("book.txt"), "stashed\n");
     git(dir, &["stash", "--quiet"]);
 }
@@ -215,7 +221,7 @@ fn a_file_in_the_folder_of_an_uninitialised_submodule_refuses_the_removal() {
 }
 
 #[test]
-fn an_empty_git_directory_in_the_folder_of_a_submodule_stops_only_a_removal_without_force() {
+fn an_empty_git_directory_in_the_folder_of_a_submodule_stops_a_removal_without_leave() {
     let (setup, checkout) = with_library();
     let deinit = ["submodule", "--quiet", "deinit", "--force", "library"];
     git(&checkout, &deinit);
@@ -223,7 +229,7 @@ fn an_empty_git_directory_in_the_folder_of_a_submodule_stops_only_a_removal_with
     write(checkout.join("library/notes.txt"), "mine\n");
     refused_by_git(&setup);
     assert!(checkout.join("library/notes.txt").exists());
-    let removal = removed(&setup, WORKSPACE, FORCE);
+    let removal = removed(&setup, WORKSPACE, EVERYTHING);
     assert_eq!(removal.warnings.len(), 1, "{:?}", removal.warnings);
     assert!(!checkout.exists());
 }
@@ -332,7 +338,7 @@ fn many_files_that_the_index_hides_cost_one_git_process() {
 }
 
 /// Checks that nothing stops a removal without `--force`.
-fn removed_plan_is_ready(setup: &Setup) {
+pub(super) fn removed_plan_is_ready(setup: &Setup) {
     let planned = plan(setup, WORKSPACE, NOTHING);
     assert!(matches!(planned, RemovalPlan::Ready(_)), "{planned:?}");
 }
@@ -493,7 +499,7 @@ fn a_repository_that_the_callers_variables_name_does_not_answer_for_the_checkout
 }
 
 #[test]
-fn a_submodule_that_git_cannot_read_stops_no_forced_removal() {
+fn a_submodule_that_git_cannot_read_stops_no_removal_with_every_leave() {
     for ignore in ["none", "all"] {
         let (setup, checkout) = with_library();
         git(&checkout, &["config", "diff.ignoreSubmodules", ignore]);
@@ -503,7 +509,7 @@ fn a_submodule_that_git_cannot_read_stops_no_forced_removal() {
         );
         write(checkout.join("notes.txt"), "mine\n");
         refused_by_git(&setup);
-        let removal = removed(&setup, WORKSPACE, FORCE);
+        let removal = removed(&setup, WORKSPACE, EVERYTHING);
         assert_eq!(removal.discarded, ["app: ?? notes.txt"]);
         let [warning] = removal.warnings.try_into().unwrap();
         assert!(warning.contains("cannot read a submodule"), "{warning}");

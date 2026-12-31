@@ -29,9 +29,32 @@ pub(super) struct Sorted {
     pub(super) warnings: Vec<String>,
     /// The disposable paths that only the manifest makes disposable.
     pub(super) manifest: Vec<String>,
+    /// Whether git cannot read a submodule of the checkout that was sorted
+    /// last.
+    pub(super) unread: bool,
+    /// How many of `changes`, and of `ignored`, each at the front, git's status
+    /// of the checkout does not show.
+    unseen: (usize, usize),
+}
+
+/// Puts `new` into `list` after its first `at` items, and counts them in `at`.
+fn put(list: &mut Vec<String>, at: &mut usize, new: Vec<String>) {
+    let added = new.len();
+    list.splice(*at..*at, new);
+    *at += added;
 }
 
 impl Sorted {
+    /// Adds `unseen`, the work of a checkout that git's status does not show.
+    /// Its changes and ignored paths go before those that the status shows,
+    /// because a refusal names only the first ones.
+    fn add_unseen(&mut self, unseen: Self) {
+        put(&mut self.changes, &mut self.unseen.0, unseen.changes);
+        put(&mut self.ignored, &mut self.unseen.1, unseen.ignored);
+        self.disposables.extend(unseen.disposables);
+        self.manifest.extend(unseen.manifest);
+    }
+
     /// Adds `path`, an ignored path relative to `checkout`, as `set` sorts it,
     /// and returns whether it is disposable. A directory that holds a `.git`
     /// entry may hold a repository with unpushed work, so it is never deleted
@@ -89,6 +112,9 @@ impl<B: Backend> Workspaces<B> {
     ///   the checkout, which [`Backend::concealed`] reads, such as a stash or
     ///   an ignored file of a submodule. With `allow.discard_changes` the plan
     ///   does not look for it;
+    /// - a clone holds commits that origin does not hold, or a submodule that
+    ///   git cannot read ([`RemovalPlan::Unpushed`]), and
+    ///   `allow.delete_unmerged` is not set;
     /// - a checkout's `HEAD` holds commits that no branch holds
     ///   ([`RemovalPlan::StrayCommits`]), and `allow.delete_unmerged` is not
     ///   set.
@@ -230,6 +256,7 @@ impl<B: Backend> Workspaces<B> {
             disposables,
             warnings,
             manifest,
+            ..
         } = sorted;
         if !allow.discard_changes {
             if !changes.is_empty() {
@@ -282,8 +309,13 @@ impl<B: Backend> Workspaces<B> {
         );
         let found = match found {
             // A submodule that git cannot read stops no removal that may
-            // discard what the submodule holds.
-            Err(error @ Error::CommandFailed { .. }) if allow.discard_changes => {
+            // discard what the submodule holds, its commits included. The plan
+            // of a clone asks for the leave that is missing.
+            Err(error @ Error::CommandFailed { .. })
+                if allow.discard_changes
+                    && (allow.delete_unmerged || workspace.kind == WorkspaceKind::Clone) =>
+            {
+                sorted.unread = true;
                 let found = self.backend.changes_outside_submodules(&checkout.path)?;
                 sorted.warnings.push(format!(
                     "git cannot read a submodule of the checkout {}, so mxv lists nothing that its submodules hold: {error}",
@@ -303,7 +335,7 @@ impl<B: Backend> Workspaces<B> {
             .filter(|path| sorted.add_ignored(checkout, &set, path))
             .collect();
         if let Some(concealed) = concealed {
-            sort_concealed(checkout, &set, concealed?, sorted);
+            sorted.add_unseen(sort_concealed(checkout, &set, concealed?));
         }
         Ok(own)
     }

@@ -11,7 +11,7 @@ use crate::cli::RemoveArgs;
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::unfinished::RemoveUnfinished;
-use crate::failures::{MxvFailure, RemoveFlags};
+use crate::failures::{MxvFailure, RemoveFlags, Unpushed};
 use crate::processes;
 use crate::question::ending::{a_yes, declared_paths};
 use crate::rows::RemovalResult;
@@ -297,14 +297,20 @@ fn refusal(
         RemovalPlan::Unpushed {
             checkout,
             commits,
+            worktrees,
+            unread,
             fetched,
             ..
         } => MxvFailure::Unpushed {
             archives: archives(),
             name,
             path: checkout,
-            commits,
-            fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
+            work: Box::new(Unpushed {
+                commits,
+                worktrees,
+                unread,
+                fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
+            }),
             flags,
         },
         RemovalPlan::Stashed {

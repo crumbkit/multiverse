@@ -900,6 +900,10 @@ impl ListsCheckouts for Scripted {
         Git.checkouts_on(repository, branch)
     }
 
+    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+        Git.linked_worktrees(checkout)
+    }
+
     fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
         Git.superproject(repository)
     }

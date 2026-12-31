@@ -297,6 +297,12 @@ pub enum RemovalPlan {
         checkout: PathBuf,
         /// The number of commits that deleting the clone would lose.
         commits: u32,
+        /// Each linked worktree made from the clone, by its directory. The
+        /// commit of its detached `HEAD` counts too.
+        worktrees: Vec<String>,
+        /// Whether git cannot read a submodule of the clone, whose commits
+        /// are then not counted.
+        unread: bool,
         /// When the clone's mirror last fetched from origin, which is the
         /// state of origin that the count compares against.
         fetched: Option<SystemTime>,

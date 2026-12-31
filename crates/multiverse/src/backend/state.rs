@@ -25,6 +25,10 @@ pub struct SubmoduleWork {
     pub stashes: Vec<String>,
     /// Each of its commits that no remote branch holds.
     pub commits: Vec<String>,
+    /// Whether [`Backend::unpushed_commits`](super::Backend::unpushed_commits)
+    /// of the checkout leaves out those commits, because the submodule's git
+    /// directory does not lie below `.git/modules`.
+    pub apart: bool,
 }
 
 /// A git operation that can stand paused in a checkout, whose state its git
@@ -90,12 +94,6 @@ pub struct Concealed {
     /// Each file below the checkout that no listing of git accounts for,
     /// such as a file in a submodule directory that is not initialised.
     pub unlisted: Vec<String>,
-    /// Each commit of a submodule's git directory that only a reference
-    /// outside the branches, tags, notes and remote branches keeps, with
-    /// the reference, such as `<commit> (refs/backup/x)`. The checkout's
-    /// own such commits are what [`Backend::orphans`](super::Backend::orphans) returns, which an
-    /// archive keeps.
-    pub module_referenced: Vec<String>,
     /// Each git operation that stands paused.
     pub paused: Vec<Paused>,
     /// The stashes and commits of each git directory of a submodule whose

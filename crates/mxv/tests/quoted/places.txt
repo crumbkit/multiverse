@@ -9,6 +9,7 @@ multiverse/src/archive/admit/ignored_files.rs | value | 1 | relative
 multiverse/src/archive/admit/largest.rs | item | 2 | directory
 multiverse/src/archive/admit/largest.rs | item | 1 | folder
 multiverse/src/archive/admit/largest.rs | item | 1 | path
+multiverse/src/archive/admit/not_restored.rs | words | 1 | clone
 multiverse/src/archive/admit/not_restored.rs | value | 1 | count
 multiverse/src/archive/admit/not_restored.rs | words | 2 | kind
 multiverse/src/archive/admit/not_restored.rs | number | 1 | more
@@ -217,7 +218,6 @@ multiverse/src/git/branches.rs | value | 1 | revision
 multiverse/src/git/checkouts.rs | value | 1 | branch
 multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed.rs | value | 1 | email
-multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()
 multiverse/src/git/concealed.rs | name | 1 | name
 multiverse/src/git/concealed/clone_state.rs | value | 4 | branch
 multiverse/src/git/concealed/rewritten.rs | value | 1 | own.display()
@@ -255,6 +255,7 @@ multiverse/src/git/ssh.rs | name | 1 | user
 multiverse/src/git/stderr.rs | words | 1 | explained
 multiverse/src/git/stderr.rs | number | 2 | signal
 multiverse/src/git/unpushed.rs | value | 1 | host.origin_namespace()
+multiverse/src/git/unpushed.rs | value | 1 | host.ref_namespace()
 multiverse/src/health/orphans/sweep.rs | number | 1 | phase::CREATION_WAIT.as_secs() / 60
 multiverse/src/health/orphans/sweep.rs | name | 1 | unit
 multiverse/src/health/repair.rs | value | 2 | date
@@ -1246,6 +1247,8 @@ mxv/src/failures/committed.rs | words | 1 | lacks
 mxv/src/failures/committed.rs | name | 1 | self.commit
 mxv/src/failures/message.rs | words | 1 | &add_message(self)
 mxv/src/failures/message.rs | number | 1 | commits
+mxv/src/failures/message.rs | words | 1 | crate::question::first_listed(changes)
+mxv/src/failures/message.rs | words | 1 | crate::question::first_listed(paths)
 mxv/src/failures/message.rs | name | 1 | id
 mxv/src/failures/message.rs | words | 1 | if *commits == 1 { "commit" } else { "commits" }
 mxv/src/failures/message.rs | words | 1 | if changes.len() == 1 { "change" } else { "changes" }
@@ -1577,6 +1580,8 @@ mxv/src/proxy/status.rs | name | 2 | shadowed.by
 mxv/src/proxy/status.rs | name | 1 | shadowed.label
 mxv/src/proxy/status.rs | name | 1 | shadowed.route.workspace
 mxv/src/proxy/status.rs | name | 2 | url
+mxv/src/question.rs | number | 1 | more
+mxv/src/question.rs | words | 1 | shown
 mxv/src/question/ending.rs | words | 1 | asks
 mxv/src/question/ending.rs | number | 1 | count
 mxv/src/question/ending.rs | words | 1 | does

@@ -38,23 +38,30 @@ fn stashed(named: &str, work: &SubmoduleWork) -> Option<String> {
     })
 }
 
-/// Adds to `sorted` the work of `checkout`, whose directory exists, that
+/// Returns the sentence for the commits of the submodule that `named` names, or
+/// `None` when it holds none or [`Backend::unpushed_commits`] of the checkout
+/// counts them.
+fn committed(named: &str, work: &SubmoduleWork) -> Option<String> {
+    (work.apart && !work.commits.is_empty()).then(|| {
+        format!(
+            "{named} holds {} that no remote branch holds",
+            counted(work.commits.len(), "commit", "commits")
+        )
+    })
+}
+
+/// Returns the work of `checkout`, whose directory exists, that
 /// [`Backend::concealed`] finds and the checkout's own status does not
 /// show. An ignored path of a submodule is sorted by `set` like one of the
 /// checkout, by its path from the checkout, such as
-/// `library/node_modules/`. Everything else is a change.
-///
-/// The status already shows a repository that git does not track. The
-/// commits of a submodule whose git directory lies below the clone's own
-/// are counted by [`Backend::unpushed_commits`], so only those of a
-/// submodule with a git directory of its own are added here. Git refuses
-/// to remove a worktree that holds a submodule.
+/// `library/node_modules/`. Everything else is a change. The status already
+/// shows a repository that git does not track.
 pub(super) fn sort_concealed(
     checkout: &Checkout,
     set: &DisposableSet,
     mut found: Concealed,
-    sorted: &mut Sorted,
-) {
+) -> Sorted {
+    let mut sorted = Sorted::default();
     found.nested.clear();
     let mut changes = Vec::new();
     for work in mem::take(&mut found.submodules) {
@@ -66,16 +73,12 @@ pub(super) fn sort_concealed(
         }
         let named = format!("the submodule {path}");
         changes.extend(stashed(&named, &work));
-        if !work.commits.is_empty() && checkout.path.join(path).join(".git").is_dir() {
-            changes.push(format!(
-                "{named} holds {} that no remote branch holds",
-                counted(work.commits.len(), "commit", "commits")
-            ));
-        }
+        changes.extend(committed(&named, &work));
     }
     for work in mem::take(&mut found.orphaned) {
         let named = format!("the submodule {}, whose files are gone,", work.path);
         changes.extend(stashed(&named, &work));
+        changes.extend(committed(&named, &work));
     }
     let named = |change: String| format!("{}: {change}", checkout.name);
     sorted.changes.extend(changes.into_iter().map(named));
@@ -84,4 +87,5 @@ pub(super) fn sort_concealed(
     sorted
         .changes
         .extend(rest.items.iter().map(ToString::to_string));
+    sorted
 }

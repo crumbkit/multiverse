@@ -15,8 +15,13 @@ use crate::git::{Git, LOCAL_DEADLINE, lines, run, run_ok, trimmed};
 use crate::store;
 
 /// Returns the directory of each linked worktree that the repository of
-/// the clone at `checkout` lists, leaving out the clone itself.
-fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, Error> {
+/// the clone at `checkout` lists, leaving out the clone itself. Git keeps each
+/// one below `.git/worktrees`, so a clone without that directory starts no
+/// process.
+pub(in crate::git) fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, Error> {
+    if !checkout.join(".git/worktrees").is_dir() {
+        return Ok(Vec::new());
+    }
     let listed = run_ok(
         checkout,
         ["worktree", "list", "--porcelain"],

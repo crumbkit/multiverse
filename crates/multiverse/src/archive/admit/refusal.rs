@@ -75,7 +75,7 @@ pub enum UnkeptKind {
     },
     /// An ignored path outside the disposable set that the archive cannot
     /// keep: one that holds a repository, or that is neither a file, a link
-    /// nor a directory, such as a socket.
+    /// nor a directory, such as a device.
     Ignored {
         /// The path, relative to the checkout.
         path: String,

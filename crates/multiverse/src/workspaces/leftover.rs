@@ -70,7 +70,7 @@ impl<B: Backend> Workspaces<B> {
         } else {
             let concealed = self.backend.concealed(&checkout.path, &self.host);
             concealed.map(|found| {
-                sort_concealed(checkout, &DisposableSet::built_in(), found, &mut sorted);
+                sorted = sort_concealed(checkout, &DisposableSet::built_in(), found);
             })
         };
         if read.is_err() {

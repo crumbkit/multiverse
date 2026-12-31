@@ -168,7 +168,7 @@ impl<B: Backend> Workspaces<B> {
             if let Some(extra) = extra {
                 set = set.and(extra.clone());
             }
-            let changes = self.backend.changes(&checkout.path)?;
+            let changes = self.backend.changes_outside_submodules(&checkout.path)?;
             for path in changes.ignored {
                 let Some(source) = set.source(&path) else {
                     continue;

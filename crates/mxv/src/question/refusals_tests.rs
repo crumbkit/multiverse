@@ -26,11 +26,11 @@ use crate::archive::failure::{ArchiveFailure, Finisher, Holder, Occupant, PinHol
 use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
 use crate::exec::ExecFailure;
-use crate::failures::MxvFailure;
 use crate::failures::committed::tests::given_listed;
 use crate::failures::committed::{ListedFolder, NoTable};
 use crate::failures::start::StartFailure;
 use crate::failures::start::tests::{given_new, named};
+use crate::failures::{MxvFailure, Unpushed};
 use crate::grants::Asked;
 use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::NeedsFailure;
@@ -162,7 +162,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
             StrayCommits { name: WorkspaceName, path, gone = false, commits = 1, flags = none() }
-            Unpushed { name: WorkspaceName, path, commits = 1, fetched_ago = none(), flags = none(), archives = Some(Vec::new()) }
+            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { commits: 1, worktrees: vec![unusual()], unread: true, fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
             Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = Some(Vec::new()) }
             Locked { name: WorkspaceName, repository, path, gone = false, reason } DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }

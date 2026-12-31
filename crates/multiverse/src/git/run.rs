@@ -307,9 +307,11 @@ pub(super) fn run_sealed(
 }
 
 /// Returns the command `git -C <dir>`, for a submodule's git directory with a
-/// work tree that exists.
+/// work tree that exists. git reads every file itself, and asks no file system
+/// monitor which ones changed, because a monitor's answer can leave one out.
 fn command_in(dir: &Path) -> Command {
     let mut command = ssh::git_command(dir);
+    command.args(["-c", "core.fsmonitor=false"]);
     if is_module_git_dir(dir) {
         // A submodule's git directory names its work tree in
         // `core.worktree`. After `git rm` deletes the submodule, that

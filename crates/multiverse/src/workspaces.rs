@@ -32,6 +32,8 @@ mod fetching;
 #[cfg(test)]
 mod fetching_tests;
 #[cfg(test)]
+mod hidden_repository_tests;
+#[cfg(test)]
 mod hidden_work_tests;
 #[cfg(test)]
 mod host_tests;

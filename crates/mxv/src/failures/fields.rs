@@ -198,18 +198,21 @@ impl Failure for MxvFailure {
                 Field::new("commits", *commits),
             ],
             Self::Unpushed {
-                name,
-                path,
-                commits,
-                fetched_ago,
-                ..
+                name, path, work, ..
             } => {
                 let mut fields = vec![
                     Field::new("name", name),
                     Field::new("path", shown(path)),
-                    Field::new("commits", *commits),
+                    Field::new("commits", work.commits),
                 ];
-                if let Some(age) = fetched_ago {
+                if !work.worktrees.is_empty() {
+                    let worktrees = FieldValue::list(work.worktrees.iter());
+                    fields.push(Field::new("worktrees", worktrees));
+                }
+                if work.unread {
+                    fields.push(Field::new("unread_submodule", true));
+                }
+                if let Some(age) = &work.fetched_ago {
                     fields.push(Field::new("fetched_ago", age.to_string()));
                 }
                 fields

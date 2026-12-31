@@ -4,8 +4,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::os::unix::fs::FileTypeExt as _;
 use std::path::Path;
 
+use super::submodules::Initialised;
 use crate::backend::Hidden;
 use crate::error::Error;
 use crate::git::{
@@ -110,66 +112,102 @@ fn matches_index(checkout: &Path, entry: &IndexEntry) -> Result<bool, Error> {
     Ok(written.status.success() && trimmed(&written.stdout) == entry.object)
 }
 
+/// Reports whether `error`, from reading a path, says that nothing is there: a
+/// part of the path is absent, or is a file where the path needs a directory.
+pub(super) fn is_absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+/// Reports whether the submodule in `folder` has another commit checked out
+/// than `entry` holds.
+fn moved(folder: &Path, entry: &IndexEntry) -> Result<bool, Error> {
+    let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
+    let head = run(folder, head, "rev-parse", LOCAL_DEADLINE)?;
+    Ok(!head.status.success() || trimmed(&head.stdout) != entry.object)
+}
+
 /// Returns each path among `entries`, the index of the checkout at
-/// `checkout`, that the index hides from `git status` and whose file differs
-/// from the index. `at` is the checkout's path below the top checkout. A file
-/// that is absent from the disk, as in a sparse checkout, holds no work.
+/// `checkout`, that the index hides from `git status` and that differs from
+/// the index: a file, or one of `submodules`, those that the walk enters, by
+/// its commit. `at` is the checkout's path below the top checkout.
+///
+/// A path that is absent from the disk, as in a sparse checkout, holds no
+/// work. A path of another kind than the index holds, such as a link in place
+/// of a file, differs, and nothing reads it. So does a name that is not UTF-8,
+/// which holds U+FFFD here, so mxv cannot find it on the disk.
 pub(super) fn hidden(
     checkout: &Path,
     entries: &[IndexEntry],
+    submodules: &[Initialised<'_>],
     at: &str,
 ) -> Result<Vec<Hidden>, Error> {
     let mut present = Vec::new();
+    let mut different = Vec::new();
     for entry in entries.iter().filter(|entry| entry.is_hidden()) {
         if entry.mode == GITLINK {
+            let submodule = submodules.iter().find(|one| one.path == entry.path);
+            if let Some(submodule) = submodule
+                && moved(&submodule.folder, entry)?
+            {
+                different.push(entry);
+            }
             continue;
         }
         let path = checkout.join(&entry.path);
         match fs::symlink_metadata(&path) {
-            Ok(metadata) => present.push((entry, metadata.is_file())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Ok(metadata) if entry.mode == SYMLINK && metadata.is_symlink() => present.push(entry),
+            Ok(metadata) if entry.mode != SYMLINK && metadata.is_file() => present.push(entry),
+            Ok(_) => different.push(entry),
+            Err(error) if is_absent(&error) => {
+                if entry.path.contains(char::REPLACEMENT_CHARACTER) {
+                    different.push(entry);
+                }
+            }
             Err(source) => return Err(Error::Inaccessible { path, source }),
         }
     }
     let together = match_index_together(checkout, &present)?;
-    let mut found = Vec::new();
-    for (entry, _) in present {
+    for entry in present {
         let unchanged = match together.get(entry.path.as_str()) {
             Some(unchanged) => *unchanged,
             None => matches_index(checkout, entry)?,
         };
         if !unchanged {
-            found.push(Hidden {
-                at: at.to_owned(),
-                path: entry.path.clone(),
-                skip_worktree: entry.tag == "S",
-            });
+            different.push(entry);
         }
     }
-    Ok(found)
+    Ok(different
+        .into_iter()
+        .map(|entry| Hidden {
+            at: at.to_owned(),
+            path: entry.path.clone(),
+            skip_worktree: entry.tag == "S",
+        })
+        .collect())
 }
 
 /// Returns, by path, whether each file among `present` holds what the index of
 /// the checkout at `checkout` holds, as [`matches_index`] reports it. One git
 /// process reads all of them, so many marked files cost no process each.
-/// `present` says of each entry whether it is a regular file on the disk.
 ///
 /// A path that this leaves out needs [`matches_index`]: a symbolic link, a name
 /// that a line of git's input cannot hold as it is, and every file when git
 /// could not read one of them.
 fn match_index_together<'a>(
     checkout: &Path,
-    present: &[(&'a IndexEntry, bool)],
+    present: &[&'a IndexEntry],
 ) -> Result<HashMap<&'a str, bool>, Error> {
     let plain: Vec<&IndexEntry> = present
         .iter()
-        .filter(|(entry, is_file)| {
-            *is_file
-                && entry.mode != SYMLINK
+        .copied()
+        .filter(|entry| {
+            entry.mode != SYMLINK
                 && !entry.path.contains(['\n', '\r'])
                 && !entry.path.starts_with('"')
         })
-        .map(|(entry, _)| *entry)
         .collect();
     if plain.len() < 2 {
         return Ok(HashMap::new());
@@ -268,7 +306,8 @@ fn listing_key(path: &str) -> String {
 /// Adds to `found` each file below `dir` that is not in `listed`. A
 /// directory in `listed`, or one of `submodules`, is left alone, because
 /// git reported it as a whole or its own reading covers it. An empty
-/// directory holds no work and is not reported. `root` is the checkout.
+/// directory, a socket and a named pipe hold no work and are not reported.
+/// `root` is the checkout.
 pub(super) fn walk(
     root: &Path,
     dir: &Path,
@@ -287,13 +326,36 @@ pub(super) fn walk(
             continue;
         };
         let key = listing_key(&relative);
-        if entry.file_type().map_err(unreadable)?.is_dir() {
+        let kind = entry.file_type().map_err(unreadable)?;
+        if kind.is_dir() {
             if !listed.contains(&format!("{key}/")) && !submodules.contains(&relative) {
                 walk(root, &path, listed, submodules, found)?;
             }
-        } else if !listed.contains(&key) {
+        } else if !listed.contains(&key) && !kind.is_socket() && !kind.is_fifo() {
             found.push(relative);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IndexEntry, hidden};
+
+    #[test]
+    fn a_marked_name_that_is_not_utf_8_never_counts_as_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        // A name reaches mxv with U+FFFD in place of each byte that is not
+        // UTF-8, so no path on the disk has it.
+        let entry = |path: &str| IndexEntry {
+            tag: "S".to_owned(),
+            mode: "100644".to_owned(),
+            object: "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391".to_owned(),
+            path: path.to_owned(),
+        };
+        let entries = [entry("caf\u{fffd}.txt"), entry("absent.txt")];
+        let found = hidden(dir.path(), &entries, &[], "").unwrap();
+        let paths: Vec<&str> = found.iter().map(|one| one.path.as_str()).collect();
+        assert_eq!(paths, ["caf\u{fffd}.txt"]);
+    }
 }

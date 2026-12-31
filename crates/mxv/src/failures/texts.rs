@@ -1,4 +1,4 @@
-//! The messages of two failures of mxv whose text takes more than one
+//! The messages of the failures of mxv whose text takes more than one
 //! sentence to build.
 
 use std::fmt;
@@ -32,27 +32,67 @@ pub(super) fn bad_config(
     }
 }
 
-/// Writes the text of [`MxvFailure::Unpushed`]: the clone's unpushed
-/// commits, counted against the clone's remote branches and the heads and
-/// tags that the clone's mirror last fetched from origin, and when the
-/// mirror did so.
+/// The commits of a clone that no remote branch of its `origin` holds.
+#[derive(Debug, Default)]
+pub(crate) struct Unpushed {
+    /// The number of commits that deleting the clone would lose.
+    pub(crate) commits: u32,
+    /// Each linked worktree made from the clone.
+    pub(crate) worktrees: Vec<String>,
+    /// Whether git cannot read a submodule of the clone, whose commits
+    /// `commits` then leaves out.
+    pub(crate) unread: bool,
+    /// How long ago the clone's mirror last fetched from origin. The
+    /// count compares against the heads and tags that the mirror held
+    /// then, and against the clone's own remote branches. `None` when
+    /// the mirror has never fetched.
+    pub(crate) fetched_ago: Option<crumbkit::Age>,
+}
+
+/// Writes the text of [`MxvFailure::Unpushed`](super::MxvFailure::Unpushed): the
+/// clone's unpushed commits, counted against the clone's remote branches and the
+/// heads and tags that the clone's mirror last fetched from origin, when the
+/// mirror did so, a submodule that git cannot read, and the linked worktrees
+/// whose commits the clone holds.
 pub(super) fn unpushed_text(
     formatter: &mut fmt::Formatter<'_>,
     name: &str,
     path: &Path,
-    commits: u32,
-    fetched_ago: Option<&crumbkit::Age>,
+    work: &Unpushed,
 ) -> fmt::Result {
     write!(
         formatter,
-        "the clone {} of the workspace {name} holds {commits} {} that origin did not hold",
-        seen(path),
-        if commits == 1 { "commit" } else { "commits" }
+        "the clone {} of the workspace {name}",
+        seen(path)
     )?;
-    match fetched_ago {
-        Some(age) => write!(formatter, " when its mirror last fetched origin {age} ago"),
-        None => write!(formatter, " and its mirror has never fetched origin"),
+    let commits = work.commits;
+    if commits > 0 {
+        write!(
+            formatter,
+            " holds {commits} {} that origin did not hold",
+            if commits == 1 { "commit" } else { "commits" }
+        )?;
+        match &work.fetched_ago {
+            Some(age) => write!(formatter, " when its mirror last fetched origin {age} ago"),
+            None => write!(formatter, " and its mirror has never fetched origin"),
+        }?;
     }
+    if work.unread {
+        if commits > 0 {
+            formatter.write_str(", and")?;
+        }
+        formatter.write_str(
+            " has a submodule that git cannot read, so mxv cannot tell which commits the submodule holds",
+        )?;
+    }
+    if !work.worktrees.is_empty() {
+        write!(
+            formatter,
+            "; the clone also holds the commits of the linked worktrees made from it: {}",
+            listed(&work.worktrees)
+        )?;
+    }
+    Ok(())
 }
 
 /// Writes the text of [`MxvFailure::Stashed`](super::MxvFailure::Stashed): the

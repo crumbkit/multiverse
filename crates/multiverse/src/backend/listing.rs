@@ -28,6 +28,14 @@ pub trait ListsCheckouts {
     /// Returns the failure of the listing.
     fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error>;
 
+    /// Returns the directory of each linked worktree made from the clone at
+    /// `checkout`, which stops working when the clone is deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the listing.
+    fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<String>, Error>;
+
     /// Returns the working tree of the repository that holds the one at
     /// `repository` as a submodule, or `None` when none does.
     ///
