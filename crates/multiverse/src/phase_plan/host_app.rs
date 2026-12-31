@@ -18,6 +18,7 @@ use crate::manifest::{Process, ReadyCheck};
 use crate::needs;
 use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
+use crate::service::Login;
 
 /// The plan of a host process, the values of its variables, and what the
 /// plan found about it.
@@ -28,6 +29,9 @@ pub(super) struct HostApp {
     pub(super) vars: Vec<(String, Redacted)>,
     /// The values that phase compares, which the plan names.
     pub(super) compared: Vec<(String, Redacted)>,
+    /// Each secret value that the plan gives the process: its passwords for the
+    /// services, and each provided value that starmap holds as a secret.
+    pub(super) hidden: Vec<Redacted>,
     /// One note for each provided variable that the plan leaves unset.
     pub(super) notes: Vec<ProcessNote>,
     /// What the dependency plan records of the process.
@@ -106,7 +110,7 @@ pub(super) fn host_app(
     // No variable of the caller's environment whose name starts with
     // `AWS_` passes, so a process that needs a service receives only the
     // AWS variables that mxv sets here.
-    let login = crate::service::Login::of(name, inputs.native.secret.as_ref())
+    let login = Login::of(name, inputs.native.secret.as_ref())
         .with_prefix(inputs.manifest.mysql_prefix.as_deref());
     let serviced = inputs
         .manifest
@@ -193,6 +197,7 @@ pub(super) fn host_app(
         plan,
         vars: vars.into_iter().collect(),
         compared: compared.into_iter().collect(),
+        hidden: hidden(&provision),
         notes,
         needs: needs::UnitPlan {
             provided: provision.met,
@@ -201,4 +206,14 @@ pub(super) fn host_app(
             after: texts(&process.depends_on),
         },
     })
+}
+
+/// Returns each value of `provision` that starmap holds as a secret.
+fn hidden(provision: &provided::Provided) -> Vec<Redacted> {
+    provision
+        .values
+        .iter()
+        .filter(|(variable, _)| provision.secret.contains(*variable))
+        .map(|(_, value)| Redacted::new(value.clone()))
+        .collect()
 }

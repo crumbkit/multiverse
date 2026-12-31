@@ -95,6 +95,8 @@ pub(crate) fn build_services(
     inputs: &Inputs<'_>,
     needed: &BTreeSet<Backend>,
 ) -> Result<(super::Built, Vec<LeftOut>), Unrunnable> {
+    // A server that the plan leaves out keeps its passwords.
+    let hidden = super::native::own_secrets(inputs);
     let left = left_out(inputs, needed)?;
     let manifest = narrowed(inputs.manifest, &left);
     let inputs = &Inputs {
@@ -111,6 +113,7 @@ pub(crate) fn build_services(
     // apps of the services.
     let environment = super::ManifestEnvironment {
         values,
+        hidden,
         ..super::ManifestEnvironment::default()
     };
     let built = super::finish(
@@ -262,6 +265,19 @@ fn services_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     Ok((plan, Vec::new()))
 }
 
+/// Returns what the provisioning creates for the services of
+/// `inputs.manifest`.
+pub(super) fn spec(inputs: &Inputs<'_>) -> Spec {
+    let client = super::native::mysql_client(inputs);
+    Spec::of(
+        inputs.manifest,
+        inputs.ports,
+        &super::native::psql(inputs),
+        (&client, inputs.native.data.as_ref()),
+        super::native::aws_server(inputs),
+    )
+}
+
 /// Returns the host app [`PROVISION_APP`], a oneshot that runs the
 /// provisioning command with the resources of every service and the
 /// backends' host ports as one JSON argument. It runs again whenever a
@@ -269,14 +285,7 @@ fn services_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
 /// whenever the tables, buckets, queues or keys change, or on Floci the
 /// roles.
 fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let client = super::native::mysql_client(inputs);
-    let spec = Spec::of(
-        inputs.manifest,
-        inputs.ports,
-        &super::native::psql(inputs),
-        (&client, inputs.native.data.as_ref()),
-        super::native::aws_server(inputs),
-    );
+    let spec = spec(inputs);
     let run = own_command(inputs, PROVISION_APP, PROVISION_WORD, [spec.to_argument()])?;
     let mut plan = AppPlan::new(
         app_name(PROVISION_APP)?,

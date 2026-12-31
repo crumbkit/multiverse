@@ -28,7 +28,7 @@ pub use outcome::{
     DownOutcome, DownResult, ExitReason, Footprint, Kind, Needed, ProcessState, ProcessStatus,
     RenamedVolume, StillNeeded, Unstoppable,
 };
-pub use up_outcome::{UpOutcome, Waited};
+pub use up_outcome::{Beside, FailedStart, UpOutcome, Waited};
 
 mod activity;
 mod lock;

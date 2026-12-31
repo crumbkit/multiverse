@@ -441,6 +441,54 @@ fn a_granted_secret_reaches_the_process_and_no_file_of_mxv_or_phase_holds_its_va
 }
 
 #[test]
+fn a_failed_start_hides_the_secret_that_the_unit_wrote_to_its_log() {
+    let manifest = MANIFEST.replace(
+        "env > seen.txt; echo ready; exec sleep 60",
+        "echo refused $CLIENT_SECRET; echo see https://me:$CLIENT_SECRET@auth.example.com/x; exit 1",
+    );
+    assert_ne!(manifest, MANIFEST);
+    let setup = Setup::with_files(true, &manifest, SPEC);
+    setup.grant_secrets();
+
+    let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
+
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{errors}");
+    assert!(
+        errors.contains(
+            "\nmxv: the last lines that dispatcher wrote to its log:\n  dispatcher | refused <secret>\n  dispatcher | see https://auth.example.com/x\n"
+        ),
+        "{errors}"
+    );
+    assert!(!errors.contains(FAKE_VALUE), "{errors}");
+}
+
+#[test]
+fn a_failed_start_names_the_units_that_a_missing_secret_kept_from_starting_too() {
+    let manifest = MANIFEST.replace("touch notes-started; echo ready; exec sleep 60", "exit 1");
+    assert_ne!(manifest, MANIFEST);
+    let setup = Setup::with_files(true, &manifest, SPEC);
+
+    let output = setup
+        .command(&["up", "-w", "triage", "--no-input"])
+        .output()
+        .unwrap();
+
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{errors}");
+    assert!(
+        errors.contains("the unit notes exited with code 1"),
+        "{errors}"
+    );
+    assert!(
+        errors.ends_with(
+            "\nmxv: dispatcher and web did not start, and nothing of the workspace triage runs.\n"
+        ),
+        "{errors}"
+    );
+}
+
+#[test]
 fn an_ungranted_secret_fails_only_its_unit_and_its_dependents_say_why_without_running_op() {
     let setup = Setup::new(true);
 

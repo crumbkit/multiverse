@@ -461,6 +461,9 @@ fn up_returns_the_same_failure_when_the_keeper_records_no_end_in_time() {
         outcome(&report, "db"),
         &AppOutcome::failed_earlier(name("server"), StartProblem::exited(None, None))
     );
+    // The process belongs to an earlier start, whose secrets this one may not
+    // know.
+    assert!(report.apps.iter().all(|app| app.log_start.is_none()));
     assert!(begun.elapsed() < Duration::from_secs(30));
 }
 

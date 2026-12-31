@@ -263,6 +263,7 @@ fn assemble(
     let mut apps = Vec::new();
     let mut values = BTreeMap::new();
     let mut compared = BTreeMap::new();
+    let mut hidden = native::own_secrets(inputs);
     let mut notes: BTreeMap<String, Vec<ProcessNote>> = BTreeMap::new();
     let mut left = Vec::new();
     let mut dependencies = needs::Plan {
@@ -290,6 +291,7 @@ fn assemble(
                 }
                 dependencies.units.insert(name, host.needs);
                 compared.insert(app.clone(), host.compared);
+                hidden.extend(host.hidden);
                 (host.plan, host.vars)
             }
             Some(Unit::Container(container)) => {
@@ -319,7 +321,11 @@ fn assemble(
         values.insert(plan.name.clone(), vars);
         apps.push(plan);
     }
-    let environment = ManifestEnvironment { values, compared };
+    let environment = ManifestEnvironment {
+        values,
+        compared,
+        hidden,
+    };
     finish(inputs, apps, environment, notes, dependencies)
 }
 

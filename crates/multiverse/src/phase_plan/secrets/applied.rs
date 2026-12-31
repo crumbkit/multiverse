@@ -10,7 +10,9 @@ use phase::{AppName, AppliedEnvironment, EnvironmentError, EnvironmentSource, Pr
 use sha2::{Digest as _, Sha256};
 use starmap::Secret;
 
+use crate::masks::Masks;
 use crate::phase_plan::ManifestEnvironment;
+use crate::redacted::Redacted;
 
 /// The values of each unit's secret variables, which [`WithSecrets`]
 /// gives phase when it starts the unit. They live only in memory, and each
@@ -44,6 +46,14 @@ impl SecretValues {
         self.values.get(app).map_or(&[], Vec::as_slice)
     }
 
+    /// Returns every value of every app.
+    fn every(&self) -> impl Iterator<Item = Redacted> {
+        self.values
+            .values()
+            .flatten()
+            .map(|(_, secret)| Redacted::new(secret.expose().to_owned()))
+    }
+
     /// Drops the values of each app that `starts` leaves out.
     pub(crate) fn keep(&mut self, starts: &[AppName]) {
         self.values.retain(|app, _| starts.contains(app));
@@ -63,6 +73,18 @@ pub(crate) struct WithSecrets<'a> {
     /// after mxv asked, and then the app is refused, so that `up` fails and
     /// the next `up` reads its secrets.
     pub(crate) unread: &'a BTreeMap<AppName, String>,
+}
+
+impl WithSecrets<'_> {
+    /// Returns the masks of every value that mxv knows to be secret, of any
+    /// app.
+    pub(crate) fn masks(&self) -> Masks {
+        Masks::of(
+            self.secrets
+                .every()
+                .chain(self.manifest.hidden.iter().cloned()),
+        )
+    }
 }
 
 impl EnvironmentSource for WithSecrets<'_> {
