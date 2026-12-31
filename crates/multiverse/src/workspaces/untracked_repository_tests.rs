@@ -664,7 +664,8 @@ fn a_push_address_with_a_slash_that_names_nothing_holds_no_commit() {
         } else {
             fs::remove_dir_all(&store).unwrap();
         }
-        assert_eq!(refused(&setup, FORCE).0, 1, "{gone}");
+        // The commit that the clone began with counts too.
+        assert_eq!(refused(&setup, FORCE).0, 2, "{gone}");
     }
 }
 
