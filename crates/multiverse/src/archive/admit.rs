@@ -13,7 +13,7 @@ use crate::name::WorkspaceName;
 use crate::overlap::{both, each};
 use crate::record::{Made, Workspace, WorkspaceState};
 use crate::store::MOST_RECORD_BYTES;
-use crate::workspaces::{Allow, Mode, Removal, RemovalPlan, Workspaces};
+use crate::workspaces::{Mode, Removal, RemovalPlan, Workspaces};
 
 mod checkout;
 mod earlier;
@@ -344,11 +344,7 @@ impl<B: Backend> Workspaces<B> {
     /// everything, so an archive can list every refusal at once. The error
     /// side holds the refusal of a checkout that it cannot read.
     fn classify(&self, name: &WorkspaceName) -> Result<Result<Removal, ArchivePlanned>, Error> {
-        let allow = Allow {
-            discard_changes: true,
-            delete_unmerged: true,
-        };
-        Ok(match self.plan_removal(name, allow)? {
+        Ok(match self.plan_for_archive(name)? {
             RemovalPlan::Ready(removal) => Ok(removal),
             RemovalPlan::NotFound => Err(ArchivePlanned::Refused(ArchiveRefusal::NotFound)),
             RemovalPlan::Locked {

@@ -37,6 +37,9 @@ pub(super) struct Sorted {
     /// The submodules of the checkout that was sorted last that hold commits
     /// which [`Backend::unpushed_commits`] leaves out.
     pub(super) apart: Vec<SubmoduleWork>,
+    /// Whether the plan is for an archive, which reads what the submodules hold
+    /// by itself, so the plan does not look for it.
+    pub(super) for_archive: bool,
     /// How many of `changes`, and of `ignored`, each at the front, git's status
     /// of the checkout does not show.
     unseen: (usize, usize),
@@ -118,9 +121,8 @@ impl<B: Backend> Workspaces<B> {
     ///   an ignored file of a submodule. With `allow.discard_changes` the plan
     ///   does not look for it;
     /// - a clone or a submodule of a checkout holds commits that origin does
-    ///   not hold, or a clone holds a submodule that
-    ///   git cannot read ([`RemovalPlan::Unpushed`]), and
-    ///   `allow.delete_unmerged` is not set;
+    ///   not hold, or a clone holds a submodule that git cannot read
+    ///   ([`RemovalPlan::Unpushed`]), and `allow.delete_unmerged` is not set;
     /// - a checkout's `HEAD` holds commits that no branch holds
     ///   ([`RemovalPlan::StrayCommits`]), and `allow.delete_unmerged` is not
     ///   set.
@@ -139,6 +141,17 @@ impl<B: Backend> Workspaces<B> {
     /// [`DISPOSABLE`]: crate::DISPOSABLE
     /// [`Store::read`]: crate::Store::read
     pub fn plan_removal(&self, name: &WorkspaceName, allow: Allow) -> Result<RemovalPlan, Error> {
+        self.plan_with(name, allow, false)
+    }
+
+    /// Plans as [`Workspaces::plan_removal`] does. `for_archive` is that of
+    /// [`Sorted`].
+    pub(super) fn plan_with(
+        &self,
+        name: &WorkspaceName,
+        allow: Allow,
+        for_archive: bool,
+    ) -> Result<RemovalPlan, Error> {
         let Some(workspace) = self.store.read(name)? else {
             return Ok(RemovalPlan::NotFound);
         };
@@ -154,7 +167,10 @@ impl<B: Backend> Workspaces<B> {
             Entry::Absent => Fate::Missing,
         };
         let mut checkouts = Vec::new();
-        let mut sorted = Sorted::default();
+        let mut sorted = Sorted {
+            for_archive,
+            ..Sorted::default()
+        };
         for checkout in &workspace.checkouts {
             if workspace.kind == WorkspaceKind::Clone {
                 match self.plan_clone(&workspace, checkout, allow, &mut sorted)? {
@@ -322,10 +338,9 @@ impl<B: Backend> Workspaces<B> {
     /// exists, and adds each to `sorted`: a change, a disposable path, a
     /// path that only the manifest makes disposable, or another ignored
     /// path. Unless `allow` permits discarding changes, it adds what git's
-    /// status does not show in the checkout too, as
-    /// [`sort_concealed`] does. It always adds the submodules whose commits
-    /// need leave of their own. It returns the checkout's
-    /// disposable paths, relative to it, without those of its submodules.
+    /// status does not show in the checkout too, as [`sort_concealed`] does. It
+    /// also adds the submodules whose commits need leave of their own. It returns
+    /// the checkout's disposable paths, relative to it, without its submodules'.
     pub(super) fn sort(
         &self,
         workspace: &Workspace,
@@ -333,10 +348,11 @@ impl<B: Backend> Workspaces<B> {
         allow: Allow,
         sorted: &mut Sorted,
     ) -> Result<Vec<String>, Error> {
+        let for_archive = sorted.for_archive;
         // Neither read writes anything, and the first failure is the status's.
         let (found, inside) = both(
             || self.backend.changes(&checkout.path),
-            || self.inside(checkout, allow),
+            || self.inside(checkout, allow, for_archive),
         );
         let read = found.and_then(|found| Ok((found, inside?)));
         let (found, (apart, concealed)) = match read {

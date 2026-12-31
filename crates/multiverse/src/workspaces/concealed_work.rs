@@ -6,11 +6,12 @@ use std::mem;
 
 use super::plan_removal::Sorted;
 use super::removal::count;
-use super::{Allow, Workspaces};
+use super::{Allow, RemovalPlan, Workspaces};
 use crate::archive::Unkeepable;
 use crate::backend::{Backend, Concealed, SubmoduleWork};
 use crate::disposable::DisposableSet;
 use crate::error::Error;
+use crate::name::WorkspaceName;
 use crate::record::Checkout;
 
 /// Returns `number` and the noun for that many, such as `1 commit`.
@@ -86,14 +87,31 @@ pub(super) fn sort_concealed(
 }
 
 impl<B: Backend> Workspaces<B> {
+    /// Plans the removal of the workspace `name` for an archive, allowing
+    /// everything. The plan does not look for the commits of a submodule that
+    /// [`Backend::unpushed_commits`] leaves out, because an archive refuses for
+    /// them by itself.
+    pub(crate) fn plan_for_archive(&self, name: &WorkspaceName) -> Result<RemovalPlan, Error> {
+        let allow = Allow {
+            discard_changes: true,
+            delete_unmerged: true,
+        };
+        self.plan_with(name, allow, true)
+    }
+
     /// Returns the submodules of `checkout` that hold commits which
     /// [`Backend::unpushed_commits`] leaves out and, unless `allow` permits
-    /// discarding changes, what git's status does not show in the checkout.
+    /// discarding changes, what git's status does not show in the checkout. It
+    /// reads neither when `for_archive` is set.
     pub(super) fn inside(
         &self,
         checkout: &Checkout,
         allow: Allow,
+        for_archive: bool,
     ) -> Result<(Vec<SubmoduleWork>, Option<Concealed>), Error> {
+        if for_archive {
+            return Ok((Vec::new(), None));
+        }
         if allow.discard_changes {
             let apart = self.backend.apart_commits(&checkout.path, &self.host)?;
             return Ok((apart, None));
