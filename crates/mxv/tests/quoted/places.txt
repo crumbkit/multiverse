@@ -929,6 +929,7 @@ mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
 mxv/src/archive.rs | words | 1 | rest.join(", ")
 mxv/src/archive/asking.rs | words | 1 | a_yes(&[does], "Archive it?")
+mxv/src/archive/asking.rs | words | 1 | and_list(&counts)
 mxv/src/archive/asking.rs | number | 1 | counted(self.ignored, "ignored file", "ignored files")
 mxv/src/archive/asking.rs | words | 1 | declared
 mxv/src/archive/asking.rs | words | 2 | folders
@@ -936,8 +937,8 @@ mxv/src/archive/asking.rs | words | 1 | heading
 mxv/src/archive/asking.rs | words | 1 | items.join("\n ")
 mxv/src/archive/asking.rs | words | 1 | lost
 mxv/src/archive/asking.rs | name | 3 | name
-mxv/src/archive/asking.rs | words | 2 | paths
 mxv/src/archive/asking.rs | words | 1 | text
+mxv/src/archive/asking.rs | number | 1 | things
 mxv/src/archive/asking.rs | words | 2 | volumes
 mxv/src/archive/asking.rs | words | 1 | volumes_clause(volumes)
 mxv/src/archive/delete.rs | words | 1 | failure

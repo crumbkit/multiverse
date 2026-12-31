@@ -40,7 +40,14 @@ pub(super) fn question(plan: &ArchivePlan, running: &[String], volumes: &[String
     let ignored = IgnoredRow::planned(plan);
     let facts = Facts {
         path: plan.removal.workspace.path.clone(),
-        lost: plan.lost.clone(),
+        // With `--force`, `lost` holds the declared paths too, which an archive
+        // could keep.
+        lost: plan
+            .lost
+            .iter()
+            .filter(|item| !plan.removal.manifest.contains(item))
+            .cloned()
+            .collect(),
         volumes: volumes.to_vec(),
         declared: plan.removal.manifest.clone(),
         warnings: plan.warnings.clone(),
@@ -61,7 +68,8 @@ pub(super) fn question(plan: &ArchivePlan, running: &[String], volumes: &[String
 struct Facts {
     /// The workspace's directory.
     path: PathBuf,
-    /// What the archive loses with `--force`.
+    /// What the archive loses with `--force` because no archive can keep it,
+    /// such as a paused merge or a repository that git does not track.
     lost: Vec<String>,
     /// The docker volumes that it deletes.
     volumes: Vec<String>,
@@ -105,9 +113,11 @@ impl Facts {
         for (heading, items) in groups.iter().filter(|(_, items)| !items.is_empty()) {
             text.push_str(&format!("\n{heading}\n  {}\n", items.join("\n  ")));
         }
-        let paths = declared_paths(self.declared.len())
-            .map_or_else(String::new, |paths| format!(" and deletes {paths}"));
-        let does = format!("archives the workspace {name}{paths}");
+        let mut does = format!("archives the workspace {name}");
+        let counts = self.deleted_in_short();
+        if !counts.is_empty() {
+            does.push_str(&format!(" and deletes {}", and_list(&counts)));
+        }
         format!("{text}\n{}", a_yes(&[does], "Archive it?"))
     }
 
@@ -133,6 +143,25 @@ impl Facts {
             ));
         }
         items
+    }
+
+    /// Returns how many things of each kind [`deleted`](Self::deleted) names,
+    /// for the last line, which stays on the screen below a long list.
+    fn deleted_in_short(&self) -> Vec<String> {
+        let mut counts = Vec::new();
+        if !self.lost.is_empty() {
+            let things = counted(self.lost.len(), "thing", "things");
+            counts.push(format!("{things} that the archive cannot keep"));
+        }
+        if !self.volumes.is_empty() {
+            counts.push(counted(
+                self.volumes.len(),
+                "docker volume with its data",
+                "docker volumes with their data",
+            ));
+        }
+        counts.extend(declared_paths(self.declared.len()));
+        counts
     }
 
     /// Returns what the archive keeps and a restore puts back.

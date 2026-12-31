@@ -4313,13 +4313,15 @@ Keeps, and `mxv restore triage` puts back
   2 ignored files of "app", in a private file that only you can read
 ```
 
-"Deletes for good" also names what `--force` loses. The warnings follow it in a
-group of their own, because most of them name something that a restore does not
-bring back as it was.
+"Deletes for good" also names what `--force` loses because no archive can keep
+it, such as a paused merge. The warnings follow it in a group of their own,
+because most of them name something that a restore does not bring back as it
+was.
 
 The question ends with what a yes does, such as "A yes archives the workspace
-triage and deletes 14 paths that only a mxv.toml declares disposable. Archive
-it?", so a long list never moves the name off the screen.
+triage and deletes 2 docker volumes with their data and 14 paths that only a
+mxv.toml declares disposable. Archive it?". That line counts everything under
+"Deletes for good", because a long list can move the group off the screen.
 The questions of `mxv remove NAME` and `mxv clean` end in the same way. That of
 `mxv clean` gives the number of workspaces when there are several, and does
 not count a path that the archive of a workspace keeps.
