@@ -215,13 +215,14 @@ type Address<'a> = &'a dyn Fn(&Path, &Path) -> String;
 fn a_remote_inside_the_workspace_does_not_hold_a_commit() {
     let absolute = |store: &Path, _: &Path| store.display().to_string();
     let file = |store: &Path, _: &Path| format!("file://{}", store.display());
+    let host = |store: &Path, _: &Path| format!("file://localhost{}", store.display());
     let relative = |_: &Path, _: &Path| "../../store.git".to_owned();
     let linked = |store: &Path, outside: &Path| {
         let link = outside.join("link.git");
         symlink(store, &link).unwrap();
         link.display().to_string()
     };
-    let addresses: [Address<'_>; 4] = [&absolute, &file, &relative, &linked];
+    let addresses: [Address<'_>; 5] = [&absolute, &file, &host, &relative, &linked];
     for address in addresses {
         let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
         let store = checkout.parent().unwrap().join("store.git");
@@ -463,4 +464,148 @@ fn a_submodule_is_named_by_its_folder_or_by_its_name_once_its_files_are_gone() {
         refused(&setup, FORCE),
         holder("shelf-of-books, whose files are gone")
     );
+}
+
+/// Makes the repository at `dir` a partial clone that lacks the object
+/// `lacking`, such as `HEAD`, and whose remote is a program that writes the
+/// file that this returns.
+fn made_partial(dir: &Path, lacking: &str) -> PathBuf {
+    let object = git(dir, &["rev-parse", lacking]);
+    let (folder, file) = object.trim().split_at(2);
+    fs::remove_file(dir.join(".git/objects").join(folder).join(file)).unwrap();
+    let (marker, program) = (dir.join(".git/ran"), dir.join(".git/program"));
+    write(&program, format!("#!/bin/sh\n: > '{}'\n", marker.display()));
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.uploadpack", program.to_str().unwrap()),
+    ] {
+        git(dir, &["config", key, value]);
+    }
+    marker
+}
+
+#[test]
+fn a_partial_clone_inside_a_checkout_is_read_without_contacting_its_remote() {
+    for kind in [WorkspaceKind::Clone, WorkspaceKind::Worktree] {
+        let (setup, checkout) = with_checkout(kind);
+        let library = cloned(&setup, &checkout.join("library"));
+        commit(&library);
+        let marker = made_partial(&library, "HEAD");
+        refused_as_unread(&setup, "library");
+        assert!(!marker.exists(), "git contacted the remote");
+    }
+}
+
+#[test]
+fn a_commit_whose_contents_a_partial_clone_lacks_counts_without_contacting_its_remote() {
+    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let library = cloned(&setup, &checkout.join("library"));
+    git(&library, &["switch", "--quiet", "--detach"]);
+    commit(&library);
+    let marker = made_partial(&library, "HEAD:book.txt");
+    assert_eq!(
+        refused(&setup, FORCE),
+        (1, vec!["HEAD of library".to_owned()])
+    );
+    assert!(!marker.exists(), "git contacted the remote");
+}
+
+#[test]
+fn a_bare_repository_counts_beside_the_repository_inside_it() {
+    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    git(&checkout, &["init", "--quiet", "--bare", "store.git"]);
+    let library = cloned(&setup, &setup.fixture.dir.path().join("elsewhere"));
+    let store = checkout.join("store.git");
+    let address = store.display().to_string();
+    git(&library, &["push", "--quiet", &address, "HEAD:main"]);
+    git(&checkout, &["init", "--quiet", "inner"]);
+    fs::rename(checkout.join("inner/.git"), store.join(".git")).unwrap();
+    refused_until_commits_may_go(&setup, &checkout, "refs/heads/main of store.git");
+}
+
+#[test]
+fn a_bare_repository_whose_head_is_a_link_counts() {
+    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    git(&checkout, &["init", "--quiet", "--bare", "store.git"]);
+    let library = cloned(&setup, &setup.fixture.dir.path().join("elsewhere"));
+    let store = checkout.join("store.git");
+    let address = store.display().to_string();
+    git(&library, &["push", "--quiet", &address, "HEAD:main"]);
+    fs::remove_file(store.join("HEAD")).unwrap();
+    symlink("refs/heads/main", store.join("HEAD")).unwrap();
+    refused_until_commits_may_go(&setup, &checkout, "refs/heads/main of store.git");
+}
+
+/// Makes the branch `other` of the repository at `dir`, with a commit that
+/// shares no history with `HEAD`, and returns `HEAD` and that commit.
+fn with_other_history(dir: &Path) -> [String; 2] {
+    let other = git(dir, &["commit-tree", "HEAD^{tree}", "-m", "Mine"]);
+    git(dir, &["branch", "other", other.trim()]);
+    let head = git(dir, &["rev-parse", "HEAD"]);
+    [head, other].map(|commit| commit.trim().to_owned())
+}
+
+#[test]
+fn a_commit_counts_when_a_graft_or_a_replacement_joins_it_to_a_pushed_one() {
+    for inside in [true, false] {
+        for file in [true, false] {
+            let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+            let (dir, of) = if inside {
+                (cloned(&setup, &checkout.join("library")), " of library")
+            } else {
+                (checkout, "")
+            };
+            let [head, other] = with_other_history(&dir);
+            if file {
+                write(dir.join(".git/info/grafts"), format!("{head} {other}\n"));
+            } else {
+                git(&dir, &["replace", "--graft", &head, &other]);
+            }
+            let (_, held) = refused(&setup, FORCE);
+            let named = format!("refs/heads/other{of}");
+            assert!(held.contains(&named), "{held:?}");
+        }
+    }
+}
+
+#[test]
+fn a_push_address_that_is_a_path_to_nothing_leaves_the_remote_outside_the_workspace() {
+    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let library = cloned(&setup, &checkout.join("library"));
+    git(
+        &library,
+        &["remote", "set-url", "--push", "origin", "no_push"],
+    );
+    write(library.join("new.txt"), "mine\n");
+    removed_with_force(&setup, &checkout);
+}
+
+#[test]
+fn a_worktree_that_lost_its_git_file_needs_leave_for_a_commit_in_its_submodule() {
+    for gone in [false, true] {
+        let (setup, checkout) = with_checkout(WorkspaceKind::Worktree);
+        let origin = setup.fixture.origin.to_str().unwrap();
+        let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+        let add = ["add", "--name", "shelf-of-books", origin, "library/shelf"];
+        git(&checkout, &[&local[..], &add].concat());
+        all_pushed(&checkout);
+        commit(&checkout.join("library/shelf"));
+        fs::remove_file(checkout.join(".git")).unwrap();
+        let of = if gone {
+            fs::remove_dir_all(checkout.join("library/shelf")).unwrap();
+            "shelf-of-books, whose files are gone"
+        } else {
+            "library/shelf"
+        };
+        let holder = format!("refs/heads/main of the submodule {of}");
+        assert_eq!(refused(&setup, FORCE), (1, vec![holder.clone()]));
+        let removal = removed(&setup, WORKSPACE, EVERYTHING);
+        assert_eq!(removal.checkouts[0].lost_commits(), 1);
+        let named = |warning: &String| warning.contains(&holder);
+        assert!(removal.warnings.iter().any(named), "{removal:?}");
+        assert!(!checkout.exists());
+    }
 }

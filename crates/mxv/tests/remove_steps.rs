@@ -749,3 +749,100 @@ fn a_repository_that_git_cannot_read_has_a_field_and_a_step_of_its_own() {
     short(&steps);
     assert!(repair(&steps[0]).contains("move"), "{steps:?}");
 }
+
+/// Adds the submodule `shelf` to the checkout of `setup`, pushes that, and
+/// returns a commit on the branch `fix` of the submodule that no remote holds.
+/// Its files are gone afterwards, and the checkout is clean.
+fn in_a_submodule_without_files(setup: &Setup) -> String {
+    let checkout = setup.checkout();
+    let origin = setup.root().join("origin.git");
+    let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    let add = ["add", origin.to_str().unwrap(), "shelf"];
+    git(&checkout, &[&local[..], &add].concat());
+    git(&checkout, &["commit", "--quiet", "-m", "Add the shelf"]);
+    let shelf = checkout.join("shelf");
+    git(&shelf, &["switch", "--quiet", "-c", "fix"]);
+    write(&shelf.join("book.txt"), "mine\n");
+    git(&shelf, &["add", "book.txt"]);
+    git(&shelf, &["commit", "--quiet", "-m", "Mine"]);
+    let commit = git(&shelf, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(&checkout, &["rm", "--quiet", "--force", "shelf"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Drop the shelf"]);
+    git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
+    assert!(!shelf.exists());
+    commit
+}
+
+#[test]
+fn a_commit_in_a_submodule_whose_files_are_gone_is_pushed_from_its_git_directory() {
+    let setup = Setup::new();
+    in_a_submodule_without_files(&setup);
+
+    let (_, steps) = refused_for_commits(&setup, REMOVE);
+
+    short(&steps);
+    let modules = setup.checkout().join(".git/modules/shelf");
+    let push = format!(
+        "`git -C {} --work-tree=. push origin fix`",
+        modules.display()
+    );
+    assert!(repair(&steps[0]).contains(&push), "{steps:?}");
+    run_git(&steps[0], "");
+    setup.done(REMOVE);
+    assert!(!setup.workspace().exists());
+}
+
+#[test]
+fn a_commit_without_a_branch_in_a_submodule_whose_files_are_gone_gets_one() {
+    let setup = Setup::new();
+    let commit = in_a_submodule_without_files(&setup);
+    let modules = setup.checkout().join(".git/modules/shelf");
+    write(&modules.join("HEAD"), &format!("{commit}\n"));
+    fs::remove_file(modules.join("refs/heads/fix")).unwrap();
+
+    let (_, steps) = refused_for_commits(&setup, REMOVE);
+
+    short(&steps);
+    run_git(&steps[0], "kept");
+    let kept = fs::read_to_string(modules.join("refs/heads/kept")).unwrap();
+    assert_eq!(kept.trim(), commit);
+}
+
+#[test]
+fn no_verb_contacts_the_remote_of_a_repository_inside_a_checkout() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let setup = Setup::new();
+    let (folder, commit) = untracked(&setup, "library");
+    let (first, rest) = commit.split_at(2);
+    fs::remove_file(folder.join(".git/objects").join(first).join(rest)).unwrap();
+    let (marker, program) = (setup.root().join("ran"), setup.root().join("program"));
+    write(
+        &program,
+        &format!("#!/bin/sh\n: > '{}'\n", marker.display()),
+    );
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.uploadpack", program.to_str().unwrap()),
+    ] {
+        git(&folder, &["config", key, value]);
+    }
+
+    let forced = ["remove", "triage", "--force", "--delete-unmerged"];
+    for args in [
+        &["remove", "triage", "--dry-run"][..],
+        &["archive", "--workspace", "triage", "--dry-run"],
+        &["archive", "--workspace", "triage", "--yes"],
+        &["status", "triage"],
+        &[&forced[..], &["--dry-run"]].concat(),
+    ] {
+        setup.output(args);
+        assert!(!marker.exists(), "{args:?}");
+    }
+    let (_, refusal) = setup.run(&["remove", "triage", "--force", "--yes"]);
+    assert_eq!(refusal["fields"]["unread_repository"], true, "{refusal}");
+    assert!(!marker.exists());
+}

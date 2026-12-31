@@ -1150,6 +1150,40 @@ fn a_clone_that_git_cannot_read_needs_leave_for_a_commit_in_a_repository_inside_
 }
 
 #[test]
+fn a_clone_that_git_cannot_read_needs_leave_for_a_commit_in_its_submodule() {
+    let setup = setup();
+    let path = stopped_add(&setup);
+    cloned_at(&setup, &path);
+    let origin = setup.web.origin.to_str().unwrap();
+    let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    git(&path, &[&local[..], &["add", origin, "sub"]].concat());
+    commit_on_draft(&path.join("sub"));
+    fs::rename(path.join(".git/HEAD"), path.join(".git/HEAD.aside")).unwrap();
+    let plan = |delete_unmerged| {
+        let allow = Allow {
+            discard_changes: true,
+            delete_unmerged,
+        };
+        setup
+            .workspaces
+            .plan_removal(&name("triage"), allow)
+            .unwrap()
+    };
+    let refused = plan(false);
+    let RemovalPlan::Unpushed { commits, held, .. } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!((*commits, held.len()), (1, 1));
+    assert_eq!((held[0].path.as_str(), held[0].gone), ("sub", false));
+    let allowed = plan(true);
+    let RemovalPlan::Ready(removal) = &allowed else {
+        panic!("{allowed:?}");
+    };
+    let named = |warning: &String| warning.contains("of the submodule sub");
+    assert!(removal.warnings.iter().any(named), "{removal:?}");
+}
+
+#[test]
 fn a_stash_entry_of_a_submodule_comes_before_the_changes_of_every_checkout() {
     let setup = setup();
     let workspace = created(&setup, "triage", &both(&setup));
