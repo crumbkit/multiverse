@@ -231,11 +231,18 @@ jobs:
         run: cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills
       # cargo-crumbkit writes the paragraph about `commands list` and `schemas
       # list` in the README and the skill. The step fails when either file holds
-      # another text between the markers.
+      # another text between the markers, or lacks a marker. cargo-crumbkit
+      # refuses a file without the end marker and accepts one without the start
+      # marker, so the step looks for the start marker itself.
       - name: generated paragraph
         run: |
-          cargo crumbkit tool-skill draft --bin mxv --check --skill crates/mxv/README.md
-          cargo crumbkit tool-skill draft --bin mxv --check --skill crates/mxv/skills/mxv/SKILL.md
+          for file in crates/mxv/README.md crates/mxv/skills/mxv/SKILL.md; do
+            if ! grep -qxF '<!-- crumbkit:generated lists -->' "$file"; then
+              echo "::error file=$file::$file lacks the line <!-- crumbkit:generated lists -->"
+              exit 1
+            fi
+            cargo crumbkit tool-skill draft --bin mxv --check --skill "$file"
+          done
 
   # The PostgreSQL tests of mxv against PostgreSQL 18, from the PostgreSQL
   # project's apt repository, because the multiverse job runs Ubuntu
