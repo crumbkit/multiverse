@@ -187,7 +187,10 @@ fn a_unit_that_listens_on_another_port_than_its_own_is_told_before_the_other_pro
         "{document}"
     );
     let steps = crate::driver::steps(&document);
-    assert_eq!(lines(&steps), ["retry", "retry"]);
+    assert_eq!(
+        lines(&steps),
+        ["retry", "retry", "mxv logs --workspace triage web"]
+    );
     assert!(repair(&steps[0]).contains("make web listen on the port that it receives"));
     let pid = std::process::id();
     assert!(

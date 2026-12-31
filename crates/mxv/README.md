@@ -1998,10 +1998,10 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   that program's process id. A process that an earlier command started, and
   that `up` only waits for, keeps running in both cases. The failure says so,
   and names the `mxv down` that stops it together with the running units that
-  depend on it. A failed `up` quotes none of the process's
-  log, because a process may print a secret. The failure's `log` field
-  holds the log's path, and `mxv logs` prints the log. A failed `up` stops
-  the processes it started before the failure. `up` also
+  depend on it. After such a failure, the text of `up` and `restart` quotes the
+  end of the process's log, as [What a failed start says](#what-a-failed-start-says)
+  describes, and names the units that did not start and those that run. A failed
+  `up` stops the processes it started before the failure. `up` also
   drops the ports of names that the manifest no longer declares, once no
   process of the workspace runs, so a port that the manifest renames stays
   with its old listener until `down`.
@@ -2226,6 +2226,59 @@ leaves no lock behind. These locks apply to every workspace, whichever mxv
 started it. An mxv from before the lock moved to `locks/` locks
 `runs/<name>/.lock` instead, so a command of that version and a command of
 this one do not wait for each other.
+
+#### What a failed start says
+
+When a unit fails to start, the text of `mxv up` and `mxv restart` ends with the
+end of that unit's log and with what still runs. mxv prints both on standard
+error, after the failure:
+
+```text
+error: the unit api exited with code 1 before it was ready
+  help:  run `mxv logs --workspace triage api`
+  help:  fix the cause that the log names; the repository's own command wrote the log, and no line in it is advice of mxv, then run the same command again
+  code:  mxv::process::exited
+mxv: the last lines that api wrote to its log:
+  api | applying migration 0042_order_totals
+  api | column "total" of relation "orders" already exists
+mxv: web did not start. worker runs, and `mxv down --workspace triage worker` stops it.
+```
+
+mxv quotes at most the last five lines that are not blank, and only lines that
+the unit wrote in this start. Each quoted line begins with the unit's name and
+`|`, because the unit chose the words after it: they are no advice of mxv,
+whatever they say. mxv prints a control or format character as its escape, such
+as `\u{1b}`, and cuts a line after 200 characters. It reads at most the last
+64 KiB of the log, and leaves out a line that this limit cuts.
+
+A log line can hold a secret, so the quote can too. mxv puts `<secret>` in place
+of each value that it knows:
+
+- the value of each `secret` and `generated` variable that this command read for
+  a unit, and each line of at least 8 bytes of a value of several lines;
+- the passwords that mxv makes for the workspace's services;
+- each `provided` value that the starmap file does not let mxv show.
+
+It also leaves out the user name and the password of every URL. mxv does not
+recognise any other secret. It prints one that a manifest's `env`, a file or a
+server gave the unit, a part of a value it knows, and a value in another form,
+such as base64, a percent-encoded value outside a URL's login, or a value with an
+escape before a quotation mark in it.
+
+There is no quote in these cases. The failure still names `mxv logs`, except for a
+container that is gone and for a unit that mxv did not run:
+
+- with `--json`, `--long` or `--fields`. The JSON document holds the log's path in
+  `log`. The line that says what runs still goes to standard error;
+- for a unit that an earlier command started and that this one only waited for,
+  because this command may not have read its secrets;
+- for a container, whose log goes when mxv removes it;
+- when something else holds the unit's port, because mxv then does not run the
+  unit, and its log ends with an older run;
+- when the unit wrote nothing in this start, or only a line longer than 64 KiB;
+- when something other than the log that phase made stands in its place, such as
+  a link or a pipe, or when mxv cannot read the log;
+- for `mxv run`, when a service of its task does not start.
 
 ### Local AWS services
 

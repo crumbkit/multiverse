@@ -112,11 +112,12 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             process,
             number,
             pid,
+            log,
             started_by,
             needed_by,
             ..
         } => left_running(
-            foreign_listener(process, *number, *pid),
+            foreign_listener((workspace, process), *number, *pid, log.is_some()),
             *started_by,
             workspace,
             (process, needed_by),
@@ -201,6 +202,13 @@ fn down_after<'a>(
     Recovery::after(format!("{repair}{CONTAINER_GOES}"), Then::Run(call))
 }
 
+/// Returns the `mxv logs` that prints the log of `process` of `workspace`.
+fn logs_call(workspace: &str, process: &str) -> Call {
+    Call::new(&["logs"])
+        .value("workspace", workspace)
+        .value("process", process)
+}
+
 /// Returns the steps of the unit `process` of `workspace`, which exited or
 /// was not ready. mxv removed a container that has no `log`, and docker
 /// deleted the log with it, so no command shows one. A Rustack built without
@@ -212,10 +220,7 @@ fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
         ))
         .into();
     }
-    let logs = Call::new(&["logs"])
-        .value("workspace", workspace)
-        .value("process", process);
-    let steps = Steps::from(Recovery::Run(logs));
+    let steps = Steps::from(Recovery::Run(logs_call(workspace, process)));
     let steps = if process == ServiceBackend::Rustack.app() {
         steps.or(retry_after("install a Rustack that has every service that mxv starts, `s3`, `sqs`, `kms`, `ses` and `sts`, with `cargo install --force rustack-cli`, when it runs Rustack and the log says that one is not compiled in"))
     } else {
@@ -258,9 +263,15 @@ fn left_running(
     ))
 }
 
-/// Returns the steps of the unit `process`, on whose port `number` another
-/// program listens: the process `pid`, when mxv may read it.
-fn foreign_listener(process: &str, number: u16, pid: Option<u32>) -> Steps {
+/// Returns the steps of the unit `process` of `workspace`, on whose port
+/// `number` another program listens: the process `pid`, when mxv may read it.
+/// `logged` says whether the unit has a log, which can say where it listens.
+fn foreign_listener(
+    (workspace, process): (&str, &str),
+    number: u16,
+    pid: Option<u32>,
+    logged: bool,
+) -> Steps {
     let holder = match pid {
         Some(pid) => format!(
             "look at the process {pid}, which listens on port {number}, with `ps -p {pid}`, and stop it when it is yours and nothing needs it"
@@ -271,10 +282,15 @@ fn foreign_listener(process: &str, number: u16, pid: Option<u32>) -> Steps {
             )
         }
     };
-    Steps::from(retry_after(format!(
+    let steps = Steps::from(retry_after(format!(
         "make {process} listen on the port that it receives, when it listens on another one"
     )))
-    .or(retry_after(holder))
+    .or(retry_after(holder));
+    if logged {
+        steps.or(Recovery::Run(logs_call(workspace, process)))
+    } else {
+        steps
+    }
 }
 
 /// Returns the step of the process group `pid` of `process`, which outlived

@@ -9,6 +9,25 @@ use phase::StartedBy;
 use super::{ProcessStatus, Unstoppable};
 use crate::phase_plan::secrets::SecretFailure;
 
+/// The most lines of a unit's log that a failed start quotes, its last ones.
+pub const QUOTED_LINES: usize = 5;
+
+/// What a start that failed leaves to say beside why it failed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FailedStart {
+    /// The last [`QUOTED_LINES`] lines, but for blank ones, that the process
+    /// wrote in this start. mxv hid in them each secret value that it gave a
+    /// unit, and the login of each URL. They are the process's own text, so a
+    /// caller escapes them and marks them as the process's before it prints
+    /// them. There are none for a process that an earlier operation started,
+    /// because `up` may not know its secrets, none for a container, and none
+    /// when the log cannot be read.
+    pub last_lines: Vec<String>,
+    /// The units that `up` did not reach, in phase's order.
+    pub not_started: Vec<String>,
+}
+
 /// The outcome of [`Runs::up`](crate::Runs::up).
 #[derive(Debug)]
 pub enum UpOutcome {
@@ -42,6 +61,8 @@ pub enum UpOutcome {
         /// process left behind. Empty when no group of the workspace lives,
         /// so a program outside the workspace holds the port.
         holders: Vec<String>,
+        /// What the start leaves to say beside why it failed.
+        failed: FailedStart,
     },
     /// A process exited before it was ready, or within the grace of a
     /// process without a readiness check.
@@ -56,6 +77,8 @@ pub enum UpOutcome {
         /// Its log file, or `None` for a container that phase runs, whose
         /// log comes from `docker logs`.
         log: Option<PathBuf>,
+        /// What the start leaves to say beside why it failed.
+        failed: FailedStart,
         /// Which operation started the process.
         started_by: StartedBy,
     },
@@ -74,6 +97,8 @@ pub enum UpOutcome {
         /// The process's log file, or `None` for a container that phase
         /// runs.
         log: Option<PathBuf>,
+        /// What the start leaves to say beside why it failed.
+        failed: FailedStart,
         /// Which operation started the process. `up` stopped one that it
         /// started, and one from an earlier operation keeps running.
         started_by: StartedBy,
@@ -110,6 +135,8 @@ pub enum UpOutcome {
         /// Its log file, or `None` for a container that phase runs, whose
         /// log comes from `docker logs`.
         log: Option<PathBuf>,
+        /// What the start leaves to say beside why it failed.
+        failed: FailedStart,
         /// Which operation started the process.
         started_by: StartedBy,
         /// The running units that depend on it, which a `mxv down` of it has

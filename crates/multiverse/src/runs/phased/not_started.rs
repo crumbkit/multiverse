@@ -6,15 +6,16 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 
-use phase::{AppName, AppOutcome, Report, StatusRow, WorkspaceId};
+use phase::{AppName, AppOutcome, AppReport, Report, StatusRow, WorkspaceId};
 
 use super::start_problem::Failed;
 use super::{errored, left};
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::MAIN;
+use crate::phase_plan::secrets::WithSecrets;
 use crate::record::Workspace;
-use crate::runs::{ProcessNote, ProcessStatus, Runs, UpOutcome};
+use crate::runs::{FailedStart, ProcessNote, ProcessStatus, QUOTED_LINES, Runs, UpOutcome};
 use crate::service::PROVISION_APP;
 
 impl Runs {
@@ -55,13 +56,15 @@ impl Runs {
     }
 
     /// Returns the outcome of the first app of `report` that failed to
-    /// start, or `None` when every app started or already ran.
+    /// start, or `None` when every app started or already ran. `environment`
+    /// holds the secret values that the outcome hides in the lines of its log.
     pub(super) fn failure(
         &self,
         workspace: &Workspace,
         manifest: &Manifest,
         id: &WorkspaceId,
         report: &Report,
+        environment: &WithSecrets<'_>,
     ) -> Result<Option<UpOutcome>, Error> {
         for app in &report.apps {
             let unit = app.app.as_str();
@@ -82,6 +85,12 @@ impl Runs {
                         problem,
                         started_by: *started_by,
                         log,
+                        failed: FailedStart {
+                            last_lines: self.last_lines(id, app, environment),
+                            not_started: not_started(report)
+                                .filter(|name| manifest.unit(name).is_some())
+                                .collect(),
+                        },
                         needed_by,
                     };
                     return Ok(Some(self.start_problem(workspace, manifest, failed)?));
@@ -114,12 +123,7 @@ impl Runs {
                     let rows = self.phase_rows(workspace, Some(manifest))?;
                     return Ok(Some(UpOutcome::Left {
                         unstoppable: left(unit, app, rows.get(unit)),
-                        not_started: report
-                            .apps
-                            .iter()
-                            .filter(|other| matches!(other.outcome, AppOutcome::NotStarted))
-                            .map(|other| other.app.as_str().to_owned())
-                            .collect(),
+                        not_started: not_started(report).collect(),
                     }));
                 }
                 AppOutcome::Started
@@ -135,6 +139,23 @@ impl Runs {
             }
         }
         Ok(None)
+    }
+
+    /// Returns the last [`QUOTED_LINES`] lines, but for blank ones, that the
+    /// host process of the app `failed` wrote in the start that failed, with each
+    /// secret that `environment` knows hidden. It returns none when they cannot
+    /// be read, and when this operation did not start the process: `up` may not
+    /// know the secrets of a unit that an earlier operation started.
+    fn last_lines(
+        &self,
+        id: &WorkspaceId,
+        failed: &AppReport,
+        environment: &WithSecrets<'_>,
+    ) -> Vec<String> {
+        self.phase
+            .log_of_failed_start(id, failed)
+            .map(|written| last_of(&environment.masks().hide(&written)))
+            .unwrap_or_default()
     }
 
     /// Returns the log file that phase's keeper gives the host process
@@ -160,3 +181,28 @@ impl Runs {
         )
     }
 }
+
+/// Returns the names of the apps of `report` that `up` did not reach, in order.
+fn not_started(report: &Report) -> impl Iterator<Item = String> {
+    report
+        .apps
+        .iter()
+        .filter(|app| matches!(app.outcome, AppOutcome::NotStarted))
+        .map(|app| app.app.as_str().to_owned())
+}
+
+/// Returns the last [`QUOTED_LINES`] lines of `text` that are not blank.
+fn last_of(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = text
+        .lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(QUOTED_LINES)
+        .map(str::to_owned)
+        .collect();
+    lines.reverse();
+    lines
+}
+
+#[cfg(test)]
+mod tests;

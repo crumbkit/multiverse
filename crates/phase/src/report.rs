@@ -43,6 +43,12 @@ pub struct AppReport {
     /// whose listener it could not find. JSON leaves out an empty list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<Note>,
+    /// How many bytes the log of the process that failed held when this
+    /// operation started that process, for
+    /// [`Phase::log_of_failed_start`](crate::Phase::log_of_failed_start).
+    /// JSON leaves it out.
+    #[serde(skip)]
+    pub(crate) log_start: Option<u64>,
 }
 
 impl AppReport {
@@ -53,6 +59,7 @@ impl AppReport {
             app,
             outcome,
             notes: Vec::new(),
+            log_start: None,
         }
     }
 

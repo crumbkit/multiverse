@@ -29,6 +29,15 @@ workspace may need to act on.
   variables and the sandbox state print with `--long`. `mxv status` gives the
   `mxv logs` command for each unit that exited with a problem. `--json` stays
   the same.
+- When a unit fails to start, the text of `mxv up` and `mxv restart` quotes up to
+  five of the last lines that the unit wrote to its log in this start, and says
+  which units did not start and which run. mxv hides the secret values that it
+  gave the units, and cannot recognise any other secret. `--json` holds no quote.
+  The failure `mxv::process::foreign_listener` also names `mxv logs`.
+  - multiverse: `FailedStart` and `QUOTED_LINES` are new, and
+    `UpOutcome::Exited`, `NotReady`, `ForeignListener` and `PortTaken` hold a
+    `FailedStart` in `failed`.
+  - mxv-phase: `Phase::log_of_failed_start` is new.
 - mxv builds on starmap 0.5.0 and deadband 0.7.1. Its commands, its `--json`
   documents, its 1Password prompts and its wait for a place from deadband stay
   the same.

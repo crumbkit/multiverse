@@ -4,11 +4,13 @@ use std::path::PathBuf;
 
 use crumbkit::Run;
 use multiverse::{
-    BuildsPassed, Manifest, SyncMode, UNLOCK_WAIT, UpOutcome, Workspace, WorkspaceLock,
+    BuildsPassed, Error, FailedStart, Manifest, SyncMode, UNLOCK_WAIT, UpOutcome, Workspace,
+    WorkspaceLock,
 };
 
 use super::building::{Building, Built, Interrupted};
 use super::down::stop_every;
+use super::ending::{self, Failed};
 use super::grant_question::ask_first;
 use super::manifest::{required_manifest, start_warnings};
 use super::started::{Starter, not_started};
@@ -101,7 +103,10 @@ pub(crate) fn up(
         &args.on.processes,
         Starter::Up,
     );
-    let rows = match building.started(started)? {
+    let rows = match building
+        .started(started)
+        .inspect_err(|_| ending::failed(&context, served))?
+    {
         Ok(rows) => rows,
         Err(interrupted) => return Ok(Err(interrupted)),
     };
@@ -126,7 +131,7 @@ pub(super) fn start(
 ) -> Result<Rows, crumbkit::Error> {
     let workspace = context.workspace.name.to_string();
     let mut earlier = Vec::new();
-    let outcome = context.runs.up(
+    let mut outcome = context.runs.up(
         passed,
         &context.store,
         &mut context.workspace,
@@ -140,6 +145,7 @@ pub(super) fn start(
         .map(|note| note.message().to_owned())
         .collect();
     crate::warn(&messages);
+    context.failed = failed_unit(&mut outcome);
     match outcome.map_err(MxvFailure::from)? {
         UpOutcome::Up(mut statuses) => {
             by.keep_own_of(&mut statuses);
@@ -183,6 +189,7 @@ pub(super) fn start(
             port,
             number,
             holders,
+            failed: _,
         } => Err(RunFailure::PortTaken {
             workspace,
             process,
@@ -196,6 +203,7 @@ pub(super) fn start(
             code,
             signal,
             log,
+            failed: _,
             started_by,
         } => Err(RunFailure::Exited {
             workspace,
@@ -212,6 +220,7 @@ pub(super) fn start(
             number,
             pid,
             log,
+            failed: _,
             started_by,
             needed_by,
         } => Err(RunFailure::ForeignListener {
@@ -245,6 +254,7 @@ pub(super) fn start(
             waited,
             timeout,
             log,
+            failed: _,
             started_by,
             needed_by,
         } => Err(RunFailure::NotReady {
@@ -258,6 +268,34 @@ pub(super) fn start(
         }
         .into()),
     }
+}
+
+/// Takes from `outcome` the unit whose start failed and what its start leaves
+/// to say, or returns `None` when no unit failed to start.
+fn failed_unit(outcome: &mut Result<UpOutcome, Error>) -> Option<Failed> {
+    let (unit, start) = match outcome {
+        Ok(
+            UpOutcome::Exited {
+                process, failed, ..
+            }
+            | UpOutcome::ForeignListener {
+                process, failed, ..
+            }
+            | UpOutcome::NotReady {
+                process, failed, ..
+            }
+            | UpOutcome::PortTaken {
+                process, failed, ..
+            },
+        ) => (process, std::mem::take(failed)),
+        Ok(UpOutcome::DetachedListener { process, .. })
+        | Err(Error::ProcessUnstartable { process, .. }) => (process, FailedStart::default()),
+        Ok(_) | Err(_) => return None,
+    };
+    Some(Failed {
+        unit: unit.clone(),
+        start,
+    })
 }
 
 /// Stops the processes that `args` names, or every process, and starts
@@ -301,7 +339,10 @@ pub(crate) fn restart(
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let replaced = replace(&mut context, &lock, passed, &manifest, &args.on.processes);
-    let rows = match building.started(replaced)? {
+    let rows = match building
+        .started(replaced)
+        .inspect_err(|_| ending::failed(&context, served))?
+    {
         Ok(rows) => rows,
         Err(interrupted) => return Ok(Err(interrupted)),
     };

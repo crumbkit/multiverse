@@ -287,7 +287,7 @@ fn another_program_on_the_port_of_a_process_from_a_cut_off_start_leaves_it_runni
 fn an_exit_during_the_wait_for_a_process_from_a_cut_off_start_names_no_signal_and_status_shows_the_code()
  {
     let setup = Setup::new(&api(
-        "sleep 3; exit 7",
+        "echo working; sleep 3; exit 7",
         "ready = { log = \"^ready$\", timeout_seconds = 20 }",
     ));
     let pid = setup.cut_off(&["up", "-w", NAME], "api");
@@ -305,6 +305,12 @@ fn an_exit_during_the_wait_for_a_process_from_a_cut_off_start_names_no_signal_an
     );
     assert!(!shown.contains("signal"), "{shown}");
     assert!(shown.contains("`mxv status --workspace triage`"), "{shown}");
+    // This command may not know the secrets of a start that it did not make.
+    assert!(!shown.contains("working"), "{shown}");
+    assert!(
+        shown.contains("`mxv logs --workspace triage api`"),
+        "{shown}"
+    );
     assert_eq!(row["state"], "exited", "{row}");
     assert_eq!(row["code"], 7, "{row}");
     assert!(!runs(pid));

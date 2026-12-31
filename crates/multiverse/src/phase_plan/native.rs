@@ -31,7 +31,9 @@ use super::{
 };
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostServer};
+use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
+use crate::service::native::postgres::SUPERUSER;
 use crate::service::native::{redis, smtp};
 use crate::service::{Backend, Extension, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
@@ -213,6 +215,17 @@ fn binary(
             server.floor(),
         )),
     }
+}
+
+/// Returns the workspace's secret and the admin's password that derives from
+/// it, or none before the secret is written.
+pub(super) fn own_secrets(inputs: &Inputs<'_>) -> Vec<Redacted> {
+    inputs
+        .native
+        .secret
+        .iter()
+        .flat_map(|secret| [secret.hex(), secret.password(SUPERUSER)])
+        .collect()
 }
 
 /// Returns the input that holds the fingerprint of the workspace's secret,

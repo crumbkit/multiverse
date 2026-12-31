@@ -251,7 +251,8 @@ impl Runs {
                 message: "up was cancelled, so phase stopped what it had started".to_owned(),
             }))
         } else {
-            self.failure(workspace, manifest, &id, &report).transpose()
+            self.failure(workspace, manifest, &id, &report, &environment)
+                .transpose()
         };
         if let Some(failed) = failed {
             earlier.extend(planned.into_values().flatten());

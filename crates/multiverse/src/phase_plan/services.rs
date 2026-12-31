@@ -111,6 +111,7 @@ pub(crate) fn build_services(
     // apps of the services.
     let environment = super::ManifestEnvironment {
         values,
+        hidden: super::native::own_secrets(inputs),
         ..super::ManifestEnvironment::default()
     };
     let built = super::finish(

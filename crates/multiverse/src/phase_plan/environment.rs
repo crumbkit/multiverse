@@ -56,6 +56,11 @@ pub(crate) struct ManifestEnvironment {
     /// as the `compared` module returns them. An app that this map lacks
     /// compares none.
     pub(super) compared: BTreeMap<AppName, Vec<(String, Redacted)>>,
+    /// Each value that mxv knows to be secret, of any app: the workspace's
+    /// service secret, the passwords that derive from it, and each provided
+    /// value that starmap holds as a secret. mxv masks them in the lines that
+    /// it quotes from a unit's log.
+    pub(crate) hidden: Vec<Redacted>,
 }
 
 impl EnvironmentSource for ManifestEnvironment {

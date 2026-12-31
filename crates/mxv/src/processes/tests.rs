@@ -166,6 +166,7 @@ impl Place {
             restart: false,
             now: false,
             text: false,
+            failed: None,
             approvals: multiverse::Approvals::none(),
         }
     }
@@ -638,6 +639,7 @@ fn context_of_up(runs: Runs, store: Store, workspace: Workspace) -> Context {
         restart: false,
         now: false,
         text: false,
+        failed: None,
         approvals: multiverse::Approvals::none(),
     }
 }
