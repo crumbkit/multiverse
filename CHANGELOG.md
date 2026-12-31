@@ -21,6 +21,9 @@ workspace may need to act on.
   keep a merged workspace because git could not read from its origin. mxv fetches
   once more when another git command moved the same branch meanwhile, and names
   that cause when the second fetch fails too.
+- `mxv archive --dry-run` and `mxv remove --dry-run` no longer fail with git's
+  `cannot lock ref` when another mxv command reads the same workspace at the same
+  time and origin has moved since the last read.
 
 ## [0.31.0] - 2026-12-31
 

@@ -13,8 +13,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use super::contact::moved_a_reference;
 use super::shared_names::{Held, delete_each, gone_beside_another, listed, share_a_file};
-use super::{LOCAL_DEADLINE, run_ok, run_with_input};
+use super::{LOCAL_DEADLINE, run, run_with_input};
 use crate::backend::RefHolder;
 use crate::error::Error;
 use crate::host::Host;
@@ -79,27 +80,40 @@ fn delete_gone_copies(checkout: &Path, origin: &str, held: &[Held]) -> Result<bo
 /// Copies each reference of `mirror` into the namespace `origin` of
 /// `checkout` under its own name, and removes the copies of references that
 /// the mirror no longer holds.
+///
+/// Another mxv command can copy into the same clone at the same time, and git
+/// then refuses to move a reference that the other copy has moved. Only for
+/// that answer the copy runs once more. It reads the mirror again and does all
+/// of its work again, so a copy that succeeds the second time leaves what one
+/// that succeeds the first time leaves.
 fn copy_by_name(checkout: &Path, origin: &str, mirror: &Path) -> Result<(), Error> {
     let heads = format!("+refs/heads/*:{origin}heads/*");
     let tags = format!("+refs/tags/*:{origin}tags/*");
-    run_ok(
-        checkout,
-        [
-            OsStr::new("fetch"),
-            OsStr::new("--quiet"),
-            OsStr::new("--no-tags"),
-            OsStr::new("--prune"),
-            OsStr::new("--no-auto-gc"),
-            OsStr::new("--no-write-fetch-head"),
-            OsStr::new("--no-recurse-submodules"),
-            mirror.as_os_str(),
-            OsStr::new(&heads),
-            OsStr::new(&tags),
-        ],
-        "fetch from mirror",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
+    let operation = "fetch from mirror";
+    let copy = || {
+        run(
+            checkout,
+            [
+                OsStr::new("fetch"),
+                OsStr::new("--quiet"),
+                OsStr::new("--no-tags"),
+                OsStr::new("--prune"),
+                OsStr::new("--no-auto-gc"),
+                OsStr::new("--no-write-fetch-head"),
+                OsStr::new("--no-recurse-submodules"),
+                mirror.as_os_str(),
+                OsStr::new(&heads),
+                OsStr::new(&tags),
+            ],
+            operation,
+            LOCAL_DEADLINE,
+        )
+    };
+    let mut copied = copy()?;
+    if moved_a_reference(&copied) {
+        copied = copy()?;
+    }
+    copied.ok(operation, checkout).map(drop)
 }
 
 /// Gives the namespace `origin` of `checkout` a copy named after each object

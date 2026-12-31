@@ -1,12 +1,20 @@
 //! The tests of a clone's copies of its mirror's heads and tags.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests read the log that a program of git writes"
+)]
+
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 use tempfile::TempDir;
 
 use super::copy_mirror_refs;
+use crate::error::Error;
 use crate::git::shared_names::listed;
+use crate::git::ssh::with_env;
 use crate::git::unpushed::unpushed_commits;
 use crate::host::Host;
 use crate::testing::{git, write};
@@ -284,4 +292,103 @@ fn a_mirror_that_lost_names_before_a_fetch_counts_no_commit_too_few() {
     let [_, b, c] = setup.commits.clone();
     assert_eq!(unpushed(), [own, c, b]);
     git(&clone, &["fsck", "--connectivity-only"]);
+}
+
+/// Counts the unpushed commits of the clone of `setup` while other commands
+/// copy the same references, and returns the count with how many copies of mxv
+/// another one overtook.
+///
+/// git runs the program below after a copy has read where the clone's
+/// references are and before it moves them, so the other copy moves them first.
+/// The mirror's `main` then goes to the next commit of `moves`. A copy that
+/// comes after the last of `moves` is alone.
+fn counted_beside_others(setup: &Setup, moves: &[usize]) -> (Result<Vec<String>, Error>, usize) {
+    let root = setup.dir.path();
+    let (program, log) = (root.join("beside"), root.join("log"));
+    write(&log, "");
+    let moves: Vec<&str> = moves
+        .iter()
+        .map(|commit| setup.commits[*commit].as_str())
+        .collect();
+    write(
+        &program,
+        format!(
+            r#"#!/bin/sh
+[ -z "$BESIDE" ] || exit 0
+unset GIT_DIR
+export BESIDE=1
+set -- {moves}
+shift "$(wc -l < '{log}')"
+[ $# -gt 0 ] || exit 0
+echo overtaken >> '{log}'
+git -C '{clone}' fetch --quiet --no-tags --prune '{mirror}' \
+  '+refs/heads/*:refs/mxv/origin/heads/*' '+refs/tags/*:refs/mxv/origin/tags/*' > /dev/null 2>&1
+git --git-dir='{mirror}' update-ref refs/heads/main "$1"
+"#,
+            moves = moves.join(" "),
+            log = log.display(),
+            clone = setup.clone().display(),
+            mirror = setup.mirror().display(),
+        ),
+    );
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let config = root.join("person.gitconfig");
+    write(
+        &config,
+        format!("[core]\n\talternateRefsCommand = {}\n", program.display()),
+    );
+    let config = config.display().to_string();
+    let counted = with_env(
+        &[
+            ("GIT_CONFIG_GLOBAL", config.as_str()),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+        || unpushed_commits(&setup.clone(), &Host::mxv()),
+    );
+    let overtaken = fs::read_to_string(&log).unwrap().lines().count();
+    (counted, overtaken)
+}
+
+/// Returns a setup whose clone is at the commit B and has a copy of the
+/// mirror's `main` at A, while that `main` has moved on to C, which holds B.
+fn behind_the_mirror() -> Setup {
+    let setup = Setup::new();
+    git(
+        &setup.clone(),
+        &["checkout", "--quiet", "--detach", &setup.commits[1]],
+    );
+    setup.copied();
+    setup.hold(&[("heads/main", 2)]);
+    setup
+}
+
+#[test]
+fn a_copy_succeeds_when_another_copy_moves_the_same_reference_meanwhile() {
+    let setup = behind_the_mirror();
+    // The mirror stays at C.
+    let (counted, overtaken) = counted_beside_others(&setup, &[2]);
+    assert_eq!((counted.unwrap(), overtaken), (Vec::new(), 1));
+    setup.copied();
+}
+
+#[test]
+fn a_second_copy_counts_a_commit_that_the_mirror_lost_after_the_first() {
+    let setup = behind_the_mirror();
+    // The other copy finds B in the mirror, which then goes back to A.
+    let (counted, overtaken) = counted_beside_others(&setup, &[0]);
+    assert_eq!(
+        (counted.unwrap(), overtaken),
+        (vec![setup.commits[1].clone()], 1)
+    );
+    let alone = unpushed_commits(&setup.clone(), &Host::mxv()).unwrap();
+    assert_eq!(alone, [setup.commits[1].clone()]);
+}
+
+#[test]
+fn a_copy_that_another_copy_overtakes_twice_fails_and_counts_nothing() {
+    let setup = behind_the_mirror();
+    let (counted, overtaken) = counted_beside_others(&setup, &[1, 0, 2, 1]);
+    let failed = counted.unwrap_err().to_string();
+    assert!(failed.contains("but expected"), "{failed}");
+    assert_eq!(overtaken, 2);
 }
