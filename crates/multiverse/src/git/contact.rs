@@ -53,8 +53,10 @@ const CAUSES: [(Cause, &[&str]); 13] = [
         &["references that only differ in casing"],
     ),
     // git writes "error: cannot lock ref '<name>': is at <commit> but
-    // expected <commit>". Only git's own line counts, because a second fetch
-    // follows from it, and ssh, a server or a hook can write such words too.
+    // expected <commit>". The whole line has to be there, because a second
+    // fetch follows from it and other programs write such words too. The line
+    // is no proof that git wrote it. A wrong match costs one more fetch from
+    // the same place, and the result of that fetch counts.
     (
         Cause::Moved,
         &["error: cannot lock ref '…': is at …but expected"],

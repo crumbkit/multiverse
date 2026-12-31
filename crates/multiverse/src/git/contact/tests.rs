@@ -95,7 +95,7 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
 }
 
 #[test]
-fn only_gits_own_line_about_a_reference_says_that_it_moved() {
+fn only_the_whole_line_about_a_reference_says_that_it_moved() {
     let moved =
         "error: cannot lock ref 'refs/remotes/origin/main': is at 5e1c309d but expected 557db03d";
     assert!(failed(moved).found_a_moved_reference());
