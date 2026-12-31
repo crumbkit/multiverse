@@ -683,7 +683,9 @@ fn with_program(dir: &Path, then: &str) -> (PathBuf, String) {
 fn a_signed_commit_of_a_repository_inside_a_checkout_counts_without_a_check_of_its_signature() {
     let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
     let library = cloned(&setup, &checkout.join("library"));
-    let signs = "echo '[GNUPG:] SIG_CREATED ' >&2\n\
+    // It reads the whole commit, because git fails when it cannot write it all.
+    let signs = "cat > /dev/null\n\
+                 echo '[GNUPG:] SIG_CREATED ' >&2\n\
                  echo '-----BEGIN PGP SIGNATURE-----'\n\
                  echo '-----END PGP SIGNATURE-----'\n";
     let (marker, program) = with_program(&library, signs);
