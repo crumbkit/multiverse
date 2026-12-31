@@ -149,6 +149,7 @@ fn every_held(count: usize) -> Vec<Held> {
     let _ = |held: Held| match held {
         Held::StoppedRestore
         | Held::Commits(_)
+        | Held::PushedCommits(_)
         | Held::UncommittedWork
         | Held::Stashes(_)
         | Held::Branches(_)
@@ -161,6 +162,7 @@ fn every_held(count: usize) -> Vec<Held> {
     vec![
         Held::StoppedRestore,
         Held::Commits(count),
+        Held::PushedCommits(count),
         Held::UncommittedWork,
         Held::Stashes(count),
         Held::Branches(count),
@@ -216,6 +218,18 @@ fn a_kept_archive_says_what_it_holds_in_the_approved_words() {
     assert_eq!(
         kept(vec![Held::Commits(1), Held::Stashes(2), Held::LooseFiles]),
         "archived 52d ago, but it holds 1 commit, 2 stashes and loose files from the workspace's folder that exist only on this machine; do not delete it unless you no longer need any of them"
+    );
+    assert_eq!(
+        kept(vec![Held::PushedCommits(3)]),
+        "archived 52d ago, but it holds 3 commits that mxv's own copy of origin does not hold, so this archive can hold the last copy; mxv updates that copy for the next workspace of the repository; do not delete the archive unless you no longer need those commits"
+    );
+    assert_eq!(
+        kept(vec![
+            Held::Commits(1),
+            Held::PushedCommits(2),
+            Held::Stashes(2)
+        ]),
+        "archived 52d ago, but it holds 1 commit and 2 stashes that exist only on this machine, and 2 commits that mxv's own copy of origin does not hold, so this archive can hold the last copy; do not delete it unless you no longer need any of them"
     );
     let never = |held| Expires::never(words::never(&Unexpired::Holds(held))).to_string();
     assert_eq!(

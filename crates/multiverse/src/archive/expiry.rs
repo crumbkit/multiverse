@@ -5,7 +5,7 @@
 //! does not compile until someone decides whether it protects the archive.
 
 use crate::archive::{Archive, ArchivedCheckout, Kept};
-use crate::backend::KnowsOrigin;
+use crate::backend::{KnowsOrigin, RefHolder};
 use crate::error::Error;
 
 /// Something that an archive holds and that mxv knows no other copy of, or
@@ -19,6 +19,12 @@ pub enum Held {
     /// recorded as local, those of `HEAD`, and those that no reference of the
     /// workspace reached.
     Commits(usize),
+    /// This many commits of `HEAD` that the mirror lacks, and that the clone's
+    /// references named as held by `origin` when the workspace was archived.
+    /// The mirror may not have fetched them yet, `origin` may have lost them,
+    /// or a push to another URL set those references, so the archive can hold
+    /// the last copy.
+    PushedCommits(usize),
     /// Uncommitted work.
     UncommittedWork,
     /// This many stash entries.
@@ -42,8 +48,10 @@ pub enum Held {
 /// The counts of what the checkouts of an archive hold.
 #[derive(Default)]
 struct Counts {
-    /// The commits.
+    /// The commits, without those of `pushed`.
     commits: usize,
+    /// The commits of [`Held::PushedCommits`].
+    pushed: usize,
     /// Whether a checkout had uncommitted work.
     uncommitted: bool,
     /// The stash entries.
@@ -100,6 +108,7 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
     }
     let Counts {
         commits,
+        pushed,
         uncommitted,
         stashes,
         branches,
@@ -109,6 +118,7 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
     Ok([
         (restoring.is_some(), Held::StoppedRestore),
         (commits > 0, Held::Commits(commits)),
+        (pushed > 0, Held::PushedCommits(pushed)),
         (uncommitted, Held::UncommittedWork),
         (stashes > 0, Held::Stashes(stashes)),
         (branches > 0, Held::Branches(branches)),
@@ -160,10 +170,26 @@ fn count<B: KnowsOrigin>(
     commits.extend(orphans.iter().cloned());
     let unheld = backend.unheld(holder, &commits)?;
     if !unheld.is_empty() || !local_only.is_empty() {
-        counts.commits += backend
+        let all = backend
             .count_unheld(holder, &commits)?
             .max(unheld.len())
             .max(local_only.len());
+        // The two counts add up to `all`, so the split changes no decision.
+        // The split itself is an estimate: a pushed commit below a detached
+        // one counts as local, and so can one side of a merge. The mirror can
+        // change between the two counts, so the second one counts at most
+        // `all`, and each commit of `local_only` stays local.
+        // A push from a worktree updates the references that answer for
+        // `origin`, so they lack a pushed commit only once `origin` lost it.
+        let pushed = match holder {
+            RefHolder::Mirror(_) => backend
+                .count_unheld(holder, std::slice::from_ref(commit))?
+                .min(all)
+                .saturating_sub(local_only.len()),
+            RefHolder::Repository(_) => 0,
+        };
+        counts.commits += all.saturating_sub(pushed);
+        counts.pushed += pushed;
     }
     counts.uncommitted |= wip.is_some();
     counts.stashes += stashes.len();

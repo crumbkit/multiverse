@@ -21,6 +21,13 @@ workspace may need to act on.
   keep a merged workspace because git could not read from its origin. mxv fetches
   once more when another git command moved the same branch meanwhile, and names
   that cause when the second fetch fails too.
+- `mxv clean --expire` and `mxv list --archived` no longer say that a commit exists
+  only on this machine when the clone knew at the archive that the commit was
+  pushed. They say that mxv's own copy of origin does not hold it. Tags, other
+  branches and archives of worktrees keep the old words, and mxv keeps the same
+  archives as before.
+  - multiverse: `Held::PushedCommits` is new, and `Held::Commits` no longer counts
+    these commits.
 
 ## [0.31.0] - 2026-12-31
 
