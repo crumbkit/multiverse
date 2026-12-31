@@ -27,7 +27,7 @@ multiverse/src/archive/admit/refusal.rs | item | 1 | entry
 multiverse/src/archive/admit/refusal.rs | item | 1 | first_few(held)
 multiverse/src/archive/admit/refusal.rs | words | 2 | flag
 multiverse/src/archive/admit/refusal.rs | number | 1 | most
-multiverse/src/archive/admit/refusal.rs | item | 7 | path
+multiverse/src/archive/admit/refusal.rs | item | 8 | path
 multiverse/src/archive/admit/refusal.rs | item | 1 | self.folder
 multiverse/src/archive/admit/refusal.rs | item | 1 | submodule
 multiverse/src/archive/admit/refusal.rs | words | 2 | what
