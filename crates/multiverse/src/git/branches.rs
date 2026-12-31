@@ -8,6 +8,9 @@ use super::{LOCAL_DEADLINE, Reads, run, run_ok, settings, trimmed};
 use crate::error::Error;
 use crate::repo_url::{GitRemote, RepoUrl};
 
+#[cfg(test)]
+mod tests;
+
 pub(super) fn fetch(repository: &Path) -> Result<(), Error> {
     let operation = "fetch origin";
     // The merged check needs only origin's refs, and a submodule's
@@ -16,15 +19,25 @@ pub(super) fn fetch(repository: &Path) -> Result<(), Error> {
     // `settings` describes.
     let proxy =
         settings::proxy(repository).map_err(|unknown| unknown.error(operation, repository))?;
-    let Err(failed) = contact(
-        |dir: &Path, args: [&str; 4], operation, deadline| {
-            proxy.run(dir, args, operation, deadline)
-        },
-        repository,
-        ["fetch", "--quiet", "--no-recurse-submodules", "origin"],
-        operation,
-    )?
-    else {
+    let fetch = || {
+        contact(
+            |dir: &Path, args: [&str; 4], operation, deadline| {
+                proxy.run(dir, args, operation, deadline)
+            },
+            repository,
+            ["fetch", "--quiet", "--no-recurse-submodules", "origin"],
+            operation,
+        )
+    };
+    let mut fetched = fetch()?;
+    // Another sweep, an editor or a person can fetch in the same clone at
+    // the same time. git then refuses to move a reference that the other
+    // fetch has moved. A second fetch finds the reference where the origin
+    // has it. A lock would not stop a fetch that mxv did not start.
+    if matches!(&fetched, Err(failed) if failed.found_a_moved_reference()) {
+        fetched = fetch()?;
+    }
+    let Err(failed) = fetched else {
         return Ok(());
     };
     // The URL is read only after a failure, so a fetch that succeeds

@@ -35,6 +35,10 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
             "git found a lock file held by another git command or left behind; when `pgrep -l git` lists no other git command, remove the file ending in .lock below the directory that the error names",
         ),
         (
+            "error: cannot lock ref 'refs/remotes/origin/main': is at 5e1c309dae7f45e0f39b1bf3ac3cd9db12e7d689 but expected 557db03de997c86a4a028e1ebd3a1ceb225be238",
+            "git found its copy of a branch of example.invalid at another commit than it expected; either another git command fetched at the same time, and the next fetch works, or two branches of example.invalid have names that differ only in letter case, which the file system of this repository cannot keep apart",
+        ),
+        (
             "fatal: unable to access 'https://example.invalid/a/': Could not resolve host: example.invalid",
             "git could not find example.invalid by its name",
         ),

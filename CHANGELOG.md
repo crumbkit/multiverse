@@ -15,6 +15,13 @@ workspace may need to act on.
 - The mxv skill says what `mxv commands list` and `mxv schemas list` print. Run
   `mxv skills install` after the upgrade.
 
+### Fixed
+
+- Two sweeps that run at the same time, such as those of two `mxv new`, no longer
+  keep a merged workspace because git could not read from its origin. mxv fetches
+  once more when another git command moved the same branch meanwhile, and names
+  that cause when the second fetch fails too.
+
 ## [0.31.0] - 2026-12-31
 
 ### Changed
