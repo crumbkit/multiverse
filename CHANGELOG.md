@@ -7,6 +7,20 @@ workspace may need to act on.
 
 ### Changed
 
+- When a unit fails to start, the text of `mxv up` and `mxv restart` quotes up to
+  five of the last lines that the unit wrote to its log in this start, and says
+  which units did not start or were stopped again, and which run. mxv hides the
+  secret values that it gave the units, and cannot recognise any other secret.
+  `--json` holds no quote. The failure `mxv::process::foreign_listener` names
+  `mxv logs` first.
+  - multiverse: `Runs::up` takes a `Beside`, which holds the notes that it took
+    before and a `FailedStart` for the start that failed.
+  - mxv-phase: `Phase::log_of_failed_start` is new.
+
+## [0.30.0] - 2026-12-31
+
+### Changed
+
 - The default text tables of mxv leave out a column that is empty in every row,
   such as `PORTS` when no workspace has a port. `--json` and `--fields` still
   hold it.
@@ -29,15 +43,20 @@ workspace may need to act on.
   variables and the sandbox state print with `--long`. `mxv status` gives the
   `mxv logs` command for each unit that exited with a problem. `--json` stays
   the same.
-- When a unit fails to start, the text of `mxv up` and `mxv restart` quotes up to
-  five of the last lines that the unit wrote to its log in this start, and says
-  which units did not start or were stopped again, and which run. mxv hides the
-  secret values that it gave the units, and cannot recognise any other secret.
-  `--json` holds no quote. The failure `mxv::process::foreign_listener` names
-  `mxv logs` first.
-  - multiverse: `Runs::up` takes a `Beside`, which holds the notes that it took
-    before and a `FailedStart` for the start that failed.
-  - mxv-phase: `Phase::log_of_failed_start` is new.
+- `mxv remove` refuses for work that `git status` does not show, as
+  `mxv archive` does: submodule changes and stashes wherever the submodule's
+  repository lies, edits that the index hides, and paused operations. Commits
+  that origin does not hold, in any reference, linked worktree or submodule,
+  need `--delete-unmerged`, also with `--force`, and the message names the first
+  ten with what holds each. A submodule that git cannot read needs
+  `--force --delete-unmerged`.
+  - multiverse: `Backend` now requires the new trait `SkipsSubmodules`,
+    `ListsCheckouts` needs the new method `linked_worktrees`, which returns the
+    new `LinkedWorktree`, and `FindsRewritten` needs `apart_commits` and
+    `held_commits`. `Hidden` and `UnkeptKind::Hidden` have the new fields `at`
+    and `submodule`, `SubmoduleWork` has `apart` and `dir`, and
+    `RemovalPlan::Unpushed` has `held`, `worktrees` and `unread`.
+    `Concealed::module_referenced` is gone.
 - mxv builds on starmap 0.5.0 and deadband 0.7.1. Its commands, its `--json`
   documents, its 1Password prompts and its wait for a place from deadband stay
   the same.
