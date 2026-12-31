@@ -3,9 +3,11 @@
 
 use std::path::Path;
 
-use super::plan_removal::Sorted;
-use super::{Entry, Workspaces};
+use super::concealed_work::sort_concealed;
+use super::sorted::{Inside, Sorted};
+use super::{Allow, Entry, Workspaces};
 use crate::backend::Backend;
+use crate::disposable::DisposableSet;
 use crate::error::Error;
 use crate::printable::each_in_quotes;
 use crate::record::{Checkout, Workspace};
@@ -32,7 +34,9 @@ pub(super) enum Leftover {
 impl<B: Backend> Workspaces<B> {
     /// Returns what work the clone of `checkout`, a checkout of
     /// `workspace`, holds that deleting it would lose, in a sentence, or
-    /// `None` when it holds none: a stash, a commit that origin lacks, and,
+    /// `None` when it holds none: a stash, a commit that origin lacks, also
+    /// in a submodule wherever its git directory lies, work
+    /// that git's status does not show, such as a stash of a submodule, and,
     /// when `tree` is set, an uncommitted change, an untracked path, or an
     /// ignored path outside the checkout's disposable set, such as `.env`,
     /// as `mxv remove` counts them. A clone whose work mxv cannot read
@@ -60,12 +64,35 @@ impl<B: Backend> Workspaces<B> {
                 unpushed.len()
             ));
         }
-        if !tree {
-            return None;
-        }
         let mut sorted = Sorted::default();
-        if self.sort(workspace, checkout, &mut sorted).is_err() {
+        let read = if tree {
+            self.sort(workspace, checkout, Allow::default(), &mut sorted)
+        } else {
+            let concealed = self.backend.concealed(&checkout.path, &self.host);
+            concealed.map(|found| {
+                let (found, apart) = sort_concealed(checkout, &DisposableSet::built_in(), found);
+                sorted = found;
+                Inside {
+                    disposable: Vec::new(),
+                    apart,
+                    unread: false,
+                }
+            })
+        };
+        let Ok(Inside {
+            disposable: _,
+            apart,
+            unread: false,
+        }) = read
+        else {
             return unknown();
+        };
+        if !apart.is_empty() {
+            let paths: Vec<String> = apart.into_iter().map(|work| work.path).collect();
+            return Some(format!(
+                "the clone holds commits that origin does not in its submodules: {}",
+                each_in_quotes(&paths, ", ")
+            ));
         }
         if !sorted.changes.is_empty() {
             return Some(format!(
@@ -107,8 +134,8 @@ impl<B: Backend> Workspaces<B> {
     /// name of such a branch too. A removal starts nothing and gives `None`.
     /// Any other clone of its own is debris only when
     /// it holds no work, as [`Workspaces::work_in`] finds it; a clone that
-    /// holds nothing but `.git` never checked out a file, so only its
-    /// stashes and commits count. Resuming therefore never deletes work
+    /// holds nothing but `.git` never checked out a file, so only what its
+    /// git directory holds counts. Resuming therefore never deletes work
     /// that someone did in the directory after the run stopped. Anything
     /// else is kept.
     pub(super) fn leftover(

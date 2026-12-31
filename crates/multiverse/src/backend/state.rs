@@ -25,6 +25,32 @@ pub struct SubmoduleWork {
     pub stashes: Vec<String>,
     /// Each of its commits that no remote branch holds.
     pub commits: Vec<String>,
+    /// Whether [`Backend::unpushed_commits`](super::Backend::unpushed_commits)
+    /// of the checkout leaves out those commits, because the submodule's git
+    /// directory does not lie below `.git/modules`.
+    pub apart: bool,
+    /// A directory in which git answers for the submodule: its folder, or its
+    /// git directory when its files are gone.
+    pub dir: PathBuf,
+}
+
+impl SubmoduleWork {
+    /// Reports whether it holds commits that
+    /// [`Backend::unpushed_commits`](super::Backend::unpushed_commits) leaves
+    /// out.
+    pub(crate) fn holds_apart(&self) -> bool {
+        self.apart && !self.commits.is_empty()
+    }
+}
+
+/// A worktree made from a clone, which needs the clone's git directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LinkedWorktree {
+    /// Its directory.
+    pub path: String,
+    /// The commit of its `HEAD`, or `None` when git names none.
+    pub head: Option<String>,
 }
 
 /// A git operation that can stand paused in a checkout, whose state its git
@@ -59,16 +85,22 @@ pub struct Paused {
     pub operation: Operation,
 }
 
-/// A file that the index hides from `git status` and whose content differs
-/// from the index.
+/// A file or a submodule that the index hides from `git status` and that
+/// differs from the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Hidden {
-    /// The file, relative to the checkout.
+    /// The directory whose index marks the file, relative to the checkout:
+    /// empty for the checkout itself, or a submodule's path with `/` after it.
+    pub at: String,
+    /// The file, relative to `at`.
     pub path: String,
     /// Whether the file is marked skip-worktree. Otherwise it is marked
     /// assume-unchanged.
     pub skip_worktree: bool,
+    /// Whether the path is a submodule, which has another commit checked out
+    /// than the index names.
+    pub submodule: bool,
 }
 
 /// What `git status` does not show about a checkout.
@@ -78,8 +110,8 @@ pub struct Concealed {
     /// Each repository inside the checkout that git does not track, which
     /// `git add` would store as a commit id without its files.
     pub nested: Vec<String>,
-    /// Each file marked skip-worktree or assume-unchanged that differs from
-    /// the index.
+    /// Each file of the checkout or of an initialised submodule that is marked
+    /// skip-worktree or assume-unchanged and differs from the index.
     pub hidden: Vec<Hidden>,
     /// Each initialised submodule, parents before the submodules inside
     /// them.
@@ -87,12 +119,6 @@ pub struct Concealed {
     /// Each file below the checkout that no listing of git accounts for,
     /// such as a file in a submodule directory that is not initialised.
     pub unlisted: Vec<String>,
-    /// Each commit of a submodule's git directory that only a reference
-    /// outside the branches, tags, notes and remote branches keeps, with
-    /// the reference, such as `<commit> (refs/backup/x)`. The checkout's
-    /// own such commits are what [`Backend::orphans`](super::Backend::orphans) returns, which an
-    /// archive keeps.
-    pub module_referenced: Vec<String>,
     /// Each git operation that stands paused.
     pub paused: Vec<Paused>,
     /// The stashes and commits of each git directory of a submodule whose

@@ -3719,8 +3719,9 @@ a run is killed partway, running the same `mxv add` again resumes it: it
 clones again in place of a partial clone, keeps a clone that reached the
 checkout's branch, and refuses with `mxv::checkout::resume_blocked`
 when the directory holds work: a stash, a commit that origin lacks, an
-uncommitted change or untracked path, or an ignored path outside its
-disposable set, such as `.env`. Any other `mxv add` to that workspace,
+uncommitted change or untracked path, work that `git status` does not show,
+as [Removing a workspace](#removing-a-workspace) lists it, or an ignored path
+outside its disposable set, such as `.env`. Any other `mxv add` to that workspace,
 and `up`, `restart`, `ports reset`, `clean` and `cd` of the unfinished
 checkout, fail with `mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
 the unfinished checkout. That step names the checkout's branch with
@@ -3927,6 +3928,31 @@ is never followed. It refuses, and changes nothing, in these cases:
   `mxv::docker::unavailable` and changes nothing.
 - A checkout has uncommitted changes or untracked files. The refusal is
   `mxv::workspace::dirty`, and `--force` discards the changes.
+- A checkout holds work that `git status` does not show in it. The refusal is
+  `mxv::workspace::dirty` too, its `changes` name each item, and `--force`
+  deletes them. The message names the first ten items, those that `git status`
+  does not show before the others and the stash entries of submodules before
+  everything else, and says how many more there are. mxv looks for the same work
+  before `mxv archive`:
+  - a changed or untracked file in a submodule, also in a submodule of a
+    submodule, whatever `ignore` in `.gitmodules`, `diff.ignoreSubmodules` or
+    `status.showUntrackedFiles` tells git to hide. Build output that the
+    submodule does not ignore counts too. Plain `git status` can show nothing
+    then, and `git status --ignore-submodules=none` shows the submodule;
+  - a stash entry of a submodule, also after `git submodule deinit` took the
+    submodule's files;
+  - an edit of a file that git's index marks skip-worktree or
+    assume-unchanged, in the checkout or in a submodule, anything but a file in
+    such a file's place, and a submodule with such a mark that has another
+    commit checked out than the index names;
+  - a file that no listing of git accounts for, such as one in the folder of a
+    submodule that is not initialised. A socket and a named pipe hold no work
+    and stop neither command;
+  - a rebase, merge, cherry-pick, revert or bisect that stands paused.
+
+  An ignored file of a submodule is sorted as the next item says, by its path
+  from the checkout, so a submodule with only a `node_modules/` does not stop
+  the removal.
 - A checkout holds ignored files outside the disposable set, such as
   `.env`. The refusal is `mxv::workspace::ignored_files`, which lists the
   paths, and `--force` deletes them. The disposable set is each directory
@@ -3961,21 +3987,41 @@ is never followed. It refuses, and changes nothing, in these cases:
   heads and tags hold it, and a
   refusal names the age of the mirror's last fetch, so a person can tell
   how old that view of `origin` is. The count includes the commits of the clone's `HEAD`,
-  branches, tags and notes, and the commits made on a detached `HEAD` that
-  nothing else holds, such as a commit made there before switching back to
-  the branch, which git warns about when `HEAD` leaves it. A commit counts
+  its branches, tags, notes and every other reference, such as `refs/backup/x`,
+  the `HEAD` of each linked worktree that was made from the clone, and the
+  commits made on a detached `HEAD` that nothing else holds, such as a commit made there before switching back to
+  the branch, which git warns about when `HEAD` leaves it. The references that
+  copy what a remote holds add nothing to the count: remote branches, mxv's
+  copies of the mirror's heads and tags in `refs/mxv/origin`, `refs/prefetch`,
+  and a pull request that was fetched into `refs/pull` or `refs/merge-requests`.
+  A commit that `mxv restore` keeps in `refs/mxv/kept` counts. The refusal names
+  the first ten commits, each with a reference that holds it, and each linked
+  worktree that has such a commit checked out. A removal that goes ahead warns
+  that each linked worktree stops working, except one whose directory is
+  already gone. A commit counts
   as detached when only the reflog of `HEAD` holds it, and the reflog of no
   local branch does. A commit that was rewritten or undone on a branch,
   such as by `git rebase`, `git commit --amend` or `git reset`, stays in the
   branch's reflog, was given up on purpose, and does not count. A detached
   commit whose patch matches a commit that the origin or a local branch
   holds, such as one that was cherry-picked onto the branch, does not count
-  either. A tag counts as pushed only while a remote branch holds its commit. Each submodule that the
-  clone has initialised, whose git directory git keeps below
-  `.git/modules`, is counted the same way, because its commits
-  are deleted with the clone. The refusal is
+  either. A tag counts as pushed only while a remote branch holds its commit. Each submodule is
+  counted the same way, wherever its git directory lies in the checkout and also
+  after `git submodule deinit`, because its commits are deleted with the clone.
+  The commits in a submodule of a worktree are refused in the same way. `--force`
+  alone deletes none of these commits. A clone with a submodule that git cannot read is
+  refused under `--force` in the same way, because mxv cannot tell which commits
+  the submodule holds. The refusal is
   `mxv::checkout::unpushed_commits`, and `--delete-unmerged` deletes the
-  commits with the clone.
+  commits with the checkout. A dry run, the question and the result then name the
+  commits of a submodule whose git directory lies outside the clone's
+  `.git/modules`, or that belongs to a worktree, in a warning. In the JSON
+  document of the refusal, `commits` is the number of commits, and 0 when only a
+  submodule that git cannot read stops the removal. `worktrees` lists the linked
+  worktrees that have such a commit checked out, and `unread_submodule` is `true`
+  when git cannot read a submodule. Each of these two is left out when it does
+  not apply. `fetched_ago` is the age of the mirror's last fetch, and is left out
+  when mxv knows of none.
 - A clone holds stash entries. The refusal is `mxv::checkout::stashes`, and
   `--force` deletes them with the clone. The prompt says how many stash
   entries the removal deletes.
@@ -4014,17 +4060,26 @@ A worktree's branch with commits that are not on its base stays, and the result 
 `--delete-unmerged` deletes it and reports `deleted_unmerged`. When the
 base that the record names is gone, mxv cannot count the commits, so it
 treats the branch as unmerged and reports `unmerged_commits` as null. `--force`
-never deletes an unmerged branch. The merge check reads the base as the
+alone never deletes such a branch. The merge check reads the base as the
 repository last fetched it, so a branch that was merged by squashing reads as
 unmerged and is kept.
 
-No refusal finds three kinds of work, which a removal deletes with the
-checkout: an edit of a file that git's index marks skip-worktree or
-assume-unchanged, and a stash entry or an ignored file inside a submodule. A
-removal also deletes the workspace manifest, which a person may have written,
-the service data, and the secrets that mxv saved for the workspace in the
-login Keychain. The dry run, the question and each step that repeats a removal
-name them.
+With `--force`, mxv does not look for work that `git status` does not show, and
+deletes it with the checkout. With `--delete-unmerged` too, it removes a
+checkout with a submodule that git cannot read, such as one whose `.git` file
+names a missing directory, and a warning says so. The dry run, the question and each step of a
+removal with `--force` name the kinds of such work. A removal also deletes the
+workspace manifest, which a person may have written, the service data, and the
+secrets that mxv saved for the workspace in the login Keychain. The dry run,
+the question and each step that repeats a removal name them.
+
+mxv runs git for the directory of the checkout alone. A variable of your
+environment that ties git to one repository, such as `GIT_DIR`,
+`GIT_WORK_TREE` or `GIT_INDEX_FILE`, which git sets for a hook, or
+`GIT_ATTR_SOURCE`, does not reach
+the git commands that mxv runs for its own work. The settings of `git -c`,
+`GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, do. Those commands ask no file
+system monitor (`core.fsmonitor`) which files changed, and read them all.
 
 When uncommitted changes, ignored files, commits that origin lacks or stash
 entries stop a removal, and `mxv archive` would keep all of them without a
@@ -4361,7 +4416,8 @@ only the listed items. These refuse:
   store that repository as a commit id without its files.
 - An initialised submodule holds changes, ignored files outside the built-in
   disposable set, stashes or commits that no remote holds.
-- A file marked skip-worktree or assume-unchanged differs from git's index,
+- A file marked skip-worktree or assume-unchanged, in the checkout or in a
+  submodule, differs from git's index,
   which `git status` does not show.
 - A checkout holds a file that no listing of git accounts for, such as a file
   in a submodule directory that is not initialised. mxv walks the checkout and

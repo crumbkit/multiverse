@@ -117,3 +117,24 @@ pub(crate) fn each<T: Sync, R: Send, E: Send>(
     // Only an item after a failure has no result, so the failure comes first.
     results.into_iter().flatten().flatten().collect()
 }
+
+/// Runs `read` with each of `items`, as many at the same time as [`both`]
+/// finds free threads for, and returns the results in the order of `items`.
+/// When several fail, it returns the failure of the first one in that order.
+/// Unlike [`each`], it adds no threads beside those of [`both`], so it can run
+/// inside another overlap, at any depth.
+pub(crate) fn each_inside<T: Sync, R: Send, E: Send>(
+    items: &[T],
+    read: &(impl Fn(&T) -> Result<R, E> + Sync),
+) -> Result<Vec<R>, E> {
+    if items.len() < 2 {
+        return items.iter().map(read).collect();
+    }
+    // This thread keeps the larger part and splits it at once, so the items get
+    // the free threads before the overlaps inside the first item do.
+    let (first, second) = items.split_at(items.len().div_ceil(2));
+    let (first, second) = both(|| each_inside(first, read), || each_inside(second, read));
+    let mut results = first?;
+    results.extend(second?);
+    Ok(results)
+}

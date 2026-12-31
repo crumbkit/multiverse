@@ -53,6 +53,7 @@ pub use codes::{
 };
 pub(crate) use recovery::GIT;
 pub(crate) use removal::{RemoveFlags, volumes_kept};
+pub(crate) use texts::Unpushed;
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line
@@ -203,13 +204,8 @@ pub(crate) enum MxvFailure {
         name: String,
         /// The clone's directory.
         path: PathBuf,
-        /// The number of commits that deleting the clone would lose.
-        commits: u32,
-        /// How long ago the clone's mirror last fetched from origin. The
-        /// count compares against the heads and tags that the mirror held
-        /// then, and against the clone's own remote branches. `None` when
-        /// the mirror has never fetched.
-        fetched_ago: Option<crumbkit::Age>,
+        /// What deleting the clone would lose.
+        work: Box<Unpushed>,
         /// What the caller gave.
         flags: RemoveFlags,
         /// The test output that the offered `mxv archive` deletes; `None` offers none.

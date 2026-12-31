@@ -1,17 +1,18 @@
 //! What `git status` does not show about a checkout, and the size of the
-//! files of its uncommitted work. `mxv archive` deletes the checkout, so it
-//! reads all of this first.
+//! files of its uncommitted work. `mxv archive` and `mxv remove` delete the
+//! checkout, so they read what git does not show first.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
+use super::modules::git_dirs;
+use super::unpushed::unpushed_in;
 use super::{
-    CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, lines, module_dirs, run,
-    run_keeping, run_ok, trimmed,
+    CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, module_dirs, run, run_keeping,
+    run_ok, trimmed,
 };
-use crate::backend::{Backend, Concealed, LargeFile, Operation, Paused, SubmoduleWork};
+use crate::backend::{Backend, Concealed, LargeFile, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
 use crate::overlap::both;
@@ -19,19 +20,18 @@ use crate::overlap::both;
 mod clone_state;
 mod index;
 mod rewritten;
+mod submodules;
 mod unchanged;
 
-pub(super) use clone_state::{CLONE_OPTIONS, local_names, worktree_names};
+pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
 pub(super) use index::nested;
-use index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
+use index::{GITLINK, index, is_absent};
 pub(super) use rewritten::rewritten;
-
-/// The most levels of nested submodules that mxv reads.
-const MOST_SUBMODULE_DEPTH: usize = 8;
+use submodules::{Found, Reading, read_checkout, read_commits};
 
 /// Returns the absolute path of the git directory of the checkout at `dir`,
-/// which holds the state of a paused operation and the submodules' git
-/// directories.
+/// without symbolic links. It holds the state of a paused operation and the
+/// submodules' git directories.
 fn git_dir(dir: &Path) -> Result<PathBuf, Error> {
     let printed = run_ok(
         dir,
@@ -39,156 +39,50 @@ fn git_dir(dir: &Path) -> Result<PathBuf, Error> {
         "rev-parse",
         LOCAL_DEADLINE,
     )?;
-    Ok(PathBuf::from(trimmed(&printed)))
+    canonical(Path::new(&trimmed(&printed)))
 }
 
-/// The operation that each file or directory of a git directory says
-/// stands paused. A cherry-pick or a revert of one commit writes its own
-/// file beside `sequencer`, so the sequence counts only without one.
-const PAUSED: [(&str, Operation); 7] = [
-    ("rebase-merge", Operation::Rebase),
-    ("rebase-apply", Operation::Rebase),
-    ("MERGE_HEAD", Operation::Merge),
-    ("CHERRY_PICK_HEAD", Operation::CherryPick),
-    ("REVERT_HEAD", Operation::Revert),
-    ("sequencer", Operation::Sequence),
-    ("BISECT_LOG", Operation::Bisect),
-];
-
-/// Returns the operations that stand paused in the git directory `dir`,
-/// each once.
-fn paused_in(dir: &Path) -> Vec<Operation> {
-    let mut found: Vec<Operation> = Vec::new();
-    for (marker, operation) in PAUSED {
-        if fs::symlink_metadata(dir.join(marker)).is_ok() && !found.contains(&operation) {
-            found.push(operation);
-        }
-    }
-    let single = found.contains(&Operation::CherryPick) || found.contains(&Operation::Revert);
-    if single {
-        found.retain(|operation| *operation != Operation::Sequence);
-    }
-    found
+/// Returns `path`, which exists, without symbolic links.
+fn canonical(path: &Path) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|source| Error::Inaccessible {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
-/// What the walk over a checkout and its submodules found.
-#[derive(Default)]
-struct Found {
-    /// The work of each initialised submodule.
-    submodules: Vec<SubmoduleWork>,
-    /// Each file that git does not account for.
-    unlisted: Vec<String>,
-    /// Each paused operation.
-    paused: Vec<Paused>,
-    /// The git directory of the checkout and of each initialised submodule.
-    dirs: BTreeSet<PathBuf>,
-}
-
-/// What git answers about one checkout or submodule, for the walk over its
-/// files.
-struct Answers {
-    /// The git directory. git answers it once for each reading of the
-    /// checkout, because a person can move it while the question of an archive
-    /// is open.
-    dir: PathBuf,
-    /// Each entry of the index.
-    entries: Vec<IndexEntry>,
-    /// Each name that git accounts for.
-    listed: HashSet<String>,
-}
-
-impl Answers {
-    /// Asks git about the checkout at `checkout`.
-    fn of(checkout: &Path) -> Result<Self, Error> {
-        let entries = index(checkout)?;
-        let (dir, listed) = both(|| git_dir(checkout), || accounted(checkout, &entries));
-        Ok(Self {
-            dir: dir?,
-            listed: listed?,
-            entries,
-        })
-    }
-}
-
-/// Adds to `found` what the checkout at `checkout`, for which git gave
-/// `answers`, does not show, and the work of each initialised submodule
-/// and of the submodules inside it. `prefix` is the checkout's path below
-/// the top checkout. Past [`MOST_SUBMODULE_DEPTH`] levels mxv reads no
-/// further submodule, so the walk reports every file below one as unlisted.
-fn read_checkout(
-    checkout: &Path,
-    answers: &Answers,
-    prefix: &str,
-    depth: usize,
-    found: &mut Found,
-    host: &Host,
-) -> Result<(), Error> {
-    let Answers {
-        dir,
-        entries,
-        listed,
-    } = answers;
-    found
-        .paused
-        .extend(paused_in(dir).into_iter().map(|operation| Paused {
-            at: prefix.to_owned(),
-            operation,
-        }));
-    found.dirs.insert(dir.clone());
-    let initialised: BTreeSet<String> = entries
-        .iter()
-        .filter(|entry| entry.mode == GITLINK && depth <= MOST_SUBMODULE_DEPTH)
-        .filter(|entry| fs::symlink_metadata(checkout.join(&entry.path).join(".git")).is_ok())
-        .map(|entry| entry.path.clone())
-        .collect();
-    let mut unlisted = Vec::new();
-    walk(checkout, checkout, listed, &initialised, &mut unlisted)?;
-    found
-        .unlisted
-        .extend(unlisted.into_iter().map(|path| format!("{prefix}{path}")));
-    for submodule in &initialised {
-        let dir = checkout.join(submodule);
-        let path = format!("{prefix}{submodule}");
-        found.submodules.push(SubmoduleWork {
-            path: path.clone(),
-            changes: Git.changes(&dir)?,
-            stashes: Git.stashes(&dir)?,
-            commits: Git.unpushed_commits(&dir, host)?,
-        });
-        read_checkout(
-            &dir,
-            &Answers::of(&dir)?,
-            &format!("{path}/"),
-            depth + 1,
-            found,
-            host,
-        )?;
-    }
-    Ok(())
-}
-
-/// Returns the stashes and commits of each git directory below `top`, the
-/// git directory of a checkout, that `read` does not name. Git keeps a
-/// submodule's git directory after `git submodule deinit` takes its files.
+/// Returns the stashes and commits of each git directory of a submodule below
+/// one of `entered`, the git directories of the checkout at `checkout` and of
+/// its submodules, that is not one of them. Git keeps a submodule's git
+/// directory after `git submodule deinit` takes its files. `top` is the
+/// checkout's own git directory.
 fn orphaned(
+    checkout: &Path,
     top: &Path,
-    read: &BTreeSet<PathBuf>,
-    host: &Host,
+    entered: &BTreeSet<PathBuf>,
+    reading: &Reading<'_>,
 ) -> Result<Vec<SubmoduleWork>, Error> {
-    let modules = top.join("modules");
-    let mut found = Vec::new();
-    for dir in module_dirs(&modules)? {
-        if read.contains(&dir) {
-            continue;
+    let mut left = BTreeSet::new();
+    for dir in entered {
+        for module in module_dirs(&dir.join("modules"))? {
+            let module = canonical(&module)?;
+            if !entered.contains(&module) {
+                left.insert(module);
+            }
         }
+    }
+    let (modules, root) = (top.join("modules"), canonical(checkout)?);
+    let mut found = Vec::new();
+    for dir in left {
+        let name = dir
+            .strip_prefix(&modules)
+            .or_else(|_| dir.strip_prefix(&root))
+            .unwrap_or(&dir);
         let work = SubmoduleWork {
-            path: dir
-                .strip_prefix(&modules)
-                .unwrap_or(&dir)
-                .to_string_lossy()
-                .into_owned(),
+            path: name.to_string_lossy().into_owned(),
             stashes: Git.stashes(&dir)?,
-            commits: Git.unpushed_commits(&dir, host)?,
+            commits: unpushed_in(&dir, reading.host)?,
+            apart: !reading.counted.contains(&dir),
+            dir,
             ..SubmoduleWork::default()
         };
         if !work.stashes.is_empty() || !work.commits.is_empty() {
@@ -198,69 +92,50 @@ fn orphaned(
     Ok(found)
 }
 
-/// Returns each commit in the git directory `dir` that only a reference
-/// outside the branches, tags, notes and remote branches keeps, each with
-/// that reference, leaving out what `HEAD` reaches, which the pin keeps. A
-/// stash has its own report, and mxv's own references copy what `origin`
-/// holds. `refs/prefetch` holds git's copies of remote branches.
-fn kept_by_other_references(dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
-    let own = format!("--exclude={}*", host.ref_namespace());
-    let origin = super::origin_refs(host);
-    let listed = run_ok(
-        dir,
-        [
-            "log",
-            "--no-show-signature",
-            "--source",
-            "--format=%H (%S)",
-            "--exclude=refs/heads/*",
-            "--exclude=refs/tags/*",
-            "--exclude=refs/notes/*",
-            "--exclude=refs/remotes/*",
-            "--exclude=refs/prefetch/*",
-            &own,
-            "--exclude=refs/stash",
-            "--all",
-            "--not",
-            "HEAD",
-            "--branches",
-            "--tags",
-            "--glob=refs/notes/*",
-            "--remotes=origin",
-            &origin,
-            "--",
-        ],
-        "log",
-        LOCAL_DEADLINE,
-    )?;
-    Ok(lines(&listed))
+/// Returns what the reading of the checkout at `checkout` needs to know.
+fn reading<'a>(checkout: &Path, host: &'a Host) -> Result<Reading<'a>, Error> {
+    let counted: Result<BTreeSet<PathBuf>, Error> = git_dirs(checkout)?
+        .iter()
+        .map(|dir| canonical(dir))
+        .collect();
+    Ok(Reading {
+        host,
+        counted: counted?,
+    })
+}
+
+/// Returns each submodule of the checkout at `checkout` that holds commits
+/// which no remote branch holds and which the count of the checkout leaves out,
+/// as [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
+/// describes. It writes nothing.
+pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Vec<SubmoduleWork>, Error> {
+    let top = git_dir(checkout)?;
+    let reading = reading(checkout, host)?;
+    let mut found = Found::default();
+    read_commits(checkout, &top, "", 0, &reading, &mut found)?;
+    let orphaned = orphaned(checkout, &top, &found.dirs, &reading)?;
+    found.submodules.extend(orphaned);
+    found.submodules.retain(SubmoduleWork::holds_apart);
+    Ok(found.submodules)
 }
 
 /// Returns what `git status` does not show about the checkout at
-/// `checkout`.
+/// `checkout`. It writes nothing.
 pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
-    // The reads that overlap write nothing.
-    let (answers, nested) = both(|| Answers::of(checkout), || nested(checkout));
-    let answers = answers?;
-    let top = &answers.dir;
-    let mut found = Found::default();
-    read_checkout(checkout, &answers, "", 0, &mut found, host)?;
-    // The checkout's own other references are read by `orphans`, whose
-    // commits the archive keeps, and a worktree's stay in its repository.
-    // A submodule's commits live in its own git directory, which the
-    // archive deletes with the checkout and cannot pin.
-    let mut module_referenced = Vec::new();
-    for dir in module_dirs(&top.join("modules"))? {
-        module_referenced.extend(kept_by_other_references(&dir, host)?);
-    }
+    let top = git_dir(checkout)?;
+    let reading = reading(checkout, host)?;
+    let (found, nested) = both(
+        || read_checkout(checkout, &top, "", 0, &reading),
+        || nested(checkout),
+    );
+    let found = found?;
     Ok(Concealed {
         nested: nested?,
-        hidden: hidden(checkout, &answers.entries)?,
-        orphaned: orphaned(top, &found.dirs, host)?,
+        hidden: found.hidden,
+        orphaned: orphaned(checkout, &top, &found.dirs, &reading)?,
         submodules: found.submodules,
         unlisted: found.unlisted,
         paused: found.paused,
-        module_referenced,
     })
 }
 
@@ -315,7 +190,7 @@ pub(super) fn large_files(checkout: &Path, most: u64) -> Result<Vec<LargeFile>, 
         let file = checkout.join(&path);
         let metadata = match fs::symlink_metadata(&file) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if is_absent(&error) => continue,
             Err(source) => return Err(Error::Inaccessible { path: file, source }),
         };
         if metadata.is_file() && metadata.len() > most {

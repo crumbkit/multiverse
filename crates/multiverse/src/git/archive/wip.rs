@@ -27,6 +27,11 @@ pub(in crate::git) fn index_file(checkout: &Path) -> Result<PathBuf, Error> {
     Ok(checkout.join(trimmed(&path)))
 }
 
+/// The start of the entry that `git diff-files --raw` prints for a submodule
+/// that has another commit checked out than the index names: both sides have
+/// the file mode of a submodule.
+const MOVED_SUBMODULE: &str = ":160000 160000 ";
+
 /// Runs `args` in `checkout` with `index` as git's index file, and returns
 /// what it printed.
 fn with_index(
@@ -73,6 +78,33 @@ fn reset_to_head(checkout: &Path, index: &Path, paths: &[String]) -> Result<(), 
     let mut args = vec!["--literal-pathspecs", "reset", "--quiet", "HEAD", "--"];
     args.extend(paths.iter().map(String::as_str));
     with_index(checkout, index, &args, "reset", LOCAL_DEADLINE).map(drop)
+}
+
+/// Stages in `index` the commit that each submodule of `checkout` has checked
+/// out. `git add` leaves out a submodule that the configuration tells git to
+/// ignore, and none of its options changes that, while `git update-index`
+/// reads no such setting.
+fn stage_moved_submodules(checkout: &Path, index: &Path) -> Result<(), Error> {
+    let listed = with_index(
+        checkout,
+        index,
+        &["diff-files", "--raw", "--ignore-submodules=dirty", "-z"],
+        "diff-files",
+        LOCAL_DEADLINE,
+    )?;
+    let mut fields = listed.split('\0');
+    let mut moved = Vec::new();
+    while let (Some(entry), Some(path)) = (fields.next(), fields.next()) {
+        if entry.starts_with(MOVED_SUBMODULE) {
+            moved.push(path);
+        }
+    }
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["-c", DURABLE, "update-index", "--add", "--"];
+    args.extend(moved);
+    with_index(checkout, index, &args, "update-index", LOCAL_DEADLINE).map(drop)
 }
 
 /// Returns the trees of the index and the working files of `checkout`,
@@ -145,6 +177,7 @@ pub(in crate::git) fn wip_trees(
             "add",
             CHECKOUT_DEADLINE,
         )?;
+        stage_moved_submodules(checkout, index)?;
         if !nested.is_empty() {
             with_index(checkout, index, &unstage, "rm", CHECKOUT_DEADLINE)?;
         }

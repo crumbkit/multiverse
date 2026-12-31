@@ -9,8 +9,7 @@ use crate::disposable::DisposableSet;
 /// `checkout`, as the submodule's path and the work, one item for each.
 /// An ignored path that the built-in disposable set names is a build's
 /// output and does not count, unless it holds what a build does not make,
-/// such as a repository. A commit that only another reference of a
-/// submodule's git directory keeps counts as work of `.git/modules`.
+/// such as a repository.
 pub(in crate::archive) fn submodule_items(
     checkout: &Path,
     found: &Concealed,
@@ -31,11 +30,5 @@ pub(in crate::archive) fn submodule_items(
                 .map(|item| (work.path.clone(), item.clone())),
         );
     }
-    items.extend(
-        found
-            .module_referenced
-            .iter()
-            .map(|item| (".git/modules".to_owned(), item.clone())),
-    );
     items
 }

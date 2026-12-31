@@ -1,7 +1,7 @@
 //! The git commands that end a refusal of `mxv archive` for an operation
 //! that a checkout paused, or for a file that git hides from the archive.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use multiverse::{Operation, UnkeptKind};
 
@@ -14,15 +14,17 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
     match kind {
         UnkeptKind::Paused { at, operation } => paused(dir, at, *operation),
         UnkeptKind::Hidden {
+            at,
             path,
             skip_worktree,
+            ..
         } => {
             let flag = if *skip_worktree {
                 "--no-skip-worktree"
             } else {
                 "--no-assume-unchanged"
             };
-            hidden(dir, path, flag)
+            hidden(&place(dir, at), path, flag)
         }
         UnkeptKind::Nested { .. } => "Push it to a remote of its own and move it out of the workspace, or add it as a submodule.".to_owned(),
         UnkeptKind::Submodule { .. } => "Commit and push that work in the submodule. Only a person decides to discard it, which loses it.".to_owned(),
@@ -34,16 +36,22 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
     }
 }
 
+/// Returns the directory of the submodule at `at` of the checkout at `dir`,
+/// or `dir` itself when `at` is empty.
+fn place(dir: &Path, at: &str) -> PathBuf {
+    if at.is_empty() {
+        dir.to_path_buf()
+    } else {
+        dir.join(at.trim_end_matches('/'))
+    }
+}
+
 /// Returns what ends the `operation` that the checkout at `dir` paused in
 /// the submodule at `at`, or in the checkout itself when `at` is empty:
 /// the git commands that finish and abort it, or the directory to finish or
 /// abort it in when the directory cannot print in a command line.
 pub(crate) fn paused(dir: &Path, at: &str, operation: Operation) -> String {
-    let dir = if at.is_empty() {
-        dir.to_path_buf()
-    } else {
-        dir.join(at.trim_end_matches('/'))
-    };
+    let dir = place(dir, at);
     let git = |words: &[&str]| {
         let mut all: Vec<&dyn Word> = vec![&"-C", &dir];
         all.extend(words.iter().map(|word| word as &dyn Word));

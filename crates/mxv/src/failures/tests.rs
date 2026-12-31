@@ -3,7 +3,8 @@ use multiverse::{Allow, SshRefusal};
 
 use super::{
     MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RemoveFlags,
-    SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, WORKSPACE_NOT_FOUND,
+    SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, Unpushed,
+    WORKSPACE_NOT_FOUND,
 };
 use crate::archive::failure::Given;
 use crate::command::testing::{program_line, run_line};
@@ -641,8 +642,10 @@ fn repairable_refusals(
             MxvFailure::Unpushed {
                 name: name(),
                 path: "/w/app".into(),
-                commits: 1,
-                fetched_ago: None,
+                work: Box::new(Unpushed {
+                    commits: 1,
+                    ..Unpushed::default()
+                }),
                 flags,
                 archives: None,
             },
@@ -746,5 +749,106 @@ fn a_checkout_that_needs_its_repository_and_a_manifest_asks_for_both_before_one_
     assert_eq!(
         run_line(&failure.recovery()),
         "`mxv add --workspace triage --repo /r/web --as web --manifest <FILE>`"
+    );
+}
+
+/// Returns `count` changes, `?? 1` first.
+fn changes(count: usize) -> Vec<String> {
+    (1..=count).map(|item| format!("app: ?? {item}")).collect()
+}
+
+#[test]
+fn a_refusal_for_changes_or_ignored_files_names_the_first_ten_and_counts_the_others() {
+    let named = |items: Vec<String>| {
+        let dirty = MxvFailure::Dirty {
+            name: "triage".to_owned(),
+            changes: items.clone(),
+            flags: flags(false, false, false),
+            archives: None,
+        };
+        let ignored = MxvFailure::IgnoredFiles {
+            name: "triage".to_owned(),
+            paths: items,
+            warnings: Vec::new(),
+            flags: flags(false, false, false),
+            archives: None,
+        };
+        [dirty.to_string(), ignored.to_string()]
+    };
+    for text in named(changes(2)) {
+        assert!(text.ends_with(r#": "app: ?? 1", "app: ?? 2""#), "{text}");
+    }
+    for text in named(changes(12)) {
+        assert!(text.contains(" 12 "), "{text}");
+        assert!(text.ends_with(r#""app: ?? 10" and 2 more"#), "{text}");
+    }
+}
+
+#[test]
+fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodule() {
+    let refused = |commits, worktrees, unread| MxvFailure::Unpushed {
+        name: "triage".to_owned(),
+        path: "/w/app".into(),
+        work: Box::new(Unpushed {
+            commits,
+            worktrees,
+            unread,
+            ..Unpushed::default()
+        }),
+        flags: flags(true, false, false),
+        archives: None,
+    };
+    let linked = refused(1, vec!["/w/linked".to_owned()], false).to_string();
+    assert!(linked.contains("holds 1 commit"), "{linked}");
+    assert!(linked.contains(r#""/w/linked""#), "{linked}");
+    let unread = refused(0, Vec::new(), true).to_string();
+    assert!(!unread.contains("0 commits"), "{unread}");
+    assert!(
+        unread.contains("a submodule that git cannot read"),
+        "{unread}"
+    );
+    let both = refused(2, Vec::new(), true).to_string();
+    assert!(both.contains("holds 2 commits"), "{both}");
+    assert!(both.contains("a submodule that git cannot read"), "{both}");
+    // The step speaks of such a submodule only when there is one.
+    for unread in [false, true] {
+        let step = format!("{:?}", refused(1, Vec::new(), unread).recovery());
+        assert_eq!(step.contains("git cannot read"), unread, "{step}");
+    }
+}
+
+#[test]
+fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
+    let refused = |in_worktree| {
+        let held = (1..=12).map(|number| format!("{number} in refs/backup/x"));
+        let failure = MxvFailure::Unpushed {
+            name: "triage".to_owned(),
+            path: "/w/app".into(),
+            work: Box::new(Unpushed {
+                in_worktree,
+                commits: 12,
+                held: held.collect(),
+                ..Unpushed::default()
+            }),
+            flags: flags(true, false, false),
+            archives: None,
+        };
+        failure.to_string()
+    };
+    let clone = refused(false);
+    assert!(clone.starts_with("the clone "), "{clone}");
+    assert!(
+        clone.contains(r#"; origin lacks "1 in refs/backup/x", "#),
+        "{clone}"
+    );
+    assert!(
+        clone.ends_with(r#""10 in refs/backup/x" and 2 more"#),
+        "{clone}"
+    );
+    let worktree = refused(true);
+    assert!(worktree.starts_with("the checkout "), "{worktree}");
+    assert!(
+        worktree.contains("12 commits that origin did not hold in its submodules"),
+        "{worktree}"
     );
 }

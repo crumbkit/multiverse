@@ -122,9 +122,11 @@ pub(crate) struct CheckoutRemovalRow {
     /// unknown and the branch counts as unmerged, or when the branch moved
     /// after mxv planned the removal.
     pub(super) unmerged_commits: Option<u32>,
-    /// The number of commits that the checkout's `HEAD` holds and no branch
-    /// holds, such as commits on a detached `HEAD`, which
-    /// `--delete-unmerged` allowed the removal to delete.
+    /// The number of commits that only the checkout holds, which
+    /// `--delete-unmerged` allowed the removal to delete: commits on a
+    /// worktree's detached `HEAD` that no branch holds, commits of a
+    /// worktree's submodules that no remote branch holds, and commits of a
+    /// clone or its submodules that no remote branch holds.
     pub(super) stray_commits: u32,
     /// The number of stash entries of a clone, which `--force` allowed
     /// the removal to delete, or 0 for a worktree.

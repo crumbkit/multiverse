@@ -2,7 +2,7 @@ use std::sync::{Condvar, Mutex};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
-use super::{MOST_HELPERS, both, each};
+use super::{MOST_HELPERS, both, each, each_inside};
 
 /// Counts the reads that have begun.
 #[derive(Default)]
@@ -69,4 +69,34 @@ fn the_results_have_the_order_of_the_items() {
     let items: Vec<usize> = (0..9).collect();
     let found: Result<Vec<usize>, ()> = each(&items, |place, item| Ok(place * 10 + item));
     assert_eq!(found.unwrap(), [0, 11, 22, 33, 44, 55, 66, 77, 88]);
+}
+
+#[test]
+fn items_inside_an_overlap_keep_their_order_and_report_the_first_failure() {
+    let items: Vec<usize> = (0..9).collect();
+    let found: Result<Vec<usize>, ()> = each_inside(&items, &|item| Ok(item * 2));
+    assert_eq!(found.unwrap(), [0, 2, 4, 6, 8, 10, 12, 14, 16]);
+    let failed = each_inside(&items, &|item| if *item < 4 { Ok(()) } else { Err(*item) });
+    assert_eq!(failed, Err(4));
+}
+
+#[test]
+fn items_inside_overlaps_add_no_thread_beside_the_helpers() {
+    let items: Vec<usize> = (0..MOST_HELPERS * 3).collect();
+    let now = Mutex::new((0_usize, 0_usize));
+    let found: Result<Vec<Vec<()>>, ()> = each_inside(&items, &|_| {
+        each_inside(&items, &|_| {
+            {
+                let mut now = now.lock().unwrap();
+                now.0 += 1;
+                now.1 = now.1.max(now.0);
+            }
+            thread::yield_now();
+            now.lock().unwrap().0 -= 1;
+            Ok(())
+        })
+    });
+    assert_eq!(found.unwrap().len(), items.len());
+    let most = now.lock().unwrap().1;
+    assert!((1..=MOST_HELPERS + 1).contains(&most), "{most} at once");
 }

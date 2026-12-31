@@ -10,11 +10,35 @@ use crate::cli::RemoveArgs;
 /// What each removal of a workspace deletes beside its checkouts, which no
 /// refusal stops and which the caller may not know of. The steps of a
 /// removal name it, also where they repeat the caller's own command.
-pub(crate) const REMOVED_TOO: &str = "the workspace's service data, the secrets that mxv saved for it in the login Keychain, its workspace manifest, which a person may have written, and work that no refusal lists, which is each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule";
+pub(crate) const REMOVED_TOO: &str = "the workspace's service data, the secrets that mxv saved for it in the login Keychain, and its workspace manifest, which a person may have written";
 
-/// The sentence of a removal's question, and of its dry run, that names what
-/// of [`REMOVED_TOO`] no other sentence of them does.
-pub(crate) const UNLISTED_CLAUSE: &str = " It deletes the secrets that mxv saved for the workspace in the login Keychain, and work that no refusal lists: each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule.";
+/// The work that `git status` does not show in a checkout. It stops a removal
+/// without `--force`. A removal with `--force` deletes it and does not look for
+/// it, so the question, the dry run and each step of such a removal name it.
+pub(crate) const HIDDEN_WORK: &str = "each edit of a file that git's index marks skip-worktree or assume-unchanged, each change, stash entry and ignored file inside a submodule, each file that git does not list, and each paused operation";
+
+/// The sentence of a removal's question that names what of [`REMOVED_TOO`] no
+/// other sentence of it does.
+const KEYCHAIN_CLAUSE: &str =
+    " It deletes the secrets that mxv saved for the workspace in the login Keychain.";
+
+/// Returns the sentences of the question of a removal that name what it
+/// deletes and does not list, with [`HIDDEN_WORK`] when `forced`.
+pub(crate) fn unlisted_clause(forced: bool) -> String {
+    if forced {
+        format!("{KEYCHAIN_CLAUSE} {}", forced_clause())
+    } else {
+        KEYCHAIN_CLAUSE.to_owned()
+    }
+}
+
+/// Returns the sentence of the question and of the dry run of a removal with
+/// `--force` that names [`HIDDEN_WORK`].
+pub(crate) fn forced_clause() -> String {
+    format!(
+        "With --force, mxv does not look for work that git status does not show, and the removal deletes it too: {HIDDEN_WORK}."
+    )
+}
 
 /// The sentence of the question of an archive's removal, and of its dry run,
 /// that names the secrets that go with it.
@@ -88,6 +112,7 @@ impl RemoveFlags {
         let mut goes = Vec::new();
         if self.allow.discard_changes {
             goes.push("each uncommitted change, stash and ignored file of the workspace");
+            goes.push(HIDDEN_WORK);
         }
         if self.allow.delete_unmerged {
             goes.push("each commit that only the workspace holds");

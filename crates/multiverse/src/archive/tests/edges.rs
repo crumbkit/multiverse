@@ -3,11 +3,13 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use super::*;
+use crate::workspaces::{Allow, RemovalPlan};
 
 /// Adds the submodule `sub` and takes its working files away, as
 /// `git submodule deinit` does, so git sees only a commit id at `sub`.
@@ -138,6 +140,35 @@ fn a_commit_only_another_reference_keeps_comes_back_as_a_kept_reference() {
         git(&setup.checkout(), &["rev-parse", &reference]).trim(),
         commit
     );
+}
+
+#[test]
+fn a_commit_that_a_restore_kept_refuses_the_removal_of_the_workspace() {
+    let ready = |setup: &Setup| {
+        let planned = setup
+            .workspaces
+            .plan_removal(&name(), Allow::default())
+            .unwrap();
+        if matches!(planned, RemovalPlan::Ready(_)) {
+            return None;
+        }
+        let RemovalPlan::Unpushed { commits, held, .. } = planned else {
+            panic!("{planned:?}");
+        };
+        Some((commits, held))
+    };
+    let setup = setup(Kind::Clone);
+    setup.create();
+    // A restored workspace without such a commit is removed as before.
+    setup.archive();
+    setup.restore();
+    assert_eq!(ready(&setup), None);
+    let commit = leave_detached_commit(&setup.checkout());
+    setup.archive();
+    setup.restore();
+    let short = &commit[..12];
+    let held = format!("{short} in {KEPT_NAMESPACE}{commit}");
+    assert_eq!(ready(&setup), Some((1, vec![held])));
 }
 
 #[test]
@@ -566,4 +597,140 @@ fn a_plain_clone_has_no_warning_about_hooks_or_local_config() {
     setup.create();
     let plan = setup.plan(ArchiveOptions::default());
     assert_eq!(plan.warnings, Vec::<String>::new());
+}
+
+#[test]
+fn an_edit_that_the_index_of_a_submodule_hides_refuses_the_archive_and_is_named() {
+    for flag in ["skip-worktree", "assume-unchanged"] {
+        let setup = setup(Kind::Clone);
+        setup.create();
+        add_submodule(&setup);
+        let sub = setup.checkout().join("sub");
+        write(sub.join("book.txt"), "committed\n");
+        git(&sub, &["add", "book.txt"]);
+        git(&sub, &["commit", "--quiet", "-m", "Book"]);
+        git(&sub, &["push", "--quiet", "origin", "HEAD:refs/heads/book"]);
+        git(&sub, &["update-index", &format!("--{flag}"), "book.txt"]);
+        write(sub.join("book.txt"), "edited\n");
+        let text = refusal_text(setup.planned(ArchiveOptions::default()));
+        let names = format!("the file sub/book.txt is marked {flag}");
+        assert!(text.contains(&names), "{text}");
+    }
+}
+
+#[test]
+fn a_moved_submodule_that_git_is_told_to_ignore_is_in_the_tree_of_the_working_files() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    add_submodule(&setup);
+    let checkout = setup.checkout();
+    let sub = checkout.join("sub");
+    git(
+        &sub,
+        &["commit", "--quiet", "--allow-empty", "-m", "Second"],
+    );
+    git(
+        &sub,
+        &["push", "--quiet", "origin", "HEAD:refs/heads/second"],
+    );
+    let moved = git(&sub, &["rev-parse", "HEAD"]).trim().to_owned();
+    let hide = ["config", "--file", ".gitmodules", "submodule.sub.ignore"];
+    git(&checkout, &[&hide[..], &["all"]].concat());
+    git(
+        &checkout,
+        &["commit", "--quiet", "--all", "-m", "Ignore sub"],
+    );
+    let staged = git(&checkout, &["rev-parse", ":sub"]).trim().to_owned();
+    assert_ne!(staged, moved);
+    assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
+
+    let index = setup.base.join("index");
+    let trees = Git.wip_trees(&checkout, &index, &[]).unwrap();
+
+    let named = |tree: &str| {
+        let entry = format!("{tree}:sub");
+        git(&checkout, &["rev-parse", &entry]).trim().to_owned()
+    };
+    assert_eq!(named(&trees.index), staged);
+    assert_eq!(named(&trees.worktree), moved);
+    assert_eq!(git(&checkout, &["rev-parse", ":sub"]).trim(), staged);
+}
+
+#[test]
+fn a_moved_submodule_that_the_index_marks_refuses_the_archive_and_is_named() {
+    for flag in ["skip-worktree", "assume-unchanged"] {
+        let setup = setup(Kind::Clone);
+        setup.create();
+        add_submodule(&setup);
+        let checkout = setup.checkout();
+        let sub = checkout.join("sub");
+        git(&checkout, &["update-index", &format!("--{flag}"), "sub"]);
+        setup.plan(ArchiveOptions::default());
+        git(
+            &sub,
+            &["commit", "--quiet", "--allow-empty", "-m", "Second"],
+        );
+        git(
+            &sub,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/second"],
+        );
+        let text = refusal_text(setup.planned(ArchiveOptions::default()));
+        assert!(text.contains(&format!("sub is marked {flag}")), "{text}");
+    }
+}
+
+#[test]
+fn a_socket_or_a_named_pipe_of_a_checkout_does_not_stop_the_archive() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    let checkout = setup.checkout();
+    write(checkout.join(".git/info/exclude"), "*.sock\nrun/\n");
+    fs::create_dir(checkout.join("run")).unwrap();
+    write(checkout.join("run/kept.txt"), "kept\n");
+    let mut open = Vec::new();
+    // The path of a socket has a short limit, so each one is bound outside.
+    for (index, path) in ["dev.sock", "plain", "run/inner"].into_iter().enumerate() {
+        let short = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let bound = short.path().join(index.to_string());
+        open.push(UnixListener::bind(&bound).unwrap());
+        fs::rename(&bound, checkout.join(path)).unwrap();
+    }
+    crate::testing::named_pipe(&checkout.join("pipe"));
+    let archive = setup.archive();
+    assert!(archive.lost.is_empty(), "{:?}", archive.lost);
+    setup.restore();
+    let kept = fs::read_to_string(checkout.join("run/kept.txt"));
+    assert_eq!(kept.unwrap(), "kept\n");
+}
+
+#[test]
+fn a_stash_without_a_reflog_comes_back_with_the_restore() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    let checkout = setup.checkout();
+    write(checkout.join("stashed.txt"), "stashed\n");
+    git(&checkout, &["add", "stashed.txt"]);
+    git(&checkout, &["stash", "--quiet"]);
+    let stash = git(&checkout, &["rev-parse", "refs/stash"]);
+    fs::remove_file(checkout.join(".git/logs/refs/stash")).unwrap();
+    setup.archive();
+    setup.restore();
+    assert_eq!(git(&setup.checkout(), &["rev-parse", "refs/stash"]), stash);
+}
+
+#[test]
+fn an_edit_that_a_file_system_monitor_does_not_report_is_in_the_archive() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    let checkout = setup.checkout();
+    write(checkout.join("watched.txt"), "committed\n");
+    git(&checkout, &["add", "watched.txt"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Watched"]);
+    crate::testing::silent_monitor(&checkout, &setup.base);
+    write(checkout.join("watched.txt"), "edited\n");
+    assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
+    let index = setup.base.join("index");
+    let trees = Git.wip_trees(&checkout, &index, &[]).unwrap();
+    let file = format!("{}:watched.txt", trees.worktree);
+    assert_eq!(git(&checkout, &["show", &file]), "edited\n");
 }
