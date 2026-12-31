@@ -54,12 +54,20 @@ fn no_command_reads_the_changes_of_a_submodule_with_its_own_git_directory() {
         &["remove", "fix", "--dry-run"],
         &["new", "other", "--repo", "app"],
     ];
+    let mut readers = Vec::new();
     for command in commands {
         let output = setup.command(command).output().unwrap();
-        assert!(!ran.exists(), "{command:?} read the submodule's folder");
+        if ran.exists() {
+            readers.push(command);
+            fs::remove_file(&ran).unwrap();
+        }
         // A usage error would read nothing.
         assert_ne!(output.status.code(), Some(2), "{command:?}");
     }
+    assert!(
+        readers.is_empty(),
+        "{readers:?} read the submodule's folder"
+    );
     let lib = setup.checkout("fix").join("lib");
     git(&lib, &["--no-optional-locks", "status"]);
     assert!(ran.exists(), "the filter does not run");

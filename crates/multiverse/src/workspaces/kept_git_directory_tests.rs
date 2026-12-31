@@ -64,8 +64,7 @@ fn with_other(replace: Replace) -> (Setup, PathBuf, PathBuf) {
 
 /// Checks that no program wrote the file `ran`.
 fn none_ran(ran: &Path) {
-    let ran = fs::read_to_string(ran).unwrap_or_default();
-    assert_eq!(ran, "", "git read the submodule's folder");
+    assert!(!ran.exists(), "git read the submodule's folder");
 }
 
 #[test]
