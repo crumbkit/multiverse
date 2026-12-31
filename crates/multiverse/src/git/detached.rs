@@ -281,6 +281,9 @@ pub(super) fn patch_id_commands(reads: Reads<'_>, revisions: &[String]) -> [Comm
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        // A changed submodule shows as its two commits, whatever the config
+        // says, so git looks at nothing in the submodule.
+        "--submodule=short",
         "--pretty=medium",
     ])
     .args(revisions)

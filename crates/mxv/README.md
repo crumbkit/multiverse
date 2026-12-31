@@ -4082,7 +4082,9 @@ is never followed. It refuses, and changes nothing, in these cases:
   branch's reflog, was given up on purpose, and does not count. A detached
   commit whose patch matches a commit that the origin or a local branch
   holds, such as one that was cherry-picked onto the branch, does not count
-  either. A tag counts as pushed only while a remote branch holds its commit. Each submodule is
+  either. In a partial clone that lacks the contents of a commit, git cannot
+  compare the patches, so such a cherry-picked commit can count as unpushed.
+  A tag counts as pushed only while a remote branch holds its commit. Each submodule is
   counted the same way, wherever its git directory lies in the checkout and also
   after `git submodule deinit`, because its commits are deleted with the clone.
   The commits in a submodule of a worktree are refused in the same way. `--force`
@@ -4119,14 +4121,17 @@ is never followed. It refuses, and changes nothing, in these cases:
   repository holds it, as the repository last fetched or pushed it, because mxv
   contacts none of its remotes. A remote whose address is a folder of the
   workspace holds no commit, because it is deleted too, and every commit of a
-  repository without a remote counts. A push address that is a relative path to
-  nothing, such as `no_push`, changes nothing about its remote. A linked
-  worktree of a repository elsewhere counts nothing, because that repository
-  keeps its branches. mxv does not name a commit that only the detached `HEAD`
-  of such a worktree holds, and that commit has no reference once git prunes
-  the worktree. When git cannot read such a repository, a partial clone that
-  lacks a commit included, or mxv cannot read a folder or stops at one that is
-  more than 100 folders deep, the removal needs both `--force` and
+  repository without a remote counts. A push address that is one word and names
+  nothing, such as `no_push`, changes nothing about its remote. A remote that
+  git reaches through a helper program which mxv does not know, such as
+  `gcrypt::`, holds no commit. mxv ignores replacement references and grafts
+  when it counts, also in the checkout itself. A linked worktree of a
+  repository elsewhere counts nothing, because that repository keeps its
+  branches. mxv does not name a commit that only the detached `HEAD` of such a
+  worktree holds, and that commit has no reference once git prunes the
+  worktree. When git cannot read such a repository, a partial clone that lacks
+  a commit included, or mxv cannot read a folder or stops at one that is more
+  than 100 folders deep, the removal needs both `--force` and
   `--delete-unmerged`. `git status` does not name a folder that holds nothing
   but a `.git` that git cannot read, so for such a folder `--force` is enough.
 - A clone holds stash entries. The refusal is `mxv::checkout::stashes`, and

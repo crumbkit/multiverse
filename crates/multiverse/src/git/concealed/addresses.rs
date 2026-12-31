@@ -119,7 +119,7 @@ enum Keeps {
     Yes,
     /// It goes with the workspace, or mxv cannot tell.
     No,
-    /// It is a relative path to nothing, such as `no_push`.
+    /// It is one word that names nothing, such as `no_push`.
     Nothing,
 }
 
@@ -146,7 +146,13 @@ fn keeps(address: &str, folder: &Path, workspace: &Place) -> Keeps {
     // git looks for a repository at each of these.
     let places = ["", "/.git", ".git", ".git/.git"].map(suffixed);
     if !absolute && !places.iter().any(|place| place.exists()) {
-        return Keeps::Nothing;
+        // A path with a slash can name a folder that is gone, or one that git
+        // finds from another folder than this one.
+        return if address.contains('/') {
+            Keeps::No
+        } else {
+            Keeps::Nothing
+        };
     }
     let outside = places.iter().all(|place| {
         let real = resolved(place);
@@ -165,9 +171,9 @@ fn keeps(address: &str, folder: &Path, workspace: &Place) -> Keeps {
 /// Returns the name of each remote of the repository of `reads`, whose files are
 /// in `folder`, that keeps the commits which it holds when `workspace` is
 /// deleted: a push and a fetch both go to a place outside it. A push address that
-/// is a relative path to nothing takes no push, so the fetch address decides. A
-/// fetch address must name something that exists when it is relative, because it
-/// can mean another folder than mxv takes it for. `origin` comes first.
+/// is one word and names nothing takes no push, so the fetch address decides. Any
+/// other relative address must name something that exists, because it can mean
+/// another folder than mxv takes it for. `origin` comes first.
 pub(super) fn lasting_remotes(
     reads: Reads<'_>,
     folder: &Path,
@@ -237,6 +243,8 @@ mod tests {
         for address in [
             "",
             "ext::sh -c true",
+            "../../../unknown.git",
+            "./no_push",
             "gcrypt::rsync://example.com/library",
             "vault://example.com/library",
             "../../a b",
@@ -248,8 +256,6 @@ mod tests {
         ] {
             assert_eq!(kept(address), Keeps::No, "{address}");
         }
-        for address in ["no_push", "../../../unknown.git"] {
-            assert_eq!(kept(address), Keeps::Nothing, "{address}");
-        }
+        assert_eq!(kept("no_push"), Keeps::Nothing);
     }
 }
