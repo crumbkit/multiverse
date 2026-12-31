@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::LocalNames;
+use super::{LocalNames, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
 
