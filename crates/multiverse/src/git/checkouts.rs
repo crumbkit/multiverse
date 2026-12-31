@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::concealed::own_changes;
 use super::{
-    CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed, run_ok,
-    trimmed,
+    CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run, run_fed,
+    run_ok, trimmed,
 };
 use crate::backend::{Changes, Head, Listed, Repository, SkipsSubmodules};
 use crate::error::Error;
@@ -131,18 +131,19 @@ pub(super) fn unlock_checkout(repository: &Path, checkout: &Path) -> Result<(), 
     .map(drop)
 }
 
-pub(super) fn head(checkout: &Path) -> Result<Head, Error> {
+pub(super) fn head<'a>(at: impl Into<Place<'a>>) -> Result<Head, Error> {
+    let at = at.into();
     // A checkout that lost its `.git` inside another repository reads
     // that repository, so the caller compares the top level with the
     // checkout.
     let toplevel = run(
-        checkout,
+        at,
         ["rev-parse", "--show-toplevel"],
         "rev-parse",
         LOCAL_DEADLINE,
     )?;
     let commit = run(
-        checkout,
+        at,
         ["rev-parse", "--verify", "--quiet", "HEAD"],
         "rev-parse",
         LOCAL_DEADLINE,
@@ -150,7 +151,7 @@ pub(super) fn head(checkout: &Path) -> Result<Head, Error> {
     // `symbolic-ref --quiet` exits with 1 and prints nothing for a
     // detached `HEAD`.
     let branch = run(
-        checkout,
+        at,
         ["symbolic-ref", "--quiet", "--short", "HEAD"],
         "symbolic-ref",
         LOCAL_DEADLINE,

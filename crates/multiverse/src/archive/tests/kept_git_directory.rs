@@ -140,53 +140,92 @@ fn the_tree_of_the_working_files_holds_what_stands_in_the_place_of_a_submodule()
 }
 
 #[test]
-fn a_submodule_folder_that_comes_back_while_git_stages_the_files_is_not_read() {
+fn a_submodule_folder_that_comes_back_before_any_command_of_the_staging_is_not_read() {
     use std::os::unix::fs::PermissionsExt as _;
     let (setup, ran) = with_other_repository(Kind::Clone, false);
     let (sub, aside) = (setup.checkout().join("sub"), setup.base.join("aside"));
+    // git reads the folder of a submodule with a file `.git` in more commands.
+    let planted = setup.base.join("planted");
+    fs::rename(sub.join(".git"), &planted).unwrap();
+    name_programs(&planted, &ran);
+    write(sub.join(".git"), format!("gitdir: {}\n", planted.display()));
     fs::rename(&sub, &aside).unwrap();
-    // This git puts the folder back when mxv adds the changed files.
-    let programs = setup.base.join("programs");
+    let nested = setup.checkout().join("nested");
+    fs::create_dir(&nested).unwrap();
+    git(&nested, &["init", "--quiet"]);
+    git(
+        &nested,
+        &["commit", "--quiet", "--allow-empty", "-m", "Nested"],
+    );
+    // This git puts the folder back before its command with the number in `at`.
+    let (programs, count) = (setup.base.join("programs"), setup.base.join("count"));
     fs::create_dir(&programs).unwrap();
     let path = std::env::var("PATH").unwrap();
     let script = format!(
-        "#!/bin/sh\nPATH='{path}'\ncase \" $* \" in *' add '*'--all'*) mv '{}' '{}';; esac\nexec git \"$@\"\n",
-        aside.display(),
-        sub.display()
+        "#!/bin/sh\nPATH='{path}'\necho x >> '{count}'\nif [ $(grep -c x '{count}') = \"$at\" ]; then mv '{aside}' '{sub}'; fi\nexec git \"$@\"\n",
+        count = count.display(),
+        aside = aside.display(),
+        sub = sub.display()
     );
     write(programs.join("git"), script);
     let mode = fs::Permissions::from_mode(0o755);
     fs::set_permissions(programs.join("git"), mode).unwrap();
     let path = format!("{}:{path}", programs.display());
     let index = setup.base.join("index");
-    crate::git::with_env(&[("PATH", &path)], || {
-        Git.wip_trees(&setup.checkout(), &index, &[]).unwrap();
-    });
-    none_ran(&ran);
-    assert!(sub.is_dir(), "git added nothing");
+    let mut at = 1;
+    loop {
+        write(&count, "");
+        let number = at.to_string();
+        crate::git::with_env(&[("PATH", &path), ("at", &number)], || {
+            // A command can refuse a folder that changed under it.
+            let _ = Git.wip_trees(&setup.checkout(), &index, &["book.txt".to_owned()]);
+        });
+        assert!(!ran.exists(), "command {at} read the submodule's folder");
+        if !sub.exists() {
+            break;
+        }
+        fs::rename(&sub, &aside).unwrap();
+        at += 1;
+    }
+    assert!(at > 10, "the staging ran {at} commands");
+    fs::rename(&aside, &sub).unwrap();
     filter_runs(&sub, &ran);
 }
 
 #[test]
 fn a_submodule_whose_git_entry_is_no_repository_is_named_and_force_archives_beside_it() {
-    let empty = |entry: &Path| fs::create_dir(entry).unwrap();
-    let dead = |entry: &Path| std::os::unix::fs::symlink("gone", entry).unwrap();
-    let entries: [&dyn Fn(&Path); 2] = [&empty, &dead];
+    let head = |entry: &Path| {
+        fs::create_dir(entry).unwrap();
+        write(entry.join("HEAD"), "ref: refs/heads/main\n");
+    };
+    let entries: [&dyn Fn(&Path); 4] = [
+        &|entry| fs::create_dir(entry).unwrap(),
+        &|entry| std::os::unix::fs::symlink("gone", entry).unwrap(),
+        &head,
+        &|entry| {
+            head(entry);
+            fs::create_dir(entry.join("refs")).unwrap();
+        },
+    ];
     for make in entries {
         let setup = setup(Kind::Clone);
         setup.create();
         add_submodule(&setup);
-        let checkout = setup.checkout();
-        git(
-            &checkout,
-            &["submodule", "--quiet", "deinit", "--force", "sub"],
-        );
-        make(&checkout.join("sub/.git"));
-        write(checkout.join("draft.txt"), "draft\n");
+        let sub = setup.checkout().join("sub");
+        write(sub.join("work.txt"), "mine\n");
+        fs::remove_file(sub.join(".git")).unwrap();
+        make(&sub.join(".git"));
+        write(setup.checkout().join("draft.txt"), "draft\n");
         let text = refusal_text(setup.planned(ArchiveOptions::default()));
-        assert_eq!(text.matches("Repository(\"sub\")").count(), 1, "{text}");
+        assert_eq!(text.matches("SubmoduleDamaged(\"sub\")").count(), 1);
+        assert!(!text.contains("Repository(\"sub\")"), "{text}");
+        assert!(text.contains("sub/work.txt"), "{text}");
+        assert!(!text.contains("sub/.git"), "{text}");
+        // The list of what the forced archive loses.
         let archive = format!("{:?}", setup.archive_with(force()));
-        assert!(archive.contains("sub"), "{archive}");
+        for lost in ["the .git of \\\"sub\\\" is no repository", "sub/work.txt"] {
+            assert!(archive.contains(lost), "{lost}: {archive}");
+        }
         setup.restore_with(true);
         assert!(setup.checkout().join("draft.txt").is_file());
     }

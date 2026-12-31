@@ -350,6 +350,8 @@ directory. It finds a workspace without that file only by its record, so an mxv
 with another `HOME` or `XDG_STATE_HOME` does not see such a workspace. When mxv
 finds no workspace and cannot read one of its records, a repository inside another
 one fails with `mxv::repository::outer_unknown`, whose cause names the record.
+`mxv definition` fails with `mxv::repository::replaced` when git finds another
+repository in the folder while it reads than before.
 
 ## The workspace root
 
@@ -4066,7 +4068,7 @@ is never followed. It refuses, and changes nothing, in these cases:
     submodule does not ignore counts too. Plain `git status` can show nothing
     then, and `git status --ignore-submodules=none` shows the submodule. Move a
     submodule whose changes mxv does not read out of the workspace before you run
-    git in the checkout, because git runs in the submodule's folder too;
+    git in the checkout;
   - a stash entry of a submodule, also after `git submodule deinit` took the
     submodule's files;
   - an edit of a file that git's index marks skip-worktree or

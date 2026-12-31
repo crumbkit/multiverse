@@ -1095,6 +1095,7 @@ fn kinds() -> Vec<UnkeptKind> {
             kept: path().into(),
         }),
         UnkeptKind::Unread(Unread::SubmoduleElsewhere(path())),
+        UnkeptKind::Unread(Unread::SubmoduleDamaged(path())),
         UnkeptKind::Submodule {
             path: path(),
             work: path(),

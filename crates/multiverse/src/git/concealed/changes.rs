@@ -7,62 +7,94 @@ use super::index::{GITLINK, index};
 use super::known::initialised;
 use super::repositories::folder_of_worktree;
 use super::{canonical, git_dir};
-use crate::backend::{Changes, Unread};
+use crate::backend::{Changes, Head, Unread};
 use crate::error::Error;
+use crate::git::checkouts::head;
 use crate::git::{Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run_keeping, run_ok, trimmed};
 use crate::overlap::{both, each_inside};
 use crate::store;
 
-impl Git {
-    /// Returns the changes of the submodule or the linked worktree at `folder`, a
-    /// path without symbolic links at any depth in the checkout at `checkout`, which
-    /// mxv reads through the git directory that the repository of the checkout keeps
-    /// for it. Returns `None` when `folder` holds neither.
+/// A submodule or a linked worktree in a checkout, with the git directory that the
+/// repository of the checkout keeps for it. Each reading names that git directory,
+/// whatever the `.git` file in the folder says by then.
+#[derive(Clone, Debug)]
+pub struct InnerRepository {
+    /// The folder.
+    tree: PathBuf,
+    /// The git directory.
+    dir: PathBuf,
+}
+
+impl InnerRepository {
+    /// Returns where each git command about it runs.
+    fn place(&self) -> Place<'_> {
+        Place::submodule(&self.tree, &self.dir)
+    }
+
+    /// Returns its changes, as [`Backend::changes`](crate::backend::Backend::changes)
+    /// describes.
     ///
     /// # Errors
     ///
-    /// Returns the failure of git when it cannot read the checkout or what
-    /// `folder` holds.
-    pub fn changes_inside(&self, checkout: &Path, folder: &Path) -> Result<Option<Changes>, Error> {
-        inside(checkout.into(), folder, &|place| changes(place))
+    /// Returns the failure of git.
+    pub fn changes(&self) -> Result<Changes, Error> {
+        changes(self.place())
     }
 
-    /// Reports whether `folder`, a path without symbolic links, holds a submodule or
-    /// a linked worktree, at any depth in the checkout at `checkout`, for which the
-    /// repository of the checkout keeps the git directory.
+    /// Returns its changes without those of its submodules, as
+    /// [`SkipsSubmodules`](crate::backend::SkipsSubmodules) describes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of git.
+    pub fn changes_outside_submodules(&self) -> Result<Changes, Error> {
+        own_changes(self.place(), "--ignore-submodules=all")
+    }
+
+    /// Returns what it has checked out.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of git.
+    pub fn head(&self) -> Result<Head, Error> {
+        head(self.place())
+    }
+}
+
+impl Git {
+    /// Returns the submodule or the linked worktree at `folder`, a path without
+    /// symbolic links at any depth in the checkout at `checkout`, for which the
+    /// repository of the checkout keeps the git directory. Returns `None` when
+    /// `folder` holds neither.
     ///
     /// # Errors
     ///
     /// Returns the failure of git when it cannot read the checkout.
-    pub fn keeps(&self, checkout: &Path, folder: &Path) -> Result<bool, Error> {
-        Ok(inside(checkout.into(), folder, &|_| Ok(()))?.is_some())
+    pub fn kept(&self, checkout: &Path, folder: &Path) -> Result<Option<InnerRepository>, Error> {
+        kept(checkout.into(), folder)
     }
 }
 
-/// Returns what `read` returns for the place of the submodule or the linked worktree
-/// at `folder`, at any depth in the checkout of `at`, or `None` when `folder` holds
-/// neither.
-fn inside<T>(
-    at: Place<'_>,
-    folder: &Path,
-    read: &dyn Fn(Place<'_>) -> Result<T, Error>,
-) -> Result<Option<T>, Error> {
+/// Returns what [`Git::kept`] returns for the checkout of `at`.
+fn kept(at: Place<'_>, folder: &Path) -> Result<Option<InnerRepository>, Error> {
     let wanted = Folder::of(folder)?;
-    let enter = |tree: &Path, dir: &Path| {
-        let place = Place::submodule(tree, dir);
-        if wanted.holds(tree) {
-            read(place).map(Some)
+    let enter = |found: InnerRepository| {
+        if wanted.holds(&found.tree) {
+            Ok(Some(found))
         } else {
-            inside(place, folder, read)
+            kept(found.place(), folder)
         }
     };
     if let Some((tree, dir)) = worktree_around(at, folder)? {
-        return enter(&tree, &dir);
+        return enter(InnerRepository { tree, dir });
     }
     let entries = index(at)?;
     for submodule in initialised(at, &own_git_dir(at)?, &entries, "")?.known {
         if Folder::of(&submodule.folder)?.holds(folder) {
-            return enter(&submodule.folder, &submodule.dir);
+            return enter(InnerRepository {
+                tree: submodule.folder,
+                dir: submodule.dir,
+            });
         }
     }
     Ok(None)

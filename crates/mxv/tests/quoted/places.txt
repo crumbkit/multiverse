@@ -240,7 +240,7 @@ multiverse/src/git/concealed/index.rs | value | 1 | entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | key
 multiverse/src/git/concealed/known.rs | value | 2 | path
 multiverse/src/git/concealed/known.rs | value | 2 | prefix
-multiverse/src/git/concealed/submodules.rs | value | 4 | path
+multiverse/src/git/concealed/submodules.rs | value | 5 | path
 multiverse/src/git/concealed/submodules.rs | value | 4 | prefix
 multiverse/src/git/concealed/submodules.rs | item | 1 | one.path
 multiverse/src/git/concealed/submodules.rs | value | 1 | submodule.path
@@ -970,7 +970,7 @@ multiverse/src/workspaces/untracked.rs | words | 1 | one
 multiverse/src/workspaces/untracked.rs | value | 1 | path
 multiverse/src/workspaces/untracked.rs | value | 1 | prefix
 multiverse/src/workspaces/untracked.rs | value | 1 | submodule.path
-multiverse/src/workspaces/untracked.rs | words | 1 | what
+multiverse/src/workspaces/untracked.rs | words | 1 | one.untold()
 mxv/src/admission.rs | words | 1 | line
 mxv/src/admission.rs | words | 1 | now_goes
 mxv/src/archive.rs | words | 1 | and_list(&names)
@@ -1385,7 +1385,7 @@ mxv/src/failures/unpushed.rs | words | 1 | first_listed(&dirs)
 mxv/src/failures/unpushed.rs | words | 1 | first_listed(&texts(self.held_by(true)))
 mxv/src/failures/unpushed.rs | words | 1 | if count == 1 { "commit" } else { "commits" }
 mxv/src/failures/unpushed.rs | words | 1 | kind
-mxv/src/failures/unpushed.rs | words | 1 | move_out(at)
+mxv/src/failures/unpushed.rs | words | 2 | move_out(at)
 mxv/src/failures/unpushed.rs | name | 1 | name
 mxv/src/failures/unpushed.rs | words | 1 | never
 mxv/src/failures/unpushed.rs | words | 1 | never_there(inner.iter().copied())

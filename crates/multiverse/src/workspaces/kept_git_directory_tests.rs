@@ -377,26 +377,86 @@ fn a_removal_names_the_stash_entries_of_a_repository_whose_changes_it_does_not_r
     }
 }
 
+/// Puts an entry `.git` that is no repository in the folder of a submodule.
+type Damage = fn(&Path);
+
+/// Each entry `.git` that is no repository, and in which git answers for the
+/// checkout around it.
+const DAMAGED: [Damage; 4] = [
+    |entry| fs::create_dir(entry).unwrap(),
+    |entry| std::os::unix::fs::symlink("gone", entry).unwrap(),
+    |entry| {
+        fs::create_dir(entry).unwrap();
+        write(entry.join("HEAD"), "ref: refs/heads/main\n");
+    },
+    |entry| {
+        fs::create_dir_all(entry.join("refs/heads")).unwrap();
+        write(entry.join("HEAD"), "ref: refs/heads/main\n");
+        write(entry.join("config"), "[core]\n\tbare = false\n");
+    },
+];
+
+/// Returns a setup and its checkout, whose submodule `library` has an edited and a
+/// new file and the entry `.git` that `damage` makes.
+fn with_damaged(damage: Damage) -> (Setup, PathBuf) {
+    let (setup, checkout) = with_library();
+    let library = checkout.join("library");
+    write(library.join("book.txt"), "an edit\n");
+    write(library.join("draft.txt"), "a draft\n");
+    fs::remove_file(library.join(".git")).unwrap();
+    damage(&library.join(".git"));
+    (setup, checkout)
+}
+
+/// What mxv says about such a submodule.
+const DAMAGED_SAYS: &str = r#"the .git of "library" is no repository"#;
+
 #[test]
 fn a_submodule_whose_git_entry_is_no_repository_stops_no_reading_of_the_checkout() {
-    let empty = |entry: &Path| fs::create_dir(entry).unwrap();
-    let dead = |entry: &Path| std::os::unix::fs::symlink("gone", entry).unwrap();
-    let entries: [&dyn Fn(&Path); 2] = [&empty, &dead];
-    for make in entries {
-        let (setup, checkout) = with_library();
-        let deinit = ["submodule", "--quiet", "deinit", "--force", "library"];
-        git(&checkout, &deinit);
-        make(&checkout.join("library/.git"));
+    for damage in DAMAGED {
+        let (_setup, checkout) = with_damaged(damage);
         write(checkout.join("new.txt"), "mine\n");
         let changes = Git.changes(&checkout).unwrap();
         assert_eq!(changes.changed, ["?? new.txt"]);
-        assert_eq!(changes.unread, [Unread::Repository("library".to_owned())]);
-        let refused = plan(&setup, WORKSPACE, FORCE);
-        let RemovalPlan::Unpushed { unread, .. } = refused else {
+        let damaged = Unread::SubmoduleDamaged("library".to_owned());
+        assert_eq!(changes.unread, [damaged]);
+        let uncounted = changes.unread[0].uncounted();
+        assert_eq!(uncounted.as_deref(), Some(DAMAGED_SAYS));
+    }
+}
+
+#[test]
+fn a_removal_names_the_files_of_a_submodule_whose_git_entry_is_no_repository() {
+    for damage in DAMAGED {
+        let (setup, checkout) = with_damaged(damage);
+        let refused = plan(&setup, WORKSPACE, UNMERGED);
+        let RemovalPlan::Dirty {
+            changes,
+            uncounted_submodule: true,
+            ..
+        } = refused
+        else {
             panic!("{refused:?}");
         };
-        assert_eq!(unread, [Unread::Repository("library".to_owned())]);
-        removed(&setup, WORKSPACE, EVERYTHING);
+        for file in ["library/book.txt", "library/draft.txt"] {
+            assert!(changes.iter().any(|one| one.ends_with(file)), "{changes:?}");
+        }
+        let inside = changes
+            .iter()
+            .any(|one| one.ends_with("library/.git") || one.contains("library/.git/"));
+        assert!(!inside, "{changes:?}");
+        let named = changes.iter().filter(|one| one.ends_with(DAMAGED_SAYS));
+        assert_eq!(named.count(), 1, "{changes:?}");
+        for allow in [NOTHING, FORCE] {
+            let refused = plan(&setup, WORKSPACE, allow);
+            let RemovalPlan::Unpushed { unread, .. } = refused else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(unread, [Unread::SubmoduleDamaged("library".to_owned())]);
+        }
+        let removal = removed(&setup, WORKSPACE, EVERYTHING);
+        let [warning] = removal.warnings.try_into().unwrap();
+        assert!(warning.contains("which changes and commits"), "{warning}");
         assert!(!checkout.exists());
     }
 }
@@ -414,7 +474,7 @@ fn a_checkout_keeps_the_worktrees_and_submodules_below_it_and_no_other_repositor
     add(&checkout, &own);
     add(&library, &inner);
     for folder in [&own, &library, &library.join("shelf"), &inner] {
-        assert!(Git.keeps(&checkout, folder).unwrap(), "{folder:?}");
+        assert!(Git.kept(&checkout, folder).unwrap().is_some(), "{folder:?}");
     }
     git(&root, &["clone", "--quiet", "library.git", "person"]);
     let other = checkout.join("trees/other");
@@ -423,10 +483,10 @@ fn a_checkout_keeps_the_worktrees_and_submodules_below_it_and_no_other_repositor
     let from = root.join("library.git").display().to_string();
     git(&root, &["clone", "--quiet", &from, clone.to_str().unwrap()]);
     for folder in [&other, &clone] {
-        assert!(!Git.keeps(&checkout, folder).unwrap(), "{folder:?}");
+        assert!(Git.kept(&checkout, folder).unwrap().is_none(), "{folder:?}");
     }
     // Another repository in the folder of a worktree is not the worktree.
     fs::remove_dir_all(&own).unwrap();
     git(&root, &["clone", "--quiet", &from, own.to_str().unwrap()]);
-    assert!(!Git.keeps(&checkout, &own).unwrap());
+    assert!(Git.kept(&checkout, &own).unwrap().is_none());
 }

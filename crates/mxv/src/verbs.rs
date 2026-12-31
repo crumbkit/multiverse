@@ -111,16 +111,19 @@ pub(crate) fn configured(environment: &Environment) -> Result<Workspaces<Git>, M
 
 /// Returns the repository or origin that the `--repo` value `path` names,
 /// as [`RepoSource::from_argument`] reads it, with the folder `folder`, when
-/// one is given. A repository passes [`source::check`].
+/// one is given. A repository passes [`source::check`], and
+/// its path is then the top directory that the check found.
 fn repo_of(
     environment: &Environment,
     path: Option<&std::path::Path>,
     folder: Option<&str>,
 ) -> Result<Repo, crumbkit::Error> {
-    let source =
+    let mut source =
         RepoSource::from_argument(path.unwrap_or("".as_ref())).map_err(MxvFailure::from)?;
-    if let RepoSource::Path(path) = &source {
-        source::check(environment, path)?;
+    if let RepoSource::Path(path) = &mut source
+        && let Some(judged) = source::check(environment, path)?
+    {
+        *path = judged.root;
     }
     let repo = Repo::of(source, ChosenBy::Person);
     match folder {

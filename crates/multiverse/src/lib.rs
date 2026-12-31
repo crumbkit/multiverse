@@ -95,7 +95,9 @@ pub use crate::disposable::{
 };
 pub use crate::error::{Error, STOP_CREATING, SshRefusal};
 pub use crate::file_schema::file_schema;
-pub use crate::git::{CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES};
+pub use crate::git::{
+    CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, InnerRepository, LOCAL_DEADLINE, MOST_OUTPUT_BYTES,
+};
 pub use crate::host::{BadHost, Host, HostName, MOST_HOST_NAME_BYTES, MOST_MANIFEST_FILE_BYTES};
 pub use crate::lifecycle::{
     ArchiveDeleted, Archived, Expired, ExpiryRecords, Finish, FinishDone, Finished, Forget, InUse,

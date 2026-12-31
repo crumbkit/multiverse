@@ -19,7 +19,9 @@ workspace may need to act on.
     of a workspace with `mxv::repository::inside_checkout`, unless it is a submodule
     or a git worktree whose git directory the repository of the checkout keeps, and
     with `mxv::repository::outer_unknown` when mxv cannot tell. Clone the repository
-    outside the workspace and name that clone.
+    outside the workspace and name that clone. `mxv definition` fails with
+    `mxv::repository::replaced` when another repository takes the place of the one
+    that it reads.
   - The field `dirty` of `mxv definition` is also `true` for a checkout with a
     submodule that mxv does not read.
   - An untracked file in a submodule counts as a change, also when
@@ -28,15 +30,19 @@ workspace may need to act on.
     the commands for the git directory that holds them when the submodule's folder
     holds another repository. No step runs git in a submodule whose changes mxv
     does not read.
-  - A submodule folder whose `.git` is no repository, such as an empty folder, is
-    named as one that git cannot read, and `mxv archive --force` archives beside it.
+  - A submodule whose `.git` is an empty folder, a link to nothing or a damaged git
+    directory is named as one that mxv cannot read, and `mxv status` says that its
+    changes are not counted. `mxv remove` needs `--force` and `--delete-unmerged` for
+    it and names the files in its folder. `mxv archive --force` archives beside it
+    and records those files as lost.
   - multiverse: `Files` is new, and the field `files` takes the place of `gone` in
     `HeldCommits`, `ApartCommits` and `SubmoduleWork`. `RemovalPlan::Dirty` has
     `uncounted_submodule`, `UnkeptKind::Submodule` has `files` and `dir`, and
     `UnusableReason` has `UnreadSubmodule`. `Unread::covers` is new.
   - multiverse: `Changes` has `unread`. `Unread` has `SubmoduleOwnGitDir`,
-    `SubmoduleReplaced`, `SubmoduleElsewhere`, `submodule_path`, `hides_changes` and
-    `uncounted`. `Git::changes_inside` and `Git::keeps` are new.
+    `SubmoduleReplaced`, `SubmoduleElsewhere`, `SubmoduleDamaged`, `submodule_path`,
+    `hides_changes`, `uncounted` and `untold`. `Git::kept`, `InnerRepository` and
+    `Workspaces::clone_read_each` are new.
 - A text table prints a list as `a, b`, a map as `a=1, b=2`, and an empty list or
   map as `-`, through a pipe too. It printed JSON before, such as
   `["PORT=28190"]`. A list or map that holds an object, a list, null or an empty

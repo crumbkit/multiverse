@@ -270,6 +270,7 @@ codes that no start provokes:
   mxv::needs::unreachable: Only `mxv add --needed` in a live workspace of clones, one of which needs a repository that git cannot fetch, provokes it; tests/needed.rs provokes it and runs its steps.
   mxv::definition::incomplete: Only a checkout whose mxv.toml holds a table that mxv refuses provokes it, and the fixture's mxv.toml has none; tests/definition.rs provokes it.
   mxv::repository::inside_checkout: Only a repository inside a checkout of a workspace provokes it, and the fixture's checkouts hold none; tests/definition/inside.rs provokes it.
+  mxv::repository::replaced: Only a repository that another program puts in the place of the one that mxv reads provokes it; tests/definition/inside.rs provokes it.
   mxv::repository::outer_unknown: Only a repository inside another one provokes it, beside a record that mxv cannot read, and the fixture has neither; tests/definition/inside.rs provokes it.
   mxv::path::inaccessible: Only a workspace path below a directory without search permission provokes it, and the check's fixture copies keep the permissions searchable; the library's workspace tests provoke it.
   mxv::environment::no_directory: Only a run in which mxv finds no home directory provokes it, and etcetera reads the home directory from the user database when HOME is unset, so every test run has one.

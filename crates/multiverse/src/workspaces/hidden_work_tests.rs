@@ -239,7 +239,7 @@ fn an_empty_git_directory_in_the_folder_of_a_submodule_stops_a_removal_without_l
     let RemovalPlan::Unpushed { unread, .. } = refused else {
         panic!("{refused:?}");
     };
-    assert_eq!(unread, [Unread::Repository("library".to_owned())]);
+    assert_eq!(unread, [Unread::SubmoduleDamaged("library".to_owned())]);
     assert!(checkout.join("library/notes.txt").exists());
     let removal = removed(&setup, WORKSPACE, EVERYTHING);
     assert_eq!(removal.warnings.len(), 1, "{:?}", removal.warnings);

@@ -7,7 +7,10 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Code, Failure};
-use multiverse::{Backend as _, Error, Git, MARKER_FILE, in_quotes, printable};
+use multiverse::{
+    Backend as _, Changes, Error, Git, Head, InnerRepository, MARKER_FILE, SkipsSubmodules as _,
+    in_quotes, printable,
+};
 
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -18,6 +21,8 @@ use crate::verbs::store;
 /// keeps no git directory for it.
 pub const REPOSITORY_INSIDE_CHECKOUT: Code =
     Code::from_spelling("mxv::repository::inside_checkout");
+/// The code of a repository that was replaced while a command read it.
+pub const REPOSITORY_REPLACED: Code = Code::from_spelling("mxv::repository::replaced");
 /// The code of a repository inside another one, when mxv cannot tell whether a
 /// workspace holds them.
 pub const REPOSITORY_OUTER_UNKNOWN: Code = Code::from_spelling("mxv::repository::outer_unknown");
@@ -38,6 +43,16 @@ pub(crate) enum SourceFailure {
         dir: String,
         /// The checkout's top directory.
         checkout: String,
+    },
+    /// git finds another repository in the folder than the one that [`check`] judged.
+    #[failure(
+        code = REPOSITORY_REPLACED,
+        recovery = retry_after("find out what changes the folder that this error names"),
+        field(dir = dir)
+    )]
+    Replaced {
+        /// The folder.
+        dir: String,
     },
     /// The repository lies inside another one, and mxv cannot read every record
     /// of a workspace.
@@ -74,6 +89,11 @@ impl fmt::Display for SourceFailure {
                 in_quotes(dir),
                 in_quotes(checkout)
             ),
+            Self::Replaced { dir } => write!(
+                formatter,
+                "git found another repository in the folder {} than before, while mxv read it, so mxv does not read it",
+                in_quotes(dir)
+            ),
             Self::OuterUnknown { dir, .. } => write!(
                 formatter,
                 "the repository {} lies inside another one, and mxv cannot tell whether that one is a checkout of a workspace, so it does not read it",
@@ -85,36 +105,87 @@ impl fmt::Display for SourceFailure {
 
 impl std::error::Error for SourceFailure {}
 
+/// A repository that [`check`] accepted.
+#[derive(Debug)]
+pub(crate) struct Judged {
+    /// Its top directory, as git prints it.
+    pub(crate) root: PathBuf,
+    /// How to read it when it lies inside a checkout of a workspace.
+    kept: Option<InnerRepository>,
+}
+
+impl Judged {
+    /// Returns its changes.
+    pub(crate) fn changes(&self) -> Result<Changes, Error> {
+        match &self.kept {
+            Some(kept) => kept.changes(),
+            None => Git.changes(&self.root),
+        }
+    }
+
+    /// Returns its changes without those of its submodules.
+    pub(crate) fn changes_outside_submodules(&self) -> Result<Changes, Error> {
+        match &self.kept {
+            Some(kept) => kept.changes_outside_submodules(),
+            None => Git.changes_outside_submodules(&self.root),
+        }
+    }
+
+    /// Returns what it has checked out.
+    pub(crate) fn head(&self) -> Result<Head, Error> {
+        match &self.kept {
+            Some(kept) => kept.head(),
+            None => Git.head(&self.root),
+        }
+    }
+
+    /// Fails unless `root`, the top directory that a later look at the folder `dir`
+    /// found, is that of the repository that `judged` holds.
+    pub(crate) fn same<'a>(
+        judged: Option<&'a Self>,
+        root: &Path,
+        dir: &Path,
+    ) -> Result<&'a Self, SourceFailure> {
+        judged
+            .filter(|judged| same(&judged.root, root))
+            .ok_or_else(|| SourceFailure::Replaced {
+                dir: dir.display().to_string(),
+            })
+    }
+}
+
 /// Checks the repository that git finds in `given`, a folder that the caller
-/// names, before a command reads its files. Inside a checkout of a workspace, it is
-/// the checkout itself, or a submodule or a linked worktree whose git directory the
-/// repository of the checkout keeps. Returns the checkout around such a submodule or
-/// worktree. Both `given` and the top directory that git prints count, because a
-/// repository can name another top directory in its configuration. A folder without a
-/// repository passes, because each command reports it in words of its own.
+/// names, before a command reads its files. Inside a checkout of a workspace, it
+/// is the checkout itself, or a submodule or a linked worktree whose git
+/// directory the repository of the checkout keeps. Returns the repository, so
+/// that the caller reads the one that was judged, also when another one takes its
+/// place. Both `given` and the top directory that git prints count, because a
+/// repository can name another top directory in its configuration. Returns `None`
+/// for a folder without a repository, which each command reports in words of its
+/// own.
 pub(crate) fn check(
     environment: &Environment,
     given: &Path,
-) -> Result<Option<PathBuf>, crumbkit::Error> {
-    let root = match Git.repository(given) {
+) -> Result<Option<Judged>, crumbkit::Error> {
+    let found = match Git.repository(given) {
         Ok(repository) => repository.root,
         Err(Error::NoOrigin { repository }) => repository,
         Err(_) => return Ok(None),
     };
-    let (Ok(given), Ok(root)) = (given.canonicalize(), root.canonicalize()) else {
+    let (Ok(given), Ok(root)) = (given.canonicalize(), found.canonicalize()) else {
         return Ok(None);
     };
-    let mut around = None;
+    let mut kept = None;
     for dir in [&root, &given] {
         let (checkout, problem) = outer(environment, dir);
         if let Some(checkout) = checkout {
             if same(&checkout, &root) {
                 continue;
             }
-            if !Git.keeps(&checkout, &root).map_err(MxvFailure::from)? {
+            kept = Git.kept(&checkout, &root).map_err(MxvFailure::from)?;
+            if kept.is_none() {
                 return Err(SourceFailure::inside(dir, &checkout).into());
             }
-            around = Some(checkout);
         } else if let Some(problem) = problem
             && dir.ancestors().any(|up| {
                 // Only a repository inside another one can be inside a checkout.
@@ -128,7 +199,7 @@ pub(crate) fn check(
             .into());
         }
     }
-    Ok(around)
+    Ok(Some(Judged { root: found, kept }))
 }
 
 /// Returns the device and inode of the directory at `path`, which are the same

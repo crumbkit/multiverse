@@ -158,7 +158,9 @@ pub use crate::run_failures::{
 #[doc(hidden)]
 pub use crate::signals::start_usage_log;
 #[doc(hidden)]
-pub use crate::source::{REPOSITORY_INSIDE_CHECKOUT, REPOSITORY_OUTER_UNKNOWN};
+pub use crate::source::{
+    REPOSITORY_INSIDE_CHECKOUT, REPOSITORY_OUTER_UNKNOWN, REPOSITORY_REPLACED,
+};
 #[cfg(test)]
 pub(crate) use crate::terminal::answered;
 pub(crate) use crate::terminal::{

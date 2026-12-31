@@ -141,13 +141,8 @@ fn stage_replaced(checkout: &Path, index: &Path, submodules: &[String]) -> Resul
             Ok(_) | Err(_) => gone.push(path.as_str()),
         }
     }
-    let remove: &[&str] = &[
-        "--literal-pathspecs",
-        "rm",
-        "--sparse",
-        "--cached",
-        "--quiet",
-    ];
+    // This takes the entry out by its name, whatever is at the path by then.
+    let remove: &[&str] = &["update-index", "--force-remove"];
     let add: &[&str] = &["-c", DURABLE, "update-index"];
     for (command, paths) in [(remove, gone), (add, other)] {
         if !paths.is_empty() {

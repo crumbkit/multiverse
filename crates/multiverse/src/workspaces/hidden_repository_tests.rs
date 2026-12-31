@@ -145,7 +145,7 @@ fn a_forced_removal_with_an_unreadable_git_directory_in_a_submodule_needs_leave_
             let RemovalPlan::Unpushed { unread, .. } = refused else {
                 panic!("{refused:?}");
             };
-            assert_eq!(unread[0], Unread::Repository("library".to_owned()));
+            assert_eq!(unread[0], Unread::SubmoduleDamaged("library".to_owned()));
         } else {
             refused_unread(&setup);
         }

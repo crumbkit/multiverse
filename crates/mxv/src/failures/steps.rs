@@ -268,7 +268,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     } = failure
     {
         if *uncounted_submodule {
-            let first = "move each submodule that this error says mxv cannot read out of the workspace first, and run no git command in the checkout before that, because git then runs in the submodule's folder too, with the config and the hooks of the repository there";
+            let first = "move each submodule that this error says mxv cannot read out of the workspace first, and run no git command in the checkout before that";
             return or_archive(archives.is_some(), &[first], name, flags.forced());
         }
         let commit = "commit each change, or move it out of the workspace, and discard nothing without asking a person; do the same inside a submodule, whose changes `git status --ignore-submodules=none` shows, apply a stash entry of a submodule there first, clear a file's skip-worktree or assume-unchanged mark so that git can commit it, and finish a paused operation; move a checkout that has no .git or that git cannot read out of the workspace whole";

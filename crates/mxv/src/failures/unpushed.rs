@@ -124,11 +124,7 @@ pub(super) fn text(
         seen(path)
     )?;
     let unread = work.unread.iter().map(|unread| {
-        let what = if unread.hides_changes() {
-            "changes"
-        } else {
-            "commits"
-        };
+        let what = unread.untold();
         format!("has {unread}, so mxv cannot tell which {what} it holds")
     });
     let clauses = work.own_text().into_iter().chain(work.untracked_text());
@@ -308,13 +304,17 @@ pub(crate) fn readable(path: &Path, unread: &Unread) -> String {
             "move the submodule that mxv cannot read out of the workspace".to_owned()
         }
         Unread::SubmoduleOwnGitDir(at) => format!(
-            "{}, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout",
+            "{}, run no git command in it before a person has looked at its config and hooks, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout",
             move_out(at)
         ),
         Unread::SubmoduleReplaced { path: at, kept } => format!(
-            "run no git command in the folder {}, because it holds another repository, with a config and hooks of its own; compare its files with what the git directory that the checkout keeps for the submodule holds, {}, and move the folder out of the workspace",
+            "run no git command in the folder {}; compare its files with what the git directory that the checkout keeps for the submodule holds, {}, and move the folder out of the workspace",
             seen(&path.join(at)),
             seen(kept)
+        ),
+        Unread::SubmoduleDamaged(at) => format!(
+            "{}, keep what you need of its files, and put the submodule back with `git submodule update --init` in the checkout",
+            move_out(at)
         ),
         Unread::SubmoduleElsewhere(at) => move_out(at),
         Unread::Repository(at) => format!(

@@ -18,7 +18,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Changes};
 use crate::disposable::{CLONE_NEVER, PathGlob};
 use crate::error::Error;
 use crate::printable::{in_quotes, path_in_quotes};
@@ -139,15 +139,36 @@ impl<B: Backend> Workspaces<B> {
         each: &[(&Checkout, Vec<PathGlob>)],
         mode: Mode,
     ) -> Result<Cloned, Error> {
-        let mut cloned = Cloned::default();
-        let mut warnings: Vec<String> = Vec::new();
+        let mut read = Vec::new();
         for (checkout, globs) in each {
             // A clone made from an origin has no working tree to clone
             // ignored directories from.
-            let Some(source) = checkout.working_source().filter(|_| !globs.is_empty()) else {
+            if let Some(source) = checkout.working_source().filter(|_| !globs.is_empty()) {
+                let changes = self.backend.changes_outside_submodules(source)?;
+                read.push((*checkout, globs.clone(), changes));
+            }
+        }
+        self.clone_read_each(read, mode)
+    }
+
+    /// Clones as [`Workspaces::clone_ignored_each`] does, for a caller that read
+    /// the changes of the repository of each checkout itself and gives them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Inaccessible`] for a place of a clone that failed which
+    /// mxv cannot look at.
+    pub fn clone_read_each(
+        &self,
+        each: Vec<(&Checkout, Vec<PathGlob>, Changes)>,
+        mode: Mode,
+    ) -> Result<Cloned, Error> {
+        let mut cloned = Cloned::default();
+        let mut warnings: Vec<String> = Vec::new();
+        for (checkout, globs, changes) in each {
+            let Some(source) = checkout.working_source() else {
                 continue;
             };
-            let changes = self.backend.changes_outside_submodules(source)?;
             for path in changes.ignored {
                 let Some(body) = path.strip_suffix('/') else {
                     continue;

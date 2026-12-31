@@ -140,6 +140,8 @@ pub enum Unread {
     },
     /// The path of a submodule whose git directory lies outside the checkout.
     SubmoduleElsewhere(String),
+    /// The path of a submodule in whose folder the entry `.git` is no repository.
+    SubmoduleDamaged(String),
     /// The path of a repository that git does not track and cannot read.
     Repository(String),
     /// The path of a folder that mxv cannot search for repositories.
@@ -167,7 +169,8 @@ impl Unread {
             | Self::SubmoduleDepth(path)
             | Self::SubmoduleOwnGitDir(path)
             | Self::SubmoduleReplaced { path, .. }
-            | Self::SubmoduleElsewhere(path) => Some(path),
+            | Self::SubmoduleElsewhere(path)
+            | Self::SubmoduleDamaged(path) => Some(path),
             Self::Submodule | Self::Repository(_) | Self::Folder(_) | Self::FolderDepth(_) => None,
         }
     }
@@ -194,8 +197,8 @@ impl Unread {
         same.then_some(path)
     }
 
-    /// Reports whether it is a submodule whose changes mxv does not read,
-    /// although it reads the commits of the repository in its folder.
+    /// Reports whether it is a submodule whose changes mxv does not read. It reads
+    /// the commits of the repository in the folder, unless there is none.
     #[must_use]
     pub const fn hides_changes(&self) -> bool {
         matches!(
@@ -203,7 +206,28 @@ impl Unread {
             Self::SubmoduleOwnGitDir(_)
                 | Self::SubmoduleReplaced { .. }
                 | Self::SubmoduleElsewhere(_)
+                | Self::SubmoduleDamaged(_)
         )
+    }
+
+    /// Returns what of the checkout a removal deletes that mxv cannot tell.
+    #[must_use]
+    pub const fn untold(&self) -> &'static str {
+        if matches!(self, Self::SubmoduleDamaged(_)) {
+            "changes and commits"
+        } else if self.hides_changes() {
+            "changes"
+        } else {
+            "commits"
+        }
+    }
+
+    /// Reports whether it says all that `other` says: they are the same, or `other`
+    /// is the repository that the damaged `.git` of this submodule could have been.
+    #[must_use]
+    pub(crate) fn stands_for(&self, other: &Self) -> bool {
+        self == other
+            || matches!((self, other), (Self::SubmoduleDamaged(at), Self::Repository(path)) if at == path)
     }
 
     /// Returns why mxv does not read the changes of the submodule that it is, or
@@ -223,6 +247,9 @@ impl Unread {
                 "the git directory of {} is outside the checkout's",
                 in_quotes(path)
             )),
+            Self::SubmoduleDamaged(path) => {
+                Some(format!("the .git of {} is no repository", in_quotes(path)))
+            }
             Self::Submodule
             | Self::SubmoduleName(_)
             | Self::SubmoduleDepth(_)
@@ -242,6 +269,7 @@ impl Unread {
             | Self::SubmoduleName(path)
             | Self::SubmoduleDepth(path)
             | Self::SubmoduleElsewhere(path)
+            | Self::SubmoduleDamaged(path)
             | Self::Repository(path)
             | Self::Folder(path)
             | Self::FolderDepth(path) => path.insert_str(0, prefix),
@@ -268,7 +296,8 @@ impl fmt::Display for Unread {
             ),
             Self::SubmoduleOwnGitDir(_)
             | Self::SubmoduleReplaced { .. }
-            | Self::SubmoduleElsewhere(_) => write!(
+            | Self::SubmoduleElsewhere(_)
+            | Self::SubmoduleDamaged(_) => write!(
                 formatter,
                 "a submodule that mxv cannot read, because {}",
                 self.uncounted().unwrap_or_default()

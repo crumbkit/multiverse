@@ -253,7 +253,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             UnknownUnit { unit, declared = Some(vec![unusual()]), repo = none() }
             Incomplete { causes = vec![told()], tables = 1, binds = 1 }
         }
-        SourceFailure { InsideCheckout { dir, checkout } OuterUnknown { dir, problem = told() } }
+        SourceFailure { InsideCheckout { dir, checkout } Replaced { dir } OuterUnknown { dir, problem = told() } }
         TaskFailure {
             Unknown { workspace: WorkspaceName, task, names = vec![unusual()], mise_unasked = true }
             JsonRefused {} ; Ambiguous { 0 }

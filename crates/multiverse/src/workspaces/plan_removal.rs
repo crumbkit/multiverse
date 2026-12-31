@@ -354,7 +354,7 @@ impl<B: Backend> Workspaces<B> {
         inside.repositories = held;
         inside.unread = std::mem::take(&mut concealed.unread);
         // Both readings name a folder of a submodule whose `.git` is no repository.
-        let twice = |one: &Unread| inside.unread.contains(one);
+        let twice = |one: &Unread| inside.unread.iter().any(|named| named.stands_for(one));
         let new: Vec<_> = unread.into_iter().filter(|one| !twice(one)).collect();
         inside.unread.extend(new);
         inside.apart = if allow.discard_changes {

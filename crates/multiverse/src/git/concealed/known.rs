@@ -100,7 +100,7 @@ fn find<'a>(at: Place<'_>, dir: &Path, path: &'a str, prefix: &str) -> Result<Fo
         let args = ["rev-parse", "--resolve-git-dir", ".git"];
         let found = run(&folder, args, "rev-parse", LOCAL_DEADLINE)?;
         if !found.status.success() {
-            let unread = Unread::Repository(format!("{prefix}{path}"));
+            let unread = Unread::SubmoduleDamaged(format!("{prefix}{path}"));
             return Ok(Found::Other(path, unread));
         }
     } else if own.starts_with(dir) && is_tree_of(&own, &folder, true)? {

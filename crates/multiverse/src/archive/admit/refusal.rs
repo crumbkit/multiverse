@@ -318,7 +318,7 @@ impl Unkeepable {
             // [`Unkeepable::add_concealed`] can name the folder of a submodule already.
             let same = |item: &Unkept| {
                 item.folder == folder
-                    && matches!(&item.kind, UnkeptKind::Unread(one) if one == unread)
+                    && matches!(&item.kind, UnkeptKind::Unread(one) if one.stands_for(unread))
             };
             if !self.items.iter().any(same) {
                 self.push(folder, checkout, UnkeptKind::Unread(unread.clone()));

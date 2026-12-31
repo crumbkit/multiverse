@@ -10,7 +10,8 @@ use crate::failures::{NO_FILES, readable};
 
 /// What keeps a repository, or a stash entry, that is in a submodule whose changes
 /// mxv does not read.
-pub(crate) const PART_OF_UNREAD: &str = "Move the submodule that it is part of out of the workspace, and run no git command in it, because it has a config and hooks of its own.";
+pub(crate) const PART_OF_UNREAD: &str =
+    "Move the submodule that it is part of out of the workspace, and run no git command in it.";
 
 /// Returns what keeps `item`, one of `items`, which are all that the refusal names.
 pub(super) fn of_item(item: &Unkept, items: &[Unkept]) -> String {
@@ -72,7 +73,7 @@ fn kept(dir: &Path, files: Files) -> String {
     let branch = git_in(dir, &[&NO_FILES, &"branch"], "<NAME> <COMMIT>", "branch");
     let push = git_in(dir, &[&NO_FILES, &"push"], "<REMOTE> <BRANCH>", "push");
     let why = if files == Files::Replaced {
-        " Run no git command in the submodule's folder, because it holds another repository, with a config and hooks of its own."
+        " Run no git command in the submodule's folder."
     } else {
         ""
     };

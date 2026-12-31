@@ -29,6 +29,7 @@ mod unchanged;
 mod unseen;
 
 pub(super) use addresses::MOST_GIT_FILE;
+pub use changes::InnerRepository;
 pub(super) use changes::{changes, own_changes};
 pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
 pub(super) use index::nested;

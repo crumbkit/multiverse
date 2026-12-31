@@ -57,13 +57,9 @@ pub(super) fn unread_warnings(checkout: &Checkout, unread: &[Unread]) -> Vec<Str
     let unread = unread.iter().filter(|one| **one != Unread::Submodule);
     unread
         .map(|one| {
-            let what = if one.hides_changes() {
-                "changes"
-            } else {
-                "commits"
-            };
             format!(
-                "mxv cannot tell which {what} of the checkout {} the removal deletes, because it has {one}",
+                "mxv cannot tell which {} of the checkout {} the removal deletes, because it has {one}",
+                one.untold(),
                 in_quotes(&checkout.name)
             )
         })

@@ -841,7 +841,7 @@ fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
     let says = r#"has a submodule that mxv cannot read, because "lib" keeps its git directory in its own folder, so mxv cannot tell which changes it holds"#;
     let (text, step) = told(Unread::SubmoduleOwnGitDir("lib".to_owned()));
     assert!(text.ends_with(says), "{text}");
-    let first = r#"move the submodule "/work/fix/app/lib" out of the workspace, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout"#;
+    let first = r#"move the submodule "/work/fix/app/lib" out of the workspace, run no git command in it before a person has looked at its config and hooks, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout"#;
     assert!(step.starts_with(first), "{step}");
 
     let (text, step) = told(Unread::SubmoduleElsewhere("lib".to_owned()));
@@ -850,13 +850,19 @@ fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
     let out = r#"move the submodule "/work/fix/app/lib" out of the workspace"#;
     assert!(step.starts_with(out), "{step}");
 
+    let (text, step) = told(Unread::SubmoduleDamaged("lib".to_owned()));
+    let says = r#"because the .git of "lib" is no repository, so mxv cannot tell which changes and commits it holds"#;
+    assert!(text.ends_with(says), "{text}");
+    let files = r#"move the submodule "/work/fix/app/lib" out of the workspace, keep what you need of its files, and put the submodule back with `git submodule update --init` in the checkout"#;
+    assert!(step.starts_with(files), "{step}");
+
     let (text, step) = told(Unread::SubmoduleReplaced {
         path: "lib".to_owned(),
         kept: "/work/fix/app/.git/modules/lib".into(),
     });
     let says = r#"because the folder "lib" holds another repository than the checkout expects, so"#;
     assert!(text.contains(says), "{text}");
-    let compare = r#"run no git command in the folder "/work/fix/app/lib", because it holds another repository, with a config and hooks of its own; compare its files with what the git directory that the checkout keeps for the submodule holds, "/work/fix/app/.git/modules/lib", and move the folder out of the workspace"#;
+    let compare = r#"run no git command in the folder "/work/fix/app/lib"; compare its files with what the git directory that the checkout keeps for the submodule holds, "/work/fix/app/.git/modules/lib", and move the folder out of the workspace"#;
     assert!(step.starts_with(compare), "{step}");
 }
 
@@ -1070,5 +1076,6 @@ fn a_refusal_for_changes_moves_out_a_submodule_that_mxv_does_not_read_before_any
     let first = step(true);
     assert!(first.starts_with("move each submodule"), "{first}");
     assert!(first.contains("run no git command"), "{first}");
+    assert!(!first.contains("because"), "{first}");
     assert!(!first.contains("git status"), "{first}");
 }

@@ -306,15 +306,15 @@ fn listing_key(path: &str) -> String {
 }
 
 /// Adds to `found` each file below `dir` that is not in `listed`. A
-/// directory in `listed`, or one of `submodules`, is left alone, because
-/// git reported it as a whole or its own reading covers it. An empty
+/// directory in `listed`, or a path of `left`, is left alone, because
+/// git reported it as a whole or another reading covers it. An empty
 /// directory, a socket and a named pipe hold no work and are not reported.
 /// `root` is the checkout.
 pub(super) fn walk(
     root: &Path,
     dir: &Path,
     listed: &HashSet<String>,
-    submodules: &BTreeSet<String>,
+    left: &BTreeSet<String>,
     found: &mut Vec<String>,
 ) -> Result<(), Error> {
     let unreadable = |source| Error::Inaccessible {
@@ -330,10 +330,14 @@ pub(super) fn walk(
         let key = listing_key(&relative);
         let kind = entry.file_type().map_err(unreadable)?;
         if kind.is_dir() {
-            if !listed.contains(&format!("{key}/")) && !submodules.contains(&relative) {
-                walk(root, &path, listed, submodules, found)?;
+            if !listed.contains(&format!("{key}/")) && !left.contains(&relative) {
+                walk(root, &path, listed, left, found)?;
             }
-        } else if !listed.contains(&key) && !kind.is_socket() && !kind.is_fifo() {
+        } else if !listed.contains(&key)
+            && !left.contains(&relative)
+            && !kind.is_socket()
+            && !kind.is_fifo()
+        {
             found.push(relative);
         }
     }

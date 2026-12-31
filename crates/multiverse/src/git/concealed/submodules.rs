@@ -107,8 +107,16 @@ pub(super) fn read_checkout(
     } = initialised(at, dir, &entries, prefix)?;
     let folders = unseen_folders(checkout, &entries, &submodules, prefix);
     let mut unread = odd_names(checkout, &entries, prefix);
-    // mxv names an unread submodule as a whole, so it lists none of its files.
-    let mut whole: BTreeSet<String> = others.iter().map(|(path, _)| (*path).to_owned()).collect();
+    // mxv names an unread submodule as a whole, so it lists none of its files, but
+    // those of one without a repository, because nothing else tells of them.
+    let left = |(path, unread): &(&str, Unread)| {
+        if matches!(unread, Unread::SubmoduleDamaged(_)) {
+            format!("{path}/.git")
+        } else {
+            (*path).to_owned()
+        }
+    };
+    let mut whole: BTreeSet<String> = others.iter().map(left).collect();
     unread.extend(others.into_iter().map(|(_, unread)| unread));
     if depth > Unread::MOST_SUBMODULES {
         unread.extend(too_deep(&mut submodules, prefix, reading));
@@ -213,8 +221,8 @@ pub(super) fn read_commits(
 }
 
 /// Returns the files of the checkout of `at`, whose index holds `entries`, that
-/// git does not account for and those that the index hides, without the files of
-/// the folders of `whole`, which are `submodules` and the unread ones. `prefix`
+/// git does not account for and those that the index hides, without what is at or
+/// below each path of `whole`, which names `submodules` and what is unread. `prefix`
 /// is the checkout's path below the top checkout.
 fn own_files(
     at: Place<'_>,
