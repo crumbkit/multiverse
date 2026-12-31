@@ -12,6 +12,9 @@ use crate::{Setup, write_text};
 /// The manifest of the repository `github.com/acme/lib`.
 const LIB: &str = "version = 1\n\n[processes.server]\nargv = [\"bin/lib\"]\n";
 
+/// The origin of that repository, by which `mxv definition` names its service.
+const LIB_URL: &str = "https://github.com/acme/lib.git";
+
 /// Makes a workspace of a clone of a repository, and returns the clone.
 fn workspace(setup: &Setup) -> PathBuf {
     let root = setup.root();
@@ -27,8 +30,21 @@ fn workspace(setup: &Setup) -> PathBuf {
 /// Makes the repository `github.com/acme/lib` in the folder `folder` of the
 /// setup's root.
 fn lib(setup: &Setup, folder: &str) -> PathBuf {
-    let origin = "https://github.com/acme/lib.git";
-    setup.repository(folder, &[("mxv.toml", LIB)], origin)
+    setup.repository(folder, &[("mxv.toml", LIB)], LIB_URL)
+}
+
+/// Returns the repository `lib.git` on this disk, from which `mxv new` and `mxv add`
+/// can clone.
+fn origin(setup: &Setup) -> String {
+    setup.root().join("lib.git").display().to_string()
+}
+
+/// Copies the repository at `dir` to its [`origin`], and fetches the branch there.
+fn with_origin(setup: &Setup, dir: &Path) {
+    let origin = origin(setup);
+    git(dir, &["clone", "--quiet", "--bare", ".", &origin]);
+    let branch = "main:refs/remotes/origin/main";
+    git(dir, &["fetch", "--quiet", &origin, branch]);
 }
 
 /// Gives the repository at `dir` a filter that makes the file that it returns.
@@ -118,9 +134,11 @@ fn set_tree(dir: &Path, tree: &str) {
 }
 
 /// Checks that each of the three commands refuses the repository in `named` and does
-/// not make the file `ran`. `variables` are added to those of the setup.
-fn refused(setup: &Setup, named: &Path, ran: &Path, variables: &[(&str, &Path)]) {
+/// not start the filter of the repository at `dir`, which is the one that git finds
+/// there. `variables` are added to those of the setup.
+fn refused(setup: &Setup, named: &Path, dir: &Path, variables: &[(&str, &Path)]) {
     let named = named.display().to_string();
+    let (origin, ran) = (origin(setup), setup.root().join("ran"));
     let commands: [&[&str]; 3] = [
         &["definition", "--repo", &named],
         &["new", "other", "--repo", &named],
@@ -134,21 +152,38 @@ fn refused(setup: &Setup, named: &Path, ran: &Path, variables: &[(&str, &Path)])
             "other",
         ],
     ];
+    let mut wrong = Vec::new();
     for command in commands {
         // Another state directory has no workspace to add to.
         if command[0] == "add" && !variables.is_empty() {
             continue;
         }
+        let url = if command[0] == "definition" {
+            LIB_URL
+        } else {
+            &origin
+        };
+        git(dir, &["remote", "set-url", "origin", url]);
         let mut run = setup.command(command).arg("--json");
         for (name, value) in variables {
             run = run.env(name, value);
         }
         let output = run.output().unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(!ran.exists(), "{command:?} read the repository's files");
+        // Each command is judged by itself, so the file goes before the next one.
+        let read = ran.exists();
+        if read {
+            fs::remove_file(&ran).unwrap();
+        }
         let code = r#""code":"mxv::repository::inside_checkout""#;
-        assert!(text.contains(code), "{command:?}: {text}");
+        if read || !text.contains(code) {
+            wrong.push(format!(
+                "{} read the repository: {read}; {text}",
+                command[0]
+            ));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -156,14 +191,15 @@ fn each_command_refuses_a_repository_in_an_ignored_folder_of_a_checkout() {
     let setup = Setup::new();
     workspace(&setup);
     let lib = lib(&setup, "workspaces/fix/app/target/lib");
+    with_origin(&setup, &lib);
     let ran = with_filter(&setup, &lib);
-    refused(&setup, &lib, &ran, &[]);
+    refused(&setup, &lib, &lib, &[]);
     // The folder below its top directory is the same repository.
     write_text(&lib.join("src/notes.txt"), "mine\n");
-    refused(&setup, &lib.join("src"), &ran, &[]);
+    refused(&setup, &lib.join("src"), &lib, &[]);
     // A marker inside the checkout makes no workspace of the folder around it.
     write_text(&lib.parent().unwrap().join(".deadband-workspace"), "");
-    refused(&setup, &lib, &ran, &[]);
+    refused(&setup, &lib, &lib, &[]);
     git(&lib, &["--no-optional-locks", "status"]);
     assert!(ran.exists(), "the filter does not run");
 }
@@ -173,6 +209,7 @@ fn each_command_refuses_a_repository_that_spells_its_top_directory_in_other_lett
     let setup = Setup::new();
     workspace(&setup);
     let lib = lib(&setup, "workspaces/fix/app/target/lib");
+    with_origin(&setup, &lib);
     let ran = with_filter(&setup, &lib);
     let other = setup.root().join("WORKSPACES/fix/app/target/lib");
     // On a disk that tells the letter cases apart, the spelling names no folder.
@@ -180,8 +217,8 @@ fn each_command_refuses_a_repository_that_spells_its_top_directory_in_other_lett
         return;
     }
     set_tree(&lib, &other.display().to_string());
-    refused(&setup, &lib, &ran, &[]);
-    refused(&setup, &other, &ran, &[]);
+    refused(&setup, &lib, &lib, &[]);
+    refused(&setup, &other, &lib, &[]);
     git(&lib, &["--no-optional-locks", "status"]);
     assert!(ran.exists(), "the filter does not run");
 }
@@ -192,9 +229,10 @@ fn each_command_refuses_a_repository_that_names_a_top_directory_outside_the_chec
     workspace(&setup);
     let inner = lib(&setup, "workspaces/fix/app/target/lib");
     let outside = lib(&setup, "outside");
+    with_origin(&setup, &outside);
     let ran = with_filter(&setup, &outside);
     set_tree(&inner, &outside.display().to_string());
-    refused(&setup, &inner, &ran, &[]);
+    refused(&setup, &inner, &outside, &[]);
     git(&outside, &["--no-optional-locks", "status"]);
     assert!(ran.exists(), "the filter does not run");
 }
@@ -205,9 +243,10 @@ fn each_command_refuses_a_repository_outside_that_names_a_top_directory_in_the_c
     workspace(&setup);
     let inner = lib(&setup, "workspaces/fix/app/target/lib");
     let outside = lib(&setup, "outside");
-    let ran = with_filter(&setup, &inner);
+    with_origin(&setup, &inner);
+    with_filter(&setup, &inner);
     set_tree(&outside, &inner.display().to_string());
-    refused(&setup, &outside, &ran, &[]);
+    refused(&setup, &outside, &inner, &[]);
 }
 
 #[test]
@@ -215,20 +254,21 @@ fn another_home_or_state_directory_finds_the_workspace_by_its_marker() {
     let setup = Setup::new();
     let checkout = workspace(&setup);
     let lib = lib(&setup, "workspaces/fix/app/target/lib");
-    let ran = with_filter(&setup, &lib);
+    with_origin(&setup, &lib);
+    with_filter(&setup, &lib);
     assert!(checkout.with_file_name(".deadband-workspace").is_file());
     let other = setup.root().join("other");
     fs::create_dir(&other).unwrap();
-    refused(&setup, &lib, &ran, &[("XDG_STATE_HOME", &other)]);
+    refused(&setup, &lib, &lib, &[("XDG_STATE_HOME", &other)]);
     refused(
         &setup,
         &lib,
-        &ran,
+        &lib,
         &[("HOME", &other), ("XDG_STATE_HOME", &other)],
     );
     // Without the marker, the record says where the workspace is.
     fs::remove_file(checkout.with_file_name(".deadband-workspace")).unwrap();
-    refused(&setup, &lib, &ran, &[]);
+    refused(&setup, &lib, &lib, &[]);
 }
 
 #[test]
@@ -240,16 +280,17 @@ fn a_workspace_whose_folder_got_another_name_is_found_by_its_marker() {
     let setup = Setup::new();
     let checkout = workspace(&setup);
     let lib = lib(&setup, "workspaces/fix/app/target/lib");
-    let ran = with_filter(&setup, &lib);
+    with_origin(&setup, &lib);
+    with_filter(&setup, &lib);
     let renamed = setup.root().join("workspaces/renamed");
     fs::rename(checkout.parent().unwrap(), &renamed).unwrap();
     let lib = renamed.join("app/target/lib");
+    let other = setup.root().join("other");
+    refused(&setup, &lib, &lib, &[("XDG_STATE_HOME", &other)]);
     let named = lib.display().to_string();
     let (_, document, _) = setup.json(&["definition", "--repo", &named]);
     let shown = renamed.join("app").display().to_string();
     assert_eq!(document["fields"]["checkout"], shown.as_str(), "{document}");
-    let other = setup.root().join("other");
-    refused(&setup, &lib, &ran, &[("XDG_STATE_HOME", &other)]);
 }
 
 #[test]
@@ -266,8 +307,7 @@ fn a_worktree_inside_a_checkout_is_read_when_the_repository_of_the_checkout_keep
             setup.json(&[&["new", "fix", "--repo", "app"], kind].concat());
         assert_eq!(exit, 0, "{document}{stderr}");
         let checkout = root.join("workspaces/fix/app");
-        let url = "https://github.com/acme/lib.git";
-        git(&checkout, &["remote", "set-url", "origin", url]);
+        git(&checkout, &["remote", "set-url", "origin", LIB_URL]);
         let kept = checkout.join(".claude/worktrees/x");
         let folder = kept.display().to_string();
         let add = ["worktree", "add", "--quiet", "--detach"];
@@ -285,9 +325,10 @@ fn a_worktree_inside_a_checkout_is_read_when_the_repository_of_the_checkout_keep
         let person = lib(&setup, "person");
         let other = checkout.join(".claude/worktrees/y");
         git(&person, &[&add[..], &[other.to_str().unwrap()]].concat());
+        with_origin(&setup, &person);
         let ran = with_filter(&setup, &person);
         write_text(&other.join("mxv.toml"), LIB);
-        refused(&setup, &other, &ran, &[]);
+        refused(&setup, &other, &person, &[]);
         git(&other, &["--no-optional-locks", "status"]);
         assert!(ran.exists(), "the filter does not run");
     }
