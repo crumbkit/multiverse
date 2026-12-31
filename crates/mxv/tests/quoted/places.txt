@@ -1842,6 +1842,8 @@ mxv/src/units.rs | number | 1 | tenths % 10
 mxv/src/units.rs | number | 1 | tenths / 10
 mxv/src/verbs/ignored.rs | system | 2 | error
 mxv/src/verbs/list.rs | system | 2 | error
+mxv/src/verbs/list/screen.rs | words | 1 | shown_place(common)
+mxv/src/verbs/list/screen.rs | words | 1 | which
 mxv/src/verbs/new.rs | item | 1 | at
 mxv/src/verbs/new.rs | item | 1 | name
 mxv/src/verbs/remove.rs | words | 1 | &crate::archive::volumes_clause(&names)
