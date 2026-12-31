@@ -96,6 +96,10 @@ libc = { workspace = true }
 # rustix's `termios` feature reads the size of the terminal, so a question fits
 # it, without unsafe code. multiverse and phase already link rustix.
 rustix = { workspace = true, features = ["termios"] }
+# anstream writes the dim progress lines of `mxv up`. It leaves the styles out
+# where the terminal or a variable such as `NO_COLOR` allows none, by the rules
+# that clap follows for its help. clap already links it.
+anstream = { workspace = true }
 
 [dev-dependencies]
 crumbkit-test = { workspace = true }

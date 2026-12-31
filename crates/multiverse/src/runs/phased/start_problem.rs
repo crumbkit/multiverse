@@ -101,7 +101,7 @@ impl Runs {
 
 /// Returns what `up` waited for before the unit `unit` of `manifest` counted
 /// as ready.
-fn waited_for(workspace: &Workspace, manifest: &Manifest, unit: &str) -> Waited {
+pub(super) fn waited_for(workspace: &Workspace, manifest: &Manifest, unit: &str) -> Waited {
     let ready = manifest.unit(unit).and_then(Unit::ready);
     match ready.map(|ready| &ready.check) {
         Some(ReadyCheck::Log(pattern)) => Waited::Log {

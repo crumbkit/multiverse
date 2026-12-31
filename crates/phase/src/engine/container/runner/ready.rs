@@ -49,6 +49,7 @@ use crate::engine::container::names::ContainerId;
 use crate::engine::container::runner::logs::DockerLogs;
 use crate::engine::container::runner::watch::Watcher;
 use crate::engine::probe::{Check, Goal, LogWatch, Outcome, Wait};
+use crate::engine::wait_notice::{Told, WaitNotice};
 use crate::name::{PortName, ProcessName};
 use crate::plan::probe::{HttpStatus, LogPattern, Probe, ProbeCheck};
 use crate::plan::{AppPlan, ProcessPlan};
@@ -103,6 +104,8 @@ pub(super) struct Waiting<'a> {
     watcher: Watcher<'a>,
     /// What the wait waits for.
     awaited: Awaited,
+    /// Whether the wait has given the host program's notice.
+    told: Told,
 }
 
 impl<'a> Waiting<'a> {
@@ -133,6 +136,7 @@ impl<'a> Waiting<'a> {
             began,
             watcher,
             awaited,
+            told: Told::default(),
         }
     }
 
@@ -147,6 +151,12 @@ impl<'a> Waiting<'a> {
     /// after the grace found it running.
     pub(super) fn put_off(&mut self, time: Duration) {
         self.began += time;
+    }
+
+    /// Gives `notice` once this wait, which goes on, has taken long.
+    pub(super) fn tell(&mut self, notice: Option<&WaitNotice>) {
+        self.told
+            .tell(notice, now() - self.began, &self.app.name, self.process);
     }
 
     /// Looks once at the container, as the module docs say, and returns how

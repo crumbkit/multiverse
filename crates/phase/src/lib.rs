@@ -56,6 +56,7 @@ pub use crate::engine::exec::{
 pub use crate::engine::host;
 pub use crate::engine::keeper;
 pub use crate::engine::run::{Pending, PendingWhy};
+pub use crate::engine::wait_notice::{LongWait, WaitNotice};
 pub use crate::env::{
     AppliedEnvironment, DigestKey, EnvDigest, EnvironmentError, EnvironmentSource,
 };

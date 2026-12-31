@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::num::NonZeroU16;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use super::{Readiness, Waiting};
@@ -10,6 +11,7 @@ use crate::cancel::Cancel;
 use crate::clock::{now, skip};
 use crate::engine::container::names::ContainerId;
 use crate::engine::container::runner::watch::{Seen, Watcher};
+use crate::engine::wait_notice::WaitNotice;
 use crate::plan::probe::{Probe, ProbeCheck};
 use crate::plan::{AppPlan, ProcessPlan, RunnerKind};
 use crate::report::StartProblem;
@@ -105,4 +107,29 @@ fn a_container_that_exited_while_its_wait_was_put_off_fails_with_its_exit_code()
         panic!("the wait missed the exit");
     };
     assert_eq!(problem, StartProblem::exited(Some(3), None));
+}
+
+#[test]
+fn a_wait_that_goes_on_tells_once_of_the_time_it_took_without_the_time_it_was_put_off() {
+    let app = app(Some(Probe::new(ProbeCheck::tcp("db".parse().unwrap()))));
+    let mut wait = waiting(&app, || Seen::Running);
+    let (sender, receiver) = mpsc::channel();
+    let notice = WaitNotice::new(WAIT / 2, move |wait| {
+        sender
+            .send((wait.app.to_string(), wait.process.to_string(), wait.limit))
+            .unwrap();
+    });
+
+    skip(WAIT * 10);
+    wait.put_off(WAIT * 10);
+    wait.tell(Some(&notice));
+    assert!(receiver.try_recv().is_err());
+
+    skip(WAIT);
+    wait.tell(Some(&notice));
+    wait.tell(Some(&notice));
+    assert_eq!(
+        receiver.try_iter().collect::<Vec<_>>(),
+        [("db".to_owned(), "server".to_owned(), WAIT * 2)]
+    );
 }

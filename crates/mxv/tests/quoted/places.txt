@@ -1528,6 +1528,7 @@ mxv/src/processes/ending.rs | value | 1 | shown.get(..end).unwrap_or_default()
 mxv/src/processes/ending.rs | words | 1 | them
 mxv/src/processes/ending.rs | words | 1 | verb
 mxv/src/processes/ending.rs | name | 3 | unit
+mxv/src/processes/ending.rs | words | 1 | were
 mxv/src/processes/ending.rs | words | 1 | words.join(". ")
 mxv/src/processes/ending.rs | name | 1 | workspace
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
@@ -1535,6 +1536,9 @@ mxv/src/processes/logs.rs | name | 1 | args.process
 mxv/src/processes/logs.rs | words | 1 | printable(&error.to_string())
 mxv/src/processes/logs.rs | number | 1 | room
 mxv/src/processes/logs.rs | words | 1 | said
+mxv/src/processes/long_waits.rs | number | 1 | number
+mxv/src/processes/long_waits.rs | text | 1 | printable(unit)
+mxv/src/processes/long_waits.rs | words | 1 | until
 mxv/src/processes/manifest.rs | name | 1 | name
 mxv/src/processes/services.rs | words | 1 | after
 mxv/src/processes/services.rs | words | 1 | are
@@ -1860,7 +1864,8 @@ mxv/src/sweep/row.rs | words | 1 | them
 mxv/src/sweep/row.rs | words | 1 | those
 mxv/src/sweep/row.rs | words | 1 | verb
 mxv/src/sweep/row.rs | words | 1 | why
-mxv/src/terminal.rs | number | 2 | line
+mxv/src/terminal.rs | words | 2 | dim
+mxv/src/terminal.rs | number | 3 | line
 mxv/src/terminal.rs | words | 1 | multiverse::printable(warning)
 mxv/src/terminal.rs | value | 1 | warning_line(warning)
 mxv/src/units.rs | name | 1 | name

@@ -11,9 +11,11 @@ use super::{
     Env, World, container_app, deadlines, host_app, name, notes, outcome, plan, soon, state_of,
 };
 use crate::cancel::Cancel;
+use crate::clock::skip;
+use crate::engine::wait_notice::WaitNotice;
 use crate::phase::UpDeadlines;
 use crate::plan::probe::{Probe, ProbeCheck};
-use crate::plan::{AppPlan, Plan, ProcessPlan};
+use crate::plan::{AppPlan, Plan, ProcessKind, ProcessPlan};
 use crate::record::run::{EntryState, RunRecord};
 use crate::report::{AppOutcome, Note, Report};
 use crate::select::Selection;
@@ -331,4 +333,84 @@ fn a_container_start_that_outlasts_the_ready_timeout_of_a_waiting_app_does_not_f
     for app in ["a", "db", "web"] {
         assert_eq!(outcome(&report, app), &AppOutcome::Started, "{report:?}");
     }
+}
+
+/// Returns a notice that comes as soon as a look finds a process not ready. It
+/// notes the wait as an event and moves the clock on by `takes`.
+fn noted(takes: Duration) -> WaitNotice {
+    WaitNotice::new(Duration::ZERO, move |wait| {
+        super::event(format!(
+            "waits {}/{} {}",
+            wait.app,
+            wait.process,
+            wait.limit.as_secs()
+        ));
+        skip(takes);
+    })
+}
+
+/// Runs `up` with `notice` and a deadline that no test reaches.
+fn up_noted(world: &World, plan: &Plan, notice: &WaitNotice) -> Report {
+    let mut engine = world.engine();
+    engine.settings.wait_notice = Some(notice);
+    let late = soon() + PATIENT * 1000;
+    super::events();
+    engine
+        .up(
+            plan,
+            &Selection::All,
+            &Env::default(),
+            UpDeadlines::new(late, late),
+            &Cancel::new(),
+        )
+        .unwrap()
+}
+
+#[test]
+fn up_tells_of_each_process_that_it_waits_long_for_with_the_limit_of_that_process() {
+    let world = World::new();
+    let mut seed = host_app("seed", None, &[]);
+    seed.processes[0].kind = ProcessKind::oneshot(false);
+    seed.processes[0].ready_timeout = PATIENT * 3;
+    let plan = plan(vec![logging("a", &[]), seed]);
+
+    // A notice takes as long as the ready timeout of `a`, so the next look
+    // at `a` ends the test.
+    let report = up_noted(&world, &plan, &noted(PATIENT));
+
+    assert!(
+        matches!(outcome(&report, "a"), AppOutcome::Failed { .. }),
+        "{report:?}"
+    );
+    let told: Vec<String> = super::events()
+        .into_iter()
+        .filter(|event| event.starts_with("waits "))
+        .collect();
+    assert_eq!(told, ["waits a/server 60", "waits seed/server 180"]);
+}
+
+#[test]
+fn up_tells_nothing_of_a_process_that_its_first_look_finds_ready_or_ended() {
+    let world = World::new();
+    ready_at_once(&world, "a");
+    world.host.ends("b/server");
+    let plan = plan(vec![
+        logging("a", &[]),
+        host_app("unchecked", None, &["a"]),
+        logging("b", &["unchecked"]),
+    ]);
+
+    let report = up_noted(&world, &plan, &noted(Duration::ZERO));
+
+    assert_eq!(outcome(&report, "a"), &AppOutcome::Started);
+    assert_eq!(outcome(&report, "unchecked"), &AppOutcome::Started);
+    assert!(
+        matches!(outcome(&report, "b"), AppOutcome::Failed { .. }),
+        "{report:?}"
+    );
+    let events = super::events();
+    assert!(
+        events.iter().all(|event| !event.starts_with("waits ")),
+        "{events:?}"
+    );
 }

@@ -2228,6 +2228,22 @@ started it. An mxv from before the lock moved to `locks/` locks
 `runs/<name>/.lock` instead, so a command of that version and a command of
 this one do not wait for each other.
 
+#### What mxv says while it waits
+
+At a terminal, `mxv up` and `mxv restart` print one line on standard error for
+each unit that they have waited for longer than 3 seconds:
+
+```text
+mxv waits up to 60 seconds for api to accept connections on port 22157.
+```
+
+The number of seconds is the limit of that unit's readiness check, its
+`timeout_seconds`. For a unit whose `ready` table has a `log` pattern the line
+ends with `to write the log line that says it is ready`, for a `oneshot` with `to
+finish`, and for the server of a service with `to be ready`. A unit without a
+readiness check gets no line. mxv prints none with `--json`, and none when
+standard error is a pipe or a file.
+
 #### What a failed start says
 
 When a unit fails to start, the text of `mxv up` and `mxv restart` ends with the
@@ -2248,7 +2264,7 @@ mxv: web did not start. worker runs, and `mxv down --workspace triage worker` st
 The last line names each other unit that the command was to start and that is
 down now, except a `oneshot` that ran to its end. `web did not start` says that
 mxv never started it, and after `mxv restart` the line says `web did not
-restart`. `mxv stopped web` says that mxv started it and stopped it once `api`
+restart`. `web was stopped` says that mxv started it and stopped it once `api`
 had failed. After a failed `mxv restart`, such a unit may have run before the
 command. When a process group is left that mxv may not stop, the line gives no
 `mxv down`.

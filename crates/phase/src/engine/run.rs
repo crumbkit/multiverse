@@ -32,6 +32,7 @@ use crate::cancel::Cancel;
 use crate::engine::containers::ContainerRunner;
 use crate::engine::host::HostRunner;
 use crate::engine::keeper::KeeperCommand;
+use crate::engine::wait_notice::WaitNotice;
 use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
@@ -91,6 +92,9 @@ pub(crate) struct Settings<'a> {
     /// The paths that the host program protects from sandboxed apps, such
     /// as its own state and data directories.
     pub(crate) protected: &'a [PathBuf],
+    /// What phase tells of a long wait, or `None` when the host named
+    /// nothing.
+    pub(crate) wait_notice: Option<&'a WaitNotice>,
 }
 
 /// The engine of one operation: its settings and what it reaches the

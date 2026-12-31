@@ -22,6 +22,7 @@ use crate::engine::run::launch::process_dir;
 use crate::engine::run::start_process::Step;
 use crate::engine::run::stop::Target;
 use crate::engine::run::watch::{check, watch};
+use crate::engine::wait_notice::Told;
 use crate::env::AppliedEnvironment;
 use crate::plan::{AppPlan, ProcessKind, ProcessPlan};
 use crate::record::run::Exit;
@@ -69,6 +70,8 @@ pub(super) struct Waiting<'p> {
     began: Instant,
     /// What the wait waits for.
     awaited: Awaited,
+    /// Whether the wait has given the host program's notice.
+    told: Told,
 }
 
 impl<'p> Waiting<'p> {
@@ -101,6 +104,7 @@ impl<'p> Waiting<'p> {
             end,
             began,
             awaited,
+            told: Told::default(),
         }
     }
 
@@ -124,14 +128,31 @@ impl Op<'_, '_> {
     }
 
     /// Looks once at `waiting`, and returns the step that ends its wait, or
-    /// `None` while it goes on.
+    /// `None` while it goes on. A wait that goes on and has taken long gives
+    /// the host program's notice.
+    pub(super) fn look(&self, waiting: &mut Waiting<'_>) -> Option<Step> {
+        let step = self.ended(waiting);
+        if step.is_none() {
+            let waited = now() - waiting.began;
+            waiting.told.tell(
+                self.engine.settings.wait_notice,
+                waited,
+                &waiting.app.name,
+                waiting.process,
+            );
+        }
+        step
+    }
+
+    /// Returns the step that ends the wait for `waiting`, as one look at it
+    /// finds, or `None` while it goes on.
     ///
     /// The process has its ready timeout, and no longer than the caller's
     /// readiness deadline. When it ends first, the failed start holds the
     /// code or signal that its keeper reports within [`END_LINE_WAIT`]. A
     /// oneshot that exits with status 0 completes instead. No failure holds
     /// anything that the process wrote.
-    pub(super) fn look(&self, waiting: &mut Waiting<'_>) -> Option<Step> {
+    fn ended(&self, waiting: &mut Waiting<'_>) -> Option<Step> {
         let host = self.engine.host;
         let own_deadline = waiting.began + waiting.process.ready_timeout;
         let deadline = own_deadline.min(self.deadlines.ready);

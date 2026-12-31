@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::engine::container::{ComposeRunner, LabelPrefix};
 use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Engine, Settings};
+use crate::engine::wait_notice::WaitNotice;
 use crate::name::WorkspaceId;
 use crate::record::process::System;
 use crate::record::store::RunStore;
@@ -66,6 +67,9 @@ pub struct Phase {
     /// The prefix of the keys of the labels of the docker objects that
     /// phase creates, finds and removes.
     labels: LabelPrefix,
+    /// What phase tells of a long wait, or `None` when the builder names
+    /// nothing.
+    wait_notice: Option<WaitNotice>,
 }
 
 /// The deadlines of one `up`. A deadline that cuts off a start makes that
@@ -106,6 +110,7 @@ impl Phase {
             docker_environment: None,
             protected: Vec::new(),
             labels: LabelPrefix::mxv(),
+            wait_notice: None,
         }
     }
 
@@ -196,6 +201,15 @@ impl Phase {
         self
     }
 
+    /// Returns this `Phase` with `notice` as what it tells when `up` or
+    /// `restart` has waited long for a process. Without it, phase tells
+    /// nothing until the operation returns.
+    #[must_use]
+    pub fn with_wait_notice(mut self, notice: WaitNotice) -> Self {
+        self.wait_notice = Some(notice);
+        self
+    }
+
     /// Returns this `Phase` with `image` as the image that it makes sure
     /// Docker has before it runs a volume-owner helper, so a test can make
     /// that step fail.
@@ -253,7 +267,8 @@ impl Phase {
             self.start_grace,
             self.labels.clone(),
         )
-        .with_docker_environment(self.docker_environment.clone());
+        .with_docker_environment(self.docker_environment.clone())
+        .with_wait_notice(self.wait_notice.clone());
         #[cfg(test)]
         let runner = match &self.volume_helper_image {
             Some(image) => runner.with_helper_image(image.clone()),
@@ -274,6 +289,7 @@ impl Phase {
                 keeper: self.keeper.as_ref(),
                 inherited: &self.inherited,
                 protected: &self.protected,
+                wait_notice: self.wait_notice.as_ref(),
             },
             host: &System,
             containers,
