@@ -104,6 +104,18 @@ pub(crate) fn count_as_there<B: Backend>(
     |archive| Ok(pins_gone(backend, archive).unwrap_or(false))
 }
 
+/// What [`archive_case`] does, when the caller already grouped archives by id
+/// into `same_id`, avoiding a linear scan across every archive.
+pub(crate) fn archive_case_indexed<'a, E>(
+    archive: &'a Archive,
+    live: Option<&'a Workspace>,
+    same_id: &[&'a Archive],
+    read_pins: impl FnOnce(&Archive) -> Result<bool, E>,
+) -> Result<ArchiveReading<'a>, E> {
+    let rename = rename_pair_in(archive, same_id);
+    archive_case_with_rename(archive, live, rename, read_pins)
+}
+
 /// Returns what `archive` and `live`, the workspace record of its name,
 /// are. `all` holds every archive record, so a rename that a repair
 /// stopped is found. This is the one rule for an unfinished archive:
@@ -127,6 +139,16 @@ pub(crate) fn archive_case<'a, E>(
     read_pins: impl FnOnce(&Archive) -> Result<bool, E>,
 ) -> Result<ArchiveReading<'a>, E> {
     let rename = rename_pair(archive, all);
+    archive_case_with_rename(archive, live, rename, read_pins)
+}
+
+/// Shared body of [`archive_case`] and [`archive_case_indexed`].
+fn archive_case_with_rename<'a, E>(
+    archive: &'a Archive,
+    live: Option<&'a Workspace>,
+    rename: Option<(&'a Archive, &'a Archive)>,
+    read_pins: impl FnOnce(&Archive) -> Result<bool, E>,
+) -> Result<ArchiveReading<'a>, E> {
     let case = match (archive.state, live) {
         (ArchiveState::Retiring | ArchiveState::Retired, Some(workspace))
             if !same_workspace(archive, workspace) =>
@@ -226,6 +248,31 @@ pub fn rebuilt(archive: &Archive, workspace: &Workspace) -> Rebuilt {
     } else {
         Rebuilt::Partly
     }
+}
+
+/// Returns the two records of a rename that a repair started and did not
+/// finish, older name first, searching only `same_id` (archives that share
+/// `archive.id`).
+fn rename_pair_in<'a>(
+    archive: &'a Archive,
+    same_id: &[&'a Archive],
+) -> Option<(&'a Archive, &'a Archive)> {
+    if same_id.len() < 2 {
+        return None;
+    }
+    same_id
+        .iter()
+        .copied()
+        .filter(|other| other.id == archive.id && other.name != archive.name)
+        .find_map(|other| {
+            if repair::dated_candidates(archive).any(|name| name == other.name) {
+                Some((archive, other))
+            } else if repair::dated_candidates(other).any(|name| name == archive.name) {
+                Some((other, archive))
+            } else {
+                None
+            }
+        })
 }
 
 /// Returns the two records of a rename that a repair started and did not

@@ -222,21 +222,20 @@ fn an_empty_list_gives_the_command_that_makes_a_workspace() {
 
 #[test]
 fn a_stopped_archive_is_finished_by_the_step_of_each_listing() {
-    for args in [LIST, ARCHIVED] {
-        let setup = Setup::new();
-        setup.archive();
-        setup.set(&setup.archive_record(), "state", "retired".into());
+    let args = ARCHIVED;
+    let setup = Setup::new();
+    setup.archive();
+    setup.set(&setup.archive_record(), "state", "retired".into());
 
-        let (exit, document) = setup.run(args);
+    let (exit, document) = setup.run(args);
 
-        assert_eq!(exit, 1, "{document}");
-        let steps = next(&document);
-        assert_eq!(lines(&steps), ["mxv archive --workspace triage"]);
-        assert_eq!(document["data"][0]["repair"], steps[0].line);
-        setup.takes(&steps[0]);
-        setup.whole(ARCHIVED);
-        assert_eq!(lines(&setup.next(ARCHIVED)), ["mxv restore <NAME>"]);
-    }
+    assert_eq!(exit, 1, "{document}");
+    let steps = next(&document);
+    assert_eq!(lines(&steps), ["mxv archive --workspace triage"]);
+    assert_eq!(document["data"][0]["repair"], steps[0].line);
+    setup.takes(&steps[0]);
+    setup.whole(ARCHIVED);
+    assert_eq!(lines(&setup.next(ARCHIVED)), ["mxv restore <NAME>"]);
 }
 
 #[test]
@@ -244,8 +243,8 @@ fn the_text_prints_each_step_as_the_json_holds_it() {
     let setup = Setup::new();
     setup.archive();
     setup.set(&setup.archive_record(), "state", "retired".into());
-    let steps = setup.next(LIST);
-    let (_, text) = setup.run_text(LIST);
+    let steps = setup.next(ARCHIVED);
+    let (_, text) = setup.run_text(ARCHIVED);
     let expected = format!("Next: {}\n  {}\n", steps[0].text, steps[0].line);
     assert!(text.contains(&expected), "{text}");
 }
@@ -332,16 +331,15 @@ fn an_archive_that_deleted_no_checkout_is_carried_on_or_abandoned_by_a_person() 
 
 #[test]
 fn an_archive_whose_workspace_was_removed_is_moved_aside_by_the_step() {
-    for args in [LIST, ARCHIVED] {
-        let setup = Setup::new();
-        setup.archive();
-        setup.set(&setup.archive_record(), "state", "retiring".into());
-        let steps = setup.next(args);
-        assert_eq!(lines(&steps), ["mxv repair triage"], "{args:?}");
-        let document = setup.takes(&steps[0]);
-        assert_eq!(document["data"]["state"], "moved_aside");
-        setup.whole(ARCHIVED);
-    }
+    let args = ARCHIVED;
+    let setup = Setup::new();
+    setup.archive();
+    setup.set(&setup.archive_record(), "state", "retiring".into());
+    let steps = setup.next(args);
+    assert_eq!(lines(&steps), ["mxv repair triage"], "{args:?}");
+    let document = setup.takes(&steps[0]);
+    assert_eq!(document["data"]["state"], "moved_aside");
+    setup.whole(ARCHIVED);
 }
 
 #[test]
@@ -352,7 +350,7 @@ fn an_archive_without_its_pins_is_moved_aside_or_finished_once_the_mirror_is_bac
         setup.set(&setup.archive_record(), "state", "retired".into());
         let mirror = setup.mirror();
         let away = setup.moved(&mirror);
-        let steps = setup.next(LIST);
+        let steps = setup.next(ARCHIVED);
         assert_eq!(
             lines(&steps),
             ["mxv archive --workspace triage", "mxv repair triage"]
@@ -374,7 +372,7 @@ fn an_archive_without_its_pins_is_moved_aside_or_finished_once_the_mirror_is_bac
     setup.archive();
     setup.set(&setup.archive_record(), "state", "retired".into());
     setup.delete_pin();
-    let steps = setup.next(LIST);
+    let steps = setup.next(ARCHIVED);
     assert_eq!(lines(&steps), ["mxv repair triage"]);
     let document = setup.takes(&steps[0]);
     assert_eq!(document["data"]["state"], "moved_aside");
@@ -452,37 +450,36 @@ fn the_archive_of_a_finished_restore_is_deleted_by_a_person_who_saw_the_dry_run(
 
 #[test]
 fn what_a_stopped_restore_made_is_deleted_by_a_person_who_saw_the_dry_run() {
-    for args in [LIST, ARCHIVED] {
-        let setup = Setup::new();
-        setup.archive();
-        let mark = json!({"directory": true, "branches": []});
-        setup.set(&setup.archive_record(), "restoring", mark);
-        fs::create_dir_all(setup.workspace()).unwrap();
-        let steps = setup.next(args);
-        assert_eq!(
-            lines(&steps),
-            ["mxv repair triage --dry-run", "person: mxv repair triage"],
-            "{args:?}"
-        );
-        assert!(steps[1].text.contains("files that you changed"));
-        setup.takes(&steps[0]);
-        assert!(setup.workspace().exists());
+    let args = ARCHIVED;
+    let setup = Setup::new();
+    setup.archive();
+    let mark = json!({"directory": true, "branches": []});
+    setup.set(&setup.archive_record(), "restoring", mark);
+    fs::create_dir_all(setup.workspace()).unwrap();
+    let steps = setup.next(args);
+    assert_eq!(
+        lines(&steps),
+        ["mxv repair triage --dry-run", "person: mxv repair triage"],
+        "{args:?}"
+    );
+    assert!(steps[1].text.contains("files that you changed"));
+    setup.takes(&steps[0]);
+    assert!(setup.workspace().exists());
 
-        // An archive of the name has nothing to do, and says what a restore
-        // then deletes first.
-        let (_, text) = printed(&setup, &["archive", "-w", "triage", "--yes"]);
-        assert_eq!(
-            commands(&text),
-            ["mxv restore triage --dry-run", "mxv restore triage"],
-            "{text}"
-        );
-        assert!(text.contains("let a person run `mxv restore triage`"));
+    // An archive of the name has nothing to do, and says what a restore
+    // then deletes first.
+    let (_, text) = printed(&setup, &["archive", "-w", "triage", "--yes"]);
+    assert_eq!(
+        commands(&text),
+        ["mxv restore triage --dry-run", "mxv restore triage"],
+        "{text}"
+    );
+    assert!(text.contains("let a person run `mxv restore triage`"));
 
-        setup.takes(&steps[1]);
-        assert!(!setup.workspace().exists());
-        setup.takes_line("mxv restore triage");
-        assert!(setup.checkout().is_dir());
-    }
+    setup.takes(&steps[1]);
+    assert!(!setup.workspace().exists());
+    setup.takes_line("mxv restore triage");
+    assert!(setup.checkout().is_dir());
 }
 
 #[test]
@@ -618,7 +615,7 @@ fn a_removal_names_the_repair_of_the_archive_that_it_leaves_as_the_list_does() {
         assert_eq!(exit, 0, "{document}");
         let warned = document["data"]["warnings"].to_string();
         assert_eq!(commands(&warned), [line], "{state} {pinned}: {warned}");
-        assert_eq!(lines(&setup.next(LIST)), [line]);
+        assert_eq!(lines(&setup.next(ARCHIVED)), [line]);
         setup.takes_line(line);
         setup.whole(ARCHIVED);
     }

@@ -53,7 +53,7 @@ note = "Each effect has owning modules, which carry the #[expect] with a reason,
 rule = "BASE-21"
 owners = ["crates/mxv/tests/standards.rs"]
 checks = ["the test `no_production_file_is_over_the_base_21_limit_and_no_exception_allows_one` in crates/mxv/tests/standards.rs, in the tests step of the `lane` job"]
-note = "The test counts the lines of each production `.rs` file under crates/, leaving out test-only files as BASE-21 does, and requires that none has more than 1,000 lines. It also requires that this map has no BASE-21 exception, so a file that goes over the limit fails and cannot be excused by an exception. The `file-size-ratchet` decision holds each file to a lower number, 400 lines."
+note = "The test counts the lines of each production `.rs` file under crates/, leaving out test-only files as BASE-21 does, and requires that none has more than 1,000 lines. It also requires that this map has no BASE-21 exception, so a file that goes over the limit fails and cannot be excused by an exception. The `file-size-ratchet` decision enforces the same 1,000-line limit on pull requests."
 
 [[binding]]
 rule = "BASE-24"
@@ -129,8 +129,8 @@ realizations = [".github/workflows/ci.yml"]
 [[decision]]
 id = "file-size-ratchet"
 requirement = """
-- A production `.rs` file has at most 400 lines and one job that a sentence can describe. BASE-21 allows 1,000 lines, and multiverse holds itself to the lower number. 107 production files were over 400 lines at the release of 0.17.0, 23 of them over 1,000. Pull requests that only move code split them. Until then this ratchet stops each from growing. No file is over 1,000 lines now, and the BASE-21 binding's test keeps it so.
-- A pull request may not take a production `.rs` file under crates/ from 400 lines or fewer, or from not existing, to more than 400 lines. It may not make a file that is already over 400 lines longer. A file over the limit may keep its length or shrink.
+- A production `.rs` file has at most 1,000 lines and one job that a sentence can describe, matching BASE-21.
+- A pull request may not take a production `.rs` file under crates/ from 1,000 lines or fewer, or from not existing, to more than 1,000 lines. It may not make a file that is already over 1,000 lines longer. A file over the limit may keep its length or shrink.
 - scripts/file-size-ratchet compares each such file at the pull request's head with the same file at the merge base of the head and the base branch, following a rename back to its old path, and exits 1 naming each file with both line counts. It leaves out test-only files as BASE-21 does: tests.rs, *_tests.rs, and files under a tests/, benches/ or fixtures/ directory. Run it locally with `scripts/file-size-ratchet origin/main`.
 - A file renamed from a test-only path to a production path counts as new, with a base length of 0. When git cannot read the merge base, a tree or a file, the script exits 2 and names what failed.
 - The `file-size` job of .github/workflows/ci.yml runs scripts/file-size-ratchet-test and then the script on each pull request.

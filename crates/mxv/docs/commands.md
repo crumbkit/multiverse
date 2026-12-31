@@ -233,6 +233,7 @@ Show workspaces by name, in the order given
 ### Arguments
 
 - `<NAME>`: The names of the workspaces to show, separated by spaces. Required. Takes more than one value.
+- `--sizes`: Measure each workspace's size on disk and its disposable size, which reads every file of each workspace
 
 ### Examples
 
@@ -249,8 +250,8 @@ mxv show reading-list
 - `path`: The workspace's directory, which `mxv cd` prints. It comes from the workspace's record, so it stays where the workspace was created when the root changes later.
 - `root`: The workspace root that the run used, in which `new` creates a workspace's directory.
 - `root_source`: Where the root came from: `env` for `MXV_ROOT`, `config` for the config file's `root`, or `default` for `$XDG_DATA_HOME/mxv/workspaces`.
-- `size`: The bytes that the workspace's directory takes on disk, with each file that has several hard links counted once and no symbolic link followed.
-- `disposable`: The bytes that the workspace's disposable directories take on disk, such as `target/` and `node_modules/`, which `mxv clean` deletes.
+- `size`: The bytes that the workspace's directory takes on disk, with each file that has several hard links counted once and no symbolic link followed, or null when `--sizes` was not given.
+- `disposable`: The bytes that the workspace's disposable directories take on disk, such as `target/` and `node_modules/`, which `mxv clean` deletes, or null when `--sizes` was not given.
 - `ports`: The host port that the workspace holds for each named port of its manifest, which the first `mxv up` allocates.
 - `warnings`: Why a checkout's disposable set holds fewer globs than its `mxv.toml` declares, such as an invalid manifest, or why its paths wait for a confirmation, and each table of the manifest that mxv ignores although its name is close to one of mxv's own, and each mistake that mxv accepts, such as a route that no unit can serve, or null.
 

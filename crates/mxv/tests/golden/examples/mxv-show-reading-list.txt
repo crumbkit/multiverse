@@ -1,2 +1,2 @@
-NAME          BRANCH        PATH                          ROOT             ROOT_SOURCE  SIZE  DISPOSABLE
-reading-list  reading-list  /home/agent/mxv/reading-list  /home/agent/mxv  config       0 B   0 B
+NAME          BRANCH        PATH                          ROOT             ROOT_SOURCE
+reading-list  reading-list  /home/agent/mxv/reading-list  /home/agent/mxv  config

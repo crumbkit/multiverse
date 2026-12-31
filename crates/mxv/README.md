@@ -4934,9 +4934,9 @@ repository.
 
 ### Sizes
 
-`mxv show` prints each workspace's `size`, the bytes its directory takes on
+`mxv show --sizes` prints each workspace's `size`, the bytes its directory takes on
 disk, and `disposable`, the bytes its disposable paths take. `--long` and
-`--full` add `disposable_paths`, each disposable path with its checkout, its
+`--full` with `--sizes` add `disposable_paths`, each disposable path with its checkout, its
 size and its `source`: `built_in` for a built-in name, `config` for a glob
 of the config file, or `manifest` for a glob of the repository's own
 `mxv.toml` and nothing else. They also add `kept_paths`, each path that
@@ -4947,14 +4947,13 @@ copy-on-write clone counts in full, although it shares its blocks with its
 source until either changes, so the sizes of the workspaces can add up to
 more than the disk holds.
 
-`mxv list` prints the sizes only with `--sizes`. Measuring reads the
-metadata of every file of a workspace, which takes seconds for a checkout
-with a large `node_modules/` or `target/`, and `list` must stay fast for the
-completions and scripts that call it. `--sizes` measures only the
-workspaces on the page that `--limit` prints. A workspace that mxv cannot
-measure, such as one whose checkout git no longer knows, keeps its row
-with the failure in `problem`, and the other rows are still measured.
-`show` always measures, because it prints one workspace at a time.
+Both `mxv list` and `mxv show` print the sizes only with `--sizes`. Measuring
+reads the metadata of every file of a workspace, which takes seconds for a
+checkout with a large `node_modules/` or `target/`, and both commands stay fast
+by default. For `list`, `--sizes` measures only the workspaces on the page that
+`--limit` prints. A workspace that mxv cannot measure, such as one whose
+checkout git no longer knows, keeps its row with the failure in `problem`, and
+the other rows are still measured.
 
 ### Disposable paths
 
