@@ -9,7 +9,7 @@ use super::status::{ended, pid};
 use crate::error::Error;
 use crate::manifest::{Manifest, ReadyCheck, Unit};
 use crate::record::Workspace;
-use crate::runs::{FailedStart, Runs, UpOutcome, Waited};
+use crate::runs::{Runs, UpOutcome, Waited};
 use crate::service::PROVISION_APP;
 
 #[cfg(test)]
@@ -25,8 +25,6 @@ pub(super) struct Failed<'a> {
     pub(super) started_by: StartedBy,
     /// Its log file, or `None` for a container.
     pub(super) log: Option<PathBuf>,
-    /// The last lines of its log and the units that did not start.
-    pub(super) failed: FailedStart,
     /// The running units that depend on it, or none when phase stopped it.
     pub(super) needed_by: Vec<String>,
 }
@@ -44,7 +42,6 @@ impl Runs {
             problem,
             started_by,
             log,
-            failed: end,
             needed_by,
         } = failed;
         let number = |port: &str| workspace.ports.get(port).copied().unwrap_or_default();
@@ -60,7 +57,6 @@ impl Runs {
                         .filter(|(_, row)| pid(row).is_some_and(|pid| holders.contains(&pid)))
                         .map(|(name, _)| name.clone())
                         .collect(),
-                    failed: end,
                 }
             }
             StartProblem::Exited { code, signal, .. } => {
@@ -70,7 +66,6 @@ impl Runs {
                     code,
                     signal,
                     log,
-                    failed: end,
                     started_by,
                 }
             }
@@ -80,7 +75,6 @@ impl Runs {
                 number: number(port.as_str()),
                 pid: holders.first().copied(),
                 log,
-                failed: end,
                 started_by,
                 needed_by,
             },
@@ -91,7 +85,6 @@ impl Runs {
                     waited: waited_for(workspace, manifest, unit),
                     timeout: ready.map_or(*waited, |ready| ready.timeout),
                     log,
-                    failed: end,
                     started_by,
                     needed_by,
                 }

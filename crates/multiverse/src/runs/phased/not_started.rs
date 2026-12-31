@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use phase::{AppName, AppOutcome, AppReport, Report, StatusRow, WorkspaceId};
 
+use super::rollback::started_from_nothing;
 use super::start_problem::Failed;
 use super::{errored, left};
 use crate::error::Error;
@@ -15,7 +16,8 @@ use crate::manifest::Manifest;
 use crate::phase_plan::MAIN;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::record::Workspace;
-use crate::runs::{FailedStart, ProcessNote, ProcessStatus, QUOTED_LINES, Runs, UpOutcome};
+use crate::runs::up_outcome::QUOTED_LINES;
+use crate::runs::{FailedStart, ProcessNote, ProcessStatus, Runs, UpOutcome};
 use crate::service::PROVISION_APP;
 
 impl Runs {
@@ -56,17 +58,15 @@ impl Runs {
     }
 
     /// Returns the outcome of the first app of `report` that failed to
-    /// start, or `None` when every app started or already ran. `environment`
-    /// holds the secret values that the outcome hides in the lines of its log.
+    /// start, or `None` when every app started or already ran.
     pub(super) fn failure(
         &self,
         workspace: &Workspace,
         manifest: &Manifest,
         id: &WorkspaceId,
         report: &Report,
-        environment: &WithSecrets<'_>,
     ) -> Result<Option<UpOutcome>, Error> {
-        for app in &report.apps {
+        if let Some(app) = failed_app(report) {
             let unit = app.app.as_str();
             match &app.outcome {
                 AppOutcome::Failed {
@@ -85,12 +85,6 @@ impl Runs {
                         problem,
                         started_by: *started_by,
                         log,
-                        failed: FailedStart {
-                            last_lines: self.last_lines(id, app, environment),
-                            not_started: not_started(report)
-                                .filter(|name| manifest.unit(name).is_some())
-                                .collect(),
-                        },
                         needed_by,
                     };
                     return Ok(Some(self.start_problem(workspace, manifest, failed)?));
@@ -141,6 +135,42 @@ impl Runs {
         Ok(None)
     }
 
+    /// Returns what the start of the first app of `report` that failed leaves
+    /// to say, or `None` when none failed. `order` holds the units of
+    /// `manifest` that `up` was to start, and `environment` the secret values
+    /// that the lines of the app's log hide.
+    pub(super) fn failed_start(
+        &self,
+        manifest: &Manifest,
+        id: &WorkspaceId,
+        order: &[AppName],
+        report: &Report,
+        environment: &WithSecrets<'_>,
+    ) -> Option<FailedStart> {
+        let failed = failed_app(report)?;
+        let unit = &failed.app;
+        let ran = |name: &AppName| {
+            report
+                .apps
+                .iter()
+                .any(|app| app.app == *name && has_started(&app.outcome))
+        };
+        Some(FailedStart {
+            unit: unit.to_string(),
+            last_lines: self.last_lines(id, failed, environment),
+            not_started: order
+                .iter()
+                .filter(|name| *name != unit && !ran(name))
+                .map(ToString::to_string)
+                .collect(),
+            stopped: started_from_nothing(report)
+                .into_iter()
+                .map(|target| target.app.to_string())
+                .filter(|name| manifest.unit(name).is_some())
+                .collect(),
+        })
+    }
+
     /// Returns the last [`QUOTED_LINES`] lines, but for blank ones, that the
     /// host process of the app `failed` wrote in the start that failed, with each
     /// secret that `environment` knows hidden. It returns none when they cannot
@@ -180,6 +210,28 @@ impl Runs {
                 .join(format!("{unit}.{MAIN}.log")),
         )
     }
+}
+
+/// Returns the first app of `report` whose start failed, which ended `up`.
+fn failed_app(report: &Report) -> Option<&AppReport> {
+    report.apps.iter().find(|app| {
+        matches!(
+            app.outcome,
+            AppOutcome::Failed { .. }
+                | AppOutcome::Errored { .. }
+                | AppOutcome::StartUncertain
+                | AppOutcome::Left
+        )
+    })
+}
+
+/// Reports whether an app with `outcome` ran when `up` ended, before it stopped
+/// what it had started.
+const fn has_started(outcome: &AppOutcome) -> bool {
+    matches!(
+        outcome,
+        AppOutcome::Started | AppOutcome::Restarted | AppOutcome::AlreadyRunning
+    )
 }
 
 /// Returns the names of the apps of `report` that `up` did not reach, in order.

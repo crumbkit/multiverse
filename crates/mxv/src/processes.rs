@@ -146,7 +146,7 @@ pub(crate) struct Context {
     /// Whether the command prints its default text, whose rows are
     /// [`UnitRow`]s.
     text: bool,
-    /// The unit whose start failed and ended the command, or `None`.
+    /// The start that failed and ended the command, or `None`.
     failed: Option<Failed>,
     /// The checks and `sign_in`s that a person approved for the workspace.
     approvals: Approvals,

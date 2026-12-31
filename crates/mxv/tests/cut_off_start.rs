@@ -230,6 +230,10 @@ fn a_missed_log_check_of_a_process_from_a_cut_off_start_says_that_it_keeps_runni
         "{shown}"
     );
     assert!(!shown.contains("mxv stopped"), "{shown}");
+    assert!(
+        shown.ends_with("\nmxv: api runs, and `mxv down --workspace triage api` stops it.\n"),
+        "{shown}"
+    );
     assert_log_comes_before_down(&shown);
     setup.stops_as_printed(&shown, "api", pid);
 }

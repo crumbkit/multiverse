@@ -282,15 +282,15 @@ fn foreign_listener(
             )
         }
     };
-    let steps = Steps::from(retry_after(format!(
+    let listen = retry_after(format!(
         "make {process} listen on the port that it receives, when it listens on another one"
-    )))
-    .or(retry_after(holder));
-    if logged {
-        steps.or(Recovery::Run(logs_call(workspace, process)))
+    ));
+    let steps = if logged {
+        Steps::from(Recovery::Run(logs_call(workspace, process))).or(listen)
     } else {
-        steps
-    }
+        Steps::from(listen)
+    };
+    steps.or(retry_after(holder))
 }
 
 /// Returns the step of the process group `pid` of `process`, which outlived

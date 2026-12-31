@@ -1,10 +1,34 @@
-use super::{QUOTED_CHARACTERS, line, quote};
+use super::{QUOTED_CHARACTERS, down, line, quote};
+
+/// Returns `names` as owned names.
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
 
 /// Returns the line about the workspace `cart`.
 fn ended(left_out: &[&str], running: &[&str], restart: bool) -> String {
-    let owned =
-        |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_owned()).collect() };
-    line("cart", &owned(left_out), &owned(running), restart)
+    let running = owned(running);
+    line(
+        "cart",
+        &down(&owned(left_out), &[], &running, restart),
+        &running,
+    )
+}
+
+#[test]
+fn the_line_says_which_units_were_stopped_again_but_for_one_that_still_runs() {
+    let said = |left_out: &[&str], stopped: &[&str], running: &[&str]| {
+        down(&owned(left_out), &owned(stopped), &owned(running), true)
+    };
+    assert_eq!(
+        said(&["db"], &["api", "web"], &["worker"]),
+        "db did not restart. api and web were stopped again"
+    );
+    assert_eq!(
+        said(&[], &["api", "web"], &["web"]),
+        "api was stopped again"
+    );
+    assert_eq!(said(&[], &["web"], &["web"]), "");
 }
 
 #[test]

@@ -151,13 +151,13 @@ pub use crate::record::{
 pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
-    Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, BuildEnd,
+    Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, Beside, BuildEnd,
     BuildStop, BuildsPassed, CommandEnd, DownOutcome, DownResult, Exec, ExecEnd, ExecTarget,
     ExitReason, FailedStart, Footprint, GrantRepository, Granting, Kind, LogOutput, MiseListing,
     MiseTaskName, Needed, Outside, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState,
-    ProcessStatus, QUOTED_LINES, RenamedVolume, Routine, Runs, STOP_GRACE, SecretAsk, SecretAsks,
-    Starting, StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher, Unapproved, Unstoppable,
-    UpOutcome, Volumes, Waited, WorkspaceLock, WriteReason,
+    ProcessStatus, RenamedVolume, Routine, Runs, STOP_GRACE, SecretAsk, SecretAsks, Starting,
+    StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher, Unapproved, Unstoppable, UpOutcome,
+    Volumes, Waited, WorkspaceLock, WriteReason,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
 pub use crate::service::native::mysql::server::{

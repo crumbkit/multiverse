@@ -4,8 +4,7 @@ use std::path::PathBuf;
 
 use crumbkit::Run;
 use multiverse::{
-    BuildsPassed, Error, FailedStart, Manifest, SyncMode, UNLOCK_WAIT, UpOutcome, Workspace,
-    WorkspaceLock,
+    Beside, BuildsPassed, Manifest, SyncMode, UNLOCK_WAIT, UpOutcome, Workspace, WorkspaceLock,
 };
 
 use super::building::{Building, Built, Interrupted};
@@ -130,22 +129,26 @@ pub(super) fn start(
     by: Starter,
 ) -> Result<Rows, crumbkit::Error> {
     let workspace = context.workspace.name.to_string();
-    let mut earlier = Vec::new();
-    let mut outcome = context.runs.up(
+    let mut beside = Beside::default();
+    let outcome = context.runs.up(
         passed,
         &context.store,
         &mut context.workspace,
         manifest,
         &context.processes,
-        &mut earlier,
+        &mut beside,
     );
-    by.keep_own(&mut earlier);
-    let messages: Vec<String> = earlier
+    by.keep_own(&mut beside.notes);
+    let messages: Vec<String> = beside
+        .notes
         .iter()
         .map(|note| note.message().to_owned())
         .collect();
     crate::warn(&messages);
-    context.failed = failed_unit(&mut outcome);
+    if let Some(start) = beside.failed {
+        let group_left = matches!(outcome, Ok(UpOutcome::Left { .. }));
+        context.failed = Some(Failed { start, group_left });
+    }
     match outcome.map_err(MxvFailure::from)? {
         UpOutcome::Up(mut statuses) => {
             by.keep_own_of(&mut statuses);
@@ -189,7 +192,6 @@ pub(super) fn start(
             port,
             number,
             holders,
-            failed: _,
         } => Err(RunFailure::PortTaken {
             workspace,
             process,
@@ -203,7 +205,6 @@ pub(super) fn start(
             code,
             signal,
             log,
-            failed: _,
             started_by,
         } => Err(RunFailure::Exited {
             workspace,
@@ -220,7 +221,6 @@ pub(super) fn start(
             number,
             pid,
             log,
-            failed: _,
             started_by,
             needed_by,
         } => Err(RunFailure::ForeignListener {
@@ -254,7 +254,6 @@ pub(super) fn start(
             waited,
             timeout,
             log,
-            failed: _,
             started_by,
             needed_by,
         } => Err(RunFailure::NotReady {
@@ -268,34 +267,6 @@ pub(super) fn start(
         }
         .into()),
     }
-}
-
-/// Takes from `outcome` the unit whose start failed and what its start leaves
-/// to say, or returns `None` when no unit failed to start.
-fn failed_unit(outcome: &mut Result<UpOutcome, Error>) -> Option<Failed> {
-    let (unit, start) = match outcome {
-        Ok(
-            UpOutcome::Exited {
-                process, failed, ..
-            }
-            | UpOutcome::ForeignListener {
-                process, failed, ..
-            }
-            | UpOutcome::NotReady {
-                process, failed, ..
-            }
-            | UpOutcome::PortTaken {
-                process, failed, ..
-            },
-        ) => (process, std::mem::take(failed)),
-        Ok(UpOutcome::DetachedListener { process, .. })
-        | Err(Error::ProcessUnstartable { process, .. }) => (process, FailedStart::default()),
-        Ok(_) | Err(_) => return None,
-    };
-    Some(Failed {
-        unit: unit.clone(),
-        start,
-    })
 }
 
 /// Stops the processes that `args` names, or every process, and starts
@@ -366,12 +337,17 @@ fn replace(
         .runs
         .stopped_by_restart(&passed, &context.workspace, manifest, &context.processes)
         .map_err(MxvFailure::from)?;
+    // Until phase reports the start, a failure can leave each of them down.
+    context.failed = Failed::of_restart(manifest, stopping.as_deref());
     // No name means every unit to `down`, so a restart that keeps each unit
     // running stops none.
     match stopping {
         None => stop_every(context, lock, Some(manifest), &[])?,
         Some(names) if names.is_empty() => {}
         Some(names) => stop_every(context, lock, Some(manifest), &names)?,
+    }
+    if let Some(failed) = &mut context.failed {
+        failed.group_left = false;
     }
     start(context, passed, manifest, named, Starter::Restart)
 }
