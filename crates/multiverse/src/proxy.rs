@@ -15,6 +15,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use phase::Phase;
 
@@ -322,7 +323,13 @@ impl Proxy {
     /// Returns the configuration that Caddy runs, or `None` when it does
     /// not answer. This is the only request that a sync makes to find out.
     fn current(&self) -> Option<serde_json::Value> {
-        let response = admin::get(&self.settings.socket(), "/config/").ok()?;
+        self.current_within(admin::IO_TIMEOUT)
+    }
+
+    /// Returns what [`Proxy::current`] does, or `None` when Caddy does not
+    /// answer within `limit`.
+    fn current_within(&self, limit: Duration) -> Option<serde_json::Value> {
+        let response = admin::get_within(&self.settings.socket(), "/config/", limit).ok()?;
         (response.status == 200)
             .then(|| serde_json::from_slice(&response.body).unwrap_or(serde_json::Value::Null))
     }

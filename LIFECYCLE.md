@@ -608,7 +608,7 @@ The keeper has no state enum. Its life is the control flow of `phase/src/engine/
 | Trust unreadable | `Proxy::check`, `install_with` | Not a crash: the system cannot report trust on Linux. | `mxv proxy check` marks the authority `unknown`, which does not fail the check. | `mxv proxy install` asks, because it trusts only when the system says so. | `an_authority_whose_trust_the_system_cannot_report_is_unknown_and_does_not_fail_the_check` in `multiverse/src/proxy/check/tests.rs` |
 | Host lookup | `SystemResolver::resolve` | A lookup blocks. | A detached thread holds the lookup. | The row reads `unknown` after two seconds. | `a_lookup_that_blocks_times_out_within_the_wait`, `several_blocking_names_take_about_one_wait_together`, `a_host_lookup_that_times_out_is_unknown_and_gives_no_line_to_add` |
 | Route-free Caddy to stopped | `Proxy::sync` | The process dies before the stop. | Caddy may still run route-free. | The next sync with no route stops it. | `a_real_caddy_that_install_started_stops_when_a_sync_finds_no_route` (gated) |
-| Running Caddy that holds old routes | `Proxy::check`, `Proxy::sync` | A route left the records while no sync ran. | `caddy runs` reads failed. | `mxv proxy start` loads the current routes. | `a_caddy_that_holds_other_routes_than_the_records_fails_and_names_the_start_command` |
+| Running Caddy that holds old routes | `Proxy::check`, `Proxy::sync` | A route left the records while no sync ran. | `caddy runs` reads failed. | `mxv proxy start` loads the current routes. | `a_caddy_that_holds_other_routes_than_the_records_fails_and_names_the_start_command`, `a_host_that_caddy_still_forwards_to_another_workspace_is_no_address` |
 
 ## Port ledger
 

@@ -206,6 +206,9 @@ where
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit_code(),
     };
+    // The default text is what no flag and no `--json` replaces.
+    let default_rows = default_rows.filter(|_| !output.is_json());
+    let text = default_rows.is_some();
     if matches!(cli.verb, Verb::List(_)) && word.as_deref() == Some(LIST_ALIAS) {
         say(&[format!("note: mxv {LIST_ALIAS} runs mxv list")]);
     }
@@ -273,7 +276,7 @@ where
         // so each runs before `finish`.
         Verb::Up(args) => proxy::serving(
             output,
-            |output, served| caller.told(processes::up(output, environment, &args, served)),
+            |output, served| caller.told(processes::up(output, environment, &args, served, text)),
             |output, result| processes::finish_interruptible(output, processes::UP, result),
         ),
         Verb::Down(args) => proxy::serving(
@@ -283,13 +286,12 @@ where
         ),
         Verb::Restart(args) => proxy::serving(
             output,
-            |output, served| caller.told(processes::restart(output, environment, &args, served)),
+            |output, served| {
+                caller.told(processes::restart(output, environment, &args, served, text))
+            },
             |output, result| processes::finish_interruptible(output, processes::RESTART, result),
         ),
-        Verb::Status(args) => {
-            let result = processes::status(environment, &args);
-            crumbkit::finish(output, processes::STATUS, result)
-        }
+        Verb::Status(args) => processes::finish_status(output, environment, &args, text),
         // `logs` prints a stream, so it opens the stream from `output`
         // itself.
         Verb::Logs(args) => processes::logs(output, environment, &args),

@@ -308,7 +308,7 @@ fn the_step_of_an_unknown_checkout_prints_the_folders_of_the_workspace() {
     let (exit, stdout, stderr) = setup.text(&words);
     assert_eq!(exit, 0, "{stderr}");
     assert!(
-        stdout.contains("\"api\"") && stdout.contains("\"web\""),
+        stdout.contains("\napi is on triage") && stdout.contains("\nweb is on triage"),
         "{stdout}"
     );
 }
@@ -785,9 +785,11 @@ fn status_reports_the_branch_commit_and_changes_of_every_checkout() {
     }
     let (exit, text, _) = setup.text(&["status", "-w", "triage"]);
     assert_eq!(exit, 0);
-    assert!(
-        text.contains("with 1 uncommitted or untracked entries"),
-        "{text}"
+    assert_eq!(
+        text,
+        "The workspace has no manifest.\n\
+         api is on triage, with no uncommitted or untracked entries.\n\
+         web is on triage, with 1 uncommitted or untracked entry.\n"
     );
 }
 

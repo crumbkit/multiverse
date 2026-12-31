@@ -157,6 +157,47 @@ fn the_config_renders_to_the_fixture_json_for_fixed_records() {
 }
 
 #[test]
+fn a_config_forwards_a_host_only_to_the_port_and_at_the_address_that_it_loaded() {
+    let settings = settings(Path::new("/x"));
+    let sockets = caddy_config::Listen::Sockets {
+        token: Some("t"),
+        domain: "mxv.localhost",
+    };
+    let route = |port| {
+        derive(vec![declared("triage", &["web"], &[("web", port)])])
+            .served
+            .remove(0)
+    };
+    for listen in [caddy_config::Listen::Ports, sockets] {
+        let loaded = caddy_config::render(&settings, &[route(1)], listen);
+        let forwards =
+            |listen, port| caddy_config::forwards(&settings, &loaded, listen, &route(port));
+        assert!(forwards(listen, 1), "{listen:?}");
+        assert!(!forwards(listen, 2), "{listen:?}");
+        let empty = caddy_config::render(&settings, &[], listen);
+        assert!(!caddy_config::forwards(
+            &settings,
+            &empty,
+            listen,
+            &route(1)
+        ));
+    }
+    let loaded = caddy_config::render(&settings, &[route(1)], caddy_config::Listen::Ports);
+    assert!(!caddy_config::forwards(
+        &settings,
+        &loaded,
+        sockets,
+        &route(1)
+    ));
+    assert!(!caddy_config::forwards(
+        &settings,
+        &serde_json::Value::Null,
+        sockets,
+        &route(1)
+    ));
+}
+
+#[test]
 fn a_config_without_routes_serves_nothing() {
     let rendered =
         caddy_config::render(&settings(Path::new("/x")), &[], caddy_config::Listen::Ports);

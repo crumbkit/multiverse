@@ -752,11 +752,10 @@ multiverse/src/provision/role.rs | value | 1 | form_value(name)
 multiverse/src/provision/role.rs | words | 2 | resource
 multiverse/src/proxy/admin.rs | value | 1 | method
 multiverse/src/proxy/admin.rs | value | 1 | path
-multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTPS_SOCKET).display()
-multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTP_SOCKET).display()
 multiverse/src/proxy/caddy_config.rs | value | 1 | route.host
 multiverse/src/proxy/caddy_config.rs | value | 1 | route.port
 multiverse/src/proxy/caddy_config.rs | value | 2 | route.workspace
+multiverse/src/proxy/caddy_config.rs | value | 1 | settings.dir().join(name).display()
 multiverse/src/proxy/caddy_config.rs | value | 1 | settings.socket().display()
 multiverse/src/proxy/check.rs | name | 8 | address
 multiverse/src/proxy/check.rs | system | 1 | error
@@ -1237,6 +1236,8 @@ mxv/src/definition/text.rs | value | 2 | title
 mxv/src/definition/text.rs | item | 1 | value
 mxv/src/definition/text.rs | value | 1 | warning.line_text()
 mxv/src/endpoints.rs | value | 7 | number
+mxv/src/endpoints.rs | name | 1 | endpoint.name
+mxv/src/endpoints.rs | value | 1 | route
 mxv/src/exec/end.rs | words | 1 | what
 mxv/src/exec/failure.rs | words | 2 | printable(reason)
 mxv/src/exec/failure.rs | name | 1 | process
@@ -1472,6 +1473,7 @@ mxv/src/next.rs | words | 1 | first
 mxv/src/next.rs | name | 14 | name
 mxv/src/next.rs | words | 2 | repair
 mxv/src/next.rs | words | 1 | text
+mxv/src/next.rs | name | 1 | unit
 mxv/src/own_apps.rs | name | 1 | app
 mxv/src/own_apps.rs | system | 2 | error
 mxv/src/own_apps.rs | name | 2 | failure.code
@@ -1539,7 +1541,6 @@ mxv/src/proxy.rs | words | 1 | advice
 mxv/src/proxy.rs | words | 1 | failure
 mxv/src/proxy.rs | name | 2 | found.detail(&name)
 mxv/src/proxy.rs | words | 1 | init.join(", ")
-mxv/src/proxy.rs | words | 1 | join(&urls)
 mxv/src/proxy.rs | words | 1 | join(urls)
 mxv/src/proxy.rs | words | 1 | last
 mxv/src/proxy.rs | words | 1 | problem
@@ -1570,6 +1571,7 @@ mxv/src/proxy/recovery.rs | words | 2 | key
 mxv/src/proxy/recovery.rs | words | 1 | match words { ["proxy", "start"] => "starts the one proxy that serves every workspace of this machine", ["proxy", "install"] => "starts the one proxy that serves every workspace of this machine, and asks that person to let this machine trust its certificate authority, for every app", _ => "asks that person to let this machine trust the certificate authority of mxv's proxy, for every app", }
 mxv/src/proxy/recovery.rs | words | 3 | repair
 mxv/src/proxy/recovery.rs | words | 1 | why
+mxv/src/proxy/served.rs | value | 1 | super::join(&self.urls)
 mxv/src/proxy/status.rs | words | 1 | about
 mxv/src/proxy/status.rs | value | 1 | about.join(", ")
 mxv/src/proxy/status.rs | name | 1 | hidden.by
@@ -1664,6 +1666,9 @@ mxv/src/rows/placed.rs | words | 1 | match self { Self::Workspace => "workspace"
 mxv/src/rows/process.rs | words | 2 | note.message
 mxv/src/rows/process.rs | value | 1 | number
 mxv/src/rows/process.rs | name | 1 | variable
+mxv/src/rows/process.rs | number | 1 | code
+mxv/src/rows/process.rs | words | 1 | reason
+mxv/src/rows/process.rs | number | 1 | signal
 mxv/src/rows/removal.rs | words | 5 | branch
 mxv/src/rows/removal.rs | words | 1 | command::pasted(command::line("git", &words), &instead)
 mxv/src/rows/removal.rs | number | 1 | commits(checkout.stray_commits)
@@ -1683,16 +1688,20 @@ mxv/src/rows/removal.rs | name | 1 | volume
 mxv/src/rows/removal.rs | words | 1 | what
 mxv/src/rows/removal_result.rs | number | 3 | count
 mxv/src/rows/show.rs | words | 1 | kept.reason
-mxv/src/rows/status.rs | number | 2 | changes
-mxv/src/rows/status.rs | value | 1 | checkout
-mxv/src/rows/status.rs | name | 2 | commit
 mxv/src/rows/status.rs | name | 2 | consumer.variable
-mxv/src/rows/status.rs | value | 1 | deployed
 mxv/src/rows/status.rs | system | 1 | error
-mxv/src/rows/status.rs | words | 1 | problem
 mxv/src/rows/status.rs | name | 1 | reclaimed.processes.join(", ")
 mxv/src/rows/status.rs | words | 2 | repo
 mxv/src/rows/status.rs | words | 1 | warning
+mxv/src/rows/status.rs | words | 1 | &lines.join("\n")
+mxv/src/rows/status/checkout.rs | words | 1 | bare_or_quoted(branch)
+mxv/src/rows/status/checkout.rs | number | 3 | changes
+mxv/src/rows/status/checkout.rs | name | 2 | commit
+mxv/src/rows/status/checkout.rs | name | 1 | commit.get(..12).unwrap_or(commit)
+mxv/src/rows/status/checkout.rs | words | 1 | entries
+mxv/src/rows/status/checkout.rs | words | 1 | head
+mxv/src/rows/status/checkout.rs | words | 1 | name
+mxv/src/rows/status/checkout.rs | words | 1 | problem
 mxv/src/run/failure.rs | value | 1 | shared
 mxv/src/run/failure.rs | name | 1 | workspace
 mxv/src/run/ready.rs | words | 1 | printable(note)

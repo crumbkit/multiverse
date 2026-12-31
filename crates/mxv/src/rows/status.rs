@@ -2,14 +2,18 @@
 
 use std::fmt;
 
-use multiverse::{
-    Backend, Checkout, ConsumerValue, Deployed, Manifest, Workspace, each_in_quotes, in_quotes,
-};
+use multiverse::{ConsumerValue, Deployed, Manifest, Workspace, each_in_quotes, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::placed::ManifestRow;
 use crate::run_failures::RunFailure;
+
+mod checkout;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use checkout::CheckoutStateRow;
 
 /// What `mxv status` says above its rows: which manifest the workspace
 /// reads, whether it could be read, and its warnings.
@@ -174,107 +178,6 @@ pub(crate) struct ReclaimedRow {
     processes: Vec<String>,
 }
 
-/// One checkout of a workspace, as `mxv status` reports it.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct CheckoutStateRow {
-    /// The checkout's folder, which `mxv cd <NAME> <CHECKOUT>` takes.
-    name: String,
-    /// The checkout's directory.
-    path: String,
-    /// The branch that the checkout has checked out, or null for a
-    /// detached `HEAD` or a checkout that git cannot read.
-    branch: Option<String>,
-    /// The commit that the checkout's `HEAD` names, or null.
-    commit: Option<String>,
-    /// How many entries of the checkout are uncommitted changes or
-    /// untracked paths, as `git status --porcelain` counts them, or null
-    /// when git cannot read the checkout.
-    changes: Option<usize>,
-    /// Why git cannot read the checkout, such as a directory that is
-    /// gone, or null.
-    problem: Option<String>,
-}
-
-impl CheckoutStateRow {
-    /// Returns the state of `checkout` that `backend` reads.
-    pub(crate) fn read(backend: &impl Backend, checkout: &Checkout) -> Self {
-        let mut row = Self {
-            name: checkout.name.clone(),
-            path: checkout.path.display().to_string(),
-            branch: None,
-            commit: None,
-            changes: None,
-            problem: None,
-        };
-        if !checkout.path.is_dir() {
-            row.problem = Some("its directory is gone".to_owned());
-            return row;
-        }
-        let head = match backend.head(&checkout.path) {
-            Ok(head) => head,
-            Err(error) => {
-                row.problem = Some(error.to_string());
-                return row;
-            }
-        };
-        let own = head.toplevel.as_deref().is_some_and(|toplevel| {
-            toplevel.canonicalize().ok() == checkout.path.canonicalize().ok()
-        });
-        if !own {
-            row.problem = Some(match &head.toplevel {
-                Some(toplevel) => format!(
-                    "it has no .git of its own, so git reads the repository at {}",
-                    in_quotes(&toplevel.display())
-                ),
-                None => "it is not a git checkout".to_owned(),
-            });
-            return row;
-        }
-        match backend.changes(&checkout.path) {
-            Ok(changes) => {
-                row.branch = head.branch;
-                row.commit = head.commit;
-                row.changes = Some(changes.changed.len());
-            }
-            Err(error) => row.problem = Some(error.to_string()),
-        }
-        row
-    }
-}
-
-impl fmt::Display for CheckoutStateRow {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(problem) = &self.problem {
-            return write!(
-                formatter,
-                "The checkout {} at {} cannot be read: {problem}.",
-                in_quotes(&self.name),
-                in_quotes(&self.path)
-            );
-        }
-        let commit = self
-            .commit
-            .as_deref()
-            .map_or("no commit", |commit| commit.get(..12).unwrap_or(commit));
-        let changes = self.changes.unwrap_or_default();
-        match &self.branch {
-            Some(branch) => write!(
-                formatter,
-                "The checkout {} at {} is on {branch} at {commit}, with {changes} uncommitted or untracked entries.",
-                in_quotes(&self.name),
-                in_quotes(&self.path),
-                branch = in_quotes(&branch)
-            ),
-            None => write!(
-                formatter,
-                "The checkout {} at {} has a detached HEAD at {commit}, with {changes} uncommitted or untracked entries.",
-                in_quotes(&self.name),
-                in_quotes(&self.path)
-            ),
-        }
-    }
-}
-
 impl StatusSummary {
     /// Returns the summary of a status of `workspace`, whose manifest is
     /// `manifest`, or failed with `error`, and whose checkouts are in the
@@ -317,55 +220,65 @@ impl StatusSummary {
 /// a line for each checkout.
 impl fmt::Display for StatusSummary {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (&self.manifest, &self.manifest_path) {
-            (ManifestRow::Workspace, Some(path)) => {
-                write!(
-                    formatter,
-                    "The manifest is the workspace manifest {path}.",
-                    path = in_quotes(&path)
-                )?;
-            }
-            (ManifestRow::Repository, Some(path)) => {
-                write!(
-                    formatter,
-                    "The manifest is the repository's {path}.",
-                    path = in_quotes(&path)
-                )?;
-            }
-            (ManifestRow::Merged, Some(_)) => {
-                write!(
-                    formatter,
-                    "The manifest merges {}.",
-                    each_in_quotes(&self.manifest_paths, ", ")
-                )?;
-            }
-            _ => formatter.write_str("The workspace has no manifest.")?,
-        }
-        if let Some(error) = &self.manifest_error {
-            write!(
-                formatter,
-                "\nThe manifest cannot be used, so the units come from the run records: {error}"
-            )?;
-        }
-        for warning in &self.warnings {
-            write!(formatter, "\nWarning: {warning}.")?;
-        }
-        if let Some(reclaimed) = &self.reclaimed {
-            write!(
-                formatter,
-                "\nmxv reclaim stopped {} to free memory.",
+        let manifest = match (&self.manifest, &self.manifest_path) {
+            (ManifestRow::Workspace, Some(path)) => format!(
+                "The manifest is the workspace manifest {path}.",
+                path = in_quotes(&path)
+            ),
+            (ManifestRow::Repository, Some(path)) => format!(
+                "The manifest is the repository's {path}.",
+                path = in_quotes(&path)
+            ),
+            (ManifestRow::Merged, Some(_)) => format!(
+                "The manifest merges {}.",
+                each_in_quotes(&self.manifest_paths, ", ")
+            ),
+            _ => NO_MANIFEST.to_owned(),
+        };
+        let lines = self.lines(Some(manifest), ToString::to_string);
+        formatter.write_str(&lines.join("\n"))
+    }
+}
+
+/// The line of a workspace that reads no manifest.
+const NO_MANIFEST: &str = "The workspace has no manifest.";
+
+impl StatusSummary {
+    /// Returns the lines of the default text, which leaves out the paths of
+    /// the manifest and of each checkout that git can read. `--long` prints
+    /// them.
+    pub(crate) fn brief(&self) -> String {
+        let manifest = self.manifest_path.is_none().then(|| NO_MANIFEST.to_owned());
+        self.lines(manifest, CheckoutStateRow::brief).join("\n")
+    }
+
+    /// Returns the line `manifest`, then each other line of the summary, with
+    /// `checkout` as the line of a checkout.
+    fn lines(
+        &self,
+        manifest: Option<String>,
+        checkout: impl Fn(&CheckoutStateRow) -> String,
+    ) -> Vec<String> {
+        let mut lines: Vec<String> = manifest.into_iter().collect();
+        lines.extend(self.manifest_error.as_ref().map(|error| {
+            format!("The manifest cannot be used, so the units come from the run records: {error}")
+        }));
+        lines.extend(
+            self.warnings
+                .iter()
+                .map(|warning| format!("Warning: {warning}.")),
+        );
+        lines.extend(self.reclaimed.as_ref().map(|reclaimed| {
+            format!(
+                "mxv reclaim stopped {} to free memory.",
                 reclaimed.processes.join(", ")
-            )?;
-        }
+            )
+        }));
         if self.pinned {
-            formatter.write_str("\nThe workspace is pinned, so mxv reclaim never stops it.")?;
+            lines.push("The workspace is pinned, so mxv reclaim never stops it.".to_owned());
         }
-        for checkout in &self.checkouts {
-            write!(formatter, "\n{checkout}")?;
-        }
-        for deployed in &self.deployed {
-            write!(formatter, "\n{deployed}")?;
-        }
-        Ok(())
+        lines.extend(self.checkouts.iter().map(checkout));
+        lines.extend(self.deployed.iter().map(ToString::to_string));
+        lines
     }
 }

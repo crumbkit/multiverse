@@ -6,14 +6,24 @@
 /// the unit lines.
 #[derive(Debug, Default)]
 pub(crate) struct Served {
-    /// The lines for standard error.
+    /// Each URL that the proxy serves, as `web at https://name`.
+    pub(super) urls: Vec<String>,
+    /// The lines for standard error that follow the URLs.
     pub(super) lines: Vec<String>,
 }
 
 impl Served {
     /// Prints the lines on standard error.
     pub(crate) fn print(&self) {
+        if !self.urls.is_empty() {
+            crate::say(&[format!("mxv serves {}.", super::join(&self.urls))]);
+        }
         crate::say(&self.lines);
+    }
+
+    /// Leaves out each URL of `shown`, which the document already prints.
+    pub(crate) fn leave_out(&mut self, shown: &[String]) {
+        self.urls.retain(|url| !shown.contains(url));
     }
 
     /// Adds `line`, which is printed after every line so far.

@@ -6,8 +6,9 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-/// How long one read or write on the socket waits.
-const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long one read or write on the socket waits, unless a caller gives a
+/// shorter limit.
+pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most bytes of a response that the client keeps.
 const MOST_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -23,12 +24,18 @@ pub(super) struct Response {
 
 /// Sends `GET path` to the admin socket at `socket`.
 pub(super) fn get(socket: &Path, path: &str) -> io::Result<Response> {
-    request(socket, "GET", path, None)
+    get_within(socket, path, IO_TIMEOUT)
+}
+
+/// Sends `GET path` to the admin socket at `socket`, where each read and
+/// each write waits for `limit` at most.
+pub(super) fn get_within(socket: &Path, path: &str, limit: Duration) -> io::Result<Response> {
+    request(socket, "GET", path, None, limit)
 }
 
 /// Sends `POST path` with the JSON `body` to the admin socket at `socket`.
 pub(super) fn post(socket: &Path, path: &str, body: &[u8]) -> io::Result<Response> {
-    request(socket, "POST", path, Some(body))
+    request(socket, "POST", path, Some(body), IO_TIMEOUT)
 }
 
 /// Returns the bytes of the request for `method`, `path` and `body`. The
@@ -51,10 +58,16 @@ fn bytes(method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8> {
 /// Sends one request and reads its response. Caddy may refuse a request and
 /// close the connection before it has read the body, so a write or a read
 /// that fails still returns the refusal that Caddy sent before it.
-fn request(socket: &Path, method: &str, path: &str, body: Option<&[u8]>) -> io::Result<Response> {
+fn request(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    limit: Duration,
+) -> io::Result<Response> {
     let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(IO_TIMEOUT))?;
-    stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
     let sent = stream.write_all(&bytes(method, path, body));
     let mut raw = Vec::new();
     let read = stream.take(MOST_RESPONSE_BYTES).read_to_end(&mut raw);

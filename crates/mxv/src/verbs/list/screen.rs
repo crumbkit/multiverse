@@ -6,11 +6,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Document, Listing};
-use multiverse::in_quotes;
 
 use super::Listed;
 use crate::next;
-use crate::rows::WorkspaceRow;
+use crate::rows::{WorkspaceRow, bare_or_quoted};
 
 #[cfg(test)]
 mod tests;
@@ -129,17 +128,9 @@ fn named_once(rows: &mut [WorkspaceRow], printed: usize) -> String {
     format!("{which} is at {}.", shown_place(common))
 }
 
-/// Returns the directory of the workspace `<NAME>` in `folder`. It stands in
-/// quotation marks when a character of it needs an escape, such as a line
-/// break, which would otherwise start a line of its own.
+/// Returns the directory of the workspace `<NAME>` in `folder`.
 fn shown_place(folder: &Path) -> String {
-    let place = folder.join("<NAME>").display().to_string();
-    let quoted = in_quotes(&place);
-    if quoted == ["\"", &place, "\""].concat() {
-        place
-    } else {
-        quoted
-    }
+    bare_or_quoted(&folder.join("<NAME>").display().to_string())
 }
 
 /// Returns the folder that holds the directory of `row`, or `None` when the

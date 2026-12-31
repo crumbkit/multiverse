@@ -57,7 +57,7 @@ after they sign in. Only a person approves checks, at a terminal.
 - When `mxv list` or `mxv status` finds a broken record, take the steps
   after `Next:`, or in `next` of `--json`. Leave a step that
   says `let a person at a terminal` to the person, and quote what it deletes.
-- `mxv status` reports each unit's state and ports, and `mxv show NAME` the host
+- `mxv status` reports each unit's state and address, and `mxv show NAME` the host
   port of each named port.
 - `mxv logs UNIT` prints its last 50 lines, and `--follow` new ones too.
 

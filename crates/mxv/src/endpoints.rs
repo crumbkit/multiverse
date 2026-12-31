@@ -14,7 +14,7 @@ use std::net::SocketAddr;
 
 use crumbkit::{Children, Row};
 use multiverse::{
-    Declared, Manifest, ProcessStatus, ServiceFamily, ServiceKind, Unit, Workspace,
+    Declared, Manifest, ProcessState, ProcessStatus, ServiceFamily, ServiceKind, Unit, Workspace,
     checkout_prefix, derive_routes, prefixed,
 };
 use schemars::JsonSchema;
@@ -113,6 +113,95 @@ pub(crate) fn rows(
         .collect()
 }
 
+/// Where each running unit of a workspace answers.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Addresses {
+    /// The addresses of each unit that has one, by the unit's name.
+    units: BTreeMap<String, String>,
+    /// Each proxy URL among them, as `web at https://name`.
+    pub(crate) routes: Vec<String>,
+}
+
+impl Addresses {
+    /// Returns the addresses of the unit `unit`, or `None` when it has none.
+    pub(crate) fn of(&self, unit: &str) -> Option<&str> {
+        self.units.get(unit).map(String::as_str)
+    }
+}
+
+/// Returns the addresses of each unit of `statuses` that runs in `workspace`.
+/// A port has the proxy's URL while the proxy forwards it to the unit, or else
+/// the unit's own URL or host address.
+pub(crate) fn addresses(
+    environment: &Environment,
+    workspace: &Workspace,
+    statuses: &[ProcessStatus],
+) -> Addresses {
+    let Some(manifest) = workspace.manifest().ok().flatten() else {
+        return Addresses::default();
+    };
+    let running: Vec<&str> = statuses
+        .iter()
+        .filter(|status| answers(&status.state, status.ready))
+        .map(|status| status.name.as_str())
+        .collect();
+    let routes = match environment.proxy() {
+        Ok(proxy) if !manifest.routes.is_empty() && !running.is_empty() => {
+            proxy.served_urls(declared(workspace, &manifest))
+        }
+        _ => BTreeMap::new(),
+    };
+    addresses_of(workspace, &manifest, &routes, &running)
+}
+
+/// Returns whether a unit in `state`, whose readiness is `ready`, has an
+/// address. A unit that does not run answers nowhere, and neither does one
+/// that waits for its restart.
+const fn answers(state: &ProcessState, ready: Option<bool>) -> bool {
+    ready.is_some() && !matches!(state, ProcessState::Restarting)
+}
+
+/// Returns the addresses of the units `running` of `manifest`, where the
+/// proxy serves `routes`.
+fn addresses_of(
+    workspace: &Workspace,
+    manifest: &Manifest,
+    routes: &BTreeMap<String, String>,
+    running: &[&str],
+) -> Addresses {
+    let mut found = Addresses::default();
+    for unit in running {
+        let declared = manifest.unit(unit);
+        let mut shown: Vec<String> = Vec::new();
+        let mut ports: Vec<String> = Vec::new();
+        for endpoint in endpoints(workspace, manifest, routes, unit) {
+            // A process also receives the ports of the units that it calls,
+            // and only the port that it listens on is its own.
+            let own = endpoint.url.is_some() || !matches!(declared, Some(Unit::Process(_)));
+            let Some(address) = endpoint.address.filter(|_| own) else {
+                continue;
+            };
+            // Two pages of one port, such as an ses service and its outbox.
+            if ports.contains(&address) {
+                continue;
+            }
+            // Only a route says that a container's port speaks HTTP.
+            let http = !matches!(declared, Some(Unit::Container(_)))
+                || manifest.routes.contains(&endpoint.name);
+            if let Some(route) = &endpoint.route {
+                found.routes.push(format!("{} at {route}", endpoint.name));
+            }
+            let url = endpoint.url.filter(|_| http);
+            shown.push(endpoint.route.or(url).unwrap_or_else(|| address.clone()));
+            ports.push(address);
+        }
+        if !shown.is_empty() {
+            found.units.insert((*unit).to_owned(), shown.join(", "));
+        }
+    }
+    found
+}
+
 /// Returns the folder of the checkout that declares each unit of
 /// `workspace`, by the unit's merged name. A checkout whose `mxv.toml`
 /// cannot be read declares none.
@@ -145,23 +234,28 @@ fn routes(
     if manifest.routes.is_empty() {
         return BTreeMap::new();
     }
+    derive_routes(vec![declared(workspace, manifest)])
+        .served
+        .into_iter()
+        .map(|route| (route.name.clone(), route.url(https)))
+        .collect()
+}
+
+/// Returns the routes that `workspace`'s `manifest` declares, without the
+/// extra host names, which no endpoint shows.
+fn declared(workspace: &Workspace, manifest: &Manifest) -> Declared {
     let listeners = manifest
         .routes
         .iter()
         .filter_map(|route| Some((route.clone(), manifest.listener_of(route)?)))
         .collect();
-    let declared = Declared::new(
+    Declared::new(
         workspace.name.clone(),
         manifest.routes.clone(),
         workspace.ports.clone(),
         listeners,
         BTreeMap::new(),
-    );
-    derive_routes(vec![declared])
-        .served
-        .into_iter()
-        .map(|route| (route.name.clone(), route.url(https)))
-        .collect()
+    )
 }
 
 /// Returns the endpoints of the unit `unit` of `manifest`: each named port
@@ -267,3 +361,6 @@ fn service_url(kind: ServiceKind, number: u16) -> Option<String> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;
