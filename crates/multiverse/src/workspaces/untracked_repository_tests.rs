@@ -609,3 +609,61 @@ fn a_worktree_that_lost_its_git_file_needs_leave_for_a_commit_in_its_submodule()
         assert!(!checkout.exists());
     }
 }
+
+#[test]
+fn the_patches_of_a_repository_inside_a_checkout_name_a_submodule_by_its_commit_alone() {
+    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let library = cloned(&setup, &checkout.join("library"));
+    let shelf = library.join(".git/shelf");
+    git(&library, &["init", "--quiet", ".git/shelf"]);
+    let (marker, program) = (library.join(".git/ran"), library.join(".git/program"));
+    let script = format!("#!/bin/sh\n: > '{}'\n", marker.display());
+    write(&program, script);
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &shelf,
+        &["config", "diff.external", program.to_str().unwrap()],
+    );
+    git(&library, &["config", "diff.submodule", "diff"]);
+    git(&library, &["switch", "--quiet", "--detach"]);
+    for text in ["one\n", "two\n"] {
+        write(shelf.join("book.txt"), text);
+        git(&shelf, &["add", "book.txt"]);
+        git(&shelf, &["commit", "--quiet", "-m", "Book"]);
+        let commit = git(&shelf, &["rev-parse", "HEAD"]);
+        let entry = format!("160000,{},shelf", commit.trim());
+        git(&library, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(&library, &["commit", "--quiet", "-m", "Shelf"]);
+    }
+    git(&library, &["switch", "--quiet", "main"]);
+    let holder = "the reflog of HEAD of library".to_owned();
+    assert_eq!(refused(&setup, FORCE), (2, vec![holder.clone(), holder]));
+    assert!(!marker.exists(), "git read the files of the submodule");
+}
+
+#[test]
+fn a_push_address_with_a_slash_that_names_nothing_holds_no_commit() {
+    for gone in [false, true] {
+        let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+        let library = cloned(&setup, &checkout.join("library"));
+        write(library.join("new.txt"), "mine\n");
+        let shelf = cloned(&setup, &library.join("shelf"));
+        let store = checkout.parent().unwrap().join("store.git");
+        let address = store.to_str().unwrap();
+        git(&checkout, &["init", "--quiet", "--bare", address]);
+        let push = ["remote", "set-url", "--push", "origin"];
+        git(&shelf, &[&push[..], &["../../../store.git"]].concat());
+        commit(&shelf);
+        git(&shelf, &["push", "--quiet", "origin", "HEAD"]);
+        if gone {
+            // From the git directory, the address names nothing.
+            let modules = library.join(".git/modules");
+            fs::create_dir_all(&modules).unwrap();
+            fs::rename(shelf.join(".git"), modules.join("shelf")).unwrap();
+            fs::remove_dir_all(&shelf).unwrap();
+        } else {
+            fs::remove_dir_all(&store).unwrap();
+        }
+        assert_eq!(refused(&setup, FORCE).0, 1, "{gone}");
+    }
+}
