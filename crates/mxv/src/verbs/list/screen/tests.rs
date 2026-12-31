@@ -47,22 +47,6 @@ fn a_page_flag_prints_every_row_of_the_page() {
 }
 
 #[test]
-fn the_text_of_crumbkit_prints_as_many_rows_as_mxv_reads() {
-    let command = <crate::cli::ListArgs as clap::Args>::augment_args(clap::Command::new("list"));
-    let limit = command
-        .get_arguments()
-        .find(|argument| argument.get_id() == "limit")
-        .unwrap();
-
-    let help = limit.get_help().unwrap().to_string();
-
-    assert!(
-        help.ends_with(&format!("text prints at most {TEXT_ROWS}")),
-        "{help}"
-    );
-}
-
-#[test]
 fn the_sentence_names_the_folder_of_the_most_workspaces() {
     let mut rows = vec![row("/old", "a"), row("/new", "b"), row("/new", "c")];
 

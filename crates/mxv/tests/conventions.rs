@@ -357,8 +357,8 @@ const CORRUPT_RECORD: Failing<'static> =
 const PATH_BUDGETS: PathBudgets<'_> =
     PathBudgets::new("tests/golden/examples").nodes(&[Budget::new(
         "skills print",
-        8_600,
-        "An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.",
+        9_000,
+        "An agent loads the whole mxv skill once. Its lines on reaching a workspace's services, which the owner approved word for word, and the paragraph on the lists of commands and schemas, which cargo-crumbkit writes, take it past 8,000 bytes.",
     )]);
 
 /// The budgets of the `-h` pages: crumbkit's defaults, and larger ones for

@@ -77,13 +77,14 @@ toml = { workspace = true, features = ["parse"] }
 # it for a place before a process's `build`. Only this crate links it, and
 # the multiverse library reaches it through its `Admission` trait. deadband
 # is not on crates.io, so it comes from its repository, which deny.toml
-# allows. The tag is deadband's v0.7.1, the first release that requires
-# crumbkit 0.10, as mxv does, so the build holds one version of each crumbkit
-# crate. The version keeps cargo-deny's wildcard check passing. `cargo
-# publish` would use that version and look for it on crates.io, so publishing
-# mxv fails until deadband is published there and this line names only the
-# version. Without default features mxv leaves out `deadband top` and the
-# terminal libraries it draws with.
+# allows. The tag is deadband's v0.7.1, which requires crumbkit 0.10, so
+# Cargo.lock holds that version of some crumbkit crates beside the one that mxv
+# uses. No type of those crates passes between them. The version keeps
+# cargo-deny's wildcard check passing. `cargo publish` would use that version
+# and look for it on crates.io, so publishing mxv fails until deadband is
+# published there and this line names only the version. Without default
+# features mxv leaves out `deadband top` and the terminal libraries it draws
+# with.
 deadband = { version = "0.7.1", git = "https://github.com/crumbkit/deadband", tag = "v0.7.1", default-features = false }
 # signal-hook catches SIGINT while `mxv exec` runs a command, so Ctrl-C
 # leaves mxv running until the command ends, and stops a sandboxed command
