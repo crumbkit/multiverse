@@ -23,6 +23,7 @@ use crate::phase_plan::{
     Built, CallerEnvironment, Inputs, MAIN, Unrunnable, UnrunnableKind, build,
 };
 
+mod masked;
 mod outdated;
 
 pub(super) const APP: &str = r#"
@@ -197,6 +198,16 @@ pub(super) fn plan_from(
     native: Native,
     caller: &CallerEnvironment,
 ) -> Result<Built, Unrunnable> {
+    with_inputs(text, native, caller, build)
+}
+
+/// Calls `run` with what a plan of `text` on the host `native` is built from.
+fn with_inputs<T>(
+    text: &str,
+    native: Native,
+    caller: &CallerEnvironment,
+    run: impl FnOnce(&Inputs<'_>) -> T,
+) -> T {
     let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
     let ports = BTreeMap::from([
         ("mxv-postgres".to_owned(), 41_002),
@@ -208,7 +219,7 @@ pub(super) fn plan_from(
     ]);
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    build(&Inputs {
+    run(&Inputs {
         manifest: &manifest,
         workspace: &workspace,
         id: &id,

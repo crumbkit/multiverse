@@ -236,7 +236,10 @@ impl<'e> Op<'e, '_> {
                 } else {
                     Turn::Failed
                 };
-                let report = AppReport::new(choice.app.name.clone(), outcome).with_notes(notes);
+                let log_start = self.log_start(&choice.app.name, &outcome);
+                let mut report = AppReport::new(choice.app.name.clone(), outcome);
+                report.notes = notes;
+                report.log_start = log_start;
                 *stage = Stage::Done(Box::new(report));
                 turn
             }

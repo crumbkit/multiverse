@@ -130,6 +130,15 @@ impl Spec {
         spec
     }
 
+    /// Returns the name of each role and account whose password the
+    /// provisioning sets: the login roles of the postgres services, and the
+    /// accounts of the mysql services, of every process and of the tasks.
+    pub(crate) fn logins(&self) -> impl Iterator<Item = &str> {
+        let roles = self.postgres.iter().flat_map(|spec| spec.logins.keys());
+        let accounts = self.mysql.iter().flat_map(|spec| spec.accounts.keys());
+        roles.chain(accounts).map(String::as_str)
+    }
+
     /// Returns the spec as the JSON argument of `mxv-provision`.
     pub(crate) fn to_argument(&self) -> String {
         // The spec is plain data, so it always serializes.

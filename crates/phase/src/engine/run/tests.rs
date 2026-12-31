@@ -1441,6 +1441,9 @@ fn a_process_that_misses_its_ready_timeout_fails_as_not_ready_and_is_stopped() {
     ));
     assert_eq!(world.host.stops(), vec!["api/server"]);
     assert_eq!(world.record(), None);
+    // The record is gone, so only the report says where the log of this start
+    // begins.
+    assert_eq!(report.apps[0].log_start, Some(0));
 }
 
 #[test]
@@ -1480,6 +1483,7 @@ fn up_does_not_start_a_process_whose_port_is_already_held_and_names_the_holder()
             StartProblem::port_taken(name("http"), vec![4242])
         )
     );
+    assert_eq!(report.apps[0].log_start, None);
     assert!(world.host.launches().is_empty());
 }
 

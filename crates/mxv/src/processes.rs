@@ -25,6 +25,7 @@ use crate::run_failures::{RunFailure, Start};
 use crate::verbs;
 pub(crate) use building::{Interrupted, finish_interruptible};
 pub(crate) use down::{down, reclaim_stop};
+use ending::Failed;
 pub(crate) use grant_question::saved_id;
 pub(crate) use lock::{lock, lock_workspace, settled};
 pub(crate) use logs::logs;
@@ -145,6 +146,8 @@ pub(crate) struct Context {
     /// Whether the command prints its default text, whose rows are
     /// [`UnitRow`]s.
     text: bool,
+    /// The start that failed and ended the command, or `None`.
+    failed: Option<Failed>,
     /// The checks and `sign_in`s that a person approved for the workspace.
     approvals: Approvals,
 }
@@ -238,6 +241,7 @@ pub(crate) fn context(
         restart: false,
         now: false,
         text: false,
+        failed: None,
     })
 }
 

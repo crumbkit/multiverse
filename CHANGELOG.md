@@ -5,6 +5,18 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- When a unit fails to start, the text of `mxv up` and `mxv restart` quotes up to
+  five of the last lines that the unit wrote to its log in this start, and says
+  which units did not start or were stopped, and which run. mxv hides the
+  secret values that it gave the units, and cannot recognise any other secret.
+  `--json` holds no quote. The failure `mxv::process::foreign_listener` names
+  `mxv logs` first.
+  - multiverse: `Runs::up` takes a `Beside`, which holds the notes that it took
+    before and a `FailedStart` for the start that failed.
+  - mxv-phase: `Phase::log_of_failed_start` is new.
+
 ## [0.30.0] - 2026-12-31
 
 ### Changed

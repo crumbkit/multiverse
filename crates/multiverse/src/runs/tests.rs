@@ -367,7 +367,7 @@ fn up_refuses_builds_that_passed_under_the_lock_of_another_workspace_and_writes_
         &mut workspace,
         &manifest,
         &[],
-        &mut Vec::new(),
+        &mut crate::runs::Beside::default(),
     );
     assert_wrong_lock(outcome.map(|_| ()), &other.name, &workspace.name);
     assert_eq!(
@@ -465,7 +465,7 @@ fn one_up_reads_the_floci_on_path_once_to_take_its_digest() {
         &mut workspace,
         &manifest,
         &[],
-        &mut Vec::new(),
+        &mut crate::runs::Beside::default(),
     );
     let Ok(crate::runs::UpOutcome::Unrunnable(unrunnable)) = outcome else {
         panic!("expected a refused floci-aws, got {outcome:?}");
@@ -523,7 +523,7 @@ fn only_a_workspace_that_finds_a_floci_gets_the_folder_of_floci_in_its_service_d
             &mut workspace,
             &manifest,
             &[],
-            &mut Vec::new(),
+            &mut crate::runs::Beside::default(),
         );
         assert!(
             matches!(outcome, Ok(crate::runs::UpOutcome::Unrunnable(_))),

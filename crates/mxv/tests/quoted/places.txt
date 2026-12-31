@@ -1516,11 +1516,19 @@ mxv/src/processes/before_builds.rs | words | 1 | origin(&asked.source)
 mxv/src/processes/before_builds.rs | words | 1 | spoken(*wait)
 mxv/src/processes/before_builds.rs | name | 1 | unit
 mxv/src/processes/before_builds.rs | words | 1 | when
-mxv/src/processes/ending.rs | name | 1 | joined(&names)
-mxv/src/processes/ending.rs | name | 3 | left
+mxv/src/processes/ending.rs | words | 2 | after
+mxv/src/processes/ending.rs | words | 2 | down
+mxv/src/processes/ending.rs | name | 1 | joined(&left)
+mxv/src/processes/ending.rs | name | 1 | joined(&stopped)
+mxv/src/processes/ending.rs | name | 1 | joined(names)
 mxv/src/processes/ending.rs | words | 1 | run
+mxv/src/processes/ending.rs | words | 1 | runs(&names)
+mxv/src/processes/ending.rs | value | 1 | shown
+mxv/src/processes/ending.rs | value | 1 | shown.get(..end).unwrap_or_default()
 mxv/src/processes/ending.rs | words | 1 | them
-mxv/src/processes/ending.rs | words | 2 | verb
+mxv/src/processes/ending.rs | words | 1 | verb
+mxv/src/processes/ending.rs | name | 3 | unit
+mxv/src/processes/ending.rs | words | 1 | words.join(". ")
 mxv/src/processes/ending.rs | name | 1 | workspace
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process

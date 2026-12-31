@@ -15,7 +15,7 @@ use crate::manifest::{Manifest, Unit};
 use crate::phase_plan;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::record::Workspace;
-use crate::runs::{ProcessNote, ProcessStatus, Runs, UpOutcome};
+use crate::runs::{Beside, ProcessNote, ProcessStatus, Runs, UpOutcome};
 use crate::service::POSTGRES_APP;
 use crate::store::Store;
 
@@ -102,9 +102,9 @@ impl Runs {
     /// for a process that cannot start, and [`Error::Phase`] for another
     /// failure of phase.
     ///
-    /// `earlier` receives a [`ProcessNote::ServiceLeftOut`] for each backend
-    /// that `up` left out and that does not run, whether `up` succeeds or
-    /// fails. When `up` fails after phase ran, it also receives the notes of the
+    /// The notes of `beside` receive a [`ProcessNote::ServiceLeftOut`] for each
+    /// backend that `up` left out and that does not run, whether `up` succeeds
+    /// or fails. When `up` fails after phase ran, they also receive the notes of the
     /// apps it reached, such as the processes it restarted, which keep
     /// running, and a warning for each app that it started and could not
     /// stop again. An `up` that succeeds puts its notes on each status. A
@@ -120,8 +120,9 @@ impl Runs {
         workspace: &mut Workspace,
         manifest: &Manifest,
         names: &[String],
-        earlier: &mut Vec<ProcessNote>,
+        beside: &mut Beside,
     ) -> Result<UpOutcome, Error> {
+        let (earlier, start) = (&mut beside.notes, &mut beside.failed);
         // The token says that the builds passed, and it borrows the lock
         // that `up` holds until it returns.
         let BuildsPassed {
@@ -251,6 +252,7 @@ impl Runs {
                 message: "up was cancelled, so phase stopped what it had started".to_owned(),
             }))
         } else {
+            *start = self.failed_start(workspace, manifest, &id, order, &report, &environment);
             self.failure(workspace, manifest, &id, &report).transpose()
         };
         if let Some(failed) = failed {

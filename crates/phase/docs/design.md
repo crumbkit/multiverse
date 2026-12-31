@@ -478,7 +478,9 @@ code or the signal that ended it, and the failure holds nothing that the
 process wrote, because a process may print a secret value, such as a
 connection string with a password. The failure's message points to the
 log, which the host program's `logs` command shows, such as
-`mxv logs <app>`.
+`mxv logs <app>`. A host program that knows the secret values it supplied can
+read the end of what a host process wrote in a start that failed with
+`Phase::log_of_failed_start`, hide those values and show the rest.
 
 The run record keeps, for each container, a hash of the process's service
 in the compose file, which holds no value of a variable, folded with a

@@ -2723,6 +2723,39 @@ fn a_command_reads_a_service_programs_version_once() {
     }
 }
 
+#[test]
+fn a_failed_start_hides_the_password_of_a_service_that_the_process_wrote_to_its_log() {
+    let Some(postgres) = postgres_directory("a_failed_start_hides_the_password") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-hides";
+    let script =
+        toml_string("env | sort > web.env; echo \"$PGPASSWORD\"; echo \"$DATABASE_URL\"; exit 1");
+    setup.workspace(
+        name,
+        &format!(
+            "[service.db]\nkind = \"postgres\"\nenv = {{ DATABASE_URL = \"{{url}}\" }}\n[processes.web]\nargv = [\"sh\", \"-c\", {script}]\nneeds = [\"db\"]\n"
+        ),
+    );
+
+    let output = setup.command(&["up", "-w", name]).output().unwrap();
+
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{errors}");
+    let saved = fs::read_to_string(setup.checkout(name).join("web.env")).unwrap();
+    let password = saved
+        .lines()
+        .find_map(|line| line.strip_prefix("PGPASSWORD="))
+        .unwrap();
+    assert!(!password.is_empty());
+    assert!(
+        errors.contains("\n  web | <secret>\n  web | postgres://127.0.0.1:"),
+        "{errors}"
+    );
+    assert!(!errors.contains(password), "{errors}");
+}
+
 /// Asserts that `document` is the failure of `up` whose `unit` exited
 /// before it was ready, and that it names the unit's log.
 fn assert_exited_naming_the_log(document: &Value, unit: &str) {
