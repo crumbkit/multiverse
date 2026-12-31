@@ -169,7 +169,12 @@ pub(super) fn store(checkout: &Path) -> Result<(), Error> {
     }
     let deleted = list("ls-files", &["--deleted"])?;
     // `ls-files --deleted` lacks a file that a directory or a link replaced.
-    let kinds = ["--name-only", "--no-renames", "--diff-filter=DT"];
+    let kinds = [
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=DT",
+        "--ignore-submodules=dirty",
+    ];
     let replaced = list("diff-files", &kinds)?;
     let gone: HashSet<&str> = deleted.lines().chain(replaced.lines()).collect();
     let names = on_disk

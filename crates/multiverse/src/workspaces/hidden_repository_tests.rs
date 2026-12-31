@@ -140,7 +140,15 @@ fn a_forced_removal_with_an_unreadable_git_directory_in_a_submodule_needs_leave_
             move_library(&checkout, place);
         }
         fs::remove_file(checkout.join(place).join("HEAD")).unwrap();
-        refused_unread(&setup);
+        if place == "library/.git" {
+            let refused = plan(&setup, WORKSPACE, FORCE);
+            let RemovalPlan::Unpushed { unread, .. } = refused else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(unread[0], Unread::SubmoduleDamaged("library".to_owned()));
+        } else {
+            refused_unread(&setup);
+        }
         removed(&setup, WORKSPACE, EVERYTHING);
         assert!(!checkout.exists());
     }
@@ -399,7 +407,7 @@ fn the_references_of_an_ordinary_clone_do_not_stop_the_removal() {
 }
 
 /// Gives the submodule `library` a git directory inside its own folder.
-fn with_own_git_directory(checkout: &Path) -> PathBuf {
+pub(super) fn with_own_git_directory(checkout: &Path) -> PathBuf {
     let library = checkout.join("library");
     fs::remove_file(library.join(".git")).unwrap();
     fs::rename(checkout.join(".git/modules/library"), library.join(".git")).unwrap();
@@ -428,6 +436,20 @@ fn with_own_git_directory(checkout: &Path) -> PathBuf {
     library
 }
 
+/// Checks that a removal with `--force` alone is refused for no commit, because
+/// the submodule `library` keeps its git directory in its own folder.
+fn refused_as_own(setup: &Setup) {
+    let refused = plan(setup, WORKSPACE, FORCE);
+    let RemovalPlan::Unpushed {
+        commits: 0, unread, ..
+    } = refused
+    else {
+        panic!("{refused:?}");
+    };
+    let own = Unread::SubmoduleOwnGitDir("library".to_owned());
+    assert_eq!(unread, [own]);
+}
+
 #[test]
 fn a_repository_below_a_submodule_with_its_own_git_directory_refuses_the_removal() {
     let deinit = ["submodule", "--quiet", "deinit", "--force", "shelf"];
@@ -435,32 +457,24 @@ fn a_repository_below_a_submodule_with_its_own_git_directory_refuses_the_removal
 
     let (setup, checkout) = with_library();
     let library = with_own_git_directory(&checkout);
-    removed_plan_is_ready(&setup);
+    refused_as_own(&setup);
     stash_in(&library.join("shelf"));
     git(&library, &deinit);
-    assert_eq!(
-        refusal_of_hidden(&setup, &checkout),
-        [format!(
-            "app: the submodule {name}, whose files are gone, holds 1 stash entry"
-        )]
-    );
+    // mxv reads no stash entry of a repository below such a submodule.
+    refused_as_own(&setup);
 
     let (setup, checkout) = with_library();
     let library = with_own_git_directory(&checkout);
     commit_on_draft(&library.join("shelf"));
     git(&library, &deinit);
-    refused_until_commits_may_go(
-        &setup,
-        &checkout,
-        &format!("refs/heads/draft of the submodule {name}, whose files are gone"),
-    );
+    let holder = format!("refs/heads/draft of {name}, whose files are gone");
+    assert_eq!(holders(&setup, FORCE), [holder]);
+    removed(&setup, WORKSPACE, EVERYTHING);
+    assert!(!checkout.exists());
 }
 
 #[test]
 fn a_commit_in_a_submodule_whose_git_directory_is_anywhere_refuses_the_removal() {
-    let own = |checkout: &Path| {
-        with_own_git_directory(checkout);
-    };
     let side = |checkout: &Path| move_library(checkout, ".git/side");
     let link = |checkout: &Path| {
         move_library(checkout, ".git/side");
@@ -470,7 +484,7 @@ fn a_commit_in_a_submodule_whose_git_directory_is_anywhere_refuses_the_removal()
             "gitdir: ../.git/modules/library\n",
         );
     };
-    let places: [&dyn Fn(&Path); 3] = [&own, &side, &link];
+    let places: [&dyn Fn(&Path); 2] = [&side, &link];
     for place in places {
         for reference in ["refs/heads/draft", "refs/backup/x"] {
             let (setup, checkout) = with_library();
@@ -480,6 +494,14 @@ fn a_commit_in_a_submodule_whose_git_directory_is_anywhere_refuses_the_removal()
             let holder = format!("{reference} of the submodule library");
             refused_until_commits_may_go(&setup, &checkout, &holder);
         }
+    }
+    for reference in ["refs/heads/draft", "refs/backup/x"] {
+        let (setup, checkout) = with_library();
+        commit_under(&with_own_git_directory(&checkout), reference);
+        assert_eq!(holders(&setup, FORCE), [format!("{reference} of library")]);
+        let removal = removed(&setup, WORKSPACE, EVERYTHING);
+        assert_eq!(removal.warnings.len(), 2, "{:?}", removal.warnings);
+        assert!(!checkout.exists());
     }
 }
 
@@ -504,7 +526,11 @@ fn a_pull_request_that_a_submodule_fetched_under_its_own_name_adds_no_commit() {
         for reference in ["refs/pull/5/head", "refs/merge-requests/5/head"] {
             commit_under(&checkout.join("library"), reference);
         }
-        removed_plan_is_ready(&setup);
+        if own {
+            refused_as_own(&setup);
+        } else {
+            removed_plan_is_ready(&setup);
+        }
     }
 }
 

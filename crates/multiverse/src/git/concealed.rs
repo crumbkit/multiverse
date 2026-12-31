@@ -7,38 +7,45 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::modules::git_dirs;
-use super::unpushed::unpushed_in;
+use super::unpushed::{stashes, unpushed_in};
 use super::{
-    CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, module_dirs, run, run_keeping,
-    run_ok, trimmed,
+    CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, module_dirs, run,
+    run_keeping, run_ok, trimmed,
 };
-use crate::backend::{Backend, Concealed, LargeFile, SubmoduleWork};
+use crate::backend::{Backend, Concealed, Files, LargeFile, SubmoduleWork, Unread};
 use crate::error::Error;
 use crate::host::Host;
 use crate::overlap::both;
 
 mod addresses;
+mod changes;
 mod clone_state;
 mod index;
+mod inner;
+mod known;
 mod repositories;
 mod rewritten;
 mod submodules;
 mod unchanged;
 mod unseen;
 
+pub(super) use addresses::MOST_GIT_FILE;
+pub(super) use changes::{changes, own_changes};
 pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
 pub(super) use index::nested;
 use index::{GITLINK, index, is_absent};
+pub use inner::InnerRepository;
+use repositories::common_dir;
 pub(super) use repositories::untracked_repositories;
 pub(super) use rewritten::rewritten;
 use submodules::{Found, Reading, read_checkout, read_commits};
 
-/// Returns the absolute path of the git directory of the checkout at `dir`,
+/// Returns the absolute path of the git directory of the checkout of `at`,
 /// without symbolic links. It holds the state of a paused operation and the
 /// submodules' git directories.
-fn git_dir(dir: &Path) -> Result<PathBuf, Error> {
+fn git_dir<'a>(at: impl Into<Place<'a>>) -> Result<PathBuf, Error> {
     let printed = run_ok(
-        dir,
+        at,
         ["rev-parse", "--absolute-git-dir"],
         "rev-parse",
         LOCAL_DEADLINE,
@@ -57,12 +64,14 @@ fn canonical(path: &Path) -> Result<PathBuf, Error> {
 /// Returns the stashes and commits of each git directory of a submodule below
 /// one of `entered`, the git directories of the checkout at `checkout` and of
 /// its submodules, that is not one of them. Git keeps a submodule's git
-/// directory after `git submodule deinit` takes its files. `top` is the
+/// directory after `git submodule deinit` takes its files, and when another
+/// repository is in its folder, which `unread` then names. `top` is the
 /// checkout's own git directory.
 fn orphaned(
     checkout: &Path,
     top: &Path,
     entered: &BTreeSet<PathBuf>,
+    unread: &[Unread],
     reading: &Reading<'_>,
 ) -> Result<Vec<SubmoduleWork>, Error> {
     let mut left = BTreeSet::new();
@@ -81,13 +90,14 @@ fn orphaned(
             .strip_prefix(&modules)
             .or_else(|_| dir.strip_prefix(&root))
             .unwrap_or(&dir);
+        let replaced = unread.iter().find_map(|one| one.replaced(&dir));
         let work = SubmoduleWork {
-            path: name.to_string_lossy().into_owned(),
+            path: replaced.map_or_else(|| name.to_string_lossy().into_owned(), str::to_owned),
             stashes: Git.stashes(&dir)?,
             commits: unpushed_in(&dir, reading.host)?,
             apart: !reading.counted.contains(&dir),
+            files: replaced.map_or(Files::Gone, |_| Files::Replaced),
             dir,
-            gone: true,
             ..SubmoduleWork::default()
         };
         if !work.stashes.is_empty() || !work.commits.is_empty() {
@@ -95,6 +105,30 @@ fn orphaned(
         }
     }
     Ok(found)
+}
+
+/// Returns the stash entries of each submodule of `unread` whose changes mxv does
+/// not read, when its repository lies in the checkout at `checkout` and so goes with
+/// it. The commands read only references and objects. A repository that git cannot
+/// read is left out here, because the search for repositories names it.
+fn unread_stashes(checkout: &Path, unread: &[Unread]) -> Result<Vec<SubmoduleWork>, Error> {
+    let root = canonical(checkout)?;
+    let hidden = unread.iter().filter(|one| one.hides_changes());
+    let read = |path: &String| {
+        let dir = common_dir(&root.join(path).join(".git")).ok()?;
+        let own = dir.starts_with(&root);
+        let stashes = own.then(|| stashes(Place::submodule(&dir, &dir)))?.ok()?;
+        (!stashes.is_empty()).then(|| SubmoduleWork {
+            path: path.clone(),
+            stashes,
+            dir: dir.clone(),
+            ..SubmoduleWork::default()
+        })
+    };
+    Ok(hidden
+        .filter_map(Unread::submodule_path)
+        .filter_map(read)
+        .collect())
 }
 
 /// Returns what the reading of the checkout at `checkout` needs to know.
@@ -117,9 +151,9 @@ pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Concealed, E
     let top = git_dir(checkout)?;
     let reading = reading(checkout, host)?;
     let mut found = Found::default();
-    read_commits(checkout, &top, "", 0, &reading, &mut found)?;
+    read_commits(checkout.into(), &top, "", 0, &reading, &mut found)?;
     Ok(Concealed {
-        orphaned: orphaned(checkout, &top, &found.dirs, &reading)?,
+        orphaned: orphaned(checkout, &top, &found.dirs, &found.unread, &reading)?,
         submodules: found.submodules,
         unread: found.unread,
         folders: found.folders,
@@ -134,14 +168,17 @@ pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error
     let top = git_dir(checkout)?;
     let reading = reading(checkout, host)?;
     let (found, nested) = both(
-        || read_checkout(checkout, &top, "", 0, &reading),
+        || read_checkout(checkout.into(), &top, "", 0, &reading),
         || nested(checkout),
     );
-    let found = found?;
+    let mut found = found?;
+    found
+        .submodules
+        .extend(unread_stashes(checkout, &found.unread)?);
     Ok(Concealed {
         nested: nested?,
         hidden: found.hidden,
-        orphaned: orphaned(checkout, &top, &found.dirs, &reading)?,
+        orphaned: orphaned(checkout, &top, &found.dirs, &found.unread, &reading)?,
         submodules: found.submodules,
         unlisted: found.unlisted,
         paused: found.paused,

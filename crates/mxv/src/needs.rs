@@ -25,7 +25,8 @@ use clap::Args;
 use crumbkit::{Batch, Document, Run};
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{
-    Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
+    Backend as _, Error, Git, GitRemote, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError,
+    Unrunnable,
 };
 
 use crate::environment::Environment;
@@ -139,11 +140,18 @@ pub(crate) fn named(dir: &Path) -> Result<Named, Unnamed> {
         Err(Error::NoOrigin { repository }) => return Err(Unnamed::NoOrigin(repository)),
         Err(error) => return Err(Unnamed::Failed(MxvFailure::from(error).into())),
     };
-    let root = repository.root;
+    let url = Git.origin_url(&repository.root);
+    named_by(repository.root, url)
+}
+
+/// Returns the checkout with the top directory `root` and the origin key of `url`,
+/// what mxv read as its origin.
+pub(crate) fn named_by(root: PathBuf, url: Result<GitRemote, Error>) -> Result<Named, Unnamed> {
     // A repository whose origin mxv refuses, such as one with a query,
     // has no origin key either.
-    let url = match Git.origin_url(&root) {
+    let url = match url {
         Ok(url) => url,
+        Err(Error::NoOrigin { repository }) => return Err(Unnamed::NoOrigin(repository)),
         Err(Error::OriginRefused { refusal, .. }) => {
             return Err(Unnamed::OriginNotHosted(root, Some(refusal)));
         }

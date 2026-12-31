@@ -207,11 +207,7 @@ impl<B: Backend> Workspaces<B> {
             let Found::Repository(repository) = &placed.found else {
                 continue;
             };
-            if self
-                .backend
-                .branch_tip(&repository.root, name.as_str())?
-                .is_some()
-            {
+            if self.source_has_branch(&repository.root, name.as_str())? {
                 return Ok(NewOutcome::BranchTaken {
                     repository: repository.root.clone(),
                     branch: name.to_string(),
@@ -237,7 +233,7 @@ impl<B: Backend> Workspaces<B> {
             if mode == Mode::Change {
                 self.backend.fetch(&repository.root)?;
             }
-            let base = self.backend.base(&repository.root)?;
+            let base = self.source_base(&repository.root)?;
             checkouts.push(Checkout::new(
                 folder.clone(),
                 &repository.root,

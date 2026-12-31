@@ -74,6 +74,13 @@ const LOCKS_DIR: &str = "locks";
 /// `<PHASE_DIR>/runs/<workspace-id>.json`, apart from mxv's records.
 const PHASE_DIR: &str = "phase";
 
+/// Returns the directory that phase keeps its own state in, below mxv's state
+/// directory `state`.
+#[must_use]
+pub fn phase_state(state: &Path) -> PathBuf {
+    state.join(PHASE_DIR)
+}
+
 /// The run files of every workspace's processes, under one directory.
 ///
 /// A `Runs` and its clones keep the version of each service program that they
@@ -146,7 +153,7 @@ impl Runs {
         Self {
             dir: state.join(RUNS_DIR),
             locks: state.join(LOCKS_DIR),
-            phase: Phase::new(state.join(PHASE_DIR)),
+            phase: Phase::new(phase_state(state)),
             grace: STOP_GRACE,
             port_range: DEFAULT_PORT_RANGE,
             lock_wait: LOCK_WAIT,

@@ -18,7 +18,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Changes};
 use crate::disposable::{CLONE_NEVER, PathGlob};
 use crate::error::Error;
 use crate::printable::{in_quotes, path_in_quotes};
@@ -139,15 +139,23 @@ impl<B: Backend> Workspaces<B> {
         each: &[(&Checkout, Vec<PathGlob>)],
         mode: Mode,
     ) -> Result<Cloned, Error> {
+        // Each repository is read before mxv clones anything.
+        let read: Vec<Changes> = (each.iter())
+            .map(|(checkout, globs)| {
+                // A clone made from an origin has no working tree to clone
+                // ignored directories from.
+                match checkout.working_source().filter(|_| !globs.is_empty()) {
+                    Some(source) => self.source_changes(source),
+                    None => Ok(Changes::default()),
+                }
+            })
+            .collect::<Result<_, _>>()?;
         let mut cloned = Cloned::default();
         let mut warnings: Vec<String> = Vec::new();
-        for (checkout, globs) in each {
-            // A clone made from an origin has no working tree to clone
-            // ignored directories from.
-            let Some(source) = checkout.working_source().filter(|_| !globs.is_empty()) else {
+        for ((checkout, globs), changes) in each.iter().zip(read) {
+            let Some(source) = checkout.working_source() else {
                 continue;
             };
-            let changes = self.backend.changes_outside_submodules(source)?;
             for path in changes.ignored {
                 let Some(body) = path.strip_suffix('/') else {
                     continue;

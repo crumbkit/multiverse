@@ -90,14 +90,15 @@ use mxv::{
     PROXY_START_FAILED, PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON, PULL_REQUEST_NO_BRANCH,
     PULL_REQUEST_NOT_FOUND, PULL_REQUEST_SEVERAL_BRANCHES, RECORD_CORRUPT, RECORD_MISMATCHED,
     RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN,
-    REPOSITORY_EMPTY_ORIGIN, REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN,
-    REPOSITORY_NOT_FOUND, REPOSITORY_ORIGIN_REFUSED, RESTORE_BRANCH_MOVED, RESTORE_CHANGED,
-    RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING, RESTORE_IGNORED_DAMAGED,
+    REPOSITORY_EMPTY_ORIGIN, REPOSITORY_INSIDE_CHECKOUT, REPOSITORY_INSIDE_STATE,
+    REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND,
+    REPOSITORY_ORIGIN_REFUSED, REPOSITORY_OUTER_UNKNOWN, REPOSITORY_REPLACED, RESTORE_BRANCH_MOVED,
+    RESTORE_CHANGED, RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING, RESTORE_IGNORED_DAMAGED,
     RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
     RESTORE_ROOT_FILE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RESTORE_UNFINISHED, RUN_CODES,
     SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING,
     SERVICE_BINARY_TOO_OLD, SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING,
-    SERVICE_SANDBOX_UNAVAILABLE, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
+    SERVICE_SANDBOX_UNAVAILABLE, SOURCE_CODES, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
     SSH_HOST_KEY_UNVERIFIED, TASK_AMBIGUOUS, TASK_UNKNOWN, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID,
     TOOL, VOLUME_RENAMED, WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY,
     WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS,
@@ -762,6 +763,22 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
         "Only a checkout whose mxv.toml holds a table that mxv refuses provokes it, and the fixture's mxv.toml has none; tests/definition.rs provokes it.",
     ),
     Unprovoked::new(
+        REPOSITORY_INSIDE_CHECKOUT,
+        "Only a repository inside a checkout of a workspace provokes it, and the fixture's checkouts hold none; tests/definition/inside.rs provokes it.",
+    ),
+    Unprovoked::new(
+        REPOSITORY_INSIDE_STATE,
+        "Only a repository in the folder where mxv keeps the files of running processes provokes it, and the fixture has none; tests/definition/changed.rs provokes it.",
+    ),
+    Unprovoked::new(
+        REPOSITORY_REPLACED,
+        "Only a folder that another one replaces while mxv reads it provokes it; tests/definition/changed.rs provokes it.",
+    ),
+    Unprovoked::new(
+        REPOSITORY_OUTER_UNKNOWN,
+        "Only a repository inside another one provokes it, beside a record that mxv cannot read, and the fixture has neither; tests/definition/inside.rs provokes it.",
+    ),
+    Unprovoked::new(
         PATH_INACCESSIBLE,
         "Only a workspace path below a directory without search permission provokes it, and the check's fixture copies keep the permissions searchable; the library's workspace tests provoke it.",
     ),
@@ -1288,6 +1305,7 @@ const ALL_CODES: &[&[crumbkit::Code<'static>]] = &[
     NEEDS_CODES,
     NEEDED_CODES,
     DEFINITION_CODES,
+    SOURCE_CODES,
     EXEC_CODES,
 ];
 

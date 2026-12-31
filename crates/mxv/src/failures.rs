@@ -54,7 +54,7 @@ pub use codes::{
 };
 pub(crate) use recovery::GIT;
 pub(crate) use removal::{RemoveFlags, volumes_kept};
-pub(crate) use unpushed::Unpushed;
+pub(crate) use unpushed::{NO_FILES, Unpushed, readable};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line
@@ -122,6 +122,8 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Each change, with its checkout's name in front.
         changes: Vec<String>,
+        /// Whether one of them is a submodule whose changes mxv does not read.
+        uncounted_submodule: bool,
         /// What the caller gave.
         flags: RemoveFlags,
         /// The test output that the offered `mxv archive` deletes; `None` offers none.

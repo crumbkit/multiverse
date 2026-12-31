@@ -28,6 +28,7 @@ use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces, beside};
 mod cases;
 mod edges;
 mod host;
+mod kept_git_directory;
 mod killed;
 mod not_restored;
 mod retiring;

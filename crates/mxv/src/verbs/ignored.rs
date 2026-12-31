@@ -1,6 +1,8 @@
 //! The ignored directories that `mxv new` and `mxv add` clone from the
 //! person's repository into each new checkout.
 
+use std::fmt;
+
 use multiverse::{
     Checkout, Cloned, DEFAULT_CLONE_ON_NEW, Git, Manifest, Mode, PathGlob, Workspace, Workspaces,
     in_quotes,
@@ -9,6 +11,7 @@ use multiverse::{
 use super::new::Copied;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::source;
 
 /// Returns the globs of the ignored directories that `new` or `add` clones
 /// from the repository of `checkout`: the config file's `clone_on_new`, or
@@ -84,6 +87,15 @@ fn clone_globs(
     Ok((globs, warning))
 }
 
+/// Fails unless the folder of the repository of `checkout` is the one that the command
+/// checked, because mxv clones the ignored directories from what is there now.
+fn in_place(workspaces: &Workspaces<Git>, checkout: &Checkout) -> Result<(), crumbkit::Error> {
+    match workspaces.inner(&checkout.source) {
+        Some(inner) => source::in_place(&checkout.source, inner.is_in_place()),
+        None => Ok(()),
+    }
+}
+
 /// Clones the ignored directories of the repositories of `checkouts`, which
 /// belong to `workspace`, that the config file and the manifests name,
 /// into each checkout, or names them on a dry run. The workspace exists by
@@ -118,15 +130,24 @@ pub(super) fn clone_into(
         }
         let (globs, failed) = clone_globs(environment, workspace, checkout, copied)?;
         warning = warning.or(failed);
-        each.push((*checkout, globs));
+        if !globs.is_empty() {
+            each.push((*checkout, globs));
+        }
     }
-    let mut cloned = workspaces
-        .clone_ignored_each(&each, mode)
-        .unwrap_or_else(|error| {
-            let mut failed = Cloned::default();
-            failed.warning = Some(format!("mxv cloned no ignored directory: {error}"));
-            failed
-        });
+    let placed = each
+        .iter()
+        .try_for_each(|(checkout, _)| in_place(workspaces, checkout));
+    let failed = |error: &dyn fmt::Display| {
+        let mut failed = Cloned::default();
+        failed.warning = Some(format!("mxv cloned no ignored directory: {error}"));
+        failed
+    };
+    let mut cloned = match placed {
+        Ok(()) => workspaces
+            .clone_ignored_each(&each, mode)
+            .unwrap_or_else(|error| failed(&error)),
+        Err(error) => failed(&error),
+    };
     if cloned.warning.is_none() {
         cloned.warning = warning;
     }

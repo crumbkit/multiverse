@@ -14,7 +14,8 @@
 //!   `safe.bareRepository` setting is `explicit`. The caller says which
 //!   commands are on a mirror. mxv does not infer it from the directory's
 //!   contents, because a checkout's tracked files could imitate a git
-//!   directory.
+//!   directory. A command in a submodule names the git directory that the
+//!   checkout around it keeps, as [`Place::submodule`] says.
 //! - Environment: the caller's environment without the variables that tie git
 //!   to one repository, such as `GIT_DIR` and `GIT_WORK_TREE`, so a command is
 //!   about the directory that it names, plus `GIT_TERMINAL_PROMPT=0`,
@@ -68,8 +69,10 @@ use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::process::ran_to_its_end;
 
+mod place;
 mod unswayed;
 
+pub(super) use place::Place;
 pub(super) use unswayed::{Reads, run_unswayed};
 
 /// The options of [`run_sealed`]. git reads them after every config file, so the
@@ -136,8 +139,8 @@ pub(super) fn lines(text: &str) -> Vec<String> {
 
 /// Runs `git -C <dir> <args>` as the module docs describe, and returns
 /// what it printed and how it exited.
-pub(super) fn run<I, S>(
-    dir: &Path,
+pub(super) fn run<'a, I, S>(
+    at: impl Into<Place<'a>>,
     args: I,
     operation: &'static str,
     deadline: Duration,
@@ -146,14 +149,14 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    run_keeping(dir, args, operation, deadline, MOST_OUTPUT_BYTES)
+    run_keeping(at, args, operation, deadline, MOST_OUTPUT_BYTES)
 }
 
 /// Runs `git -C <dir> <args>` as [`run`] does, and returns what it printed
 /// on standard output when it succeeded, or the failure of `operation` in
 /// `dir` when it exited with a failure.
-pub(super) fn run_ok<I, S>(
-    dir: &Path,
+pub(super) fn run_ok<'a, I, S>(
+    at: impl Into<Place<'a>>,
     args: I,
     operation: &'static str,
     deadline: Duration,
@@ -162,7 +165,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    run(dir, args, operation, deadline)?.ok(operation, dir)
+    let at = at.into();
+    run(at, args, operation, deadline)?.ok(operation, at.dir())
 }
 
 /// Runs `git -C <mirror> --git-dir=. <args>` as [`run`] does. A bare mirror
@@ -208,8 +212,8 @@ where
 
 /// Runs `git -C <dir> <args>` as [`run`] does, and keeps the first `kept`
 /// bytes of its standard output.
-pub(super) fn run_keeping<I, S>(
-    dir: &Path,
+pub(super) fn run_keeping<'a, I, S>(
+    at: impl Into<Place<'a>>,
     args: I,
     operation: &'static str,
     deadline: Duration,
@@ -219,13 +223,13 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    run_with(dir, args, &[], operation, deadline, kept)
+    run_with(at, args, &[], operation, deadline, kept)
 }
 
 /// Runs `git -C <dir> <args>` as [`run_keeping`] does, with each variable
 /// of `env` added to its environment.
-pub(super) fn run_with<I, S>(
-    dir: &Path,
+pub(super) fn run_with<'a, I, S>(
+    at: impl Into<Place<'a>>,
     args: I,
     env: &[(&str, &OsStr)],
     operation: &'static str,
@@ -236,7 +240,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    run_fed(dir, args, env, None, operation, deadline, kept)
+    run_fed(at, args, env, None, operation, deadline, kept)
 }
 
 /// Runs `git -C <dir> <args>` as [`run`] does, with `input` on its
@@ -265,8 +269,8 @@ where
 
 /// Runs `git -C <dir> <args>` as [`run_with`] does, with `input`, when
 /// given, written to its standard input.
-pub(super) fn run_fed<I, S>(
-    dir: &Path,
+pub(super) fn run_fed<'a, I, S>(
+    at: impl Into<Place<'a>>,
     args: I,
     env: &[(&str, &OsStr)],
     input: Option<Vec<u8>>,
@@ -278,9 +282,10 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut command = command_in(dir);
+    let at = at.into();
+    let mut command = command_in(at);
     command.args(args).envs(env.iter().copied());
-    finish(command, dir, input, operation, deadline, kept_bytes)
+    finish(command, at.dir(), input, operation, deadline, kept_bytes)
 }
 
 /// Runs `args` in the checkout at `dir` with `input` on its standard input and
@@ -308,13 +313,17 @@ pub(super) fn run_sealed(
     )
 }
 
-/// Returns the command `git -C <dir>`, for a submodule's git directory with a
-/// work tree that exists. git reads every file itself, and asks no file system
-/// monitor which ones changed, because a monitor's answer can leave one out.
-fn command_in(dir: &Path) -> Command {
+/// Returns the command `git -C <dir>` for the repository of `at`, for a
+/// submodule's git directory with a work tree that exists. git reads every file
+/// itself, and asks no file system monitor which ones changed, because a
+/// monitor's answer can leave one out.
+fn command_in(at: Place<'_>) -> Command {
+    let dir = at.dir();
     let mut command = ssh::git_command(dir);
     command.args(["-c", "core.fsmonitor=false"]);
-    if is_module_git_dir(dir) {
+    if at.git_dir().is_some() {
+        at.name(&mut command);
+    } else if is_module_git_dir(dir) {
         // A submodule's git directory names its work tree in
         // `core.worktree`. After `git rm` deletes the submodule, that
         // directory is gone and git refuses to start, so the git

@@ -284,3 +284,43 @@ pub(crate) fn merged(
         .units_renamed(&rename)
         .unwrap()
 }
+
+/// Gives the repository with the git directory `git_dir` a filter for every
+/// file, which writes a line to the file `ran`.
+pub(crate) fn name_programs(git_dir: &Path, ran: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = git_dir.join("filter");
+    // A filter that leaves input unread can stop git with a broken pipe.
+    let script = format!("#!/bin/sh\necho filter >> '{}'\nexec cat\n", ran.display());
+    write(&program, script);
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = git_dir.join("config").display().to_string();
+    let program = program.display().to_string();
+    let set = ["config", "--file", &config, "filter.named.clean", &program];
+    git(git_dir, &set);
+    std::fs::create_dir_all(git_dir.join("info")).unwrap();
+    write(git_dir.join("info/attributes"), "* filter=named\n");
+}
+
+/// Checks that the filter of [`name_programs`] runs, and so makes the file `ran`,
+/// once git reads the changes of the repository in `folder`.
+pub(crate) fn filter_runs(folder: &Path, ran: &Path) {
+    git(folder, &["--no-optional-locks", "status"]);
+    assert!(ran.exists(), "the filter does not run");
+}
+
+/// Puts a repository of its own, on the commit of the `HEAD` of `origin`, in the
+/// place of the one in `folder`, whose files stay, and returns its git directory.
+pub(crate) fn replace_repository(folder: &Path, origin: &Path) -> PathBuf {
+    let own = folder.join(".git");
+    std::fs::remove_file(&own).unwrap();
+    git(folder, &["init", "--quiet"]);
+    git(
+        folder,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(folder, &["fetch", "--quiet", "origin"]);
+    let commit = git(origin, &["rev-parse", "HEAD"]);
+    git(folder, &["reset", "--quiet", commit.trim()]);
+    own
+}

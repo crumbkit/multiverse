@@ -1015,7 +1015,7 @@ fn the_same_add_refuses_to_delete_a_clone_with_a_commit_in_a_submodule_with_its_
         }
         let reason = kept_by_the_same_add(&setup, finished.then_some(BROKEN));
         assert!(
-            reason.contains(r#"commits that origin does not in its submodules: "sub""#),
+            reason.contains("cannot tell whether the clone holds work of its own"),
             "{finished}: {reason}"
         );
         git(&sub, &["rev-parse", "--verify", "refs/heads/draft"]);
@@ -1045,11 +1045,21 @@ fn a_removal_of_an_unfinished_clone_asks_for_leave_for_the_commits_of_its_submod
         };
         assert_eq!(commits, 1);
         assert!(
-            held[0].texts()[0].ends_with(" in refs/heads/draft of the submodule sub"),
+            held[0].texts()[0].ends_with(" in refs/heads/draft of sub"),
             "{held:?}"
         );
     }
-    let allowed = plan(false, true);
+    let refused = plan(false, true);
+    let RemovalPlan::Dirty { changes, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        changes,
+        [
+            r#"web: a submodule that mxv cannot read, because "sub" keeps its git directory in its own folder"#
+        ]
+    );
+    let allowed = plan(true, true);
     assert!(matches!(allowed, RemovalPlan::Ready(_)), "{allowed:?}");
 }
 
@@ -1174,7 +1184,10 @@ fn a_clone_that_git_cannot_read_needs_leave_for_a_commit_in_its_submodule() {
         panic!("{refused:?}");
     };
     assert_eq!((*commits, held.len()), (1, 1));
-    assert_eq!((held[0].path.as_str(), held[0].gone), ("sub", false));
+    assert_eq!(
+        (held[0].path.as_str(), held[0].files),
+        ("sub", crate::backend::Files::Present)
+    );
     let allowed = plan(true);
     let RemovalPlan::Ready(removal) = &allowed else {
         panic!("{allowed:?}");
@@ -1189,7 +1202,14 @@ fn a_stash_entry_of_a_submodule_comes_before_the_changes_of_every_checkout() {
     let workspace = created(&setup, "triage", &both(&setup));
     let [api, web] = [0, 1].map(|index| {
         let path = &workspace.checkouts[index].path;
-        with_own_submodule(&setup, path)
+        let sub = with_own_submodule(&setup, path);
+        let names = "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n";
+        write(path.join(".gitmodules"), names);
+        git(path, &["add", ".gitmodules"]);
+        git(path, &["commit", "--quiet", "-m", "Name the submodule"]);
+        git(path, &["push", "--quiet", "origin", "HEAD"]);
+        git(path, &["submodule", "--quiet", "absorbgitdirs"]);
+        sub
     });
     for number in 0..12 {
         write(api.join(format!("{number}.txt")), "mine\n");

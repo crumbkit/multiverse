@@ -245,7 +245,7 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<Option<StartRefusal>, Error> {
         for (index, placed) in placed.iter().enumerate() {
             if let (Found::Repository(repository), Some(_)) = (&placed.found, &placed.start) {
-                let url = self.backend.origin_url(&repository.root)?;
+                let url = self.source_origin(&repository.root)?;
                 return Ok(Some(StartRefusal::of(index, &url, StartRefused::NoMirrors)));
             }
         }

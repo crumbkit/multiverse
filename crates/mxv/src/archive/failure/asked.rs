@@ -244,6 +244,10 @@ fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
             "push the commits of the submodule {} in {at}, and copy its ignored files somewhere else. Only a person decides to deinitialise it with git, which deletes every file in it",
             in_quotes(submodule)
         ),
+        UnusableReason::UnreadSubmodule(submodule) => format!(
+            "move the submodule {} of the checkout {at} out of the workspace, and run no git command in it, because its folder does not hold the repository that the checkout keeps for it",
+            in_quotes(submodule)
+        ),
         UnusableReason::Link(link) => format!(
             "put the directory that the symbolic link {} points to in the link's place",
             seen(link)

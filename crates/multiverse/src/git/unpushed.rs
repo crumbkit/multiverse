@@ -3,13 +3,17 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use super::concealed::MOST_GIT_FILE;
 use super::modules::git_dirs;
 use super::origin_copies::copy_mirror_refs;
-use super::{LOCAL_DEADLINE, MOST_LISTING_BYTES, Reads, detached, lines, run, run_ok, trimmed};
-use crate::backend::{HeldBy, HeldCommit, HeldCommits, SubmoduleWork};
+use super::{
+    LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, Reads, detached, lines, run, run_ok, trimmed,
+};
+use crate::backend::{Files, HeldBy, HeldCommit, HeldCommits, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
 use crate::overlap::each_inside;
+use crate::store;
 
 /// Returns the pattern of the copies of the heads and tags of a clone's
 /// mirror below `host`'s origin namespace, such as
@@ -89,12 +93,12 @@ fn only_here(upstream: Upstream<'_>) -> Vec<String> {
     args
 }
 
-/// Returns the commits that only the repository at `dir` holds: those of
+/// Returns the commits that only the repository of `at` holds: those of
 /// [`only_here`], and those that only the reflog of a detached `HEAD` holds.
 /// It writes nothing.
-pub(super) fn unpushed_in(dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
+pub(super) fn unpushed_in<'a>(at: impl Into<Place<'a>>, host: &Host) -> Result<Vec<String>, Error> {
     let upstream = Upstream::Origin(host);
-    let reads = Reads::found_from(dir);
+    let reads = Reads::at(at);
     // `HEAD` is named, so that git fails when it cannot read it.
     let mut args = ["rev-list", "HEAD"].map(str::to_owned).to_vec();
     args.extend(only_here(upstream));
@@ -149,20 +153,57 @@ fn origin_of(dir: &Path) -> Result<Option<String>, Error> {
     Ok(remotes.into_iter().find(|name| name == "origin"))
 }
 
-/// Returns the folder of the submodule whose git directory is `dir`, relative
-/// to the checkout at `clone`, or `None` when its files are gone. Git writes the
-/// folder into the submodule's own configuration.
-pub(super) fn folder_of(clone: &Path, dir: &Path) -> Result<Option<PathBuf>, Error> {
+/// Returns what the folder of the submodule whose git directory is `dir` holds,
+/// and the folder, relative to the checkout at `clone`, or `None` when the files
+/// are gone. Git writes the folder into the submodule's own configuration.
+pub(super) fn folder_of(clone: &Path, dir: &Path) -> Result<(Files, Option<PathBuf>), Error> {
+    const GONE: (Files, Option<PathBuf>) = (Files::Gone, None);
     let read = ["config", "--get", "core.worktree"];
     let found = run(dir, read, "config", LOCAL_DEADLINE)?;
-    let folder = dir.join(trimmed(&found.stdout));
-    if !found.status.success() || !folder.join(".git").exists() {
-        return Ok(None);
+    if !found.status.success() {
+        return Ok(GONE);
     }
-    let (Ok(folder), Ok(clone)) = (folder.canonicalize(), clone.canonicalize()) else {
-        return Ok(None);
+    let folder = dir.join(trimmed(&found.stdout));
+    let Some(files) = files_in(&folder, dir) else {
+        return Ok(GONE);
     };
-    Ok(folder.strip_prefix(&clone).ok().map(Path::to_path_buf))
+    let (Ok(folder), Ok(clone)) = (folder.canonicalize(), clone.canonicalize()) else {
+        return Ok(GONE);
+    };
+    Ok(folder
+        .strip_prefix(&clone)
+        .map_or(GONE, |folder| (files, Some(folder.to_path_buf()))))
+}
+
+/// Returns what `folder` holds, the one that the submodule with the git
+/// directory `dir` names, or `None` when it holds no repository. It reads the
+/// `.git` entry there without git.
+fn files_in(folder: &Path, dir: &Path) -> Option<Files> {
+    let entry = folder.join(".git");
+    let named = if entry.is_dir() {
+        entry
+    } else {
+        let text = String::from_utf8(store::read_regular(&entry, MOST_GIT_FILE)?).ok()?;
+        folder.join(
+            text.strip_prefix("gitdir: ")?
+                .trim_end_matches(['\n', '\r']),
+        )
+    };
+    let (found, dir) = (named.canonicalize().ok()?, dir.canonicalize().ok()?);
+    // A linked worktree of the submodule shares its commits and its remotes.
+    if found == dir || found.starts_with(dir.join("worktrees")) {
+        return Some(Files::Present);
+    }
+    found.join("HEAD").is_file().then_some(Files::Replaced)
+}
+
+/// Returns the directory in which a reader runs git for the submodule with the
+/// git directory `dir`: `folder` when it holds the submodule's own files, and
+/// otherwise `dir`.
+pub(super) fn answers_in(files: Files, folder: Option<PathBuf>, dir: &Path) -> PathBuf {
+    folder
+        .filter(|_| files == Files::Present)
+        .unwrap_or_else(|| dir.to_path_buf())
 }
 
 /// Returns the commits of the clone at `clone`, when given, of each submodule
@@ -186,19 +227,19 @@ pub(super) fn held_commits(
                 held.push(HeldCommits {
                     by: HeldBy::Checkout,
                     path: String::new(),
-                    gone: false,
+                    files: Files::Present,
                     dir,
                     commits,
                     remote,
                 });
                 continue;
             };
-            let folder = folder_of(clone, &dir)?;
+            let (files, folder) = folder_of(clone, &dir)?;
             held.push(HeldCommits {
                 by: HeldBy::Submodule,
                 path: folder.as_deref().unwrap_or(name).display().to_string(),
-                gone: folder.is_none(),
-                dir: folder.map_or_else(|| dir.clone(), |folder| clone.join(folder)),
+                files,
+                dir: answers_in(files, folder.map(|folder| clone.join(folder)), &dir),
                 commits,
                 remote,
             });
@@ -208,7 +249,7 @@ pub(super) fn held_commits(
         held.push(HeldCommits {
             by: HeldBy::Submodule,
             path: work.path.clone(),
-            gone: work.gone,
+            files: work.files,
             dir: work.dir.clone(),
             commits: held_in(&work.dir, host)?,
             remote: origin_of(&work.dir)?,
@@ -217,12 +258,13 @@ pub(super) fn held_commits(
     Ok(held)
 }
 
-/// Returns the commit that `refs/stash` of the repository at `checkout` names,
+/// Returns the commit that `refs/stash` of the repository of `at` names,
 /// or `None` when that reference does not exist.
-pub(super) fn stash_tip(checkout: &Path) -> Result<Option<String>, Error> {
+pub(super) fn stash_tip<'a>(at: impl Into<Place<'a>>) -> Result<Option<String>, Error> {
+    let at = at.into();
     const OPERATION: &str = "for-each-ref";
     let args = [OPERATION, "--format=%(objectname)", "refs/stash"];
-    let found = Reads::found_from(checkout).run(&args, OPERATION)?;
+    let found = Reads::at(at).run(&args, OPERATION)?;
     // git leaves out a reference that it cannot read, with a warning alone. A
     // trace that the caller asked for names the reference too.
     let unread = found.stderr.lines().any(|line| {
@@ -232,17 +274,18 @@ pub(super) fn stash_tip(checkout: &Path) -> Result<Option<String>, Error> {
         warns && line.contains("refs/stash")
     });
     if !found.status.success() || unread {
-        return Err(found.failure(OPERATION, checkout));
+        return Err(found.failure(OPERATION, at.dir()));
     }
     Ok(Some(trimmed(&found.stdout)).filter(|commit| !commit.is_empty()))
 }
 
-pub(super) fn stashes(checkout: &Path) -> Result<Vec<String>, Error> {
-    let Some(tip) = stash_tip(checkout)? else {
+pub(super) fn stashes<'a>(at: impl Into<Place<'a>>) -> Result<Vec<String>, Error> {
+    let at = at.into();
+    let Some(tip) = stash_tip(at)? else {
         return Ok(Vec::new());
     };
     let args = ["rev-list", "--walk-reflogs", "refs/stash", "--"];
-    let listed = Reads::found_from(checkout).run_ok(&args, "rev-list")?;
+    let listed = Reads::at(at).run_ok(&args, "rev-list")?;
     let mut stashes = lines(&listed);
     // The reflog can be gone, and the stash still names its newest entry.
     if !stashes.contains(&tip) {

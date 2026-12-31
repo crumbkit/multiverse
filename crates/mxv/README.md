@@ -334,6 +334,32 @@ such a workspace as it did, and `mxv remove` removes it as
 [Removing a workspace](#removing-a-workspace) describes for worktrees. mxv
 does not convert it to a clone.
 
+### A repository inside a workspace
+
+The `--repo` of `mxv new`, `mxv add` and `mxv definition` can name a checkout of
+a workspace. Inside that checkout it can also name a submodule or a git worktree
+whose git directory the repository of the checkout keeps, such as a worktree that
+`git worktree add` made there. mxv does not read any other repository there, such
+as a clone in an ignored folder, and the command fails with
+`mxv::repository::inside_checkout`, which names the folder and the checkout. Clone
+that repository outside the workspace and name the clone. The folder that you name
+counts, and so does the top directory that git finds for it.
+
+mxv finds the workspace by the file `.deadband-workspace` in the workspace's
+directory. It finds a workspace without that file only by its record, so an mxv
+with another `HOME` or `XDG_STATE_HOME` does not see such a workspace. When mxv
+finds no workspace and cannot read one of its records, a repository inside another
+one fails with `mxv::repository::outer_unknown`, whose cause names the record.
+
+mxv keeps the files of running processes in `$XDG_STATE_HOME/mxv/phase`. It reads no
+repository there, and the command fails with `mxv::repository::inside_state`. Clone
+the repository into a folder of your own and name that clone.
+
+When another folder takes the place of the one that `mxv definition` reads, the
+command fails. The code is `mxv::repository::replaced` when mxv itself sees the
+change, and otherwise the code of the step that failed. Run the command again once
+the folder stays where it is.
+
 ## The workspace root
 
 The workspace root is the directory that holds one directory for each
@@ -989,7 +1015,9 @@ with `mxv::definition::no_origin`, an undeclared `--unit` with
 `mxv::definition::unknown_unit`, and a refused `[needs.*]` or
 `[provides.*]` table, a need whose `repo` is a path on this machine, or a
 starmap bind to a need that mxv.toml does not declare, with
-`mxv::definition::incomplete`, which names each table and bind as a cause.
+`mxv::definition::incomplete`, which names each table and bind as a cause. A
+repository inside a checkout of a workspace fails as
+[a `--repo` inside a workspace](#a-repository-inside-a-workspace) does.
 An empty `--unit` value, such as the one that `--unit server,` leaves, and a
 `--mode` other than `local` or `production` are usage errors that exit 2. A
 `[deployed.*]` table, a table whose name is close to one of mxv's own, and each
@@ -2060,6 +2088,11 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   api     running        http://127.0.0.1:22157
   web     running        https://web.triage.mxv.localhost
   ```
+
+  The count of a checkout leaves out the changes of a submodule that mxv does not
+  read, such as one that keeps its git directory in its own folder. A sentence
+  after the count then names the submodule and says why, and the JSON lists it in
+  `uncounted_submodules`.
 
   `STATE` holds the exit code or the signal, and says `running, not ready`
   when `ready` is false. A `reason:` line follows a unit whose state or exit
@@ -4040,7 +4073,9 @@ is never followed. It refuses, and changes nothing, in these cases:
     submodule, whatever `ignore` in `.gitmodules`, `diff.ignoreSubmodules` or
     `status.showUntrackedFiles` tells git to hide. Build output that the
     submodule does not ignore counts too. Plain `git status` can show nothing
-    then, and `git status --ignore-submodules=none` shows the submodule;
+    then, and `git status --ignore-submodules=none` shows the submodule. Move a
+    submodule whose changes mxv does not read out of the workspace before you run
+    git in the checkout;
   - a stash entry of a submodule, also after `git submodule deinit` took the
     submodule's files;
   - an edit of a file that git's index marks skip-worktree or
@@ -4116,7 +4151,12 @@ is never followed. It refuses, and changes nothing, in these cases:
   alone deletes none of these commits. A clone or a worktree with a submodule that mxv cannot
   read is refused under `--force` in the same way, because mxv cannot tell which
   commits the submodule holds. mxv reads no submodule whose path is not UTF-8,
-  and none that lies more than 8 levels deep in other submodules. The refusal is
+  and none that lies more than 8 levels deep in other submodules. It reads the
+  changes of a submodule through the git directory that the checkout keeps for it
+  in its own git directory, as `git submodule update` makes it. It does not read
+  the changes of one whose folder holds another repository, such as a submodule
+  that keeps its git directory in its own folder. The refusal says why, and what
+  to do. The refusal is
   `mxv::checkout::unpushed_commits`, and `--delete-unmerged` deletes the
   commits with the checkout. A dry run, the question and the result then say how
   many commits of the checkout, of each such submodule and of each repository
@@ -4581,7 +4621,7 @@ only the listed items. These refuse:
   commit of the repository that no remote of it holds, and `mxv archive --force`
   records them with what it deletes.
 - A checkout holds a submodule, a repository or a folder that mxv cannot read, so
-  mxv cannot tell which commits it holds.
+  mxv cannot tell which commits or changes it holds.
 - An initialised submodule holds changes, ignored files outside the built-in
   disposable set, stashes or commits that no remote holds.
 - A file marked skip-worktree or assume-unchanged, in the checkout or in a

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use multiverse::{Backend, Checkout, in_quotes};
+use multiverse::{Backend, Checkout, Unread, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -27,6 +27,30 @@ pub(crate) struct CheckoutStateRow {
     /// Why git cannot read the checkout, such as a directory that is
     /// gone, or null.
     pub(super) problem: Option<String>,
+    /// Each submodule whose changes `changes` leaves out, because mxv does not
+    /// read them. The field is absent when there is none, and when `changes` is
+    /// null.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) uncounted_submodules: Vec<UncountedSubmodule>,
+}
+
+/// A submodule whose changes `mxv status` does not count.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(crate) struct UncountedSubmodule {
+    /// The submodule's path in the checkout.
+    pub(super) path: String,
+    /// Why mxv does not read its changes.
+    pub(super) reason: String,
+}
+
+impl UncountedSubmodule {
+    /// Returns the submodule that `unread` is, or `None` when it is none.
+    fn of(unread: &Unread) -> Option<Self> {
+        Some(Self {
+            path: unread.submodule_path()?.clone(),
+            reason: unread.uncounted()?,
+        })
+    }
 }
 
 impl CheckoutStateRow {
@@ -39,6 +63,7 @@ impl CheckoutStateRow {
             commit: None,
             changes: None,
             problem: None,
+            uncounted_submodules: Vec::new(),
         };
         if !checkout.path.is_dir() {
             row.problem = Some("its directory is gone".to_owned());
@@ -69,6 +94,8 @@ impl CheckoutStateRow {
                 row.branch = head.branch;
                 row.commit = head.commit;
                 row.changes = Some(changes.changed.len());
+                let unread = changes.unread.iter();
+                row.uncounted_submodules = unread.filter_map(UncountedSubmodule::of).collect();
             }
             Err(error) => row.problem = Some(error.to_string()),
         }
@@ -100,7 +127,21 @@ impl CheckoutStateRow {
             1 => "1 uncommitted or untracked entry".to_owned(),
             changes => format!("{changes} uncommitted or untracked entries"),
         };
-        format!("{name} {head}, with {entries}.")
+        format!("{name} {head}, with {entries}.{}", self.uncounted())
+    }
+
+    /// Returns a sentence for each submodule whose changes the count leaves out,
+    /// each with a space before it.
+    fn uncounted(&self) -> String {
+        let submodules = self.uncounted_submodules.iter();
+        let sentences = submodules.map(|submodule| {
+            format!(
+                " The changes of the submodule {} are not counted, because {}.",
+                in_quotes(&submodule.path),
+                submodule.reason
+            )
+        });
+        sentences.collect()
     }
 }
 
@@ -122,16 +163,18 @@ impl fmt::Display for CheckoutStateRow {
         match &self.branch {
             Some(branch) => write!(
                 formatter,
-                "The checkout {} at {} is on {branch} at {commit}, with {changes} uncommitted or untracked entries.",
+                "The checkout {} at {} is on {branch} at {commit}, with {changes} uncommitted or untracked entries.{}",
                 in_quotes(&self.name),
                 in_quotes(&self.path),
+                self.uncounted(),
                 branch = in_quotes(&branch)
             ),
             None => write!(
                 formatter,
-                "The checkout {} at {} has a detached HEAD at {commit}, with {changes} uncommitted or untracked entries.",
+                "The checkout {} at {} has a detached HEAD at {commit}, with {changes} uncommitted or untracked entries.{}",
                 in_quotes(&self.name),
-                in_quotes(&self.path)
+                in_quotes(&self.path),
+                self.uncounted()
             ),
         }
     }

@@ -16,6 +16,8 @@
     reason = "the tests print on standard output why they skip, and a child test prints what its parent test reads there"
 )]
 
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -132,11 +134,6 @@ struct Setup {
     owner: OwnerLock,
 }
 
-/// The build's own temporary directory, where a setup may also lie.
-fn target_tmp() -> &'static Path {
-    Path::new(env!("CARGO_TARGET_TMPDIR"))
-}
-
 impl Setup {
     /// Creates the workspace `name` with `manifest` as its `mxv.toml`, in
     /// a state directory that allocates host ports from a block that no
@@ -146,14 +143,14 @@ impl Setup {
     }
 
     /// Creates the workspace as [`Setup::new`] does, in a temporary
-    /// directory below the build's own temporary directory.
+    /// directory below the build's own one, or the folder that takes its place.
     fn in_target_tmp(name: &str, manifest: &str) -> Self {
-        Self::with_dir(tempfile::tempdir_in(target_tmp()).unwrap(), name, manifest)
+        Self::with_dir(build_dir::test_dir(), name, manifest)
     }
 
     fn with_dir(dir: TempDir, name: &str, manifest: &str) -> Self {
         let owner = OwnerLock::take(dir.path());
-        sweep_left_behind(&[target_tmp()]);
+        sweep_left_behind(&[&build_dir::folder()]);
         repository(&dir.path().canonicalize().unwrap());
         let setup = Self {
             dir,

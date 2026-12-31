@@ -14,6 +14,8 @@
     reason = "the tests read the real clock and the files and directories that they and the code under test write"
 )]
 
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[cfg(target_os = "macos")]
 #[path = "support/grants.rs"]
 mod grants;
@@ -74,7 +76,7 @@ impl AppliedEnvironment for Nothing {
 fn a_sandboxed_app_starts_under_mxvs_own_layout_and_writes_its_own_state() {
     // The per-user temporary directory is protected, so the test's files
     // lie in the build's target directory.
-    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = build_dir::test_dir();
     let home = root.path().canonicalize().unwrap();
     let bases = Bases {
         config: home.join(".config"),
@@ -166,7 +168,7 @@ impl Sandboxed {
     /// temporary directory is protected, so the files lie in the build's
     /// target directory.
     fn new(manifest: &str) -> Self {
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let dir = build_dir::test_dir();
         let sandboxed = Self { dir };
         support::repository(&sandboxed.root());
         let (exit, document) = sandboxed.json(&["new", "triage", "--repo", "app"]);

@@ -124,10 +124,7 @@ impl<B: Backend> Workspaces<B> {
         }
         if repo.start.is_none()
             && let Found::Repository(repository) = &repository
-            && self
-                .backend
-                .branch_tip(&repository.root, name.as_str())?
-                .is_some()
+            && self.source_has_branch(&repository.root, name.as_str())?
         {
             return Ok(AddOutcome::BranchTaken {
                 repository: repository.root.clone(),

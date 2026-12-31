@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
-use super::{Finished, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, command_in, finish};
+use super::{Finished, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, Place, command_in, finish};
 use crate::backend::RefHolder;
 use crate::error::Error;
 
@@ -41,6 +41,15 @@ impl<'a> Reads<'a> {
         Self { dir, git_dir: None }
     }
 
+    /// Reads the repository of `at`.
+    pub(in crate::git) fn at(at: impl Into<Place<'a>>) -> Self {
+        let at = at.into();
+        Self {
+            dir: at.dir(),
+            git_dir: at.git_dir(),
+        }
+    }
+
     /// Reads the git directory `dir`, and never a repository inside it.
     pub(in crate::git) fn git_dir(dir: &'a Path) -> Self {
         Self {
@@ -65,7 +74,7 @@ impl<'a> Reads<'a> {
 
     /// Returns the start of a git command that reads the repository.
     pub(in crate::git) fn command(self) -> Command {
-        let mut command = command_in(self.dir);
+        let mut command = command_in(self.dir.into());
         command.envs(ALONE);
         if let Some(git_dir) = self.git_dir {
             let mut named = OsString::from("--git-dir=");

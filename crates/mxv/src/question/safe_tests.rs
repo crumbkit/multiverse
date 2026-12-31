@@ -22,7 +22,7 @@ use std::thread::LocalKey;
 
 use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
-use multiverse::{FileStatus, Operation, UnkeptKind, Unread};
+use multiverse::{FileStatus, Files, Operation, UnkeptKind, Unread};
 
 use super::steps_tests::{code_of, every, split};
 use crate::archive::ArchiveFailure;
@@ -298,6 +298,20 @@ const SAFE: &[Safe] = &[
         never: &[],
         _why: "it makes a branch at a commit, and git refuses a name that is taken",
     },
+    Safe {
+        places: WORDS,
+        line: "git -C * --work-tree=. push * * [*] [*]",
+        beside: &["push the commits of ", "push each branch that holds"],
+        never: &[],
+        _why: "it is the push above, from a git directory without its folder",
+    },
+    Safe {
+        places: WORDS,
+        line: "git -C * --work-tree=. branch * *",
+        beside: &["keep each commit that no branch holds on a branch"],
+        never: &[],
+        _why: "it is the branch above, in a git directory without its folder",
+    },
     safe(
         WORDS,
         "git push origin *",
@@ -449,6 +463,11 @@ const SAFE: &[Safe] = &[
         WORDS,
         "git -C * update-index --no-assume-unchanged -- *",
         "it clears a mark in the index and leaves the file as it is",
+    ),
+    safe(
+        WORDS,
+        "git submodule update --init",
+        "it fills the empty folder of a submodule, and the text says to move the old one out first",
     ),
 ];
 
@@ -676,7 +695,7 @@ fn safe_in_words(words: &[String]) -> bool {
     };
     SAFE.iter().any(|safe| {
         let named = safe.line.strip_prefix("git -C * ").unwrap_or_default();
-        let named = named.trim_end_matches([' ', '*', '-']);
+        let named = named.trim_end_matches([' ', '*', '-', '[', ']']);
         safe.places.contains(&Place::Words)
             && !named.is_empty()
             && named.to_lowercase() == words[..end].join(" ")
@@ -1070,9 +1089,30 @@ fn kinds() -> Vec<UnkeptKind> {
         },
         UnkeptKind::Unread(Unread::Submodule),
         UnkeptKind::Unread(Unread::Folder(path())),
+        UnkeptKind::Unread(Unread::SubmoduleOwnGitDir(path())),
+        UnkeptKind::Unread(Unread::SubmoduleReplaced {
+            path: path(),
+            kept: path().into(),
+        }),
+        UnkeptKind::Unread(Unread::SubmoduleElsewhere(path())),
+        UnkeptKind::Unread(Unread::SubmoduleDamaged(path())),
         UnkeptKind::Submodule {
             path: path(),
             work: path(),
+            files: Files::Present,
+            dir: path().into(),
+        },
+        UnkeptKind::Submodule {
+            path: path(),
+            work: path(),
+            files: Files::Gone,
+            dir: path().into(),
+        },
+        UnkeptKind::Submodule {
+            path: path(),
+            work: path(),
+            files: Files::Replaced,
+            dir: path().into(),
         },
         UnkeptKind::TooLarge {
             path: path(),
@@ -1274,6 +1314,7 @@ fn an_agent_can_run_only_the_commands_that_lose_nothing() {
         let faults = faults(&line).into_iter();
         found.extend(faults.map(|fault| format!("the line of {kind:?}: {fault}")));
     }
+    found.extend(faults(remedy::PART_OF_UNREAD));
     found.sort();
     found.dedup();
     assert!(found.is_empty(), "{found:#?}");

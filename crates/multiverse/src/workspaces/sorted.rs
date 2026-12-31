@@ -1,10 +1,10 @@
 //! What a removal finds in the checkouts of a workspace, sorted by what it does
 //! with it.
 
-use super::ApartCommits;
 use super::concealed_work::count_apart;
 use super::removal::count;
 use super::untracked::count_held;
+use super::{Allow, ApartCommits};
 #[cfg(doc)]
 use crate::backend::Backend;
 use crate::backend::{HeldBy, HeldCommits, SubmoduleWork, Unread};
@@ -17,6 +17,8 @@ use crate::record::Checkout;
 pub(super) struct Sorted {
     /// The uncommitted changes and untracked paths.
     pub(super) changes: Vec<String>,
+    /// Whether one of `changes` is a submodule whose changes mxv does not read.
+    pub(super) uncounted_submodule: bool,
     /// The ignored paths outside the disposable set.
     pub(super) ignored: Vec<String>,
     /// The disposable paths.
@@ -73,13 +75,13 @@ impl Inside {
         let submodules = self.apart.iter().map(|work| ApartCommits {
             by: HeldBy::Submodule,
             path: work.path.clone(),
-            gone: work.gone,
+            files: work.files,
             commits: count(&work.commits),
         });
         let repositories = self.repositories.iter().map(|held| ApartCommits {
             by: held.by,
             path: held.path.clone(),
-            gone: held.gone,
+            files: held.files,
             commits: held.count(),
         });
         submodules.chain(repositories).collect()
@@ -94,6 +96,14 @@ fn put(list: &mut Vec<String>, at: &mut usize, new: Vec<String>) {
 }
 
 impl Sorted {
+    /// Reports whether a removal with `allow` is refused for its `commits` commits,
+    /// or for what mxv cannot read, when it needs `leave`. Without a commit, the
+    /// refusal for changes comes first when it names a stash entry of a submodule.
+    pub(super) const fn refuses(&self, allow: Allow, commits: u32, leave: bool) -> bool {
+        let named = !allow.discard_changes && commits == 0 && self.stashes > 0;
+        leave && !allow.delete_unmerged && !named
+    }
+
     /// Adds `unseen`, the work of a checkout that git's status does not show.
     /// Its changes and ignored paths go before those that the status shows,
     /// because a refusal names only the first ones, and the stash entries go

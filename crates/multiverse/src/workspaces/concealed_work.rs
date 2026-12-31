@@ -82,7 +82,7 @@ pub(super) fn sort_concealed(
         apart.extend(Some(work).filter(SubmoduleWork::holds_apart));
     }
     for work in mem::take(&mut found.orphaned) {
-        let named = format!("the submodule {}, whose files are gone,", work.path);
+        let named = format!("the submodule {}{},", work.path, work.files.clause());
         stashes.extend(stashed(&named, &work));
         apart.extend(Some(work).filter(SubmoduleWork::holds_apart));
     }

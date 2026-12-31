@@ -8,6 +8,8 @@
     reason = "the tests write a repository, read what mxv wrote and run the command at a terminal"
 )]
 
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/terminal.rs"]
@@ -48,7 +50,7 @@ impl Setup {
     /// and `node_modules/`.
     fn new(manifest: &str) -> Self {
         let setup = Self {
-            dir: tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),
+            dir: build_dir::test_dir(),
         };
         repository(&setup.root());
         let (exit, document) = setup.json(&["new", "triage", "--repo", "app", "--no-sweep"]);

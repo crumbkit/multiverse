@@ -2,7 +2,7 @@
 //! which may be a user name, a password or a token, mxv left out of the
 //! workspace's clone.
 
-use multiverse::{Backend as _, Checkout, Git, Mode, in_quotes};
+use multiverse::{Checkout, Git, Mode, Workspaces, in_quotes};
 
 /// Returns the note for the checkout `name`. This function is the only place
 /// that holds the note's text, and the integration tests compare with it.
@@ -21,6 +21,7 @@ pub fn password_note(name: &str) -> String {
 /// whose origin mxv cannot read again gets no note, and a dry run, which
 /// clones nothing, gets none.
 pub(super) fn password_notes<'a>(
+    workspaces: &Workspaces<Git>,
     checkouts: impl IntoIterator<Item = &'a Checkout>,
     mode: Mode,
 ) -> Vec<String> {
@@ -32,7 +33,8 @@ pub(super) fn password_notes<'a>(
         .filter(|checkout| checkout.mirror().is_some())
         .filter_map(|checkout| Some((checkout, checkout.working_source()?)))
         .filter(|(_, source)| {
-            Git.origin_url(source)
+            workspaces
+                .source_origin(source)
                 .is_ok_and(|origin| origin.dropped_password())
         })
         .map(|(checkout, _)| password_note(&checkout.name))

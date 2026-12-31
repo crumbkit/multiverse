@@ -20,7 +20,7 @@ use crumbkit::{Failure, Recovery};
 use multiverse::phase::StartedBy;
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
 use multiverse::{
-    HeldBy, HeldCommit, HeldCommits, HostName, RepoUrlError, Unread, UnrunnableKind, Waited,
+    Files, HeldBy, HeldCommit, HeldCommits, HostName, RepoUrlError, Unread, UnrunnableKind, Waited,
 };
 
 use super::steps_tests::every;
@@ -43,6 +43,7 @@ use crate::run_failures::{
     Asking, GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, Revokee, RunFailure,
     Unfinished,
 };
+use crate::source::SourceFailure;
 
 /// A name with a line feed, a line separator, two format characters, a
 /// quotation mark and a backtick.
@@ -116,7 +117,7 @@ fn held() -> Vec<HeldCommits> {
     let of = |by| HeldCommits {
         by,
         path: unusual(),
-        gone: false,
+        files: Files::Present,
         dir: unusual(),
         commits: vec![HeldCommit {
             commit: made("0123"),
@@ -177,12 +178,12 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Exists { name: WorkspaceName } Worktrees { name: WorkspaceName } RepairChanged { name: WorkspaceName }
             RestoreChanged { name: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
-            Dirty { name: WorkspaceName, changes = vec![unusual()], flags = none(), archives = Some(vec![unusual()]) }
+            Dirty { name: WorkspaceName, changes = vec![unusual()], uncounted_submodule = false, flags = none(), archives = Some(vec![unusual()]) }
             IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![told()], flags = none(), archives = Some(Vec::new()) }
             ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
             StrayCommits { name: WorkspaceName, path, gone = false, commits = 1, flags = none() }
-            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { in_worktree: false, commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual())], fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
+            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { in_worktree: false, commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual()), Unread::SubmoduleOwnGitDir(unusual()), Unread::SubmoduleElsewhere(unusual()), Unread::SubmoduleReplaced { path: unusual(), kept: unusual::<String>().into() }], fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
             Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = Some(Vec::new()) }
             Locked { name: WorkspaceName, repository, path, gone = false, reason } DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
@@ -252,6 +253,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             UnknownUnit { unit, declared = Some(vec![unusual()]), repo = none() }
             Incomplete { causes = vec![told()], tables = 1, binds = 1 }
         }
+        SourceFailure { InsideCheckout { dir, checkout } InsideState { dir } Replaced { dir } OuterUnknown { dir, problem = told() } }
         TaskFailure {
             Unknown { workspace: WorkspaceName, task, names = vec![unusual()], mise_unasked = true }
             JsonRefused {} ; Ambiguous { 0 }

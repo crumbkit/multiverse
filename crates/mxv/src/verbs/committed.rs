@@ -9,6 +9,7 @@ use multiverse::{
 
 use super::repo_of;
 use crate::cli::{NewArgs, RepoArg};
+use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::committed::{ListedFolder, NoTable};
 use crate::failures::start::{GivenNew, GivenRepo};
@@ -31,12 +32,13 @@ pub(super) struct Listed {
 /// from the default branch of its origin. It fetches the mirror of that
 /// origin on a dry run too, and contacts no listed one.
 pub(super) fn listed(
-    workspaces: &Workspaces<Git>,
+    environment: &Environment,
+    workspaces: &mut Workspaces<Git>,
     args: &NewArgs,
     from: &Path,
     dry_run: bool,
 ) -> Result<Listed, crumbkit::Error> {
-    let repo = repo_of(Some(from), None)?;
+    let repo = repo_of(environment, workspaces, Some(from), None)?;
     // The step gives a listed origin in the short form, because the person's
     // `--repo` of its URL would set the address that its mirror records.
     let given = |origins: &[RepoOrigin]| {

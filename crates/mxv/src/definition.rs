@@ -23,16 +23,17 @@ use clap::Args;
 use crumbkit::{Call, Document, Prose, Run, ViewFlags};
 use multiverse::needs::{self, Refusal};
 use multiverse::unit_variables::{UnitVariables, unit_variables};
-use multiverse::{Backend as _, Git, MANIFEST_FILE, Manifest, canonical};
+use multiverse::{Error, MANIFEST_FILE, Manifest, canonical};
 use serde::Serialize;
 
 use crate::calls;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::needs::{
-    Named, Unnamed, WarningRow, absolute, manifest_warnings, named, starmap_invalid,
+    Named, Unnamed, WarningRow, absolute, manifest_warnings, named_by, starmap_invalid,
 };
 use crate::run_failures::RunFailure;
+use crate::source;
 
 mod build;
 mod document;
@@ -131,29 +132,35 @@ pub(crate) fn definition(
         Path::new(args.repo.as_deref().unwrap_or(".")),
     );
     let shown = dir.display().to_string();
-    let Named { root, origin } = named(&dir).map_err(|unnamed| match unnamed {
-        Unnamed::NotACheckout => DefinitionFailure::NotACheckout { dir: shown.clone() }.into(),
-        Unnamed::NoOrigin(root) => DefinitionFailure::NoOrigin {
-            dir: root.display().to_string(),
+    let judged = match source::check(environment, &dir)? {
+        Ok(judged) => judged,
+        Err(Error::RepositoryNotFound { .. }) => {
+            return Err(DefinitionFailure::NotACheckout { dir: shown }.into());
         }
-        .into(),
-        Unnamed::OriginNotHosted(root, refusal) => DefinitionFailure::OriginNotHosted {
-            dir: root.display().to_string(),
-            refusal,
-        }
-        .into(),
-        Unnamed::Failed(error) => error,
-    })?;
+        Err(error) => return Err(MxvFailure::from(error).into()),
+    };
+    let Named { root, origin } =
+        named_by(judged.root.clone(), judged.origin_url()).map_err(|unnamed| match unnamed {
+            Unnamed::NotACheckout => DefinitionFailure::NotACheckout { dir: shown.clone() }.into(),
+            Unnamed::NoOrigin(root) => DefinitionFailure::NoOrigin {
+                dir: root.display().to_string(),
+            }
+            .into(),
+            Unnamed::OriginNotHosted(root, refusal) => DefinitionFailure::OriginNotHosted {
+                dir: root.display().to_string(),
+                refusal,
+            }
+            .into(),
+            Unnamed::Failed(error) => error,
+        })?;
+    let changes = judged.changes().map_err(MxvFailure::from)?;
+    judged.same()?;
     let read = read_checkout(&root, &shown, args.mode)?;
     let mut definition =
         build::build(&origin, &read, &args.units, args.mode, args.repo.as_deref())?;
-    let head = Git.head(&root).map_err(MxvFailure::from)?;
+    let head = judged.head().map_err(MxvFailure::from)?;
     definition.commit = head.commit;
-    definition.dirty = !Git
-        .changes(&root)
-        .map_err(MxvFailure::from)?
-        .changed
-        .is_empty();
+    definition.dirty = !changes.changed.is_empty() || !changes.unread.is_empty();
     Ok(Prose::new(definition).note(note(args)))
 }
 

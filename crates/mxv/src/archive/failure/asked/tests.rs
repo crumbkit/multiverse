@@ -22,6 +22,7 @@ fn reasons(text: &str) -> Vec<UnusableReason> {
         UnusableReason::Link(text.into()),
         UnusableReason::NotListed,
         UnusableReason::Submodule(text.to_owned()),
+        UnusableReason::UnreadSubmodule(text.to_owned()),
         UnusableReason::Blocked(vec![text.to_owned()]),
         UnusableReason::ManifestLinked(text.into()),
         UnusableReason::Unexpected(text.to_owned()),

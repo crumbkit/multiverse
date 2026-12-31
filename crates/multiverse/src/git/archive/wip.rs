@@ -10,7 +10,8 @@ use super::{DURABLE, left_out};
 use crate::backend::{WipCommits, WipTrees};
 use crate::error::Error;
 use crate::git::{
-    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, run_ok, run_with, trimmed,
+    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, MOST_OUTPUT_BYTES, concealed, run_ok,
+    run_with, trimmed,
 };
 use crate::host::Host;
 
@@ -107,6 +108,88 @@ fn stage_moved_submodules(checkout: &Path, index: &Path) -> Result<(), Error> {
     with_index(checkout, index, &args, "update-index", LOCAL_DEADLINE).map(drop)
 }
 
+/// Returns the path of each submodule of `checkout` in `index` that the index does
+/// not mark as unchanged, whatever is at the path now, and whether a sparse checkout
+/// leaves it out.
+fn unmarked_submodules(checkout: &Path, index: &Path) -> Result<Vec<(String, bool)>, Error> {
+    let listed = run_with(
+        checkout,
+        ["ls-files", "-z", "-v", "-s"],
+        &[("GIT_INDEX_FILE", index.as_os_str())],
+        "ls-files",
+        LOCAL_DEADLINE,
+        MOST_LISTING_BYTES,
+    )?
+    .ok("ls-files", checkout)?;
+    // A tag of `H` is that of an entry without a mark, and `S` that of one that a
+    // sparse checkout leaves out. git takes the second mark away when the folder is
+    // there, so it does not keep git out of the folder.
+    let paths = listed.split('\0').filter_map(|entry| {
+        let (tag, entry) = entry.split_once(" 160000 ")?;
+        let (_, path) = entry.split_once('\t')?;
+        matches!(tag, "H" | "S").then(|| (path.to_owned(), tag == "S"))
+    });
+    Ok(paths.collect())
+}
+
+/// Stages in `index` each of `submodules` whose folder is gone, which takes the
+/// submodule out, and what else stands in its place, such as a file.
+fn stage_replaced(checkout: &Path, index: &Path, submodules: &[&str]) -> Result<(), Error> {
+    let (mut gone, mut other) = (Vec::new(), Vec::new());
+    for &path in submodules {
+        let parts: Vec<&Path> = Path::new(path).ancestors().skip(1).collect();
+        let linked = parts.iter().any(|part| checkout.join(part).is_symlink());
+        match fs::symlink_metadata(checkout.join(path)) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) if !linked => other.push(path),
+            Ok(_) | Err(_) => gone.push(path),
+        }
+    }
+    // This takes the entry out by its name, whatever is at the path by then.
+    let remove: &[&str] = &["update-index", "--force-remove"];
+    let add: &[&str] = &["-c", DURABLE, "update-index"];
+    for (command, paths) in [(remove, gone), (add, other)] {
+        if !paths.is_empty() {
+            let args = [command, &["--"], &paths].concat();
+            with_index(checkout, index, &args, "update-index", LOCAL_DEADLINE)?;
+        }
+    }
+    Ok(())
+}
+
+/// Stages each change of the working files of `checkout` in `index`, and the
+/// commit that each submodule has checked out. `git add` would read the files of
+/// each submodule, and none of them goes into the commit, so the index marks the
+/// submodules as unchanged meanwhile.
+fn stage_all(checkout: &Path, index: &Path) -> Result<(), Error> {
+    let submodules = unmarked_submodules(checkout, index)?;
+    let mark = |option: &str| -> Result<(), Error> {
+        if submodules.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec!["update-index", option, "--"];
+        args.extend(submodules.iter().map(|(path, _)| path.as_str()));
+        with_index(checkout, index, &args, "update-index", LOCAL_DEADLINE).map(drop)
+    };
+    mark("--assume-unchanged")?;
+    // `--sparse` takes a file that exists outside the folders of a sparse
+    // checkout too, which git skips otherwise. A file that the sparse
+    // checkout left out keeps its entry.
+    with_index(
+        checkout,
+        index,
+        &["-c", DURABLE, "add", "--all", "--sparse"],
+        "add",
+        CHECKOUT_DEADLINE,
+    )?;
+    mark("--no-assume-unchanged")?;
+    // One that a sparse checkout leaves out has no folder and keeps its entry.
+    let present = submodules.iter().filter(|(_, left_out)| !left_out);
+    let present: Vec<&str> = present.map(|(path, _)| path.as_str()).collect();
+    stage_replaced(checkout, index, &present)?;
+    stage_moved_submodules(checkout, index)
+}
+
 /// Returns the trees of the index and the working files of `checkout`,
 /// written through `index`, which starts as a copy of the checkout's own
 /// index file and is deleted afterwards. Each of `left_out` keeps its
@@ -167,17 +250,7 @@ pub(in crate::git) fn wip_trees(
             "write-tree",
             LOCAL_DEADLINE,
         )?;
-        // `--sparse` takes a file that exists outside the folders of a sparse
-        // checkout too, which git skips otherwise. A file that the sparse
-        // checkout left out keeps its entry.
-        with_index(
-            checkout,
-            index,
-            &["-c", DURABLE, "add", "--all", "--sparse"],
-            "add",
-            CHECKOUT_DEADLINE,
-        )?;
-        stage_moved_submodules(checkout, index)?;
+        stage_all(checkout, index)?;
         if !nested.is_empty() {
             with_index(checkout, index, &unstage, "rm", CHECKOUT_DEADLINE)?;
         }

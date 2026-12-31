@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::clone_tests::{FORCE, NOTHING, Setup, created, plan, removed, setup};
-use crate::backend::{Backend as _, HeldCommits};
+use crate::backend::{Backend as _, HeldCommits, Unread};
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::{Git, with_env};
@@ -156,15 +156,18 @@ fn an_edit_in_a_submodule_of_a_submodule_that_a_setting_hides_refuses_the_remova
 
 #[test]
 fn a_new_file_in_a_submodule_that_shows_no_untracked_files_refuses_the_removal() {
-    for submodule in ["library", "library/shelf"] {
+    let library = ["app: ?? library/new.txt", "app:  M library"];
+    let shelf = [
+        "app:  M library/shelf",
+        "app: ?? library/shelf/new.txt",
+        "app:  M library",
+    ];
+    for (submodule, names) in [("library", &library[..]), ("library/shelf", &shelf)] {
         let (setup, checkout) = with_library();
         let dir = checkout.join(submodule);
         git(&dir, &["config", "status.showUntrackedFiles", "no"]);
         write(dir.join("new.txt"), "mine\n");
-        assert_eq!(
-            refusal_of_hidden(&setup, &checkout),
-            [format!("app: ?? {submodule}/new.txt")]
-        );
+        assert_eq!(refusal_of_hidden(&setup, &checkout), names);
         removed_with_force(&setup, &checkout);
     }
 }
@@ -232,7 +235,11 @@ fn an_empty_git_directory_in_the_folder_of_a_submodule_stops_a_removal_without_l
     git(&checkout, &deinit);
     fs::create_dir_all(checkout.join("library/.git")).unwrap();
     write(checkout.join("library/notes.txt"), "mine\n");
-    refused_by_git(&setup);
+    let refused = plan(&setup, WORKSPACE, NOTHING);
+    let RemovalPlan::Unpushed { unread, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(unread, [Unread::SubmoduleDamaged("library".to_owned())]);
     assert!(checkout.join("library/notes.txt").exists());
     let removal = removed(&setup, WORKSPACE, EVERYTHING);
     assert_eq!(removal.warnings.len(), 1, "{:?}", removal.warnings);
@@ -370,8 +377,15 @@ fn a_commit_in_a_submodule_with_a_git_directory_of_its_own_refuses_the_removal()
     git(&checkout, &ident);
     git(&checkout, &["commit", "--quiet", "-m", "Add own"]);
     git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
-    removed_plan_is_ready(&setup);
     let own = checkout.join("own");
+    let refused = plan(&setup, WORKSPACE, FORCE);
+    let RemovalPlan::Unpushed {
+        commits: 0, unread, ..
+    } = refused
+    else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(unread, [Unread::SubmoduleOwnGitDir("own".to_owned())]);
     git(&own, &["checkout", "--quiet", "-b", "draft"]);
     git(&own, &["commit", "--quiet", "--allow-empty", "-m", "Mine"]);
     git(&own, &["checkout", "--quiet", "-"]);
@@ -381,7 +395,7 @@ fn a_commit_in_a_submodule_with_a_git_directory_of_its_own_refuses_the_removal()
             panic!("{refused:?}");
         };
         assert_eq!(commits, 1);
-        let holder = " in refs/heads/draft of the submodule own";
+        let holder = " in refs/heads/draft of own";
         assert!(texts(&held)[0].ends_with(holder), "{held:?}");
     }
     removed(&setup, WORKSPACE, EVERYTHING);

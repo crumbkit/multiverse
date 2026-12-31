@@ -93,6 +93,16 @@ const HINTS: &[Hint] = &[
         "only the caller knows the directory",
     ),
     hint(
+        &["mxv::repository::inside_checkout"],
+        "clone the repository outside the workspace",
+        "only the caller knows where the clone belongs",
+    ),
+    hint(
+        &["mxv::repository::inside_state"],
+        "clone the repository into a folder of your own",
+        "only the caller knows where the clone belongs",
+    ),
+    hint(
         &["mxv::template::invalid", "mxv::template::ambiguous"],
         "pass `--manifest <FILE>`",
         "only the caller knows the file",
@@ -638,6 +648,7 @@ fn the_check_reads_a_step_of_every_code_of_mxv() {
         crate::NEEDS_CODES,
         crate::NEEDED_CODES,
         crate::DEFINITION_CODES,
+        crate::SOURCE_CODES,
         &[REMOVE_UNFINISHED],
     ]
     .into_iter()

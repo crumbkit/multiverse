@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::contact::contact;
-use super::{LOCAL_DEADLINE, Reads, run, run_ok, settings, trimmed};
+use super::{LOCAL_DEADLINE, Place, Reads, run, run_ok, settings, trimmed};
 use crate::error::Error;
 use crate::repo_url::{GitRemote, RepoUrl};
 
@@ -62,9 +62,10 @@ pub(super) fn fetch(repository: &Path) -> Result<(), Error> {
     }))
 }
 
-pub(super) fn base(repository: &Path) -> Result<String, Error> {
+pub(super) fn base<'a>(at: impl Into<Place<'a>>) -> Result<String, Error> {
+    let at = at.into();
     let head = run(
-        repository,
+        at,
         ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
         "symbolic-ref",
         LOCAL_DEADLINE,
@@ -78,7 +79,7 @@ pub(super) fn base(repository: &Path) -> Result<String, Error> {
     for candidate in ["main", "master"] {
         let reference = format!("refs/remotes/origin/{candidate}");
         let found = run(
-            repository,
+            at,
             ["rev-parse", "--verify", "--quiet", reference.as_str()],
             "rev-parse",
             LOCAL_DEADLINE,
@@ -88,7 +89,7 @@ pub(super) fn base(repository: &Path) -> Result<String, Error> {
         }
     }
     let branches = run_ok(
-        repository,
+        at,
         [
             "for-each-ref",
             "--count=1",
@@ -98,7 +99,7 @@ pub(super) fn base(repository: &Path) -> Result<String, Error> {
         "for-each-ref",
         LOCAL_DEADLINE,
     )?;
-    let repository = repository.to_path_buf();
+    let repository = at.dir().to_path_buf();
     if branches.trim().is_empty() {
         Err(Error::EmptyOrigin { repository })
     } else {
@@ -106,10 +107,13 @@ pub(super) fn base(repository: &Path) -> Result<String, Error> {
     }
 }
 
-pub(super) fn branch_tip(repository: &Path, branch: &str) -> Result<Option<String>, Error> {
+pub(super) fn branch_tip<'a>(
+    at: impl Into<Place<'a>>,
+    branch: &str,
+) -> Result<Option<String>, Error> {
     let reference = format!("refs/heads/{branch}");
     let found = run(
-        repository,
+        at,
         ["rev-parse", "--verify", "--quiet", reference.as_str()],
         "rev-parse",
         LOCAL_DEADLINE,

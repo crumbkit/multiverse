@@ -12,7 +12,7 @@ use super::{
     Allow, BranchFate, CheckoutRemoval, Entry, Fate, RemovalKind, RemovalPlan, Workspaces,
 };
 use crate::archive::stops_working;
-use crate::backend::{Backend, HeldCommits, OwnSubmodules, Unread};
+use crate::backend::{Backend, Files, HeldCommits, OwnSubmodules, Unread};
 use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::record::{Checkout, Workspace};
@@ -173,10 +173,18 @@ impl<B: Backend> Workspaces<B> {
         lost.extend(commits_of(&repositories));
         let unpushed = count(&lost);
         let worktrees = self.backend.linked_worktrees(&checkout.path)?;
-        if (unpushed > 0 || !unread.is_empty()) && !allow.delete_unmerged {
+        let leave = unpushed > 0 || !unread.is_empty();
+        if sorted.refuses(allow, unpushed, leave) {
             let mut held = self
                 .backend
                 .held_commits(Some(&checkout.path), &apart, &self.host)?;
+            // A git directory that names no folder is that of a replaced one too.
+            for one in held.iter_mut().filter(|one| one.files == Files::Gone) {
+                if let Some(path) = unread.iter().find_map(|it| it.replaced(&one.dir)) {
+                    one.path = path.to_owned();
+                    one.files = Files::Replaced;
+                }
+            }
             held.extend(repositories);
             return refused(CloneRefusal::Unpushed {
                 checkout: checkout.path.clone(),

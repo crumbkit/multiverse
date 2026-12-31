@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::backend::{HeldBy, HeldCommits, Unread};
+use crate::backend::{Files, HeldBy, HeldCommits, Unread};
 use crate::record::{Checkout, Workspace};
 
 /// What removing a workspace does, or did, to one of its checkouts.
@@ -46,8 +46,8 @@ pub struct ApartCommits {
     /// Its path, relative to the checkout, or the name of a submodule whose
     /// files are gone.
     pub path: String,
-    /// Whether its files are gone.
-    pub gone: bool,
+    /// What its folder holds.
+    pub files: Files,
     /// The number of its commits that no remote of it holds.
     pub commits: u32,
 }
@@ -297,6 +297,8 @@ pub enum RemovalPlan {
         /// Each change, as `git status --porcelain` prints it, with the
         /// checkout's directory name in front, such as `app: ?? notes.md`.
         changes: Vec<String>,
+        /// Whether one of them is a submodule whose changes mxv does not read.
+        uncounted_submodule: bool,
     },
     /// A checkout holds ignored files outside [`DISPOSABLE`], such as
     /// `.env`, and the caller did not allow discarding changes.

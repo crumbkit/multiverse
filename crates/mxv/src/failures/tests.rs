@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crumbkit::{Call, Failure as _, Recovery, Then};
-use multiverse::{Allow, HeldBy, HeldCommit, HeldCommits, SshRefusal, Unread};
+use multiverse::{Allow, Files, HeldBy, HeldCommit, HeldCommits, SshRefusal, Unread};
 
 use super::{
     MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RemoveFlags,
@@ -603,6 +603,7 @@ fn repairable_refusals(
             MxvFailure::Dirty {
                 name: name(),
                 changes: vec!["notes.md".to_owned()],
+                uncounted_submodule: false,
                 flags,
                 archives: None,
             },
@@ -765,6 +766,7 @@ fn a_refusal_for_changes_or_ignored_files_names_the_first_ten_and_counts_the_oth
         let dirty = MxvFailure::Dirty {
             name: "triage".to_owned(),
             changes: items.clone(),
+            uncounted_submodule: false,
             flags: flags(false, false, false),
             archives: None,
         };
@@ -822,6 +824,49 @@ fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodul
 }
 
 #[test]
+fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
+    let told = |unread: Unread| {
+        let failure = MxvFailure::Unpushed {
+            name: "fix".to_owned(),
+            path: "/work/fix/app".into(),
+            work: Box::new(Unpushed {
+                unread: vec![unread],
+                ..Unpushed::default()
+            }),
+            flags: flags(true, false, false),
+            archives: None,
+        };
+        (failure.to_string(), repair(&failure))
+    };
+    let says = r#"has a submodule that mxv cannot read, because "lib" keeps its git directory in its own folder, so mxv cannot tell which changes it holds"#;
+    let (text, step) = told(Unread::SubmoduleOwnGitDir("lib".to_owned()));
+    assert!(text.ends_with(says), "{text}");
+    let first = r#"move the submodule "/work/fix/app/lib" out of the workspace, run no git command in it before a person has looked at its config and hooks, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout"#;
+    assert!(step.starts_with(first), "{step}");
+
+    let (text, step) = told(Unread::SubmoduleElsewhere("lib".to_owned()));
+    let says = r#"because the git directory of "lib" is outside the checkout's, so"#;
+    assert!(text.contains(says), "{text}");
+    let out = r#"move the submodule "/work/fix/app/lib" out of the workspace"#;
+    assert!(step.starts_with(out), "{step}");
+
+    let (text, step) = told(Unread::SubmoduleDamaged("lib".to_owned()));
+    let says = r#"because the .git of "lib" is no repository, so mxv cannot tell which changes and commits it holds"#;
+    assert!(text.ends_with(says), "{text}");
+    let files = r#"move the submodule "/work/fix/app/lib" out of the workspace, keep what you need of its files, and put the submodule back with `git submodule update --init` in the checkout"#;
+    assert!(step.starts_with(files), "{step}");
+
+    let (text, step) = told(Unread::SubmoduleReplaced {
+        path: "lib".to_owned(),
+        kept: "/work/fix/app/.git/modules/lib".into(),
+    });
+    let says = r#"because the folder "lib" holds another repository than the checkout expects, so"#;
+    assert!(text.contains(says), "{text}");
+    let compare = r#"run no git command in the folder "/work/fix/app/lib"; compare its files with what the git directory that the checkout keeps for the submodule holds, "/work/fix/app/.git/modules/lib", and move the folder out of the workspace"#;
+    assert!(step.starts_with(compare), "{step}");
+}
+
+#[test]
 fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
     let refused = |in_worktree| {
         let commits = (1..=12).map(|number| HeldCommit {
@@ -866,7 +911,7 @@ fn held(by: HeldBy, path: &str, commits: Vec<HeldCommit>) -> HeldCommits {
     HeldCommits {
         by,
         path: path.to_owned(),
-        gone: false,
+        files: Files::Present,
         dir: Path::new("/w/app").join(path),
         commits,
         remote: Some("origin".to_owned()),
@@ -948,4 +993,89 @@ fn unpushed_commits_get_a_repair_for_each_kind_of_repository() {
     let push = "`git -C <FOLDER> push <REMOTE> <BRANCH>`";
     assert!(inner.contains(push), "{inner}");
     assert!(moved.contains("move \"/w/app/sketch\" out"), "{moved}");
+}
+
+/// Returns the submodule `lib` of `/w/app`, whose folder holds another
+/// repository, with `commits` in the git directory that the checkout keeps.
+fn replaced(commits: Vec<HeldCommit>) -> HeldCommits {
+    HeldCommits {
+        files: Files::Replaced,
+        dir: "/w/app/.git/modules/lib".into(),
+        ..held(HeldBy::Submodule, "lib", commits)
+    }
+}
+
+#[test]
+fn a_repair_for_a_submodule_with_another_repository_runs_in_the_git_directory_of_the_checkout() {
+    let start = "git -C /w/app/.git/modules/lib --work-tree=.";
+    for (holder, command) in [
+        ("refs/heads/fix", "push origin fix"),
+        ("refs/tags/v1", "branch <NAME> 1a2b3c4d5e6f"),
+    ] {
+        let repairs = repairs_of(vec![replaced(vec![on(holder)])]);
+        let [repair] = &repairs[..] else {
+            panic!("{repairs:?}");
+        };
+        assert!(repair.contains(&format!("`{start} {command}`")), "{repair}");
+    }
+    for holder in ["refs/heads/fix", "refs/tags/v1"] {
+        let shelf = held(HeldBy::Submodule, "shelf", vec![on(holder)]);
+        let repairs = repairs_of(vec![replaced(vec![on(holder)]), shelf]);
+        let [repair] = &repairs[..] else {
+            panic!("{repairs:?}");
+        };
+        let says = r#"<FOLDER> is never that folder but the git directory that the checkout keeps: "/w/app/.git/modules/lib""#;
+        assert!(repair.contains(says), "{repair}");
+    }
+}
+
+#[test]
+fn no_repair_runs_git_in_a_submodule_that_mxv_does_not_read_or_in_a_repository_inside_it() {
+    let held = ["lib", "lib/inner", "library"].map(|path| {
+        let mut one = held(HeldBy::Repository, path, vec![on("refs/heads/fix")]);
+        one.remote = one.remote.filter(|_| path != "lib/inner");
+        one
+    });
+    let failure = MxvFailure::Unpushed {
+        name: "fix".to_owned(),
+        path: "/w/app".into(),
+        work: Box::new(Unpushed {
+            commits: 3,
+            held: held.into(),
+            unread: vec![
+                Unread::SubmoduleElsewhere("lib".to_owned()),
+                Unread::Repository("lib/other".to_owned()),
+            ],
+            ..Unpushed::default()
+        }),
+        flags: flags(true, false, false),
+        archives: None,
+    };
+    let steps = format!("{:?} {:?}", failure.recovery(), failure.alternatives());
+    assert!(
+        steps.contains("git -C /w/app/library push origin fix"),
+        "{steps}"
+    );
+    assert!(!steps.contains("git -C /w/app/lib "), "{steps}");
+    assert!(!steps.contains("lib/inner"), "{steps}");
+    assert!(!steps.contains("lib/other"), "{steps}");
+}
+
+#[test]
+fn a_refusal_for_changes_moves_out_a_submodule_that_mxv_does_not_read_before_any_git_command() {
+    let step = |uncounted_submodule| {
+        repair(&MxvFailure::Dirty {
+            name: "fix".to_owned(),
+            changes: vec!["app: notes.md".to_owned()],
+            uncounted_submodule,
+            flags: flags(false, false, false),
+            archives: None,
+        })
+    };
+    assert!(step(false).contains("git status --ignore-submodules=none"));
+    let first = step(true);
+    assert!(first.starts_with("move each submodule"), "{first}");
+    assert!(first.contains("run no git command"), "{first}");
+    assert!(!first.contains("because"), "{first}");
+    assert!(!first.contains("git status"), "{first}");
 }

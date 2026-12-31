@@ -35,9 +35,19 @@ impl NamedBy<'_> {
     /// `--as` of the person. The `repo` of a need always names an origin, also
     /// when a directory has its name, so the add takes the repository whose
     /// needs the walk read.
-    fn repo(self, args: &AddArgs) -> Result<Repo, MxvFailure> {
+    fn repo(
+        self,
+        environment: &Environment,
+        workspaces: &mut Workspaces<Git>,
+        args: &AddArgs,
+    ) -> Result<Repo, crumbkit::Error> {
         match self {
-            Self::Argument => repo_of(args.repo.as_deref(), args.folder.as_deref()),
+            Self::Argument => repo_of(
+                environment,
+                workspaces,
+                args.repo.as_deref(),
+                args.folder.as_deref(),
+            ),
             Self::Need(origin) => Ok(Repo::of(
                 RepoSource::Origin(origin.clone()),
                 ChosenBy::Committed,
@@ -98,7 +108,10 @@ pub(crate) fn add_with_warnings(
     }
     let given = Given::new(args, name.as_str(), output.is_dry_run());
     let started = || StartGiven::Add(Box::new(given.clone()));
-    let repo = named.repo(args)?;
+    let told = |error| misplaced::value::of_add(error, environment, args, &given);
+    let repo = named
+        .repo(environment, &mut workspaces, args)
+        .map_err(told)?;
     let repo = starting(repo, args.start().as_ref(), 0, started)?;
     let manifest = copied(environment, &workspaces, args, &root.path)?;
     // The record under the lock may differ from the one read before the
@@ -129,9 +142,7 @@ pub(crate) fn add_with_warnings(
     }
     let outcome = workspaces
         .add(&name, &repo, mode, manifest.as_ref())
-        .map_err(|error| {
-            misplaced::value::of_add(MxvFailure::from(error).into(), environment, args, &given)
-        })?;
+        .map_err(|error| told(MxvFailure::from(error).into()))?;
     let mut not_listed = None;
     let workspace = match outcome {
         AddOutcome::Added(workspace) | AddOutcome::Planned(workspace) => workspace,
@@ -215,7 +226,7 @@ pub(crate) fn add_with_warnings(
         })
         .unwrap_or_else(|error| vec![error.to_string()]);
     warnings.extend(not_listed);
-    let notes = password_notes(workspace.checkouts.last(), mode);
+    let notes = password_notes(&workspaces, workspace.checkouts.last(), mode);
     crate::say(&notes);
     let row = NewRow::new(&workspace, &root, cloned, None).with_notes(&notes);
     Ok((row, warnings))

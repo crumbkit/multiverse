@@ -5,22 +5,26 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
+use super::concealed::own_changes;
 use super::{
-    CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed,
-    run_keeping, run_ok, trimmed,
+    CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run, run_fed,
+    run_ok, trimmed,
 };
 use crate::backend::{Changes, Head, Listed, Repository, SkipsSubmodules};
 use crate::error::Error;
+use crate::mirror::redacted;
 
 impl SkipsSubmodules for Git {
     fn changes_outside_submodules(&self, checkout: &Path) -> Result<Changes, Error> {
-        changes(checkout, "--ignore-submodules=all")
+        own_changes(checkout, "--ignore-submodules=all")
     }
 }
 
 pub(super) fn repository(path: &Path) -> Result<Repository, Error> {
+    // A path that names nothing is shown as the person gave it, which may be a URL
+    // with a password that names no origin.
     let not_found = || Error::RepositoryNotFound {
-        path: path.to_path_buf(),
+        path: PathBuf::from(redacted(&path.to_string_lossy())),
     };
     if !path.is_dir() {
         return Err(not_found());
@@ -130,18 +134,19 @@ pub(super) fn unlock_checkout(repository: &Path, checkout: &Path) -> Result<(), 
     .map(drop)
 }
 
-pub(super) fn head(checkout: &Path) -> Result<Head, Error> {
+pub(super) fn head<'a>(at: impl Into<Place<'a>>) -> Result<Head, Error> {
+    let at = at.into();
     // A checkout that lost its `.git` inside another repository reads
     // that repository, so the caller compares the top level with the
     // checkout.
     let toplevel = run(
-        checkout,
+        at,
         ["rev-parse", "--show-toplevel"],
         "rev-parse",
         LOCAL_DEADLINE,
     )?;
     let commit = run(
-        checkout,
+        at,
         ["rev-parse", "--verify", "--quiet", "HEAD"],
         "rev-parse",
         LOCAL_DEADLINE,
@@ -149,7 +154,7 @@ pub(super) fn head(checkout: &Path) -> Result<Head, Error> {
     // `symbolic-ref --quiet` exits with 1 and prints nothing for a
     // detached `HEAD`.
     let branch = run(
-        checkout,
+        at,
         ["symbolic-ref", "--quiet", "--short", "HEAD"],
         "symbolic-ref",
         LOCAL_DEADLINE,
@@ -166,52 +171,6 @@ pub(super) fn head(checkout: &Path) -> Result<Head, Error> {
         branch: named(&branch),
         commit: named(&commit),
     })
-}
-
-/// Returns the changes of `checkout`, with `submodules`, the option of `git
-/// status` that says whether a submodule's changes count.
-pub(super) fn changes(checkout: &Path, submodules: &str) -> Result<Changes, Error> {
-    // `--ignored=matching` names each path that an ignore rule
-    // matches, and names a matched directory once, such as
-    // `web/node_modules/`, so a large build directory costs one line
-    // and keeps the name that marks it disposable.
-    let status = run_keeping(
-        checkout,
-        [
-            // A status refreshes the index when it can, which would
-            // count as a change of the checkout. `--no-optional-locks`
-            // keeps it from writing anything.
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=normal",
-            "--ignored=matching",
-            // Count a submodule's changes whatever the configuration says.
-            submodules,
-            // `-z` ends each entry with NUL and never quotes a path,
-            // so a path with a space or a non-ASCII character keeps
-            // its name.
-            "-z",
-        ],
-        "status",
-        LOCAL_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("status", checkout)?;
-    let mut changes = Changes::default();
-    let mut entries = status.split('\0').filter(|entry| !entry.is_empty());
-    while let Some(entry) = entries.next() {
-        if let Some(path) = entry.strip_prefix("!! ") {
-            changes.ignored.push(path.to_owned());
-            continue;
-        }
-        // A rename or a copy names its source in the next entry.
-        if entry.starts_with(['R', 'C']) {
-            entries.next();
-        }
-        changes.changed.push(entry.to_owned());
-    }
-    Ok(changes)
 }
 
 pub(super) fn tracks(checkout: &Path, path: &str) -> Result<bool, Error> {
@@ -290,16 +249,17 @@ pub(super) fn superproject(repository: &Path) -> Result<Option<PathBuf>, Error> 
     Ok((!holder.is_empty()).then(|| PathBuf::from(holder)))
 }
 
-pub(super) fn exclude_file(repository: &Path) -> Result<PathBuf, Error> {
+pub(super) fn exclude_file<'a>(at: impl Into<Place<'a>>) -> Result<PathBuf, Error> {
+    let at = at.into();
     let path = run_ok(
-        repository,
+        at,
         ["rev-parse", "--git-path", "info/exclude"],
         "rev-parse",
         LOCAL_DEADLINE,
     )?;
     // git prints the path relative to the directory it ran in, unless
     // it is absolute.
-    Ok(repository.join(trimmed(&path)))
+    Ok(at.dir().join(trimmed(&path)))
 }
 
 pub(super) fn switch_branch(checkout: &Path, branch: &str) -> Result<String, Error> {

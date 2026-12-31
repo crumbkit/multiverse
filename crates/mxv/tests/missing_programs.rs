@@ -15,6 +15,8 @@
     reason = "the tests write the files that a person would and start mxv"
 )]
 
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -102,7 +104,7 @@ impl Setup {
     fn of(repos: &[&str]) -> Self {
         // The sandbox denies the per-user temporary directory, so the
         // test's files lie in the build's target directory.
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let dir = build_dir::test_dir();
         let root = dir.path().canonicalize().unwrap();
         repository(&root);
         fs::create_dir_all(root.join("config/mxv")).unwrap();

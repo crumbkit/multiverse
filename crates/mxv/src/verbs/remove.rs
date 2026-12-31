@@ -281,10 +281,15 @@ fn refusal(
     match plan {
         RemovalPlan::Ready(_) => MxvFailure::Changed { name },
         RemovalPlan::NotFound => MxvFailure::NotFound { name },
-        RemovalPlan::Dirty { changes, .. } => MxvFailure::Dirty {
+        RemovalPlan::Dirty {
+            changes,
+            uncounted_submodule,
+            ..
+        } => MxvFailure::Dirty {
             archives: archives(),
             name,
             changes,
+            uncounted_submodule,
             flags,
         },
         RemovalPlan::IgnoredFiles {

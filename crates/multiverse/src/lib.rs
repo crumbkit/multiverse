@@ -79,9 +79,9 @@ pub use crate::archive::{
     path_is_free,
 };
 pub use crate::backend::{
-    Backend, Changes, Concealed, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits, Hidden,
-    INITIALIZING, KnowsOrigin, LargeFile, LinkedWorktree, Listed, ListsCheckouts, LocalNames,
-    Operation, OriginHeads, OwnSubmodules, Paused, RefHolder, Repositories, Repository,
+    Backend, Changes, Concealed, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits,
+    Hidden, INITIALIZING, KnowsOrigin, LargeFile, LinkedWorktree, Listed, ListsCheckouts,
+    LocalNames, Operation, OriginHeads, OwnSubmodules, Paused, RefHolder, Repositories, Repository,
     RepositorySearch, Rewritten, SkipsSubmodules, StashEntry, SubmoduleWork, Unread, WipCommits,
     WipTrees,
 };
@@ -95,7 +95,9 @@ pub use crate::disposable::{
 };
 pub use crate::error::{Error, STOP_CREATING, SshRefusal};
 pub use crate::file_schema::file_schema;
-pub use crate::git::{CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES};
+pub use crate::git::{
+    CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, InnerRepository, LOCAL_DEADLINE, MOST_OUTPUT_BYTES,
+};
 pub use crate::host::{BadHost, Host, HostName, MOST_HOST_NAME_BYTES, MOST_MANIFEST_FILE_BYTES};
 pub use crate::lifecycle::{
     ArchiveDeleted, Archived, Expired, ExpiryRecords, Finish, FinishDone, Finished, Forget, InUse,
@@ -159,7 +161,7 @@ pub use crate::runs::{
     MiseTaskName, Needed, Outside, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState,
     ProcessStatus, RenamedVolume, Routine, Runs, STOP_GRACE, SecretAsk, SecretAsks, Starting,
     StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher, Unapproved, Unstoppable, UpOutcome,
-    Volumes, Waited, WorkspaceLock, WriteReason,
+    Volumes, Waited, WorkspaceLock, WriteReason, phase_state,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
 pub use crate::service::native::mysql::server::{

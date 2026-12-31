@@ -647,7 +647,7 @@
           ]
         },
         "dirty": {
-          "description": "Whether the checkout's working tree has changes or untracked files\nthat the commit does not hold.",
+          "description": "Whether the checkout's working tree has changes or untracked files\nthat the commit does not hold. It is also true when mxv cannot read a\nsubmodule of the checkout.",
           "type": "boolean"
         },
         "selection": {

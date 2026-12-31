@@ -93,7 +93,7 @@ impl Setup {
     pub(crate) fn new(name: &str, manifest: &str, server: Option<&Path>) -> Self {
         // The sandbox denies the per-user temporary directory, so the
         // test's files lie in the build's target directory.
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let dir = crate::build_dir::test_dir();
         repository(&dir.path().canonicalize().unwrap());
         let path = server.map_or_else(
             || PATH.to_owned(),

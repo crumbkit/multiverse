@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use super::index::{GITLINK, IndexEntry};
-use super::submodules::Initialised;
+use super::known::Initialised;
 use crate::backend::Unread;
 use crate::disk::on_disk;
 

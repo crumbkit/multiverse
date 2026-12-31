@@ -39,11 +39,12 @@ mod tests;
 mod unheld;
 mod unpushed;
 
+pub use concealed::InnerRepository;
 pub(crate) use ignored::{ignores_folders, tracks_in_any_case};
 pub(crate) use mirror_record::chosen_address;
 use modules::module_dirs;
 use run::{
-    Finished, Reads, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok,
+    Finished, Place, Reads, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok,
     run_sealed, run_unswayed, run_with, run_with_input, trimmed,
 };
 #[cfg(test)]
@@ -154,7 +155,7 @@ impl Backend for Git {
     }
 
     fn changes(&self, checkout: &Path) -> Result<Changes, Error> {
-        checkouts::changes(checkout, "--ignore-submodules=none")
+        concealed::changes(checkout)
     }
 
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error> {

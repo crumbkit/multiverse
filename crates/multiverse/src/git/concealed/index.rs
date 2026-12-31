@@ -7,12 +7,12 @@ use std::io;
 use std::os::unix::fs::FileTypeExt as _;
 use std::path::Path;
 
-use super::submodules::Initialised;
+use super::known::Initialised;
 use crate::backend::Hidden;
 use crate::error::Error;
 use crate::git::{
-    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed, run_keeping, run_ok,
-    trimmed,
+    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run, run_fed, run_keeping,
+    run_ok, trimmed,
 };
 use crate::overlap::both;
 use crate::store;
@@ -40,21 +40,22 @@ impl IndexEntry {
     /// Reports whether `git status` does not compare the file with the
     /// index: skip-worktree has the tag `S`, and assume-unchanged has a
     /// lowercase tag.
-    fn is_hidden(&self) -> bool {
+    pub(super) fn is_hidden(&self) -> bool {
         self.tag == "S" || self.tag.chars().all(|letter| letter.is_ascii_lowercase())
     }
 }
 
-/// Returns each entry of the index of the checkout at `checkout`.
-pub(super) fn index(checkout: &Path) -> Result<Vec<IndexEntry>, Error> {
+/// Returns each entry of the index of the checkout of `at`.
+pub(super) fn index<'a>(at: impl Into<Place<'a>>) -> Result<Vec<IndexEntry>, Error> {
+    let at = at.into();
     let listed = run_keeping(
-        checkout,
+        at,
         ["ls-files", "-z", "-v", "-s"],
         "ls-files",
         CHECKOUT_DEADLINE,
         MOST_LISTING_BYTES,
     )?
-    .ok("ls-files", checkout)?;
+    .ok("ls-files", at.dir())?;
     Ok(listed
         .split('\0')
         .filter_map(|entry| {
@@ -91,20 +92,20 @@ pub(in crate::git) fn nested(checkout: &Path) -> Result<Vec<String>, Error> {
 
 /// Reports whether the file at `path` in the checkout, which `entry`
 /// describes, holds what the index holds.
-fn matches_index(checkout: &Path, entry: &IndexEntry) -> Result<bool, Error> {
+fn matches_index(at: Place<'_>, entry: &IndexEntry) -> Result<bool, Error> {
     if entry.mode == SYMLINK {
         let target = run_ok(
-            checkout,
+            at,
             ["cat-file", "blob", entry.object.as_str()],
             "cat-file",
             LOCAL_DEADLINE,
         )?;
-        return Ok(fs::read_link(checkout.join(&entry.path))
+        return Ok(fs::read_link(at.dir().join(&entry.path))
             .is_ok_and(|found| found.as_os_str() == OsStr::new(&target)));
     }
     let named = format!("--path={}", entry.path);
     let written = run(
-        checkout,
+        at,
         ["hash-object", named.as_str(), "--", entry.path.as_str()],
         "hash-object",
         CHECKOUT_DEADLINE,
@@ -121,28 +122,28 @@ pub(super) fn is_absent(error: &io::Error) -> bool {
     )
 }
 
-/// Reports whether the submodule in `folder` has another commit checked out
+/// Reports whether the submodule of `at` has another commit checked out
 /// than `entry` holds.
-fn moved(folder: &Path, entry: &IndexEntry) -> Result<bool, Error> {
+fn moved(at: Place<'_>, entry: &IndexEntry) -> Result<bool, Error> {
     let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
-    let head = run(folder, head, "rev-parse", LOCAL_DEADLINE)?;
+    let head = run(at, head, "rev-parse", LOCAL_DEADLINE)?;
     Ok(!head.status.success() || trimmed(&head.stdout) != entry.object)
 }
 
-/// Returns each path among `entries`, the index of the checkout at
-/// `checkout`, that the index hides from `git status` and that differs from
+/// Returns each path among `entries`, the index of the checkout of
+/// `at`, that the index hides from `git status` and that differs from
 /// the index: a file, or one of `submodules`, those that the walk enters, by
-/// its commit. `at` is the checkout's path below the top checkout.
+/// its commit. `prefix` is the checkout's path below the top checkout.
 ///
 /// A path that is absent from the disk, as in a sparse checkout, holds no
 /// work. A path of another kind than the index holds, such as a link in place
 /// of a file, differs, and nothing reads it. So does a name that is not UTF-8,
 /// which holds U+FFFD here, so mxv cannot find it on the disk.
 pub(super) fn hidden(
-    checkout: &Path,
+    at: Place<'_>,
     entries: &[IndexEntry],
     submodules: &[Initialised<'_>],
-    at: &str,
+    prefix: &str,
 ) -> Result<Vec<Hidden>, Error> {
     let mut present = Vec::new();
     let mut different = Vec::new();
@@ -150,13 +151,13 @@ pub(super) fn hidden(
         if entry.mode == GITLINK {
             let submodule = submodules.iter().find(|one| one.path == entry.path);
             if let Some(submodule) = submodule
-                && moved(&submodule.folder, entry)?
+                && moved(submodule.place(), entry)?
             {
                 different.push(entry);
             }
             continue;
         }
-        let path = checkout.join(&entry.path);
+        let path = at.dir().join(&entry.path);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if entry.mode == SYMLINK && metadata.is_symlink() => present.push(entry),
             Ok(metadata) if entry.mode != SYMLINK && metadata.is_file() => present.push(entry),
@@ -169,11 +170,11 @@ pub(super) fn hidden(
             Err(source) => return Err(Error::Inaccessible { path, source }),
         }
     }
-    let together = match_index_together(checkout, &present)?;
+    let together = match_index_together(at, &present)?;
     for entry in present {
         let unchanged = match together.get(entry.path.as_str()) {
             Some(unchanged) => *unchanged,
-            None => matches_index(checkout, entry)?,
+            None => matches_index(at, entry)?,
         };
         if !unchanged {
             different.push(entry);
@@ -182,7 +183,7 @@ pub(super) fn hidden(
     Ok(different
         .into_iter()
         .map(|entry| Hidden {
-            at: at.to_owned(),
+            at: prefix.to_owned(),
             path: entry.path.clone(),
             skip_worktree: entry.tag == "S",
             submodule: entry.mode == GITLINK,
@@ -191,14 +192,14 @@ pub(super) fn hidden(
 }
 
 /// Returns, by path, whether each file among `present` holds what the index of
-/// the checkout at `checkout` holds, as [`matches_index`] reports it. One git
+/// the checkout of `at` holds, as [`matches_index`] reports it. One git
 /// process reads all of them, so many marked files cost no process each.
 ///
 /// A path that this leaves out needs [`matches_index`]: a symbolic link, a name
 /// that a line of git's input cannot hold as it is, and every file when git
 /// could not read one of them.
 fn match_index_together<'a>(
-    checkout: &Path,
+    at: Place<'_>,
     present: &[&'a IndexEntry],
 ) -> Result<HashMap<&'a str, bool>, Error> {
     let plain: Vec<&IndexEntry> = present
@@ -219,7 +220,7 @@ fn match_index_together<'a>(
         input.push('\n');
     }
     let written = run_fed(
-        checkout,
+        at,
         ["hash-object", "--stdin-paths"],
         &[],
         Some(input.into_bytes()),
@@ -238,7 +239,7 @@ fn match_index_together<'a>(
         .collect())
 }
 
-/// Returns each name that git accounts for below the checkout at `checkout`,
+/// Returns each name that git accounts for below the checkout of `at`,
 /// whose index holds `entries`: tracked files, untracked files and ignored
 /// paths. A directory that git reports as a whole, an ignored one or a
 /// nested repository, ends with `/`.
@@ -246,11 +247,11 @@ fn match_index_together<'a>(
 /// Git runs with `core.precomposeunicode` off, so on macOS it prints a
 /// name as the disk holds it. Each name is folded with
 /// [`listing_key`].
-pub(super) fn accounted(checkout: &Path, entries: &[IndexEntry]) -> Result<HashSet<String>, Error> {
+pub(super) fn accounted(at: Place<'_>, entries: &[IndexEntry]) -> Result<HashSet<String>, Error> {
     const RAW_NAMES: &str = "core.precomposeunicode=false";
     let listing = |args: &[&str], operation, deadline| {
         let raw = ["-c", RAW_NAMES].iter().chain(args);
-        run_keeping(checkout, raw, operation, deadline, MOST_LISTING_BYTES)?.ok(operation, checkout)
+        run_keeping(at, raw, operation, deadline, MOST_LISTING_BYTES)?.ok(operation, at.dir())
     };
     let (untracked, status) = both(
         || {
@@ -305,15 +306,15 @@ fn listing_key(path: &str) -> String {
 }
 
 /// Adds to `found` each file below `dir` that is not in `listed`. A
-/// directory in `listed`, or one of `submodules`, is left alone, because
-/// git reported it as a whole or its own reading covers it. An empty
+/// directory in `listed`, or a path of `left`, is left alone, because
+/// git reported it as a whole or another reading covers it. An empty
 /// directory, a socket and a named pipe hold no work and are not reported.
 /// `root` is the checkout.
 pub(super) fn walk(
     root: &Path,
     dir: &Path,
     listed: &HashSet<String>,
-    submodules: &BTreeSet<String>,
+    left: &BTreeSet<String>,
     found: &mut Vec<String>,
 ) -> Result<(), Error> {
     let unreadable = |source| Error::Inaccessible {
@@ -329,10 +330,14 @@ pub(super) fn walk(
         let key = listing_key(&relative);
         let kind = entry.file_type().map_err(unreadable)?;
         if kind.is_dir() {
-            if !listed.contains(&format!("{key}/")) && !submodules.contains(&relative) {
-                walk(root, &path, listed, submodules, found)?;
+            if !listed.contains(&format!("{key}/")) && !left.contains(&relative) {
+                walk(root, &path, listed, left, found)?;
             }
-        } else if !listed.contains(&key) && !kind.is_socket() && !kind.is_fifo() {
+        } else if !listed.contains(&key)
+            && !left.contains(&relative)
+            && !kind.is_socket()
+            && !kind.is_fifo()
+        {
             found.push(relative);
         }
     }
@@ -355,7 +360,7 @@ mod tests {
             path: path.to_owned(),
         };
         let entries = [entry("caf\u{fffd}.txt"), entry("absent.txt")];
-        let found = hidden(dir.path(), &entries, &[], "").unwrap();
+        let found = hidden(dir.path().into(), &entries, &[], "").unwrap();
         let paths: Vec<&str> = found.iter().map(|one| one.path.as_str()).collect();
         assert_eq!(paths, ["caf\u{fffd}.txt"]);
     }

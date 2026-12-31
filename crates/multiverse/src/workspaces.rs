@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::backend::Backend;
 use crate::disposable::PathGlob;
 use crate::error::Error;
-use crate::git::{FETCH_DEADLINE, LOCAL_DEADLINE};
+use crate::git::{FETCH_DEADLINE, InnerRepository, LOCAL_DEADLINE};
 use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::record::{HostData, Workspace};
@@ -37,6 +37,8 @@ mod hidden_repository_tests;
 mod hidden_work_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod kept_git_directory_tests;
 mod leftover;
 mod listing;
 mod make;
@@ -46,6 +48,7 @@ mod multi_tests;
 mod outcome;
 mod plan_removal;
 mod provider;
+mod read_source;
 mod removal;
 mod remove;
 mod repo;
@@ -121,6 +124,9 @@ pub struct Workspaces<B> {
     /// waits, when another command holds the lock of a mirror, so a person
     /// at a terminal learns why the command pauses.
     pub(crate) mirror_notice: Option<fn(&Path, Duration)>,
+    /// The submodules and linked worktrees of other checkouts that checkouts are
+    /// made from.
+    pub(crate) inner: Vec<InnerRepository>,
     /// The host whose names the workspaces write: its manifest file, its
     /// `AGENTS.md` text, its aside suffix and its git references.
     pub(crate) host: Host,
@@ -177,6 +183,7 @@ impl<B: Backend> Workspaces<B> {
             mirror_wait: MIRROR_WAIT,
             checkpoint: crate::archive::no_checkpoint,
             mirror_notice: None,
+            inner: Vec::new(),
             host: Host::mxv(),
         }
     }
@@ -266,6 +273,12 @@ impl<B: Backend> Workspaces<B> {
     pub fn with_mirrors(mut self, dir: PathBuf) -> Self {
         self.mirrors = Some(dir);
         self
+    }
+
+    /// Reads `inner` through the git directory that its checkout keeps, whenever a
+    /// checkout is made from the repository in its folder.
+    pub fn read_through(&mut self, inner: InnerRepository) {
+        self.inner.push(inner);
     }
 
     /// Returns the workspaces with `notice`, which [`Workspaces::create`]

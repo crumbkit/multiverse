@@ -20,6 +20,8 @@
     reason = "the tests print on standard output why they skip, which the test runner shows"
 )]
 
+#[path = "support/build_dir.rs"]
+mod build_dir;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -84,7 +86,7 @@ struct Setup {
 
 impl Setup {
     fn new(mysql: &Path) -> Self {
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let dir = build_dir::test_dir();
         let root = dir.path().canonicalize().unwrap();
         repository(&root);
         git(&root, &["clone", "--quiet", "origin.git", "admin"]);

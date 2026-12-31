@@ -55,6 +55,9 @@ pub enum UnusableReason {
     /// The submodule at this path is initialised, and a worktree's
     /// submodules stop working when the archive moves the worktree aside.
     Submodule(String),
+    /// The submodule at this path is initialised like one of
+    /// [`UnusableReason::Submodule`], and mxv does not read its changes.
+    UnreadSubmodule(String),
     /// mxv cannot read these entries of the workspace's directory, or cannot
     /// empty them.
     Blocked(Vec<String>),
@@ -96,7 +99,7 @@ impl fmt::Display for UnusableReason {
             Self::Link(_) | Self::NotListed => {
                 formatter.write_str("it is a symbolic link, or its repository does not list it")
             }
-            Self::Submodule(path) => write!(
+            Self::Submodule(path) | Self::UnreadSubmodule(path) => write!(
                 formatter,
                 "the submodule {} is initialised, and a worktree's submodules stop working when mxv moves the worktree aside",
                 in_quotes(path)

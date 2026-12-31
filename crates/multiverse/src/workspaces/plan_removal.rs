@@ -25,12 +25,23 @@ fn is_partial(checkout: &Checkout) -> Result<bool, Error> {
 /// Returns the refusal of a removal of `workspace` without leave to
 /// discard changes, whose worktree named `checkout` [`is_partial`].
 fn partial_refusal(workspace: Workspace, checkout: &str) -> RemovalPlan {
+    let change = format!(
+        "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it",
+        checkout = in_quotes(&checkout)
+    );
+    dirty(workspace, vec![change], false)
+}
+
+/// Returns the refusal of a removal of `workspace` for `changes`.
+const fn dirty(
+    workspace: Workspace,
+    changes: Vec<String>,
+    uncounted_submodule: bool,
+) -> RemovalPlan {
     RemovalPlan::Dirty {
-        changes: vec![format!(
-            "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it",
-            checkout = in_quotes(&checkout)
-        )],
         workspace,
+        changes,
+        uncounted_submodule,
     }
 }
 
@@ -160,10 +171,11 @@ impl<B: Backend> Workspaces<B> {
                     workspace,
                 });
             }
-            if inside.needs_leave() && !allow.delete_unmerged {
+            let commits = inside.count();
+            if sorted.refuses(allow, commits, inside.needs_leave()) {
                 return Ok(RemovalPlan::Unpushed {
                     checkout: checkout.path.clone(),
-                    commits: inside.count(),
+                    commits,
                     held: self.held_inside(&inside)?,
                     worktrees: Vec::new(),
                     unread: inside.unread,
@@ -171,7 +183,7 @@ impl<B: Backend> Workspaces<B> {
                     workspace,
                 });
             }
-            let stray = stray.saturating_add(inside.count());
+            let stray = stray.saturating_add(commits);
             let directory = if entry == Entry::Present {
                 Fate::Removed
             } else {
@@ -199,11 +211,12 @@ impl<B: Backend> Workspaces<B> {
             disposables,
             warnings,
             manifest,
+            uncounted_submodule,
             ..
         } = sorted;
         if !allow.discard_changes {
             if !changes.is_empty() {
-                return Ok(RemovalPlan::Dirty { workspace, changes });
+                return Ok(dirty(workspace, changes, uncounted_submodule));
             }
             if !ignored.is_empty() {
                 return Ok(RemovalPlan::IgnoredFiles {
@@ -340,12 +353,20 @@ impl<B: Backend> Workspaces<B> {
             self.untracked_repositories(workspace, checkout, &found, &set, &concealed)?;
         inside.repositories = held;
         inside.unread = std::mem::take(&mut concealed.unread);
-        inside.unread.extend(unread);
+        // Both readings name a folder of a submodule whose `.git` is no repository.
+        let twice = |one: &Unread| inside.unread.iter().any(|named| named.stands_for(one));
+        let new: Vec<_> = unread.into_iter().filter(|one| !twice(one)).collect();
+        inside.unread.extend(new);
         inside.apart = if allow.discard_changes {
             apart_of(concealed)
         } else {
             let (unseen, apart) = sort_concealed(checkout, &set, concealed);
             sorted.add_unseen(unseen);
+            // The changes of such a submodule go with the checkout too.
+            for one in inside.unread.iter().filter(|one| one.hides_changes()) {
+                sorted.changes.push(format!("{}: {one}", checkout.name));
+                sorted.uncounted_submodule = true;
+            }
             apart
         };
         self.warn_of_commits(checkout, allow, &inside, sorted)?;

@@ -2,18 +2,18 @@
 
 use std::path::Path;
 
-use crate::backend::Concealed;
+use crate::backend::{Concealed, SubmoduleWork};
 use crate::disposable::DisposableSet;
 
 /// Returns the work of each submodule in `found`, of the checkout at
-/// `checkout`, as the submodule's path and the work, one item for each.
+/// `checkout`, as the submodule and the work, one item for each.
 /// An ignored path that the built-in disposable set names is a build's
 /// output and does not count, unless it holds what a build does not make,
 /// such as a repository.
-pub(in crate::archive) fn submodule_items(
+pub(in crate::archive) fn submodule_items<'a>(
     checkout: &Path,
-    found: &Concealed,
-) -> Vec<(String, String)> {
+    found: &'a Concealed,
+) -> Vec<(&'a SubmoduleWork, String)> {
     let disposable = DisposableSet::built_in();
     let mut items = Vec::new();
     for work in found.submodules.iter().chain(&found.orphaned) {
@@ -22,13 +22,8 @@ pub(in crate::archive) fn submodule_items(
         let ignored = work.changes.ignored.iter().filter(|path| {
             disposable.source(path).is_none() || crate::disk::keep_reason(&root, path).is_some()
         });
-        items.extend(
-            lists
-                .into_iter()
-                .flatten()
-                .chain(ignored)
-                .map(|item| (work.path.clone(), item.clone())),
-        );
+        let all = lists.into_iter().flatten().chain(ignored);
+        items.extend(all.map(|item| (work, item.clone())));
     }
     items
 }

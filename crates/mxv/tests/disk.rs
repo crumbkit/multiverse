@@ -11,6 +11,8 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "disk/submodule.rs"]
+mod submodule;
 #[path = "support/git.rs"]
 mod support;
 

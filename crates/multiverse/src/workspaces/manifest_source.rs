@@ -34,7 +34,7 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<FoundTemplate, Error> {
         match self.found(repo)? {
             Found::Repository(repository) => {
-                let url = self.backend.origin_url(&repository.root)?;
+                let url = self.source_origin(&repository.root)?;
                 crate::template::find(templates, url.url(), &repository.root, root)
             }
             Found::Origin { address, .. } => {
