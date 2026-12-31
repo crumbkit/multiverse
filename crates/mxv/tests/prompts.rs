@@ -981,8 +981,15 @@ fn the_question_of_archive_counts_a_repository_with_commits_and_one_that_git_can
     git(&broken, &["init", "--quiet"]);
     fs::rename(broken.join(".git/HEAD"), broken.join(".git/HEAD.aside")).unwrap();
 
+    let (_, refusal) = setup.piped(&["archive", "-w", "triage"]);
     let question = setup.question(&["archive", "-w", "triage", "--force"]);
 
+    let message = refusal["message"].as_str().unwrap();
+    let held = format!(
+        "\"app\": the repository \"nested/\", which git does not track, holds 1 commit that no remote of it holds: \"{} in refs/heads/main\". ",
+        &commit[..12]
+    );
+    assert!(message.contains(&held), "{refusal}");
     let (_, group) = question.split_once("\nDeletes for good\n").unwrap();
     let (group, _) = group.split_once("\n\n").unwrap();
     for part in [

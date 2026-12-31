@@ -57,9 +57,16 @@ impl Drop for Scratch {
 /// Returns the first [`MOST_NAMED`] of `files`, or of other items, in quotation
 /// marks, and how many more there are.
 pub(crate) fn named(files: &[String]) -> String {
-    let shown: Vec<String> = files.iter().take(MOST_NAMED).map(in_quotes).collect();
+    let quoted: Vec<String> = files.iter().map(in_quotes).collect();
+    first_few(&quoted)
+}
+
+/// Returns the first [`MOST_NAMED`] of `items` as they are, and how many more
+/// there are.
+pub(crate) fn first_few(items: &[String]) -> String {
+    let shown: Vec<&str> = items.iter().take(MOST_NAMED).map(String::as_str).collect();
     let shown = shown.join(", ");
-    match files.len().saturating_sub(MOST_NAMED) {
+    match items.len().saturating_sub(MOST_NAMED) {
         0 => shown,
         more => format!("{shown} and {more} more"),
     }

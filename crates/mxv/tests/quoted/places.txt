@@ -24,6 +24,7 @@ multiverse/src/archive/admit/plan.rs | value | 1 | planned.checkout.name
 multiverse/src/archive/admit/refusal.rs | item | 2 | at
 multiverse/src/archive/admit/refusal.rs | number | 1 | bytes
 multiverse/src/archive/admit/refusal.rs | item | 1 | entry
+multiverse/src/archive/admit/refusal.rs | item | 1 | first_few(held)
 multiverse/src/archive/admit/refusal.rs | words | 2 | flag
 multiverse/src/archive/admit/refusal.rs | number | 1 | most
 multiverse/src/archive/admit/refusal.rs | item | 7 | path
@@ -32,7 +33,6 @@ multiverse/src/archive/admit/refusal.rs | item | 1 | submodule
 multiverse/src/archive/admit/refusal.rs | words | 2 | what
 multiverse/src/archive/admit/refusal.rs | item | 1 | work
 multiverse/src/archive/admit/refusal.rs | words | 1 | if number == 1 { "commit" } else { "commits" }
-multiverse/src/archive/admit/refusal.rs | words | 1 | named(held)
 multiverse/src/archive/admit/refusal.rs | number | 1 | number
 multiverse/src/archive/admit/refusal.rs | item | 1 | repository.path
 multiverse/src/archive/admit/refusal.rs | words | 1 | unread

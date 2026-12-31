@@ -2417,6 +2417,10 @@ fn a_repository_that_git_cannot_read_refuses_the_archive_and_is_named() {
         text.contains("a repository that git does not track and cannot read, \"nested\""),
         "{text}"
     );
+    assert!(
+        !text.contains("nested/.git/"),
+        "its own line stands for the files of its git directory: {text}"
+    );
     assert!(setup.checkout().join("nested/work.txt").is_file());
 }
 

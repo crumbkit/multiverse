@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::archive::admit::submodule_items;
-use crate::archive::named;
+use crate::archive::first_few;
 use crate::archive::{Archive, UnusableReason};
 use crate::backend::{Concealed, Operation, Repositories, Unread};
 
@@ -139,7 +139,7 @@ impl fmt::Display for Unkept {
                         formatter,
                         ", holds {number} {} that no remote of it holds: {}",
                         if number == 1 { "commit" } else { "commits" },
-                        named(held)
+                        first_few(held)
                     ),
                 }
             }
@@ -286,6 +286,15 @@ impl Unkeepable {
             }
         }
         for unread in &found.unread {
+            if let Unread::Repository(path) = unread {
+                // The repository's own line stands for the files of its git
+                // directory.
+                let git_dir = format!("{path}/.git/");
+                self.items.retain(|item| {
+                    item.folder != folder
+                        || !matches!(&item.kind, UnkeptKind::Unlisted { path } if path.starts_with(&git_dir))
+                });
+            }
             self.push(folder, checkout, UnkeptKind::Unread(unread.clone()));
         }
     }
