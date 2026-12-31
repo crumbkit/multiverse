@@ -19,10 +19,11 @@ pub enum Held {
     /// recorded as local, those of `HEAD`, and those that no reference of the
     /// workspace reached.
     Commits(usize),
-    /// This many commits of `HEAD` that `origin` held when the workspace was
-    /// archived, and that the mirror's last fetch of `origin` did not find.
-    /// Either the mirror has not fetched since the push, or `origin` has lost
-    /// them, so the archive can hold the last copy.
+    /// This many commits of `HEAD` that the mirror lacks, and that the clone's
+    /// references named as held by `origin` when the workspace was archived.
+    /// The mirror may not have fetched them yet, `origin` may have lost them,
+    /// or a push to another URL set those references, so the archive can hold
+    /// the last copy.
     PushedCommits(usize),
     /// Uncommitted work.
     UncommittedWork,
@@ -49,7 +50,7 @@ pub enum Held {
 struct Counts {
     /// The commits, without those of `pushed`.
     commits: usize,
-    /// The commits that `origin` held on the day of the archive.
+    /// The commits of [`Held::PushedCommits`].
     pushed: usize,
     /// Whether a checkout had uncommitted work.
     uncommitted: bool,
@@ -174,16 +175,21 @@ fn count<B: KnowsOrigin>(
             .max(unheld.len())
             .max(local_only.len());
         // The two counts add up to `all`, so the split changes no decision.
+        // The split itself is an estimate: a pushed commit below a detached
+        // one counts as local, and so can one side of a merge. The mirror can
+        // change between the two counts, so the second one counts at most
+        // `all`, and each commit of `local_only` stays local.
         // A push from a worktree updates the references that answer for
         // `origin`, so they lack a pushed commit only once `origin` lost it.
         let pushed = match holder {
             RefHolder::Mirror(_) => backend
                 .count_unheld(holder, std::slice::from_ref(commit))?
+                .min(all)
                 .saturating_sub(local_only.len()),
             RefHolder::Repository(_) => 0,
         };
         counts.commits += all.saturating_sub(pushed);
-        counts.pushed += pushed.min(all);
+        counts.pushed += pushed;
     }
     counts.uncommitted |= wip.is_some();
     counts.stashes += stashes.len();
