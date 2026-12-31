@@ -122,8 +122,9 @@ impl fmt::Display for SourceFailure {
 
 impl std::error::Error for SourceFailure {}
 
-/// A repository that [`check`] accepted. Each reading runs where the check decided, so
-/// it is of this repository whatever is in the folder by then.
+/// A repository that [`check`] accepted. A submodule or a linked worktree is read
+/// through the git directory that the check found. For a checkout, and for a repository
+/// outside every checkout, git finds the git directory from `root` at each reading.
 #[derive(Debug)]
 pub(crate) struct Judged {
     /// Its top directory, without symbolic links.
