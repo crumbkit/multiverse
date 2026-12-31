@@ -28,6 +28,7 @@ enum Cause {
     DiskFull,
     Locked,
     SharedNames,
+    Moved,
     UnknownHost,
     TimedOut,
     Unreachable,
@@ -43,13 +44,16 @@ enum Cause {
 /// The words, in lower case, by which [`Cause::of`] knows each cause. The
 /// first row that the text holds decides. Each is more than one word, so a
 /// word of a host or a path does not name a cause.
-const CAUSES: [(Cause, &[&str]); 12] = [
+const CAUSES: [(Cause, &[&str]); 13] = [
     (Cause::DiskFull, &["no space left on device"]),
     (Cause::Locked, &[".lock': file exists"]),
     (
         Cause::SharedNames,
         &["references that only differ in casing"],
     ),
+    // git writes "cannot lock ref '<name>': is at <commit> but expected
+    // <commit>".
+    (Cause::Moved, &["but expected"]),
     (
         Cause::UnknownHost,
         &[
@@ -157,6 +161,7 @@ impl Cause {
                 Self::DiskFull
                 | Self::Locked
                 | Self::SharedNames
+                | Self::Moved
                 | Self::Address
                 | Self::Certificate
                 | Self::SignIn
@@ -171,6 +176,9 @@ impl Cause {
             Self::Locked => "git found a lock file held by another git command or left behind; when `pgrep -l git` lists no other git command, remove the file ending in .lock below the directory that the error names".to_owned(),
             Self::SharedNames => format!(
                 "{origin} has branches or tags whose names differ only in letter case, and the file system of the mirror ignores case, so git cannot store both; rename or delete one of them at the origin"
+            ),
+            Self::Moved => format!(
+                "git found its copy of a branch of {origin} at another commit than it expected; either another git command fetched at the same time, and the next fetch works, or two branches of {origin} have names that differ only in letter case, which the file system of this repository cannot keep apart"
             ),
             Self::UnknownHost => format!("git could not find {origin} by its name"),
             Self::TimedOut => format!("{origin} did not answer before git or ssh timed out"),
@@ -268,7 +276,14 @@ impl Failed {
     pub(super) const fn can_be_about_names(&self) -> bool {
         self.signal.is_none()
             && self.refusal.is_none()
-            && matches!(self.cause, Cause::Locked | Cause::Unknown)
+            && matches!(self.cause, Cause::Locked | Cause::Moved | Cause::Unknown)
+    }
+
+    /// Reports whether git reached the origin and then found that a
+    /// reference had moved since it read it, as when another git command
+    /// fetches in the same repository at the same time.
+    pub(super) const fn found_a_moved_reference(&self) -> bool {
+        self.signal.is_none() && matches!(self.cause, Cause::Moved)
     }
 
     /// Returns the failure, with `proxy` as the proxy that git's settings

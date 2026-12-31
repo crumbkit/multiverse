@@ -243,7 +243,7 @@ multiverse/src/git/concealed/unseen.rs | value | 1 | folder
 multiverse/src/git/concealed/unseen.rs | value | 3 | prefix
 multiverse/src/git/contact.rs | name | 1 | host
 multiverse/src/git/contact.rs | words | 3 | named
-multiverse/src/git/contact.rs | name | 16 | origin
+multiverse/src/git/contact.rs | name | 18 | origin
 multiverse/src/git/contact.rs | name | 1 | port
 multiverse/src/git/contact.rs | number | 1 | signal
 multiverse/src/git/detached.rs | value | 1 | oldest.saturating_sub(COPY_MARGIN).max(0)

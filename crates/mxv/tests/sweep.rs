@@ -9,6 +9,8 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "sweep/at_the_same_time.rs"]
+mod at_the_same_time;
 #[path = "sweep/changed_meanwhile.rs"]
 mod changed_meanwhile;
 #[path = "support/grants.rs"]
