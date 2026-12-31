@@ -859,7 +859,7 @@
           "minimum": 0
         },
         "stray_commits": {
-          "description": "The number of commits that the checkout's `HEAD` holds and no branch\nholds, such as commits on a detached `HEAD`, which\n`--delete-unmerged` allowed the removal to delete.",
+          "description": "The number of commits that only the checkout holds, which\n`--delete-unmerged` allowed the removal to delete: commits on a\nworktree's detached `HEAD` that no branch holds, commits of a\nworktree's submodules that no remote branch holds, and commits of a\nclone or its submodules that no remote branch holds.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
