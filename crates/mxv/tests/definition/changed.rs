@@ -28,7 +28,7 @@ fn changed_before_each(
     write_text(&programs.join("git"), &script);
     let mode = fs::Permissions::from_mode(0o755);
     fs::set_permissions(programs.join("git"), mode).unwrap();
-    let done = root.join("count.done");
+    let began = root.join("count.began");
     let mut printed = Vec::new();
     loop {
         write_text(&count, "");
@@ -44,13 +44,15 @@ fn changed_before_each(
             !root.join("ran").exists(),
             "{command:?} read the other repository after a change before its git command {at}: {text}"
         );
-        if !done.exists() {
+        if !began.exists() {
             printed.push(text);
             return printed;
         }
-        fs::remove_dir(&done).unwrap();
-        fs::remove_dir(root.join("count.began")).unwrap();
-        let _ = fs::remove_dir(root.join("count.after"));
+        fs::remove_dir(&began).unwrap();
+        // A change that ends the git command leaves no `count.done`.
+        for left in ["count.done", "count.after"] {
+            let _ = fs::remove_dir(root.join(left));
+        }
         restore();
         printed.push(text);
     }
