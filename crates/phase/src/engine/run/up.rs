@@ -21,6 +21,7 @@
 //! never tried to start, and removes the record when nothing in it may run.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use crate::clock::{POLL_INTERVAL, now, pause};
 use crate::engine::run::app_start::AppStart;
@@ -28,6 +29,7 @@ use crate::engine::run::order::Chosen;
 use crate::engine::run::ports::listen;
 use crate::engine::run::starting::AppStep;
 use crate::engine::run::{Op, StopsByApp};
+use crate::engine::wait_notice::Notices;
 use crate::error::{NotRunnable, PhaseError};
 use crate::name::AppName;
 use crate::plan::{AppPlan, Plan, RunnerKind};
@@ -180,8 +182,8 @@ impl<'e> Op<'e, '_> {
     }
 
     /// Starts the app at position `at` of `apps`, or goes on with its start,
-    /// and leaves the time that a launch took out of the ready timeouts of
-    /// the other apps.
+    /// and leaves the time that a launch or the host program's notice took
+    /// out of the ready timeouts of the other apps.
     ///
     /// # Errors
     ///
@@ -196,6 +198,8 @@ impl<'e> Op<'e, '_> {
             return Ok(Turn::Unready);
         };
         let before = now();
+        let notices = self.engine.settings.wait_notice;
+        let told_before = notices.map_or(Duration::ZERO, Notices::took);
         let mut only_looked = false;
         let step = match stage {
             Stage::Waits => {
@@ -256,8 +260,13 @@ impl<'e> Op<'e, '_> {
                 return Err(self.abort(error));
             }
         };
-        if !only_looked {
-            let took = now() - before;
+        let took = if only_looked {
+            let told = notices.map_or(Duration::ZERO, Notices::took);
+            told.saturating_sub(told_before)
+        } else {
+            now() - before
+        };
+        if !took.is_zero() {
             for (other, app) in apps.iter_mut().enumerate() {
                 if let Stage::Starting(starting) = &mut app.stage
                     && other != at

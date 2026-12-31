@@ -129,17 +129,19 @@ impl Op<'_, '_> {
 
     /// Looks once at `waiting`, and returns the step that ends its wait, or
     /// `None` while it goes on. A wait that goes on and has taken long gives
-    /// the host program's notice.
+    /// the host program's notice, and leaves the time that it took out of the
+    /// ready timeout.
     pub(super) fn look(&self, waiting: &mut Waiting<'_>) -> Option<Step> {
         let step = self.ended(waiting);
         if step.is_none() {
             let waited = now() - waiting.began;
-            waiting.told.tell(
+            let told_for = waiting.told.tell(
                 self.engine.settings.wait_notice,
                 waited,
                 &waiting.app.name,
                 waiting.process,
             );
+            waiting.put_off(told_for);
         }
         step
     }

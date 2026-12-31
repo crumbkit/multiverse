@@ -49,7 +49,7 @@ use crate::engine::container::names::ContainerId;
 use crate::engine::container::runner::logs::DockerLogs;
 use crate::engine::container::runner::watch::Watcher;
 use crate::engine::probe::{Check, Goal, LogWatch, Outcome, Wait};
-use crate::engine::wait_notice::{Told, WaitNotice};
+use crate::engine::wait_notice::{Notices, Told};
 use crate::name::{PortName, ProcessName};
 use crate::plan::probe::{HttpStatus, LogPattern, Probe, ProbeCheck};
 use crate::plan::{AppPlan, ProcessPlan};
@@ -153,10 +153,14 @@ impl<'a> Waiting<'a> {
         self.began += time;
     }
 
-    /// Gives `notice` once this wait, which goes on, has taken long.
-    pub(super) fn tell(&mut self, notice: Option<&WaitNotice>) {
-        self.told
-            .tell(notice, now() - self.began, &self.app.name, self.process);
+    /// Gives the notice of `notices` once this wait, which goes on, has taken
+    /// long, and leaves the time that it took out of the ready timeout.
+    pub(super) fn tell(&mut self, notices: Option<&Notices>) {
+        let waited = now() - self.began;
+        let told_for = self
+            .told
+            .tell(notices, waited, &self.app.name, self.process);
+        self.put_off(told_for);
     }
 
     /// Looks once at the container, as the module docs say, and returns how

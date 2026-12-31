@@ -277,7 +277,9 @@ impl Runs {
     /// each unit that it has waited for longer than `after`, and still waits
     /// for. `tell` receives the unit, which can be one of mxv's own apps, what
     /// `up` waits for, and how long it waits for that unit in all. A unit that
-    /// no readiness check tells of gives no call.
+    /// no readiness check tells of gives no call, and neither does one that `up`
+    /// waits for no longer than `after` in all. `tell` must not panic, and the
+    /// time that it takes does not count towards the limit of any unit.
     #[must_use]
     pub const fn with_wait_notice(
         mut self,

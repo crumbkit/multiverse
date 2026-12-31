@@ -11,7 +11,7 @@ use crate::cancel::Cancel;
 use crate::clock::{now, skip};
 use crate::engine::container::names::ContainerId;
 use crate::engine::container::runner::watch::{Seen, Watcher};
-use crate::engine::wait_notice::WaitNotice;
+use crate::engine::wait_notice::{Notices, WaitNotice};
 use crate::plan::probe::{Probe, ProbeCheck};
 use crate::plan::{AppPlan, ProcessPlan, RunnerKind};
 use crate::report::StartProblem;
@@ -114,22 +114,37 @@ fn a_wait_that_goes_on_tells_once_of_the_time_it_took_without_the_time_it_was_pu
     let app = app(Some(Probe::new(ProbeCheck::tcp("db".parse().unwrap()))));
     let mut wait = waiting(&app, || Seen::Running);
     let (sender, receiver) = mpsc::channel();
-    let notice = WaitNotice::new(WAIT / 2, move |wait| {
+    let notices = Notices::new(WaitNotice::new(WAIT / 2, move |wait| {
         sender
             .send((wait.app.to_string(), wait.process.to_string(), wait.limit))
             .unwrap();
-    });
+    }));
 
     skip(WAIT * 10);
     wait.put_off(WAIT * 10);
-    wait.tell(Some(&notice));
+    wait.tell(Some(&notices));
     assert!(receiver.try_recv().is_err());
 
     skip(WAIT);
-    wait.tell(Some(&notice));
-    wait.tell(Some(&notice));
+    wait.tell(Some(&notices));
+    wait.tell(Some(&notices));
     assert_eq!(
         receiver.try_iter().collect::<Vec<_>>(),
         [("db".to_owned(), "server".to_owned(), WAIT * 2)]
     );
+}
+
+#[test]
+fn the_time_that_a_notice_took_does_not_count_towards_the_ready_timeout() {
+    let app = app(Some(Probe::new(ProbeCheck::tcp("db".parse().unwrap()))));
+    let mut wait = waiting(&app, || Seen::Running);
+    let notices = Notices::new(WaitNotice::new(WAIT / 2, |_| skip(WAIT * 10)));
+    let cancel = Cancel::new();
+
+    skip(WAIT);
+    assert!(wait.look(&cancel).is_none());
+    wait.tell(Some(&notices));
+
+    assert!(notices.took() >= WAIT * 10);
+    assert!(wait.look(&cancel).is_none());
 }

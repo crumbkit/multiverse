@@ -32,7 +32,7 @@ use crate::cancel::Cancel;
 use crate::engine::containers::ContainerRunner;
 use crate::engine::host::HostRunner;
 use crate::engine::keeper::KeeperCommand;
-use crate::engine::wait_notice::WaitNotice;
+use crate::engine::wait_notice::Notices;
 use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
@@ -94,7 +94,7 @@ pub(crate) struct Settings<'a> {
     pub(crate) protected: &'a [PathBuf],
     /// What phase tells of a long wait, or `None` when the host named
     /// nothing.
-    pub(crate) wait_notice: Option<&'a WaitNotice>,
+    pub(crate) wait_notice: Option<&'a Notices>,
 }
 
 /// The engine of one operation: its settings and what it reaches the

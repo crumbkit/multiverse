@@ -29,8 +29,8 @@ pub(super) fn tell_of_long_waits(output: &Run, context: &mut Context) {
 }
 
 /// Returns the line that says that mxv waits for `unit` until `waited`, for at
-/// most `limit`. The limit is more than [`LONG`], because a shorter one ends the
-/// wait before the line comes.
+/// most `limit`. The limit is more than [`LONG`], because phase gives no notice
+/// for a shorter one.
 fn sentence(unit: &str, waited: &Waited, limit: Duration) -> String {
     let until = match waited {
         Waited::Port { number, .. } => format!("accept connections on port {number}"),

@@ -1719,25 +1719,27 @@ fn a_failed_start_names_the_units_that_did_not_start_and_what_runs() {
     );
 }
 
-/// Returns a manifest whose `api` accepts connections after 4 seconds, whose
-/// `worker` writes its ready line after 4 seconds, whose `migrate` exits after
-/// as long, and whose `quick` nothing checks. No unit depends on another.
+/// Returns a manifest whose `api` accepts connections after 8 seconds, whose
+/// `worker` writes its ready line after 8 seconds, whose `migrate` exits after
+/// as long, and whose `quick` nothing checks. No unit depends on another. The
+/// time in which phase launches one unit does not count towards the wait for
+/// another, so the 8 seconds leave a slow machine 5 seconds for the launches.
 fn slow_units() -> String {
     format!(
         r#"ports = ["http"]
 
 [processes.api]
-argv = ["sh", "-c", "sleep 4; exec {listen}"]
+argv = ["sh", "-c", "sleep 8; exec {listen}"]
 ports = {{ PORT = "http" }}
 listen = "http"
 ready = {{ timeout_seconds = 40 }}
 
 [processes.worker]
-argv = ["sh", "-c", "sleep 4; echo ready; exec sleep 60"]
+argv = ["sh", "-c", "sleep 8; echo ready; exec sleep 60"]
 ready = {{ log = "^ready$", timeout_seconds = 50 }}
 
 [processes.migrate]
-argv = ["sleep", "4"]
+argv = ["sleep", "8"]
 oneshot = true
 
 [processes.quick]

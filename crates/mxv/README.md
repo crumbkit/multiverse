@@ -2237,12 +2237,17 @@ each unit that they have waited for longer than 3 seconds:
 mxv waits up to 60 seconds for api to accept connections on port 22157.
 ```
 
-The number of seconds is the limit of that unit's readiness check, its
-`timeout_seconds`. For a unit whose `ready` table has a `log` pattern the line
-ends with `to write the log line that says it is ready`, for a `oneshot` with `to
-finish`, and for the server of a service with `to be ready`. A unit without a
-readiness check gets no line. mxv prints none with `--json`, and none when
-standard error is a pipe or a file.
+The number of seconds is the longest that mxv waits for that unit: the
+`timeout_seconds` of its readiness check, 60 seconds for a `oneshot`, 180 seconds
+for the server of a service, and 120 seconds for `mxv-provision`. Time in which
+mxv could not look at the unit, as while it started another one, does not count
+towards the limit or towards the 3 seconds.
+
+For a unit whose `ready` table has a `log` pattern the line ends with `to write
+the log line that says it is ready`, for a `oneshot` with `to finish`, and for the
+server of a service with `to be ready`. A unit without a readiness check gets no
+line, and neither does one whose limit is 3 seconds or less. mxv prints none with
+`--json`, and none when standard error is a pipe or a file.
 
 #### What a failed start says
 

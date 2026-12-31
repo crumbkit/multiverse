@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::engine::container::{ComposeRunner, LabelPrefix};
 use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Engine, Settings};
-use crate::engine::wait_notice::WaitNotice;
+use crate::engine::wait_notice::{Notices, WaitNotice};
 use crate::name::WorkspaceId;
 use crate::record::process::System;
 use crate::record::store::RunStore;
@@ -268,7 +268,7 @@ impl Phase {
             self.labels.clone(),
         )
         .with_docker_environment(self.docker_environment.clone())
-        .with_wait_notice(self.wait_notice.clone());
+        .with_wait_notice(self.wait_notice.clone().map(Notices::new));
         #[cfg(test)]
         let runner = match &self.volume_helper_image {
             Some(image) => runner.with_helper_image(image.clone()),
@@ -289,7 +289,7 @@ impl Phase {
                 keeper: self.keeper.as_ref(),
                 inherited: &self.inherited,
                 protected: &self.protected,
-                wait_notice: self.wait_notice.as_ref(),
+                wait_notice: containers.wait_notice(),
             },
             host: &System,
             containers,
