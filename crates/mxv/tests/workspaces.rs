@@ -1950,11 +1950,19 @@ fn legacy_worktree_record_is_refused_safely_without_touching_files() {
     ] {
         let (exit, document) = setup.json(args);
         assert_eq!(exit, 1, "{args:?}: {document}");
-        assert_eq!(document["code"], "mxv::record::corrupt", "{document}");
-        let message = document["message"].as_str().unwrap_or("");
-        assert!(message.contains("legacy worktree workspace"), "{document}");
+        let failure = if document["failures"].is_array() {
+            &document["failures"][0]
+        } else {
+            &document
+        };
+        assert_eq!(failure["code"], "mxv::record::corrupt", "{document}");
+        let cause = failure["cause"].as_str().unwrap_or("");
         assert!(
-            message.contains(&workspace.join("app").display().to_string()),
+            cause.contains("legacy git worktree workspaces are no longer supported"),
+            "{document}"
+        );
+        assert!(
+            cause.contains(&workspace.join("app").display().to_string()),
             "{document}"
         );
         assert!(workspace.join("app").exists(), "{args:?}");
