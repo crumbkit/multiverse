@@ -122,7 +122,6 @@ fn the_fingerprint_reveals_neither_the_secret_nor_a_password_and_changes_with_th
 fn service_data_names_only_the_database_servers_whose_data_it_holds() {
     let (_dir, data) = data();
     data.ensure_redis().unwrap();
-    data.ensure_aws().unwrap();
     assert_eq!(data.database_servers(), None);
     fs::create_dir_all(data.mysql()).unwrap();
     assert_eq!(data.database_servers(), Some("MySQL"));
@@ -130,39 +129,4 @@ fn service_data_names_only_the_database_servers_whose_data_it_holds() {
     assert_eq!(data.database_servers(), Some("PostgreSQL and MySQL"));
     fs::remove_dir(data.mysql()).unwrap();
     assert_eq!(data.database_servers(), Some("PostgreSQL"));
-}
-
-#[test]
-fn floci_gets_private_state_and_temporary_directories_inside_the_service_data() {
-    let (_dir, data) = data();
-    assert!(!data.aws().exists());
-    let made = data.ensure_aws().unwrap();
-    assert_eq!(made, data.dir().join("aws"));
-    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(data.dir()), 0o700);
-    assert_eq!(mode(&made), 0o700);
-    assert_eq!(mode(&made.join("tmp")), 0o700);
-    assert_eq!(mode(&made.join("state")), 0o700);
-    assert_eq!(data.ensure_aws().unwrap(), made);
-}
-
-#[test]
-fn a_symbolic_link_in_place_of_a_folder_of_floci_is_refused_and_its_target_keeps_its_mode() {
-    let (_dir, data) = data();
-    let made = data.ensure_aws().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let mode = || fs::metadata(other.path()).unwrap().permissions().mode() & 0o777;
-    fs::set_permissions(other.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    for place in [made.join("state"), made.join("tmp"), made.clone()] {
-        fs::remove_dir_all(&place).unwrap();
-        std::os::unix::fs::symlink(other.path(), &place).unwrap();
-        let error = data.ensure_aws().unwrap_err();
-        assert!(
-            matches!(&error, crate::error::Error::Unwritable { path, .. } if *path == place),
-            "{error:?}"
-        );
-        assert_eq!(mode(), 0o755);
-        fs::remove_file(&place).unwrap();
-        fs::create_dir(&place).unwrap();
-    }
 }

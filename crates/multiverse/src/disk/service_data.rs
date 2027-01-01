@@ -13,9 +13,6 @@
 //!   can write no file there: a client's `SAVE` or `BGSAVE` fails, no
 //!   snapshot lands in the checkout, and none is loaded when Redis starts
 //!   again, which therefore starts empty.
-//! - `aws/` is the folder in which `mxv-aws` starts Floci, mode 0700, with
-//!   Floci's `state/` and `tmp/`. `up` makes it only when a `floci-aws` is
-//!   on PATH. Floci keeps its resources in memory and not in this folder.
 //!
 //! The directory survives `mxv down`, archive and restore, because it is
 //! keyed by the workspace's stable id. `mxv remove` and the deletion of an
@@ -46,17 +43,6 @@ const POSTGRES_DIR: &str = "postgres";
 
 /// The working directory of `mxv-redis`.
 const REDIS_DIR: &str = "redis";
-
-/// The directory of the service data that holds Floci's state directory
-/// and temporary directory in `mxv-aws`.
-const AWS_DIR: &str = "aws";
-
-/// The temporary directory of Floci, inside [`AWS_DIR`].
-pub(crate) const AWS_TMP_DIR: &str = "tmp";
-
-/// The directory, inside [`AWS_DIR`], where Floci writes every file of
-/// its state, which `FLOCI_STORAGE_PERSISTENT_PATH` names.
-pub(crate) const AWS_STATE_DIR: &str = "state";
 
 /// The directory that `initdb` writes before it is renamed to
 /// [`POSTGRES_DIR`].
@@ -146,7 +132,7 @@ impl ServiceData {
 
     /// Returns the servers whose databases a question names: `PostgreSQL`,
     /// `MySQL`, or `PostgreSQL and MySQL`, or `None` when the service data
-    /// holds the data of neither, such as that of Redis or Floci alone.
+    /// holds the data of neither, such as that of Redis alone.
     #[must_use]
     pub fn database_servers(&self) -> Option<&'static str> {
         Self::servers_named(self.holds_postgres(), self.holds_mysql())
@@ -190,38 +176,6 @@ impl ServiceData {
                 source,
             },
         )?;
-        Ok(dir)
-    }
-
-    /// Returns the directory of Floci in `mxv-aws`, which holds its state
-    /// directory and its temporary directory.
-    #[must_use]
-    pub fn aws(&self) -> PathBuf {
-        self.dir.join(AWS_DIR)
-    }
-
-    /// Creates the directory of Floci in `mxv-aws`, with its state
-    /// directory `state` and its temporary directory `tmp` inside, each
-    /// with the mode 0700, inside the service data's directory, which gets
-    /// the mode 0700.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Unwritable`] when a directory cannot be created or
-    /// its mode cannot be set, or when a symbolic link stands in the place of
-    /// one of the three, so that no other folder's mode changes.
-    pub fn ensure_aws(&self) -> Result<PathBuf, Error> {
-        store::private_dir(&self.dir)?;
-        let dir = self.aws();
-        for made in [dir.clone(), dir.join(AWS_TMP_DIR), dir.join(AWS_STATE_DIR)] {
-            if made.is_symlink() {
-                return Err(Error::Unwritable {
-                    path: made,
-                    source: std::io::Error::other("a symbolic link stands in its place"),
-                });
-            }
-            store::private_dir(&made)?;
-        }
         Ok(dir)
     }
 

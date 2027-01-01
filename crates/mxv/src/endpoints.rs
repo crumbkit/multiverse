@@ -23,7 +23,7 @@ use serde::Serialize;
 use crate::environment::Environment;
 use crate::rows::ProcessRow;
 
-/// The path of the outbox of Floci's and Rustack's ses, below the `mxv-aws` endpoint.
+/// The path of the outbox of Rustack's ses, below the `mxv-aws` endpoint.
 const SES_OUTBOX: &str = "/_aws/ses";
 
 /// One unit of a workspace, as `mxv status` prints it.

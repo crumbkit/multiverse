@@ -1,12 +1,10 @@
 //! End-to-end tests of a manifest's local AWS services: `up` starts
-//! `mxv-aws`, which runs the host's `floci-aws`, or its `rustack` without one,
-//! for DynamoDB, S3, SQS, KMS, SES and STS on one port, provisions the declared
-//! resources, and gives a process that needs the services the AWS SDKs'
-//! variables. No test needs Docker. A test that holds for either server
-//! uses Floci when the test runner's PATH holds it, and a test of Rustack's
-//! own behaviour uses Rustack. Each skips with a line that says so when the
-//! PATH holds no server, unless `MXV_REQUIRE_HOST_BINARIES` is set, as CI
-//! sets it after it installs the servers.
+//! `mxv-aws`, which runs the host's `rustack` for DynamoDB, S3, SQS, KMS,
+//! SES and STS on one port, provisions the declared resources, and gives a
+//! process that needs the services the AWS SDKs' variables. No test needs
+//! Docker. Each skips with a line that says so when the PATH holds no
+//! `rustack`, unless `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it
+//! after it installs the server.
 
 #![cfg(test)]
 #![expect(
@@ -35,7 +33,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::aws_workspace::{
-    Setup, assumes_declared_role, aws_directory, curl, row, rustack_directory, toml_string, write,
+    Setup, assumes_declared_role, aws_directory, curl, row, toml_string, write,
 };
 
 /// Returns the `ETag` of the object at `url`, as `HEAD` answers it.
@@ -404,7 +402,7 @@ fn a_created_queue_url_carries_the_workspace_port() {
 
 #[test]
 fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
-    let Some(server) = rustack_directory("an_ses_service_accepts_a_verify_request") else {
+    let Some(server) = aws_directory("an_ses_service_accepts_a_verify_request") else {
         return;
     };
     let setup = Setup::new(
@@ -446,15 +444,8 @@ fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
     assert_eq!(messages[0]["source"], "sender@example.test", "{body}");
 }
 
-/// The commands that create the role of [`ASSUME`] on Floci, which gives a
-/// session only for a role that exists. Rustack gives one for any role and
-/// serves no IAM here. `floci.rs` tests Floci's refusal.
-const CREATE_ROLE: &str = r#"set -e
-curl -sSf -X POST "$AWS_ENDPOINT_URL_STS" -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/iam/aws4_request, SignedHeaders=host, Signature=0' -H 'Content-Type: application/x-www-form-urlencoded' -d 'Action=CreateRole&Version=2010-05-08&RoleName=mxv-test' --data-urlencode 'AssumeRolePolicyDocument={"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"*"},"Action":["sts:AssumeRole","sts:TagSession"]}]}' > role.xml
-"#;
-
 /// The script of a process that saves its environment and asks STS for a
-/// session with a session tag. The server routes the request by the service
+/// session with a session tag. Rustack routes the request by the service
 /// that its Authorization header names, and checks no signature.
 const ASSUME: &str = r#"set -e
 env | sort > env.txt
@@ -464,17 +455,11 @@ trap 'exit 0' TERM
 sleep 600 & wait"#;
 
 /// Returns a manifest with the s3 service of [`FILES`], an sts service and
-/// the process `assumes`, which needs both, and which first creates its role
-/// when the directory `server` holds Floci.
-fn files_and_tokens(server: &Path) -> String {
-    let role = if server.join("floci-aws").is_file() {
-        CREATE_ROLE
-    } else {
-        ""
-    };
+/// the process `assumes`, which needs both.
+fn files_and_tokens() -> String {
     format!(
         "{FILES}\n[service.tokens]\nkind = \"sts\"\n\n[processes.assumes]\nargv = [\"sh\", \"-c\", {}]\nneeds = [\"files\", \"tokens\"]\nready = {{ log = \"^ready$\", timeout_seconds = 120 }}\n",
-        toml_string(&format!("{role}{ASSUME}"))
+        toml_string(ASSUME)
     )
 }
 
@@ -483,11 +468,7 @@ fn a_process_that_needs_sts_assumes_a_role_with_a_session_tag_at_the_sts_endpoin
     let Some(server) = aws_directory("a_process_that_needs_sts_assumes_a_role") else {
         return;
     };
-    let setup = Setup::new(
-        "mxvtest-services-sts",
-        &files_and_tokens(&server),
-        Some(&server),
-    );
+    let setup = Setup::new("mxvtest-services-sts", &files_and_tokens(), Some(&server));
 
     setup.up();
 
@@ -506,7 +487,7 @@ fn a_process_that_needs_sts_assumes_a_role_with_a_session_tag_at_the_sts_endpoin
 
 #[test]
 fn a_process_assumes_its_declared_role_through_the_arn_that_its_variable_holds() {
-    let Some(rustack) = rustack_directory("a_process_assumes_its_declared_role") else {
+    let Some(rustack) = aws_directory("a_process_assumes_its_declared_role") else {
         return;
     };
     let setup = Setup::new(
@@ -573,7 +554,7 @@ fn an_sts_service_added_to_a_running_workspace_keeps_mxv_aws_and_its_objects() {
     let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
     assert_eq!(status, "200", "{body}");
 
-    setup.write_manifest(&files_and_tokens(&server));
+    setup.write_manifest(&files_and_tokens());
     let document = setup.up();
 
     assert_eq!(row(&document, "assumes")["state"], "running", "{document}");
@@ -587,7 +568,7 @@ fn an_sts_service_added_to_a_running_workspace_keeps_mxv_aws_and_its_objects() {
 /// the README's SES paragraph then changes with it.
 #[test]
 fn an_sesv2_request_to_an_ses_service_fails_at_once_as_not_implemented() {
-    let Some(server) = rustack_directory("an_sesv2_request_to_an_ses_service_fails") else {
+    let Some(server) = aws_directory("an_sesv2_request_to_an_ses_service_fails") else {
         return;
     };
     let setup = Setup::new(
@@ -666,7 +647,7 @@ fn files_of_at_least(dir: &Path, bytes: u64) -> Vec<PathBuf> {
 
 #[test]
 fn an_object_over_512_kib_lives_in_tmpdir_until_down_deletes_it() {
-    let Some(server) = rustack_directory("an_object_over_512_kib_lives_in_tmpdir") else {
+    let Some(server) = aws_directory("an_object_over_512_kib_lives_in_tmpdir") else {
         return;
     };
     let setup = Setup::new("mxvtest-services-spill", FILES, Some(&server));

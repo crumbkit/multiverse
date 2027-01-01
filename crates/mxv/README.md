@@ -2363,7 +2363,7 @@ container that is gone and for a unit that mxv did not run:
 A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS, SES
 and STS as `[service.<name>]` tables. A process that lists a service in `needs`
 starts once the service's backend answers and its tables, buckets, queues and
-keys exist, and on Floci its roles. It receives the variables that the AWS SDKs
+keys exist. It receives the variables that the AWS SDKs
 and CLI read, so it reaches the local backend with no change to its code.
 
 ```toml
@@ -2432,11 +2432,8 @@ role's local ARN, and a deployment reads the same declaration from
 AWS. The real role can have another name and is in another account, so read
 the ARN from the variable and do not build it from the name.
 
-A local role on Floci shows that the app asks for the right role. It does not
-show that the role is allowed to do its work: neither Floci nor Rustack, as mxv
-runs them, checks permissions. A permission that is missing on AWS does not
-fail here. Rustack accepts any role name, so a wrong role does not fail there
-either.
+Rustack accepts any role name and does not check IAM permissions, so a
+wrong role or a permission that is missing on AWS does not fail locally.
 
 Each process or task that needs an AWS service receives these variables,
 and one that needs any service receives its services' `env`.
@@ -2488,109 +2485,20 @@ services, and starts them before any process that needs them.
 
 | App | What it runs |
 | --- | --- |
-| `mxv-aws` | A host process that runs the `floci-aws` on PATH, Floci 2.7.0, or without one the `rustack` on PATH, 0.12.2 or later, for the `dynamodb`, `s3`, `sqs`, `kms`, `ses` and `sts` services. It needs no Docker. It always serves all six, so a kind of the six added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
-| `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key, and on Floci each declared role. It runs once and exits. |
+| `mxv-aws` | A host process that runs the `rustack` on PATH, 0.12.2 or later, for the `dynamodb`, `s3`, `sqs`, `kms`, `ses` and `sts` services. It needs no Docker. It always serves all six, so a kind of the six added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
+| `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key. It runs once and exits. |
 
 A workspace runs one `mxv-aws`, which every AWS service kind shares. Its
 host port is the port `mxv-aws` of the workspace's port ledger, on 127.0.0.1
 only. `mxv show` lists it in `ports`, and the backend keeps it across runs.
 `mxv up` waits up to 180 seconds for each backend to answer, and up to 120
 seconds for `mxv-provision`; a backend or provisioning that takes longer
-fails `up`. `mxv-aws` is ready once `/_floci/health` answers on Floci or
-`/_localstack/health` on Rustack, each well under a second.
-
-##### Floci
-
-When a `floci-aws` is on PATH, `mxv-aws` runs it in place of Rustack. mxv
-runs only Floci 2.7.0, and checks the SHA-256 digest of the `floci-aws` file
-against the four builds that the release's `sha256sums.txt` lists:
-`floci-aws-darwin-arm64`, `floci-aws-darwin-amd64`, `floci-aws-linux-amd64`
-and `floci-aws-linux-arm64`. It never runs `floci-aws` to read a version,
-because the program starts its server when it runs. mxv ignores a program
-named `floci`, which is Floci's command-line client. A `floci-aws` of any
-other build, another version included, fails `up` with
-`mxv::service::binary_too_old` before any unit starts when the command
-needs the service, and the message names Floci 2.7.0 and where to download
-it; mxv then does not fall back to Rustack. A command that does not need
-it leaves `mxv-aws` out with a warning, as for any other service that this
-machine cannot start. mxv downloads nothing. Floci is under the MIT licence.
-
-To install Floci, download the file for your platform from
-<https://github.com/floci-io/floci/releases/tag/2.7.0>, check it against
-that release's `sha256sums.txt`, and put it on PATH as `floci-aws` with its
-execute bit set:
-
-```sh
-curl -fsSLO https://github.com/floci-io/floci/releases/download/2.7.0/floci-aws-darwin-arm64
-curl -fsSLO https://github.com/floci-io/floci/releases/download/2.7.0/sha256sums.txt
-shasum -a 256 --check --ignore-missing sha256sums.txt
-install -m 0755 floci-aws-darwin-arm64 ~/.local/bin/floci-aws
-```
-
-The file is about 325 MB, and `up` reads all of it to check its digest.
-
-`mxv-aws` starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on
-S3, SQS, KMS, SES, IAM with STS, and Route 53. mxv sets Floci's `DOCKER_HOST` to a socket
-that does not exist. It starts Floci in a folder of the workspace's
-service data instead of your checkout, because Floci reads a `.env` file
-and a `config/application.yml` in the folder it starts in as its own
-settings. mxv also puts Floci's state directory, which
-`FLOCI_STORAGE_PERSISTENT_PATH` names, and its Java temporary folder in that
-folder, which `mxv remove` deletes. Floci keeps every S3,
-SQS, KMS and SES resource and every IAM role in memory, so a Floci that exits or restarts
-comes back empty, and `mxv-provision` creates the declared resources again. The first `up` that moves a
-workspace from Rustack to Floci, or back, restarts `mxv-aws`, which
-empties it once.
-
-mxv runs Floci in the sandbox that a process with `permissions` gets. Floci may
-read its own file and that folder, write its state and its temporary files,
-and listen for TCP connections on the `mxv-aws` port. It may open none itself.
-As for every sandboxed process, macOS limits the port and not the address, and
-Linux limits TCP ports and not UDP. mxv starts Floci on 127.0.0.1. On a machine that offers no sandbox, such as a
-Linux kernel whose Landlock cannot restrict TCP ports, `up` fails with
-`mxv::service::sandbox_unavailable` before any unit starts when the command
-needs the service, and mxv never runs Floci outside the sandbox. Take
-`floci-aws` off PATH there, and `mxv-aws` runs Rustack.
-
-A queue URL that Floci returns names the workspace's `mxv-aws` port.
-
-Floci serves SES's first API and SESv2. A sender must be verified before
-it sends, as on AWS. `VerifyEmailIdentity` verifies an address at once.
-`VerifyDomainIdentity` leaves a domain pending, and its sends fail with
-`MessageRejected`; Floci keeps one list of identities for both APIs, so
-SESv2 `CreateEmailIdentity` then refuses that domain with
-`AlreadyExistsException`. A domain sends once the program creates it with
-SESv2 `CreateEmailIdentity` and puts the three DKIM records that the answer
-lists in Floci's own Route 53, as a program does on AWS:
-
-1. Call SESv2 `CreateEmailIdentity` with the domain, such as
-   `example.test`, and read the three tokens in `DkimAttributes.Tokens`.
-2. Create a hosted zone for the domain with Route 53 `CreateHostedZone`
-   on the same endpoint.
-3. Put one `CNAME` record for each token with Route 53
-   `ChangeResourceRecordSets`: the name `<token>._domainkey.example.test`
-   and the value `<token>.dkim.amazonses.com`.
-
-After that, sends from the domain succeed with either API.
-Floci can take a few seconds to see new DNS records, so a send right
-after step 3 can still fail with `MessageRejected`.
-`GET /_aws/ses` on the `mxv-aws` port lists every message that Floci
-accepted. A raw message's `RawData` there is the whole MIME message in
-base64; under Rustack 0.12.2 it is plain text.
-
-Floci gives a session only for a role that exists, as on AWS. mxv creates each
-role that an `sts` service declares, before any process that needs the service
-starts, and again at the next `mxv up` after `mxv-aws` stops. A role taken out
-of the manifest stays until `mxv-aws` stops. A role that the manifest does not
-declare does not exist, and `AssumeRole` for it fails with `AccessDenied`. Each
-`AssumeRole` returns its own access key and session token, and accepts session
-tags. mxv leaves Floci's enforcement of IAM policies off, as Floci ships it,
-so a test against it does not show that a session is limited to what its tags
-or its role allow.
+fails `up`. `mxv-aws` is ready once `/_localstack/health` answers, well
+under a second.
 
 ##### Rustack
 
-With no `floci-aws` on PATH, mxv runs the `rustack` that it finds on PATH, from `cargo install
+mxv runs the `rustack` that it finds on PATH, from `cargo install
 rustack-cli`, mise's `cargo:rustack-cli` or any other install, and
 downloads nothing. Without one, `up` fails with
 `mxv::service::binary_missing` before any unit starts, and its message
@@ -2634,12 +2542,12 @@ so a test against it does not show that a session is limited to what its tags
 or its role allow.
 
 `mxv-provision` sends plain HTTP requests to `127.0.0.1` with no
-signature. It creates nothing for an `ses` service, and nothing for an `sts`
-service on Rustack. It treats a resource that exists already as provisioned, and
-gives an existing queue the declared visibility timeout. It runs again on
-the next `up` after a backend restarts or the manifest's tables, buckets,
-queues or keys change, or on Floci its roles, and it leaves resources that the
-manifest no longer declares in place until the backend stops. Its log lists each resource it created or
+signature. It creates nothing for an `ses` or `sts` service. It treats a
+resource that exists already as provisioned, and gives an existing queue the
+declared visibility timeout. It runs again on the next `up` after a backend
+restarts or the manifest's tables, buckets, queues or keys change, and it
+leaves resources that the manifest no longer declares in place until the
+backend stops. Its log lists each resource it created or
 found. Each request waits at most until the provisioning's deadline of
 110 seconds, after which the provisioning fails.
 
