@@ -251,9 +251,9 @@ pub(super) struct RawProcess {
     /// half a second.
     #[schemars(with = "Option<RawReady>")]
     pub(super) ready: Option<Spanned<RawReady>>,
-    /// The processes and containers that must be ready before it starts. In
-    /// a workspace of several checkouts, `<checkout>/<name>` names one of
-    /// another checkout. No cycle.
+    /// The processes that must be ready before it starts. In a workspace of
+    /// several checkouts, `<checkout>/<name>` names one of another checkout.
+    /// No cycle.
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(super) depends_on: Vec<Spanned<String>>,
@@ -304,9 +304,9 @@ pub(super) struct RawPermissions {
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(super) listen: Vec<Spanned<String>>,
-    /// The processes and containers that it may connect to, each also in its
-    /// `depends_on`. It also reaches the services in its `needs`, which do
-    /// not stand here, and no other host.
+    /// The processes that it may connect to, each also in its `depends_on`.
+    /// It also reaches the services in its `needs`, which do not stand here,
+    /// and no other host.
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(super) connect: Vec<Spanned<String>>,

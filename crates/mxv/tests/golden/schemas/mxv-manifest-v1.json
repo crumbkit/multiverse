@@ -94,7 +94,7 @@
             "additionalProperties": false
           },
           "depends_on": {
-            "description": "The processes and containers that must be ready before it starts. In a workspace of several checkouts, `<checkout>/<name>` names one of another checkout. No cycle.",
+            "description": "The processes that must be ready before it starts. In a workspace of several checkouts, `<checkout>/<name>` names one of another checkout. No cycle.",
             "type": "array",
             "items": {
               "type": "string"
@@ -126,7 +126,7 @@
                 }
               },
               "connect": {
-                "description": "The processes and containers that it may connect to, each also in its `depends_on`. It also reaches the services in its `needs`, which do not stand here, and no other host.",
+                "description": "The processes that it may connect to, each also in its `depends_on`. It also reaches the services in its `needs`, which do not stand here, and no other host.",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -423,7 +423,7 @@
             "type": "string"
           },
           "from": {
-            "description": "The port, route, process, container or `provides` name of the provider that it uses, under the name rule of `needs`.",
+            "description": "The port, route, process or `provides` name of the provider that it uses, under the name rule of `needs`.",
             "type": "string"
           }
         },
@@ -444,7 +444,7 @@
             "type": "string"
           },
           "unit": {
-            "description": "The name of the process or container of this file that serves it.",
+            "description": "The name of the process of this file that serves it.",
             "type": "string"
           },
           "path": {

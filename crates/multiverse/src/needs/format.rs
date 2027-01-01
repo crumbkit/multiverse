@@ -19,8 +19,8 @@ pub(crate) struct NeedTable {
     /// letters, digits, '.', '-' and '_'.
     #[schemars(default)]
     contract: String,
-    /// The port, route, process, container or `provides` name of the
-    /// provider that it uses, under the name rule of `needs`.
+    /// The port, route, process or `provides` name of the provider that it
+    /// uses, under the name rule of `needs`.
     from: String,
 }
 
@@ -31,7 +31,7 @@ pub(crate) struct NeedTable {
 pub(crate) struct ProvideTable {
     /// The kind, which is "socket".
     kind: String,
-    /// The name of the process or container of this file that serves it.
+    /// The name of the process of this file that serves it.
     unit: String,
     /// The socket's path, relative to the repository and inside it: 1 to 104
     /// letters, digits, '.', '-', '_' and '/'.

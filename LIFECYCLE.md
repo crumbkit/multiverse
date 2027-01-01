@@ -819,4 +819,4 @@ Configuration values with no transitions:
 - `Mode` (`multiverse/src/workspaces.rs`) selects a dry run or a change.
 - `Need` (`mxv/src/reclaim/row.rs`) is parsed from the command line.
 - `WorkspaceKind` (`multiverse/src/record/state.rs`) is set at creation and never changes.
-- `Exit` and `DependencyRun` (`phase/src/record/run/host_entry.rs`) and `VolumeLifetime` (`phase/src/record/run/container_entry.rs`) are stored and have no transitions.
+- `Exit` and `DependencyRun` (`phase/src/record/run/host_entry.rs`) are stored and have no transitions.
