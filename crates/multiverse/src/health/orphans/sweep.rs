@@ -70,8 +70,7 @@ impl<B: Backend> Workspaces<B> {
             OrphanKind::RunFiles { name } => Some(runs.lock(name)?),
             OrphanKind::RunRecord { .. }
             | OrphanKind::ServiceData { .. }
-            | OrphanKind::MovedAside { .. }
-            | OrphanKind::IgnoredFiles => None,
+            | OrphanKind::MovedAside { .. } => None,
         };
         let current = self
             .scan(archives, runs, false)?
@@ -93,9 +92,9 @@ impl<B: Backend> Workspaces<B> {
                 Ok(Forgotten::Done) => Ok(()),
                 Err(error) => Err(error),
             },
-            OrphanKind::ServiceData { .. }
-            | OrphanKind::MovedAside { .. }
-            | OrphanKind::IgnoredFiles => paths.iter().try_for_each(|path| delete(path)),
+            OrphanKind::ServiceData { .. } | OrphanKind::MovedAside { .. } => {
+                paths.iter().try_for_each(|path| delete(path))
+            }
             OrphanKind::Unrecorded => return Ok(Swept::Kept(vec![UNRECORDED.to_owned()])),
         };
         Ok(match swept {

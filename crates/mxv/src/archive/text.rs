@@ -6,7 +6,7 @@ use std::fmt;
 
 use multiverse::{KEPT_NAMESPACE, in_quotes, printable};
 
-use super::result::{ArchiveResult, DisposableRow, IgnoredRow, KeptRow};
+use super::result::{ArchiveResult, DisposableRow, KeptRow};
 use super::{and_list, counted};
 use crate::calls;
 use crate::rows::LifecycleState;
@@ -100,21 +100,6 @@ impl KeptRow {
     }
 }
 
-impl IgnoredRow {
-    /// Writes the sentence of this row, with `keeps` as the verb, such as
-    /// `would keep`.
-    fn write(&self, formatter: &mut fmt::Formatter<'_>, keeps: &str) -> fmt::Result {
-        writeln!(
-            formatter,
-            "mxv {keeps} {} of {}, {} in all, in a private file that only you can read: {}.",
-            counted(self.paths.len(), "ignored file", "ignored files"),
-            in_quotes(&self.folder),
-            Size(self.bytes),
-            shown(&self.paths).join(", ")
-        )
-    }
-}
-
 impl DisposableRow {
     /// Writes the one sentence that names every row of `rows`, with
     /// `deletes` as the verb, such as `would delete`.
@@ -188,9 +173,6 @@ impl fmt::Display for ArchiveResult {
         for row in &self.kept {
             row.write(formatter, keeps)?;
         }
-        for row in &self.ignored {
-            row.write(formatter, keeps)?;
-        }
         for path in shown(&self.lost) {
             writeln!(formatter, "mxv {loses} {path}.")?;
         }
@@ -200,9 +182,6 @@ impl fmt::Display for ArchiveResult {
                 formatter,
                 "mxv deleted {entry}, which was written into a disposable directory after mxv measured it."
             )?;
-        }
-        for path in shown(&self.root_files) {
-            writeln!(formatter, "mxv {keeps} the file {path} in the archive.")?;
         }
         for pin in &self.pins {
             writeln!(
@@ -244,9 +223,6 @@ impl fmt::Display for ArchiveResult {
                 "Without --dry-run, the command archives the workspace and asks no question."
             )?,
             None => {}
-        }
-        if let Some(with_yes) = &self.with_yes {
-            write!(formatter, "{with_yes}")?;
         }
         if let Some(dir) = self.cd.as_deref().map(in_quotes) {
             write!(

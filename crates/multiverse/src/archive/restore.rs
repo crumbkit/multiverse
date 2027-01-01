@@ -1,6 +1,6 @@
 //! Planning a restore of an archived workspace and carrying it out.
 
-use crate::archive::{Archive, ArchiveState, ArchivedOrigin, Archives, RestoreMark, root};
+use crate::archive::{Archive, ArchiveState, ArchivedOrigin, Archives, RestoreMark};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::health::{self, Rebuilt};
@@ -84,9 +84,6 @@ impl<B: Backend> Workspaces<B> {
             });
         }
         refuse_other_files(&archive)?;
-        if let Some(path) = root::first_changed(archives, &archive)? {
-            return refused(RestoreRefusal::RootFileChanged { path });
-        }
         let mut missing_mirrors = Vec::new();
         let mut gone = Vec::new();
         for checkout in &archive.checkouts {
@@ -204,15 +201,12 @@ impl<B: Backend> Workspaces<B> {
             ..MadeSoFar::default()
         };
         let mut put_back = Vec::new();
-        let mut lost = Vec::new();
         let built = self.rebuild(
             archives,
             &archive,
-            plan.options.force,
             &mut workspace,
             &mut made,
             &mut put_back,
-            &mut lost,
             runs,
         );
         let ports = match built {
@@ -247,7 +241,7 @@ impl<B: Backend> Workspaces<B> {
             workspace,
             ports,
             put_back,
-            lost,
+            lost: Vec::new(),
             lost_pins,
             warnings,
             stopped: undone.clone(),
@@ -268,13 +262,9 @@ impl<B: Backend> Workspaces<B> {
         }
     }
 
-    /// Deletes what a failed restore made, as `made` records it, and the
-    /// root files that it wrote back.
+    /// Deletes what a failed restore made, as `made` records it.
     /// Returns whether every step succeeded.
-    fn unmake(&self, archive: &Archive, workspace: &Workspace, made: &MadeSoFar) -> bool {
-        if made.directory {
-            let _ = root::delete_entries(&archive.root, &archive.path);
-        }
+    fn unmake(&self, _archive: &Archive, workspace: &Workspace, made: &MadeSoFar) -> bool {
         self.undo(workspace, made)
     }
 

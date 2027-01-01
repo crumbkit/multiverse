@@ -97,10 +97,8 @@ pub(super) fn archive(text: &str, digit: char, state: ArchiveState) -> Archive {
         containers_ran: false,
         checkouts: Vec::new(),
         lost: Vec::new(),
-        root: Vec::new(),
         manifest: None,
         manifest_mode: None,
-        ignored: Vec::new(),
         restoring: None,
     }
 }

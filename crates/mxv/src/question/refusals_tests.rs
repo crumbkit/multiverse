@@ -178,11 +178,11 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Exists { name: WorkspaceName } RepairChanged { name: WorkspaceName }
             RestoreChanged { name: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
-            Dirty { name: WorkspaceName, changes = vec![unusual()], uncounted_submodule = false, flags = none(), archives = Some(vec![unusual()]) }
-            IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![told()], flags = none(), archives = Some(Vec::new()) }
+            Dirty { name: WorkspaceName, changes = vec![unusual()], uncounted_submodule = false, flags = none(), archives = true }
+            IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![told()], flags = none(), archives = false }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
-            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual()), Unread::SubmoduleOwnGitDir(unusual()), Unread::SubmoduleElsewhere(unusual()), Unread::SubmoduleReplaced { path: unusual(), kept: unusual::<String>().into() }], fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
-            Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = Some(Vec::new()) }
+            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual()), Unread::SubmoduleOwnGitDir(unusual()), Unread::SubmoduleElsewhere(unusual()), Unread::SubmoduleReplaced { path: unusual(), kept: unusual::<String>().into() }], fetched_ago: None }), flags = none(), archives = true }
+            Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = true }
             DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
             FolderTaken { repository, folder } BadFolder { folder, reason = told() } OriginRefused { refusal = url }
@@ -226,8 +226,6 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }
             RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(unusual()), given = none() }
             CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(unusual()), given = none() }
-            RootFileChanged { name: WorkspaceName, path, copy, given = none() } IgnoredDamaged { name: WorkspaceName, paths = vec![unusual()], tar, given = none() }
-            IgnoredTaken { name: WorkspaceName, paths = vec![unusual()], given = none() }
             RepositoryGone { name: WorkspaceName, path, given = none() }
             OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
         }

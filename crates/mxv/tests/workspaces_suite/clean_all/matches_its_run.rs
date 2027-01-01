@@ -148,7 +148,7 @@ fn an_idle_workspace_whose_merged_check_cannot_fetch_is_archived_as_idle() {
     setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
     with_commit(&setup, "billing");
     let refused = with_commit(&setup, "spike");
-    write(&refused.join(".env"), "TOKEN=abc");
+    write(&refused.join("big.bin"), "TOKEN=abc");
     without_origin(&setup);
     wait(Duration::from_secs(2));
 
@@ -271,7 +271,7 @@ fn refused_at_the_last_moment<T: Send>(
     std::thread::scope(|scope| {
         let cleaning = scope.spawn(|| run(&pause));
         wait_for_file(&pause.join("paused"), || cleaning.is_finished());
-        write(&checkout.join(".env"), "TOKEN=abc");
+        write(&checkout.join("big.bin"), "TOKEN=abc");
         write(&pause.join("release"), "");
         cleaning.join().unwrap()
     })
@@ -282,8 +282,9 @@ const CLEAN_NOW: [&str; 4] = ["clean", "--all", "--idle", "0s"];
 
 #[test]
 fn a_refused_archive_never_deletes_a_path_that_only_the_repository_declares() {
-    // The question names no such path of a workspace that it archives, so a
-    // yes to it allows none, also with `--disposable`.
+    // The question does not list the path of a workspace that it archives by
+    // name, so when the archive refuses and falls back to the disposable pass,
+    // that pass keeps the declared path, also with `--disposable`.
     for flags in [&[][..], &["--disposable"]] {
         let setup = Setup::new();
         let checkout = idle_with_declared_data(&setup);
@@ -296,7 +297,10 @@ fn a_refused_archive_never_deletes_a_path_that_only_the_repository_declares() {
         assert!(question.contains("Archive triage ("), "{question}");
         assert!(question.contains(FALLBACK), "{question}");
         assert!(!question.contains("data/"), "{question}");
-        assert!(!question.contains("declares disposable"), "{question}");
+        assert!(
+            question.contains("deletes 1 path that only a mxv.toml declares disposable"),
+            "{question}"
+        );
         assert!(rest.contains("but the archive refuses: "), "{rest}");
         assert!(rest.contains("\"cleaned\""), "{rest}");
         assert!(rest.contains("no person confirmed it"), "{rest}");
@@ -353,7 +357,7 @@ fn a_refused_archive_with_a_list_gives_its_reason_on_one_line() {
     let setup = Setup::new();
     setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
     let checkout = setup.created("spike", &[]);
-    write(&checkout.join(".env"), "TOKEN=abc");
+    write(&checkout.join("big.bin"), "TOKEN=abc");
     write(&checkout.join("notes.md"), "many words");
     wait(Duration::from_secs(2));
 

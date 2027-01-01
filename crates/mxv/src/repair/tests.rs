@@ -22,7 +22,6 @@ fn row(kind: OrphanRowKind, paths: &[&str]) -> OrphanRow {
         size: Size(4096),
         reasons: Vec::new(),
         deleted: Vec::new(),
-        volumes: Vec::new(),
     }
 }
 
@@ -35,9 +34,7 @@ fn an_item_with_one_path_is_one_sentence_for_each_kind() {
         ),
         (
             OrphanRowKind::RunRecord,
-            format!(
-                "phase's run record and logs of the workspace id {ID}, which no record holds"
-            ),
+            format!("phase's run record and logs of the workspace id {ID}, which no record holds"),
         ),
         (
             OrphanRowKind::ServiceData,
@@ -45,11 +42,7 @@ fn an_item_with_one_path_is_one_sentence_for_each_kind() {
         ),
         (
             OrphanRowKind::MovedAside,
-            "an archive that mxv repair moved aside because its pins were gone, with its ignored files".to_owned(),
-        ),
-        (
-            OrphanRowKind::IgnoredFiles,
-            "the ignored files of an archive that no record names".to_owned(),
+            "an archive that mxv repair moved aside because its pins were gone".to_owned(),
         ),
         (
             OrphanRowKind::Unrecorded,
@@ -73,7 +66,7 @@ fn an_item_with_several_paths_lists_each_on_its_own_line() {
     );
     assert_eq!(
         row(OrphanRowKind::MovedAside, &["/s/.docs", "/d/docs"]).to_string(),
-        "mxv would delete an archive that mxv repair moved aside because its pins were gone (4.0 KiB), with its ignored files:\n  \"/s/.docs\"\n  \"/d/docs\""
+        "mxv would delete an archive that mxv repair moved aside because its pins were gone (4.0 KiB):\n  \"/s/.docs\"\n  \"/d/docs\""
     );
 }
 
@@ -88,7 +81,7 @@ fn each_state_of_a_listed_item_gives_its_reason_before_the_list() {
         }
         .to_string()
     };
-    let what = "an archive that mxv repair moved aside because its pins were gone (4.0 KiB), with its ignored files";
+    let what = "an archive that mxv repair moved aside because its pins were gone (4.0 KiB)";
     let list = ":\n  \"/s/.docs\"\n  \"/d/docs\"";
     assert_eq!(
         shown(OrphanState::Deleted, &[]),
@@ -116,7 +109,6 @@ fn the_json_row_lists_every_path() {
     let json = serde_json::to_value(&row).unwrap();
     assert_eq!(json["path"], "/s/run.json");
     assert_eq!(json["paths"], serde_json::json!(["/s/run.json", "/s/logs"]));
-    assert_eq!(json["volumes"], serde_json::json!([]));
 }
 
 /// A name with a line separator, a format character, an escape sequence and

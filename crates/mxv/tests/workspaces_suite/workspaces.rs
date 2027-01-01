@@ -479,7 +479,7 @@ impl Leftover {
     fn mark_restoring(&self) {
         let mut archive = read_json(&self.archive_record());
         archive["restoring"] = serde_json::json!({
-            "directory": true, "agents": true, "marker": true, "clones": 1
+            "directory": true, "agents": true, "marker": true, "manifest": true, "clones": 1
         });
         write_text(&self.archive_record(), &archive.to_string());
     }
@@ -692,13 +692,16 @@ fn an_unfinished_removal_beside_the_archive_of_a_killed_restore_names_the_direct
     for (marked, command) in [(true, "remove"), (true, "restore"), (false, "remove")] {
         let case = format!("marked: {marked}, {command}");
         let leftover = Leftover::new();
-        let note = leftover.setup.workspace("triage").join("note.txt");
-        write_text(&note, "archived\n");
+        let workspace = leftover.setup.workspace("triage");
+        let manifest = workspace.join("mxv.toml");
+        let note = workspace.join("note.txt");
+        write_text(&manifest, "# archived\n");
         leftover.finished_archive();
-        // The archive's own copy of the file, which such a restore keeps.
-        let copies = leftover.archive_record().with_file_name("root");
-        fs::create_dir_all(&copies).unwrap();
-        write_text(&copies.join("note.txt"), "archived\n");
+        // The archive's own copy of the manifest, which such a restore keeps.
+        write_text(
+            &leftover.archive_record().with_file_name("manifest"),
+            "# archived\n",
+        );
         if marked {
             leftover.mark_restoring();
         }
@@ -717,24 +720,39 @@ fn an_unfinished_removal_beside_the_archive_of_a_killed_restore_names_the_direct
             ],
             "{case}"
         );
-        // The note is the person's when no restore marked the directory as
-        // its own, so the directory is in the way of a restore.
+        // The directory is in the way of a restore when no restore marked it
+        // as its own.
         let check = failure["recovery"]["repair"].as_str().unwrap();
         let in_the_way = check.starts_with("move the workspace's directory out of the way, ");
         assert_eq!(in_the_way, !marked, "{case}: {check}");
         if in_the_way {
             let aside = leftover.setup.root().join("aside");
-            fs::rename(note.parent().unwrap(), &aside).unwrap();
+            fs::rename(&workspace, &aside).unwrap();
             leftover.run_each(&commands[..1]);
-            fs::rename(&aside, note.parent().unwrap()).unwrap();
+            fs::rename(&aside, &workspace).unwrap();
+        } else {
+            // An unarchived root file is never silently deleted, even when the
+            // restore mark covers the directory.
+            let (exit, refused) = leftover.json(&["remove", "--archived", "triage", "--yes"]);
+            assert_eq!(exit, 1, "{case}: {refused}");
+            assert_eq!(
+                refused["code"], "mxv::restore::stopped_holds_other_files",
+                "{case}: {refused}"
+            );
+            fs::remove_file(&note).unwrap();
+            write_text(&manifest, "# edited\n");
         }
         let commands = &commands[usize::from(in_the_way)..];
         if command == "restore" {
             leftover.run_each(&["mxv restore triage".to_owned()]);
-            assert_eq!(fs::read_to_string(&note).unwrap(), "archived\n", "{case}");
+            assert_eq!(
+                fs::read_to_string(&manifest).unwrap(),
+                "# archived\n",
+                "{case}"
+            );
         } else {
             leftover.run_each(commands);
-            assert_eq!(note.exists(), !marked, "{case}");
+            assert_eq!(workspace.exists(), !marked, "{case}");
         }
     }
 }

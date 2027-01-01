@@ -252,7 +252,7 @@ fn refusal(
     flags: RemoveFlags,
     plan: RemovalPlan,
 ) -> MxvFailure {
-    let archives = || crate::archive::unasked_deletes(environment, name);
+    let archives = || crate::archive::can_archive_unasked(environment, name);
     let name = name.to_string();
     match plan {
         RemovalPlan::Ready(_) => MxvFailure::Changed { name },
@@ -271,7 +271,7 @@ fn refusal(
         RemovalPlan::IgnoredFiles {
             paths, warnings, ..
         } => MxvFailure::IgnoredFiles {
-            archives: archives(),
+            archives: false,
             name,
             paths,
             warnings,

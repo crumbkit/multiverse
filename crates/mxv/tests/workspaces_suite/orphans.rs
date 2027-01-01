@@ -143,18 +143,12 @@ impl Setup {
         (exit, document)
     }
 
-    /// Archives a workspace `docs` that has an ignored `.env`, deletes its
-    /// pins and moves the archive aside with `mxv repair`. It returns the
-    /// directory of the archive and the one of its ignored files.
+    /// Archives a workspace `docs`, deletes its pins, plants a legacy data
+    /// directory for its id, and moves the archive aside with `mxv repair`.
     fn move_archive_aside(&self) -> (PathBuf, PathBuf) {
         repository(&self.root());
         let (exit, document) = self.json(&["new", "docs", "--repo", "app", "--no-sweep"]);
         assert_eq!(exit, 0, "{document}");
-        let checkout = self.root().join("mxv/docs/app");
-        write(&checkout.join(".gitignore"), ".env\n");
-        git(&checkout, &["add", ".gitignore"]);
-        git(&checkout, &["commit", "--quiet", "-m", "Ignore"]);
-        write(&checkout.join(".env"), "SECRET=1\n");
         let (exit, document) = self.json(&["archive", "-w", "docs", "--yes"]);
         assert_eq!(exit, 0, "{document}");
         let path = self.state().join("archives/docs/archive.json");
@@ -169,13 +163,14 @@ impl Setup {
             Path::new(checkout["mirror"].as_str().unwrap()),
             &["update-ref", "-d", checkout["pin"].as_str().unwrap()],
         );
-        let (exit, document) = self.json(&["repair", "docs", "--yes"]);
-        assert_eq!(exit, 0, "{document}");
-        let aside = PathBuf::from(document["data"]["kept"][0].as_str().unwrap());
         let data = self
             .root()
             .join("data/mxv/archives")
             .join(record["id"].as_str().unwrap());
+        write(&data.join("ignored.tar"), "legacy\n");
+        let (exit, document) = self.json(&["repair", "docs", "--yes"]);
+        assert_eq!(exit, 0, "{document}");
+        let aside = PathBuf::from(document["data"]["kept"][0].as_str().unwrap());
         assert!(aside.is_dir() && data.is_dir(), "{document}");
         (aside, data)
     }
@@ -282,13 +277,13 @@ fn a_workspace_that_becomes_an_orphan_after_the_question_is_kept() {
 }
 
 #[test]
-fn the_question_names_the_ignored_files_of_a_moved_aside_archive() {
+fn the_question_names_a_moved_aside_archive_and_any_legacy_data() {
     let setup = Setup::new();
     let (aside, data) = setup.move_archive_aside();
 
     let asked = Asked::start(&setup, &["repair", "--orphans", "--delete-aside"]);
     let lines = format!(
-        "an archive that mxv repair moved aside because its pins were gone (SIZE), with its ignored files:\n  \"{}\"\n  \"{}\"\n",
+        "an archive that mxv repair moved aside because its pins were gone (SIZE):\n  \"{}\"\n  \"{}\"\n",
         aside.display(),
         data.display()
     );

@@ -1,6 +1,6 @@
 //! `mxv archive`, from the plan and the question to the finished archive.
 
-use crumbkit::{Prose, Run, Yes};
+use crumbkit::{Prose, Run};
 use multiverse::{
     Archive, ArchiveOptions, ArchivePlanned, Archived, Archives, FinishDone, Finished, Git,
     Lifecycle, MergeTips, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces,
@@ -9,7 +9,7 @@ use multiverse::{
 use super::asking::{must_ask, question};
 use super::earlier::warn_if_moved;
 use super::failure::{Asked, Given};
-use super::options::{options, with_yes};
+use super::options::options;
 use super::outsider::{outside_reason, refuse_outsider};
 use super::result::{ArchiveResult, DisposableRow, Done, dry_result, result_of, unchanged};
 use super::{ArchiveArgs, ArchiveFailure, archives};
@@ -317,8 +317,5 @@ fn dry_run(
     let asks = !args.answered() && must_ask(&plan, &running);
     let mut result = dry_result(&plan, running, cd);
     result.would_ask = Some(asks);
-    if args.yes == Yes::default() {
-        result.with_yes = with_yes(workspaces, records, asked, &plan)?;
-    }
     Ok(Prose::new(result))
 }

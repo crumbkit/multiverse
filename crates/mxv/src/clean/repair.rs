@@ -130,11 +130,6 @@ impl Repairs {
                     "{} archives moved aside",
                 ),
                 (
-                    count(|kind| matches!(kind, OrphanKind::IgnoredFiles)),
-                    "the ignored files of 1 archive that no record names",
-                    "the ignored files of {} archives that no record names",
-                ),
-                (
                     count(|kind| matches!(kind, OrphanKind::Unrecorded)),
                     "1 directory without a record of its own",
                     "{} directories without a record of their own",
@@ -210,7 +205,6 @@ pub(super) fn plan(
                 }
                 OrphanKind::ServiceData { .. }
                 | OrphanKind::MovedAside { .. }
-                | OrphanKind::IgnoredFiles
                 | OrphanKind::Unrecorded => repairs.person.push(orphan),
             }
         }

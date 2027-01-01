@@ -688,12 +688,9 @@ fn archived_twice(setup: &Setup) -> (Archive, Archive) {
 }
 
 #[test]
-fn deleting_an_archive_that_was_restored_and_archived_again_keeps_the_new_archive_its_pins_and_its_tar()
- {
+fn deleting_an_archive_that_was_restored_and_archived_again_keeps_the_new_archive_and_its_pins() {
     let setup = fresh();
     let (first, second) = archived_twice(&setup);
-    let tar = setup.archives.data_of(&second.id).join("ignored.tar");
-    assert!(tar.is_file());
     assert!(!setup.pins_of(&second).is_empty());
 
     let outcome = setup
@@ -703,7 +700,6 @@ fn deleting_an_archive_that_was_restored_and_archived_again_keeps_the_new_archiv
 
     assert!(matches!(outcome, ArchiveDeleted::Changed), "{outcome:?}");
     assert_eq!(setup.archive_record().as_ref(), Some(&second));
-    assert!(tar.is_file(), "the new archive's tar is gone");
     assert!(
         !setup.pins_of(&second).is_empty(),
         "the new archive's pins are gone"

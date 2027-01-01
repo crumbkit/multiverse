@@ -100,7 +100,6 @@ fn restored_already(
         stale_pins: stale_pins.unwrap_or_default(),
         checkouts: Vec::new(),
         put_back: Vec::new(),
-        lost: Vec::new(),
         lost_pins: Vec::new(),
         ports: Vec::new(),
         missing_mirrors: Vec::new(),
@@ -209,10 +208,9 @@ pub(crate) fn restore(
                 .archive
                 .checkouts
                 .iter()
-                .map(|checkout| PutBackRow::planned(checkout, &plan.archive.ignored))
+                .map(PutBackRow::planned)
                 .filter(|row| !row.is_empty())
                 .collect(),
-            lost: Vec::new(),
             lost_pins: Vec::new(),
             ports: port_rows(ports),
             missing_mirrors: plan.missing_mirrors,
@@ -290,7 +288,6 @@ pub(crate) fn restore(
             })
             .filter(|row| !row.is_empty())
             .collect(),
-        lost: restored.lost,
         lost_pins: lost_pins
             .into_iter()
             .map(|pin| LostPinRow {

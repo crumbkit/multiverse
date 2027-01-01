@@ -17,20 +17,17 @@ mod stopped;
 
 /// The checkpoints of a restore after which a kill leaves something made,
 /// and `mirrors`, before which it leaves nothing.
-const KILL_STEPS: [&str; 8] = [
+const KILL_STEPS: [&str; 6] = [
     "mirrors",
     "directory",
     "checkout:app",
     "apply",
-    "ignored",
     "kept",
     "root",
-    "marker",
 ];
 
-/// An archive of a workspace with an ignored file, uncommitted work, a root
-/// file and a commit that no branch reaches, which a restore puts back
-/// as a kept reference.
+/// An archive of a workspace with uncommitted work and a commit that no
+/// branch reaches, which a restore puts back as a kept reference.
 struct Archived {
     setup: Setup,
     /// The status of the checkout before the archive.
@@ -42,9 +39,6 @@ struct Archived {
 fn archived() -> Archived {
     let setup = setup();
     setup.create();
-    setup.ignore_env();
-    write(setup.checkout().join(".env"), "SECRET=1\n");
-    write(setup.root.join("triage/notes.md"), "keep me\n");
     let detached = leave_detached_commit(&setup.checkout());
     leave_uncommitted_work(&setup.checkout());
     let before = status(&setup.checkout());
@@ -114,15 +108,9 @@ fn a_clone_restore_killed_at_each_step_is_undone_and_finished_by_the_next_restor
         made.kill_at(step);
         let stopped = made.marked();
         assert_eq!(stopped.restoring.is_some(), step != "mirrors", "{step}");
-        let restored = made.setup.restore();
+        let _restored = made.setup.restore();
         assert_eq!(made.setup.head(), commit, "{step}");
         assert_eq!(status(&made.setup.checkout()), made.before, "{step}");
-        assert_eq!(restored.put_back[0].ignored, ["app/.env"], "{step}");
-        assert_eq!(
-            fs::read_to_string(made.setup.root.join("triage/notes.md")).unwrap(),
-            "keep me\n",
-            "{step}"
-        );
         assert!(made.setup.record().is_none(), "{step}");
         assert_eq!(made.worktrees(), 1, "{step}");
         assert!(
@@ -151,10 +139,6 @@ fn a_clone_restore_killed_at_each_step_is_undone_by_a_repair() {
         assert!(!made.setup.root.join("triage").exists(), "{step}");
         assert_eq!(made.kept_in_source(), None, "{step}");
         assert_eq!(made.worktrees(), 1, "{step}");
-        assert!(
-            made.setup.ignored_tar(&made.archive).is_file(),
-            "{step}: the tar"
-        );
         let again = made.repair(Mode::Change);
         assert!(
             matches!(again, Repaired::Unchanged { repair: None }),
@@ -373,19 +357,9 @@ fn the_refusal_names_each_path_the_mark_does_not_account_for_and_the_directory()
 }
 
 #[test]
-fn a_regular_file_where_the_mark_names_a_checkout_or_a_root_directory_is_the_persons() {
+fn a_regular_file_where_the_mark_names_a_checkout_is_the_persons() {
     let made = archived();
     made.kill_at("root");
-    let dir = made.setup.root.join("triage");
-    // The archive gains a root directory, and the person replaces it with a
-    // file of the same name.
-    let mut stopped = made.marked();
-    stopped.root.push(crate::archive::RootEntry {
-        path: "docs".to_owned(),
-        kind: crate::archive::RootKind::Directory { mode: 0o755 },
-    });
-    made.setup.archives.write(&stopped).unwrap();
-    write(dir.join("docs"), "mine\n");
     // A checkout's folder that the person replaced with a file.
     fs::remove_dir_all(made.setup.checkout()).unwrap();
     write(made.setup.checkout(), "mine\n");
@@ -394,8 +368,7 @@ fn a_regular_file_where_the_mark_names_a_checkout_or_a_root_directory_is_the_per
         &name(),
         Mode::Change,
     ));
-    assert_eq!(paths, ["app", "docs"]);
-    assert_eq!(fs::read_to_string(dir.join("docs")).unwrap(), "mine\n");
+    assert_eq!(paths, ["app"]);
     assert_eq!(fs::read_to_string(made.setup.checkout()).unwrap(), "mine\n");
 }
 
@@ -472,15 +445,7 @@ fn a_removed_archive_that_holds_a_mark_has_what_the_dead_restore_made_deleted() 
 
 /// The checkpoints of an archive after which a kill leaves every checkout
 /// in place, so a repair abandons the archive.
-const UNTOUCHED_STEPS: [&str; 7] = [
-    "state",
-    "record",
-    "wip",
-    "pins",
-    "ignored",
-    "root",
-    "before-move:app",
-];
+const UNTOUCHED_STEPS: [&str; 6] = ["state", "record", "wip", "pins", "root", "before-move:app"];
 
 /// A workspace with an ignored file, uncommitted work and a root file,
 /// whose archive a panic stopped.
@@ -679,38 +644,4 @@ fn a_repair_keeps_an_archive_that_quarantined_a_checkout_for_mxv_archive() {
             .is_none()
     );
     assert!(stopped.setup.record().is_some());
-}
-
-#[test]
-fn a_repair_keeps_the_archive_of_a_workspace_without_checkouts_that_deleted_its_root_files() {
-    let setup = setup();
-    let created = setup
-        .workspaces
-        .create_repos(&setup.root, &name(), &[], Mode::Change, None)
-        .unwrap();
-    assert!(matches!(created, NewOutcome::Created(_)), "{created:?}");
-    write(setup.root.join("triage/notes.md"), "keep me\n");
-    let plan = setup.plan(ArchiveOptions::default());
-    kill("delete", || {
-        drop(setup.workspaces.archive(&setup.archives, plan));
-    });
-    assert!(!setup.root.join("triage/notes.md").exists());
-    let archive = setup.record().unwrap();
-    for mode in [Mode::DryRun, Mode::Change] {
-        let repaired = setup
-            .workspaces
-            .repair(&setup.archives, &name(), mode)
-            .unwrap();
-        assert!(
-            !matches!(repaired, Repaired::Abandoned { .. }),
-            "{mode:?}: {repaired:?}"
-        );
-    }
-    assert_eq!(setup.record(), Some(archive));
-    setup.archive();
-    setup.restore();
-    assert_eq!(
-        fs::read_to_string(setup.root.join("triage/notes.md")).unwrap(),
-        "keep me\n"
-    );
 }

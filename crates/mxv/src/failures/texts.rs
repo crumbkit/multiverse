@@ -6,7 +6,7 @@ use std::path::Path;
 
 use multiverse::printable;
 
-use crate::question::{listed, seen};
+use crate::question::seen;
 
 /// Writes why the config file at `path` is invalid, at `line` when the
 /// parser names one.
@@ -39,7 +39,7 @@ pub(super) fn stashed_text(
     name: &str,
     path: &Path,
     stashes: u32,
-    archives: Option<&[String]>,
+    archives: bool,
 ) -> fmt::Result {
     write!(
         formatter,
@@ -51,18 +51,11 @@ pub(super) fn stashed_text(
 }
 
 /// Returns the end of the message of a refused removal that says where the work
-/// goes when an archive is offered: the archive keeps it. `archives` holds the
-/// declared browser-test output that the archive deletes, which the clause
-/// names, and is `None` when no archive is offered.
-pub(super) fn kept_clause(archives: Option<&[String]>) -> String {
-    match archives {
-        None => String::new(),
-        Some([]) => {
-            "; an archive of the workspace keeps all of it, and a restore brings it back".to_owned()
-        }
-        Some(output) => format!(
-            "; an archive of the workspace keeps this work, and a restore brings it back, but the archive deletes the browser-test output {}, which the repository's mxv.toml declares disposable",
-            listed(output)
-        ),
+/// goes when an archive is offered: the archive keeps it.
+pub(super) const fn kept_clause(archives: bool) -> &'static str {
+    if archives {
+        "; an archive of the workspace keeps all of it, and a restore brings it back"
+    } else {
+        ""
     }
 }

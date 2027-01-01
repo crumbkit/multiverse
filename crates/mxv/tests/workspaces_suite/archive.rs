@@ -9,10 +9,6 @@
 
 #[path = "archive/reused_name.rs"]
 mod reused_name;
-#[path = "archive/test_output.rs"]
-mod test_output;
-#[path = "archive/unasked.rs"]
-mod unasked;
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -181,16 +177,10 @@ impl Setup {
         write(&checkout.join(".env"), "SECRET=1\n");
     }
 
-    /// Returns the path of the tar that holds the ignored files of the
-    /// archive `triage`.
-    fn ignored_tar(&self) -> PathBuf {
-        let path = self.root().join("state/mxv/archives/triage/archive.json");
-        let record: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        let id = record["id"].as_str().unwrap();
-        self.root()
-            .join("data/mxv/archives")
-            .join(id)
-            .join("ignored.tar")
+    /// Installs a hook in the clone, which a restore does not bring back, so
+    /// an archive has a warning to ask about.
+    fn install_hook(&self) {
+        write(&self.checkout().join(".git/hooks/pre-push"), "#!/bin/sh\n");
     }
 
     /// Runs `script` with `sh` in the checkout. `mxv` in the script is the
@@ -231,7 +221,7 @@ fn archive_then_restore_brings_back_the_commit_and_the_branch() {
     let setup = Setup::new();
     let commit = setup.commit_locally();
     let document = setup.archive();
-    assert_eq!(document["schema"], "mxv/archive/v2");
+    assert_eq!(document["schema"], "mxv/archive/v3");
     assert_eq!(document["data"]["pins"][0]["commit"], commit);
     let local = document["data"]["local_only"][0].as_str().unwrap();
     assert!(local.contains(&commit), "{document}");
@@ -242,7 +232,7 @@ fn archive_then_restore_brings_back_the_commit_and_the_branch() {
     assert_eq!(listed["data"][0]["local_only"], 1);
     let (exit, restored) = setup.run(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 0, "{restored}");
-    assert_eq!(restored["schema"], "mxv/restore/v1");
+    assert_eq!(restored["schema"], "mxv/restore/v2");
     assert_eq!(setup.head(), commit);
     let (_, listed) = setup.run(&["list", "--archived"]);
     assert_eq!(listed["data"].as_array().unwrap().len(), 0);
@@ -327,94 +317,6 @@ fn a_dry_run_of_each_verb_changes_nothing() {
     assert_eq!(exit, 0, "{document}");
     let (_, listed) = setup.run(&["list", "--archived"]);
     assert_eq!(listed["data"].as_array().unwrap().len(), 1);
-}
-
-#[test]
-fn an_archive_keeps_an_ignored_env_file_and_restore_writes_it_back() {
-    let setup = Setup::new();
-    setup.ignore_env();
-    let document = setup.archive();
-    let kept = &document["data"]["ignored"][0];
-    assert_eq!(kept["folder"], "app", "{document}");
-    assert_eq!(kept["paths"], serde_json::json!(["app/.env"]), "{document}");
-    assert_eq!(kept["bytes"], 9, "{document}");
-    let tar = setup.ignored_tar();
-    assert!(tar.is_file(), "the archive wrote no tar at {tar:?}");
-    let (exit, listed) = setup.run(&["list", "--archived"]);
-    assert_eq!(exit, 0, "{listed}");
-    assert_eq!(listed["data"][0]["ignored"], 1, "{listed}");
-    assert_eq!(listed["data"][0]["ignored_bytes"], 9, "{listed}");
-    let (exit, restored) = setup.run(&["restore", "triage", "--yes"]);
-    assert_eq!(exit, 0, "{restored}");
-    assert_eq!(
-        restored["data"]["put_back"][0]["ignored"],
-        serde_json::json!(["app/.env"]),
-        "{restored}"
-    );
-    assert_eq!(restored["data"]["lost"], serde_json::json!([]));
-    assert_eq!(
-        fs::read_to_string(setup.checkout().join(".env")).unwrap(),
-        "SECRET=1\n"
-    );
-    assert!(!tar.exists(), "the restore left the tar at {tar:?}");
-}
-
-#[test]
-fn a_damaged_tar_refuses_the_restore_with_its_code_and_force_restores_without_the_file() {
-    let setup = Setup::new();
-    setup.ignore_env();
-    setup.archive();
-    let tar = setup.ignored_tar();
-    let mut bytes = fs::read(&tar).unwrap();
-    let secret = bytes
-        .windows(8)
-        .position(|window| window == b"SECRET=1")
-        .expect("the tar holds the bytes of .env");
-    bytes[secret + 7] = b'2';
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test damages the tar as a failing disk would"
-    )]
-    fs::write(&tar, &bytes).unwrap();
-    let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(
-        document["code"], "mxv::restore::ignored_damaged",
-        "{document}"
-    );
-    let text = document.to_string();
-    assert!(text.contains("app/.env"), "{document}");
-    assert!(text.contains("mxv restore triage --force"), "{document}");
-    assert!(!setup.workspace().exists(), "{document}");
-    let (exit, restored) = setup.run(&["restore", "triage", "--yes", "--force"]);
-    assert_eq!(exit, 0, "{restored}");
-    assert_eq!(
-        restored["data"]["lost"],
-        serde_json::json!(["app/.env"]),
-        "{restored}"
-    );
-    assert!(setup.checkout().is_dir(), "{restored}");
-    assert!(!setup.checkout().join(".env").exists(), "{restored}");
-}
-
-#[test]
-fn an_ignored_file_over_the_limit_refuses_the_archive_and_names_itself() {
-    let setup = Setup::new();
-    setup.ignore_env();
-    write(
-        &setup.root().join("config/mxv/config.toml"),
-        "archive_max_file = \"4B\"\n",
-    );
-    let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::archive::unkeepable", "{document}");
-    assert!(
-        document["message"].as_str().unwrap().contains(
-            "\"app\": the ignored file \".env\" is 9 bytes, over archive_max_file (4 bytes). Move it out of the workspace. Only a person decides to delete it."
-        ),
-        "{document}"
-    );
-    assert!(setup.checkout().join(".env").is_file());
 }
 
 #[test]
@@ -1390,15 +1292,18 @@ fn uncommitted_work_is_kept_with_the_stated_identity_when_git_has_none() {
 fn a_refused_archive_leaves_the_processes_running() {
     let setup = Setup::new();
     write(
+        &setup.root().join("config/mxv/config.toml"),
+        "archive_max_file = \"4B\"\n",
+    );
+    write(
         &setup.checkout().join("mxv.toml"),
         "[processes.sleeper]\nargv = [\"sh\", \"-c\", \"exec sleep 600\"]\n",
     );
     let (exit, document) = setup.run(&["up", "-w", "triage"]);
     assert_eq!(exit, 0, "{document}");
-    // An archive cannot keep a socket, so it refuses.
-    let socket = std::os::unix::net::UnixListener::bind(setup.workspace().join("socket")).unwrap();
+    // An archive cannot keep an untracked file over archive_max_file, so it refuses.
+    write(&setup.checkout().join("big.bin"), "too large\n");
     let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
-    drop(socket);
     let (_, status) = setup.run(&["status", "-w", "triage"]);
     let (_, _) = setup.run(&["down", "-w", "triage"]);
     assert_eq!(exit, 1, "{document}");
@@ -1515,23 +1420,6 @@ fn force_lists_a_path_that_only_the_repository_manifest_makes_disposable_as_lost
     assert!(lost.contains("cache-dir"), "{document}");
 }
 
-#[test]
-fn a_record_over_the_limit_refuses_with_its_code_before_anything_changes() {
-    let setup = Setup::new();
-    let many = setup.root().join("mxv/triage/many");
-    for index in 0..12_000 {
-        write(&many.join(format!("file-{index:05}.txt")), "x");
-    }
-    let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(
-        document["code"], "mxv::archive::record_too_large",
-        "{document}"
-    );
-    assert_eq!(document["fields"]["largest"], "many/", "{document}");
-    assert!(setup.checkout().join(".git").exists());
-}
-
 /// A run of mxv that waits at its question in a terminal, which the
 /// `script` program provides, because mxv asks only a terminal.
 struct Prompted {
@@ -1615,7 +1503,7 @@ impl Prompted {
 #[test]
 fn a_process_that_starts_while_the_question_waits_refuses_the_archive() {
     let setup = Setup::new();
-    unasked::install_hook(&setup);
+    setup.install_hook();
     let prompted = Prompted::start(&setup, &[]);
     #[expect(
         clippy::disallowed_methods,
@@ -1638,7 +1526,7 @@ fn the_question_names_each_checkout_whose_uncommitted_work_it_keeps() {
     let setup = Setup::new();
     write(&setup.checkout().join("draft.txt"), "draft\n");
     let head = setup.head();
-    unasked::install_hook(&setup);
+    setup.install_hook();
     let prompted = Prompted::start(&setup, &[]);
     let question = prompted.question.clone();
     prompted.answer("n");
@@ -1648,21 +1536,6 @@ fn the_question_names_each_checkout_whose_uncommitted_work_it_keeps() {
     );
     assert_eq!(setup.head(), head, "a declined archive commits nothing");
     assert!(setup.checkout().join("draft.txt").is_file());
-}
-
-#[test]
-fn the_question_names_the_ignored_files_that_the_archive_keeps() {
-    let setup = Setup::new();
-    setup.ignore_env();
-    unasked::install_hook(&setup);
-    let prompted = Prompted::start(&setup, &[]);
-    let question = prompted.question.clone();
-    prompted.answer("n");
-    assert!(
-        question.contains("  1 ignored file of \"app\", in a private file that only you can read"),
-        "{question}"
-    );
-    assert!(setup.checkout().join(".env").is_file());
 }
 
 #[test]
@@ -1687,7 +1560,6 @@ fn a_dry_run_names_what_the_archive_keeps_and_the_restore_names_what_it_put_back
         "mxv would keep the untracked file \"app/draft.txt\" with the uncommitted work.",
         "mxv would keep 1 stash of \"app\".",
         "mxv would keep the local branch \"spike-cache\" of \"app\".",
-        "mxv would keep 1 ignored file of \"app\", 9 B in all, in a private file that only you can read: \"app/.env\".",
         "mxv would delete the disposable directory \"app/target/\" (",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
@@ -1704,7 +1576,6 @@ fn a_dry_run_names_what_the_archive_keeps_and_the_restore_names_what_it_put_back
         "mxv put back the uncommitted work of \"app\": 1 untracked file.",
         "mxv put back 1 stash of \"app\".",
         "mxv put back the local branch \"spike-cache\" of \"app\".",
-        "mxv put back 1 ignored file of \"app\": \"app/.env\".",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
@@ -1839,41 +1710,18 @@ fn a_retiring_archive_that_meets_a_new_workspace_names_the_way_out() {
 }
 
 impl Setup {
-    /// Returns the data directory of the archive `triage`, which holds its
-    /// ignored files.
-    fn archive_data(&self) -> PathBuf {
-        let record: Value =
-            serde_json::from_str(&fs::read_to_string(self.archive_record("triage")).unwrap())
-                .unwrap();
-        let id = record["id"].as_str().unwrap();
-        self.root().join("data/mxv/archives").join(id)
-    }
-
     /// Moves the archive `triage` aside through `mxv repair`, as a repair
     /// of an archive whose pins are gone does, and returns the directory
-    /// it moved to and its data directory.
-    fn move_archive_aside(&self) -> (PathBuf, PathBuf) {
-        self.ignore_env();
+    /// it moved to.
+    fn move_archive_aside(&self) -> PathBuf {
         self.archive();
         self.mark_retired();
         self.delete_pins();
-        let data = self.archive_data();
         let (exit, document) = self.run(&["repair", "triage", "--yes"]);
         assert_eq!(exit, 0, "{document}");
         let aside = PathBuf::from(document["data"]["kept"][0].as_str().unwrap());
-        assert!(aside.exists() && data.exists(), "{document}");
-        (aside, data)
-    }
-
-    /// Writes a data directory of ignored files whose archive id no record
-    /// names, as a person who deleted a moved-aside archive by hand leaves
-    /// one, and returns it.
-    fn plant_unnamed_data(&self) -> PathBuf {
-        let data = self
-            .root()
-            .join("data/mxv/archives/0123456789abcdef0123456789abcdef");
-        write(&data.join("ignored.tar"), "the only copy\n");
-        data
+        assert!(aside.exists(), "{document}");
+        aside
     }
 }
 
@@ -1914,7 +1762,7 @@ fn tree(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
 #[test]
 fn an_archive_moved_aside_by_repair_is_kept_by_orphans_until_delete_aside() {
     let setup = Setup::new();
-    let (aside, data) = setup.move_archive_aside();
+    let aside = setup.move_archive_aside();
 
     for args in [
         &["repair", "--orphans"][..],
@@ -1931,7 +1779,7 @@ fn an_archive_moved_aside_by_repair_is_kept_by_orphans_until_delete_aside() {
             row["reasons"].to_string().contains("--delete-aside"),
             "{document}"
         );
-        assert!(aside.exists() && data.exists());
+        assert!(aside.exists());
     }
 
     let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
@@ -1939,7 +1787,6 @@ fn an_archive_moved_aside_by_repair_is_kept_by_orphans_until_delete_aside() {
     assert_eq!(document["data"]["state"], "swept", "{document}");
     assert_eq!(orphan_row(&document, "moved_aside")["state"], "deleted");
     assert!(!aside.exists(), "{document}");
-    assert!(!data.exists(), "{document}");
 
     let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 0, "{document}");
@@ -1948,37 +1795,15 @@ fn an_archive_moved_aside_by_repair_is_kept_by_orphans_until_delete_aside() {
 }
 
 #[test]
-fn an_ignored_tarball_with_no_record_is_deleted_by_orphans_with_delete_aside() {
-    let setup = Setup::new();
-    setup.ignore_env();
-    setup.archive();
-    let named = setup.archive_data();
-    let data = setup.plant_unnamed_data();
-
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(orphan_rows(&document).len(), 1, "{document}");
-    let row = orphan_row(&document, "ignored_files");
-    assert_eq!(row["state"], "deleted", "{document}");
-    assert_eq!(row["path"], data.display().to_string());
-    assert!(!data.exists());
-    assert!(named.join("ignored.tar").exists(), "{document}");
-}
-
-#[test]
 fn repair_orphans_lists_and_dry_runs_without_writing_anything() {
     let setup = Setup::new();
     setup.move_archive_aside();
-    setup.plant_unnamed_data();
-    // mxv's own usage log in state/mxv grows with each command, so only the
-    // archives and their data directories are compared.
     let archives = setup.root().join("state/mxv/archives");
     let before = tree(&archives);
-    let data_before = tree(&setup.root().join("data"));
 
     let (exit, document) = setup.run(&["repair", "--orphans"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(orphan_rows(&document).len(), 2, "{document}");
+    assert_eq!(orphan_rows(&document).len(), 1, "{document}");
     let (exit, document) = setup.run(&[
         "repair",
         "--orphans",
@@ -1988,44 +1813,41 @@ fn repair_orphans_lists_and_dry_runs_without_writing_anything() {
     ]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["state"], "would_sweep", "{document}");
-    assert_eq!(orphan_rows(&document).len(), 2, "{document}");
+    assert_eq!(orphan_rows(&document).len(), 1, "{document}");
     for row in orphan_rows(&document) {
         assert_eq!(row["state"], "would_delete", "{document}");
     }
     assert_eq!(tree(&archives), before);
-    assert_eq!(tree(&setup.root().join("data")), data_before);
 }
 
 #[test]
 fn repair_orphans_refuses_and_deletes_nothing_while_an_archive_record_cannot_be_read() {
     let setup = Setup::new();
-    let (aside, data) = setup.move_archive_aside();
-    let unnamed = setup.plant_unnamed_data();
+    let aside = setup.move_archive_aside();
     write(&setup.archive_record("other"), "not a record\n");
 
     let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::record::corrupt", "{document}");
-    assert!(aside.exists() && data.exists() && unnamed.exists());
+    assert!(aside.exists());
 }
 
 #[test]
 fn repair_orphans_refuses_while_a_moved_aside_record_cannot_be_read() {
     let setup = Setup::new();
-    let (aside, data) = setup.move_archive_aside();
-    let unnamed = setup.plant_unnamed_data();
+    let aside = setup.move_archive_aside();
     write(&aside.join("archive.json"), "not a record\n");
 
     let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::record::corrupt", "{document}");
-    assert!(aside.exists() && data.exists() && unnamed.exists());
+    assert!(aside.exists());
 }
 
 #[test]
 fn a_hidden_directory_without_its_own_record_is_kept_by_orphans_and_never_deleted() {
     let setup = Setup::new();
-    let (aside, data) = setup.move_archive_aside();
+    let aside = setup.move_archive_aside();
     let archives = aside.parent().unwrap();
     let empty = archives.join(".notes.0123456789abcdef0123456789abcdef");
     write(&empty.join("notes.md"), "mine\n");
@@ -2060,46 +1882,23 @@ fn a_hidden_directory_without_its_own_record_is_kept_by_orphans_and_never_delete
         let reason = row["reasons"][0].as_str().unwrap();
         assert!(reason.contains("mxv never deletes it"), "{document}");
     }
-    assert!(!aside.exists() && !data.exists(), "{document}");
+    assert!(!aside.exists(), "{document}");
     assert!(empty.join("notes.md").exists(), "{document}");
     assert!(other.join("archive.json").exists(), "{document}");
 }
 
 #[test]
-fn a_sweep_whose_deletion_fails_names_what_it_deleted_and_exits_with_the_failure() {
+fn a_moved_aside_archive_whose_legacy_data_cannot_be_deleted_names_its_deleted_directory() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let setup = Setup::new();
-    let (aside, data) = setup.move_archive_aside();
-    let unnamed = setup.plant_unnamed_data();
-    // A directory without write permission keeps its file, so its deletion
-    // fails after the moved-aside archive, which sorts first, is deleted.
-    fs::set_permissions(&unnamed, fs::Permissions::from_mode(0o555)).unwrap();
-
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
-    fs::set_permissions(&unnamed, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["data"]["state"], "swept", "{document}");
-    assert_eq!(orphan_row(&document, "moved_aside")["state"], "deleted");
-    // The deletion began, so the row does not claim the item is whole.
-    let row = orphan_row(&document, "ignored_files");
-    assert_eq!(row["state"], "partly_deleted", "{document}");
-    assert_eq!(row["deleted"], serde_json::json!([]), "{document}");
-    assert_eq!(row["reasons"].as_array().unwrap().len(), 1, "{document}");
-    let failures = document["failures"].as_array().unwrap();
-    assert_eq!(failures.len(), 1, "{document}");
-    assert_eq!(failures[0]["code"], "mxv::file::unwritable", "{document}");
-    assert!(!aside.exists() && !data.exists(), "{document}");
-    assert!(unnamed.join("ignored.tar").exists(), "{document}");
-}
-
-#[test]
-fn a_moved_aside_archive_whose_data_cannot_be_deleted_names_its_deleted_directory() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let setup = Setup::new();
-    let (aside, data) = setup.move_archive_aside();
-    // The archive's directory is deleted first, and then its data
+    let aside = setup.move_archive_aside();
+    let record: Value =
+        serde_json::from_str(&fs::read_to_string(aside.join("archive.json")).unwrap()).unwrap();
+    let id = record["id"].as_str().unwrap();
+    let data = setup.root().join("data/mxv/archives").join(id);
+    write(&data.join("ignored.tar"), "legacy\n");
+    // The archive's directory is deleted first, and then its legacy data
     // directory, which keeps its file.
     fs::set_permissions(&data, fs::Permissions::from_mode(0o555)).unwrap();
 
@@ -2118,12 +1917,6 @@ fn a_moved_aside_archive_whose_data_cannot_be_deleted_names_its_deleted_director
         "{document}"
     );
     assert!(!aside.exists() && data.exists(), "{document}");
-
-    // A second sweep lists the data directory as unnamed and deletes it.
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(orphan_row(&document, "ignored_files")["state"], "deleted");
-    assert!(!data.exists(), "{document}");
 }
 
 impl Setup {
@@ -2579,7 +2372,7 @@ fn an_archive_refuses_a_unit_that_started_after_the_question_and_mxv_up_runs_mea
         &setup.checkout().join("mxv.toml"),
         "[processes.sleeper]\nargv = [\"sh\", \"-c\", \"exec sleep 600\"]\n",
     );
-    unasked::install_hook(&setup);
+    setup.install_hook();
     let prompted = Prompted::start(&setup, &[]);
     // The archive holds no lock while its question is open, so `up` starts
     // the unit instead of failing busy.
@@ -2599,7 +2392,7 @@ fn an_archive_refuses_a_unit_that_started_after_the_question_and_mxv_up_runs_mea
 #[test]
 fn a_plain_archive_whose_workspace_changed_while_it_asked_can_run_again() {
     let setup = Setup::new();
-    unasked::install_hook(&setup);
+    setup.install_hook();
     let prompted = Prompted::start(&setup, &[]);
     let (exit, document) = setup.run(&["remove", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
@@ -2805,11 +2598,11 @@ impl Killed {
         killed
     }
 
-    /// Archives `triage`, a clone with the root file `notes.txt` and a local
+    /// Archives `triage`, a clone with a workspace `mxv.toml` and a local
     /// commit.
     fn archived_clone() -> Self {
         let setup = Setup::new();
-        write(&setup.workspace().join("notes.txt"), "archived\n");
+        write(&setup.workspace().join("mxv.toml"), "# archived\n");
         let commit = setup.commit_locally();
         setup.archive();
         Self { setup, commit }
@@ -2846,11 +2639,11 @@ impl Killed {
         git(Path::new(holder), &["update-ref", pin, &self.commit]);
         record["restoring"] = if checkout["mirror"].is_string() {
             serde_json::json!({
-                "directory": true, "agents": true, "marker": true, "clones": 1
+                "directory": true, "agents": true, "manifest": true, "marker": true, "clones": 1
             })
         } else {
             serde_json::json!({
-                "directory": true, "agents": true, "marker": true, "branches": [self.commit]
+                "directory": true, "agents": true, "manifest": true, "marker": true, "branches": [self.commit]
             })
         };
         write(&path, &serde_json::to_string_pretty(&record).unwrap());
@@ -2860,14 +2653,6 @@ impl Killed {
     fn record(&self) -> Value {
         let text = fs::read_to_string(self.setup.archive_record("triage")).unwrap();
         serde_json::from_str(&text).unwrap()
-    }
-
-    /// Writes `record` as the archive's record.
-    fn write_record(&self, record: &Value) {
-        write(
-            &self.setup.archive_record("triage"),
-            &serde_json::to_string_pretty(record).unwrap(),
-        );
     }
 
     /// Moves the workspace's directory away, as a person who saves its files
@@ -2901,9 +2686,9 @@ impl Killed {
             .to_owned()
     }
 
-    /// Changes the root file, as a person who found the directory would.
+    /// Changes the workspace manifest, as a person who found the directory would.
     fn edit(&self) {
-        write(&self.setup.workspace().join("notes.txt"), "edited\n");
+        write(&self.setup.workspace().join("mxv.toml"), "# edited\n");
     }
 
     /// Runs mxv with `args` without `--json`, and returns the text that it
@@ -2947,7 +2732,7 @@ fn removing_an_archive_names_the_directory_of_a_killed_restore_before_and_after_
         "{REMOVE_QUESTION} It deletes the directory \"{shown}\", which a stopped restore left, with everything in it, including files that you changed and commits that you made there since. [y/N]"
     );
     assert!(question.contains(&expected), "{question}\n{expected}");
-    assert!(directory.join("notes.txt").exists());
+    assert!(directory.join("mxv.toml").exists());
 
     let planned = killed.text(&["remove", "--archived", "triage", "--dry-run"]);
     assert_eq!(
@@ -2967,7 +2752,7 @@ fn removing_an_archive_names_the_directory_of_a_killed_restore_before_and_after_
         serde_json::json!([]),
         "{document}"
     );
-    assert!(directory.join("notes.txt").exists());
+    assert!(directory.join("mxv.toml").exists());
 
     let done = killed.text(&["remove", "--archived", "triage", "--yes"]);
     assert_eq!(
@@ -3018,8 +2803,8 @@ fn a_restore_killed_while_the_question_is_open_makes_the_removal_of_the_archive_
     assert!(shown.contains("mxv::archive::changed"), "{shown}");
     assert_eq!(killed.record(), before);
     assert_eq!(
-        fs::read_to_string(killed.setup.workspace().join("notes.txt")).unwrap(),
-        "edited\n"
+        fs::read_to_string(killed.setup.workspace().join("mxv.toml")).unwrap(),
+        "# edited\n"
     );
     assert_eq!(killed.setup.head(), killed.commit);
 }
@@ -3090,8 +2875,8 @@ fn a_restore_after_a_killed_one_names_the_directory_that_it_first_deletes() {
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["directory_deleted"], shown, "{document}");
     assert_eq!(
-        fs::read_to_string(killed.setup.workspace().join("notes.txt")).unwrap(),
-        "edited\n"
+        fs::read_to_string(killed.setup.workspace().join("mxv.toml")).unwrap(),
+        "# edited\n"
     );
 
     assert_eq!(
@@ -3101,8 +2886,8 @@ fn a_restore_after_a_killed_one_names_the_directory_that_it_first_deletes() {
         )
     );
     assert_eq!(
-        fs::read_to_string(killed.setup.workspace().join("notes.txt")).unwrap(),
-        "archived\n"
+        fs::read_to_string(killed.setup.workspace().join("mxv.toml")).unwrap(),
+        "# archived\n"
     );
     assert_eq!(killed.setup.head(), killed.commit);
 }
@@ -3172,8 +2957,8 @@ fn a_restore_killed_while_the_question_of_another_is_open_makes_that_one_change_
     assert!(shown.contains("mxv::restore::changed"), "{shown}");
     assert_eq!(killed.record(), before);
     assert_eq!(
-        fs::read_to_string(killed.setup.workspace().join("notes.txt")).unwrap(),
-        "edited\n"
+        fs::read_to_string(killed.setup.workspace().join("mxv.toml")).unwrap(),
+        "# edited\n"
     );
     assert!(!killed.setup.workspace_record().exists());
 }
@@ -3265,59 +3050,6 @@ fn a_link_put_at_the_path_while_the_question_is_open_makes_the_removal_delete_no
     assert_eq!(tree(&saved), files);
     assert_eq!(killed.record(), record);
     assert!(killed.setup.workspace().is_symlink());
-}
-
-#[test]
-fn a_restore_that_fails_after_it_deleted_the_directory_of_a_killed_one_names_the_directory() {
-    for marked in [true, false] {
-        let killed = Killed::archived_clone();
-        let shown = killed.setup.workspace().display().to_string();
-        let mut record = killed.record();
-        if marked {
-            fs::create_dir_all(killed.setup.workspace()).unwrap();
-            write(&killed.setup.workspace().join("notes.txt"), "edited\n");
-            record["restoring"] = serde_json::json!({ "directory": true, "agents": true });
-        }
-        // The archive lists an ignored file that its tar lacks, which a
-        // restore finds only while it rebuilds the workspace.
-        record["ignored"] = serde_json::json!([{
-            "path": "app/.env",
-            "kind": "file",
-            "mode": 0o600,
-            "size": 9,
-            "digest": "0".repeat(64),
-        }]);
-        killed.write_record(&record);
-        let cause =
-            "the archive's copy of \"app/.env\" is missing or differs from its recorded digest\n";
-        let failure = killed.failure(&["restore", "triage", "--yes"]);
-        let expected = if marked {
-            format!(
-                "error: mxv deleted the directory \"{shown}\", which a stopped restore left, with everything in it, and then failed: {cause}"
-            )
-        } else {
-            format!("error: {cause}")
-        };
-        assert!(failure.starts_with(&expected), "{failure}\n{expected}");
-        assert!(failure.contains("mxv restore triage --force"), "{failure}");
-        assert!(!killed.setup.workspace().exists());
-
-        if marked {
-            fs::create_dir_all(killed.setup.workspace()).unwrap();
-        }
-        killed.write_record(&record);
-        let (exit, document) = killed.setup.run(&["restore", "triage", "--yes"]);
-        assert_eq!(exit, 1, "{document}");
-        assert_eq!(
-            document["code"], "mxv::restore::ignored_damaged",
-            "{document}"
-        );
-        assert_eq!(
-            document["fields"].get("directory_deleted"),
-            marked.then(|| Value::from(shown)).as_ref(),
-            "{document}"
-        );
-    }
 }
 
 /// The most git processes that mxv itself starts for the archive of one clean

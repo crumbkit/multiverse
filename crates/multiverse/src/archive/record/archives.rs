@@ -8,7 +8,6 @@ use super::read::read_record;
 use super::wip_index;
 use super::{Archive, ArchiveId};
 use crate::archive::RECORD_FILE;
-use crate::archive::ignored::IGNORED_TAR;
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::store::{self, MOST_RECORD_BYTES};
@@ -50,10 +49,9 @@ impl Archives {
         self.dir.join(name.as_str())
     }
 
-    /// Returns the data directory of the archive `id`, which holds its
-    /// private tar of ignored files.
-    #[must_use]
-    pub fn data_of(&self, id: &ArchiveId) -> PathBuf {
+    /// Returns the legacy data directory of the archive `id` (deleted when an
+    /// older archive is restored or removed).
+    pub(crate) fn data_of(&self, id: &ArchiveId) -> PathBuf {
         self.data.join(id.as_str())
     }
 
@@ -167,18 +165,9 @@ impl Archives {
         self.dir.join(format!(".{}.{}", archive.name, archive.id))
     }
 
-    /// Returns the private tar of the ignored files of `archive`, when it
-    /// exists.
-    #[must_use]
-    pub fn ignored_tar(&self, archive: &Archive) -> Option<PathBuf> {
-        let tar = self.data_of(&archive.id).join(IGNORED_TAR);
-        tar.exists().then_some(tar)
-    }
-
-    /// Moves the directory of `archive`, with its record, its root files
-    /// and everything else in it, to [`Archives::aside_of`] in one rename,
-    /// so the archive leaves every listing and nothing in it is deleted.
-    /// The private tar of its ignored files stays where it is.
+    /// Moves the directory of `archive`, with its record and saved manifest,
+    /// to [`Archives::aside_of`] in one rename, so the archive leaves every
+    /// listing and nothing in it is deleted.
     ///
     /// # Errors
     ///

@@ -45,14 +45,12 @@ mod replace;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use digest::{file_digest, hex_digest};
+pub(crate) use digest::{bytes_digest, hex_digest};
 pub(crate) use kept::Kept;
 pub(crate) use listing::{entries_if_present, relative_entry};
 pub use read_records::{MOST_RECORD_BYTES, Records};
 pub use records::{Created, Store};
-pub(crate) use replace::{
-    copy_file, copy_index, replace_file, replace_file_as, temp_of, write_file_with, write_from,
-};
+pub(crate) use replace::{copy_index, replace_file, replace_file_as, temp_of, write_file_with};
 
 /// Reads the whole file at `path`, as [`fs::read`] does.
 ///

@@ -2,30 +2,20 @@
 //! `mxv archive` writes, and the operations that write and read them.
 //!
 //! An archive lives in `<archives>/<name>`, in the state directory, private
-//! to the person. `archive.json` holds its [`Archive`] record, `manifest`
-//! the bytes of the workspace manifest when the workspace has one, and
-//! `root/` the extra files of the workspace's directory. The ignored files
-//! of its checkouts that lie outside the disposable set, such as `.env`,
-//! are kept in one tar, `ignored.tar`, in the data directory under the
-//! archive's id, which the record lists as [`IgnoredEntry`]. Each checkout's
-//! git state stays reachable through pins, references below
-//! `refs/mxv/archives/<archive id>/<folder>/` in the worktree's repository
-//! or the clone's mirror: `head` keeps the commit of `HEAD`, and the others
-//! keep the uncommitted work, the stashes, the other branches, the tags
-//! that `origin` lacks, the per-worktree references and the commits that
-//! no reference reaches, as [`Kept`] lists them. Nothing else reads the
-//! pins, and mxv never pushes them.
+//! to the person. `archive.json` holds its [`Archive`] record and `manifest`
+//! the bytes of the workspace manifest when the workspace has one. Each
+//! checkout's git state stays reachable through pins, references below
+//! `refs/mxv/archives/<archive id>/<folder>/` in the clone's mirror: `head`
+//! keeps the commit of `HEAD`, and the others keep the uncommitted work, the
+//! stashes, the other branches, the tags that `origin` lacks, the per-worktree
+//! references and the commits that no reference reaches, as [`Kept`] lists
+//! them. Nothing else reads the pins, and mxv never pushes them.
 //!
-//! [`Workspaces::plan_archive`] classifies the workspace as `mxv remove`
-//! classifies it, with [`Workspaces::plan_removal`], splits what it holds
-//! into what an archive keeps and what it cannot represent, and refuses
-//! for the second. [`Workspaces::archive`] then writes the record, commits
-//! the uncommitted work through a temporary index, writes the pins, copies
-//! the root files, and retires each checkout. Retiring moves the checkout
-//! aside by one rename, reads its git state, its uncommitted work and its
-//! path list again in the new place, and puts it back when anything
-//! differs from what the archive kept. The stages are idempotent, so the
-//! same command finishes an archive that stopped partway.
+//! [`Workspaces::plan_archive`] classifies the workspace, checks what an
+//! archive keeps and what it cannot represent, and refuses for the second.
+//! [`Workspaces::archive`] then writes the record, commits the uncommitted
+//! work through a temporary index, writes the pins, copies the workspace
+//! manifest, and retires each checkout.
 //!
 //! Restoring lives in [`restore`].
 
@@ -34,24 +24,21 @@ use crate::mirror::directory;
 
 mod admit;
 mod expiry;
-mod ignored;
 mod origin;
 mod record;
 mod restore;
 mod retire;
-mod root;
 #[cfg(test)]
 mod tests;
 mod unusable;
 
 pub use admit::{
-    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, DeclaredPaths, EarlierArchive,
-    FileStatus, TestOutput, Uncommitted, Unkeepable, Unkept, UnkeptKind,
+    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, EarlierArchive, FileStatus,
+    Uncommitted, Unkeepable, Unkept, UnkeptKind,
 };
 pub(crate) use admit::{first_few, named, stops_working};
 pub use expiry::Held;
 pub(crate) use expiry::held;
-pub use ignored::{IgnoredEntry, IgnoredKind, IgnoredSource};
 pub use origin::ArchivedOrigin;
 pub use record::{
     Archive, ArchiveId, ArchiveRecords, ArchiveState, ArchivedCheckout, Archives, Kept, KeptStash,
@@ -64,7 +51,6 @@ pub use restore::{
     StoppedRestore, Unrestored, path_is_free,
 };
 pub use retire::ArchiveOutcome;
-pub use root::{RootEntry, RootKind};
 pub use unusable::UnusableReason;
 
 /// The highest version of the archive record that this version of
@@ -94,9 +80,6 @@ const DIGEST_LENGTH: usize = 64;
 
 /// The name of the copy of the workspace manifest in an archive's directory.
 const MANIFEST_COPY: &str = "manifest";
-
-/// The name of the directory that holds an archive's root files.
-const ROOT_DIR: &str = "root";
 
 /// The end of the pin of a checkout's `HEAD` in a record of version 2.
 const HEAD_PIN: &str = "/head";

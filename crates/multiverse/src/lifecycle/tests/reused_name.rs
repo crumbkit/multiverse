@@ -31,15 +31,10 @@ impl Setup {
     /// file of its own, beside a newer workspace of the name.
     pub(super) fn reused(&self) -> Archive {
         let earlier = self.create();
-        write(earlier.path.join("notes.md"), "earlier\n");
-        write(
-            earlier.checkouts[0].path.join(".git/info/exclude"),
-            ".env\n",
-        );
-        write(earlier.checkouts[0].path.join(".env"), "SECRET=1\n");
+        write(earlier.path.join("mxv.toml"), "# earlier\n");
         let archive = self.archive();
         let newer = self.create();
-        write(newer.path.join("notes.md"), "newer\n");
+        write(newer.path.join("mxv.toml"), "# newer\n");
         archive
     }
 
@@ -72,7 +67,7 @@ impl Setup {
         let moved = self.archives.read(name).unwrap().unwrap();
         assert_eq!(moved.id, earlier.id);
         assert_eq!(moved.state, ArchiveState::Archived);
-        assert_eq!(notes(self, name), "earlier\n");
+        assert_eq!(notes(self, name), "# earlier\n");
         assert_eq!(self.pins_of(&moved), self.pins_of(earlier));
         assert!(!self.pins_of(&moved).is_empty());
         let health = crate::health::classify(
@@ -85,21 +80,10 @@ impl Setup {
     }
 }
 
-/// Returns the archived copy of `notes.md` of the archive `name`.
+/// Returns the archived copy of `mxv.toml` of the archive `name`.
 fn notes(setup: &Setup, name: &WorkspaceName) -> String {
-    let mut found = Vec::new();
-    let mut dirs = vec![setup.archives.dir_of(name)];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.ends_with("notes.md") {
-                found.push(std::fs::read_to_string(path).unwrap());
-            }
-        }
-    }
-    found.concat()
+    let manifest = setup.archives.dir_of(name).join("manifest");
+    std::fs::read_to_string(manifest).unwrap_or_default()
 }
 
 #[test]
@@ -114,14 +98,14 @@ fn an_archive_killed_while_it_renames_the_older_one_is_finished_by_running_it_ag
             assert_eq!(half.id, earlier.id, "{step}: {name}");
         }
         assert!(setup.record_exists(), "{step}");
-        assert!(setup.base.join("mxv/triage/notes.md").is_file(), "{step}");
+        assert!(setup.base.join("mxv/triage/mxv.toml").is_file(), "{step}");
 
         let newer = setup.archive_again();
 
         assert_ne!(newer.id, earlier.id, "{step}");
         assert!(!setup.record_exists(), "{step}");
         assert_eq!(setup.archive_record(), Some(newer), "{step}");
-        assert_eq!(notes(&setup, &name()), "newer\n", "{step}");
+        assert_eq!(notes(&setup, &name()), "# newer\n", "{step}");
         setup.assert_moved(&earlier, &to);
     }
 }
@@ -270,7 +254,7 @@ fn an_archive_without_the_lifecycle_never_writes_over_the_earlier_one() {
         "{outcome:?}"
     );
     assert_eq!(setup.archive_record(), Some(earlier));
-    assert_eq!(notes(&setup, &name()), "earlier\n");
+    assert_eq!(notes(&setup, &name()), "# earlier\n");
     assert!(setup.record_exists());
 }
 
@@ -279,7 +263,6 @@ fn neither_half_of_a_move_that_stopped_is_deleted() {
     for step in MOVE_STEPS {
         let setup = fresh();
         let earlier = setup.reused();
-        let tar = setup.archives.ignored_tar(&earlier).unwrap();
         let to = dated(&earlier, "");
         setup.stop_the_move(step);
         for name in [&name(), &to] {
@@ -299,13 +282,11 @@ fn neither_half_of_a_move_that_stopped_is_deleted() {
             );
             assert!(without_a_lifecycle.is_err(), "{step} {name}");
             assert_eq!(setup.archives.read(name).unwrap(), Some(half));
-            assert!(tar.is_file(), "{step} {name}");
             assert!(!setup.pins_of(&earlier).is_empty(), "{step} {name}");
         }
         let planned = setup.repair_plan();
         setup.lifecycle().repair(&name(), &planned).unwrap();
         setup.assert_moved(&earlier, &to);
-        assert!(tar.is_file(), "{step}");
     }
 }
 

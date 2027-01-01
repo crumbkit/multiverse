@@ -21,8 +21,7 @@ pub use codes::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, RESTORE_COMMIT_MISSING,
-    RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
-    RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
+    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_UNFINISHED,
 };
 pub(crate) use holders::{Finisher, Holder, Occupant, PinHolder, Repair};
 pub(crate) use steps::{ARCHIVE_GOES, abandoned, goes, put_back, repaired, restore_changed};
@@ -214,39 +213,6 @@ pub(crate) enum ArchiveFailure {
         commit: String,
         /// What held the commit.
         holder: PinHolder,
-        /// What the caller gave.
-        given: Given,
-    },
-    /// A file of the archive changed.
-    RootFileChanged {
-        /// The archive's name.
-        name: String,
-        /// The file.
-        path: String,
-        /// The archive's copy of the file.
-        copy: PathBuf,
-        /// What the caller gave.
-        given: Given,
-    },
-    /// The archive's copy of an ignored file is missing or differs from
-    /// its digest.
-    IgnoredDamaged {
-        /// The archive's name.
-        name: String,
-        /// Each archived path, such as `app/.env`.
-        paths: Vec<String>,
-        /// What the caller gave.
-        given: Given,
-        /// The archive's tar of the ignored files.
-        tar: PathBuf,
-    },
-    /// The rebuilt workspace already holds something at an ignored file's
-    /// path.
-    IgnoredTaken {
-        /// The archive's name.
-        name: String,
-        /// Each archived path, such as `app/.env`.
-        paths: Vec<String>,
         /// What the caller gave.
         given: Given,
     },

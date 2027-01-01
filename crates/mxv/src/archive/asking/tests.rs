@@ -11,8 +11,6 @@ fn nothing() -> Facts {
         warnings: Vec::new(),
         running: Vec::new(),
         uncommitted: Vec::new(),
-        ignored: 0,
-        ignoring: Vec::new(),
     }
 }
 
@@ -28,8 +26,6 @@ fn the_question_names_first_what_no_restore_brings_back_and_last_what_it_puts_ba
         declared: names(&["app: fixtures"]),
         running: names(&["api", "web"]),
         uncommitted: names(&["app"]),
-        ignored: 2,
-        ignoring: names(&["app"]),
         ..nothing()
     };
 
@@ -46,7 +42,6 @@ Stops
 Keeps, and `mxv restore triage` puts back
   each checkout's commit
   the uncommitted work of "app"
-  2 ignored files of "app", in a private file that only you can read
 
 A yes archives the workspace triage and deletes 1 path that only a mxv.toml declares disposable. Archive it?"#
     );
@@ -140,8 +135,6 @@ fn a_name_or_a_warning_with_a_line_feed_cannot_start_a_group_of_its_own() {
         declared: names(&[hostile]),
         warnings: names(&[hostile]),
         uncommitted: names(&[hostile]),
-        ignored: 1,
-        ignoring: names(&[hostile]),
         ..nothing()
     };
 

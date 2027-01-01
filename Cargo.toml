@@ -128,13 +128,6 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "proc
 # them. Its `auto` feature reads the terminal and the colour variables.
 anstream = { version = "1.0.0", default-features = false, features = ["auto"] }
 
-# tar writes and reads the private file in which `mxv archive` keeps a
-# workspace's ignored files, such as `.env`, with each file's permission
-# bits and each symbolic link's target, which the standard library cannot
-# do. Its default feature reads and writes extended attributes, which mxv
-# does not keep, so the workspace entry turns off its default features.
-tar = { version = "0.4.46", default-features = false }
-
 # signal-hook turns a keeper's `TERM` and `INT` into messages that a thread
 # of the keeper reads, without unsafe code in phase. crumbkit-usage already
 # depends on it. The `iterator` feature gives the thread that reads them,

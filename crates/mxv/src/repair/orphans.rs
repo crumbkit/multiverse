@@ -34,11 +34,8 @@ pub(crate) enum OrphanRowKind {
     /// its PostgreSQL cluster and the secret that its passwords derive
     /// from.
     ServiceData,
-    /// An archive that `mxv repair NAME` moved aside, with its ignored
-    /// files.
+    /// An archive that `mxv repair NAME` moved aside.
     MovedAside,
-    /// A directory of ignored files whose archive no record names.
-    IgnoredFiles,
     /// A directory of the archives without its own record, which mxv never
     /// deletes.
     Unrecorded,
@@ -84,8 +81,6 @@ pub(crate) struct OrphanRow {
     /// The item's paths that a deletion that stopped deleted. Empty unless
     /// the state is `partly_deleted`.
     pub(super) deleted: Vec<String>,
-    /// Always empty; retained for schema compatibility.
-    pub(super) volumes: Vec<String>,
 }
 
 impl OrphanRow {
@@ -104,7 +99,6 @@ impl OrphanRow {
                 Some(id.as_str().to_owned()),
             ),
             OrphanKind::MovedAside { .. } => (OrphanRowKind::MovedAside, None, None),
-            OrphanKind::IgnoredFiles => (OrphanRowKind::IgnoredFiles, None, None),
             OrphanKind::Unrecorded => (OrphanRowKind::Unrecorded, None, None),
         };
         Self {
@@ -119,7 +113,6 @@ impl OrphanRow {
             size: Size(orphan.bytes),
             reasons,
             deleted: Vec::new(),
-            volumes: Vec::new(),
         }
     }
 
@@ -144,10 +137,6 @@ impl OrphanRow {
             ),
             OrphanRowKind::MovedAside => (
                 "an archive that mxv repair moved aside because its pins were gone".to_owned(),
-                ", with its ignored files",
-            ),
-            OrphanRowKind::IgnoredFiles => (
-                "the ignored files of an archive that no record names".to_owned(),
                 "",
             ),
             OrphanRowKind::Unrecorded => (
@@ -209,8 +198,8 @@ fn kept_without_sweep(kind: &OrphanKind, args: &RepairArgs) -> Option<&'static s
         OrphanKind::RunFiles { .. }
         | OrphanKind::RunRecord { .. }
         | OrphanKind::ServiceData { .. } => None,
-        OrphanKind::MovedAside { .. } | OrphanKind::IgnoredFiles if args.delete_aside => None,
-        OrphanKind::MovedAside { .. } | OrphanKind::IgnoredFiles => {
+        OrphanKind::MovedAside { .. } if args.delete_aside => None,
+        OrphanKind::MovedAside { .. } => {
             Some("it holds the only copies of its files, so only --delete-aside deletes it")
         }
         OrphanKind::Unrecorded => Some(UNRECORDED),

@@ -10,10 +10,9 @@ use crate::question::ending::{a_yes, declared_paths};
 /// deletes the disposable directories of `picked` and archives `archived`.
 ///
 /// `picked` holds no workspace that the archive pass archives, so the line
-/// counts such a workspace among the archived ones alone, and none of its
-/// paths. Its archive keeps every path that only a repository's `mxv.toml`
-/// declares disposable, and so does the disposable pass when the archive
-/// refuses after the yes.
+/// counts each workspace once. An archive drops ignored files, including any
+/// path that only a repository's `mxv.toml` declares disposable, so the
+/// archive clause counts those paths too.
 pub(super) fn last_line(
     repairs: &Repairs,
     picked: &[&Candidate],
@@ -38,12 +37,18 @@ pub(super) fn last_line(
         .map(|(candidate, _)| name_of(candidate))
         .collect();
     if let Some(whose) = workspaces(&names) {
+        let count = archived
+            .iter()
+            .map(|(candidate, _)| from_manifest(&candidate.paths).len())
+            .sum();
+        let paths =
+            declared_paths(count).map_or_else(String::new, |paths| format!(" and deletes {paths}"));
         let asks = if names.len() == 1 {
             "Archive it?"
         } else {
             "Archive them?"
         };
-        clauses.push((format!("archives {whose}"), asks));
+        clauses.push((format!("archives {whose}{paths}"), asks));
     }
     let asks = match clauses.as_slice() {
         [(_, asks)] => *asks,

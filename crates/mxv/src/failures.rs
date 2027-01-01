@@ -122,8 +122,8 @@ pub(crate) enum MxvFailure {
         uncounted_submodule: bool,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// The test output that the offered `mxv archive` deletes; `None` offers none.
-        archives: Option<Vec<String>>,
+        /// Whether `mxv archive` is offered as a recovery step.
+        archives: bool,
     },
     /// A checkout holds ignored files outside the disposable set.
     IgnoredFiles {
@@ -136,8 +136,8 @@ pub(crate) enum MxvFailure {
         warnings: Vec<String>,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// The test output that the offered `mxv archive` deletes; `None` offers none.
-        archives: Option<Vec<String>>,
+        /// Whether `mxv archive` is offered as a recovery step.
+        archives: bool,
     },
     /// The workspace changed while mxv waited for the confirmation, so the
     /// removal would lose more than mxv showed, and mxv removed nothing.
@@ -183,8 +183,8 @@ pub(crate) enum MxvFailure {
         work: Box<Unpushed>,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// The test output that the offered `mxv archive` deletes; `None` offers none.
-        archives: Option<Vec<String>>,
+        /// Whether `mxv archive` is offered as a recovery step.
+        archives: bool,
     },
     /// A clone holds stash entries.
     Stashed {
@@ -196,8 +196,8 @@ pub(crate) enum MxvFailure {
         stashes: u32,
         /// What the caller gave.
         flags: RemoveFlags,
-        /// The test output that the offered `mxv archive` deletes; `None` offers none.
-        archives: Option<Vec<String>>,
+        /// Whether `mxv archive` is offered as a recovery step.
+        archives: bool,
     },
     /// The workspace's directory already exists.
     DirectoryTaken {

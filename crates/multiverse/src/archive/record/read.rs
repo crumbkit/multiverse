@@ -70,22 +70,6 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
     }
     // `ArchiveId` refuses an id that is not 32 lowercase hex digits.
     let archive: Archive = crate::printable::read_json(&bytes).map_err(corrupt)?;
-    if let Some(entry) = archive.root.iter().find(|entry| !stays_inside(&entry.path)) {
-        return Err(corrupt(serde::de::Error::custom(format!(
-            "the root entry {} leaves the workspace's directory",
-            in_quotes(&entry.path)
-        ))));
-    }
-    if let Some(entry) = archive
-        .ignored
-        .iter()
-        .find(|entry| !stays_inside(&entry.path))
-    {
-        return Err(corrupt(serde::de::Error::custom(format!(
-            "the ignored entry {} leaves the workspace's directory",
-            in_quotes(&entry.path)
-        ))));
-    }
     for checkout in &archive.checkouts {
         if !inside_workspace(&archive.path, &checkout.path) {
             return Err(corrupt(serde::de::Error::custom(format!(

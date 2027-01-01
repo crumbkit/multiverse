@@ -177,7 +177,6 @@ fn a_merged_archive_whose_old_default_branch_origin_holds_expires() {
         kept.branches.contains_key("main"),
         "the archive keeps the main that the clone started with: {kept:?}"
     );
-    assert!(setup.archives.ignored_tar(&archive).is_some());
     assert!(!setup.mirror_pins(&archive).is_empty());
     setup.assert_expires(&archive);
 }
@@ -405,16 +404,7 @@ fn a_commit_that_only_a_backup_reference_holds_keeps_the_archive() {
 }
 
 #[test]
-fn files_beside_the_checkouts_and_a_workspace_manifest_keep_the_archive() {
-    let setup = clones();
-    let checkout = setup.merged();
-    write(
-        checkout.parent().unwrap().join("notes.md"),
-        "what I found\n",
-    );
-    let archive = setup.put_away();
-    setup.assert_held(&archive, &[Held::LooseFiles]);
-
+fn a_workspace_manifest_keeps_the_archive() {
     let setup = clones();
     let checkout = setup.merged();
     write(
@@ -430,8 +420,8 @@ fn every_thing_that_an_archive_holds_is_named() {
     let setup = clones();
     let checkout = setup.merged();
     write(
-        checkout.parent().unwrap().join("notes.md"),
-        "what I found\n",
+        checkout.parent().unwrap().join("mxv.toml"),
+        "disposable = []\n",
     );
     write(checkout.join("change.txt"), "stashed\n");
     git(&checkout, &["stash", "--quiet"]);
@@ -445,7 +435,7 @@ fn every_thing_that_an_archive_holds_is_named() {
             Held::Commits(1),
             Held::UncommittedWork,
             Held::Stashes(1),
-            Held::LooseFiles,
+            Held::WorkspaceManifest,
         ],
     );
 }
@@ -762,7 +752,6 @@ fn neither_half_of_a_move_that_stopped_expires() {
 fn an_archive_stays_while_the_record_that_could_be_its_other_half_cannot_be_read() {
     let setup = fresh();
     let earlier = setup.reused();
-    let tar = setup.archives.ignored_tar(&earlier).unwrap();
     setup.stop_the_move("renamed");
     let dated = setup
         .archives
@@ -798,7 +787,6 @@ fn an_archive_stays_while_the_record_that_could_be_its_other_half_cannot_be_read
             matches!(expiry, Some(Unexpired::Unreadable { .. })),
             "{unreadable}: {expiry:?}"
         );
-        assert!(tar.is_file(), "{unreadable}");
         assert!(!setup.pins_of(&earlier).is_empty(), "{unreadable}");
         write(&path, &record);
     }

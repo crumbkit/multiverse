@@ -35,10 +35,9 @@ impl ArchiveArgs {
     /// `mxv clean` or its `--yes` covered it. The archive stops no unit: it
     /// refuses when one runs. The archive of a `reclaim`, whose run no person
     /// confirms, also keeps browser-test output.
-    pub(crate) fn idle(name: &str, reclaim: bool) -> Self {
+    pub(crate) fn idle(name: &str, _reclaim: bool) -> Self {
         Self {
             keeps_units: true,
-            keeps_test_output: reclaim,
             ..Self::unattended(name)
         }
     }

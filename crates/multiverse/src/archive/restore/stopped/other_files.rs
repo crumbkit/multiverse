@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::archive::{Archive, RestoreMark, RootKind};
+use crate::archive::{Archive, RestoreMark};
 use crate::error::Error;
 use crate::marker::MARKER_FILE;
 use crate::store;
@@ -97,28 +97,23 @@ struct Accounted {
     /// stopped partway moved it aside to. Everything inside belongs to the
     /// run.
     whole: Vec<PathBuf>,
-    /// Each file or link that the run wrote at the root: `AGENTS.md`, the
-    /// manifest, the marker and the archive's root files.
+    /// Each file that the run wrote at the root: `AGENTS.md`, the manifest,
+    /// and the marker.
     files: Vec<PathBuf>,
-    /// Each directory among the archive's root entries, whose own entries
-    /// are checked against the archive's list.
-    dirs: Vec<PathBuf>,
 }
 
 /// Returns each entry of the directory of `archive` that `made` does not
 /// account for, relative to the directory and sorted. The mark accounts
-/// for each checkout that the run started, `AGENTS.md`, the archive's root
-/// entries and the manifest once the run marked them as written, the
-/// marker once it did, and the temporary file `.<name>.<pid>.<n>.tmp` or
-/// `.<name>.<pid>.tmp` that a write of one of those files leaves when it
-/// stops.
+/// for each checkout that the run started, `AGENTS.md` and the manifest
+/// once the run marked them as written, the marker once it did, and the
+/// temporary file `.<name>.<pid>.<n>.tmp` or `.<name>.<pid>.tmp` that a
+/// write of one of those files leaves when it stops.
 fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error> {
     let workspace = archive.workspace();
     let started = made.clones;
     let mut accounted = Accounted {
         whole: Vec::new(),
         files: Vec::new(),
-        dirs: Vec::new(),
     };
     for checkout in workspace.checkouts.iter().take(started) {
         accounted.whole.push(checkout.path.clone());
@@ -126,17 +121,8 @@ fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error
             .whole
             .extend(beside(&checkout.path, crate::workspaces::ASIDE_SUFFIX));
     }
-    // The run marks `AGENTS.md`, the manifest and the root files as written
-    // in one step, before it writes any of them.
     if made.agents {
         accounted.files.push(workspace.agents_file());
-        for entry in &archive.root {
-            let path = archive.path.join(&entry.path);
-            match entry.kind {
-                RootKind::Directory { .. } => accounted.dirs.push(path),
-                RootKind::File { .. } | RootKind::Link { .. } => accounted.files.push(path),
-            }
-        }
     }
     if made.manifest {
         accounted.files.push(workspace.manifest_file());
@@ -151,8 +137,7 @@ fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error
 }
 
 /// Adds each entry of `dir` that `accounted` does not account for to
-/// `found`, as `prefix` followed by its name, and looks inside each
-/// directory of the archive's root entries.
+/// `found`, as `prefix` followed by its name.
 fn find_other_files(
     dir: &Path,
     prefix: &str,
@@ -174,20 +159,11 @@ fn find_other_files(
         if accounted.files.contains(&path) {
             continue;
         }
-        // A checkout and a root directory entry are directories that the
-        // run made. Anything else at their path, such as a regular file or
-        // a link, is the person's.
+        // A checkout is a directory that the run made. Anything else at its
+        // path, such as a regular file or a link, is the person's.
         let directory = || std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
         if accounted.whole.contains(&path) {
             if !directory() {
-                found.push(shown);
-            }
-            continue;
-        }
-        if accounted.dirs.contains(&path) {
-            if directory() {
-                find_other_files(&path, &shown, accounted, found)?;
-            } else {
                 found.push(shown);
             }
             continue;

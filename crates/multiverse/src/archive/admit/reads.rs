@@ -10,10 +10,12 @@
 //! keeps, and the archive compares it with a snapshot that it took before the
 //! last plan began. A new kind of work that a plan keeps belongs in both.
 
-use super::{ArchiveOptions, ArchivePlanned, NotRestored, Uncommitted, Unkeepable, unusable};
-use crate::archive::ignored::IgnoredSource;
+use super::{
+    ArchiveOptions, ArchivePlanned, FileStatus, NotRestored, Uncommitted, Unkeepable, UnkeptKind,
+    unusable,
+};
 use crate::archive::{Archive, ArchiveId, ArchivedCheckout, Archives, UnusableReason};
-use crate::backend::Backend;
+use crate::backend::{Backend, Changes, Concealed, LargeFile};
 use crate::error::Error;
 use crate::overlap::both;
 use crate::workspaces::{CheckoutRemoval, Fate, Removal, Workspaces};
@@ -47,8 +49,6 @@ pub(super) struct Read {
 pub(super) struct Standing {
     /// The uncommitted work that the archive keeps.
     pub(super) uncommitted: Uncommitted,
-    /// The ignored files that the archive keeps.
-    pub(super) ignored: Vec<IgnoredSource>,
     /// What an archive cannot keep.
     pub(super) unkeepable: Unkeepable,
     /// What a restore would not bring back as it was, when the plan lists it.
@@ -128,4 +128,93 @@ impl<B: Backend> Workspaces<B> {
             standing: Some(standing),
         }))
     }
+
+    /// Scans one standing checkout for uncommitted work and unkeepable items.
+    /// Gitignored files are not archived into a tar and are discarded with the
+    /// checkout.
+    fn scan_checkout(
+        &self,
+        removal: &Removal,
+        planned: &CheckoutRemoval,
+        concealed: &Concealed,
+        max_file: u64,
+        large: Result<Vec<LargeFile>, Error>,
+    ) -> Result<Standing, Error> {
+        let folder = planned.checkout.name.as_str();
+        let path = &planned.checkout.path;
+        let mut unkeepable = Unkeepable::default();
+        unkeepable.add_concealed(folder, path, concealed);
+        let status = Changes {
+            changed: of_folder(&removal.discarded, folder)
+                .map(str::to_owned)
+                .collect(),
+            ignored: of_folder(&removal.ignored, folder)
+                .chain(of_folder(&removal.disposable, folder))
+                .map(str::to_owned)
+                .collect(),
+            ..Changes::default()
+        };
+        let (set, _) = self.disposable_set(&removal.workspace, &planned.checkout);
+        let repositories = self.untracked_repositories(
+            &removal.workspace,
+            &planned.checkout,
+            &status,
+            &set,
+            concealed,
+        )?;
+        unkeepable.add_repositories(folder, path, &repositories);
+        let mut left_out = Vec::new();
+        for file in large? {
+            let status = if file.untracked {
+                FileStatus::Untracked
+            } else {
+                FileStatus::Tracked
+            };
+            left_out.push(file.path.clone());
+            unkeepable.push(
+                folder,
+                path,
+                UnkeptKind::TooLarge {
+                    path: file.path,
+                    bytes: file.bytes,
+                    most: max_file,
+                    status,
+                },
+            );
+        }
+        let ignored_items: Vec<&str> = of_folder(&removal.ignored, folder).collect();
+        let nested: Vec<String> = concealed
+            .nested
+            .iter()
+            .map(|item| format!("?? {item}"))
+            .collect();
+        let uncommitted = Uncommitted {
+            folder: folder.to_owned(),
+            changes: of_folder(&removal.discarded, folder)
+                .filter(|item| {
+                    !ignored_items.contains(item)
+                        && !nested.iter().any(|n| n == item)
+                        && !left_out
+                            .iter()
+                            .any(|large| item.get(3..) == Some(large.as_str()))
+                })
+                .map(str::to_owned)
+                .collect(),
+            left_out,
+        };
+        Ok(Standing {
+            uncommitted,
+            unkeepable,
+            not_restored: None,
+        })
+    }
+}
+
+/// Returns the items of `listed`, each `<folder>: <item>`, whose folder is
+/// `folder`, without the folder.
+fn of_folder<'a>(listed: &'a [String], folder: &'a str) -> impl Iterator<Item = &'a str> {
+    listed.iter().filter_map(move |item| {
+        item.strip_prefix(folder)
+            .and_then(|rest| rest.strip_prefix(": "))
+    })
 }

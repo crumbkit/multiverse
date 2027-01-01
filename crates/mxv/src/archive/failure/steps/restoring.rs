@@ -22,14 +22,7 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
             &restore(name),
         )
         .or(Recovery::after(
-            format!(
-                "when a mirror is gone for good, check that you can do without what this error says that only the mirror held and without each commit that origin no longer holds{}, because the workspace comes back without them and mxv then deletes the archive",
-                if given.force {
-                    ", and without each ignored file whose copy in the archive is damaged"
-                } else {
-                    ""
-                }
-            ),
+            "when a mirror is gone for good, check that you can do without what this error says that only the mirror held and without each commit that origin no longer holds, because the workspace comes back without them and mxv then deletes the archive",
             Given {
                 from_origin: true,
                 ..*given
@@ -72,31 +65,6 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
             let repair = commit_back(holder, commit);
             again(repair, *given, &restore(name)).or(delete_archive(name))
         }
-        ArchiveFailure::RootFileChanged {
-            name, copy, given, ..
-        } => again(archived_file(copy), *given, &restore(name)).or(delete_archive(name)),
-        ArchiveFailure::IgnoredDamaged {
-            name, tar, given, ..
-        } => again(archived_file(tar), *given, &restore(name)).or(Recovery::after(
-            format!(
-                "when it is gone for good, check that you can do without the files that this error lists{}, because the workspace comes back without them and mxv then deletes the archive",
-                if given.from_origin {
-                    " and without each commit that no mirror or origin holds"
-                } else {
-                    ""
-                }
-            ),
-            Given {
-                force: true,
-                ..*given
-            }
-            .lossy(&restore(name)),
-        )),
-        ArchiveFailure::IgnoredTaken { name, given, .. } => again(
-            "look at what writes these paths into a new checkout, such as a git hook, and stop it",
-            *given,
-            &restore(name),
-        ),
         ArchiveFailure::OriginRefused {
             name,
             folder,
@@ -168,11 +136,6 @@ fn commit_back(holder: &PinHolder, commit: &str) -> String {
 fn repository_back(path: &Path) -> String {
     let path = seen(path);
     format!("put the repository {path} back, because the archived checkout is a worktree of it")
-}
-
-/// Returns the repair that puts the file `file` of an archive back.
-fn archived_file(file: &Path) -> String {
-    format!("put the archive's file {} back as it was", seen(file))
 }
 
 /// Returns the steps of a restore of `name` whose archive's record, the file

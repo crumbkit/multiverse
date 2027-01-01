@@ -40,18 +40,16 @@ pub enum Repaired {
         repair: Option<Repair>,
     },
     /// The directory of an archive whose pins are gone moved to `kept`,
-    /// with its record and its copies of the root files, so the archive
-    /// no longer claims that a restore brings the workspace back. Nothing
-    /// is deleted, and nothing in multiverse deletes `kept` or the private
-    /// tar later, so they stay until a person deletes them.
+    /// with its record and saved manifest, so the archive no longer claims
+    /// that a restore brings the workspace back. Nothing is deleted, and
+    /// nothing in multiverse deletes `kept` later, so it stays until a person
+    /// deletes it.
     MovedAside {
         /// The archive as it was.
         archive: Box<Archive>,
-        /// The directory that now holds the archive's record and files.
+        /// The directory that now holds the archive's record and saved
+        /// manifest.
         kept: PathBuf,
-        /// The private tar of the archive's ignored files, which stays
-        /// where it is, or `None` when the archive has none.
-        ignored: Option<PathBuf>,
     },
     /// An older archive, whose name a newer workspace holds or held, now
     /// has the name of `archive` and is retired, so the caller
@@ -341,7 +339,6 @@ fn move_aside(archives: &Archives, archive: Archive, mode: Mode) -> Result<Repai
         Mode::DryRun => archives.aside_of(&archive),
     };
     Ok(Repaired::MovedAside {
-        ignored: archives.ignored_tar(&archive),
         archive: Box::new(archive),
         kept,
     })

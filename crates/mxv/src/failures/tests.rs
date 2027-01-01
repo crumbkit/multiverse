@@ -544,7 +544,7 @@ fn repairable_refusals(
                 changes: vec!["notes.md".to_owned()],
                 uncounted_submodule: false,
                 flags,
-                archives: None,
+                archives: false,
             },
             "commit each change, or move it out",
             Some("--force"),
@@ -555,7 +555,7 @@ fn repairable_refusals(
                 paths: vec![".env".to_owned()],
                 warnings: Vec::new(),
                 flags,
-                archives: None,
+                archives: false,
             },
             "move each ignored file",
             Some("--force"),
@@ -569,7 +569,7 @@ fn repairable_refusals(
                     ..Unpushed::default()
                 }),
                 flags,
-                archives: None,
+                archives: false,
             },
             "with `git -C /w/app push origin HEAD`",
             Some("--delete-unmerged"),
@@ -580,7 +580,7 @@ fn repairable_refusals(
                 path: "/w/app".into(),
                 stashes: 1,
                 flags,
-                archives: None,
+                archives: false,
             },
             "with `git -C /w/app stash pop --index`",
             Some("--force"),
@@ -590,24 +590,19 @@ fn repairable_refusals(
 
 #[test]
 fn a_refused_removal_offers_the_archive_first_only_when_it_would_run() {
-    let output = vec!["app: test-results/".to_owned()];
-    for archives in [None, Some(Vec::new()), Some(output)] {
-        let failure = MxvFailure::IgnoredFiles {
+    for archives in [false, true] {
+        let failure = MxvFailure::Dirty {
             name: "triage".to_owned(),
-            paths: vec![".env".to_owned()],
-            warnings: Vec::new(),
+            changes: vec!["app: M notes.md".to_owned()],
+            uncounted_submodule: false,
             flags: flags(false, false),
-            archives: archives.clone(),
+            archives,
         };
         let archive = Recovery::Run(crate::calls::archive("triage"));
-        assert_eq!(failure.recovery() == archive, archives.is_some());
+        assert_eq!(failure.recovery() == archive, archives);
         let message = failure.to_string();
-        let offers = message.contains("an archive of the workspace keeps");
-        assert_eq!(offers, archives.is_some(), "{message}");
-        let all = message.contains("keeps all of it");
-        assert_eq!(all, archives == Some(Vec::new()), "{message}");
-        let deletes = message.contains("deletes the browser-test output \"app: test-results/\"");
-        assert_eq!(deletes, archives.is_some() && !all, "{message}");
+        let offers = message.contains("an archive of the workspace keeps all of it");
+        assert_eq!(offers, archives, "{message}");
     }
 }
 
@@ -666,14 +661,14 @@ fn a_refusal_for_changes_or_ignored_files_names_the_first_ten_and_counts_the_oth
             changes: items.clone(),
             uncounted_submodule: false,
             flags: flags(false, false),
-            archives: None,
+            archives: false,
         };
         let ignored = MxvFailure::IgnoredFiles {
             name: "triage".to_owned(),
             paths: items,
             warnings: Vec::new(),
             flags: flags(false, false),
-            archives: None,
+            archives: false,
         };
         [dirty.to_string(), ignored.to_string()]
     };
@@ -698,7 +693,7 @@ fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodul
             ..Unpushed::default()
         }),
         flags: flags(true, false),
-        archives: None,
+        archives: false,
     };
     let linked = refused(1, vec!["/w/linked".to_owned()], Vec::new()).to_string();
     assert!(linked.contains("holds 1 commit"), "{linked}");
@@ -732,7 +727,7 @@ fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
                 ..Unpushed::default()
             }),
             flags: flags(true, false),
-            archives: None,
+            archives: false,
         };
         (failure.to_string(), repair(&failure))
     };
@@ -779,7 +774,7 @@ fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
             ..Unpushed::default()
         }),
         flags: flags(true, false),
-        archives: None,
+        archives: false,
     };
     let clone = failure.to_string();
     assert!(clone.starts_with("the clone "), "{clone}");
@@ -817,7 +812,7 @@ fn repairs_of(held: Vec<HeldCommits>) -> Vec<String> {
             ..Unpushed::default()
         }),
         flags: flags(true, false),
-        archives: None,
+        archives: false,
     };
     let mut steps = vec![failure.recovery()];
     steps.extend(failure.alternatives());
@@ -937,7 +932,7 @@ fn no_repair_runs_git_in_a_submodule_that_mxv_does_not_read_or_in_a_repository_i
             ..Unpushed::default()
         }),
         flags: flags(true, false),
-        archives: None,
+        archives: false,
     };
     let steps = format!("{:?} {:?}", failure.recovery(), failure.alternatives());
     assert!(
@@ -957,7 +952,7 @@ fn a_refusal_for_changes_moves_out_a_submodule_that_mxv_does_not_read_before_any
             changes: vec!["app: notes.md".to_owned()],
             uncounted_submodule,
             flags: flags(false, false),
-            archives: None,
+            archives: false,
         })
     };
     assert!(step(false).contains("git status --ignore-submodules=none"));

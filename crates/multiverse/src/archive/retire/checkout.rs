@@ -6,10 +6,9 @@ use std::path::Path;
 
 use super::snapshot::{Order, Snapshot};
 use crate::archive::admit::{ArchiveRefusal, NotRestored};
-use crate::archive::{ArchivedCheckout, Archives, IgnoredEntry, IgnoredSource, ignored};
+use crate::archive::{ArchivedCheckout, Archives};
 use crate::backend::{Backend, RefHolder};
 use crate::error::Error;
-use crate::printable::in_quotes;
 use crate::record::{Checkout, Workspace};
 use crate::store;
 use crate::workspaces::{CheckoutRemoval, Entry, Removal, Workspaces, beside, delete_directory};
@@ -19,33 +18,11 @@ use crate::workspaces::{CheckoutRemoval, Entry, Removal, Workspaces, beside, del
 pub(super) struct Retiring<'a> {
     /// The files whose uncommitted content the archive leaves out.
     pub(super) left_out: &'a [String],
-    /// The ignored entries that the plan keeps of the checkout.
-    pub(super) sources: &'a [IgnoredSource],
-    /// The ignored entries that the record and the tar keep of the checkout.
-    pub(super) kept: &'a [IgnoredEntry],
     /// The archives, below whose data the files are compared.
     pub(super) archives: &'a Archives,
     /// What the plan says that a restore would not bring back as it was, or
     /// `None` when it says nothing of the checkout.
     pub(super) not_restored: Option<&'a NotRestored>,
-}
-
-impl Retiring<'_> {
-    /// Returns one sentence for each ignored entry of the checkout moved to
-    /// `held` that differs from what the tar keeps, or is gone.
-    fn ignored_differences(&self, held: &Path) -> Result<Vec<String>, Error> {
-        let moved = ignored::on_disk(self.sources, held);
-        Ok(ignored::changed(self.kept, &moved)?
-            .into_iter()
-            .map(|path| {
-                let relative = path.split_once('/').map_or(path.as_str(), |(_, rest)| rest);
-                format!(
-                    "the ignored file {} changed after the archive kept it",
-                    in_quotes(relative)
-                )
-            })
-            .collect())
-    }
 }
 
 impl<B: Backend> Workspaces<B> {
@@ -130,7 +107,6 @@ impl<B: Backend> Workspaces<B> {
                     self.snapshot(&held, planned, retiring.left_out, index, Order::InTurn)?;
                 let mut differences = admitted.differences(&moved);
                 differences.extend(self.kept_work_differences(&held, archived, &moved)?);
-                differences.extend(retiring.ignored_differences(&held)?);
                 let known = retiring.not_restored.cloned().unwrap_or_default();
                 differences.extend(known.gained(&now));
                 Ok((differences, admitted.late_disposable(&moved)))

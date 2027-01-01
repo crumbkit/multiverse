@@ -622,7 +622,7 @@ explain the others:
 | `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. A unit that does not list it in `depends_on` can start before it has finished. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table, and no key changes that limit. When it runs longer, `mxv up` stops it and fails with `mxv::process::not_ready`, so a longer job cannot be a oneshot. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. When another unit fails, `mxv up` stops a oneshot that still runs, so a migration must also survive a run that was cut off, and complete on the next one. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
 | `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. [Tasks](#tasks) says what it does for a task. |
 | `processes.<name>.permissions` | Deprecated and ignored because mxv no longer sandboxes host processes; declaring it parses with a warning. |
-| `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. `mxv archive --yes` keeps these directories, except browser-test output. |
+| `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. |
 | `clone_on_new` | Globs of more ignored directories that `mxv new` clones from this repository, such as `["web/.venv/"]`, under the same rule. |
 
 A listener without a `ready` table is ready when its listen port accepts a
@@ -3887,28 +3887,16 @@ keeps what `mxv restore NAME` needs to rebuild it at the same commits, on the
 same branches, with the same stable id. It is how to finish with a workspace;
 `mxv remove` is for work to throw away.
 
-An archive also keeps each checkout's ignored files outside the disposable
-set, such as `.env`, which hold copies of your secrets. They go into one
-uncompressed tar, `$XDG_DATA_HOME/mxv/archives/<id>/ignored.tar`, mode 0600 in
-a directory of mode 0700, and the record lists each entry's path, kind, size,
-mode and SHA-256 digest. `mxv restore` writes them back with their modes. The
-disposable directories, such as `target/`, are deleted, and the archive result
-names each one with its size. With `--yes`, the archive also deletes
-browser-test output: each directory named `test-results`, `playwright-report`
-or `blob-report` that git ignores as a whole, as Playwright writes them.
-Restore does not bring it back. Every other path that only the repository's
-`mxv.toml` declares disposable is kept with the ignored files. Without `--yes`,
-the archive deletes the paths that only `mxv.toml` declares, and keeps other
-test output, unless a glob of your config file or of a trusted workspace manifest
-declares it. It asks first and names those paths, unless each of them is
-browser-test output. A dry run without `--yes` says at its end what `--yes`
-would do otherwise.
+An archive keeps each checkout's commits, uncommitted work (staged, unstaged,
+and untracked files), stashes, local branches/tags, and the workspace's own
+`mxv.toml`. Gitignored files and extra files in the workspace root are not
+archived and are discarded when the workspace is removed. Disposable
+directories, such as `target/`, are deleted and named with their sizes.
 
 `mxv archive` asks a question only when it does something that `mxv restore`
 does not undo, or that you may not expect:
 
-- it deletes a path that only a repository's `mxv.toml` declares disposable and
-  that is not browser-test output;
+- it deletes a path that only a repository's `mxv.toml` declares disposable;
 - it loses something with `--force`;
 - it stops a unit that runs;
 - it has a warning, because a restore would not bring something back as it was.
@@ -4016,8 +4004,7 @@ pins, in the clone's mirror:
 Legacy worktree archives written by older versions of mxv are no longer
 supported and are refused as corrupt without modifying files on disk. The
 directory `$XDG_STATE_HOME/mxv/archives/<name>`, which only you can read, holds
-the record `archive.json`, the workspace manifest and a copy of each extra file
-in the workspace's directory.
+the record `archive.json` and the workspace's own `mxv.toml` when present.
 
 The question of an archive has a group of lines for each kind of thing that it
 does, and leaves out a group that would be empty:
@@ -4034,7 +4021,6 @@ Stops
 Keeps, and `mxv restore triage` puts back
   each checkout's commit
   the uncommitted work of "app"
-  2 ignored files of "app", in a private file that only you can read
 ```
 
 "Deletes for good" also names what `--force` loses because no archive can keep
@@ -4275,9 +4261,6 @@ A restore refuses, and builds nothing, with these codes:
 | `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, or a restore that stopped after the question left a directory that the question did not name, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
 | `mxv::restore::commit_missing` | No repository that mxv can read holds the pinned commit. |
 | `mxv::restore::unfinished` | The archive stopped partway. `mxv archive -w NAME` finishes it, or `mxv repair NAME` moves it aside or finishes it under a dated name, as the next step says. When the archive stopped before it deleted a checkout, the repair abandons it and deletes its pins and files, so a person runs it after its dry run. |
-| `mxv::restore::root_file_changed` | A file of the archive differs from its recorded digest. |
-| `mxv::restore::ignored_damaged` | The archive's copy of an ignored file, such as `app/.env`, is missing or differs from its recorded digest. Put the archive's tar back, or `mxv restore NAME --force` restores the workspace without those files and lists them as lost. |
-| `mxv::restore::ignored_taken` | The rebuilt workspace already holds something at the path of an ignored file. Find what wrote those paths, then restore again. |
 | `mxv::restore::mirror_missing` | A clone's mirror is gone or has lost its pins, and the result lists what only the mirror held. Put the mirror back, or `mxv restore NAME --from-origin` fetches origin and restores only what origin holds, and `mxv remove --archived NAME` deletes the archive. |
 | `mxv::restore::stopped_holds_other_files` | A restore of the name stopped after it made the workspace's directory, and the directory holds entries that the restore's mark does not account for. mxv deleted nothing and kept the mark. `mxv repair NAME` and `mxv remove --archived NAME` fail with the same code, and also when a symbolic link is at the directory's path. Move or delete the listed entries or the link and run the command again. |
 
@@ -4557,19 +4540,16 @@ a `kept` row that says why. A name that no archive has fails with
 `mxv::restore::not_found`, and the others go on.
 
 An archive goes as `mxv remove --archived NAME` deletes it: its
-record, its pins, its private tar of ignored files, the workspace's
+record, its pins, the workspace's
 service data, and the secrets that mxv saved for it. `mxv restore`
 cannot bring it back. One question names every archive with its age, and below it
-the service data when there is some, and each ignored file
-that goes; of more than ten ignored files of an archive it names five and counts
-the others:
+the service data when there is some:
 
 ```
 Archived more than 30 days ago, to be deleted for good:
 
   spike, archived 34 days ago
     service data, such as its local databases
-    ignored file "app/.env"
 
 Secrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.
 
@@ -4592,7 +4572,6 @@ An archive never expires while it holds work found nowhere else:
 - a tag that names something other than a commit, such as an annotated tag, and
   that origin does not have;
 - uncommitted work or a stash;
-- loose files that lay in the workspace's folder beside the checkouts;
 - the workspace's own `mxv.toml`, because a person may have edited it.
 
 An archive also stays when a live workspace or another archive has its stable

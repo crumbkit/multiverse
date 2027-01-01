@@ -210,21 +210,6 @@ impl fmt::Display for ArchiveFailure {
                 "the commit {commit} of {} is gone from every repository that mxv can read, so mxv cannot rebuild this checkout",
                 in_quotes(folder)
             ),
-            Self::RootFileChanged { path, .. } => write!(
-                formatter,
-                "the archive's copy of {} differs from its recorded digest",
-                in_quotes(path)
-            ),
-            Self::IgnoredDamaged { paths, .. } => write!(
-                formatter,
-                "the archive's copy of {} is missing or differs from its recorded digest",
-                crate::question::listed(paths)
-            ),
-            Self::IgnoredTaken { paths, .. } => write!(
-                formatter,
-                "the rebuilt workspace already holds {}",
-                crate::question::listed(paths)
-            ),
             Self::OriginRefused { name, refusal, .. } => {
                 fmt_origin_refused(formatter, name, *refusal)
             }
@@ -270,7 +255,6 @@ pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
         } => {
             let what = match status {
                 FileStatus::Untracked => "the untracked file",
-                FileStatus::Ignored => "the ignored file",
                 FileStatus::Tracked => "the file",
                 _ => "the file",
             };
@@ -281,16 +265,12 @@ pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
                 size(*most)
             )
         }
-        UnkeptKind::Root { entry } => {
-            format!("root: {entry} is an entry that mxv cannot copy, such as a socket. {remedy}")
-        }
         UnkeptKind::Paused { .. }
         | UnkeptKind::Nested { .. }
         | UnkeptKind::Unread(_)
         | UnkeptKind::Submodule { .. }
         | UnkeptKind::Hidden { .. }
         | UnkeptKind::Unlisted { .. }
-        | UnkeptKind::Ignored { .. }
         | _ => format!("{item}. {remedy}"),
     }
 }
@@ -317,9 +297,7 @@ fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
         }
         UnkeptKind::Paused { at: path, .. }
         | UnkeptKind::TooLarge { path, .. }
-        | UnkeptKind::Unlisted { path }
-        | UnkeptKind::Ignored { path }
-        | UnkeptKind::Root { entry: path } => *path = in_quotes(path),
+        | UnkeptKind::Unlisted { path } => *path = in_quotes(path),
         UnkeptKind::Unread(_) | _ => {}
     }
     kind

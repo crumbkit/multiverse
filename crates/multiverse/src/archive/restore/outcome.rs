@@ -108,9 +108,6 @@ pub struct PutBack {
     /// Each submodule that the checkout's index names, which the restore
     /// leaves uninitialised.
     pub submodules: Vec<String>,
-    /// Each ignored file or link written back into the checkout from the
-    /// archive's tar, as its archived path, such as `app/.env`.
-    pub ignored: Vec<String>,
 }
 
 impl PutBack {

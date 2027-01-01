@@ -18,7 +18,7 @@ mod tests;
 /// as its summary. mxv prints it as text alone, so the JSON of `mxv list`
 /// keeps the schema of [`LIST`](super::LIST).
 pub(super) const SCREEN: Document<Listing<WorkspaceRow, String>> =
-    Document::new("mxv", "list", 1, "One page of the workspaces, as text.")
+    Document::new("mxv", "list", 2, "One page of the workspaces, as text.")
         .when_empty("no workspace exists yet");
 
 /// The flags that print the rows as they are.

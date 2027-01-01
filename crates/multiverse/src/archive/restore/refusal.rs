@@ -62,23 +62,6 @@ pub enum RestoreRefusal {
         /// The commit.
         commit: String,
     },
-    /// A file of the archive differs from its recorded digest.
-    RootFileChanged {
-        /// The file, relative to the workspace's directory.
-        path: String,
-    },
-    /// An entry of the archive's tar of ignored files is missing or differs
-    /// from its digest; `--force` restores without it.
-    IgnoredDamaged {
-        /// Each archived path, as `<folder>/<path>`.
-        paths: Vec<String>,
-    },
-    /// The rebuilt workspace already holds something at an ignored entry's
-    /// path.
-    IgnoredTaken {
-        /// Each archived path, as `<folder>/<path>`.
-        paths: Vec<String>,
-    },
     /// The archive records an origin that [`RepoUrl::parse`](crate::RepoUrl::parse)
     /// refuses, such as one with a query, which only an archive written
     /// before mxv read origins as a [`RepoUrl`](crate::RepoUrl) can hold.

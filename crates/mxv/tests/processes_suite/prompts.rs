@@ -879,7 +879,7 @@ fn the_question_of_clean_ends_with_the_name_and_the_number_of_declared_paths() {
 }
 
 #[test]
-fn the_question_of_clean_counts_no_path_that_the_archive_of_a_merged_workspace_keeps() {
+fn the_question_of_clean_counts_paths_that_the_archive_of_a_merged_workspace_deletes() {
     let setup = Setup::new();
     with_declared(&setup, 3, true);
     let args = ["clean", "triage", "--idle", "0s"];
@@ -890,15 +890,15 @@ fn the_question_of_clean_counts_no_path_that_the_archive_of_a_merged_workspace_k
     let last = question.lines().last().unwrap();
     assert_eq!(
         last.trim_end(),
-        "A yes archives the workspace triage. Archive it?"
+        "A yes archives the workspace triage and deletes 3 paths that only a mxv.toml declares disposable. Archive it?"
     );
-    // A yes keeps each path in the archive, as the last line says.
+    // Archiving drops ignored files rather than keeping them in the archive.
     let (exit, shown) = setup.typed_yes(&args, None);
     assert_eq!(exit, 0, "{shown}");
     let (exit, document) = setup.piped(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     for name in ["one", "two", "three"] {
-        assert!(setup.checkout().join(name).join("output").exists());
+        assert!(!setup.checkout().join(name).join("output").exists());
     }
 }
 

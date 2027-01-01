@@ -3,8 +3,7 @@
 //! [`Workspaces::sweep_orphan`](crate::Workspaces::sweep_orphan) deletes:
 //! the run files of a name and phase's run record and logs of a workspace
 //! id that no record holds and its service data, an archive that a repair
-//! moved aside, a data directory of ignored files whose archive is gone,
-//! and a directory of the archives without its own record.
+//! moved aside, and a directory of the archives without its own record.
 
 use std::collections::BTreeSet;
 use std::mem::discriminant;
@@ -66,17 +65,12 @@ pub enum OrphanKind {
         id: WorkspaceId,
     },
     /// An archive that `mxv repair NAME` moved aside to `.<name>.<id>`,
-    /// because its pins were gone. It holds the only copies of the
-    /// workspace's root files.
+    /// because its pins were gone.
     MovedAside {
-        /// The data directory of its ignored files, or `None` when it has
+        /// Any legacy data directory of its archive id, or `None` when it has
         /// none.
         data: Option<PathBuf>,
     },
-    /// A data directory of ignored files whose archive id no record names,
-    /// such as the one of a moved-aside archive whose directory a person
-    /// deleted by hand. It holds the only copies of those files.
-    IgnoredFiles,
     /// A directory of the archives without its own record: a hidden one
     /// that holds no record or another archive's, or one of a name that
     /// holds no record. An archive that is running makes its directory
@@ -97,7 +91,6 @@ impl Orphan {
                 .collect(),
             OrphanKind::RunFiles { .. }
             | OrphanKind::ServiceData { .. }
-            | OrphanKind::IgnoredFiles
             | OrphanKind::Unrecorded => vec![self.path.clone()],
         }
     }
@@ -209,26 +202,13 @@ impl<B: Backend> Workspaces<B> {
             });
         }
         items.extend(services);
-        let mut aside_ids = BTreeSet::new();
         for (path, record) in &leftovers.aside {
             let data = Some(archives.data_of(&record.id)).filter(|data| data.is_dir());
-            aside_ids.insert(record.id.as_str());
             let bytes = size(path).saturating_add(data.as_deref().map_or(0, size));
             items.push(Orphan {
                 kind: OrphanKind::MovedAside { data },
                 path: path.clone(),
                 bytes,
-            });
-        }
-        let live: BTreeSet<&str> = records.iter().map(|archive| archive.id.as_str()).collect();
-        for (id, path) in &leftovers.data {
-            if live.contains(id.as_str()) || aside_ids.contains(id.as_str()) {
-                continue;
-            }
-            items.push(Orphan {
-                kind: OrphanKind::IgnoredFiles,
-                path: path.clone(),
-                bytes: size(path),
             });
         }
         for path in leftovers.unrecorded {

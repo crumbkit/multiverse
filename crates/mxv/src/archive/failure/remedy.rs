@@ -59,9 +59,7 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
         UnkeptKind::Unread(_) => "Make it readable, or move it out of the workspace.".to_owned(),
         UnkeptKind::Submodule { files, dir, .. } if *files != Files::Present => kept(dir, *files),
         UnkeptKind::Submodule { .. } => "Commit and push that work in the submodule. Only a person decides to discard it, which loses it.".to_owned(),
-        UnkeptKind::Root { .. } => "Stop what made it, or move it out of the workspace. Only a person decides to delete it.".to_owned(),
         UnkeptKind::TooLarge { .. }
-        | UnkeptKind::Ignored { .. }
         | UnkeptKind::Unlisted { .. }
         | _ => "Move it out of the workspace. Only a person decides to delete it.".to_owned(),
     }

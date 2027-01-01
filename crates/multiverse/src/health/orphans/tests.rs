@@ -72,57 +72,6 @@ fn plant(path: &Path) {
 }
 
 #[test]
-fn a_data_directory_that_the_fresh_listing_no_longer_holds_is_kept() {
-    let setup = Setup::new();
-    let data = setup.path("data/0123456789abcdef0123456789abcdef");
-    plant(&data);
-    let found = setup
-        .workspaces
-        .orphans(&setup.archives, &setup.runs)
-        .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].kind, OrphanKind::IgnoredFiles);
-    // Another command deletes the directory between the listing and the
-    // sweep, so the fresh listing no longer holds it.
-    fs::remove_dir_all(&data).unwrap();
-
-    let swept = setup
-        .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
-        .unwrap();
-    assert!(
-        matches!(&swept, Swept::Kept(reasons) if reasons == &[CHANGED]),
-        "{swept:?}"
-    );
-}
-
-#[test]
-fn a_data_directory_that_a_record_names_again_is_kept() {
-    let setup = Setup::new();
-    let record = archive("docs", 'a', ArchiveState::Archived);
-    let data = setup.path("data").join(record.id.as_str());
-    plant(&data);
-    let found = setup
-        .workspaces
-        .orphans(&setup.archives, &setup.runs)
-        .unwrap();
-    assert_eq!(found.len(), 1);
-    // An archive writes the record that names the directory between the
-    // listing and the sweep.
-    setup.write_archive(&record);
-
-    let swept = setup
-        .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
-        .unwrap();
-    assert!(
-        matches!(&swept, Swept::Kept(reasons) if reasons == &[CHANGED]),
-        "{swept:?}"
-    );
-    assert!(data.join("file").exists());
-}
-
-#[test]
 fn a_directory_of_the_archives_without_its_own_record_is_listed_and_never_deleted() {
     let setup = Setup::new();
     let other = archive("other", 'b', ArchiveState::Archived);
@@ -237,7 +186,7 @@ fn logs_of_an_id_that_no_record_holds_are_listed_and_deleted() {
 #[test]
 fn a_fresh_listing_measures_no_size() {
     let setup = Setup::new();
-    plant(&setup.path("data/0123456789abcdef0123456789abcdef"));
+    plant(&setup.path("state/runs/gone"));
     let sized = setup
         .workspaces
         .orphans(&setup.archives, &setup.runs)

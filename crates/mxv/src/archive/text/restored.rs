@@ -78,14 +78,6 @@ impl PutBackRow {
                 and_list(&shown(&self.kept))
             )?;
         }
-        if !self.ignored.is_empty() {
-            writeln!(
-                formatter,
-                "mxv {puts} back {} of {folder}: {}.",
-                counted(self.ignored.len(), "ignored file", "ignored files"),
-                shown(&self.ignored).join(", ")
-            )?;
-        }
         Ok(())
     }
 }
@@ -165,12 +157,6 @@ impl fmt::Display for RestoreResult {
         }
         for row in &self.put_back {
             row.write(formatter, puts)?;
-        }
-        for path in shown(&self.lost) {
-            writeln!(
-                formatter,
-                "mxv lost the ignored file {path}, because the archive's copy of it is missing or damaged."
-            )?;
         }
         for row in &self.put_back {
             row.write_submodules(formatter)?;

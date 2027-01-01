@@ -113,7 +113,7 @@ pub(crate) fn row(archive: &Archive) -> WorkspaceRow {
         .iter()
         .map(|checkout| checkout.local_only.len())
         .sum();
-    WorkspaceRow::from(&archive.workspace()).archived(age(archive), local, &archive.ignored)
+    WorkspaceRow::from(&archive.workspace()).archived(age(archive), local)
 }
 
 /// Returns the archive of `found` that `broken` names, or `None` for a record
