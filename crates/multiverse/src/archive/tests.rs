@@ -2207,17 +2207,20 @@ fn a_workspace_manifest_that_mxv_cannot_read_refuses_before_anything_changes() {
 }
 
 #[test]
-fn a_root_directory_whose_name_is_not_utf8_refuses_before_anything_changes() {
+fn an_extra_root_directory_with_non_utf8_name_is_left_untouched_by_archive() {
     let setup = setup();
     setup.create();
     let name_bytes = std::ffi::OsStr::from_bytes(b"odd-\xFF");
+    let extra = setup.root.join("triage").join(name_bytes);
     // APFS refuses such a name, so only a Linux file system reaches the rest.
-    if fs::create_dir(setup.root.join("triage").join(name_bytes)).is_err() {
+    if fs::create_dir(&extra).is_err() {
         return;
     }
-    let text = refusal_text(setup.planned(force()));
-    assert!(text.contains("Unusable"), "{text}");
-    assert!(setup.record().is_none());
+    setup.archive();
+    assert!(
+        extra.is_dir(),
+        "archiving must leave extra non-UTF-8 root directories untouched on disk"
+    );
 }
 
 #[test]
