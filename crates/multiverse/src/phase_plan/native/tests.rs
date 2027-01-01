@@ -1064,7 +1064,7 @@ fn rustack_0_12_1_on_path_is_refused_as_too_old_before_any_unit_starts() {
 }
 
 #[test]
-fn mxv_aws_runs_the_hosts_rustack_for_all_five_aws_kinds_on_its_ledger_port() {
+fn mxv_aws_runs_the_hosts_rustack_for_all_six_aws_kinds_on_its_ledger_port() {
     let host = Host::new();
     host.rustack("0.12.2");
     let built = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();

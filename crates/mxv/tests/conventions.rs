@@ -912,7 +912,7 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     ),
     Unprovoked::new(
         SERVICE_SANDBOX_UNAVAILABLE,
-        "Only `mxv up` of a live checkout whose mxv.toml declares an s3, sqs, kms, ses or sts service provokes it, with a floci-aws on PATH and a machine that offers no sandbox; the tests of multiverse's phase plan provoke it.",
+        "Only `mxv up` of a live checkout whose mxv.toml declares a dynamodb, s3, sqs, kms, ses or sts service provokes it, with a floci-aws on PATH and a machine that offers no sandbox; the tests of multiverse's phase plan provoke it.",
     ),
     Unprovoked::new(
         SERVICE_EXTENSION_MISSING,
