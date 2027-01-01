@@ -187,7 +187,7 @@ impl<B: Backend> Workspaces<B> {
             planned.branch = BranchFate::KeptUnmerged { commits: None };
             planned.tip = None;
         }
-        let removal = self.delete_planned(removal)?;
+        let removal = self.delete_archived_workspace(removal, archive.manifest.is_some())?;
         (self.checkpoint)("removed")?;
         Ok(ArchiveOutcome::Retired {
             archive: Box::new(archive),

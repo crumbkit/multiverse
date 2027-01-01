@@ -77,6 +77,16 @@ pub(crate) fn delete_directory(path: &Path) -> Result<(), Error> {
         .map_err(|(path, source)| Error::Unwritable { path, source })
 }
 
+/// How `delete_planned_inner` handles `<workspace>/mxv.toml`.
+enum ManifestDeletion {
+    /// Remove any non-directory `mxv.toml` (including symlinks), for `mxv remove`.
+    AnyNonDir,
+    /// Remove only a regular-file `mxv.toml` that was archived, for `mxv archive`.
+    RegularOnly,
+    /// Leave `mxv.toml` untouched on disk because it was not archived.
+    Skip,
+}
+
 impl<B: Backend> Workspaces<B> {
     /// Deletes the disposable directories `paths` of `checkout` by file
     /// descriptor, with no deadline, before git or mxv deletes the rest of
@@ -140,7 +150,32 @@ impl<B: Backend> Workspaces<B> {
     /// Executes an already-planned removal without running [`Workspaces::plan_removal`]
     /// a second time. Callers must hold the workspace lock and have planned
     /// `removal` under that lock.
-    pub(crate) fn delete_planned(&self, mut removal: Removal) -> Result<Removal, Error> {
+    pub(crate) fn delete_planned(&self, removal: Removal) -> Result<Removal, Error> {
+        self.delete_planned_inner(removal, ManifestDeletion::AnyNonDir)
+    }
+
+    /// Executes an already-planned removal after `mxv archive` has written
+    /// `archive.json`. Only removes a regular-file `mxv.toml` when
+    /// `archived_manifest` is `true`; leaves unarchived or non-regular
+    /// `mxv.toml` entries untouched on disk.
+    pub(crate) fn delete_archived_workspace(
+        &self,
+        removal: Removal,
+        archived_manifest: bool,
+    ) -> Result<Removal, Error> {
+        let mode = if archived_manifest {
+            ManifestDeletion::RegularOnly
+        } else {
+            ManifestDeletion::Skip
+        };
+        self.delete_planned_inner(removal, mode)
+    }
+
+    fn delete_planned_inner(
+        &self,
+        mut removal: Removal,
+        manifest_deletion: ManifestDeletion,
+    ) -> Result<Removal, Error> {
         for planned in &removal.checkouts {
             let checkout = &planned.checkout;
             // What an interrupted deletion of a clone left aside goes first.
@@ -156,9 +191,33 @@ impl<B: Backend> Workspaces<B> {
         }
         (self.checkpoint)("delete")?;
         let manifest = removal.workspace.manifest_file();
-        match fs::symlink_metadata(&manifest) {
-            Ok(metadata) if metadata.file_type().is_file() => match fs::remove_file(&manifest) {
-                Ok(()) => removal.workspace_manifest = Some(manifest),
+        if matches!(manifest_deletion, ManifestDeletion::Skip) {
+            removal.workspace_manifest = None;
+        } else {
+            match fs::symlink_metadata(&manifest) {
+                Ok(metadata)
+                    if match manifest_deletion {
+                        ManifestDeletion::AnyNonDir => !metadata.file_type().is_dir(),
+                        ManifestDeletion::RegularOnly => metadata.file_type().is_file(),
+                        ManifestDeletion::Skip => false,
+                    } =>
+                {
+                    match fs::remove_file(&manifest) {
+                        Ok(()) => removal.workspace_manifest = Some(manifest),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            removal.workspace_manifest = None;
+                        }
+                        Err(source) => {
+                            return Err(Error::Unwritable {
+                                path: manifest,
+                                source,
+                            });
+                        }
+                    }
+                }
+                Ok(_) => {
+                    removal.workspace_manifest = None;
+                }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     removal.workspace_manifest = None;
                 }
@@ -168,20 +227,6 @@ impl<B: Backend> Workspaces<B> {
                         source,
                     });
                 }
-            },
-            Ok(_) => {
-                // Leave non-regular entries (symlinks, FIFOs, directories)
-                // untouched on disk, matching extra workspace-root files.
-                removal.workspace_manifest = None;
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                removal.workspace_manifest = None;
-            }
-            Err(source) => {
-                return Err(Error::Unwritable {
-                    path: manifest,
-                    source,
-                });
             }
         }
         let agents = removal.workspace.agents_file();
