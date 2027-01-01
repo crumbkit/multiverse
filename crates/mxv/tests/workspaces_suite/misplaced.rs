@@ -442,7 +442,7 @@ fn a_line_that_may_mean_something_else_keeps_its_refusal() {
             "widget",
             "--no-sweep",
         ],
-        &["new", "my/login", "widget"],
+        &["new", "my/login", "nothing"],
         &["new", "fix-login", "widget", "--unknown"],
     ] {
         setup.unchanged(args);
