@@ -7,6 +7,15 @@
 //! `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it after it installs the
 //! server.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the test helper writes fixture files and reads PATH and MXV_REQUIRE_HOST_BINARIES"
+)]
+#![expect(
+    clippy::disallowed_macros,
+    reason = "the test helper prints on standard output why a test skips, which the test runner shows"
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

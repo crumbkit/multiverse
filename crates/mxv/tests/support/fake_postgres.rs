@@ -1,6 +1,11 @@
 //! A fake PostgreSQL 18.6 with pgvector, whose installed version the test
 //! chooses, for tests that need no real server and no old pgvector.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the test helper writes fake postgres scripts and control files"
+)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
