@@ -21,9 +21,9 @@ pub use codes::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
-    RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING,
-    RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
-    RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
+    RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
+    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
+    RESTORE_UNFINISHED,
 };
 pub(crate) use holders::{Finisher, Holder, Occupant, PinHolder, Repair};
 pub(crate) use steps::{ARCHIVE_GOES, abandoned, goes, put_back, repaired, restore_changed};
@@ -276,14 +276,6 @@ pub(crate) enum ArchiveFailure {
         paths: Vec<String>,
         /// What the caller gave.
         given: Given,
-    },
-    /// The archive holds files that another program's archive hook kept.
-    HostHookMissing {
-        /// The archive's name.
-        name: String,
-        /// The name of the host profile that owned the workspace, or
-        /// `unknown`.
-        owner: String,
     },
     /// The repository of an archived worktree is not where it was.
     RepositoryGone {

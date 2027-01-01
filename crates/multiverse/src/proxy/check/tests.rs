@@ -250,7 +250,7 @@ fn routed(dir: &Path) -> (Store, Proxy) {
 fn a_caddy_that_holds_the_current_routes_is_ok_and_says_they_are_loaded() {
     let dir = tempfile::tempdir().unwrap();
     let (store, proxy) = routed(dir.path());
-    let (found, _) = super::declared(&store, &crate::Host::mxv()).unwrap();
+    let (found, _) = super::declared(&store).unwrap();
     let wanted = super::super::caddy_config::render(
         &proxy.settings,
         &crate::proxy::derive(found).served,

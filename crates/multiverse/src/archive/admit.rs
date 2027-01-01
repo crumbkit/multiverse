@@ -103,8 +103,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when `archives` belongs to another
-    /// host than the workspaces, before it reads or writes anything.
     /// Returns the errors of [`Workspaces::plan_removal`] and of the
     /// backend's commands.
     pub fn plan_archive(
@@ -114,7 +112,6 @@ impl<B: Backend> Workspaces<B> {
         options: ArchiveOptions,
         mode: Mode,
     ) -> Result<ArchivePlanned, Error> {
-        self.same_host(archives)?;
         self.admit(archives, name, options, mode, None, true)
     }
 
@@ -138,7 +135,6 @@ impl<B: Backend> Workspaces<B> {
             }
             Subject::Done(planned) => return Ok(planned),
         };
-        self.check_owner(&workspace)?;
         let start = match record_start(resuming.as_ref()) {
             Ok(start) => start,
             Err(refusal) => return Ok(ArchivePlanned::Refused(refusal)),
@@ -217,11 +213,7 @@ impl<B: Backend> Workspaces<B> {
             checkouts.push(archived);
         }
         let generated = self.written_agents(&workspace)?;
-        let scanned = root::scan(
-            &workspace,
-            &generated,
-            root::Owner::of(archives, &self.host),
-        )?;
+        let scanned = root::scan(&workspace, &generated)?;
         if let Some(refused) = refuse_root(&workspace, &scanned) {
             return Ok(refused);
         }

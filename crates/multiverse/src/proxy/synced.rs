@@ -47,7 +47,7 @@ impl Proxy {
         };
         let mode = self.mode();
         let https = mode.url_address(self.settings.https);
-        derive_under(vec![declared], self.host.proxy_domain())
+        derive_under(vec![declared], super::DOMAIN)
             .served
             .into_iter()
             .filter(|route| caddy_config::forwards(&self.settings, &loaded, mode.listen(), route))

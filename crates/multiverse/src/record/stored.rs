@@ -8,8 +8,7 @@ use std::path::PathBuf;
 use phase::WorkspaceId;
 use serde::Deserialize;
 
-use super::{BoardMount, Checkout, HostData, Reclaimed, Workspace, WorkspaceKind, WorkspaceState};
-use crate::host::ManifestNames;
+use super::{BoardMount, Checkout, Reclaimed, Workspace, WorkspaceKind, WorkspaceState};
 use crate::name::WorkspaceName;
 use crate::printable::in_quotes;
 
@@ -24,15 +23,8 @@ use crate::printable::in_quotes;
 /// dropping the id when it rewrites it. Version 4 is a workspace with more
 /// than one checkout, whose workspace manifest's paths are relative to the
 /// workspace's directory, so an older mxv refuses it rather than reading
-/// those paths relative to each checkout. Version 5 holds a host's data,
-/// [`Workspace::host`], so an older mxv refuses the record rather than
-/// dropping that data when it rewrites it. A record without host data keeps
-/// the version that its other fields need.
-pub const RECORD_VERSION: u32 = HOST_RECORD_VERSION;
-
-/// The version of the record form of a workspace whose record holds a
-/// host's data.
-pub const HOST_RECORD_VERSION: u32 = 5;
+/// those paths relative to each checkout.
+pub const RECORD_VERSION: u32 = MULTI_CHECKOUT_RECORD_VERSION;
 
 /// The version of the record form of a workspace with more than one
 /// checkout.
@@ -82,9 +74,6 @@ pub(super) struct StoredWorkspace {
     /// [`Workspace::board_mounts`].
     #[serde(default)]
     board_mounts: Vec<BoardMount>,
-    /// [`Workspace::host`].
-    #[serde(default)]
-    host: Option<HostData>,
 }
 
 /// The checkout of a workspace record that is not made the way the
@@ -164,8 +153,6 @@ impl TryFrom<StoredWorkspace> for Workspace {
             pinned: stored.pinned,
             reclaimed: stored.reclaimed,
             board_mounts: stored.board_mounts,
-            host: stored.host,
-            names: ManifestNames::MXV,
         })
     }
 }

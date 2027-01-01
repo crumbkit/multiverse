@@ -173,9 +173,7 @@ pub use unit::{Container, Permissions, Process, Published, Ready, ReadyCheck, Un
 #[cfg(test)]
 mod tests;
 
-/// The name of the manifest file at a repository's root under mxv's
-/// profile, [`Host::mxv`](crate::Host::mxv). Another host's file is
-/// [`Host::manifest_file`](crate::Host::manifest_file).
+/// The name of the manifest file at a repository's root.
 pub const MANIFEST_FILE: &str = "mxv.toml";
 
 /// The most bytes of a manifest that mxv reads. A larger file fails as

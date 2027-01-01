@@ -56,7 +56,7 @@ impl<B: Backend> Workspaces<B> {
     /// place.
     pub(in crate::archive) fn put_back(&self, workspace: &Workspace) -> Result<(), Error> {
         for checkout in &workspace.checkouts {
-            let Some(held) = beside(&checkout.path, &self.host.quarantine_suffix()) else {
+            let Some(held) = beside(&checkout.path, crate::workspaces::QUARANTINE_SUFFIX) else {
                 continue;
             };
             if Entry::at(&held)? == Entry::Present && Entry::at(&checkout.path)? == Entry::Absent {
@@ -147,8 +147,9 @@ impl<B: Backend> Workspaces<B> {
             path: checkout.path.clone(),
             source: io::ErrorKind::InvalidInput.into(),
         };
-        let held = beside(&checkout.path, &self.host.quarantine_suffix()).ok_or_else(invalid)?;
-        let doomed = beside(&checkout.path, &self.host.aside_suffix()).ok_or_else(invalid)?;
+        let held =
+            beside(&checkout.path, crate::workspaces::QUARANTINE_SUFFIX).ok_or_else(invalid)?;
+        let doomed = beside(&checkout.path, crate::workspaces::ASIDE_SUFFIX).ok_or_else(invalid)?;
         delete_directory(&doomed)?;
         if matches!(planned.kind, RemovalKind::Worktree { unlock: true, .. }) {
             self.backend

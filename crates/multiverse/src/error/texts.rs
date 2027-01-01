@@ -27,19 +27,6 @@ pub(super) fn archive_unfinished(
     }
 }
 
-/// Writes the message of [`super::Error::HostMismatch`], apart from
-/// [`super::Error`]'s `fmt`, which would otherwise pass clippy's line limit.
-pub(super) fn host_mismatch(
-    formatter: &mut fmt::Formatter<'_>,
-    workspaces: &crate::host::HostName,
-    archives: &crate::host::HostName,
-) -> fmt::Result {
-    write!(
-        formatter,
-        "the workspaces belong to the host {workspaces} and the archives to the host {archives}, so nothing was done"
-    )
-}
-
 /// Writes the text of [`super::Error::TimedOut`] for git's `operation` in `dir`,
 /// which did not finish within `deadline`.
 pub(super) fn fmt_timed_out(

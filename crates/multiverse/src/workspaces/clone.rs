@@ -215,14 +215,6 @@ impl<B: Backend> Workspaces<B> {
             | Error::TransitionRefused { .. }
             | Error::MismatchedCheckout { .. }
             | Error::WrongLock { .. }
-            | Error::HostMismatch { .. }
-            | Error::OtherHost { .. }
-            | Error::HostDataTooLarge { .. }
-            | Error::HostHookFailed { .. }
-            | Error::HostFileUnkeepable { .. }
-            | Error::HostFilesTooMany { .. }
-            | Error::HostFileTooLarge { .. }
-            | Error::HostFilesTooLarge { .. }
             | Error::ArchiveUnfinished { .. }
             | Error::NewerRecord { .. }
             | Error::ProcessUnstartable { .. }

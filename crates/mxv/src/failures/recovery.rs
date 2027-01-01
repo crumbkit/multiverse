@@ -343,23 +343,13 @@ pub(super) fn library_steps(error: &Error) -> Steps {
             return Steps::from(retry_after("read phase's message and fix what it names"))
                 .or(Recovery::Run(Call::new(&["status"]).arg("workspace")));
         }
-        Error::OtherHost { owner, .. } => Recovery::hint(format!(
-            "the program whose host profile is {owner} made it, and that program changes it"
-        )),
         Error::ArchiveUnfinished { name, readable } => {
             return archive_unfinished(name.as_str(), *readable);
         }
         Error::TransitionRefused { .. }
         | Error::MismatchedCheckout { .. }
         | Error::WrongLock { .. }
-        | Error::HostMismatch { .. }
-        | Error::RecordMissing { .. }
-        | Error::HostDataTooLarge { .. }
-        | Error::HostHookFailed { .. }
-        | Error::HostFileUnkeepable { .. }
-        | Error::HostFilesTooMany { .. }
-        | Error::HostFileTooLarge { .. }
-        | Error::HostFilesTooLarge { .. } => return defect(),
+        | Error::RecordMissing { .. } => return defect(),
         _ => return defect(),
     }
     .into()

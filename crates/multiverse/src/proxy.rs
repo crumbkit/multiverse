@@ -20,7 +20,6 @@ use std::time::Duration;
 use phase::Phase;
 
 use crate::forward::Launchd;
-use crate::host::Host;
 use crate::phase_plan::CallerEnvironment;
 use crate::store::{self, LOCK_WAIT, Store};
 
@@ -54,10 +53,10 @@ pub use synced::{Ensured, SyncMode, Synced};
 /// Returns the routes that the proxy serves for the workspaces of `store`,
 /// and a problem for each record or manifest that is left out, or for the
 /// store that cannot be read, in which case there are no routes.
-pub(crate) fn served(store: &Store, host: &Host) -> (Vec<Route>, Vec<ProxyProblem>) {
-    match declared(store, host) {
+pub(crate) fn served(store: &Store) -> (Vec<Route>, Vec<ProxyProblem>) {
+    match declared(store) {
         Ok((found, mut problems)) => {
-            let derived = derive_under(found, host.proxy_domain());
+            let derived = derive_under(found, DOMAIN);
             problems.extend(derived.problems);
             (derived.served, problems)
         }
@@ -112,8 +111,6 @@ pub struct Proxy {
     settings: Settings,
     /// The phase that supervises Caddy.
     phase: Phase,
-    /// The host whose domain the routes lie below.
-    host: Host,
     /// What launchd says about the forwarder's jobs.
     launchd: Arc<dyn Launchd>,
 }
@@ -133,7 +130,6 @@ impl Proxy {
         Self {
             settings,
             phase,
-            host: Host::mxv(),
             launchd,
         }
     }
@@ -143,16 +139,6 @@ impl Proxy {
     #[must_use]
     pub fn with_launchd(mut self, launchd: Arc<dyn Launchd>) -> Self {
         self.launchd = launchd;
-        self
-    }
-
-    /// Returns the proxy with `host`'s names: each route's host name lies
-    /// below `host`'s [`Host::proxy_domain`], and each workspace's
-    /// manifest is read under `host`'s names. Without it the proxy uses
-    /// [`Host::mxv`], whose domain is [`DOMAIN`].
-    #[must_use]
-    pub fn with_host(mut self, host: Host) -> Self {
-        self.host = host;
         self
     }
 
@@ -199,8 +185,8 @@ impl Proxy {
         }
         store::private_dir(&self.settings.dir())?;
         let lock = store::lock(&self.settings.dir().join("lock"), LOCK_WAIT)?;
-        let (found, mut problems) = declared(store, &self.host)?;
-        let mut derived = derive_under(found, self.host.proxy_domain());
+        let (found, mut problems) = declared(store)?;
+        let mut derived = derive_under(found, DOMAIN);
         problems.append(&mut derived.problems);
         let current = self.current();
         if derived.served.is_empty() {
@@ -245,8 +231,8 @@ impl Proxy {
     pub fn ensure_running(&self, store: &Store) -> Result<Ensured, ProxyError> {
         store::private_dir(&self.settings.dir())?;
         let _lock = store::lock(&self.settings.dir().join("lock"), LOCK_WAIT)?;
-        let (found, _) = declared(store, &self.host)?;
-        let derived = derive_under(found, self.host.proxy_domain());
+        let (found, _) = declared(store)?;
+        let derived = derive_under(found, DOMAIN);
         let current = self.current();
         let started = current.is_none();
         let serves = !derived.served.is_empty() || self.mode().forwarded;
@@ -283,8 +269,8 @@ impl Proxy {
     ///
     /// Returns the error of reading the store.
     pub fn status(&self, store: &Store) -> Result<Status, ProxyError> {
-        let (found, problems) = declared(store, &self.host)?;
-        let mut routes = derive_under(found, self.host.proxy_domain());
+        let (found, problems) = declared(store)?;
+        let mut routes = derive_under(found, DOMAIN);
         routes.problems.extend(problems);
         let running = self.answering();
         let version = self.program().ok().map(|(_, version)| version.to_string());

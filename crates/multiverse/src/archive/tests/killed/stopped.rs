@@ -307,7 +307,7 @@ fn an_empty_directory_is_named_and_deleted_when_the_mark_was_written_before_it()
         let made = without_its_branch(kind);
         let mut marked = made.marked();
         marked.restoring = Some(RestoreMark::default());
-        made.setup.archives.write(&mut marked).unwrap();
+        made.setup.archives.write(&marked).unwrap();
         assert_eq!(made.stopped().directory, None, "{kind:?}");
         fs::create_dir_all(made.directory()).unwrap();
         if file {
@@ -480,7 +480,7 @@ fn a_link_stays_and_lets_the_removal_finish_when_the_restore_had_made_no_directo
         let made = without_its_branch(kind);
         let mut marked = made.marked();
         marked.restoring = Some(RestoreMark::default());
-        made.setup.archives.write(&mut marked).unwrap();
+        made.setup.archives.write(&marked).unwrap();
         let target = made.directory().with_file_name("theirs");
         fs::create_dir_all(&target).unwrap();
         std::os::unix::fs::symlink(&target, made.directory()).unwrap();
@@ -565,7 +565,7 @@ fn the_decision_reads_from_the_head_of_now_whether_commits_go_with_the_directory
     assert!(made.stopped().commits_in_directory);
     let mut marked = made.marked();
     marked.checkouts[0].detached = true;
-    made.setup.archives.write(&mut marked).unwrap();
+    made.setup.archives.write(&marked).unwrap();
     git(
         &made.setup.checkout(),
         &["checkout", "--quiet", "-b", "later"],

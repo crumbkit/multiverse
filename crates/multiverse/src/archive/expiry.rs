@@ -41,8 +41,6 @@ pub enum Held {
     LooseFiles,
     /// A manifest of the workspace itself, which a person may have edited.
     WorkspaceManifest,
-    /// This many files that the workspace's host kept.
-    HostFiles(usize),
 }
 
 /// The counts of what the checkouts of an archive hold.
@@ -88,7 +86,6 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         // The settings of the workspace, which a new one gets again.
         ports: _,
         pinned: _,
-        host: _,
         // It says that docker volumes can exist, which go with the archive.
         containers_ran: _,
         // What `--force` lost is in no archive.
@@ -99,7 +96,6 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         checkouts,
         root,
         manifest,
-        host_files,
         restoring,
     } = archive;
     let mut counts = Counts::default();
@@ -126,7 +122,6 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         (worktree > 0, Held::WorktreeReferences(worktree)),
         (!root.is_empty(), Held::LooseFiles),
         (manifest.is_some(), Held::WorkspaceManifest),
-        (!host_files.is_empty(), Held::HostFiles(host_files.len())),
     ]
     .into_iter()
     .filter_map(|(holds, held)| holds.then_some(held))

@@ -30,12 +30,10 @@
 //! Restoring lives in [`restore`].
 
 use crate::error::Error;
-use crate::host::Host;
 use crate::mirror::directory;
 
 mod admit;
 mod expiry;
-mod host_files;
 mod ignored;
 mod origin;
 mod record;
@@ -53,8 +51,6 @@ pub use admit::{
 pub(crate) use admit::{first_few, named, stops_working};
 pub use expiry::Held;
 pub(crate) use expiry::held;
-pub(crate) use host_files::Hook;
-pub use host_files::{ArchiveHook, HookError, HostFile, MOST_HOST_FILE_BYTES, MOST_HOST_FILES};
 pub use ignored::{IgnoredEntry, IgnoredKind, IgnoredSource};
 pub use origin::ArchivedOrigin;
 pub use record::{
@@ -79,22 +75,10 @@ pub use unusable::UnusableReason;
 /// multiverse writes has it, so an older multiverse refuses a record that
 /// it would read as an archive to finish. A record of version 2 or lower
 /// says retiring for both of the states that version 3 tells apart, as
-/// [`Archive::counts_as_retired`] says. Version 4 holds a host's data or
-/// files, [`Archive::host`] and [`Archive::host_files`], so an older
-/// multiverse refuses the record rather than restoring the workspace
-/// without them. A record without either keeps version 3.
-pub const ARCHIVE_VERSION: u32 = HOST_ARCHIVE_VERSION;
-
-/// The version of an archive record that holds a host's data or files.
-pub const HOST_ARCHIVE_VERSION: u32 = 4;
-
-/// The version of an archive record that holds no host data or files,
-/// which every archive of mxv is.
-pub const NO_HOST_ARCHIVE_VERSION: u32 = 3;
+/// [`Archive::counts_as_retired`] says.
+pub const ARCHIVE_VERSION: u32 = 3;
 
 /// The message of the commits that keep a checkout's uncommitted work.
-/// This is the value of mxv's profile, [`Host::mxv`](crate::Host::mxv);
-/// another host's is [`Host::wip_message`](crate::Host::wip_message).
 pub const WIP_MESSAGE: &str = "wip: archived by mxv";
 
 /// The largest file of a checkout's uncommitted work, and the largest
@@ -117,10 +101,11 @@ const ROOT_DIR: &str = "root";
 /// The end of the pin of a checkout's `HEAD` in a record of version 2.
 const HEAD_PIN: &str = "/head";
 
+/// The start of the references that pin an archive's commits in a mirror.
+pub(crate) const PIN_NAMESPACE: &str = "refs/mxv/archives/";
+
 /// The start of the reference that a restore gives each kept commit that
 /// no other reference reaches, such as `refs/mxv/kept/<commit>`.
-/// This is the value of mxv's profile, [`Host::mxv`](crate::Host::mxv);
-/// another host's is [`Host::kept_namespace`](crate::Host::kept_namespace).
 pub const KEPT_NAMESPACE: &str = "refs/mxv/kept/";
 
 /// The checkpoint of a run outside the tests, which does nothing. A test
@@ -135,13 +120,12 @@ pub(crate) const fn no_checkpoint(_step: &str) -> Result<(), Error> {
 }
 
 /// Returns the name of the pin of the `HEAD` of the checkout in `folder`
-/// of the archive `id`, below `host`'s pin namespace, such as
-/// `refs/mxv/archives/`. The folder is encoded as one reference component,
-/// because a repository's name can hold bytes that a reference may not.
-fn pin_ref(host: &Host, id: &str, folder: &str) -> String {
+/// of the archive `id`, below [`PIN_NAMESPACE`]. The folder is encoded as
+/// one reference component, because a repository's name can hold bytes that
+/// a reference may not.
+fn pin_ref(id: &str, folder: &str) -> String {
     format!(
-        "{}{id}/{}{HEAD_PIN}",
-        host.pin_namespace(),
+        "{PIN_NAMESPACE}{id}/{}{HEAD_PIN}",
         directory(folder).replace("..", ".%2E")
     )
 }

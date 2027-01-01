@@ -37,8 +37,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when `archives` belongs to another
-    /// host than the workspaces, before it reads or writes anything.
     /// Returns [`Error::StoppedRestoreHoldsOtherFiles`] when the archive
     /// holds the mark of a restore that stopped after it made the
     /// workspace's directory, and the directory holds an entry that the
@@ -51,7 +49,6 @@ impl<B: Backend> Workspaces<B> {
         name: &WorkspaceName,
         options: RestoreOptions,
     ) -> Result<RestorePlanned, Error> {
-        self.same_host(archives)?;
         let refused = |refusal| Ok(RestorePlanned::Refused(refusal));
         let workspace = self.store.read(name)?;
         let Some(archive) = archives.read(name)? else {
@@ -87,12 +84,7 @@ impl<B: Backend> Workspaces<B> {
                 record,
             });
         }
-        if !archive.host_files.is_empty() && archives.hook().is_none() {
-            return refused(RestoreRefusal::HostHookMissing {
-                owner: archive.owner().cloned(),
-            });
-        }
-        refuse_other_files(&archive, &self.host)?;
+        refuse_other_files(&archive)?;
         if let Some(path) = root::first_changed(archives, &archive)? {
             return refused(RestoreRefusal::RootFileChanged { path });
         }
@@ -177,8 +169,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when `archives` belongs to another
-    /// host than the workspaces, before it reads or writes anything.
     /// Returns the errors of the backend's commands and of the writes.
     pub fn restore(
         &self,
@@ -199,7 +189,6 @@ impl<B: Backend> Workspaces<B> {
         runs: &Runs,
         undone: &mut StoppedRestore,
     ) -> Result<RestoreOutcome, Error> {
-        self.same_host(archives)?;
         let name = confirmed.archive.name.clone();
         let plan = match self.plan_restore(archives, &name, confirmed.options)? {
             RestorePlanned::Ready(plan) => *plan,
@@ -239,7 +228,7 @@ impl<B: Backend> Workspaces<B> {
         (self.checkpoint)("mirrors")?;
         // The record is written last, once every checkout is in place, so
         // it is written live.
-        let mut workspace = archive.workspace().finished().with_host(&self.host);
+        let mut workspace = archive.workspace().finished();
         let mut made = MadeSoFar {
             record_not_ours: true,
             ..MadeSoFar::default()
@@ -350,6 +339,6 @@ impl<B: Backend> Workspaces<B> {
             return Ok(());
         };
         record.restoring = made.map(|made| RestoreMark(made.clone()));
-        archives.write(&mut record)
+        archives.write(&record)
     }
 }

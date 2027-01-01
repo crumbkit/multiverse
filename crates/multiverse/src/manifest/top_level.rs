@@ -43,8 +43,7 @@ pub(super) const PHASE_TABLES: &[&str] = &["app", "release", "build", "process"]
 /// check of top-level tables gives them none.
 pub(super) const RENAMED_TABLES: &[&str] = &["wants", "offers"];
 
-/// Checks that no port, process or container of `raw` starts with the
-/// prefix that the host keeps for its own names, or with
+/// Checks that no port, process or container of `raw` starts with
 /// [`RESERVED_PREFIX`].
 pub(super) fn check_reserved_names(
     errors: &Errors<'_>,
@@ -55,23 +54,16 @@ pub(super) fn check_reserved_names(
         .iter()
         .chain(raw.processes.keys())
         .chain(raw.containers.keys())
-        .find_map(|name| {
-            reserved_prefix(name.get_ref(), &errors.names.unit_prefix).map(|prefix| (name, prefix))
-        })
+        .find_map(|name| reserved_prefix(name.get_ref()).map(|prefix| (name, prefix)))
     {
         return Err(errors.invalid(&name.span(), reserved_message(name.get_ref(), prefix)));
     }
     Ok(())
 }
 
-/// Returns the reserved prefix that `name` starts with: `unit_prefix`, the
-/// host's own, or [`RESERVED_PREFIX`], which names the apps and ledger
-/// ports that [`crate::Runs`] adds under every host, such as
-/// `mxv-aws` and `mxv-provision`.
-pub(crate) fn reserved_prefix<'a>(name: &str, unit_prefix: &'a str) -> Option<&'a str> {
-    [unit_prefix, RESERVED_PREFIX]
-        .into_iter()
-        .find(|prefix| name.starts_with(prefix))
+/// Returns [`RESERVED_PREFIX`] when `name` starts with it.
+pub(crate) fn reserved_prefix(name: &str) -> Option<&'static str> {
+    name.starts_with(RESERVED_PREFIX).then_some(RESERVED_PREFIX)
 }
 
 /// Checks that `raw`'s `version` is 1 or greater and no greater than

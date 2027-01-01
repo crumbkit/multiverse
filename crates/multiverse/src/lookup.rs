@@ -48,7 +48,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::manifest::{Joined, Manifest, ManifestError};
+use crate::manifest::{Joined, MANIFEST_FILE, Manifest, ManifestError};
 use crate::needs::Holder;
 use crate::record::{Checkout, Workspace};
 
@@ -106,7 +106,7 @@ impl Workspace {
     /// whether or not it exists.
     #[must_use]
     pub fn manifest_file(&self) -> PathBuf {
-        self.path.join(&*self.names.file)
+        self.path.join(MANIFEST_FILE)
     }
 
     /// Reports whether the workspace has more than one checkout, so it
@@ -181,7 +181,7 @@ impl Workspace {
     ) -> Result<Option<Manifest>, ManifestError> {
         if self.has_several_checkouts() {
             return match checkout {
-                Some(checkout) => Manifest::read_as(&checkout.path, &self.names),
+                Some(checkout) => Manifest::read(&checkout.path),
                 None => self.merged_manifest(),
             };
         }
@@ -191,7 +191,7 @@ impl Workspace {
             return Ok(None);
         };
         let root = checkout.map_or(self.path.as_path(), |checkout| checkout.path.as_path());
-        let manifest = Manifest::read_file_as(path, root, &Joined::default(), &self.names)?;
+        let manifest = Manifest::read_file(path, root)?;
         // The checkout's own file holds its needs under the checkout's
         // folder, and the workspace manifest's stay under the workspace.
         let manifest = match (manifest, checkout) {
@@ -280,7 +280,7 @@ impl Workspace {
             }
             self.join_checkouts(&mut joined);
         }
-        Manifest::read_file_as(&path, self.manifest_root(), &joined, &self.names)
+        Manifest::read_file_joining(&path, self.manifest_root(), &joined)
     }
 
     /// Returns each checkout's own `mxv.toml` that exists, in the record's
@@ -289,25 +289,23 @@ impl Workspace {
     fn own_files(&self) -> Vec<Result<OwnFile<'_>, ManifestError>> {
         self.checkouts
             .iter()
-            .filter_map(
-                |checkout| match Manifest::read_as(&checkout.path, &self.names) {
-                    Ok(Some(own)) => {
-                        let prefix = checkout_prefix(&checkout.name);
-                        let path = checkout.path.join(&*self.names.file);
-                        let renamed = own.services_renamed(&|name| prefixed(&prefix, name));
-                        let checked = own_file::check_postgres_names(checkout, &path, &renamed)
-                            .and_then(|()| mysql::renamed(renamed, &checkout.name, &prefix, &path));
-                        Some(checked.map(|manifest| OwnFile {
-                            checkout,
-                            path,
-                            prefix,
-                            manifest,
-                        }))
-                    }
-                    Ok(None) => None,
-                    Err(error) => Some(Err(error)),
-                },
-            )
+            .filter_map(|checkout| match Manifest::read(&checkout.path) {
+                Ok(Some(own)) => {
+                    let prefix = checkout_prefix(&checkout.name);
+                    let path = checkout.path.join(MANIFEST_FILE);
+                    let renamed = own.services_renamed(&|name| prefixed(&prefix, name));
+                    let checked = own_file::check_postgres_names(checkout, &path, &renamed)
+                        .and_then(|()| mysql::renamed(renamed, &checkout.name, &prefix, &path));
+                    Some(checked.map(|manifest| OwnFile {
+                        checkout,
+                        path,
+                        prefix,
+                        manifest,
+                    }))
+                }
+                Ok(None) => None,
+                Err(error) => Some(Err(error)),
+            })
             .collect()
     }
 

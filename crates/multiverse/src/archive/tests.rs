@@ -27,7 +27,6 @@ use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces, beside};
 
 mod cases;
 mod edges;
-mod host;
 mod kept_git_directory;
 mod killed;
 mod not_restored;
@@ -848,7 +847,7 @@ fn a_file_written_into_target_after_the_move_is_named_as_deleted() {
     setup.create();
     let checkout = setup.checkout();
     leave_build_output(&checkout);
-    let late = beside(&checkout, &crate::Host::mxv().quarantine_suffix())
+    let late = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
         .unwrap()
         .join("target/late.o");
     set_hook(move |step| {
@@ -883,7 +882,7 @@ fn a_disposable_directory_deleted_after_the_move_puts_the_checkout_back_and_refu
     setup.create();
     let checkout = setup.checkout();
     leave_build_output(&checkout);
-    let target = beside(&checkout, &crate::Host::mxv().quarantine_suffix())
+    let target = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
         .unwrap()
         .join("target");
     set_hook(move |step| {
@@ -919,7 +918,7 @@ fn an_ignored_file_edited_after_the_tar_puts_the_checkout_back_and_refuses() {
     setup.ignore_env();
     let checkout = setup.checkout();
     write(checkout.join(".env"), "SECRET=1\n");
-    let edited = beside(&checkout, &crate::Host::mxv().quarantine_suffix())
+    let edited = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
         .unwrap()
         .join(".env");
     set_hook(move |step| {
@@ -1009,9 +1008,7 @@ fn keeps_uncommitted_work(kind: Kind) {
             "the restore keeps the objects of the work"
         );
     }
-    let pins = Git
-        .refs_under(holder, &crate::Host::mxv().pin_namespace())
-        .unwrap();
+    let pins = Git.refs_under(holder, PIN_NAMESPACE).unwrap();
     assert!(pins.is_empty(), "the restore deletes every pin: {pins:?}");
 }
 
@@ -1330,7 +1327,7 @@ fn a_file_written_during_retirement_comes_back_in_place(kind: Kind) {
     let setup = setup(kind);
     setup.create();
     let checkout = setup.checkout();
-    let held = beside(&checkout, &crate::Host::mxv().quarantine_suffix()).unwrap();
+    let held = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX).unwrap();
     let late = held.join("late.txt");
     set_hook(move |step| {
         if step == "moved:app" {
@@ -1425,14 +1422,13 @@ fn resumes_after(kind: Kind, step: &'static str) {
 /// Every checkpoint of an archive of one checkout `app`, in order. `state`
 /// follows the workspace's `retiring` write and `retired` the archive's
 /// `retired` write.
-pub(super) const ARCHIVE_STEPS: [&str; 14] = [
+pub(super) const ARCHIVE_STEPS: [&str; 13] = [
     "state",
     "record",
     "wip",
     "pins",
     "ignored",
     "root",
-    "host",
     "before-move:app",
     "moved:app",
     "cleared:app",
@@ -1560,7 +1556,7 @@ fn restore_stopped_leaves_the_archive_whole(kind: Kind, step: &'static str) {
     );
 }
 
-const RESTORE_STEPS: [&str; 9] = [
+const RESTORE_STEPS: [&str; 8] = [
     "mirrors",
     "directory",
     "checkout:app",
@@ -1569,7 +1565,6 @@ const RESTORE_STEPS: [&str; 9] = [
     "kept",
     "root",
     "marker",
-    "host",
 ];
 
 #[test]
@@ -1876,7 +1871,7 @@ fn a_record_from_a_newer_version_is_refused_with_its_version() {
     setup.create();
     let mut archive = setup.archive();
     archive.version = ARCHIVE_VERSION + 1;
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     let refused =
         setup
             .workspaces
@@ -1899,7 +1894,7 @@ fn a_restore_keeps_a_free_port_and_replaces_a_taken_one() {
     let mut archive = setup.archive();
     archive.ports.insert("web".to_owned(), taken);
     archive.ports.insert("api".to_owned(), kept);
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     let restored = setup.restore();
     assert_eq!(restored.workspace.ports["api"], kept);
     assert_ne!(restored.workspace.ports["web"], taken);
@@ -2248,7 +2243,7 @@ fn the_listing_reports_a_bad_record_beside_the_good_ones() {
 
 #[test]
 fn a_pin_name_stays_one_reference_component_for_an_odd_folder() {
-    let pin = pin_ref(&crate::Host::mxv(), "abc", "a..b/c d");
+    let pin = pin_ref("abc", "a..b/c d");
     assert!(pin.starts_with("refs/mxv/archives/abc/"));
     assert!(!pin.contains(".."), "{pin}");
     assert_eq!(pin.matches('/').count(), 5, "{pin}");
@@ -2707,7 +2702,7 @@ fn an_error_after_the_rename_puts_the_checkout_back_under_its_own_name() {
     let setup = setup(Kind::Clone);
     setup.create();
     let checkout = setup.checkout();
-    let held = beside(&checkout, &crate::Host::mxv().quarantine_suffix()).unwrap();
+    let held = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX).unwrap();
     let head = held.join(".git/HEAD");
     let plan = setup.plan(ArchiveOptions::default());
     set_hook(move |step| {
@@ -2721,7 +2716,7 @@ fn an_error_after_the_rename_puts_the_checkout_back_under_its_own_name() {
     assert!(result.is_err(), "{result:?}");
     assert!(checkout.join(".git").is_dir());
     assert!(
-        !beside(&checkout, &crate::Host::mxv().quarantine_suffix())
+        !beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
             .unwrap()
             .exists()
     );
@@ -2823,7 +2818,7 @@ fn a_rerun_copies_a_root_file_again_after_a_second_checkout_stopped_the_first_ru
         .unwrap();
     let web = setup.root.join("triage/web");
     let late = web.join("late.txt");
-    let held = beside(&web, &crate::Host::mxv().quarantine_suffix())
+    let held = beside(&web, crate::workspaces::QUARANTINE_SUFFIX)
         .unwrap()
         .join("late.txt");
     let plan = setup.plan(ArchiveOptions::default());
@@ -2958,10 +2953,7 @@ fn a_version_one_archive_still_restores() {
     let path = setup.archives.dir_of(&name()).join(RECORD_FILE);
     let text = fs::read_to_string(&path).unwrap();
     let old = text
-        .replace(
-            &format!("\"version\": {NO_HOST_ARCHIVE_VERSION}"),
-            "\"version\": 1",
-        )
+        .replace(&format!("\"version\": {ARCHIVE_VERSION}"), "\"version\": 1")
         .replace(&checkout.pin, &old_pin);
     write(&path, old);
     let read = setup.record().unwrap();

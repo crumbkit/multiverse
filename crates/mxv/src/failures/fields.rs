@@ -21,9 +21,9 @@ use super::codes::{
     SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, TEMPLATE_AMBIGUOUS,
     TEMPLATE_INVALID, WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY,
     WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS,
-    WORKSPACE_HOST_MISMATCH, WORKSPACE_IGNORED_FILES, WORKSPACE_MISMATCHED_CHECKOUT,
-    WORKSPACE_NOT_FOUND, WORKSPACE_OTHER_HOST, WORKSPACE_STATE_CHANGED,
-    WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WORKTREE_KIND, WORKSPACE_WRONG_LOCK,
+    WORKSPACE_IGNORED_FILES, WORKSPACE_MISMATCHED_CHECKOUT, WORKSPACE_NOT_FOUND,
+    WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WORKTREE_KIND,
+    WORKSPACE_WRONG_LOCK,
 };
 use super::library_fields::library_fields;
 use super::steps::steps;
@@ -90,8 +90,6 @@ impl Failure for MxvFailure {
                 Error::TransitionRefused { .. } => WORKSPACE_TRANSITION_REFUSED,
                 Error::MismatchedCheckout { .. } => WORKSPACE_MISMATCHED_CHECKOUT,
                 Error::WrongLock { .. } => WORKSPACE_WRONG_LOCK,
-                Error::HostMismatch { .. } => WORKSPACE_HOST_MISMATCH,
-                Error::OtherHost { .. } => WORKSPACE_OTHER_HOST,
                 Error::ArchiveUnfinished { .. } => WORKSPACE_ARCHIVE_UNFINISHED,
                 Error::DatedNamesTaken { .. } => REPAIR_NAMES_TAKEN,
                 Error::StoppedRestoreHoldsOtherFiles { .. } => RESTORE_STOPPED_HOLDS_OTHER_FILES,
@@ -116,14 +114,7 @@ impl Failure for MxvFailure {
                 // The library marks its error non-exhaustive, so a variant
                 // that a later version adds reads as a failed write until
                 // mxv gives it a code of its own.
-                Error::Unwritable { .. }
-                | Error::RecordMissing { .. }
-                | Error::HostDataTooLarge { .. }
-                | Error::HostHookFailed { .. }
-                | Error::HostFileUnkeepable { .. }
-                | Error::HostFilesTooMany { .. }
-                | Error::HostFileTooLarge { .. }
-                | Error::HostFilesTooLarge { .. } => FILE_UNWRITABLE,
+                Error::Unwritable { .. } | Error::RecordMissing { .. } => FILE_UNWRITABLE,
                 _ => FILE_UNWRITABLE,
             },
         }

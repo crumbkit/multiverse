@@ -230,7 +230,7 @@ impl<B: Backend> Workspaces<B> {
     pub(super) fn detached(&self, kind: WorkspaceKind, dir: &Path) -> Result<Vec<String>, Error> {
         match kind {
             WorkspaceKind::Clone => Ok(Vec::new()),
-            WorkspaceKind::Worktree => self.backend.detached_commits(dir, &self.host),
+            WorkspaceKind::Worktree => self.backend.detached_commits(dir),
         }
     }
 
@@ -248,7 +248,7 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<Snapshot, Error> {
         let state = || -> Result<(Head, Changes, Concealed), Error> {
             let (head, changes) = both(|| self.backend.head(dir), || self.backend.changes(dir));
-            Ok((head?, changes?, self.backend.concealed(dir, &self.host)?))
+            Ok((head?, changes?, self.backend.concealed(dir)?))
         };
         // The count of the unpushed commits writes no reference.
         let references = || -> Result<_, Error> {
@@ -256,7 +256,7 @@ impl<B: Backend> Workspaces<B> {
             Ok(if kind == WorkspaceKind::Clone {
                 (
                     self.backend.stashes(dir)?,
-                    self.backend.unpushed_commits(dir, &self.host)?,
+                    self.backend.unpushed_commits(dir)?,
                     self.backend.refs_under(own, "refs/")?,
                 )
             } else {

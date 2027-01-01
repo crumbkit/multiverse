@@ -93,7 +93,7 @@ impl<B: Backend> Workspaces<B> {
     ) -> (DisposableSet, Option<String>) {
         let mut set = DisposableSet::built_in();
         let mut warnings = Vec::new();
-        match crate::manifest::Manifest::read_as(&checkout.path, &workspace.names) {
+        match crate::manifest::Manifest::read(&checkout.path) {
             Ok(manifest) => {
                 if let Some(manifest) = manifest {
                     set = set.with(&manifest.disposable, DisposableSource::Manifest);
@@ -130,7 +130,7 @@ impl<B: Backend> Workspaces<B> {
                 in_quotes(&checkout.name)
             )),
             // The checkout's own file was reported above.
-            Err(error) if error.path == checkout.path.join(&*workspace.names.file) => {}
+            Err(error) if error.path == checkout.path.join(crate::manifest::MANIFEST_FILE) => {}
             Err(error) => warnings.push(format!(
                 "the manifest {} of another checkout is invalid, so mxv adds none of the workspace manifest's globs in the checkout {}: {error}",
                 in_quotes(&error.path.display()),

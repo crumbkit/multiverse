@@ -90,21 +90,6 @@ pub enum RestoreRefusal {
         /// Each archived path, as `<folder>/<path>`.
         paths: Vec<String>,
     },
-    /// The archive holds files that a host's [`ArchiveHook`](crate::ArchiveHook)
-    /// kept, and the [`Archives`](crate::archive::Archives) have no hook to
-    /// check them, so a restore would drop them. Nothing was written. The
-    /// host that made the archive restores it.
-    HostHookMissing {
-        /// The name of the host profile that owned the workspace, or
-        /// `None` when the record names none.
-        owner: Option<crate::host::HostName>,
-    },
-    /// A host file of the archive is missing or differs from its recorded
-    /// digest. The restore was undone and the archive is whole.
-    HostFilesDamaged {
-        /// Each file, relative to the host's directory.
-        paths: Vec<String>,
-    },
     /// The archive records an origin that [`RepoUrl::parse`](crate::RepoUrl::parse)
     /// refuses, such as one with a query, which only an archive written
     /// before mxv read origins as a [`RepoUrl`](crate::RepoUrl) can hold.
@@ -114,12 +99,5 @@ pub enum RestoreRefusal {
         folder: String,
         /// Why the origin is refused.
         refusal: RepoUrlError,
-    },
-    /// The host's [`ArchiveHook::check`](crate::ArchiveHook::check) refused
-    /// the files that the restore put back. The restore was undone and the
-    /// archive is whole.
-    HostCheckFailed {
-        /// The hook's message.
-        message: String,
     },
 }

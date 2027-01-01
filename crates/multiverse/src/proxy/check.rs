@@ -80,8 +80,8 @@ impl Proxy {
     ///
     /// Returns the error of reading the store.
     pub fn check(&self, store: &Store, resolver: &dyn Resolver) -> Result<Check, ProxyError> {
-        let (found, _) = declared(store, &self.host)?;
-        let derived = super::derive_under(found, self.host.proxy_domain());
+        let (found, _) = declared(store)?;
+        let derived = super::derive_under(found, super::DOMAIN);
         let running = self.answering();
         let mode = self.mode();
         // Caddy listens on its TCP addresses while it serves a route, and

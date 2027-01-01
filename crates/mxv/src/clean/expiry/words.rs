@@ -221,8 +221,7 @@ const fn one_need(held: Held) -> (&'static str, &'static str) {
         Held::WorktreeReferences(1) => ("exists", "that reference"),
         Held::WorktreeReferences(_) => ("exist", "those references"),
         Held::WorkspaceManifest => ("exists", "that file"),
-        Held::HostFiles(1) => ("exists", "that file"),
-        Held::LooseFiles | Held::HostFiles(_) => ("exist", "those files"),
+        Held::LooseFiles => ("exist", "those files"),
     }
 }
 
@@ -242,11 +241,6 @@ fn counted_held(held: &Held) -> String {
         ),
         Held::LooseFiles => "loose files from the workspace's folder".to_owned(),
         Held::WorkspaceManifest => "the workspace's own mxv.toml".to_owned(),
-        Held::HostFiles(count) => counted(
-            count,
-            "file of the program that made it",
-            "files of the program that made it",
-        ),
     }
 }
 
@@ -273,7 +267,6 @@ pub(super) fn never(why: &Unexpired) -> String {
                         Held::WorktreeReferences(_) => "references of a single worktree",
                         Held::LooseFiles => "loose files",
                         Held::WorkspaceManifest => "the workspace's own mxv.toml",
-                        Held::HostFiles(_) => "files of the program that made it",
                     }
                     .to_owned()
                 })

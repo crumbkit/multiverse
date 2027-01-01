@@ -62,7 +62,7 @@ impl Runs {
     pub fn renamed_volumes(&self, workspace: &Workspace) -> Result<Vec<RenamedVolume>, Error> {
         // An unfinished checkout never ran, so the workspace ran as the
         // checkouts that have a commit.
-        let mut workspace = workspace.clone().with_host(&self.host);
+        let mut workspace = workspace.clone();
         workspace
             .checkouts
             .retain(|checkout| checkout.commit.is_some());
@@ -78,7 +78,7 @@ impl Runs {
         else {
             return Ok(Vec::new());
         };
-        let Ok(Some(own)) = Manifest::read_as(&checkout.path, &workspace.names) else {
+        let Ok(Some(own)) = Manifest::read(&checkout.path) else {
             return Ok(Vec::new());
         };
         let volumes: BTreeSet<&String> = own

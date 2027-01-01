@@ -73,7 +73,7 @@ impl Workspace {
                     .iter()
                     .any(|(known, same, _)| *known == name && *same == source)
                 {
-                    found.push((name, source, dir.join(&*self.names.file)));
+                    found.push((name, source, dir.join(crate::manifest::MANIFEST_FILE)));
                 }
             }
         }
@@ -92,7 +92,7 @@ impl Workspace {
                 files.push((manifest, self.path.clone()));
             }
             for checkout in &self.checkouts {
-                if let Some(manifest) = Manifest::read_as(&checkout.path, &self.names)? {
+                if let Some(manifest) = Manifest::read(&checkout.path)? {
                     files.push((manifest, checkout.path.clone()));
                 }
             }

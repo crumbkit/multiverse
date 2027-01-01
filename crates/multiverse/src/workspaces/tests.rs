@@ -15,7 +15,6 @@ use crate::backend::{
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::Git;
-use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::record::{Workspace, WorkspaceState};
 use crate::store::Store;
@@ -870,11 +869,11 @@ impl crate::backend::FindsRewritten for Scripted {
     fn worktree_names(&self, checkout: &Path) -> Result<crate::backend::LocalNames, Error> {
         Git.worktree_names(checkout)
     }
-    fn detached_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
+    fn detached_commits(&self, checkout: &Path) -> Result<Vec<String>, Error> {
         if let Some(error) = (self.before_read)("detached_commits", checkout) {
             return Err(error);
         }
-        Git.detached_commits(checkout, host)
+        Git.detached_commits(checkout)
     }
 
     fn head_reflog(&self, checkout: &Path) -> Result<Vec<String>, Error> {
@@ -884,21 +883,16 @@ impl crate::backend::FindsRewritten for Scripted {
         Git.head_reflog(checkout)
     }
 
-    fn apart_commits(
-        &self,
-        checkout: &Path,
-        host: &Host,
-    ) -> Result<crate::backend::Concealed, Error> {
-        Git.apart_commits(checkout, host)
+    fn apart_commits(&self, checkout: &Path) -> Result<crate::backend::Concealed, Error> {
+        Git.apart_commits(checkout)
     }
 
     fn held_commits(
         &self,
         clone: Option<&Path>,
         apart: &[crate::backend::SubmoduleWork],
-        host: &Host,
     ) -> Result<Vec<crate::backend::HeldCommits>, Error> {
-        Git.held_commits(clone, apart, host)
+        Git.held_commits(clone, apart)
     }
 
     fn untracked_repositories(
@@ -1067,11 +1061,11 @@ impl Backend for Scripted {
     fn switch_branch(&self, checkout: &Path, branch: &str) -> Result<String, Error> {
         Git.switch_branch(checkout, branch)
     }
-    fn unpushed_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
+    fn unpushed_commits(&self, checkout: &Path) -> Result<Vec<String>, Error> {
         if let Some(error) = (self.before_read)("unpushed_commits", checkout) {
             return Err(error);
         }
-        Git.unpushed_commits(checkout, host)
+        Git.unpushed_commits(checkout)
     }
     fn stashes(&self, checkout: &Path) -> Result<Vec<String>, Error> {
         if let Some(error) = (self.before_read)("stashes", checkout) {
@@ -1112,9 +1106,8 @@ impl Backend for Scripted {
         checkout: &Path,
         kept: &[String],
         shared: bool,
-        host: &Host,
     ) -> Result<Vec<String>, Error> {
-        let found = Git.orphans(checkout, kept, shared, host);
+        let found = Git.orphans(checkout, kept, shared);
         if let Some(error) = (self.before_read)("orphans ended", checkout) {
             return Err(error);
         }
@@ -1144,9 +1137,8 @@ impl Backend for Scripted {
         index: &Path,
         left_out: &[String],
         time: u64,
-        host: &Host,
     ) -> Result<crate::backend::WipCommits, Error> {
-        Git.write_wip(checkout, index, left_out, time, host)
+        Git.write_wip(checkout, index, left_out, time)
     }
     fn tree_of(&self, dir: &Path, commit: &str) -> Result<String, Error> {
         Git.tree_of(dir, commit)
@@ -1176,11 +1168,11 @@ impl Backend for Scripted {
         }
         Git.resolve_commit(holder, revision)
     }
-    fn concealed(&self, checkout: &Path, host: &Host) -> Result<crate::backend::Concealed, Error> {
+    fn concealed(&self, checkout: &Path) -> Result<crate::backend::Concealed, Error> {
         if let Some(error) = (self.before_read)("concealed", checkout) {
             return Err(error);
         }
-        Git.concealed(checkout, host)
+        Git.concealed(checkout)
     }
     fn local_names(
         &self,
@@ -1192,13 +1184,8 @@ impl Backend for Scripted {
     fn remove_origin(&self, checkout: &Path) -> Result<(), Error> {
         Git.remove_origin(checkout)
     }
-    fn local_only_commits(
-        &self,
-        dir: &Path,
-        revision: &str,
-        host: &Host,
-    ) -> Result<Vec<String>, Error> {
-        Git.local_only_commits(dir, revision, host)
+    fn local_only_commits(&self, dir: &Path, revision: &str) -> Result<Vec<String>, Error> {
+        Git.local_only_commits(dir, revision)
     }
     fn upstream(&self, checkout: &Path, branch: &str) -> Result<Option<String>, Error> {
         Git.upstream(checkout, branch)

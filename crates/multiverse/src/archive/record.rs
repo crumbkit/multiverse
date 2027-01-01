@@ -12,13 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::archive::ignored::IgnoredEntry;
 use crate::archive::root::RootEntry;
-use crate::archive::{HOST_ARCHIVE_VERSION, HostFile, NO_HOST_ARCHIVE_VERSION, RECORD_FILE};
+use crate::archive::{ARCHIVE_VERSION, RECORD_FILE};
 use crate::clock;
 use crate::error::Error;
-use crate::host::HostName;
 use crate::name::WorkspaceName;
 use crate::printable::in_quotes;
-use crate::record::{Checkout, HostData, Made, Workspace, WorkspaceKind};
+use crate::record::{Checkout, Made, Workspace, WorkspaceKind};
 use crate::workspaces::MadeSoFar;
 use read::read_record;
 
@@ -125,9 +124,7 @@ pub enum ArchiveState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Archive {
-    /// The version of the record form: [`HOST_ARCHIVE_VERSION`] when it
-    /// holds a host's data or files, and [`NO_HOST_ARCHIVE_VERSION`] or an
-    /// older one otherwise.
+    /// The version of the record form, which is [`ARCHIVE_VERSION`].
     pub version: u32,
     /// The archive's own id, which names its pins.
     pub id: ArchiveId,
@@ -175,14 +172,6 @@ pub struct Archive {
     /// in the order it was written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored: Vec<IgnoredEntry>,
-    /// The data of the host profile that owned the workspace, which a
-    /// restore writes back into its record, or `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host: Option<HostData>,
-    /// Each file that the host's [`ArchiveHook`](crate::ArchiveHook) kept, which lies in
-    /// `host/` in the archive's data directory, in path order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub host_files: Vec<HostFile>,
     /// What a restore of this archive has made so far, written before each
     /// step creates something, so a restore that died leaves the list of
     /// what to delete. It is absent unless a restore is running or died,
@@ -221,8 +210,7 @@ impl Archive {
         if renamed.counts_as_retired() {
             renamed.state = ArchiveState::Retired;
         }
-        renamed.version = NO_HOST_ARCHIVE_VERSION;
-        renamed.raise_version();
+        renamed.version = ARCHIVE_VERSION;
         renamed.name = to.clone();
         if let Some(parent) = self.path.parent() {
             renamed.path = parent.join(to.as_str());
@@ -274,26 +262,8 @@ impl Archive {
         }
         workspace.ports.clone_from(&self.ports);
         workspace.pinned = self.pinned;
-        workspace.host.clone_from(&self.host);
         workspace.raise_version();
         workspace
-    }
-
-    /// Returns the name of the host profile that owned the workspace, or
-    /// `None` when no host claimed it.
-    #[must_use]
-    pub fn owner(&self) -> Option<&HostName> {
-        self.host.as_ref().map(|data| &data.profile)
-    }
-
-    /// Raises the record's version to [`HOST_ARCHIVE_VERSION`] when it holds
-    /// a host's data or files. [`Archives::write`] calls it before each
-    /// write, and [`Archive::renamed`] calls it so that a dry-run repair
-    /// reports the version that a write would give.
-    fn raise_version(&mut self) {
-        if self.host.is_some() || !self.host_files.is_empty() {
-            self.version = self.version.max(HOST_ARCHIVE_VERSION);
-        }
     }
 
     /// Reports whether an older multiverse wrote the record, which had no

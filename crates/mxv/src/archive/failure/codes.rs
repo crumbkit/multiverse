@@ -60,6 +60,3 @@ pub const RESTORE_MIRROR_MISSING: Code = Code::from_spelling("mxv::restore::mirr
 /// The code of an ignored file whose path the rebuilt workspace already
 /// holds.
 pub const RESTORE_IGNORED_TAKEN: Code = Code::from_spelling("mxv::restore::ignored_taken");
-/// The code of an archive that holds files that another program's archive
-/// hook kept, which mxv cannot check.
-pub const RESTORE_HOST_HOOK_MISSING: Code = Code::from_spelling("mxv::restore::host_hook_missing");

@@ -95,7 +95,6 @@ impl<B: Backend> Workspaces<B> {
         let Some(workspace) = self.store.read(name)? else {
             return Ok(RemovalPlan::NotFound);
         };
-        self.check_owner(&workspace)?;
         let directory = match Entry::at(&workspace.path)? {
             Entry::Link => {
                 return Ok(RemovalPlan::Unowned {

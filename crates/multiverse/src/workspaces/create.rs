@@ -11,29 +11,10 @@ use super::undo::MadeSoFar;
 use super::{Entry, Mode, NewOutcome, Repo, Workspaces};
 use crate::backend::Backend;
 use crate::error::Error;
-use crate::manifest::ManifestCopy;
+use crate::manifest::{MANIFEST_FILE, ManifestCopy};
 use crate::name::WorkspaceName;
-use crate::record::{self, Checkout, HostData, Workspace};
+use crate::record::{self, Checkout, Workspace};
 use crate::store::Created;
-
-/// What [`Workspaces::create_with`] writes besides the checkouts.
-#[derive(Clone, Debug, Default)]
-#[non_exhaustive]
-pub struct CreateOptions<'a> {
-    /// The workspace manifest, as
-    /// [`Workspaces::create_with_manifest`] takes it, or `None`.
-    pub manifest: Option<&'a ManifestCopy>,
-    /// The data of the host that owns the workspace, or `None`.
-    pub host: Option<HostData>,
-}
-
-impl<'a> CreateOptions<'a> {
-    /// Returns the options with `manifest` and `host`.
-    #[must_use]
-    pub const fn new(manifest: Option<&'a ManifestCopy>, host: Option<HostData>) -> Self {
-        Self { manifest, host }
-    }
-}
 
 impl<B: Backend> Workspaces<B> {
     /// Creates the workspace `name` in the directory `<root>/<name>`, with
@@ -125,35 +106,6 @@ impl<B: Backend> Workspaces<B> {
         mode: Mode,
         manifest: Option<&ManifestCopy>,
     ) -> Result<NewOutcome, Error> {
-        let options = CreateOptions {
-            manifest,
-            host: None,
-        };
-        self.create_with(root, name, repos, mode, options)
-    }
-
-    /// Creates the workspace `name` as [`Workspaces::create_repos`] does,
-    /// with the workspace manifest and the host data that `options` give.
-    /// The record holds the host data from its first write.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::OtherHost`] when the host data names another
-    /// profile than the workspaces' host, and [`Error::HostDataTooLarge`]
-    /// when it passes its limits, both before anything is written, and the
-    /// errors of [`Workspaces::create`].
-    pub fn create_with(
-        &self,
-        root: &Path,
-        name: &WorkspaceName,
-        repos: &[Repo],
-        mode: Mode,
-        options: CreateOptions<'_>,
-    ) -> Result<NewOutcome, Error> {
-        let CreateOptions { manifest, host } = options;
-        if let Some(data) = &host {
-            self.check_host_data(name, data)?;
-        }
         if let Some(existing) = self.store.read(name)? {
             return Ok(NewOutcome::NameTaken(existing));
         }
@@ -179,7 +131,7 @@ impl<B: Backend> Workspaces<B> {
                 placed
                     .iter()
                     .map(|other| other.folder.as_str())
-                    .chain([self.host.manifest_file()]),
+                    .chain([MANIFEST_FILE]),
             ) {
                 return Ok(NewOutcome::FolderTaken {
                     index,
@@ -215,8 +167,7 @@ impl<B: Backend> Workspaces<B> {
             }
         }
         if let Some(mirrors) = &self.mirrors {
-            let options = CreateOptions { manifest, host };
-            return self.create_clone(root, name, &placed, mirrors, mode, options);
+            return self.create_clone(root, name, &placed, mirrors, mode, manifest);
         }
         if let Some(refused) = self.start_without_mirrors(&placed)? {
             return Ok(NewOutcome::StartRefused(refused));
@@ -243,10 +194,7 @@ impl<B: Backend> Workspaces<B> {
                 record::Made::Worktree,
             ));
         }
-        let mut workspace = Workspace::new(name.clone(), path, checkouts)
-            .of_worktrees()
-            .with_host(&self.host);
-        workspace.host = host;
+        let mut workspace = Workspace::new(name.clone(), path, checkouts).of_worktrees();
         workspace.raise_version();
         let mut workspace = match self.claim(workspace, mode)? {
             ControlFlow::Continue(workspace) => workspace,
@@ -275,9 +223,8 @@ impl<B: Backend> Workspaces<B> {
         placed: &[Placed],
         mirrors: &Path,
         mode: Mode,
-        options: CreateOptions<'_>,
+        manifest: Option<&ManifestCopy>,
     ) -> Result<NewOutcome, Error> {
-        let CreateOptions { manifest, host } = options;
         let path = root.join(name.as_str());
         let mut checkouts = Vec::new();
         let mut urls = Vec::new();
@@ -302,8 +249,7 @@ impl<B: Backend> Workspaces<B> {
             checkouts.push(checkout);
             urls.push(fetch);
         }
-        let mut workspace = Workspace::new(name.clone(), path, checkouts).with_host(&self.host);
-        workspace.host = host;
+        let mut workspace = Workspace::new(name.clone(), path, checkouts);
         workspace.raise_version();
         let mut workspace = match self.claim(workspace, mode)? {
             ControlFlow::Continue(workspace) => workspace,

@@ -97,10 +97,6 @@ impl Asked<'_> {
             RestoreRefusal::IgnoredTaken { paths } => {
                 ArchiveFailure::IgnoredTaken { name, paths, given }
             }
-            RestoreRefusal::HostHookMissing { owner } => ArchiveFailure::HostHookMissing {
-                name,
-                owner: owner.map_or_else(|| "unknown".to_owned(), |owner| owner.to_string()),
-            },
             RestoreRefusal::OriginRefused { folder, refusal } => ArchiveFailure::OriginRefused {
                 name,
                 folder,
@@ -113,9 +109,7 @@ impl Asked<'_> {
                     .join("archive.json"),
                 given,
             },
-            RestoreRefusal::NotFound
-            | RestoreRefusal::HostFilesDamaged { .. }
-            | RestoreRefusal::HostCheckFailed { .. } => ArchiveFailure::RestoreNotFound { name },
+            RestoreRefusal::NotFound => ArchiveFailure::RestoreNotFound { name },
             _ => ArchiveFailure::RestoreNotFound { name },
         }
     }

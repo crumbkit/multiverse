@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::archive::{Archive, Archives, MANIFEST_COPY, ROOT_DIR};
 use crate::error::Error;
-use crate::host::Host;
+use crate::manifest::MANIFEST_FILE;
 use crate::marker::MARKER_FILE;
 use crate::record::{AGENTS_FILE, Workspace};
 use crate::store;
@@ -96,19 +96,7 @@ impl Scanned {
 /// to mxv or to a checkout of `workspace`. `generated` holds each text
 /// that a release of mxv writes as `AGENTS.md`, so a file that differs from
 /// all of them is the person's.
-fn is_own(
-    workspace: &Workspace,
-    name: &str,
-    path: &Path,
-    generated: &[String],
-    host: Owner<'_>,
-) -> bool {
-    let Owner { host, hooked } = host;
-    // The host's hook carries its own directory, so the root files leave
-    // it out. Without a hook it is the person's, like any other entry.
-    if hooked && name == host.host_dir() {
-        return true;
-    }
+fn is_own(workspace: &Workspace, name: &str, path: &Path, generated: &[String]) -> bool {
     if name == AGENTS_FILE {
         // Opening a FIFO blocks until something writes to it, so only a
         // regular file is read.
@@ -124,7 +112,7 @@ fn is_own(
     // The workspace manifest is copied by itself only when it is a file. A
     // link stays a link, as any other entry does.
     // An unreadable one goes through the scan, which refuses it at the plan.
-    if name == host.manifest_file()
+    if name == MANIFEST_FILE
         && matches!(Entry::at(path), Ok(Entry::Present))
         && path.is_file()
         && readable(path)
@@ -133,41 +121,17 @@ fn is_own(
     }
     workspace.checkouts.iter().any(|checkout| {
         checkout.path == path
-            || beside(&checkout.path, &host.quarantine_suffix()).is_some_and(|held| held == path)
-            || beside(&checkout.path, &host.aside_suffix()).is_some_and(|doomed| doomed == path)
-    }) || name.ends_with(&host.quarantine_suffix())
-}
-
-/// The host whose names the root files leave out, and whether the
-/// [`Archives`] have an [`ArchiveHook`](crate::ArchiveHook), which carries
-/// the host's own directory instead.
-#[derive(Clone, Copy)]
-pub(super) struct Owner<'a> {
-    /// The host.
-    pub(super) host: &'a Host,
-    /// Whether the archives have a hook.
-    pub(super) hooked: bool,
-}
-
-impl<'a> Owner<'a> {
-    /// Returns the owner of the root files of an archive into `archives`
-    /// under `host`.
-    pub(super) fn of(archives: &Archives, host: &'a Host) -> Self {
-        Self {
-            host,
-            hooked: archives.hook().is_some(),
-        }
-    }
+            || beside(&checkout.path, crate::workspaces::QUARANTINE_SUFFIX)
+                .is_some_and(|held| held == path)
+            || beside(&checkout.path, crate::workspaces::ASIDE_SUFFIX)
+                .is_some_and(|doomed| doomed == path)
+    }) || name.ends_with(crate::workspaces::QUARANTINE_SUFFIX)
 }
 
 /// Returns the extra entries of the directory of `workspace`, where mxv
 /// writes one of `generated` as `AGENTS.md`. A workspace whose checkout is the
 /// directory itself, as in an old record, has none.
-pub(super) fn scan(
-    workspace: &Workspace,
-    generated: &[String],
-    host: Owner<'_>,
-) -> Result<Scanned, Error> {
+pub(super) fn scan(workspace: &Workspace, generated: &[String]) -> Result<Scanned, Error> {
     let mut scanned = Scanned::default();
     let holds_itself = workspace
         .checkouts
@@ -176,14 +140,7 @@ pub(super) fn scan(
     if holds_itself || Entry::at(&workspace.path)? == Entry::Absent {
         return Ok(scanned);
     }
-    walk(
-        workspace,
-        generated,
-        host,
-        &workspace.path,
-        "",
-        &mut scanned,
-    )?;
+    walk(workspace, generated, &workspace.path, "", &mut scanned)?;
     Ok(scanned)
 }
 
@@ -197,7 +154,6 @@ fn readable(path: &Path) -> bool {
 fn walk(
     workspace: &Workspace,
     generated: &[String],
-    host: Owner<'_>,
     dir: &Path,
     prefix: &str,
     scanned: &mut Scanned,
@@ -225,7 +181,7 @@ fn walk(
             }
             continue;
         };
-        if prefix.is_empty() && is_own(workspace, name, &path, generated, host) {
+        if prefix.is_empty() && is_own(workspace, name, &path, generated) {
             continue;
         }
         let relative = format!("{prefix}{name}");
@@ -274,7 +230,6 @@ fn walk(
             walk(
                 workspace,
                 generated,
-                host,
                 &path,
                 &format!("{relative}/"),
                 scanned,
@@ -298,10 +253,9 @@ pub(super) fn copy_in(
     archive: &mut Archive,
     workspace: &Workspace,
     generated: &[String],
-    host: Owner<'_>,
 ) -> Result<(), Error> {
     let dir = archives.dir_of(&archive.name);
-    let scanned = scan(workspace, generated, host)?;
+    let scanned = scan(workspace, generated)?;
     let root = dir.join(ROOT_DIR);
     store::private_dir(&root)?;
     let mut created = vec![root.clone()];

@@ -167,7 +167,7 @@ impl<B: Backend> Workspaces<B> {
                 stashes: count(&stashes),
             });
         }
-        let mut lost = self.backend.unpushed_commits(&checkout.path, &self.host)?;
+        let mut lost = self.backend.unpushed_commits(&checkout.path)?;
         let own = count(&lost);
         lost.extend(apart.iter().flat_map(|work| work.commits.iter().cloned()));
         lost.extend(commits_of(&repositories));
@@ -175,9 +175,7 @@ impl<B: Backend> Workspaces<B> {
         let worktrees = self.backend.linked_worktrees(&checkout.path)?;
         let leave = unpushed > 0 || !unread.is_empty();
         if sorted.refuses(allow, unpushed, leave) {
-            let mut held = self
-                .backend
-                .held_commits(Some(&checkout.path), &apart, &self.host)?;
+            let mut held = self.backend.held_commits(Some(&checkout.path), &apart)?;
             // A git directory that names no folder is that of a replaced one too.
             for one in held.iter_mut().filter(|one| one.files == Files::Gone) {
                 if let Some(path) = unread.iter().find_map(|it| it.replaced(&one.dir)) {

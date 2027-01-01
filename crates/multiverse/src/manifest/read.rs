@@ -5,8 +5,10 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::path::Path;
 
-use super::{Joined, MOST_MANIFEST_BYTES, Manifest, ManifestCopy, ManifestError, ManifestProblem};
-use crate::host::ManifestNames;
+use super::{
+    Joined, MANIFEST_FILE, MOST_MANIFEST_BYTES, Manifest, ManifestCopy, ManifestError,
+    ManifestProblem,
+};
 use crate::name::{quoted, quoted_path};
 use crate::store;
 
@@ -19,22 +21,7 @@ impl Manifest {
     /// Returns a [`ManifestError`] when the file cannot be read, is larger
     /// than [`MOST_MANIFEST_BYTES`], or breaks the schema.
     pub fn read(checkout: &Path) -> Result<Option<Self>, ManifestError> {
-        Self::read_as(checkout, &ManifestNames::MXV)
-    }
-
-    /// Returns the manifest at `<checkout>/<file>`, where `names` holds
-    /// the host's file name, read under the host's `names` as
-    /// [`Manifest::read`] reads mxv's.
-    pub(crate) fn read_as(
-        checkout: &Path,
-        names: &ManifestNames,
-    ) -> Result<Option<Self>, ManifestError> {
-        Self::read_file_as(
-            &checkout.join(&*names.file),
-            checkout,
-            &Joined::default(),
-            names,
-        )
+        Self::read_file_joining(&checkout.join(MANIFEST_FILE), checkout, &Joined::default())
     }
 
     /// Returns the manifest at `path`, whose paths are relative to
@@ -61,21 +48,10 @@ impl Manifest {
         checkout: &Path,
         joined: &Joined,
     ) -> Result<Option<Self>, ManifestError> {
-        Self::read_file_as(path, checkout, joined, &ManifestNames::MXV)
-    }
-
-    /// Returns the manifest at `path` as [`Manifest::read_file_joining`]
-    /// does, under the host's `names`.
-    pub(crate) fn read_file_as(
-        path: &Path,
-        checkout: &Path,
-        joined: &Joined,
-        names: &ManifestNames,
-    ) -> Result<Option<Self>, ManifestError> {
         let Some(copy) = Self::read_unparsed(path)? else {
             return Ok(None);
         };
-        Self::parse_at_as(copy.text(), path, checkout, joined, names).map(Some)
+        Self::parse_at(copy.text(), path, checkout, joined).map(Some)
     }
 
     /// Parses the manifest `text` as [`Manifest::parse_joining`] does, as
@@ -91,19 +67,7 @@ impl Manifest {
         checkout: &Path,
         joined: &Joined,
     ) -> Result<Self, ManifestError> {
-        Self::parse_at_as(text, path, checkout, joined, &ManifestNames::MXV)
-    }
-
-    /// Parses the manifest `text` as [`Manifest::parse_at`] does, under
-    /// the host's `names`.
-    pub(crate) fn parse_at_as(
-        text: &str,
-        path: &Path,
-        checkout: &Path,
-        joined: &Joined,
-        names: &ManifestNames,
-    ) -> Result<Self, ManifestError> {
-        let manifest = Self::parse_in(text, path, joined, Some(checkout), names)?;
+        let manifest = Self::parse_in(text, path, joined, Some(checkout))?;
         manifest.check_cwds(checkout, path)?;
         Ok(manifest)
     }

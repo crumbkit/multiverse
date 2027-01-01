@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use crate::archive::{Archive, RestoreMark, RootKind};
 use crate::error::Error;
-use crate::host::Host;
 use crate::marker::MARKER_FILE;
 use crate::store;
 use crate::workspaces::{Entry, MadeSoFar, beside};
@@ -68,10 +67,7 @@ impl fmt::Display for OtherFiles {
 /// Returns the refusal, [`Error::Inaccessible`] when mxv cannot tell what is
 /// at the path, and [`Error::StateUnreadable`] when a directory cannot be
 /// read.
-pub(in crate::archive::restore) fn refuse_other_files(
-    archive: &Archive,
-    host: &Host,
-) -> Result<(), Error> {
+pub(in crate::archive::restore) fn refuse_other_files(archive: &Archive) -> Result<(), Error> {
     let Some(RestoreMark(made)) = &archive.restoring else {
         return Ok(());
     };
@@ -81,7 +77,7 @@ pub(in crate::archive::restore) fn refuse_other_files(
     let found = if Entry::at(&archive.path)? == Entry::Link {
         OtherFiles::Link
     } else {
-        let paths = other_files(archive, made, host)?;
+        let paths = other_files(archive, made)?;
         if paths.is_empty() {
             return Ok(());
         }
@@ -116,8 +112,8 @@ struct Accounted {
 /// marker once it did, and the temporary file `.<name>.<pid>.<n>.tmp` or
 /// `.<name>.<pid>.tmp` that a write of one of those files leaves when it
 /// stops.
-fn other_files(archive: &Archive, made: &MadeSoFar, host: &Host) -> Result<Vec<String>, Error> {
-    let workspace = archive.workspace().with_host(host);
+fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error> {
+    let workspace = archive.workspace();
     let started = made.clones.max(made.branches.len());
     let mut accounted = Accounted {
         whole: Vec::new(),
@@ -128,7 +124,7 @@ fn other_files(archive: &Archive, made: &MadeSoFar, host: &Host) -> Result<Vec<S
         accounted.whole.push(checkout.path.clone());
         accounted
             .whole
-            .extend(beside(&checkout.path, &host.aside_suffix()));
+            .extend(beside(&checkout.path, crate::workspaces::ASIDE_SUFFIX));
     }
     // The run marks `AGENTS.md`, the manifest and the root files as written
     // in one step, before it writes any of them.
@@ -147,9 +143,6 @@ fn other_files(archive: &Archive, made: &MadeSoFar, host: &Host) -> Result<Vec<S
     }
     if made.marker {
         accounted.files.push(archive.path.join(MARKER_FILE));
-    }
-    if made.host {
-        accounted.whole.push(archive.path.join(host.host_dir()));
     }
     let mut found = Vec::new();
     find_other_files(&archive.path, "", &accounted, &mut found)?;

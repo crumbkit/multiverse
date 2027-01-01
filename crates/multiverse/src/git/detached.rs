@@ -23,7 +23,6 @@ use crate::backend::{
 };
 use crate::clock::deadline_in;
 use crate::error::Error;
-use crate::host::Host;
 use crate::process::ran_to_its_end;
 
 impl FindsRewritten for Git {
@@ -35,8 +34,8 @@ impl FindsRewritten for Git {
         concealed::worktree_names(dir)
     }
 
-    fn detached_commits(&self, dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
-        let origin = OriginHolds::of(dir, host)?;
+    fn detached_commits(&self, dir: &Path) -> Result<Vec<String>, Error> {
+        let origin = OriginHolds::of(dir)?;
         detached_commits(Reads::found_from(dir), Upstream::Origin(&origin))
     }
 
@@ -44,17 +43,16 @@ impl FindsRewritten for Git {
         reflog(Reads::found_from(dir), &["HEAD".to_owned()])
     }
 
-    fn apart_commits(&self, dir: &Path, host: &Host) -> Result<Concealed, Error> {
-        concealed::apart_commits(dir, host)
+    fn apart_commits(&self, dir: &Path) -> Result<Concealed, Error> {
+        concealed::apart_commits(dir)
     }
 
     fn held_commits(
         &self,
         clone: Option<&Path>,
         apart: &[SubmoduleWork],
-        host: &Host,
     ) -> Result<Vec<HeldCommits>, Error> {
-        unpushed::held_commits(clone, apart, host)
+        unpushed::held_commits(clone, apart)
     }
 
     fn untracked_repositories(&self, search: RepositorySearch<'_>) -> Result<Repositories, Error> {

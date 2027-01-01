@@ -5,11 +5,10 @@ use std::path::{Component, Path};
 
 use serde::Deserialize;
 
-use super::foreign::{below_a_host, strange_start};
+use super::foreign::strange_start;
 use super::{Archive, KeptRef};
-use crate::archive::ARCHIVE_VERSION;
+use crate::archive::{ARCHIVE_VERSION, PIN_NAMESPACE};
 use crate::error::Error;
-use crate::host::Host;
 use crate::printable::in_quotes;
 use crate::record::WorkspaceKind;
 use crate::store::{self, MOST_RECORD_BYTES};
@@ -56,16 +55,6 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
             in_quotes(&entry.path)
         ))));
     }
-    if let Some(file) = archive
-        .host_files
-        .iter()
-        .find(|file| !stays_inside(&file.path))
-    {
-        return Err(corrupt(serde::de::Error::custom(format!(
-            "the host file {} leaves the archive's host directory",
-            in_quotes(&file.path)
-        ))));
-    }
     if let Some(entry) = archive
         .ignored
         .iter()
@@ -109,7 +98,7 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
             .kept
             .orphans
             .iter()
-            .find(|commit| KeptRef::of_commit(&Host::mxv(), commit).is_err())
+            .find(|commit| KeptRef::of_commit(commit).is_err())
         {
             return Err(corrupt(serde::de::Error::custom(format!(
                 "the orphan {commit} of the checkout {} does not name a kept reference",
@@ -117,9 +106,13 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
                 commit = in_quotes(&commit)
             ))));
         }
-        if !below_a_host(&checkout.pin, "archives") {
+        if !checkout
+            .pin
+            .strip_prefix(PIN_NAMESPACE)
+            .is_some_and(stays_inside)
+        {
             return Err(corrupt(serde::de::Error::custom(format!(
-                "the pin {} leaves refs/<host>/archives/",
+                "the pin {} leaves {PIN_NAMESPACE}",
                 in_quotes(&checkout.pin)
             ))));
         }

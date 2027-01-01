@@ -35,7 +35,6 @@ mod folded;
 pub mod forward;
 mod git;
 pub mod health;
-mod host;
 pub mod host_binary;
 mod lifecycle;
 mod lookup;
@@ -68,16 +67,14 @@ mod workspaces;
 
 pub use crate::address::{Address, ChosenBy};
 pub use crate::archive::{
-    ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveHook, ArchiveId, ArchiveOptions,
-    ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState,
-    ArchivedCheckout, ArchivedOrigin, ArchivedRemoval, Archives, DeclaredPaths, EarlierArchive,
-    FileStatus, HOST_ARCHIVE_VERSION, Held, HookError, HostFile, IgnoredEntry, IgnoredKind,
-    IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash, KeptWip, LostPin, MOST_HOST_FILE_BYTES,
-    MOST_HOST_FILES, MirrorLoss, NO_HOST_ARCHIVE_VERSION, OLDER_ARCHIVE_VERSION, OtherFiles,
-    PortChange, PutBack, RestoreMark, RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned,
-    RestoreRefusal, Restored, RootEntry, RootKind, StoppedBranch, StoppedRestore, TestOutput,
-    Uncommitted, Unkeepable, Unkept, UnkeptKind, Unrestored, UnusableReason, WIP_MESSAGE,
-    path_is_free,
+    ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveId, ArchiveOptions, ArchiveOutcome,
+    ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState, ArchivedCheckout,
+    ArchivedOrigin, ArchivedRemoval, Archives, DeclaredPaths, EarlierArchive, FileStatus, Held,
+    IgnoredEntry, IgnoredKind, IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash, KeptWip, LostPin,
+    MirrorLoss, OLDER_ARCHIVE_VERSION, OtherFiles, PortChange, PutBack, RestoreMark,
+    RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored,
+    RootEntry, RootKind, StoppedBranch, StoppedRestore, TestOutput, Uncommitted, Unkeepable,
+    Unkept, UnkeptKind, Unrestored, UnusableReason, WIP_MESSAGE, path_is_free,
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits,
@@ -99,7 +96,6 @@ pub use crate::file_schema::file_schema;
 pub use crate::git::{
     CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, InnerRepository, LOCAL_DEADLINE, MOST_OUTPUT_BYTES,
 };
-pub use crate::host::{BadHost, Host, HostName, MOST_HOST_NAME_BYTES, MOST_MANIFEST_FILE_BYTES};
 pub use crate::lifecycle::{
     ArchiveDeleted, Archived, Expired, ExpiryRecords, Finish, FinishDone, Finished, Forget, InUse,
     Leftovers, Lifecycle, RemovalDone, RemovalStep, RemoveAsked, Removed, RepairDone, Repairing,
@@ -148,10 +144,9 @@ pub use crate::proxy::{
     line_for as hosts_line, missing as missing_hosts,
 };
 pub use crate::record::{
-    AGENTS_FILE, BackendKind, BoardMount, CLONE_RECORD_VERSION, Checkout, HOST_RECORD_VERSION,
-    HostData, HostKey, ID_RECORD_VERSION, MOST_HOST_DATA_BYTES, MOST_HOST_KEY_BYTES,
-    MOST_HOST_VALUES, MULTI_CHECKOUT_RECORD_VERSION, Made, RECORD_VERSION, Reclaimed,
-    WORKTREE_RECORD_VERSION, Workspace, WorkspaceKind, WorkspaceState, agents_text,
+    AGENTS_FILE, BackendKind, BoardMount, CLONE_RECORD_VERSION, Checkout, ID_RECORD_VERSION,
+    MULTI_CHECKOUT_RECORD_VERSION, Made, RECORD_VERSION, Reclaimed, WORKTREE_RECORD_VERSION,
+    Workspace, WorkspaceKind, WorkspaceState, agents_text,
 };
 pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
@@ -187,9 +182,8 @@ pub use crate::template::{
 };
 pub use crate::workspaces::{
     AddOutcome, Allow, ApartCommits, BranchFate, CheckoutRemoval, CommittedFile, CommittedRepos,
-    CreateOptions, DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalKind,
-    RemovalOutcome, RemovalPlan, Repo, RepoSource, Start, StartRefusal, StartRefused, Workspaces,
-    folder_name,
+    DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome,
+    RemovalPlan, Repo, RepoSource, Start, StartRefusal, StartRefused, Workspaces, folder_name,
 };
 pub use phase;
 #[cfg(test)]
