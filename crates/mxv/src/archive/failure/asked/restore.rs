@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use multiverse::RestoreRefusal;
 
-use super::super::{ArchiveFailure, Occupant, PinHolder};
+use super::super::{ArchiveFailure, Occupant};
 use super::Asked;
 use crate::archive::archives;
 use crate::failures::MxvFailure;
@@ -20,8 +20,7 @@ impl Asked<'_> {
         .into()
     }
 
-    /// Returns the failure of a restore that `error` ends. The archive names
-    /// the repository of a worktree, so the caller cannot give another.
+    /// Returns the failure of a restore that `error` ends.
     pub(crate) fn restore_error(&self, error: multiverse::Error) -> crumbkit::Error {
         if let multiverse::Error::RepositoryNotFound { path } = error {
             return ArchiveFailure::RepositoryGone {
