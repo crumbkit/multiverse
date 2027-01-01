@@ -1589,10 +1589,7 @@ from = "http"
 
 The need's `repo` chooses the checkout whose mirror's key, its path below
 mxv's mirror directory, is the origin's whole key, so a checkout that
-`--as` gave another folder still matches. A worktree checkout, which only
-an old workspace of worktrees has, records no mirror, so it matches when
-its folder is the origin's last name. That is the only case in which a
-folder satisfies a need bind.
+`--as` gave another folder still matches.
 The need's `from` names a port of that checkout, by the name its own
 manifest gives it, or a unit of it, whose listen port the bind then names.
 `need` beside `process`, `app` or `port` is refused, and so is a need that
@@ -4131,8 +4128,7 @@ is never followed. It refuses, and changes nothing, in these cases:
   A tag counts as pushed only while a remote branch holds its commit. Each submodule is
   counted the same way, wherever its git directory lies in the checkout and also
   after `git submodule deinit`, because its commits are deleted with the clone.
-  The commits in a submodule of a worktree are refused in the same way. `--force`
-  alone deletes none of these commits. A clone or a worktree with a submodule that mxv cannot
+  `--force` alone deletes none of these commits. A clone with a submodule that mxv cannot
   read is refused under `--force` in the same way, because mxv cannot tell which
   commits the submodule holds. mxv reads no submodule whose path is not UTF-8,
   and none that lies more than 8 levels deep in other submodules. It reads the
@@ -4146,7 +4142,7 @@ is never followed. It refuses, and changes nothing, in these cases:
   many commits of the checkout, of each such submodule and of each repository
   inside it go, and a warning names the
   commits of a submodule whose git directory lies outside the clone's
-  `.git/modules`, or that belongs to a worktree. In the JSON
+  `.git/modules`. In the JSON
   document of the refusal, `commits` is the number of all these commits, and 0 when only
   something that mxv cannot read stops the removal. `worktrees` lists the linked
   worktrees that have such a commit checked out, `unread_submodule` is `true`
@@ -4155,7 +4151,7 @@ is never followed. It refuses, and changes nothing, in these cases:
   Each of these three is left out when it does
   not apply. `fetched_ago` is the age of the mirror's last fetch, and is left out
   when mxv knows of none.
-- A checkout, a clone or a worktree, holds a git repository that git does not
+- A checkout holds a git repository that git does not
   track, with commits that no remote of that repository holds. It also happens
   when you add a submodule on one branch, commit in it, and switch to a branch
   that has no such submodule. The refusal is `mxv::checkout::unpushed_commits`
@@ -4163,10 +4159,9 @@ is never followed. It refuses, and changes nothing, in these cases:
   repository in each untracked folder and in each ignored one outside the
   disposable set, at any depth, a bare one included, and also inside a
   submodule or another such repository. In a disposable folder, such as
-  `node_modules/`, `--force` is enough. In a worktree that has lost its `.git`
-  file, and in an unfinished clone that git cannot read, mxv searches every
-  folder, a disposable one too, and also counts the commits of the checkout's
-  submodules. A commit counts as held when a remote branch of any remote of the
+  `node_modules/`, `--force` is enough. In an unfinished clone that git cannot
+  read, mxv searches every folder, a disposable one too, and also counts the
+  commits of the checkout's submodules. A commit counts as held when a remote branch of any remote of the
   repository holds it, as the repository last fetched or pushed it, because mxv
   contacts none of its remotes. A remote whose address is a folder of the
   workspace holds no commit, because it is deleted too, and every commit of a
@@ -4436,16 +4431,14 @@ and on when a workspace, an archive or a directory has it. mxv never overwrites
 an archive. The result says "The earlier archive of NAME is now
 NAME-2026-12-23.", and `earlier_archive` holds the name in its JSON. A dry run
 names the move and makes none. `mxv restore NAME` brings the newest workspace
-back, and `mxv restore NAME-2026-12-23` the earlier one, under that name. Two
-worktree archives of one repository on the same branch cannot stand side by
-side: rename the branch before you restore the second one.
+back, and `mxv restore NAME-2026-12-23` the earlier one, under that name.
 `mxv sweep`, `mxv new`, `mxv clean` and `mxv reclaim` move an earlier archive
 in the same way and say so on standard error. The move comes before mxv stops
 any unit, so an archive that then fails can have made it, and says so too.
 
 An archive keeps three things in git. Each checkout's git state stays reachable
 through references below `refs/mxv/archives/<archive id>/<folder>/`, called
-pins, in the worktree's repository or the clone's mirror:
+pins, in the clone's mirror:
 
 - `head` keeps the commit of `HEAD`.
 - `wip-index` and `wip` keep the uncommitted work as two commits: the index,
@@ -4464,11 +4457,10 @@ pins, in the worktree's repository or the clone's mirror:
   commit on a detached `HEAD` that only its reflog holds, or one that only
   `refs/backup/x` holds. The restore names it `refs/mxv/kept/<commit>`.
 
-A worktree's branches, tags and stashes stay in its repository, so an archive
-of a worktree keeps only `head`, the uncommitted work, the per-worktree
-references and the commits that no branch reaches. The directory
-`$XDG_STATE_HOME/mxv/archives/<name>`, which only you can read, holds the
-record `archive.json`, the workspace manifest and a copy of each extra file
+Legacy worktree archives written by older versions of mxv are no longer
+supported and are refused as corrupt without modifying files on disk. The
+directory `$XDG_STATE_HOME/mxv/archives/<name>`, which only you can read, holds
+the record `archive.json`, the workspace manifest and a copy of each extra file
 in the workspace's directory. Docker volumes stay under the workspace's stable
 id, so `mxv up` finds them after a restore, and `--delete-volumes` deletes
 them instead. With `--delete-volumes`, the question of an archive names the
@@ -4587,15 +4579,12 @@ only the listed items. These refuse:
   command that finishes it, and the one with which a person can abort it.
 
 A restored clone does not initialise its submodules, and the restore warns
-about each one with the command that initialises it. A worktree with an
-initialised submodule refuses with `mxv::archive::checkout_unusable`, because
-moving the worktree aside breaks the submodule's paths. So does a directory in
-the workspace that mxv cannot read or empty or whose name is not UTF-8, a file
-that it cannot read, a
-workspace manifest with a second hard link, and a checkout whose `HEAD` names
-no commit. The next step is the repair of what mxv found, such as the
-`mxv add` that finishes an unfinished checkout, or the `git worktree unlock`
-of a locked one. mxv names a git command only where it has read that the
+about each one with the command that initialises it. A directory in the
+workspace that mxv cannot read or empty or whose name is not UTF-8, a file that
+it cannot read, a workspace manifest with a second hard link, and a checkout
+whose `HEAD` names no commit refuse with `mxv::archive::checkout_unusable`. The
+next step is the repair of what mxv found, such as the `mxv add` that finishes
+an unfinished checkout. mxv names a git command only where it has read that the
 command works and loses nothing, and otherwise says what to put back.
 
 A finished archive of an earlier workspace does not keep a workspace of its
@@ -4696,32 +4685,23 @@ workspace has, or with `--archived` no archive, also exit 0 with the state
 `unchanged`.
 
 A restore writes a mark into the archive's record, in the field `restoring`,
-before each step that creates something: the workspace's directory, a clone or
-a worktree's branch, a kept reference in a worktree's repository, and the
-files of the workspace's directory. When a restore dies, the archive stays
-whole and keeps the mark, and `mxv list` names `mxv repair NAME`. The next
+before each step that creates something: the workspace's directory, each clone,
+and the files of the workspace's directory. When a restore dies, the archive
+stays whole and keeps the mark, and `mxv list` names `mxv repair NAME`. The next
 `mxv restore NAME` deletes what the mark lists and restores again, and
 `mxv repair NAME` deletes it without restoring and reports the state `undone`
 with the directory, when it deleted one. `mxv remove --archived NAME` deletes
 what the mark lists before it deletes the archive. Its question, its dry run
-and its result name the directory and each branch that the stopped restore
-created for a worktree, and the JSON result gives them as `directory`, which
-is `removed`, and `branches_deleted`. A branch that moved after the stopped
-restore stays and is not named. A kept reference below `refs/mxv/kept/` also
-stays while another workspace or archive has a worktree of the repository, or
-while mxv cannot read one of their records, because it can be the only thing
-that keeps a commit of theirs. Once the undo has finished, mxv does not delete
-it later. `git for-each-ref refs/mxv/kept/` lists such references; delete one
-with `git update-ref -d` only when nothing needs its commit any more. A
-restore, a repair or a removal that cannot delete something the mark lists
-fails and keeps the mark, so the next one tries again. When the archive holds a
-mark, the question and the dry run of `mxv restore` say what the run first
-deletes of the stopped restore. They name the directory, and so does the
-result, which gives it as `directory_deleted` in JSON. A restore that deletes
-the directory and then fails says in its error that it deleted it, and the JSON
-error gives it as the field `directory_deleted`. Files that you changed in that
-directory, and commits that you made there in a clone or on a detached `HEAD`
-of a worktree, go with it. mxv deletes a directory at the workspace's path,
+and its result name the directory, and the JSON result gives it as `directory`,
+which is `removed`. A restore, a repair or a removal that cannot delete
+something the mark lists fails and keeps the mark, so the next one tries again.
+When the archive holds a mark, the question and the dry run of `mxv restore` say
+what the run first deletes of the stopped restore. They name the directory, and
+so does the result, which gives it as `directory_deleted` in JSON. A restore
+that deletes the directory and then fails says in its error that it deleted it,
+and the JSON error gives it as the field `directory_deleted`. Files that you
+changed in that directory, and commits that you made there in a clone, go with
+it. mxv deletes a directory at the workspace's path,
 with everything in it, only when the mark says the restore made it and the mark
 accounts for every entry in it. The mark accounts for each checkout folder that
 the restore started, with everything inside it, and for `AGENTS.md`,
@@ -4800,10 +4780,9 @@ failed update does not undo the archive. It prints a warning that names the
 command to run again, and the row's `mount_failures` lists the mounts.
 
 The sweep decides up to four workspaces at the same time, and the others wait
-until one of these is decided. Workspaces of git worktrees, which an older mxv
-made, are decided one after another, because two of them can share a repository.
-The archives follow one at a time, once every workspace is decided. `mxv clean`
-decides in the same way which workspaces have merged.
+until one of these is decided. The archives follow one at a time, once every
+workspace is decided. `mxv clean` decides in the same way which workspaces have
+merged.
 
 `mxv new` runs the same sweep first, without a question, so a person who starts
 the next task frees the last one's disk. `mxv new --no-sweep` skips it, and a
@@ -5105,19 +5084,13 @@ the mirror shows them only under heads or tags whose names, or the folders in
 them, differ only in letter case or in their Unicode form, such as `Fix` and
 `fix`, because such names hold nothing for the expiry. Some
 pushed work keeps the words `exists only on this machine`: a tag, a branch that
-was not checked out, the work of an archive of worktrees, and a commit that the
+was not checked out, and a commit that the
 clone did not know to be pushed. A branch that was squashed into another commit
 and then deleted on origin leaves its commits only in the archive, which then
 never expires. In the other direction, commits that origin lost after the
 mirror's last fetch still count as held by origin, so their last copy can go
 with the archive. Origin loses them when somebody deletes a branch without a
 merge, and when somebody force-pushes one, such as after a rebase.
-
-An archive of worktrees is compared with the remote-tracking branches of `origin`
-in your repository. A `git fetch` without `--prune` never removes a deleted branch
-from them, so such a branch counts as held until something prunes it. They can
-also name commits that origin never had: when `remote.origin.pushurl` sends your
-pushes to another repository, or when `origin` was pointed at another URL later.
 
 The name of a local branch, or of a tag that names a commit directly, goes with
 the archive when origin holds the commit.
@@ -5425,9 +5398,7 @@ fetch uses the proxy that your own git config, such as `~/.gitconfig`,
 names for origin, or else the proxy of the `https_proxy`, `http_proxy` or
 `all_proxy` variable that git reads for origin. mxv chooses that proxy by
 the URL that git fetches origin from, after your `url.<base>.insteadOf`
-rewrites, and in a checkout that an older mxv made as a git worktree it
-leaves a proxy in your own repository's `.git/config` in place. When mxv
-can read neither the clone's config nor yours, or git fails to read a proxy
+rewrites. When mxv can read neither the clone's config nor yours, or git fails to read a proxy
 variable or to match origin's URL, the fetch does not run, and mxv says
 that it could not read git's settings. An
 `SSH_ASKPASS` program of your own does not run for mxv's git commands, and
