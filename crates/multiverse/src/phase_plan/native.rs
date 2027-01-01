@@ -3,8 +3,8 @@
 //! with the host's `postgres`, the workspace's service data and its port,
 //! `mxv-redis`, which runs the host's `redis-server` or `valkey-server`,
 //! `mxv-smtp`, which runs the host's `mailpit`, and `mxv-aws`, which runs
-//! the host's `floci-aws`, or its `rustack` without one, for every s3, sqs,
-//! kms, ses and sts service.
+//! the host's `rustack`, for every dynamodb, s3, sqs, kms, ses and sts
+//! service.
 //!
 //! Each server is looked up while the first plan of a command is built, before
 //! any unit starts, and `looked_up` keeps it for the command's later plans. The
@@ -46,7 +46,7 @@ mod postgres;
 #[cfg(test)]
 mod tests;
 
-pub(super) use aws::{aws_app, aws_server};
+pub(super) use aws::aws_app;
 pub(crate) use looked_up::LookedUp;
 pub(super) use mysql::mysql_app;
 pub(crate) use mysql::mysql_client;
@@ -83,8 +83,8 @@ pub(crate) struct Native {
     /// The `mailpit` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
     pub(crate) mailpit: Lookup,
-    /// The `floci-aws`, or without one the `rustack`, found on PATH or why it
-    /// was refused, or `None` when the plan did not look.
+    /// The `rustack` found on PATH or why it was refused, or `None` when
+    /// the plan did not look.
     pub(crate) aws: Lookup,
     /// The `mysqld` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
@@ -138,9 +138,7 @@ impl Native {
             postgres,
             redis: look(Backend::Redis),
             mailpit: look(Backend::Smtp),
-            aws: backends
-                .contains(&Backend::Rustack)
-                .then(|| aws::lookup(&caller.path_dirs(), &env, cwd)),
+            aws: look(Backend::Rustack),
             mysql: look(Backend::Mysql),
             missing_extensions: looked.missing,
             outdated_extensions: looked.outdated,

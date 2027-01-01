@@ -190,7 +190,6 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
             BinaryRefusalCode::Missing,
             BinaryRefusalCode::TooOld,
             BinaryRefusalCode::WrongServer,
-            BinaryRefusalCode::NoSandbox,
         ]
         .map(|code| UnrunnableKind::HostBinary {
             code,

@@ -218,7 +218,6 @@ pub(super) fn spec(inputs: &Inputs<'_>) -> Spec {
         inputs.ports,
         &super::native::psql(inputs),
         (&client, inputs.native.data.as_ref()),
-        super::native::aws_server(inputs),
     )
 }
 
@@ -226,8 +225,7 @@ pub(super) fn spec(inputs: &Inputs<'_>) -> Spec {
 /// provisioning command with the resources of every service and the
 /// backends' host ports as one JSON argument. It runs again whenever a
 /// backend restarted, which loses the resources of its memory, and
-/// whenever the tables, buckets, queues or keys change, or on Floci the
-/// roles.
+/// whenever the tables, buckets, queues or keys change.
 fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     let spec = spec(inputs);
     let run = own_command(inputs, PROVISION_APP, PROVISION_WORD, [spec.to_argument()])?;

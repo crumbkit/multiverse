@@ -7,12 +7,12 @@ workspace may need to act on.
 
 ### Changed
 
-- Local `dynamodb` services now run in `mxv-aws` (the host's `floci-aws` 2.7.0
-  or `rustack` 0.12.2+) alongside `s3`, `sqs`, `kms`, `ses` and `sts`, instead
-  of the embedded `mxv-services` process.
+- Local `dynamodb` services now run in `mxv-aws` (the host's `rustack`
+  0.12.2+) alongside `s3`, `sqs`, `kms`, `ses` and `sts`, instead of the
+  embedded `mxv-services` process.
   - Workspaces that declare a `dynamodb` service need `rustack` 0.12.2+ (built
-    with `dynamodb`, which `cargo install rustack-cli` enables by default) or
-    `floci-aws` 2.7.0 on `PATH`.
+    with `dynamodb`, which `cargo install rustack-cli` enables by default) on
+    `PATH`.
   - Commands that name the AWS backend unit now use `mxv-aws` in place of
     `mxv-services` (for example `mxv up mxv-aws` and `mxv down mxv-aws`), and
     `dynamodb` shares the `mxv-aws` port in the workspace port ledger in place
@@ -49,6 +49,16 @@ workspace may need to act on.
   `mxv::restore::branch_moved`). Every workspace checkout is now a clone with a
   required `mirror`. Legacy worktree workspace and archive records on disk are
   refused safely as corrupt with manual removal instructions and no files modified.
+- Removed Floci (`floci-aws`) support for `mxv-aws`; local AWS services
+  (`dynamodb`, `s3`, `sqs`, `kms`, `ses`, `sts`) now always run on `rustack`
+  0.12.2+.
+  - multiverse: removed `HostServer::Floci`, `BinaryRefusalCode::NoSandbox`,
+    `ProvisionSpec::roles`, `ServiceData::aws`, `ServiceData::ensure_aws`,
+    Floci SHA-256 digest pinning, and IAM role provisioning (`provision/role.rs`).
+    Manifest `[service.<name>].roles` declarations and `{role_arn.<name>}`
+    placeholders remain supported for `mxv definition` and local STS ARNs.
+  - mxv: removed `mxv::service::sandbox_unavailable`
+    (`SERVICE_SANDBOX_UNAVAILABLE`).
 
 ## [0.33.0] - 2027-01-01
 

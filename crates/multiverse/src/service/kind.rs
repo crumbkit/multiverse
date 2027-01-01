@@ -5,7 +5,7 @@
 //! Each kind belongs to a [`Family`]. The `aws` kinds are local stand-ins
 //! for AWS services, which a process reaches through the AWS SDKs'
 //! variables: dynamodb, s3, sqs, kms, ses and sts in `mxv-aws`, which runs
-//! the host's Floci, or its Rustack without one, on one port for all six. The
+//! the host's Rustack on one port for all six. The
 //! `native` kinds run a server from the host's PATH as their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
 //! `mxv-redis`, Mailpit in `mxv-smtp` and MySQL in `mxv-mysql`, which a
 //! process reaches through the connection URL of its service's `env`.
@@ -81,9 +81,8 @@ impl Family {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Backend {
-    /// The host app `mxv-aws`, which runs the host's Floci, or its Rustack
-    /// without one, and serves every dynamodb, s3, sqs, kms, ses and sts
-    /// service on one port.
+    /// The host app `mxv-aws`, which runs the host's Rustack and serves every
+    /// dynamodb, s3, sqs, kms, ses and sts service on one port.
     Rustack,
     /// The host app [`POSTGRES_APP`], which runs the host's PostgreSQL
     /// with one cluster for every postgres service.

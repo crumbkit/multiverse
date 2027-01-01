@@ -29,13 +29,12 @@
 //!
 //! Every dynamodb, s3, sqs, kms, ses and sts service of a workspace shares
 //! the host app `mxv-aws`, the backend [`Backend::Rustack`], which runs the
-//! host's Floci, or its Rustack without one, on one port and needs no
-//! container. Each kind listens on
+//! host's Rustack on one port and needs no container. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
 //! names. The host app [`PROVISION_APP`] creates the declared tables,
-//! buckets, queues and keys, and on Floci the declared roles, once the
-//! backends are ready. Each kind's facts, such as its backend, port and
-//! family, are one row of the kind registry in `service/kind.rs`.
+//! buckets, queues and keys once the backends are ready. Each kind's facts,
+//! such as its backend, port and family, are one row of the kind registry
+//! in `service/kind.rs`.
 //!
 //! A postgres service is one database of the workspace's cluster, which
 //! the host's PostgreSQL serves in the host app [`POSTGRES_APP`]. A redis
@@ -81,13 +80,13 @@ mod tests;
 pub const RESERVED_PREFIX: &str = "mxv-";
 
 /// The name of the host app that creates the declared tables, buckets, queues
-/// and keys, and on Floci the declared roles.
+/// and keys.
 pub const PROVISION_APP: &str = "mxv-provision";
 
 /// The region that every process that needs a service receives.
 pub const REGION: &str = "us-east-1";
 
-/// The account id that Floci and Rustack give every resource, and that the ARN of a
+/// The account id that Rustack gives every resource, and that the ARN of a
 /// declared role holds.
 pub const ACCOUNT: &str = "000000000000";
 
@@ -211,9 +210,8 @@ pub struct Service {
     /// The keys of a kms service, each a symmetric key with the alias
     /// `alias/<name>`.
     pub keys: BTreeSet<String>,
-    /// The IAM roles of an sts service, by name, which the app assumes. On
-    /// Floci `mxv-provision` creates each one. Rustack accepts any role, so
-    /// there it creates none.
+    /// The IAM roles of an sts service, by name, which the app assumes.
+    /// Rustack accepts any role, so `mxv-provision` creates none.
     pub roles: BTreeSet<String>,
     /// Whether the owner role of a postgres service may create databases
     /// in the workspace's cluster. It is `false` for every other kind.

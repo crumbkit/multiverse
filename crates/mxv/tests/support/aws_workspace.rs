@@ -1,12 +1,11 @@
 //! A workspace of end-to-end tests of the local AWS services, with its own
 //! repository, state and config directories and block of host ports, and
-//! the lookups of the AWS servers on the test runner's PATH. The tests of
-//! Rustack and of Floci share it.
+//! the lookup of Rustack on the test runner's PATH.
 //!
-//! A test that needs a server uses the one that the test runner's PATH
+//! A test that needs Rustack uses the one that the test runner's PATH
 //! holds, and skips with a line that says so when it holds none, unless
 //! `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it after it installs the
-//! servers.
+//! server.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,27 +40,10 @@ pub(crate) fn host_directory(program: &str, test: &str) -> Option<PathBuf> {
 }
 
 /// Returns the directory of the test runner's PATH that holds `rustack`,
-/// for a test of Rustack's own behaviour, or `None`, and says that `test`
-/// skips, when none does or when that directory also holds a `floci-aws`,
-/// which `mxv-aws` would run in Rustack's place.
-pub(crate) fn rustack_directory(test: &str) -> Option<PathBuf> {
-    let found = host_directory("rustack", test)?;
-    if found.join("floci-aws").is_file() {
-        println!(
-            "skipping {test}: {} holds floci-aws beside rustack, and mxv-aws runs floci-aws",
-            found.display()
-        );
-        return None;
-    }
-    Some(found)
-}
-
-/// Returns the directory of the test runner's PATH that holds `floci-aws`, or
-/// without one the directory that holds `rustack`, as `mxv-aws` chooses
-/// between them, or `None`, and says that `test` skips, when neither is
-/// there and `MXV_REQUIRE_HOST_BINARIES` is unset.
+/// or `None`, and says that `test` skips, when none does and
+/// `MXV_REQUIRE_HOST_BINARIES` is unset.
 pub(crate) fn aws_directory(test: &str) -> Option<PathBuf> {
-    directory_of("floci-aws").or_else(|| host_directory("rustack", test))
+    host_directory("rustack", test)
 }
 
 /// Returns the first directory of the test runner's PATH that holds a file
@@ -80,8 +62,8 @@ pub(crate) struct Setup {
     pub(crate) dir: TempDir,
     /// The workspace's name.
     pub(crate) name: String,
-    /// The PATH of each run of mxv: the directory of the host's `floci-aws` or
-    /// `rustack`, when the test uses one, then git's.
+    /// The PATH of each run of mxv: the directory of the host's `rustack`,
+    /// when the test uses one, then git's.
     pub(crate) path: String,
     /// The block of host ports that the state directory allocates from.
     pub(crate) ports: PortBlock,

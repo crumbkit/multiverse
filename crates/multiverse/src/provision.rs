@@ -1,16 +1,13 @@
 //! The provisioning of a workspace's services: the tables, buckets,
-//! queues, keys and, on Floci, IAM roles that its manifest declares,
-//! created in its backends.
+//! queues and keys that its manifest declares, created in its backends.
 //!
 //! `mxv up` runs the mxv program as the oneshot app `mxv-provision` with
 //! the [`Spec`] as one JSON argument, once the backends are ready. It
 //! sends plain HTTP/1.0 requests to `127.0.0.1`: the JSON protocols of
-//! DynamoDB, SQS and KMS, `PUT /<bucket>` for S3, and a form for IAM. The
-//! backends do not check signatures, so no request is signed. DynamoDB
-//! requests carry a fixed `X-Amz-Date` and an `Authorization` header that
-//! names the placeholder access key `test` and no real signature, and an IAM
-//! request carries such an `Authorization` header too, which tells Floci that
-//! the request is for IAM.
+//! DynamoDB, SQS and KMS, and `PUT /<bucket>` for S3. The backends do not
+//! check signatures, so no request is signed. DynamoDB requests carry a
+//! fixed `X-Amz-Date` and an `Authorization` header that names the
+//! placeholder access key `test` and no real signature.
 //!
 //! A resource that exists already counts as created, so a second run
 //! changes nothing. A queue that exists with another visibility timeout
@@ -27,7 +24,6 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use crate::disk::service_data::ServiceSecret;
-use crate::host_binary::HostServer;
 use crate::manifest::Manifest;
 use crate::printable::in_quotes;
 use crate::service::{Queue, ServiceKind, Table};
@@ -36,7 +32,6 @@ mod mysql;
 pub(crate) mod postgres;
 mod request;
 mod resources;
-mod role;
 #[cfg(test)]
 mod tests;
 
@@ -44,7 +39,6 @@ pub use mysql::MysqlSpec;
 pub(crate) use mysql::{kept_accounts, remove_left_dirs};
 pub use postgres::PostgresSpec;
 use resources::{create_bucket, create_key, create_queue, create_table};
-use role::create_role;
 
 /// The resources of a workspace's services and the host ports of its
 /// backends, which `mxv-provision` receives as one JSON argument.
@@ -67,11 +61,6 @@ pub struct Spec {
     /// The keys, each created with the alias `alias/<name>`.
     #[serde(default)]
     pub keys: BTreeSet<String>,
-    /// The IAM roles of the sts services when the workspace runs Floci. It
-    /// is empty on Rustack, which accepts any role, and the argument then
-    /// leaves it out.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub roles: BTreeSet<String>,
     /// The databases and roles of the postgres services, or `None` when
     /// there are none.
     #[serde(default)]
@@ -86,15 +75,12 @@ impl Spec {
     /// Returns the resources of every service of `manifest`, with the
     /// backends' host ports from `ports`, by port name, `psql` as the
     /// program that provisions its postgres services, and the `mysql`
-    /// client and the service data `data` for its mysql services. The spec
-    /// holds the roles of the sts services only when `aws`, the server that
-    /// `mxv-aws` runs, is Floci.
+    /// client and the service data `data` for its mysql services.
     pub(crate) fn of(
         manifest: &Manifest,
         ports: &BTreeMap<String, u16>,
         psql: &Path,
         mysql: (&Path, Option<&crate::disk::service_data::ServiceData>),
-        aws: HostServer,
     ) -> Self {
         let mut spec = Self::default();
         for service in manifest.services.values() {
@@ -119,9 +105,6 @@ impl Spec {
             spec.buckets.extend(service.buckets.iter().cloned());
             spec.queues.extend(service.queues.clone());
             spec.keys.extend(service.keys.iter().cloned());
-            if aws == HostServer::Floci {
-                spec.roles.extend(service.roles.iter().cloned());
-            }
         }
         spec
     }
@@ -304,11 +287,6 @@ pub fn provision(
         let resource = format!("key alias/{name}");
         let port = backend(spec.aws, &resource)?;
         log(&create_key(port, name, &resource, deadline)?);
-    }
-    for name in &spec.roles {
-        let resource = format!("role {name}");
-        let port = backend(spec.aws, &resource)?;
-        log(&create_role(port, name, &resource, deadline)?);
     }
     if let Some(postgres) = &spec.postgres {
         postgres::provision(postgres, secret, deadline, log)?;
