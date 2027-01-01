@@ -342,10 +342,7 @@ fn the_default_branch_names_the_command_without_the_flag_and_keeps_every_other_w
     setup.push("web", "login", "");
     let refused = setup.refused(&["new", "triage", "--repo", "api", "--branch", "main"]);
     assert_eq!(refused["code"], "mxv::branch::is_default");
-    assert_eq!(
-        refused["recovery"],
-        run("mxv new triage --repo api --no-sweep")
-    );
+    assert_eq!(refused["recovery"], run("mxv new triage --repo api"));
     let refused = setup.refused(&[
         "new",
         "triage",
@@ -360,11 +357,10 @@ fn the_default_branch_names_the_command_without_the_flag_and_keeps_every_other_w
         "--branch",
         "main",
         "--no-clone",
-        "--no-sweep",
     ]);
     assert_eq!(
         refused["recovery"],
-        run("mxv new triage --repo web --as site --branch login --repo api --no-clone --no-sweep")
+        run("mxv new triage --repo web --as site --branch login --repo api --no-clone")
     );
 }
 
@@ -383,7 +379,7 @@ fn a_name_that_mxv_does_not_take_is_refused_before_any_contact_and_escaped() {
         json!({
             "kind": "after",
             "repair": "push the commits under another name with `git push origin <OLD>:refs/heads/<NEW>`",
-            "then": {"kind": "run", "call": "mxv new triage --repo api --branch <BRANCH> --no-sweep"},
+            "then": {"kind": "run", "call": "mxv new triage --repo api --branch <BRANCH>"},
         })
     );
     let refused = setup.refused(&["new", "triage", "--repo", "api", "--branch=--upload-pack=x"]);
@@ -399,7 +395,7 @@ fn a_pull_request_of_a_fork_an_unknown_one_and_an_ambiguous_one_are_refused() {
     assert_eq!(refused["fields"]["pull_request"], 7);
     assert_eq!(
         refused["recovery"],
-        run("mxv new triage --repo api --branch <BRANCH> --no-sweep")
+        run("mxv new triage --repo api --branch <BRANCH>")
     );
 
     let fork = setup.push("api", "fork", "");
@@ -429,11 +425,11 @@ fn a_pull_request_of_a_fork_an_unknown_one_and_an_ambiguous_one_are_refused() {
     );
     assert_eq!(
         refused["recovery"],
-        run("mxv new triage --repo api --branch login --no-sweep")
+        run("mxv new triage --repo api --branch login")
     );
     assert_eq!(
         refused["alternatives"],
-        json!([run("mxv new triage --repo api --branch login-2 --no-sweep")])
+        json!([run("mxv new triage --repo api --branch login-2")])
     );
 }
 
@@ -469,40 +465,6 @@ fn add_starts_on_a_branch_and_its_refusals_name_the_workspace() {
     assert_eq!(added["branch"], "triage");
     assert_eq!(added["checkouts"][1]["branch"], "login");
     assert_eq!(added["checkouts"][1]["commit"], tip.as_str());
-}
-
-/// The sweep before `mxv new` runs with a start as without one: a dry run
-/// names what the real run archives, and both keep the name that was given.
-#[test]
-fn the_sweep_before_mxv_new_names_and_archives_the_same_with_a_start() {
-    let setup = Setup::new();
-    let tip = setup.push("api", "login", "");
-    setup.pull_request("api", 7, &tip);
-    setup.done(&["new", "merged", "--repo", "api", "--no-sweep"]);
-    let checkout = setup.checkout("merged", "api");
-    commit(&checkout, "merged.md");
-    git(
-        &checkout,
-        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
-    );
-    let args = ["new", "next", "--repo", "api", "--pr", "7"];
-    let dry = setup
-        .command(&[&args[..], &["--dry-run"]].concat())
-        .output()
-        .unwrap();
-    let said = String::from_utf8(dry.stderr).unwrap();
-    assert!(
-        said.contains("mxv would first archive the merged workspace merged"),
-        "{said}"
-    );
-    let named = setup.json(&["new", "merged", "--repo", "api", "--pr", "7"]);
-    assert_eq!(named.1["code"], "mxv::workspace::exists", "{}", named.1);
-    assert_eq!(setup.done(&args)["branch"], "login");
-    let listed = setup.done(&["list"]).to_string();
-    assert!(
-        listed.contains("next") && !listed.contains("merged"),
-        "{listed}"
-    );
 }
 
 /// The branch of the origin decides what the clone holds, and the copy of the

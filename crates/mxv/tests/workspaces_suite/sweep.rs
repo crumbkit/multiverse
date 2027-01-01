@@ -246,12 +246,6 @@ fn new_with_a_repository_as_a_word_never_sweeps() {
 
     let (exit, _, stderr) = setup.text(&["new", "fresh", "app"]);
 
-    assert_eq!(exit, 2, "{stderr}");
-    let step = "run `mxv new fresh --repo app --no-sweep`";
-    assert!(stderr.contains(step), "{stderr}");
-    assert_eq!(setup.live(), ["merged"]);
-    assert!(setup.checkout("merged").is_dir());
-    let (exit, _, stderr) = setup.text(&["new", "fresh", "app", "--no-sweep"]);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(setup.live(), ["fresh", "merged"]);
     assert!(setup.checkout("merged").is_dir());

@@ -392,7 +392,7 @@ fn a_repository_that_lists_none_is_refused_with_its_commit_and_the_command_witho
             refused["recovery"],
             json!({
                 "kind": "run",
-                "call": "mxv new triage --repo github.com/acme/dev --no-sweep",
+                "call": "mxv new triage --repo github.com/acme/dev",
             })
         );
         let new = setup.done(&["new", "triage", "--repo", "github.com/acme/dev"]);
@@ -474,7 +474,7 @@ fn the_step_for_a_folder_gives_listed_origins_in_the_short_form() {
     let chosen = "ssh://deploy@github.com/other/auth";
     setup.named("first", chosen);
     let ran = setup.json(&[&NEW[..], &["--no-sweep"]].concat());
-    let step = "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo github.com/other/auth --as <FOLDER> --no-sweep";
+    let step = "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo github.com/other/auth --as <FOLDER>";
     assert_eq!(ran.document["recovery"]["call"], step, "{}", ran.document);
     let followed = step.replace("<FOLDER>", "sso");
     let words: Vec<&str> = followed.split(' ').skip(1).collect();
@@ -492,7 +492,7 @@ fn the_step_for_a_folder_leaves_an_origin_without_a_short_form_to_the_caller() {
     let refused = setup.refused(&NEW);
     assert_eq!(
         refused["recovery"]["call"],
-        "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo <PATH|ORIGIN> --as <FOLDER> --no-sweep"
+        "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo <PATH|ORIGIN> --as <FOLDER>"
     );
 }
 
@@ -505,7 +505,7 @@ fn two_repositories_with_one_name_are_refused_before_any_clone_and_the_step_give
     setup.origin("other/auth", &[]);
     let refused = setup.refused(&NEW);
     assert_eq!(refused["code"], "mxv::checkout::name_taken");
-    let step = "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo github.com/other/auth --as <FOLDER> --no-sweep";
+    let step = "mxv new triage --repo github.com/acme/dev --repo github.com/acme/auth --repo github.com/other/auth --as <FOLDER>";
     assert_eq!(refused["recovery"], json!({"kind": "run", "call": step}));
     assert!(!setup.mirror("acme/auth").exists());
     let words: Vec<&str> = step
@@ -530,7 +530,7 @@ fn the_step_for_three_repositories_with_one_name_is_about_the_refused_one() {
     assert_eq!(refused["fields"]["repository"], "github.com/two/auth");
     assert_eq!(
         refused["recovery"]["call"],
-        "mxv new triage --repo github.com/acme/dev --repo github.com/one/auth --repo github.com/two/auth --as <FOLDER> --repo github.com/three/auth --no-sweep"
+        "mxv new triage --repo github.com/acme/dev --repo github.com/one/auth --repo github.com/two/auth --as <FOLDER> --repo github.com/three/auth"
     );
 }
 
@@ -545,7 +545,7 @@ fn the_step_for_a_refused_from_path_is_about_that_path() {
     assert_eq!(refused["code"], "mxv::checkout::invalid_name");
     assert_eq!(
         refused["recovery"]["call"],
-        "mxv new triage --repo Dev --as <FOLDER> --repo github.com/other/dev --no-sweep"
+        "mxv new triage --repo Dev --as <FOLDER> --repo github.com/other/dev"
     );
 }
 
@@ -556,7 +556,7 @@ fn a_name_that_is_no_folder_name_is_refused_before_any_clone() {
     assert_eq!(refused["code"], "mxv::checkout::invalid_name");
     assert_eq!(
         refused["recovery"]["call"],
-        "mxv new triage --repo github.com/acme/dev --repo github.com/acme/_infra --as <FOLDER> --no-sweep"
+        "mxv new triage --repo github.com/acme/dev --repo github.com/acme/_infra --as <FOLDER>"
     );
 }
 
