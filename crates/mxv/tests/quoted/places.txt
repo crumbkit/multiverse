@@ -9,7 +9,6 @@ multiverse/src/archive/admit/largest.rs | item | 1 | folder
 multiverse/src/archive/admit/largest.rs | item | 1 | path
 multiverse/src/archive/admit/not_restored.rs | words | 1 | clone
 multiverse/src/archive/admit/not_restored.rs | value | 1 | count
-multiverse/src/archive/admit/not_restored.rs | words | 2 | kind
 multiverse/src/archive/admit/not_restored.rs | number | 1 | more
 multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&late)
 multiverse/src/archive/admit/not_restored.rs | words | 1 | named(&rewritten.converted)
@@ -51,7 +50,7 @@ multiverse/src/archive/record/kept.rs | value | 5 | dir
 multiverse/src/archive/record/kept.rs | words | 1 | kind
 multiverse/src/archive/record/kept.rs | name | 1 | name
 multiverse/src/archive/record/kept.rs | value | 1 | place
-multiverse/src/archive/record/read.rs | name | 1 | start
+multiverse/src/archive/record/read.rs | words | 1 | place
 multiverse/src/archive/record/wip_index.rs | value | 1 | std::process::id()
 multiverse/src/archive/restore.rs | name | 1 | archive.name
 multiverse/src/archive/restore.rs | system | 1 | error
@@ -148,7 +147,7 @@ multiverse/src/error/docker.rs | words | 2 | operation
 multiverse/src/error/message.rs | name | 2 | acted_on
 multiverse/src/error/message.rs | name | 1 | from
 multiverse/src/error/message.rs | name | 1 | locked
-multiverse/src/error/message.rs | name | 4 | name
+multiverse/src/error/message.rs | name | 3 | name
 multiverse/src/error/message.rs | words | 2 | origin::detail(message)
 multiverse/src/error/message.rs | words | 2 | printable(message)
 multiverse/src/error/message.rs | words | 1 | program
@@ -207,10 +206,9 @@ multiverse/src/git/archive/left_out.rs | value | 1 | item
 multiverse/src/git/archive/upstream.rs | value | 4 | branch
 multiverse/src/git/archive/wip.rs | value | 1 | time
 multiverse/src/git/branches.rs | value | 3 | base
-multiverse/src/git/branches.rs | value | 3 | branch
+multiverse/src/git/branches.rs | value | 2 | branch
 multiverse/src/git/branches.rs | value | 1 | candidate
 multiverse/src/git/branches.rs | value | 1 | revision
-multiverse/src/git/checkouts.rs | value | 1 | branch
 multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed/changes.rs | item | 2 | path
 multiverse/src/git/concealed/clone_state.rs | value | 4 | branch
@@ -795,6 +793,7 @@ multiverse/src/record/agents.rs | words | 1 | refuses
 multiverse/src/record/agents.rs | words | 1 | work
 multiverse/src/record/agents.rs | words | 1 | branch(workspace, checkout)
 multiverse/src/record/state.rs | name | 1 | archive
+multiverse/src/record/stored.rs | words | 1 | places
 multiverse/src/repo_url.rs | value | 1 | host
 multiverse/src/repo_url.rs | value | 1 | match self { Self::UserInfo => "that holds a user name or a password", Self::Query => "with a query or a fragment", Self::Scheme => "whose scheme mxv does not fetch from", Self::Option => "that starts with `-`, which git would read as an option", Self::Malformed => "that names no host and path of a repository", Self::Character => "that holds a character that a repository origin cannot hold", Self::Port => "whose port is not a number from 0 to 65535", Self::Host => { "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone" } }
 multiverse/src/repo_url.rs | value | 1 | path
@@ -960,10 +959,6 @@ mxv/src/archive/asking.rs | words | 1 | volumes_clause(volumes)
 mxv/src/archive/delete.rs | words | 1 | failure
 mxv/src/archive/earlier.rs | name | 1 | name
 mxv/src/archive/earlier.rs | name | 1 | to
-mxv/src/archive/failure/asked.rs | words | 13 | at
-mxv/src/archive/failure/asked.rs | words | 1 | git_in( source, &[&"worktree", &"unlock", &path], "", "worktree unlock" )
-mxv/src/archive/failure/asked.rs | words | 1 | git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
-mxv/src/archive/failure/asked.rs | words | 3 | repository
 mxv/src/archive/failure/document.rs | item | 1 | item
 mxv/src/archive/failure/message.rs | words | 1 | at
 mxv/src/archive/failure/message.rs | number | 2 | bytes
@@ -978,7 +973,6 @@ mxv/src/archive/failure/message.rs | number | 1 | most
 mxv/src/archive/failure/message.rs | name | 17 | name
 mxv/src/archive/failure/message.rs | name | 1 | other
 mxv/src/archive/failure/message.rs | words | 2 | path
-mxv/src/archive/failure/message.rs | name | 1 | pinned
 mxv/src/archive/failure/message.rs | words | 1 | printable(&item_line(item, items))
 mxv/src/archive/failure/message.rs | words | 1 | printable(item)
 mxv/src/archive/failure/message.rs | words | 2 | printable(reason)
@@ -986,7 +980,6 @@ mxv/src/archive/failure/message.rs | words | 1 | refusal
 mxv/src/archive/failure/message.rs | words | 3 | remedy
 mxv/src/archive/failure/message.rs | number | 1 | size(*bytes)
 mxv/src/archive/failure/message.rs | number | 1 | size(*most)
-mxv/src/archive/failure/message.rs | name | 1 | tip
 mxv/src/archive/failure/message.rs | words | 1 | what
 mxv/src/archive/failure/message.rs | words | 1 | whose
 mxv/src/archive/failure/message.rs | name | 1 | workspace
@@ -1250,15 +1243,12 @@ mxv/src/exec/left_out.rs | words | 1 | what
 mxv/src/failures/committed.rs | words | 1 | lacks
 mxv/src/failures/committed.rs | name | 1 | self.commit
 mxv/src/failures/message.rs | words | 1 | &add_message(self)
-mxv/src/failures/message.rs | number | 1 | commits
 mxv/src/failures/message.rs | words | 1 | crate::question::first_listed(changes)
 mxv/src/failures/message.rs | words | 1 | crate::question::first_listed(paths)
 mxv/src/failures/message.rs | name | 1 | id
-mxv/src/failures/message.rs | words | 1 | if *commits == 1 { "commit" } else { "commits" }
 mxv/src/failures/message.rs | words | 1 | if changes.len() == 1 { "change" } else { "changes" }
 mxv/src/failures/message.rs | words | 1 | if paths.len() == 1 { "path" } else { "paths" }
-mxv/src/failures/message.rs | words | 1 | if reason.is_empty() { "git gives no reason".to_owned() } else { in_quotes(reason) }
-mxv/src/failures/message.rs | name | 21 | name
+mxv/src/failures/message.rs | name | 18 | name
 mxv/src/failures/message.rs | words | 1 | &kept_clause(archives.as_deref())
 mxv/src/failures/message.rs | words | 2 | kept_clause(archives.as_deref())
 mxv/src/failures/message.rs | words | 4 | printable(reason)
@@ -1277,8 +1267,6 @@ mxv/src/failures/recovery.rs | words | 2 | operation
 mxv/src/failures/recovery.rs | words | 1 | pop
 mxv/src/failures/recovery.rs | name | 1 | service
 mxv/src/failures/recovery.rs | words | 1 | set_head
-mxv/src/failures/recovery.rs | words | 1 | switch
-mxv/src/failures/recovery.rs | words | 1 | unlock
 mxv/src/failures/recovery/ssh.rs | words | 1 | known
 mxv/src/failures/recovery/ssh.rs | words | 1 | login
 mxv/src/failures/recovery/ssh.rs | name | 1 | name
@@ -1348,7 +1336,6 @@ mxv/src/failures/unpushed.rs | number | 2 | counted(commits)
 mxv/src/failures/unpushed.rs | words | 1 | first_listed(&dirs)
 mxv/src/failures/unpushed.rs | words | 1 | first_listed(&texts(self.held_by(true)))
 mxv/src/failures/unpushed.rs | words | 1 | if count == 1 { "commit" } else { "commits" }
-mxv/src/failures/unpushed.rs | words | 1 | kind
 mxv/src/failures/unpushed.rs | words | 2 | move_out(at)
 mxv/src/failures/unpushed.rs | name | 1 | name
 mxv/src/failures/unpushed.rs | words | 1 | never
@@ -1709,13 +1696,13 @@ mxv/src/rows/removal.rs | words | 2 | unmerged(checkout.unmerged_commits)
 mxv/src/rows/removal.rs | name | 1 | volume
 mxv/src/rows/removal.rs | words | 1 | what
 mxv/src/rows/removal.rs | words | 1 | commits
+mxv/src/rows/removal_result.rs | words | 1 | not_on_origin(own)
 mxv/src/rows/removal_result.rs | number | 5 | count
 mxv/src/rows/removal_result.rs | words | 1 | are
 mxv/src/rows/removal_result.rs | words | 3 | checkout
 mxv/src/rows/removal_result.rs | number | 1 | commits(own)
 mxv/src/rows/removal_result.rs | words | 1 | not_on_origin(one.commits)
 mxv/src/rows/removal_result.rs | words | 2 | path
-mxv/src/rows/removal_result.rs | words | 1 | why
 mxv/src/rows/show.rs | words | 1 | kept.reason
 mxv/src/rows/status.rs | name | 2 | consumer.variable
 mxv/src/rows/status.rs | system | 1 | error
