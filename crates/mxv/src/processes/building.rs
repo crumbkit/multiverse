@@ -20,7 +20,6 @@ use super::{Context, STARTED_TEXT, Started, StartedRows};
 use crate::admission::{Deadband, Gate};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::grants::Waits;
 use crate::run_failures::RunFailure;
 
 #[cfg(test)]
@@ -158,20 +157,6 @@ impl Building {
                 return Err(
                     RunFailure::unrunnable_start(workspace, unrunnable, context.now).into(),
                 );
-            }
-            BuildEnd::NotGranted {
-                permissions,
-                secrets,
-            } => {
-                let waits = Waits::refused(
-                    &context.runs,
-                    &context.workspace,
-                    manifest,
-                    permissions,
-                    secrets,
-                );
-                let start = context.starting();
-                return Err(RunFailure::not_granted(&workspace, &waits, false, start).into());
             }
         };
         let interrupted = self.admission.interrupted();

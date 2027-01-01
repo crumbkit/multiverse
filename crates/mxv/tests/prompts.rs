@@ -32,12 +32,6 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-#[path = "support/grants.rs"]
-#[expect(
-    dead_code,
-    reason = "the tests grant every workspace through grant_all, never through before"
-)]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/terminal.rs"]
@@ -251,12 +245,16 @@ impl Setup {
             .collect()
     }
 
-    /// Writes an `mxv.toml` with one host unit into the checkout, which
-    /// asks for permissions that no person granted.
+    /// Writes an `mxv.toml` with one host unit that reads a secret reference
+    /// that no person granted.
     fn with_ungranted_unit(&self) {
         write(
             &self.checkout().join("mxv.toml"),
-            "[processes.idle]\nargv = [\"sleep\", \"60\"]\n",
+            "[processes.idle]\nargv = [\"sleep\", \"60\"]\nstarmap = \"secret.toml\"\n",
+        );
+        write(
+            &self.checkout().join("secret.toml"),
+            "[variables.API_SECRET]\npurpose = \"The secret.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://acme-staging/api/credential\" }\n",
         );
     }
 }
@@ -340,14 +338,26 @@ fn orphan(setup: &Setup) -> PathBuf {
 
 fn nothing(_: &Setup) {}
 
-/// Gives the checkout a unit and grants it, as a person's yes would, so
-/// `mxv revoke` has a grant to remove.
+/// Gives the checkout a unit that reads a secret and grants it, as a person's
+/// yes would, so `mxv revoke` has a grant to remove.
 fn granted(setup: &Setup) {
-    write(
-        &setup.checkout().join("mxv.toml"),
-        "[processes.idle]\nargv = [\"sleep\", \"60\"]\n",
-    );
-    grants::grant_all(&setup.root().join("state/mxv"));
+    setup.with_ungranted_unit();
+    let state = setup.root().join("state/mxv");
+    let store = multiverse::Store::new(state.join("workspaces"));
+    let runs = multiverse::Runs::new(&state);
+    let name: multiverse::WorkspaceName = "triage".parse().unwrap();
+    let workspace = store.read(&name).unwrap().unwrap();
+    let lock = runs.lock(&name).unwrap();
+    let id = runs.stable_id(&lock, &store, &name).unwrap();
+    drop(lock);
+    let manifest = workspace.manifest().unwrap().unwrap();
+    let asks = runs
+        .secret_granting(&id, &workspace, &manifest, &[])
+        .unwrap()
+        .asks;
+    for ask in asks {
+        runs.grant_secrets(&ask).unwrap();
+    }
 }
 
 /// Returns the grant file that [`granted`] wrote.
@@ -497,20 +507,24 @@ fn refused_for_a_person(args: &[&str], how: &str, (exit, document): (i32, Value)
 #[test]
 fn up_and_restart_refuse_an_ungranted_unit_without_a_terminal() {
     let setup = Setup::new();
-    write(
-        &setup.checkout().join("mxv.toml"),
-        "[processes.idle]\nargv = [\"sleep\", \"60\"]\n",
-    );
+    setup.with_ungranted_unit();
     for verb in ["up", "restart"] {
         let args = [verb, "-w", "triage"];
-        let code = "mxv::permissions::not_granted";
-        refused_for_a_person(&args, "from a pipe", setup.piped(&args), code);
-        refused_for_a_person(
-            &args,
-            "with --no-input at a terminal",
-            setup.at_terminal(&args),
-            code,
-        );
+        let code = "mxv::secret::not_granted";
+        for (how, (exit, document)) in [
+            ("from a pipe", setup.piped(&args)),
+            ("with --no-input at a terminal", setup.at_terminal(&args)),
+        ] {
+            assert_eq!(exit, 1, "{args:?} {how}: {document}");
+            let failure = &document["failures"][0];
+            assert_eq!(failure["code"], code, "{args:?} {how}: {document}");
+            assert_eq!(
+                failure["recovery"]["then"]["kind"], "terminal",
+                "{args:?} {how}: {document}"
+            );
+            let text = failure["recovery"]["repair"].as_str().unwrap();
+            assert!(text.contains("let a person"), "{text}");
+        }
     }
 }
 
@@ -531,12 +545,9 @@ fn proxy_trust_with_no_input_refuses_at_a_terminal() {
 #[test]
 fn grant_refuses_without_a_terminal_and_takes_no_answering_flag() {
     let setup = Setup::new();
-    write(
-        &setup.checkout().join("mxv.toml"),
-        "[processes.idle]\nargv = [\"sleep\", \"60\"]\n",
-    );
+    setup.with_ungranted_unit();
     let args = ["grant", "--all"];
-    let code = "mxv::permissions::not_granted";
+    let code = "mxv::secret::not_granted";
     refused_for_a_person(&args, "from a pipe", setup.piped(&args), code);
     refused_for_a_person(
         &args,
@@ -562,19 +573,22 @@ const AGENT: Option<&str> = Some("claude-code");
 
 /// The first words of the question of `mxv up`, which only a person sees. mxv can
 /// break the line after them.
-const PERMISSIONS_QUESTION: &str = "asks for access that leaves";
+const SECRETS_QUESTION: &str = "asks to read secrets";
 
 #[test]
-fn mxv_up_run_by_an_agent_at_a_terminal_asks_nothing_and_refuses_the_wider_permissions() {
+fn mxv_up_run_by_an_agent_at_a_terminal_asks_nothing_and_refuses_the_ungranted_secrets() {
     let setup = Setup::new();
     setup.with_ungranted_unit();
 
     let (exit, shown) = setup.typed_yes(&["up", "-w", "triage"], AGENT);
 
     assert_eq!(exit, 1, "{shown}");
-    assert!(!shown.contains(PERMISSIONS_QUESTION), "{shown}");
+    assert!(!shown.contains(SECRETS_QUESTION), "{shown}");
     let document = document("mxv up", &shown);
-    assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+    assert_eq!(
+        document["failures"][0]["code"], "mxv::secret::not_granted",
+        "{shown}"
+    );
     assert_eq!(setup.grant_files(), Vec::<PathBuf>::new(), "{shown}");
 }
 
@@ -590,7 +604,7 @@ fn mxv_grant_run_by_an_agent_at_a_terminal_refuses_and_saves_no_stable_id() {
     assert_eq!(exit, 1, "{shown}");
     assert!(!shown.contains("[y/N]"), "{shown}");
     let document = document("mxv grant", &shown);
-    assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+    assert_eq!(document["code"], "mxv::secret::not_granted", "{shown}");
     assert_eq!(fs::read_to_string(&record).unwrap(), before, "{shown}");
     assert_eq!(setup.grant_files(), Vec::<PathBuf>::new(), "{shown}");
 }
@@ -636,7 +650,7 @@ fn mxv_up_run_by_a_person_at_a_terminal_asks_and_a_yes_writes_the_grant() {
     let (_, shown) = setup.typed_yes(&["up", "-w", "triage"], None);
     let (exit, document) = setup.piped(&["down", "-w", "triage"]);
 
-    assert!(shown.contains(PERMISSIONS_QUESTION), "{shown}");
+    assert!(shown.contains(SECRETS_QUESTION), "{shown}");
     assert_eq!(setup.grant_files().len(), 1, "{shown}");
     assert_eq!(exit, 0, "{document}");
 }
@@ -659,12 +673,12 @@ const OUTER: [&[&str]; 2] = [
 /// The task that [`OUTER`] names.
 const NESTED_TASK: &str = "[tasks.nested]\nargv = [\"env\"]\ngate = false\n";
 
-/// Gives the checkout a unit that no person granted and [`NESTED_TASK`].
+/// Gives the checkout a unit whose secret no person granted and [`NESTED_TASK`].
 fn with_nested_task(setup: &Setup) {
-    write(
-        &setup.checkout().join("mxv.toml"),
-        &format!("[processes.idle]\nargv = [\"sleep\", \"60\"]\n\n{NESTED_TASK}"),
-    );
+    setup.with_ungranted_unit();
+    let path = setup.checkout().join("mxv.toml");
+    let manifest = fs::read_to_string(&path).unwrap();
+    write(&path, &format!("{manifest}\n{NESTED_TASK}"));
 }
 
 #[test]
@@ -678,7 +692,7 @@ fn an_mxv_inside_an_agents_mxv_exec_or_mxv_run_asks_no_question_and_writes_no_gr
         assert!(!shown.contains("[y/N]"), "{outer:?}: {shown}");
         assert_eq!(exit, 1, "{outer:?}: {shown}");
         let document = document("the inner mxv grant", &shown);
-        assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+        assert_eq!(document["code"], "mxv::secret::not_granted", "{shown}");
         assert_eq!(
             setup.grant_files(),
             Vec::<PathBuf>::new(),
@@ -1101,120 +1115,6 @@ fn the_question_of_remove_escapes_the_directory_of_a_process_that_works_in_the_c
     assert_eq!(question.lines().count(), 2, "{question:?}");
 }
 
-/// A unit whose write paths hold the hostile texts that mxv.toml admits in
-/// a write path, a zero-width space and U+202E.
-const HOSTILE_WRITES: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\npermissions = { write = [\"co\\u200Bpy\", \"re\\u202Everse\"] }\n";
-
-/// Fails unless `text` shows both write paths of [`HOSTILE_WRITES`] in
-/// their escaped form, and no raw character.
-fn assert_writes_escaped(text: &str) {
-    for shown in ["co\\u{200b}py", "re\\u{202e}verse"] {
-        assert!(
-            text.contains(&format!(
-                "idle writes \"{shown}\", which is not a build folder"
-            )),
-            "{text:?}"
-        );
-    }
-    assert_plain(text);
-}
-
-#[test]
-fn the_grant_question_of_up_shows_a_write_path_without_a_raw_format_character() {
-    let setup = Setup::new();
-    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
-
-    assert_writes_escaped(&setup.question(&["up", "-w", "triage"]));
-    assert!(setup.grant_files().is_empty());
-}
-
-#[test]
-fn the_question_of_grant_all_shows_a_write_path_without_a_raw_format_character() {
-    let setup = Setup::new();
-    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
-
-    assert_writes_escaped(&setup.question(&["grant", "--all"]));
-    assert!(setup.grant_files().is_empty());
-}
-
-#[test]
-fn an_mxv_inside_mxv_exec_or_mxv_run_shows_a_person_escaped_write_paths_and_refuses_an_agent() {
-    for outer in OUTER {
-        let setup = Setup::new();
-        write(
-            &setup.checkout().join("mxv.toml"),
-            &format!("{HOSTILE_WRITES}\n{NESTED_TASK}"),
-        );
-        let nested = nested_grant(outer);
-
-        assert_writes_escaped(&setup.question(&nested));
-        let (exit, shown) = setup.typed_yes(&nested, AGENT);
-
-        assert!(!shown.contains("[y/N]"), "{outer:?}: {shown:?}");
-        assert_eq!(exit, 1, "{outer:?}: {shown:?}");
-        let document = document("the inner mxv grant", &shown);
-        assert_eq!(document["code"], "mxv::permissions::not_granted");
-        assert!(setup.grant_files().is_empty(), "{outer:?}: {shown:?}");
-    }
-}
-
-#[test]
-fn the_text_of_grant_list_shows_a_write_path_without_a_raw_format_character() {
-    let setup = Setup::new();
-    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
-
-    let listed = setup
-        .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
-        .args(["grant", "--list"])
-        .timeout(DEADLINE)
-        .output()
-        .unwrap();
-
-    assert_writes_escaped(&String::from_utf8(listed.stdout).unwrap());
-}
-
-#[test]
-fn the_json_of_grant_list_shows_a_write_path_as_the_question_does() {
-    let setup = Setup::new();
-    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
-
-    let (exit, document) = setup.piped(&["grant", "--list"]);
-
-    assert_eq!(exit, 0, "{document}");
-    let asks = document["data"]["repositories"][0]["asks"][0]
-        .as_str()
-        .unwrap();
-    assert!(asks.contains("write to \"co\\u{200b}py\" in"), "{document}");
-}
-
-#[test]
-fn a_write_path_with_an_escape_sequence_is_refused_before_the_grant_question() {
-    let setup = Setup::new();
-    write(
-        &setup.checkout().join("mxv.toml"),
-        "[processes.idle]\nargv = [\"sleep\", \"60\"]\npermissions = { write = [\"era\\u001b[2Kse\"] }\n",
-    );
-
-    let listed = setup
-        .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
-        .args(["grant", "--list"])
-        .timeout(DEADLINE)
-        .output()
-        .unwrap();
-    let (exit, shown) = setup.typed_yes(&["up", "-w", "triage"], None);
-
-    let listed = String::from_utf8(listed.stdout).unwrap();
-    assert!(
-        listed.contains("Skipped triage: ")
-            && listed.contains("holds a quote or a control character"),
-        "{listed:?}"
-    );
-    assert_plain(&listed);
-    assert_ne!(exit, 0, "{shown}");
-    assert!(!shown.contains("[y/N]"), "{shown:?}");
-    assert!(setup.grant_files().is_empty());
-}
-
 #[test]
 fn a_refused_removal_and_an_archive_with_yes_escape_a_line_separator_in_a_path() {
     let setup = Setup::new();
@@ -1263,38 +1163,6 @@ fn assert_three_escaped(text: &str) {
     }
     assert_plain(text);
     assert!(!text.contains('\u{2028}'), "{text:?}");
-}
-
-#[test]
-fn the_refusals_of_up_and_restart_escape_each_write_path_in_their_text_and_their_message() {
-    let setup = Setup::new();
-    write(
-        &setup.checkout().join("mxv.toml"),
-        "[processes.idle]\nargv = [\"sleep\", \"60\"]\npermissions = { write = [\"li\\u2028ne\", \"co\\u200Bpy\", \"re\\u202Everse\"] }\n",
-    );
-
-    for verb in ["up", "restart"] {
-        let args = [verb, "-w", "triage"];
-        let output = setup
-            .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
-            .args(args)
-            .timeout(DEADLINE)
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "{verb}");
-        assert_three_escaped(&String::from_utf8(output.stderr).unwrap());
-
-        let (_, document) = setup.piped(&args);
-        assert_eq!(document["code"], "mxv::permissions::not_granted");
-        assert_three_escaped(document["message"].as_str().unwrap());
-        assert!(
-            document["fields"]["asks"][0]
-                .as_str()
-                .unwrap()
-                .contains("li\\u{2028}ne"),
-            "the field shows the path as the message does: {document}"
-        );
-    }
 }
 
 /// The name of a repository's directory that holds a line separator, a

@@ -57,7 +57,7 @@ impl Op<'_, '_> {
         };
         let (_, entry) = record.host_pair(&app.name, &process.name);
         match entry.and_then(|entry| entry.part_hash.as_ref()) {
-            Some(recorded) if *recorded == self.launch_part(app, process) => {
+            Some(recorded) if *recorded == PlanHash::new(app.process_digest(process)) => {
                 let values = entry.and_then(|entry| entry.values.as_ref());
                 self.value_drift(app, process, values)
             }
@@ -153,45 +153,5 @@ impl Op<'_, '_> {
         } else {
             Recorded::Nothing
         })
-    }
-
-    /// Returns the hash of what `process` of `app` is launched from, which
-    /// its entry records as `part_hash`. It is the hash of the process's
-    /// part of the plan, which [`AppPlan::process_digest`] gives, and for a
-    /// process that runs under the sandbox, of the sandbox that phase would
-    /// build for it now. That sandbox covers the ports it may listen on
-    /// and connect to, the paths that phase and the host program protect,
-    /// `HOME`, the workspace's paths, phase's state directory and the
-    /// launcher. It leaves out the grants that come only from the
-    /// inherited `PATH`, so an `up` from a shell with another `PATH` does
-    /// not restart every sandboxed process. A sandbox that phase cannot
-    /// build counts by its error, and `up` reports that error with the
-    /// running process left alone. A oneshot's completion keeps the hash of its part alone.
-    pub(super) fn launch_part(&self, app: &AppPlan, process: &ProcessPlan) -> PlanHash {
-        let part = app.process_digest(process);
-        let built = self
-            .engine
-            .settings
-            .keeper
-            .map(|command| self.sandbox_from(app, process, command, None));
-        let sandbox = match built {
-            None | Some(Ok(None)) => return PlanHash::new(part),
-            Some(Ok(Some(spec))) => Ok(spec.launch_digest()),
-            Some(Err(error)) => Err(error.to_string()),
-        };
-        /// What the hash of a sandboxed process covers.
-        #[derive(serde::Serialize)]
-        struct Sandboxed {
-            /// The digest of the process's part of the plan.
-            part: [u8; 32],
-            /// The digest of its sandbox without the grants of `PATH`, or
-            /// why phase cannot build the sandbox, which names paths and
-            /// no environment value.
-            sandbox: Result<[u8; 32], String>,
-        }
-        // The fields are plain data, so they always serialize.
-        PlanHash::new(crate::plan::digest(
-            &serde_json::to_vec(&Sandboxed { part, sandbox }).unwrap_or_default(),
-        ))
     }
 }

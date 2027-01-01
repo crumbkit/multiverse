@@ -24,7 +24,7 @@
 //! process that phase cannot prove is its own, and the record keeps such a
 //! process. The `stop` module says which stops overlap.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,6 @@ use crate::plan::Plan;
 use crate::record::run::PlanHash;
 use crate::record::store::{Journal, RunStore};
 use crate::report::{Note, Report};
-use crate::sandbox::WorkspacePaths;
 use crate::select::Selection;
 
 mod app_start;
@@ -51,7 +50,6 @@ mod oneshot;
 pub(crate) mod order;
 mod pending;
 mod ports;
-mod process_sandbox;
 mod recorded_end;
 mod restart;
 mod start_process;
@@ -66,7 +64,6 @@ mod watch;
 
 pub(crate) use launch::process_dir;
 pub use pending::{Pending, PendingWhy};
-pub(crate) use process_sandbox::{SandboxScope, app_ports, app_writes, process_sandbox};
 
 use order::choose;
 use stop::{AfterFailure, StopBy, Stopped, Target, Unit};
@@ -86,9 +83,6 @@ pub(crate) struct Settings<'a> {
     pub(crate) keeper: Option<&'a KeeperCommand>,
     /// The variables that keepers and apps inherit, `PATH` and `HOME`.
     pub(crate) inherited: &'a BTreeMap<String, String>,
-    /// The paths that the host program protects from sandboxed apps, such
-    /// as its own state and data directories.
-    pub(crate) protected: &'a [PathBuf],
     /// What phase tells of a long wait, or `None` when the host named
     /// nothing.
     pub(crate) wait_notice: Option<&'a Notices>,
@@ -133,9 +127,6 @@ impl Engine<'_> {
             deadlines,
             cancel,
             started: Vec::new(),
-            ports: app_ports(plan),
-            workspace_paths: plan.workspace_paths().clone(),
-            writes: app_writes(plan, self.settings.state_dir),
             ended: Vec::new(),
         };
         let report = op.up(plan, &chosen);
@@ -175,9 +166,6 @@ impl Engine<'_> {
             deadlines: UpDeadlines::new(deadline, deadline),
             cancel,
             started: Vec::new(),
-            ports: app_ports(plan),
-            workspace_paths: plan.workspace_paths().clone(),
-            writes: app_writes(plan, self.settings.state_dir),
             ended: Vec::new(),
         };
         op.restart(&chosen)
@@ -238,14 +226,6 @@ struct Op<'e, 's> {
     cancel: &'e Cancel,
     /// What this operation started, in order.
     started: Vec<Begun>,
-    /// The loopback ports of each app of the plan, which a sandboxed app
-    /// may connect to when it depends on that app.
-    ports: BTreeMap<AppName, BTreeSet<u16>>,
-    /// The workspace's own directory and protected paths, which the
-    /// sandbox of each app keeps it out of.
-    workspace_paths: WorkspacePaths,
-    /// The paths that the sandboxed apps of the plan may write.
-    writes: BTreeSet<PathBuf>,
     /// The processes that this operation waited for, did not start and saw
     /// end, whose keepers have yet to record how.
     ended: Vec<Target>,

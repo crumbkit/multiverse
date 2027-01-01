@@ -3,24 +3,20 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-use crate::question::Question;
-use crate::question::ending::Screen;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use crumbkit::Failure as _;
-use multiverse::{
-    Granting, Manifest, Reclaimed, Runs, Store, Workspace, WorkspaceName, WorkspaceState,
-};
+use multiverse::{Manifest, Reclaimed, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
 
 use super::Context;
 use super::grant_question::ask_person;
 use super::up::selection;
 use crate::failures::WORKSPACE_NOT_FOUND;
-use crate::grants::Waits;
-use crate::run_failures::RunFailure;
+use crate::question::Question;
+use crate::question::ending::Screen;
 use crate::testing::{Answers, write};
 
 /// Returns what a person's reply `reply` to `Grant this?` reports, and
@@ -91,12 +87,16 @@ fn an_empty_selection_without_a_reclaim_mark_stays_empty_so_it_means_every_unit(
     assert!(selection(&workspace, &manifest, &[]).is_empty());
 }
 
-/// A manifest whose one unit runs outside the sandbox, so `up` asks a
-/// person to grant it.
-const UNSANDBOXED: &str = "[processes.api]\nargv = [\"true\"]\n";
+/// A manifest whose one unit reads its starmap file.
+const API: &str = "[processes.api]\nargv = [\"true\"]\n";
+
+/// The starmap file of the unit `api`: one required secret from
+/// 1Password.
+const SECRET_SPEC: &str = "[variables.CLIENT_SECRET]\npurpose = \"The client secret.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://acme-staging/client/credential\" }\n";
 
 /// A state directory that holds the record of the live workspace `triage`,
-/// whose directory holds [`UNSANDBOXED`] as its manifest.
+/// whose directory holds [`API`] as its manifest and [`SECRET_SPEC`] as its
+/// starmap file.
 struct Place {
     /// The temporary directory.
     dir: tempfile::TempDir,
@@ -136,7 +136,8 @@ impl Place {
     fn create(&self) -> String {
         let path = self.dir.path().join("triage");
         fs::create_dir_all(&path).unwrap();
-        write(path.join("mxv.toml"), UNSANDBOXED);
+        write(path.join("mxv.toml"), API);
+        write(path.join("starmap.toml"), SECRET_SPEC);
         let mut workspace = Workspace::new(Self::name(), path, Vec::new());
         let store = self.store();
         store.create(&mut workspace).unwrap();
@@ -224,7 +225,7 @@ fn a_question_whose_workspace_stayed_while_it_waited_for_the_lock_saves_the_id_a
 
     let (code, prompt) = ask_after_wait(&place, context, || {});
 
-    assert_eq!(code.as_deref(), Some("mxv::permissions::not_granted"));
+    assert_eq!(code, None);
     assert!(prompt.ends_with("Grant this? [y/N] "), "{prompt}");
     let saved = place.store().read(&Place::name()).unwrap().unwrap();
     assert!(saved.id.is_some());
@@ -317,20 +318,7 @@ fn a_command_whose_workspace_gained_a_stable_id_while_it_waited_for_the_lock_tak
     assert_eq!(workspace.id, saved.id);
 }
 
-/// The starmap file of the unit `api`: one required secret from
-/// 1Password.
-const SECRET_SPEC: &str = "[variables.CLIENT_SECRET]\npurpose = \"The client secret.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://acme-staging/client/credential\" }\n";
-
-/// Returns the place, whose unit `api` reads [`SECRET_SPEC`], and the
-/// context of a command that read its record.
-fn with_secret() -> (Place, Context) {
-    let place = Place::new();
-    write(place.dir.path().join("triage/starmap.toml"), SECRET_SPEC);
-    let context = place.context();
-    (place, context)
-}
-
-/// Reports whether the secret of [`with_secret`] still asks for a grant.
+/// Reports whether the secret of [`Place`] still asks for a grant.
 fn secret_asks(context: &Context) -> bool {
     let id = context.workspace.id.clone().unwrap();
     let manifest = context.workspace.manifest().unwrap().unwrap();
@@ -360,111 +348,36 @@ fn asked(context: &Context, replies: &str) -> (Option<String>, String) {
     )
 }
 
-/// Reports whether the unit of `context` still asks for its permissions.
-fn permissions_ask(context: &Context) -> bool {
-    let id = context.workspace.id.clone().unwrap();
-    let manifest = context.workspace.manifest().unwrap().unwrap();
-    let granting = context
-        .runs
-        .granting(&id, &context.workspace, &manifest, &[]);
-    matches!(granting.unwrap(), Granting::Asks(_))
-}
-
-/// Grants the permissions of the unit of `context`, as an earlier yes did.
-fn grant_permissions(context: &Context) {
-    let id = context.workspace.id.clone().unwrap();
-    let manifest = context.workspace.manifest().unwrap().unwrap();
-    let granting = context
-        .runs
-        .granting(&id, &context.workspace, &manifest, &[]);
-    let Granting::Asks(asks) = granting.unwrap() else {
-        panic!("the unit asks for no permission");
-    };
-    context.runs.grant(&asks[0]).unwrap();
-}
-
 #[test]
-fn up_asks_one_question_for_both_kinds() {
-    let (_place, context) = with_secret();
+fn up_asks_for_secrets_and_grants_them_on_yes() {
+    let place = Place::new();
+    let context = place.context();
 
     let (code, prompt) = asked(&context, "y\n");
 
     assert_eq!(code, None, "{prompt}");
     let (_, rest) = prompt
-        .split_once("asks for access that leaves it:\n\n")
+        .split_once("asks to read secrets:\n\n")
         .unwrap_or_else(|| panic!("no question: {prompt}"));
     assert_eq!(
         rest,
-        "  api would run outside the sandbox, with everything your account can reach\n\
-         \x20 api, outside the sandbox, reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password\n\n\
+        "  api reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password\n\n\
          A yes covers this workspace only. Type d for details.\n\
          Grant this? [y/N] "
     );
-    assert!(!permissions_ask(&context));
     assert!(!secret_asks(&context));
 }
 
 #[test]
-fn a_question_about_secrets_alone_names_them_and_the_unit_outside_the_sandbox() {
-    let (_place, context) = with_secret();
-    grant_permissions(&context);
-
-    let (code, prompt) = asked(&context, "y\n");
-
-    assert_eq!(code, None, "{prompt}");
-    assert!(
-        prompt.contains(" asks for access that leaves it:\n\n  api, outside the sandbox, reads CLIENT_SECRET from "),
-        "{prompt}"
-    );
-    assert!(!prompt.contains("would run"), "{prompt}");
-    assert!(!secret_asks(&context));
-}
-
-#[test]
-fn a_no_to_secrets_alone_fails_nothing_here() {
-    let (_place, context) = with_secret();
-    grant_permissions(&context);
+fn a_no_to_secrets_fails_nothing_here() {
+    let place = Place::new();
+    let context = place.context();
 
     let (code, prompt) = asked(&context, "n\n");
 
     assert_eq!(code, None, "{prompt}");
     assert!(prompt.contains("reads CLIENT_SECRET from "), "{prompt}");
     assert!(secret_asks(&context));
-}
-
-#[test]
-fn a_no_to_both_kinds_grants_nothing_and_is_permissions_not_granted() {
-    let (_place, context) = with_secret();
-
-    let (code, prompt) = asked(&context, "n\n");
-
-    assert_eq!(code.as_deref(), Some("mxv::permissions::not_granted"));
-    assert!(prompt.contains("api would run outside"), "{prompt}");
-    assert!(prompt.contains("reads CLIENT_SECRET from "), "{prompt}");
-    assert!(permissions_ask(&context));
-    assert!(secret_asks(&context));
-}
-
-#[test]
-fn a_secret_grant_file_that_cannot_be_read_leaves_the_question_about_permissions() {
-    let (place, context) = with_secret();
-    let (code, _) = asked(&context, "y\n");
-    assert_eq!(code, None);
-    for entry in fs::read_dir(place.dir.path().join("phase/grants")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.to_string_lossy().ends_with(".secrets.json") {
-            write(&path, "{");
-        } else {
-            fs::remove_file(&path).unwrap();
-        }
-    }
-
-    let (code, prompt) = asked(&context, "y\n");
-
-    assert_eq!(code, None, "{prompt}");
-    assert!(prompt.contains("api would run outside"), "{prompt}");
-    assert!(!prompt.contains(" reads "), "{prompt}");
-    assert!(!permissions_ask(&context));
 }
 
 #[test]
@@ -487,7 +400,7 @@ fn the_question_shows_a_bidi_override_in_a_reference_as_its_unicode_escape() {
 /// of [`SOURCES_MANIFEST`].
 const SOURCES_SPEC: &str = "[variables.GH_TOKEN]\npurpose = \"The GitHub token.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n\n[variables.AWS_ACCESS_KEY_ID]\npurpose = \"The AWS key.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n\n[variables.NPM_TOKEN]\npurpose = \"The npm token.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n";
 
-/// [`UNSANDBOXED`] with a source for each secret of [`SOURCES_SPEC`].
+/// [`API`] with a source for each secret of [`SOURCES_SPEC`].
 const SOURCES_MANIFEST: &str = "[processes.api]\nargv = [\"true\"]\n\n[secrets.GH_TOKEN]\nsource = \"github-login\"\n\n[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.NPM_TOKEN]\nsource = \"env\"\n";
 
 #[test]
@@ -497,7 +410,6 @@ fn the_question_names_each_source_by_what_it_reads_and_the_file_that_names_it() 
     write(dir.join("mxv.toml"), SOURCES_MANIFEST);
     write(dir.join("starmap.toml"), SOURCES_SPEC);
     let context = place.context();
-    grant_permissions(&context);
 
     let (code, prompt) = asked(&context, "d\ny\n");
 
@@ -518,7 +430,7 @@ fn the_question_names_each_source_by_what_it_reads_and_the_file_that_names_it() 
         ),
     ];
     for (variable, source) in sources {
-        let short = format!("\n  api, outside the sandbox, reads {variable} from {source}\n");
+        let short = format!("\n  api reads {variable} from {source}\n");
         let whole = format!("\n    read {variable} from {source}, as\n      \"{file}\" says\n");
         assert_eq!(prompt.matches(&short).count(), 2, "{short}: {prompt}");
         assert_eq!(prompt.matches(&whole).count(), 1, "{whole}: {prompt}");
@@ -556,7 +468,7 @@ fn failed_after_yes(context: &Context) -> (String, String) {
 }
 
 /// Returns the lock of the secret grant of the workspace of `place`, after a
-/// yes that wrote both grants, whose files are gone again.
+/// yes that wrote the grant, whose file is gone again.
 fn secret_lock(place: &Place, context: &Context) -> PathBuf {
     let (code, _) = asked(context, "y\n");
     assert_eq!(code, None);
@@ -573,8 +485,9 @@ fn secret_lock(place: &Place, context: &Context) -> PathBuf {
 }
 
 #[test]
-fn up_names_what_it_granted_when_the_secret_grant_cannot_be_written() {
-    let (place, context) = with_secret();
+fn up_names_what_it_did_not_finish_when_the_secret_grant_cannot_be_written() {
+    let place = Place::new();
+    let context = place.context();
     let lock = secret_lock(&place, &context);
     fs::remove_file(&lock).unwrap();
     fs::create_dir(&lock).unwrap();
@@ -582,32 +495,15 @@ fn up_names_what_it_granted_when_the_secret_grant_cannot_be_written() {
     let (_, message) = failed_after_yes(&context);
 
     assert!(
-        message.ends_with("; mxv granted the permissions of \"triage\" and did not finish granting the secrets of \"triage\""),
-        "{message}"
-    );
-    assert!(!permissions_ask(&context));
-}
-
-#[test]
-fn up_names_the_secrets_alone_when_the_question_held_no_permission() {
-    let (place, context) = with_secret();
-    let lock = secret_lock(&place, &context);
-    grant_permissions(&context);
-    fs::remove_file(&lock).unwrap();
-    fs::create_dir(&lock).unwrap();
-
-    let (_, message) = failed_after_yes(&context);
-
-    assert!(
-        message
-            .ends_with("; mxv granted none and did not finish granting the secrets of \"triage\""),
+        message.ends_with("; mxv granted none and did not finish granting \"triage\""),
         "{message}"
     );
 }
 
 #[test]
-fn up_names_what_it_granted_when_another_grant_holds_the_lock_of_the_secrets() {
-    let (place, mut context) = with_secret();
+fn up_reports_busy_when_another_grant_holds_the_lock_of_the_secrets() {
+    let place = Place::new();
+    let mut context = place.context();
     let lock = secret_lock(&place, &context);
     let held = fs::OpenOptions::new().append(true).open(&lock).unwrap();
     held.lock().unwrap();
@@ -618,15 +514,9 @@ fn up_names_what_it_granted_when_another_grant_holds_the_lock_of_the_secrets() {
 
     assert_eq!(code, "mxv::grants::busy");
     assert!(
-        message.ends_with("; mxv granted the permissions of \"triage\" and did not finish granting the secrets of \"triage\""),
+        message.ends_with("; mxv granted none and did not finish granting \"triage\""),
         "{message}"
     );
-}
-
-/// Returns the question that `mxv up` asks about `workspace`, whose person
-/// answers no.
-pub(crate) fn question_of_up(runs: Runs, store: Store, workspace: Workspace) -> String {
-    up_answers(runs, store, workspace, false).0
 }
 
 /// Returns the context of `mxv up` in `workspace`.
@@ -661,21 +551,4 @@ pub(crate) fn up_answers(
     let failure = ask_person(answer, Screen::TESTED, &context, |_| Vec::new()).err();
     assert_eq!(asked.len(), 1, "{asked:?}");
     (asked.remove(0), failure)
-}
-
-/// Returns the failure of `mxv up` in `workspace` without a person, for every
-/// unit.
-pub(crate) fn up_refused(runs: Runs, store: Store, workspace: Workspace) -> RunFailure {
-    let context = context_of_up(runs, store, workspace);
-    let id = context.workspace.id.clone().unwrap();
-    let manifest = context.workspace.manifest().unwrap().unwrap();
-    let (runs, workspace) = (&context.runs, &context.workspace);
-    let granting = runs.granting(&id, workspace, &manifest, &[]).unwrap();
-    let Granting::Asks(permissions) = granting else {
-        panic!("no unit asks for a permission");
-    };
-    let secrets = runs.secret_granting(&id, workspace, &manifest, &[]);
-    let secrets = secrets.unwrap().asks;
-    let waits = Waits::refused(runs, workspace, &manifest, permissions, secrets);
-    RunFailure::not_granted(workspace.name.as_str(), &waits, false, context.starting())
 }

@@ -1,9 +1,10 @@
 # phase design
 
 Status: historical design draft from 4 November 2026. The implementation has
-since diverged in several places: Docker Compose / container support was
-removed so phase runs host processes only, `up` refuses a release or a
-checkout with a build step with `PhaseError::NotRunnable`, permission grants
+since diverged in several places: Docker Compose / container support and
+OS process sandboxing (`nono`) / per-unit permission grants were removed so
+phase runs host processes directly as the current user, `up` refuses a release
+or a checkout with a build step with `PhaseError::NotRunnable`, secret grants
 are built, and `logs` with `since`, the allowlist proxy, and the check of a
 program's publisher are not built. Check `ARCHITECTURE.md` and the source for
 the current behaviour.

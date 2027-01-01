@@ -121,10 +121,8 @@ pub struct ProcessStatus {
     /// runs and phase has not seen it ready, such as after its keeper or
     /// docker restarted it. It is `None` when it does not run.
     pub ready: Option<bool>,
-    /// Whether phase runs a host process under its sandbox, as phase
-    /// describes it, such as `unsandboxed (its app declares no
-    /// permissions)`, or `None` for a container and for a process that
-    /// phase does not run.
+    /// Always `None`; mxv no longer sandboxes host processes, and this field
+    /// is retained for schema compatibility.
     pub sandbox: Option<String>,
     /// What `up` and `restart` found about the process beside its state.
     /// Every other command leaves it empty.

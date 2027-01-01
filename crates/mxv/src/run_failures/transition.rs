@@ -69,7 +69,6 @@ impl RunFailure {
             | Self::DetachedListener { .. }
             | Self::Unstoppable { .. }
             | Self::Running { .. }
-            | Self::PermissionsNotGranted { .. }
             | Self::StillNeeded { .. }
             | Self::Secret { .. } => Vec::new(),
         }
@@ -140,7 +139,6 @@ impl RunFailure {
             | Self::DetachedListener { .. }
             | Self::Unstoppable { .. }
             | Self::Running { .. }
-            | Self::PermissionsNotGranted { .. }
             | Self::StillNeeded { .. }
             | Self::Secret { .. } => Ok(()),
         }

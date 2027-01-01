@@ -1,23 +1,18 @@
 //! The errors that [`Plan::new`](super::Plan::new) returns when a rule of a
-//! plan fails. The rules are in `apps`, which calls those in `processes`
-//! and `permissions`.
+//! plan fails. The rules are in `apps`, which calls those in `processes`.
 
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::name::{AppName, PortName, ProcessName};
+use crate::name::{AppName, ProcessName};
 use crate::printable::in_quotes;
 
 mod apps;
-mod permissions;
 mod plan_problem;
 mod process_problem;
 mod processes;
 
 pub(super) use apps::check_apps;
-pub(crate) use apps::write_paths;
-pub use permissions::PermissionProblem;
-pub(crate) use permissions::STATE;
 pub use process_problem::ProcessProblem;
 
 /// The reason that a set of apps is not a valid plan.
@@ -72,14 +67,6 @@ pub enum PlanError {
         /// What is wrong with it.
         problem: SourceProblem,
     },
-    /// The app's permissions let it listen on a port it does not have.
-    #[non_exhaustive]
-    UnknownPort {
-        /// The app.
-        app: AppName,
-        /// The port.
-        port: PortName,
-    },
     /// An `up --env` override names a variable that a process cannot
     /// receive.
     #[non_exhaustive]
@@ -88,23 +75,6 @@ pub enum PlanError {
         app: AppName,
         /// The variable's name.
         name: String,
-    },
-    /// An `up --env` override names a variable that the app's permissions
-    /// name as a secret. An override is never a secret.
-    #[non_exhaustive]
-    SecretOverride {
-        /// The app.
-        app: AppName,
-        /// The variable's name.
-        name: String,
-    },
-    /// The app's permissions cannot be enforced as written.
-    #[non_exhaustive]
-    BadPermissions {
-        /// The app.
-        app: AppName,
-        /// What is wrong with them.
-        problem: PermissionProblem,
     },
     /// A process of the app cannot run as planned.
     #[non_exhaustive]
@@ -163,22 +133,10 @@ impl fmt::Display for PlanError {
                     "the source of {app} cannot be used because {problem}"
                 )
             }
-            Self::UnknownPort { app, port } => write!(
-                formatter,
-                "{app} may listen on {port}, which is not one of its ports"
-            ),
             Self::BadOverride { app, name } => write!(
                 formatter,
                 "an override of {app} names the variable {name}, which a process cannot receive",
                 name = in_quotes(&name)
-            ),
-            Self::SecretOverride { app, name } => write!(
-                formatter,
-                "an override of {app} sets the secret {name}, and an override is never a secret"
-            ),
-            Self::BadPermissions { app, problem } => write!(
-                formatter,
-                "the permissions of {app} cannot be enforced because {problem}"
             ),
             Self::BadProcess {
                 app,

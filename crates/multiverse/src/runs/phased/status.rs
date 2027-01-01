@@ -164,9 +164,7 @@ impl Runs {
             ports: Self::unit_ports(workspace, manifest, name),
             log: row.and_then(|row| row.log.clone()),
             ready: row.and_then(ready_of),
-            sandbox: row
-                .and_then(|row| row.sandbox.as_ref())
-                .map(ToString::to_string),
+            sandbox: None,
             notes: Vec::new(),
         }
     }

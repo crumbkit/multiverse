@@ -21,8 +21,6 @@
 mod build_dir;
 #[path = "support/fake_postgres.rs"]
 mod fake_postgres;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/terminal.rs"]
@@ -122,7 +120,6 @@ impl Setup {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        grants::before(&self.root().join("state/mxv"), args);
         self.ungranted(args)
     }
 
@@ -3597,13 +3594,14 @@ fn up_of_the_services_alone_needs_no_grant_while_up_of_the_process_still_does() 
     let setup = Setup::new(&postgres);
     let name = "mxvtest-pg-nogrant";
     setup.workspace(name, &manifest());
+    fs::write(setup.checkout(name).join("starmap.toml"), SECRET_SPEC).unwrap();
     let (exit, document) = setup.ungranted_json(&["up", "-w", name, "mxv-postgres"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(row_names(&document), ["mxv-postgres", "mxv-provision"]);
     let (exit, document) = setup.ungranted_json(&["up", "-w", name, "web"]);
     assert_ne!(exit, 0, "{document}");
     assert_eq!(
-        document["code"], "mxv::permissions::not_granted",
+        document["failures"][0]["code"], "mxv::secret::not_granted",
         "{document}"
     );
 }
@@ -3714,18 +3712,6 @@ fn up_of_a_process_with_a_service_unit_asks_what_up_of_the_process_alone_asks() 
     };
     let alone = ["web".to_owned()];
     let mixed = ["web".to_owned(), "mxv-postgres".to_owned()];
-    let granting = |names: &[String]| {
-        format!(
-            "{:?}",
-            runs.granting(&id, &workspace, &manifest, names).unwrap()
-        )
-    };
-    assert!(
-        granting(&alone).starts_with("Asks("),
-        "{}",
-        granting(&alone)
-    );
-    assert_eq!(granting(&mixed), granting(&alone));
     let secrets = |names: &[String]| {
         let asked = runs.secret_granting(&id, &workspace, &manifest, names);
         asked.unwrap().asks
@@ -3754,12 +3740,8 @@ show = "withheld"
 source = "secret"
 "#;
 
-/// The text of the one question about permissions and secrets, and its line
-/// for the secret of `web`.
-const QUESTION: [&str; 2] = [
-    "web would run outside the sandbox, with everything your account can reach",
-    "web, outside the sandbox, reads WEB_TOKEN",
-];
+/// The text of the question about the secret of `web`.
+const QUESTION: [&str; 1] = ["web reads WEB_TOKEN"];
 
 /// Creates the workspace `name` whose `web` reads the secret `WEB_TOKEN`.
 fn with_token(setup: &Setup, name: &str) {
@@ -3767,8 +3749,7 @@ fn with_token(setup: &Setup, name: &str) {
     fs::write(setup.checkout(name).join("starmap.toml"), TOKEN_SPEC).unwrap();
 }
 
-/// Checks that `shown` holds one question, about the permissions and the
-/// secret of `web`.
+/// Checks that `shown` holds one question, about the secret of `web`.
 fn assert_asks_for_both_kinds(shown: &str) {
     for text in QUESTION {
         assert!(shown.contains(text), "{shown}");

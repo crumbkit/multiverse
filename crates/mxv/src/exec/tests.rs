@@ -8,10 +8,7 @@ use multiverse::phase::ChildStatus;
 use multiverse::{CommandEnd, ExecEnd, TaskHome};
 
 use super::end::{exit_number, stopped_line};
-use super::{
-    EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, ExecFailure, PROCESS_NOT_RUNNING, Place, ended,
-    place_of,
-};
+use super::{EXEC_UNSTARTABLE, ExecFailure, PROCESS_NOT_RUNNING, Place, ended, place_of};
 use crate::cli::{Cli, ExecArgs, Verb};
 use crate::failures::rendered;
 
@@ -136,19 +133,6 @@ fn a_command_that_cannot_start_fails_with_unstartable_and_phases_reason() {
         failure.to_string(),
         "the command could not start in the context of \"web\": no such program"
     );
-}
-
-#[test]
-fn a_sandboxed_command_on_a_terminal_fails_with_sandboxed_terminal_and_says_how_to_redirect() {
-    let failure = ended("triage", "writer", ExecEnd::NeedsTerminal).unwrap_err();
-
-    assert_eq!(failure.code(), EXEC_SANDBOXED_TERMINAL);
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{failure:?} offers no hint");
-    };
-    assert!(hint.contains("`</dev/null 2>&1 | cat` after it"), "{hint}");
-    // No step says how to leave the sandbox.
-    assert!(!hint.contains("permissions"), "{hint}");
 }
 
 #[test]
@@ -371,10 +355,6 @@ mxv::exec::unstartable exits 1
   recovery After { repair: "check that the command's program exists on the PATH that mxv gives it, such as by installing it", then: Retry }
   field workspace = Text("triage")
   field reason = Text("no such file or directory")
-mxv::exec::sandboxed_terminal exits 1
-  recovery Hint("run the command with no terminal on its standard input, output and error, such as with `</dev/null 2>&1 | cat` after it")
-  field workspace = Text("triage")
-  field process = Text("web")
 crumbkit::cli::usage exits 2
   recovery Hint("run the command without --json to read its output")
   field argument = Text("--json")
@@ -395,10 +375,6 @@ fn exec_failures_give_their_code_exit_recovery_and_fields() {
         ExecFailure::UnstartableInWorkspace {
             workspace: "triage".to_owned(),
             reason: "no such file or directory".to_owned(),
-        },
-        ExecFailure::SandboxedTerminal {
-            workspace: "triage".to_owned(),
-            process: "web".to_owned(),
         },
         ExecFailure::JsonRefused,
     ];

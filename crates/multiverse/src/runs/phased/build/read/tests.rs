@@ -21,7 +21,7 @@ use crate::manifest::Manifest;
 use crate::phase_plan::CallerEnvironment;
 use crate::phase_plan::secrets::{SecretFailure, SecretProblem, SecretStores};
 use crate::record::{Checkout, Workspace};
-use crate::runs::{Admission, Asked, BuildEnd, Granting, Place, Runs, Starting};
+use crate::runs::{Admission, Asked, BuildEnd, Place, Runs, Starting};
 use crate::store::{Created, Store};
 use crate::testing::{unmade_clone, write};
 
@@ -124,9 +124,6 @@ fn built_in<T>(
     let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
     let lock = runs.lock(&workspace.name).unwrap();
     let id = runs.stable_id(&lock, &store, &workspace.name).unwrap();
-    if let Granting::Asks(asks) = runs.granting(&id, &workspace, &manifest, &[]).unwrap() {
-        runs.grant(&asks[0]).unwrap();
-    }
     let secrets = runs.secret_granting(&id, &workspace, &manifest, &[]);
     runs.grant_secrets(&secrets.unwrap().asks[0]).unwrap();
     let starting = Starting::up(&[]);

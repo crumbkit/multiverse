@@ -1,5 +1,5 @@
-//! The short summary of a question that is longer than a screen: the units that
-//! run outside the sandbox and the numbers of everything else.
+//! The short summary of a question that is longer than a screen: the tasks and
+//! the number of secrets.
 
 use super::entries::Entries;
 use super::waits::Waits;
@@ -7,23 +7,18 @@ use super::{and_list, called};
 use crate::archive::counted;
 use crate::question::ending::{self, Screen, most_of};
 
-/// The units and tasks of a question, one for each grant entry that a yes
-/// writes.
+/// The units and tasks of a question, one for each secret-grant consumer.
 #[derive(Default)]
 pub(super) struct Units {
-    /// The units that run outside the sandbox.
-    outside: Vec<String>,
-    /// The tasks, which all run outside the sandbox.
+    /// The units that ask to read secrets.
+    units: Vec<String>,
+    /// The tasks that ask to read secrets.
     tasks: Vec<String>,
-    /// The number of the other units.
-    inside: usize,
-    /// How many of `outside` the yes itself lets leave the sandbox.
-    leave: usize,
 }
 
 impl Units {
-    /// Returns the units and tasks of `repositories` that ask for a permission or
-    /// a secret, each with the name of its repository when there are several.
+    /// Returns the units and tasks of `repositories` that ask for a secret,
+    /// each with the name of its repository when there are several.
     pub(super) fn of(repositories: &[Waits]) -> Self {
         let mut units = Self::default();
         for waits in repositories {
@@ -32,15 +27,12 @@ impl Units {
             } else {
                 String::new()
             };
-            for entry in waits.outside_first() {
-                let name = format!("{}{of}", entry.consumer);
-                if entry.consumer.task().is_some() {
+            for consumer in waits.consumers() {
+                let name = format!("{consumer}{of}");
+                if consumer.task().is_some() {
                     units.tasks.push(name);
-                } else if entry.outside {
-                    units.outside.push(name);
-                    units.leave = units.leave.saturating_add(usize::from(entry.leaves));
                 } else {
-                    units.inside = units.inside.saturating_add(1);
+                    units.units.push(name);
                 }
             }
         }
@@ -49,34 +41,24 @@ impl Units {
 
     /// Returns the most names that a line of the summary holds.
     pub(super) fn most(&self) -> usize {
-        most_of(self.outside.len()).max(most_of(self.tasks.len()))
+        most_of(self.units.len()).max(most_of(self.tasks.len()))
     }
 
-    /// Returns the summary at `screen`, with at most `shown` names in a line and
-    /// the numbers of `entries`. It says that the units `would run` outside the
-    /// sandbox only when this yes lets each of them.
+    /// Returns the summary at `screen`, with at most `shown` names in a line
+    /// and the numbers of `entries`.
     pub(super) fn summary(&self, screen: Screen, entries: &Entries, shown: usize) -> String {
         let mut lines = Vec::new();
-        let outside = self.outside.len();
-        if outside > 0 {
-            let verb = match outside {
-                _ if self.leave == outside => "would run",
-                1 => "runs",
-                _ => "run",
-            };
-            let total = outside.saturating_add(self.inside);
+        if !self.units.is_empty() {
             lines.push(format!(
-                "{outside} of {} {verb} outside the sandbox{}",
-                counted(total, "unit", "units"),
-                named(&self.outside, shown)
+                "{}{}",
+                counted(self.units.len(), "unit", "units"),
+                named(&self.units, shown)
             ));
         }
-        let tasks = self.tasks.len();
-        if tasks > 0 {
-            let verb = if tasks == 1 { "runs" } else { "run" };
+        if !self.tasks.is_empty() {
             lines.push(format!(
-                "{} {verb} outside the sandbox{}",
-                counted(tasks, "task", "tasks"),
+                "{}{}",
+                counted(self.tasks.len(), "task", "tasks"),
                 named(&self.tasks, shown)
             ));
         }
@@ -84,18 +66,6 @@ impl Units {
             lines.push(format!(
                 "a yes lets mxv read {}",
                 counted(entries.secrets, "secret", "secrets")
-            ));
-        }
-        if entries.receives > 0 {
-            lines.push(format!(
-                "a yes lets units receive {}",
-                counted(entries.receives, "secret", "secrets")
-            ));
-        }
-        if entries.writes > 0 {
-            lines.push(format!(
-                "{} outside the build folders",
-                counted(entries.writes, "write", "writes")
             ));
         }
         let lines: Vec<String> = lines

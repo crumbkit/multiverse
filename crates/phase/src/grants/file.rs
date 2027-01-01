@@ -5,25 +5,15 @@
 //! `secrets.rs` reads and writes the secret grant file beside it, and uses
 //! the checks of this module for that file.
 
-use std::collections::BTreeMap;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, GRANTS_DIR, Grant, GrantPlace, GrantScope, Grants, Growth};
+use super::{GrantPlace, GrantScope};
 use crate::error::PhaseError;
-use crate::name::AppName;
-use crate::plan::Permissions;
 use crate::printable::in_quotes;
-use crate::record::store::{self, Unreplaced, replace_file, secure_dir, take_lock};
-
-/// The schema prefix of every version of the grant file.
-const SCHEMA_PREFIX: &str = "phase/grants/v";
-
-/// The version of the grant file that this phase writes.
-const GRANTS_VERSION: u32 = 1;
+use crate::record::store;
 
 /// The most bytes of a grant file that phase reads. A larger file is
 /// unreadable.
@@ -62,21 +52,6 @@ pub(super) fn check_place(
             "an entry names a checkout that is not one of the grant's checkouts".to_owned(),
         )),
     }
-}
-
-/// The grant file as JSON.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GrantsRecord {
-    /// The schema, `phase/grants/v1`.
-    schema: String,
-    /// The scope's source directories.
-    paths: Vec<PathBuf>,
-    /// The scope's checkouts, left out of the file when it has none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    checkouts: Vec<CheckoutRecord>,
-    /// Each app's entry.
-    apps: BTreeMap<AppName, Entry>,
 }
 
 /// One checkout of a scope in a grant file: its source directory and the
@@ -129,38 +104,6 @@ pub(super) fn check_scope(
 struct Versioned {
     /// The file's schema.
     schema: String,
-}
-
-/// Returns the path of the grant file of `scope` under `state_dir`.
-pub(super) fn path(state_dir: &Path, scope: &GrantScope) -> PathBuf {
-    state_dir
-        .join(GRANTS_DIR)
-        .join(format!("{}.json", scope.stem()))
-}
-
-/// Returns the grants that the file of `scope` under `state_dir` holds, or
-/// `None` when it has no file.
-///
-/// # Errors
-///
-/// Returns [`PhaseError::GrantsUnreadable`] when the file cannot be read or
-/// is no grant file of `scope`, and [`PhaseError::NewerGrants`] when a
-/// newer phase wrote it.
-pub(super) fn read(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants>, PhaseError> {
-    let path = path(state_dir, scope);
-    let Some(bytes) = read_versioned(&path, SCHEMA_PREFIX, GRANTS_VERSION)? else {
-        return Ok(None);
-    };
-    let record: GrantsRecord =
-        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, in_quotes(&error)))?;
-    check_scope(&path, scope, &record.paths, &record.checkouts)?;
-    for entry in record.apps.values() {
-        check_place(&path, scope, entry.from.as_ref())?;
-    }
-    Ok(Some(Grants {
-        placed: !scope.checkouts.is_empty(),
-        apps: record.apps,
-    }))
 }
 
 /// Returns the failure of the grant file `path`, which cannot be read for
@@ -231,58 +174,4 @@ pub(super) fn read_versioned(
         });
     }
     Ok(Some(bytes))
-}
-
-/// Adds `growth` to the grants of `scope` under `state_dir`, while it
-/// holds the file's lock, waiting at most `wait`, and returns the grants
-/// as written. It reads the file again under the lock, so two grants at
-/// once keep both additions.
-///
-/// # Errors
-///
-/// Returns the errors of [`read`], [`PhaseError::GrantsBusy`] when another
-/// grant holds the lock for all of `wait`, and
-/// [`PhaseError::StateUnwritable`] when the file cannot be written.
-pub(crate) fn grant(
-    state_dir: &Path,
-    scope: &GrantScope,
-    growth: &Growth,
-    wait: Duration,
-) -> Result<Grants, PhaseError> {
-    let dir = state_dir.join(GRANTS_DIR);
-    secure_dir(&dir)?;
-    let target = path(state_dir, scope);
-    let lock_path = dir.join(format!("{}.lock", scope.stem()));
-    let Some(_lock) = take_lock(&lock_path, wait, &|| false)? else {
-        return Err(PhaseError::GrantsBusy {
-            path: lock_path,
-            waited: wait,
-        });
-    };
-    let mut grants = read(state_dir, scope)?.unwrap_or_else(|| Grants::empty(scope));
-    for (app, asked) in &growth.apps {
-        // An entry of another checkout is replaced.
-        let from = scope.entry_place(growth.places.get(app).cloned());
-        let current = grants.entry_from(app, from.as_ref()).map_or_else(
-            || Grant::Sandboxed(Permissions::default()),
-            |entry| entry.grant.clone(),
-        );
-        grants
-            .apps
-            .insert(app.clone(), Entry::new(from, current.with(asked)));
-    }
-    let record = GrantsRecord {
-        schema: format!("{SCHEMA_PREFIX}{GRANTS_VERSION}"),
-        paths: scope.paths.clone(),
-        checkouts: checkout_records(scope),
-        apps: grants.apps.clone(),
-    };
-    let mut bytes =
-        serde_json::to_vec_pretty(&record).map_err(|error| PhaseError::StateUnwritable {
-            path: target.clone(),
-            source: io::Error::other(error),
-        })?;
-    bytes.push(b'\n');
-    replace_file(&target, &bytes).map_err(Unreplaced::into_error)?;
-    Ok(grants)
 }

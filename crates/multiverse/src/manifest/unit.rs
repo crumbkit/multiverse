@@ -1,7 +1,6 @@
-//! The processes that a manifest declares, with their permissions and
-//! readiness checks.
+//! The processes that a manifest declares, with their readiness checks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -45,10 +44,6 @@ pub struct Process {
     /// Whether the process runs to completion: it is ready when it exits
     /// with status 0.
     pub oneshot: bool,
-    /// What the process may do under phase's sandbox, or `None` when it
-    /// runs unsandboxed. An empty [`Permissions`] runs it sandboxed with no
-    /// grants beyond phase's own.
-    pub permissions: Option<Permissions>,
     /// The services that the process uses, by name. The process starts
     /// after their backends are ready and their resources exist, and
     /// receives their variables.
@@ -74,39 +69,6 @@ pub struct Process {
     /// the plan of `mxv up` reads its provided variables.
     pub starmap: Option<PathBuf>,
 }
-
-/// What a sandboxed process may do beyond what phase's sandbox always
-/// allows, which is to read its checkout and the system's directories and
-/// to write its own state and temporary directories.
-///
-/// phase's first-stage sandbox lets a process connect over loopback only to
-/// the ports of the units that `connect` names. `connect` must name only
-/// units of `depends_on`, and the manifest fails otherwise. A unit of
-/// `depends_on` that `connect` leaves out is unreachable. A sandboxed process
-/// cannot reach any external host until phase runs its allowlist proxy.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Permissions {
-    /// The paths that the process may write: `$STATE`, the process's own
-    /// state directory, or a path relative to the checkout without `..`,
-    /// such as `target`. A merged manifest holds each relative path as an
-    /// absolute path below the directory that its file's paths are
-    /// relative to.
-    pub write: BTreeSet<String>,
-    /// The ports of [`Manifest::ports`] that the process may listen on.
-    /// Each is its `listen` port or a port it receives, and a process with
-    /// a `listen` port must name it.
-    ///
-    /// [`Manifest::ports`]: super::Manifest::ports
-    pub listen: BTreeSet<String>,
-    /// The processes and containers that the process may connect to, each
-    /// one a unit that it depends on.
-    pub connect: BTreeSet<AppName>,
-}
-
-/// The write path of a process's [`Permissions`] that names the process's
-/// own state directory.
-pub(crate) const STATE: &str = "$STATE";
 
 /// A readiness check, which must pass within the timeout.
 #[derive(Clone, Debug, PartialEq, Eq)]

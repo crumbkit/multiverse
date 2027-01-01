@@ -66,7 +66,6 @@ mod target;
 #[cfg(test)]
 mod tests;
 mod texts;
-mod unreachable;
 mod values;
 
 use place::Place;
@@ -78,7 +77,6 @@ pub(crate) use skipped::Skipped;
 use skipped::skipped;
 pub(crate) use target::unit_ports;
 pub(crate) use texts::not_parsed;
-pub(super) use unreachable::unreachable;
 pub(super) use values::{Provided, values};
 
 /// The kind of a bind whose value is a host port.
@@ -229,32 +227,6 @@ fn provided_variables(spec: &Spec) -> impl Iterator<Item = (&Name, &ProvidedRef)
             None
         }
     })
-}
-
-/// Checks the bind of each provided variable of the starmap file of
-/// `process`, named `name`, against the workspace's manifest, without
-/// resolving any value. It needs no ports, so it runs before `up` gives the
-/// workspace any. It admits each variable that [`skipped`] leaves unset.
-///
-/// [`skipped`]: fn@skipped
-/// [`refusal`]: fn@refusal
-///
-/// # Errors
-///
-/// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] for a file
-/// that cannot be read or does not parse.
-///
-/// Returns each bind that names no port of the workspace, for the caller
-/// to report with the binds of the other processes through [`refusal`].
-pub(super) fn check(
-    inputs: &Inputs<'_>,
-    name: &str,
-    process: &Process,
-) -> Result<Vec<RefusedBind>, Unrunnable> {
-    let Some((spec, file)) = spec_of(inputs, name, process)? else {
-        return Ok(Vec::new());
-    };
-    check_spec(inputs, name, process, &spec, &file).map(|checked| checked.refused)
 }
 
 /// What [`check_spec`] found: the variables that the plan leaves unset,

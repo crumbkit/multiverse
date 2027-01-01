@@ -1,8 +1,7 @@
-//! The short lines that the list, the questions and the refusal print for what
-//! each repository waits for: one for each unit that would leave the
-//! sandbox, then one for each secret, then one for each write.
+//! The short lines that the list and the questions print for the secrets that
+//! each repository waits for.
 
-use multiverse::{AskedSecret, in_quotes, printable};
+use multiverse::{AskedSecret, printable};
 
 use super::waits::Waits;
 
@@ -17,11 +16,6 @@ pub(super) struct Entries {
     pub(super) lines: Vec<Vec<String>>,
     /// The number of secrets that mxv would read.
     pub(super) secrets: usize,
-    /// The number of secrets that units would receive without a line that says
-    /// where mxv reads them.
-    pub(super) receives: usize,
-    /// The number of writes.
-    pub(super) writes: usize,
 }
 
 impl Entries {
@@ -30,39 +24,13 @@ impl Entries {
     pub(super) fn of(waits: &[Waits]) -> Self {
         let mut entries = Self::default();
         for waits in waits {
-            let units = waits.asked_units();
-            let leaves = units.iter().filter(|unit| unit.outside);
-            let mut lines: Vec<String> = leaves
-                .map(|unit| {
-                    format!(
-                        "{} would run outside the sandbox, with everything your account can reach",
-                        unit.unit
-                    )
-                })
-                .collect();
+            let mut lines = Vec::new();
             for asked in waits.secrets() {
-                lines.push(line(asked, waits.reads_outside(asked)));
+                lines.push(line(asked));
                 entries.secrets = entries.secrets.saturating_add(1);
             }
             if waits.secrets().any(|asked| asked.consumer.task().is_some()) {
                 lines.push(EVERY_RUN.to_owned());
-            }
-            for unit in &units {
-                for name in waits.received(unit) {
-                    lines.push(format!("{} receives the secret {name}", unit.unit));
-                    entries.receives = entries.receives.saturating_add(1);
-                }
-            }
-            for unit in &units {
-                for write in &unit.writes {
-                    lines.push(format!(
-                        "{} writes {}, {}",
-                        unit.unit,
-                        in_quotes(&write.path),
-                        write.reason.words()
-                    ));
-                    entries.writes = entries.writes.saturating_add(1);
-                }
             }
             entries.lines.push(lines);
         }
@@ -70,24 +38,12 @@ impl Entries {
     }
 }
 
-/// Returns the unit or task that reads `asked` and the word `reads`, with a mark
-/// when it runs `outside` the sandbox.
-fn reads(asked: &AskedSecret, outside: bool) -> String {
-    let mark = if outside {
-        ", outside the sandbox,"
-    } else {
-        ""
-    };
-    format!("{}{mark} reads", asked.consumer)
-}
-
-/// Returns the line of `asked`, which names no value: its unit or task, whether
-/// that runs `outside` the sandbox, its variable and where the value comes from.
-/// The unit, the task and the variable are validated names.
-fn line(asked: &AskedSecret, outside: bool) -> String {
+/// Returns the line of `asked`, which names no value: its unit or task, its
+/// variable and where the value comes from.
+fn line(asked: &AskedSecret) -> String {
     format!(
-        "{} {} from {}",
-        reads(asked, outside),
+        "{} reads {} from {}",
+        asked.consumer,
         asked.variable,
         printable(&asked.source.granted_words())
     )

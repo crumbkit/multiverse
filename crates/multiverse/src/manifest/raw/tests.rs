@@ -255,7 +255,12 @@ fn the_top_level_keys_of_the_schema_are_the_ones_that_the_parser_reads() {
 #[test]
 fn the_schema_and_the_parser_refuse_an_unknown_key_in_each_table() {
     agrees(EVERY_TABLE, &parse(EVERY_TABLE));
-    assert_eq!(parse(EVERY_TABLE).unwrap().warnings, [""; 0]);
+    assert_eq!(
+        parse(EVERY_TABLE).unwrap().warnings,
+        [
+            "\"/repo/mxv.toml\":15: `[processes.web.permissions]` is ignored because mxv no longer sandboxes host processes"
+        ]
+    );
     let mut held = Vec::new();
     closed(&schema(), Some(&value(EVERY_TABLE)), "", &[], &mut held);
     let validator = jsonschema::validator_for(&schema()).unwrap();

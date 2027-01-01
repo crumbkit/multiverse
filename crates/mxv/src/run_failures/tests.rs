@@ -14,7 +14,7 @@ use multiverse::{
 use super::hints::{Missing, binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
-use super::{Asking, Lacking, RunFailure, TaskCall};
+use super::{RunFailure, TaskCall};
 use crate::failures::add::OWN_ADDRESS;
 use crate::failures::steps::Steps;
 
@@ -383,33 +383,6 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
         number: 4000,
         holders: Vec::new(),
     });
-    for (units, restart) in [
-        (vec![], false),
-        (vec![owned("web")], false),
-        (vec![owned("web")], true),
-    ] {
-        cases.push(RunFailure::PermissionsNotGranted {
-            workspace: owned("triage"),
-            asking: vec![Asking {
-                name: owned(text),
-                paths: vec![text.into()],
-                workspace: false,
-            }],
-            lacking: Box::new(Lacking {
-                lines: vec![owned(
-                    "web reads TOKEN from \"op://acme/web/token\" in 1password",
-                )],
-                asks: vec![owned("web, nothing granted before, asks to connect to db")],
-                secrets: vec![owned(
-                    "web reads TOKEN from \"op://acme/web/token\" in 1password",
-                )],
-            }),
-            declined: restart,
-            units,
-            restart,
-            now: false,
-        });
-    }
     cases
 }
 
@@ -819,19 +792,7 @@ fn calls_of(failure: &RunFailure) -> Vec<Call> {
 fn a_step_that_starts_units_again_keeps_the_now_of_the_caller() {
     for (restart, verb) in [(false, &["up"]), (true, &["restart"])] {
         let start = Call::new(verb).value("workspace", "drive").flag("now");
-        let units = [owned("web")];
-        let asks = RunFailure::not_granted(
-            "drive",
-            &[],
-            false,
-            super::Start {
-                units: &units,
-                restart,
-                now: true,
-            },
-        );
         let again = start.value("processes", "web");
-        assert!(calls_of(&asks).contains(&again), "{verb:?}: {asks:?}");
 
         let source = SecretSource::Reference {
             store: owned("1password"),

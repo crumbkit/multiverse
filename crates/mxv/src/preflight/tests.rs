@@ -59,7 +59,7 @@ fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
             "A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n",
             "In short:\n",
             "  aws: \"aws sts get-caller-identity --profile work\"\n",
-            "A yes runs 1 check outside the sandbox, with everything your account can reach.\n",
+            "A yes runs 1 check on this machine, with everything your account can reach.\n",
             "Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails? [y/N] ",
         )
     );

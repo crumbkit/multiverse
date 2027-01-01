@@ -1,6 +1,5 @@
-//! The last step of each plan: phase's plan of the apps, which a
-//! sandboxed app may use only its own checkout of, with the values of the
-//! apps' variables.
+//! The last step of each plan: phase's plan of the apps with the values of
+//! the apps' variables.
 
 use std::collections::BTreeMap;
 
@@ -20,26 +19,13 @@ pub(super) fn finish(
     notes: BTreeMap<String, Vec<ProcessNote>>,
     dependencies: needs::Plan,
 ) -> Result<Built, Unrunnable> {
-    let mut plan =
-        Plan::new(inputs.workspace.clone(), inputs.id.clone(), apps).map_err(|error| {
-            Unrunnable {
-                kind: UnrunnableKind::Plan,
-                unit: None,
-                message: format!("phase cannot run the manifest: {error}"),
-            }
-        })?;
-    // A sandboxed app may use only its own checkout of the workspace, and
-    // never the workspace manifest or `AGENTS.md`, which lie in the
-    // workspace's own directory.
-    if let Some((dir, manifest_file)) = inputs.workspace_dir {
-        plan = plan.with_workspace_dir(
-            dir.to_path_buf(),
-            vec![
-                dir.join(manifest_file),
-                dir.join(crate::record::AGENTS_FILE),
-            ],
-        );
-    }
+    let plan = Plan::new(inputs.workspace.clone(), inputs.id.clone(), apps).map_err(|error| {
+        Unrunnable {
+            kind: UnrunnableKind::Plan,
+            unit: None,
+            message: format!("phase cannot run the manifest: {error}"),
+        }
+    })?;
     Ok(Built {
         plan,
         environment,

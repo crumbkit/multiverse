@@ -104,9 +104,9 @@ pub use crate::manifest::{
     AWS_PROFILE, AwsField, BadCommand, Command, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
     FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
     MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestCopy,
-    ManifestError, ManifestFile, ManifestProblem, Mistake, MistakeKind, OtherUnit, Permissions,
-    Process, Ready, ReadyCheck, Secret, Selected, SharedDatabase, StarmapFound, Task, TaskName,
-    UnknownUnit, ignored_tables, mistakes,
+    ManifestError, ManifestFile, ManifestProblem, Mistake, MistakeKind, OtherUnit, Process, Ready,
+    ReadyCheck, Secret, Selected, SharedDatabase, StarmapFound, Task, TaskName, UnknownUnit,
+    ignored_tables, mistakes,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{
@@ -148,13 +148,12 @@ pub use crate::record::{
 pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
-    Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, Beside, BuildEnd,
-    BuildStop, BuildsPassed, CommandEnd, DownOutcome, DownResult, Exec, ExecEnd, ExecTarget,
-    ExitReason, FailedStart, Footprint, GrantRepository, Granting, Kind, LogOutput, MiseListing,
-    MiseTaskName, Needed, Outside, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState,
-    ProcessStatus, Routine, Runs, STOP_GRACE, SecretAsk, SecretAsks, Starting, StillNeeded,
-    TaskEnd, TaskServices, TaskStart, Toucher, Unapproved, Unstoppable, UpOutcome, Waited,
-    WorkspaceLock, WriteReason, phase_state,
+    Admission, AgentMarker, Asked, BeforeBuilds, Beside, BuildEnd, BuildStop, BuildsPassed,
+    CommandEnd, DownOutcome, DownResult, Exec, ExecEnd, ExecTarget, ExitReason, FailedStart,
+    Footprint, GrantRepository, Kind, LogOutput, MiseListing, MiseTaskName, Needed, Place,
+    PreparedTask, ProcessNote, ProcessState, ProcessStatus, Runs, STOP_GRACE, SecretAsk,
+    SecretAsks, Starting, StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher, Unapproved,
+    Unstoppable, UpOutcome, Waited, WorkspaceLock, phase_state,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
 pub use crate::service::native::mysql::server::{

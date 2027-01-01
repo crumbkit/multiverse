@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use phase::{Cancel, VariableName};
 
-use super::{BuildsPassed, SecretAsk};
+use super::BuildsPassed;
 use crate::name::WorkspaceName;
 use crate::phase_plan::Unrunnable;
 use crate::phase_plan::secrets::{AskedSecret, SecretFailure};
-use crate::runs::{PermissionAsk, ProcessStatus};
+use crate::runs::ProcessStatus;
 
 /// What [`Admission::admit`] asks for: one place for all of a command's
 /// builds.
@@ -116,8 +116,7 @@ pub trait Admission {
     fn admit(&mut self, asked: &Asked<'_>) -> Box<dyn Place>;
 
     /// Returns where the output of one build is copied. A build always
-    /// writes to a pipe that this library copies from, so a stream that is
-    /// a terminal never reaches a sandboxed build.
+    /// writes to a pipe that this library copies from.
     fn output(&self) -> Box<dyn Write + Send>;
 
     /// Tells the person what `told` holds, before the command waits for it or
@@ -154,15 +153,6 @@ pub enum BuildEnd<'lock> {
     UnknownProcess(String),
     /// phase cannot run the manifest.
     Unrunnable(Unrunnable),
-    /// A selected host unit is new or asks for more than the grant of its
-    /// repository, so nothing was built, stopped or started.
-    NotGranted {
-        /// What the units ask for, one ask for each repository, at least one.
-        permissions: Vec<PermissionAsk>,
-        /// The secrets of the selected units that no person granted either,
-        /// by repository, or none when they cannot be compared.
-        secrets: Vec<SecretAsk>,
-    },
     /// Every unit that the command names lacks a secret or depends on a unit
     /// that does, so nothing was built, stopped or started.
     Refused {

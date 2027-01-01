@@ -12,8 +12,6 @@
 #[path = "support/driver.rs"]
 #[expect(dead_code, reason = "the driver also serves the tests of other verbs")]
 mod driver;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/terminal.rs"]

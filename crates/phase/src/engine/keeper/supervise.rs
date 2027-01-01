@@ -11,7 +11,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::os::unix::process::CommandExt as _;
-use std::process::{ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -19,7 +19,6 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::clock::{deadline_in, now, wall_now};
 use crate::engine::keeper::logfile::Diagnostics;
 use crate::engine::keeper::recorder::Recorder;
-use crate::engine::keeper::sandbox::{app_command, sandbox_environment};
 use crate::engine::keeper::spec::{
     Handshake, KeeperSpec, StartedApp, keeper_group, write_end, write_handshake,
 };
@@ -279,16 +278,21 @@ impl Supervisor<'_> {
     /// The app receives only the inherited variables and either `fresh` or
     /// the environment resolved first, which the keeper holds as its own.
     fn start(&self, fresh: Option<&dyn AppliedEnvironment>) -> Result<App, String> {
-        let program = self
+        let (program, arguments) = self
             .spec
             .run
-            .first()
+            .split_first()
             .ok_or_else(|| "the specification's command is empty".to_owned())?;
         let unopened = |error: std::io::Error| format!("the log cannot be shared: {error}");
         let stdout = self.log.try_clone().map_err(unopened)?;
         let stderr = self.log.try_clone().map_err(unopened)?;
-        let mut command = app_command(self.spec)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "no limit: the app runs until it exits or its keeper stops it, and crates/phase/src/engine/keeper/supervise.rs starts the keeper's app process (PROC-1)"
+        )]
+        let mut command = Command::new(program);
         command
+            .args(arguments)
             .current_dir(&self.spec.cwd)
             .stdin(Stdio::null())
             .stdout(stdout)
@@ -302,7 +306,6 @@ impl Supervisor<'_> {
                 .environment
                 .apply_named(&self.spec.resolved, &mut command),
         }
-        sandbox_environment(self.spec, &mut command);
         #[expect(
             clippy::disallowed_methods,
             reason = "no limit: the app runs until it exits or its keeper stops it, and crates/phase/src/engine/keeper/supervise.rs starts the keeper's app process (PROC-1)"

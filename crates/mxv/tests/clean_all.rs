@@ -12,8 +12,6 @@
 
 #[path = "clean_all/expire.rs"]
 mod expire;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "clean_all/matches_its_run.rs"]
 mod matches_its_run;
 #[path = "support/git.rs"]
@@ -213,7 +211,6 @@ impl Setup {
     /// code and the JSON document. Before `mxv up` it grants what the
     /// units ask for, as a person at a terminal would.
     fn json(&self, args: &[&str]) -> (i32, Value) {
-        grants::before(&self.root().join("state/mxv"), args);
         let output = self
             .command(args)
             .args(["--json", "--full"])

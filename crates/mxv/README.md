@@ -625,10 +625,7 @@ explain the others:
 | `processes.<name>.depends_on` | Units that start, and are ready, before this one. Units that do not depend on each other start together, so a process that needs a migration, or shares a file with another unit at start, must list that unit. A cycle fails. In a workspace with several checkouts it may name a unit of another checkout as `<checkout>/<unit>`, as [Manifests of several checkouts](#manifests-of-several-checkouts) describes. |
 | `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. A unit that does not list it in `depends_on` can start before it has finished. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table, and no key changes that limit. When it runs longer, `mxv up` stops it and fails with `mxv::process::not_ready`, so a longer job cannot be a oneshot. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. When another unit fails, `mxv up` stops a oneshot that still runs, so a migration must also survive a run that was cut off, and complete on the next one. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
 | `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. [Tasks](#tasks) says what it does for a task. |
-| `processes.<name>.permissions` | Runs the process under phase's sandbox, with the grants of `write`, `listen` and `connect`. An empty table runs it sandboxed with no grants, and a process without the table runs unsandboxed. [Sandboxed processes](#sandboxed-processes) describes it. |
-| `processes.<name>.permissions.write` | Paths that the process may write: `$STATE`, the process's own state directory, or a path relative to the repository root without `..`, such as `target`. An absolute path, a path with `..`, the root itself, a path inside `.git` in any case, and any other `$` name fail with `mxv::manifest::invalid` and the path's line. |
-| `processes.<name>.permissions.listen` | Ports that the process may listen on. Each is its `listen` port or a port it receives, and a process with a `listen` port must name it here. A port that another process listens on fails with `mxv::manifest::invalid` and its line. |
-| `processes.<name>.permissions.connect` | Units that the process may connect to. Each must be a unit that the process depends on through `depends_on`, and a unit of another checkout is written as `<checkout>/<unit>` in both. |
+| `processes.<name>.permissions` | Deprecated and ignored because mxv no longer sandboxes host processes; declaring it parses with a warning. |
 | `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. `mxv archive --yes` keeps these directories, except browser-test output. |
 | `clone_on_new` | Globs of more ignored directories that `mxv new` clones from this repository, such as `["web/.venv/"]`, under the same rule. |
 
@@ -707,14 +704,12 @@ neither counts nor limits such a build. An mxv from before this key refuses the
 whole manifest with `mxv::manifest::unknown_key`, so add it only once everyone
 who works in the repository has a version that knows it.
 
-A build runs in its process's directory, with its process's variables and
-sandbox, and with the thread counts that deadband gives it in
+A build runs in its process's directory, with its process's variables,
+and with the thread counts that deadband gives it in
 `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `RUST_TEST_THREADS`,
 `CMAKE_BUILD_PARALLEL_LEVEL` and `MAKEFLAGS`. It also gets `MISE_JOBS=1`, so a
 `mise run` cannot run tasks in parallel in one place. A variable that the
-process declares keeps its declared value. A sandboxed process's build has only
-that process's grants, so it needs `write = ["target"]` to write `target`, and
-it cannot download crates. A build reads no input. It writes to a pipe that
+process declares keeps its declared value. A build reads no input. It writes to a pipe that
 mxv copies to standard error, so `--json` still prints one document on standard
 output, and a build never holds the terminal. A build runs in a process group
 of its own, and mxv stops a process that the build left in that group when the
@@ -734,7 +729,7 @@ anything, so running units keep running:
 | Code | What happened |
 | --- | --- |
 | `mxv::build::failed` | A build ended with a status other than 0. The later builds did not run. |
-| `mxv::build::unstartable` | A build could not start, such as a program that does not exist. A sandboxed build that exits with 78, the status of the sandbox's launcher, counts as this. |
+| `mxv::build::unstartable` | A build could not start, such as a program that does not exist. |
 | `mxv::build::timed_out` | The command's builds were still running one hour after their place was granted, or after the first of them started when no build needs a place, so phase ended the running build's process group with `TERM` and then `KILL`. |
 
 Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
@@ -1225,85 +1220,24 @@ its run record and the logs of host processes under
 `$XDG_STATE_HOME/mxv/phase`. A host process's log is
 `$XDG_STATE_HOME/mxv/phase/logs/<id>/<unit>.main.log`.
 
-#### Sandboxed processes
+#### Secret approvals
 
-A process whose manifest has a `permissions` table runs under phase's
-sandbox, which is Seatbelt on macOS. A process without the table runs
-unsandboxed, as every process did before. The sandbox lets a process read
-the system's directories, the toolchains on `PATH` and its checkout, and
-write its own state and temporary directories. `permissions` adds:
+Host processes run directly as the current user without an OS sandbox. Any
+`[processes.<name>.permissions]` table in `mxv.toml` is accepted with a
+deprecation warning and ignored.
 
-- `write`: the directories that the process may write, relative to the
-  repository root, such as `target`. phase creates a missing directory
-  when it starts the process. `$STATE` names the process's own state
-  directory, which it may always write. The checkout's `.git` stays
-  read-only, so a path inside it fails. A path that a symbolic link leads to
-  another place also fails at `mxv up`, `mxv restart` and `mxv exec`, so
-  name the real path when you link `target` or `node_modules` on purpose. A
-  link in the path of the checkout itself does not matter.
-- `listen`: the ports that the process may listen on, on the loopback
-  address. A process with a `listen` port must name it here, and the
-  manifest fails without it. A port that another process listens on fails, so
-  a process cannot take a dependency's port.
-- `connect`: the units that the process may connect to
-  over the loopback address.
+mxv asks a person at a terminal before reading any secret reference declared
+for a unit or a task. At a terminal, `mxv up`, `mxv restart` and `mxv run` name
+each unapproved secret reference and ask once. `d` prints every detail and asks
+again. The question names each repository with something new on its own. A yes
+covers every workspace that contains the repository, whatever else the
+workspace contains and whatever folder the checkout has, and mxv records only
+what the question named, in `$XDG_STATE_HOME/mxv/phase/grants/`. Without a
+terminal, with `--no-input` or for a coding agent, unapproved secrets fail with
+`mxv::secret::not_granted`. No flag approves a grant.
 
-phase's sandbox opens the ports that the units of `connect` serve, and no
-other: the `listen` port of a process and the ports that a sandboxed
-process's `permissions.listen` names. A port that a unit only receives through `ports` or an `env`
-placeholder stays closed unless the unit that serves it is in `connect`. A
-unit of `connect` must be one of the process's `depends_on`, and the
-manifest fails with `mxv::manifest::invalid` and a hint to add it to
-`depends_on` otherwise. A sandboxed process cannot reach a unit of its
-`depends_on` that `connect` leaves out, so a process that talks to a
-dependency must name it in `connect`. A sandboxed process cannot reach any
-host off the machine until phase runs its allowlist proxy, so a name in
-`connect` that is not a unit of the manifest fails. `permissions` has no
-`secrets` key, and that key fails with `mxv::manifest::unknown_key`.
-
-A write grant is only as safe as whatever later runs the directory's
-contents outside the sandbox. For example, a sandboxed process that may
-write `target` can leave a build script there, and an unsandboxed
-`cargo build` then runs it.
-
-A change to a process's `permissions` takes effect at the next `mxv up`.
-`up` restarts a running host process whose manifest gained or lost its
-`permissions` table or changed its grants, as
-[The environment of a host process](#the-environment-of-a-host-process)
-describes for any change to a host
-process's part of the plan.
-
-mxv asks a person before a unit gets access that leaves its workspace: before
-it runs outside the sandbox, reads a secret, or writes to anything but a build
-folder. Everything else is routine and needs no yes: running in the sandbox,
-`$STATE`, the unit's own `listen` ports, the units and services in `connect`,
-and writes to build folders.
-
-A build folder is a folder named `target`, `node_modules`, `dist`, `build` or
-`.cache`, or a path inside one, that the repository's own ignore rules cover. A
-folder that holds a tracked file, a path through a symbolic link, a path in a
-submodule and a path with a `.git` part are not build folders. The
-`disposable` globs of a manifest add none.
-
-Routine is not harmless. A sandboxed process can leave a program in `target`
-or `node_modules`, and a `cargo build` or a script that you run outside the
-sandbox then runs it with your rights. Code that you do not trust at all needs
-more than this sandbox.
-
-At a terminal, `mxv up` and `mxv restart` name what leaves the workspace and
-ask once. `d` prints every detail and asks again. The question names each
-repository with something new on its own. A yes covers every workspace that
-contains the repository, whatever else the workspace contains and whatever folder
-the checkout has, and mxv records only what the question named, in
-`$XDG_STATE_HOME/mxv/phase/grants/`. Without a terminal, with `--no-input` or
-for a coding agent, they fail with `mxv::permissions::not_granted` and start
-nothing. No flag approves a grant. `mxv grant --list --verbose` shows the
-routine access too.
-
-`mxv exec` asks no question, and refuses with the same code when the access of
-its unit needs a yes that nobody gave. When another mxv command holds the
-grant for more than 5 seconds after a yes, the command fails with
-`mxv::grants::busy` and starts nothing.
+When another mxv command holds the grant file's lock for more than 5 seconds
+after a yes, the command fails with `mxv::grants::busy` and starts nothing.
 
 An approval belongs to a name in a repository, whichever command has that name:
 
@@ -1311,8 +1245,8 @@ An approval belongs to a name in a repository, whichever command has that name:
   repository, whatever other repositories the workspace contains.
 - A unit or a task of the workspace manifest belongs to the repository whose
   checkout holds its `cwd`, or its `dir`. When you give it the name of an approved
-  unit of that repository, it receives the approval of that unit, its secrets
-  too, although its command is another one.
+  unit of that repository, it receives the approval of that unit, although its
+  command is another one.
 - One whose directory is in no checkout belongs to the workspace alone, and a yes
   covers that workspace only. So does each one of a workspace manifest that is a
   link, in a workspace with several checkouts.
@@ -1330,84 +1264,38 @@ that you revoked counts again when another old file names the repository,
 whether that file is of one checkout or of several. Run `mxv revoke` again for
 each repository that you revoked with one of those versions.
 
-`mxv grant --list` prints every repository that a live workspace's units
-wait on, once, with its workspaces, the access that each unit needs a yes for and
-the secrets that each task lists, and writes nothing. It gives the number of the
-routine permissions, and `--verbose` prints every detail of each repository, also
-of one that waits for nothing. In JSON, `routine` holds the routine permissions. A JSON row
-of a secret has the field `unit`, or `task` with the folder of its `checkout`,
-which is null for the workspace manifest of several checkouts. It names each workspace that it could not
-check, such as one whose manifest it cannot read, and each repository whose
-secret grant file it cannot read, and then does
-not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
-person at a terminal one question that lists them all, and a yes writes
-each repository's grants with exactly what the question named. A question that
-does not fit the terminal prints every detail first and ends with numbers. A secret is marked
-`outside the sandbox` when any unit that its approval covers runs there: in a
-manifest that the command read, by the permissions of the question, or by an
-earlier grant. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
-up` and `mxv restart` fail and name each repository that they granted and each
-that is left, and say whether all of the one where they stopped is left, or its
-secrets alone. `mxv grant --list` shows what is left. A
-repository that the question did not list, or a unit that asks for more
-afterwards, asks again at `mxv up`. Without a terminal, or when a coding
-agent runs it, it fails with `mxv::permissions::not_granted`, or with
-`mxv::secret::not_granted` when only secrets wait, names the
-repositories and writes nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
-grant of each repository of the workspace, and the workspace's own, after a question that
-`--yes` answers. It reaches every workspace that contains one of the repositories.
-An approval of mxv 0.27 or earlier can stand in one file with those of other
-repositories. `mxv revoke` removes that file whole, so another repository can lose
-its approval too, and then asks once more. When mxv cannot open or remove a file,
-it goes on with the other repositories, and then fails and names each such file, the
-repositories whose revoke is finished, and those that may still have an approval.
-It asks nothing when there is no grant to remove; units
-that run keep running, and the next `mxv up` asks again, except for routine
-access, which needs no yes.
+`mxv grant --list` prints every repository that a live workspace's units or
+tasks wait on for secret approvals, once, with its workspaces and each
+unapproved secret, and writes nothing. `--verbose` prints every detail of each
+repository. A JSON row of a secret has the field `unit`, or `task` with the
+folder of its `checkout`, which is null for the workspace manifest of several
+checkouts. It names each workspace that it could not check, such as one whose
+manifest it cannot read, and each repository whose secret grant file it cannot
+read, and then does not say that nothing waits. `mxv grant --all`, or
+`mxv grant` with workspace names, asks a person at a terminal one question that
+lists them all, and a yes writes each repository's secret grants with exactly
+what the question named. A question that does not fit the terminal prints every
+detail first and ends with numbers. When mxv cannot write one of the grants
+after a yes, `mxv grant`, `mxv up` and `mxv restart` fail and name each
+repository that they granted and each that is left. `mxv grant --list` shows
+what is left. A repository that the question did not list, or a unit that asks
+for a new secret afterwards, asks again at `mxv up`. Without a terminal, or
+when a coding agent runs it, it fails with `mxv::secret::not_granted`, names
+the repositories and writes nothing. `mxv revoke WORKSPACE` removes the secret
+grant of each repository of the workspace, and the workspace's own, after a
+question that `--yes` answers. It reaches every workspace that contains one of
+the repositories. An approval of mxv 0.27 or earlier can stand in one file
+with those of other repositories. `mxv revoke` removes that file whole, so
+another repository can lose its approval too, and then asks once more. When mxv
+cannot open or remove a file, it goes on with the other repositories, and then
+fails and names each such file, the repositories whose revoke is finished, and
+those that may still have an approval. It asks nothing when there is no grant
+to remove; units that run keep running, and the next `mxv up` asks again for
+any unapproved secret.
 
-This manifest runs four sandboxed processes:
-
-```toml
-ports = ["auth", "api", "web"]
-
-[processes.auth]
-argv = ["cargo", "run", "--bin", "auth"]
-ports = { PORT = "auth" }
-listen = "auth"
-permissions = { write = ["target"], listen = ["auth"] }
-
-[processes.server]
-argv = ["cargo", "run", "--bin", "server"]
-ports = { PORT = "api", AUTH_PORT = "auth" }
-listen = "api"
-depends_on = ["auth"]
-permissions = { write = ["target"], listen = ["api"], connect = ["auth"] }
-
-[processes.worker]
-argv = ["cargo", "run", "--bin", "worker"]
-ports = { API_PORT = "api" }
-ready = { log = "^worker ready" }
-depends_on = ["server"]
-permissions = { write = ["target"], connect = ["server"] }
-
-[processes.web]
-argv = ["pnpm", "run", "dev"]
-cwd = "web"
-ports = { PORT = "web", API_PORT = "api", AUTH_PORT = "auth" }
-listen = "web"
-depends_on = ["server", "auth"]
-permissions = { write = ["web/node_modules/.vite"], listen = ["web"], connect = ["server", "auth"] }
-```
-
-The `sandbox` column of `up`, `down`, `restart` and `status`, which the text
-of all but `down` prints only with `--long`, shows how
-phase runs each host process: `seatbelt (partial: <reason>)` on macOS, or
-`unsandboxed (<reason>)`, such as `unsandboxed (its app declares no
-permissions)`. On macOS the reason is that the sandbox cannot limit the
-process's listening ports to the loopback interface. Seatbelt limits which
-ports a process may listen on but not which addresses, so the process can
-listen on each of its ports on every address of the machine. A process that
-phase started is shown as its run record recorded it.
+The `sandbox` field in the JSON of `up`, `down`, `restart` and `status` is
+retained as `null` for schema compatibility because mxv no longer sandboxes
+host processes.
 
 #### The environment of a host process
 
@@ -1712,14 +1600,12 @@ bind and a generated variable are unavailable.
 
 mxv reads a 1Password reference or a source table's credential for a unit
 only after a person granted it. When a person runs `up` or `restart` at a
-terminal, its one question names each unit, variable, store and reference, and
-says when the unit runs outside the sandbox. `d` also prints the file that chose
+terminal, its one question names each unit, variable, store and reference. `d` also prints the file that chose
 the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
 table, the manifest that holds it, and says when the unit starts without the
-secret. A no grants neither
-the permissions nor the secrets. When only secrets wait, a no leaves out the
-units that need them, and the others start. `mxv grant` asks about the secrets
+secret. A no grants no secret, leaves out the
+units that need them, and starts the others. `mxv grant` asks about the secrets
 of many workspaces at once, and `mxv grant --list` lists them. A
 source table's line names what mxv reads, such as
 "your GitHub login for github.com, through `gh auth token`". A yes records
@@ -1831,8 +1717,8 @@ unit with an ungranted reference fails as `not_granted`.
 
 The values never enter phase's plan, the run record, the logs or the
 document that `up` prints. The plan names each secret variable as
-optional, and a sandboxed process's `permissions.secrets` names each one,
-so phase delivers it as it delivers other secrets. A changed value alone
+optional, so phase delivers it through its environment source without
+writing it to the plan. A changed value alone
 does not restart a running process; `mxv restart` starts it with the value
 that it reads then. A build and a command of `mxv exec` receive no secret
 variable, and a task receives only those that it lists, as [Tasks](#tasks) says.
@@ -1917,9 +1803,8 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   `ready` is true for a running process once its readiness check has
   passed since it last started, or once a process without one has outlasted
   its start grace, and false while it runs and has not, such as after its
-  keeper restarted it. `sandbox` says whether phase runs a
-  host process under its sandbox, as
-  [Sandboxed processes](#sandboxed-processes) describes.
+  keeper restarted it. `sandbox` is always `null` (retained for schema
+  compatibility).
 
   The text of `mxv status` prints three columns, and `mxv up` and
   `mxv restart` print the same table:
@@ -1961,9 +1846,9 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   endpoint has no `url`, because its URL holds the password. Each field is
   null until the first `mxv up` gave the workspace its ports.
 - `mxv up` prints an `info:` line under a running host process
-  that it restarted because its part of the plan or a value it uses changed, as [Sandboxed
-  processes](#sandboxed-processes) describes. The JSON holds these lines
-  in each row's `notes`.
+  that it restarted because its part of the plan or a value it uses changed, as
+  [The environment of a host process](#the-environment-of-a-host-process)
+  describes. The JSON holds these lines in each row's `notes`.
 - `mxv status`, `mxv down` and `mxv logs` still work when `mxv.toml`
   cannot be read, because they use the record that mxv keeps of the
   units it started. mxv takes a unit out of that record when it stops
@@ -2020,8 +1905,8 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   - A Ctrl-C at a terminal reaches a command with no UNIT directly, and mxv
     waits for it to end.
   - When none of mxv's standard input, output and error is a terminal and
-    mxv has no controlling terminal, as under an agent or a CI job, an
-    unsandboxed command runs in a process group of its own, with a UNIT or
+    mxv has no controlling terminal, as under an agent or a CI job, the
+    command runs in a process group of its own, with a UNIT or
     without. `SIGINT`, `SIGHUP`, `SIGQUIT` and `SIGTERM` to mxv, sent to mxv
     alone or to its process group, stop it, and
     when it ends mxv sends `SIGKILL` to what is left of its group, with no
@@ -2040,15 +1925,8 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
     them.
   - A program that cannot start fails with `mxv::exec::unstartable`.
   - A host process's command runs in the process's directory, with the
-    variables that the process receives, under its sandbox. It is not one
+    variables that the process receives. It is not one
     of the workspace's processes, so `mxv down` does not stop it.
-  - A sandboxed command runs in a session of its own and cannot have the
-    terminal. mxv refuses it with `mxv::exec::sandboxed_terminal` while
-    its standard input, output or error is a terminal. On Ctrl-C, and when
-    the terminal closes, mxv stops the command's process group. When the
-    command ends, mxv sends `SIGKILL` to what is left of that group and writes
-    the same line, so its background processes end with it too. It exits
-    with 78 when its sandbox cannot be applied.
   - When something sends `SIGTERM` to mxv alone, mxv stops the command,
     of any kind, waits for it to end, and then ends as `SIGTERM` ends it,
     which a shell reports as 143.
@@ -2430,17 +2308,8 @@ as `mxv-redis` without a `redis` service, fails with `mxv::process::not_found`.
 `mxv down` takes a service unit, such as `mxv down mxv-postgres`, and refuses a
 `[service.<name>]` key, such as `db`, with `mxv::process::not_found`. `mxv
 restart` refuses both kinds of name. `mxv down` with no name stops the services
-with every unit.
-
-#### Services and the sandbox
-
-`needs` makes the process depend on each backend it uses and on
-`mxv-provision`, so a process never lists them in `depends_on`. A process
-with `permissions` runs under phase's sandbox, which lets it connect only
-to the apps in its `connect` list. mxv adds the backend of each service in
-`needs` to that list, so a sandboxed process reaches its services with no
-further grant. The manifest cannot name `mxv-aws` in
-`connect` itself, because `connect` names units of the manifest.
+with every unit. `needs` makes the process depend on each backend it uses and on
+`mxv-provision`, so a process never lists them in `depends_on`.
 
 ### Local PostgreSQL
 
@@ -3284,7 +3153,7 @@ a person approved that exact command line together with the table's
 `sign_in`. When a person runs it at a terminal, `mxv preflight` lists each
 secret whose check and `sign_in` are not yet approved together. It then repeats
 each secret and its check in short, gives the number of the checks that a yes
-runs, says that they run outside the sandbox, and asks `[y/N]`. A yes adds a line of the
+runs, says that they run on this machine with everything your account can reach, and asks `[y/N]`. A yes adds a line of the
 scope, the secret's name, the check's words and the `sign_in` to
 `$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
 approval covers every workspace of the same repositories that declares the
@@ -3363,10 +3232,8 @@ and `show` and `new` put it in the row's `warnings`. phase's own tables,
 [Needs and provides](#needs-and-provides) describes, and a table close to
 one of their names, such as `[need.db]`, gets the same warning. mxv reads
 `[service.*]` as its own services. phase's `[process.*]` gets a warning that mxv runs only
-`[processes.*]`. A top-level `[permissions]` table would sandbox nothing,
-because mxv sandboxes each process on its own, so it fails with
-`mxv::manifest::invalid` and a hint to move its keys to
-`[processes.<name>.permissions]`. `up` also warns when the manifest declares
+`[processes.*]`. A top-level `[permissions]` table fails with
+`mxv::manifest::invalid`. `up` also warns when the manifest declares
 no units and no services, and starts nothing.
 
 A workspace manifest that is a symbolic link leading nowhere cannot be
@@ -3446,10 +3313,6 @@ AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential"
 - `mxv status` lists each deployed provider in the summary's `deployed`,
   with its `folder`, `repo`, `url` and each consumer entry's `url` or
   `secret` reference. It never holds a secret's value.
-- A sandboxed process can reach no host off the machine until phase's
-  allowlist proxy exists, so `up` starts a sandboxed process that binds a
-  deployed provider with a `warning:` line that names the process and the
-  host, and its calls to the host fail.
 
 mxv reads the tables each time it reads the manifest and stores nothing of
 them. A process that runs keeps the values it started with until
@@ -3484,26 +3347,17 @@ reports `merged`, with every file it read in `manifest_paths`.
   depend on the checkouts' prefixed names and use their prefixed ports.
   Its paths, such as a process's `cwd` or a `disposable` glob, are
   relative to the workspace directory, so a process that runs in the
-  checkout `api` has `cwd = "api"`. A write path of a process's
-  `permissions` is relative to the workspace directory too, and it must
-  lie inside the checkout that the process runs in, so that process
-  writes `api/target`. A write path that lies in no checkout, or that
-  names a whole checkout, such as `api`, fails with
-  `mxv::manifest::invalid` and its line. A process's `starmap` file is
+  checkout `api` has `cwd = "api"`. A process's `starmap` file is
   relative to the workspace directory as well and must lie inside one of
   the checkouts, such as `api/starmap.toml`, and one that lies in none
   fails with `mxv::manifest::invalid` and its line. The merged manifest
   that the library returns holds each `starmap` file as an absolute path.
-- The `listen` ports and `connect` units of a checkout's `permissions`
-  follow the new names too, and its write paths stay relative to its own
-  checkout.
-- A checkout's `depends_on` and `permissions.connect` may name a unit of
+- A checkout's `depends_on` may name a unit of
   another checkout of the workspace as `<checkout>/<unit>`, where the
   checkout is its folder, such as `depends_on = ["auth/api"]`. The process
-  starts after that unit is ready, and `connect` lets a sandboxed process
-  reach it. A folder that the workspace manifest marks as deployed adds
-  neither. The merged manifest holds the unit's prefixed name, such as
-  `auth-api`. A name with a `/` that is not two valid names fails with
+  starts after that unit is ready. A folder that the workspace manifest marks
+  as deployed adds nothing. The merged manifest holds the unit's prefixed name,
+  such as `auth-api`. A name with a `/` that is not two valid names fails with
   `mxv::manifest::invalid` and its line, and so does a unit that the other
   checkout does not declare, and a cycle of `depends_on` across checkouts.
   A folder that the workspace has no checkout of, and that the workspace
@@ -3513,12 +3367,9 @@ reports `merged`, with every file it read in `manifest_paths`.
   with one checkout refuses every such name the same way. The folder
   comes from the file, so a checkout added under another folder with
   `--as` does not meet the name, and a checkout that `--as` gives that
-  folder receives the order and the grant.
+  folder receives the order.
 - A provided bind to a unit of another checkout gives a process no start
-  order and no grant. A sandboxed process whose starmap file binds a unit
-  of another checkout that its `connect` omits starts with a note that says
-  its calls there fail, and names the `depends_on` and
-  `permissions.connect` entry that fixes it.
+  order.
 - A postgres service takes the prefix, so the service `db` of the
   checkout `api` has the database `api-db`, and each `needs` entry of that
   file that names it becomes `api-db`; two apps that each declare

@@ -24,10 +24,6 @@ fn each_kind_of_work_is_cancelled_by_its_own_signals() {
         (Kind::Grouped, SIGHUP, true),
         (Kind::Grouped, SIGQUIT, true),
         (Kind::Grouped, SIGTERM, true),
-        (Kind::SandboxedCommand, SIGINT, true),
-        (Kind::SandboxedCommand, SIGHUP, true),
-        (Kind::SandboxedCommand, SIGQUIT, true),
-        (Kind::SandboxedCommand, SIGTERM, true),
         (Kind::Follow, SIGINT, true),
         (Kind::Follow, SIGHUP, true),
         (Kind::Follow, SIGQUIT, true),
@@ -44,10 +40,6 @@ fn a_task_or_a_command_in_a_process_group_of_its_own_is_grouped_work() {
     assert_eq!(Kind::Command.in_own_group(true), Kind::Grouped);
     assert_eq!(Kind::Task.in_own_group(false), Kind::Task);
     assert_eq!(Kind::Command.in_own_group(false), Kind::Command);
-    assert_eq!(
-        Kind::SandboxedCommand.in_own_group(true),
-        Kind::SandboxedCommand
-    );
     assert_eq!(Kind::Build.in_own_group(true), Kind::Build);
 }
 

@@ -19,16 +19,15 @@ use super::{
 };
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
-use crate::phase_plan::{Built, CallerEnvironment, Inputs, MAIN, ProxyUrls, build, permissions};
+use crate::phase_plan::{Built, CallerEnvironment, Inputs, MAIN, ProxyUrls, build};
 use crate::runs::ProcessNote;
 use crate::testing::write;
 
-/// The manifest of one checkout: `dispatcher` reads its `starmap.toml`,
-/// runs in the sandbox and depends on nothing.
+/// The manifest of one checkout: `dispatcher` reads its `starmap.toml`
+/// and depends on nothing.
 const MANIFEST: &str = r#"
 [processes.dispatcher]
 argv = ["dispatcher"]
-permissions = { write = ["$STATE"] }
 
 [processes.web]
 argv = ["web"]
@@ -295,31 +294,6 @@ fn the_plan_names_each_secret_and_generated_variable_as_optional_and_gives_it_no
     );
     assert!(!manifest_values.contains_key("CLIENT_SECRET"));
     assert!(!manifest_values.contains_key("SIGNING_KEY"));
-}
-
-#[test]
-fn a_sandboxed_process_names_each_secret_variable_in_its_permissions() {
-    let built = plan(&dispatcher_spec());
-
-    let app = built
-        .plan
-        .apps()
-        .iter()
-        .find(|app| app.name.as_str() == "dispatcher")
-        .unwrap();
-    let secrets = &app.permissions.as_ref().unwrap().secrets;
-    assert!(secrets.contains("CLIENT_SECRET"));
-    assert!(secrets.contains("SIGNING_KEY"));
-    let requested = with_inputs(&dispatcher_spec(), |inputs| {
-        permissions(inputs, &["dispatcher".parse().unwrap()]).unwrap()
-    });
-    let grant = requested
-        .get(&AppName::try_from("dispatcher".to_owned()).unwrap())
-        .unwrap();
-    let phase::Grant::Sandboxed(granted) = grant else {
-        panic!("the dispatcher runs in the sandbox");
-    };
-    assert!(granted.secrets.contains("CLIENT_SECRET"));
 }
 
 #[test]
@@ -962,20 +936,20 @@ fn compared(built: &Built, name: &str) -> BTreeMap<String, String> {
     values
 }
 
-/// Returns the plan of [`MANIFEST`] whose dispatcher runs without a sandbox
-/// and sets `NOTE`, when its starmap file holds `spec`.
-fn unsandboxed(spec: &str) -> Built {
+/// Returns the plan of [`MANIFEST`] whose dispatcher sets `NOTE`, when its
+/// starmap file holds `spec`.
+fn dispatcher_with_note(spec: &str) -> Built {
     let dir = checkout_with(spec);
     let text = MANIFEST.replace(
-        "permissions = { write = [\"$STATE\"] }",
-        "env = { NOTE = \"set by the manifest\" }",
+        "argv = [\"dispatcher\"]",
+        "argv = [\"dispatcher\"]\nenv = { NOTE = \"set by the manifest\" }",
     );
     let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = id();
     let ports = BTreeMap::new();
     let caller = CallerEnvironment::default();
-    let built = build(&inputs(
+    build(&inputs(
         &manifest,
         dir.path(),
         &workspace,
@@ -983,16 +957,12 @@ fn unsandboxed(spec: &str) -> Built {
         &ports,
         &caller,
     ))
-    .unwrap();
-    let app = AppName::try_from("dispatcher".to_owned()).unwrap();
-    // phase cannot tell which of its variables are secrets.
-    assert!(built.plan.app(&app).unwrap().permissions.is_none());
-    built
+    .unwrap()
 }
 
 #[test]
-fn a_secret_of_an_unsandboxed_host_unit_never_enters_compared() {
-    let built = unsandboxed(&dispatcher_spec());
+fn a_secret_of_a_host_unit_never_enters_compared() {
+    let built = dispatcher_with_note(&dispatcher_spec());
 
     let compared = compared(&built, "dispatcher");
 
@@ -1000,8 +970,8 @@ fn a_secret_of_an_unsandboxed_host_unit_never_enters_compared() {
 }
 
 #[test]
-fn a_generated_variable_of_an_unsandboxed_host_unit_never_enters_compared() {
-    let built = unsandboxed(&variable(
+fn a_generated_variable_of_a_host_unit_never_enters_compared() {
+    let built = dispatcher_with_note(&variable(
         "SIGNING_KEY",
         "source = \"generated\"",
         "\"required\"",
@@ -1047,7 +1017,7 @@ needs = ["db"]
 
 #[test]
 fn the_compared_values_of_up_hold_no_secret_and_need_none_to_be_read() {
-    let built = unsandboxed(&dispatcher_spec());
+    let built = dispatcher_with_note(&dispatcher_spec());
     let app = AppName::try_from("dispatcher".to_owned()).unwrap();
     let process = ProcessName::try_from(MAIN.to_owned()).unwrap();
     let mut read = SecretValues::default();

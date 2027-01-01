@@ -93,8 +93,6 @@ pub const TASK_AMBIGUOUS: Code = Code::from_spelling("mxv::task::ambiguous");
 pub const PORT_TAKEN: Code = Code::from_spelling("mxv::port::taken");
 /// The code of a port name that the manifest does not declare.
 pub const PORT_NOT_FOUND: Code = Code::from_spelling("mxv::port::not_found");
-/// The code of a unit whose permissions no person granted.
-pub const PERMISSIONS_NOT_GRANTED: Code = Code::from_spelling("mxv::permissions::not_granted");
 /// The code of a unit that `mxv down` kept, because running units need it.
 pub const PROCESS_STILL_NEEDED: Code = Code::from_spelling("mxv::process::still_needed");
 /// The code of a unit that did not start, because no person granted it a
@@ -146,7 +144,6 @@ pub(crate) const CODES: &[Code<'static>] = &[
     TASK_AMBIGUOUS,
     PORT_TAKEN,
     PORT_NOT_FOUND,
-    PERMISSIONS_NOT_GRANTED,
     PROCESS_STILL_NEEDED,
     SECRET_NOT_GRANTED,
     SECRET_UNAVAILABLE,

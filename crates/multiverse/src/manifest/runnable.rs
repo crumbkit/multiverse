@@ -30,9 +30,6 @@ pub(super) fn check_runnable(
     let mut checked = manifest.clone();
     for process in checked.processes.values_mut() {
         process.depends_on.retain(|name| !other(name));
-        if let Some(permissions) = &mut process.permissions {
-            permissions.connect.retain(|name| !other(name));
-        }
         process
             .needs
             .retain(|service| manifest.services.contains_key(service));

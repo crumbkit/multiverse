@@ -327,7 +327,7 @@ fn up_refuses_builds_that_passed_under_the_lock_of_another_workspace_and_writes_
     let lock = runs.lock(&other.name).unwrap();
     let before = fs::read(setup.store().path(&workspace.name)).unwrap();
     let manifest = manifest("[processes.a]\nargv = [\"true\"]\n");
-    let mut ended = runs.build(
+    let ended = runs.build(
         &lock,
         &setup.store(),
         &mut other,
@@ -335,17 +335,6 @@ fn up_refuses_builds_that_passed_under_the_lock_of_another_workspace_and_writes_
         &crate::runs::Starting::up(&[]),
         &mut Never,
     );
-    if let Ok(crate::runs::BuildEnd::NotGranted { permissions, .. }) = &ended {
-        runs.grant(&permissions[0]).unwrap();
-        ended = runs.build(
-            &lock,
-            &setup.store(),
-            &mut other,
-            &manifest,
-            &crate::runs::Starting::up(&[]),
-            &mut Never,
-        );
-    }
     let Ok(crate::runs::BuildEnd::Passed(passed)) = ended else {
         panic!("expected passed builds, got {ended:?}");
     };

@@ -12,8 +12,6 @@
     reason = "the tests read the real clock and the files and directories that they and the code under test write"
 )]
 
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/held_lock.rs"]
 mod held_lock;
 #[path = "support/listen.rs"]
@@ -34,7 +32,7 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -102,9 +100,6 @@ struct Setup {
     dir: TempDir,
     /// The block of ports that the config file names.
     ports: PortBlock,
-    /// Whether `up`, `restart` and `exec` run without the grant that a
-    /// person would give, so they meet the refusal.
-    ungranted: AtomicBool,
 }
 
 impl Setup {
@@ -112,11 +107,7 @@ impl Setup {
         let dir = tempfile::tempdir().unwrap();
         repository(&dir.path().canonicalize().unwrap());
         let ports = PortBlock::claim();
-        let setup = Self {
-            dir,
-            ports,
-            ungranted: AtomicBool::new(false),
-        };
+        let setup = Self { dir, ports };
         setup.write_config(&setup.ports.config_line());
         setup
     }
@@ -160,17 +151,8 @@ impl Setup {
         write(&checkout.join("mxv.toml"), manifest);
     }
 
-    /// Grants what every workspace's units ask for before `args` run, as a
-    /// person at a terminal would, when `args` start or run units.
-    fn grant_before(&self, args: &[&str]) {
-        if !self.ungranted.load(Ordering::Relaxed) {
-            grants::before(&self.root().join("state/mxv"), args);
-        }
-    }
-
     fn command_in(&self, dir: &Path, args: &[&str]) -> Command {
         let root = self.root();
-        self.grant_before(args);
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(dir)
@@ -229,10 +211,6 @@ impl Setup {
         stderr: std::process::Stdio,
     ) -> std::process::Child {
         let root = self.root();
-        // A wrapper such as `deadband run -- mxv up` puts the verb later.
-        if args.contains(&"up") || args.contains(&"restart") {
-            self.grant_before(&["up"]);
-        }
         let mut command = std::process::Command::new(program);
         command
             .args(args)
@@ -304,7 +282,6 @@ impl Setup {
     /// Runs `mxv` with `args` at a pseudo-terminal that allows colour, and
     /// returns the exit code and what the terminal showed.
     fn at_a_terminal(&self, args: &[&str]) -> (i32, String) {
-        self.grant_before(args);
         let root = self.root();
         let mut words = vec![env!("CARGO_BIN_EXE_mxv").to_owned()];
         words.extend(args.iter().map(|&arg| arg.to_owned()));
@@ -613,16 +590,9 @@ fn status_shows_that_a_running_process_is_ready_and_runs_without_a_sandbox() {
     assert_eq!(exit, 0, "{document}");
     let server = &document["data"][0];
     assert_eq!(server["ready"], true, "{document}");
-    assert_eq!(
-        server["sandbox"], "unsandboxed (its app declares no permissions)",
-        "{document}"
-    );
+    assert_eq!(server["sandbox"], serde_json::Value::Null, "{document}");
     let (exit, text) = setup.text(&["status", "-w", "triage", "--long"]);
     assert_eq!(exit, 0, "{text}");
-    assert!(
-        text.contains("unsandboxed (its app declares no permissions)"),
-        "{text}"
-    );
     setup.json(&["down", "-w", "triage"]);
     let (_, document) = setup.json(&["status", "-w", "triage"]);
     assert_eq!(
@@ -2923,8 +2893,6 @@ fn a_build_under_an_ignored_sigint_is_not_cancelled_by_sigint() {
     let manifest = "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"touch started; while [ ! -e go ]; do sleep 0.1; done\"]\n";
     let checkout = setup.workspace("triage", manifest);
     // A signal that a shell ignores stays ignored in the program it runs.
-    // The verb is inside the script, so the grant comes first.
-    setup.grant_before(&["up"]);
     let mut up = setup.spawn_through(
         "/bin/sh",
         &[
@@ -4102,134 +4070,6 @@ fn remove_during_an_ad_hoc_command_removes_the_workspace_and_the_command_runs_on
     panic!("mxv did not end within the test's limit");
 }
 
-impl Setup {
-    /// Runs `up`, `restart` and `exec` from now on without the grant that a
-    /// person at a terminal would give.
-    fn without_grants(&self) {
-        self.ungranted.store(true, Ordering::Relaxed);
-    }
-
-    /// Returns the names of the files in phase's grants directory.
-    fn grant_files(&self) -> Vec<String> {
-        fs::read_dir(self.root().join("state/mxv/phase/grants")).map_or_else(
-            |_| Vec::new(),
-            |entries| {
-                entries
-                    .flatten()
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| name.ends_with(".json"))
-                    .collect()
-            },
-        )
-    }
-}
-
-/// Returns the `asks` field of the failure `document`, as strings.
-fn asks(document: &Value) -> Vec<String> {
-    document["fields"]["asks"]
-        .as_array()
-        .unwrap_or_else(|| panic!("no asks in {document}"))
-        .iter()
-        .map(|ask| ask.as_str().unwrap().to_owned())
-        .collect()
-}
-
-#[test]
-fn the_first_up_of_a_repository_without_a_terminal_lists_every_host_unit_and_starts_nothing() {
-    let setup = Setup::new();
-    setup.workspace("triage", &server_and_worker());
-    setup.without_grants();
-
-    let (exit, document) = setup.json(&["up", "-w", "triage"]);
-
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::permissions::not_granted");
-    assert_eq!(document["fields"]["workspace"], "triage");
-    assert_eq!(document["fields"]["repository"], "app");
-    assert_eq!(document["fields"]["declined"], false);
-    assert_eq!(
-        asks(&document),
-        [
-            "server, nothing granted before, asks to run outside the sandbox, with everything your account can reach",
-            "worker, nothing granted before, asks to run outside the sandbox, with everything your account can reach",
-        ]
-    );
-    assert_eq!(
-        document["recovery"]["then"],
-        serde_json::json!({"kind": "terminal", "call": "mxv up --workspace triage"}),
-        "{document}"
-    );
-    assert!(setup.grant_files().is_empty(), "{:?}", setup.grant_files());
-    assert!(!setup.started("server"));
-    assert!(!setup.started("worker"));
-}
-
-#[test]
-fn restart_without_a_grant_refuses_and_runs_no_build() {
-    let setup = Setup::new();
-    let checkout = setup.workspace("triage", &breakable(""));
-    setup.without_grants();
-
-    let (exit, document) = setup.json(&["restart", "-w", "triage"]);
-
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::permissions::not_granted");
-    assert!(!setup.started("api"));
-    write(&checkout.join("broken"), "");
-    let (exit, document) = setup.json(&["restart", "-w", "triage"]);
-    assert_eq!(document["code"], "mxv::permissions::not_granted");
-    assert_eq!(exit, 1, "{document}");
-}
-
-#[test]
-fn a_grant_given_for_one_workspace_lets_another_workspace_of_the_repository_start() {
-    let setup = Setup::new();
-    setup.workspace("triage", &server_and_worker());
-    let (exit, document) = setup.json(&["up", "-w", "triage"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(setup.grant_files().len(), 1, "{:?}", setup.grant_files());
-    setup.workspace("second", &server_and_worker());
-    setup.without_grants();
-
-    let (exit, document) = setup.json(&["up", "-w", "second"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(setup.grant_files().len(), 1, "{:?}", setup.grant_files());
-}
-
-#[test]
-fn a_unit_new_to_the_manifest_asks_alone_and_the_running_units_keep_their_pids() {
-    let setup = Setup::new();
-    let manifest = pair("echo ready; exec sleep 60", "echo ready; exec sleep 60");
-    setup.workspace("triage", &manifest);
-    let (exit, document) = setup.json(&["up", "-w", "triage"]);
-    assert_eq!(exit, 0, "{document}");
-    let first = pid_of(&setup, "triage", "first");
-    let second = pid_of(&setup, "triage", "second");
-    setup.workspace_manifest(
-        "triage",
-        &format!("{manifest}\n[processes.third]\nargv = [\"sh\", \"-c\", \"exec sleep 60\"]\n"),
-    );
-    setup.without_grants();
-
-    let (exit, document) = setup.json(&["up", "-w", "triage"]);
-
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(
-        asks(&document),
-        [
-            "third, nothing granted before, asks to run outside the sandbox, with everything your account can reach"
-        ]
-    );
-    assert!(!setup.started("third"));
-    assert_eq!(pid_of(&setup, "triage", "first"), first);
-    assert_eq!(pid_of(&setup, "triage", "second"), second);
-    // A unit that the grant already covers starts, because `up` of it
-    // asks for nothing.
-    let (exit, document) = setup.json(&["up", "-w", "triage", "second"]);
-    assert_eq!(exit, 0, "{document}");
-}
-
 /// A manifest whose `api` depends on `store`, and whose `lone` depends on
 /// nothing. `api` runs `api_script`.
 fn store_and_api(api_script: &str) -> String {
@@ -4700,7 +4540,7 @@ fn the_long_text_and_the_fields_of_up_and_status_print_the_columns_of_the_json()
         let (exit, long) = setup.text(&[verb, "-w", "triage", "--long"]);
         assert_eq!(exit, 0, "{long}");
         let header = long.lines().find(|line| line.starts_with("NAME")).unwrap();
-        for column in ["KIND", "STATE", "READY", "PID", "PORTS", "SANDBOX", "LOG"] {
+        for column in ["KIND", "STATE", "READY", "PID", "PORTS", "LOG"] {
             assert!(header.contains(column), "{verb} {column}: {long}");
         }
         let (exit, fields) = setup.text(&[verb, "-w", "triage", "--fields", "name,kind,state"]);

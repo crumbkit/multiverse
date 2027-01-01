@@ -19,9 +19,6 @@
 //! These are the limits that this design accepts. Each says what it misses
 //! and what would replace it.
 //!
-//! - A build gets only its process's sandbox grants, so a sandboxed process
-//!   needs `write = ["target"]`, and its build cannot download crates. A
-//!   grant table of the build's own would replace this.
 //! - While a build waits and runs, the caller holds the workspace's lock, so
 //!   other commands that need it fail as busy, and `mxv reclaim` skips the
 //!   workspace. Taking the lock only around the start, with a check that
@@ -58,9 +55,6 @@
 //!   rest to the thread, which writes it if the stream accepts writes
 //!   again before mxv exits. Writing each build's output to a log file of
 //!   its own would replace this.
-//! - A sandboxed build that itself exits with the launcher's status 78 is
-//!   reported as unable to start. A status that only the launcher can give
-//!   would replace this.
 
 use phase::{AppName, Cancel};
 
@@ -146,8 +140,8 @@ impl Runs {
     /// after the last build. With no `build` declared, `admission` is not
     /// asked. When every build sets `gate = false`, `admission` hears that they
     /// need no place. When one of them needs a place, all of them run under it.
-    /// Each build runs in its process's context, with its sandbox
-    /// and variables, and with the place's variables beside them. It reads
+    /// Each build runs in its process's context, with its variables and with
+    /// the place's variables beside them. It reads
     /// no input, and a pipe carries its output to `admission`'s stream.
     ///
     /// The builds' deadline starts after the place is granted, or just before
@@ -179,21 +173,8 @@ impl Runs {
             Ok(selected) => selected,
             Err(unknown) => return Ok(BuildEnd::UnknownProcess(unknown.into_name())),
         };
-        // The check comes before every build, stop and start, so a unit
-        // whose permissions grew beyond its grant runs nothing.
         let id = super::saved_workspace_id(store, &workspace.name)?;
         workspace.id = Some(id.clone());
-        match self.ask_of(workspace, &id, manifest, &selected.units)? {
-            Ok((permissions, _)) if permissions.is_empty() => {}
-            Ok((permissions, _)) => {
-                let secrets = self.secret_granting(&id, workspace, manifest, starting.names);
-                return Ok(BuildEnd::NotGranted {
-                    permissions,
-                    secrets: secrets.map(|found| found.asks).unwrap_or_default(),
-                });
-            }
-            Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),
-        }
         // The secret grants are checked again under the lock, and the secrets
         // are read, before any build. Both can leave a unit out.
         let Checked { withheld, missing } =

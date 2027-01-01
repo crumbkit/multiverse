@@ -128,10 +128,6 @@ impl fmt::Display for PhaseError {
                 formatter,
                 "the command in the context of {app}/{process} could not start: {reason}"
             ),
-            Self::ExecNeedsTerminal { app, process } => write!(
-                formatter,
-                "{app}/{process} runs under the sandbox, and a sandboxed command cannot have the terminal yet; run it with no terminal on its standard input, output or error, since a relay of the terminal is not built yet"
-            ),
             Self::Unplanned { workspace, object } => write!(
                 formatter,
                 "the run record of the workspace {workspace} does not name {object}"

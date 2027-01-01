@@ -42,9 +42,8 @@ pub(in crate::phase_plan) fn note(app: &AppName) -> ProcessNote {
 
 /// Removes from `apps` and `dependencies` each dependency on a process of
 /// `left`, so the units that start after one stay in the plan, and every other
-/// check of them still runs. A `connect` of the sandbox names only apps that
-/// the unit depends on, so it goes with the dependency. No app of the plan
-/// starts, so neither changes what a process may do.
+/// check of them still runs. No app of the plan starts, so this changes
+/// nothing about what a process may do.
 pub(in crate::phase_plan) fn forget(
     left: &[AppName],
     apps: &mut [AppPlan],
@@ -53,9 +52,6 @@ pub(in crate::phase_plan) fn forget(
     let is_left = |name: &str| left.iter().any(|gone| gone.as_str() == name);
     for app in apps {
         app.depends.retain(|depends| !left.contains(depends));
-        if let Some(permissions) = &mut app.permissions {
-            permissions.connect.retain(|connect| !is_left(connect));
-        }
     }
     for unit in dependencies.units.values_mut() {
         unit.after.retain(|after| !is_left(after));

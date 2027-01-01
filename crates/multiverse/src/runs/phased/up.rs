@@ -38,8 +38,7 @@ pub(super) fn notes_of(report: &Report) -> BTreeMap<String, Vec<ProcessNote>> {
                 | Note::DetachedListener { .. }
                 | Note::NotOurs { .. }
                 | Note::GroupUnverified { .. }
-                | Note::Unstoppable { .. }
-                | Note::Sandboxed { .. } => continue,
+                | Note::Unstoppable { .. } => continue,
                 _ => continue,
             };
             notes

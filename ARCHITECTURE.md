@@ -10,9 +10,9 @@ The dependency direction is `mxv` to `multiverse` to `phase`. `phase` never depe
 | --- | --- | --- |
 | `crates/mxv` | `mxv` | The command line, output, environment snapshot, confirmations, deadband admission, `clean`, `reclaim`, and the `mxv phase keep`, `mxv phase postgres`, `mxv phase mysql` and `mxv phase provision` entry points. |
 | `crates/multiverse` | `multiverse` | Workspace records, git operations, mirrors, manifests, the port ledger, archives, restores, and the translation of a manifest into a phase plan. |
-| `crates/phase` | `mxv-phase`, library name `phase` | Starting and stopping host processes, keepers, readiness, run records, logs, the sandbox and the process table. |
+| `crates/phase` | `mxv-phase`, library name `phase` | Starting and stopping host processes, keepers, readiness, run records, logs and the process table. |
 
-`mxv` also uses `crumbkit` for its command conventions and `crumbkit-usage` for its local usage log. `phase` uses `nono` for the sandbox behind its default `sandbox` feature.
+`mxv` also uses `crumbkit` for its command conventions and `crumbkit-usage` for its local usage log.
 
 Four modules have a single job that the rest of `multiverse` goes through. `crates/multiverse/src/git/run.rs` starts git. `crates/multiverse/src/store.rs`, with `store/records.rs` and `store/replace.rs`, writes durable files, and reads, opens and lists files through `store::read`, `store::read_to_string`, `store::read_dir` and `store::open`. `crates/multiverse/src/ports.rs` opens sockets, to allocate ports and to connect to one through `ports::connect`. `crates/multiverse/src/clock.rs` reads the time through `clock::now` and `clock::wall_now`, and pauses between polls.
 
@@ -99,8 +99,8 @@ The design of the process runner is in [crates/phase/docs/design.md](crates/phas
 
 - `lanes` lists the continuous integration lanes and what each runs.
 - `release-profile` sets the release profile.
-- `unsafe-libproc` limits unsafe code to three shipped modules and five test modules.
-- `workspace-clones` makes each checkout a `git clone --shared` of a bare mirror that mxv owns, so that a sandbox can allow writes to one workspace alone.
+- `unsafe-libproc` limits unsafe code to two shipped modules and four test modules.
+- `workspace-clones` makes each checkout a `git clone --shared` of a bare mirror that mxv owns, so each workspace keeps its own `.git` directory.
 - `workspace-manifest` sets where the workspace manifest comes from and how it is read.
 
 Records and files that must survive a crash go through `store::replace_file`, which calls crumbkit-durable's `write_atomically` to write a temporary file, sync it, rename it and sync the directory. Locks are crumbkit-durable's `PathLock`, an exclusive `flock`, so the operating system releases them when a process dies.

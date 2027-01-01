@@ -14,12 +14,6 @@
 
 #[path = "support/fake_rustack.rs"]
 mod fake_rustack;
-#[path = "support/grants.rs"]
-#[expect(
-    dead_code,
-    reason = "each test grants the permissions when it needs them"
-)]
-mod grants;
 #[path = "support/held_lock.rs"]
 #[expect(
     dead_code,
@@ -483,7 +477,6 @@ fn a_task_s_grant_does_not_cover_a_unit() {
         "app/mxv.toml",
         &[api(), report("\"DATABASE_URL\"")].concat(),
     );
-    grants::grant_all(&setup.root().join("state/mxv"));
 
     let up = setup.json(&["up", "-w", NAME]);
 
@@ -561,7 +554,7 @@ fn grant_list_names_the_secret_of_a_task() {
     );
     assert!(
         text.contains(
-            "    the task report, outside the sandbox, reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password\n    an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n"
+            "    the task report reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password\n    an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n"
         ),
         "{text}"
     );
@@ -569,7 +562,7 @@ fn grant_list_names_the_secret_of_a_task() {
 }
 
 #[test]
-fn the_question_says_that_a_task_runs_outside_the_sandbox_and_what_a_yes_covers() {
+fn the_question_says_what_a_task_reads_and_what_a_yes_covers() {
     let setup = Setup::new(
         &report("\"DATABASE_URL\""),
         &secret("DATABASE_URL", "required"),
@@ -578,7 +571,7 @@ fn the_question_says_that_a_task_runs_outside_the_sandbox_and_what_a_yes_covers(
     let question = setup.approve();
 
     for words in [
-        "the task report, outside the sandbox, reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password",
+        "the task report reads DATABASE_URL from \"op://acme/shop/DATABASE_URL\" in 1password",
         "an approval of a task covers every run of it, by anyone in the workspace and with any arguments\n",
     ] {
         assert!(question.contains(words), "{words}: {question}");
@@ -654,7 +647,6 @@ fn up_does_not_ask_about_a_task() {
         &variable("PLAIN", "optional", "source = \"setting\"").replace("withheld", "shown"),
     );
     // The task's secret is not even declared, which `up` does not read.
-    grants::grant_all(&setup.root().join("state/mxv"));
 
     let up = setup.at_terminal(&["up", "-w", NAME], &[], &[]);
 
@@ -691,7 +683,7 @@ fn two_checkouts_of_one_repository_share_the_approval_of_a_task() {
     assert!(
         first
             .text
-            .contains("the task report of the checkout \"app\", outside the sandbox, reads"),
+            .contains("the task report of the checkout \"app\" reads"),
         "{}",
         first.text
     );
@@ -712,7 +704,7 @@ fn a_task_of_the_workspace_manifest_has_an_entry_of_its_own() {
     assert_eq!(row["checkout"], Value::Null, "{row}");
     let question = setup.approve();
     assert!(
-        question.contains("the task report of the workspace manifest, outside the sandbox, reads"),
+        question.contains("the task report of the workspace manifest reads"),
         "{question}"
     );
     assert_eq!(setup.task("report").code, 0);
@@ -875,7 +867,7 @@ fn a_yes_records_the_task_under_its_reserved_name_and_no_value() {
     let entry = entries[0].as_object().unwrap();
     let keys: Vec<&String> = entry.keys().collect();
     assert_eq!(entries.as_array().unwrap().len(), 1);
-    assert_eq!(keys, ["variable", "store", "reference", "granted_at"]);
+    assert_eq!(keys, ["granted_at", "reference", "store", "variable"]);
     assert_eq!(entry["variable"], "DATABASE_URL");
     assert_eq!(entry["store"], "1password");
     assert_eq!(entry["reference"], "op://acme/shop/DATABASE_URL");

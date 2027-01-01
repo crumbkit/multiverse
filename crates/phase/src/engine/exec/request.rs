@@ -102,38 +102,21 @@ pub enum ExecIo {
     ///
     /// A sandboxed host command runs in a session of its own, which its
     /// launcher starts before it applies the sandbox, so the command has no
-    /// controlling terminal and cannot push input into the caller's shell.
-    /// The terminal's Ctrl-C then reaches only the caller, so the caller
-    /// should set the cancel flag on `SIGINT`, and `exec` ends the process
-    /// group that the session's leader leads. [`Phase::exec_sandboxed`] tells the
-    /// caller which case applies. `exec` refuses a sandboxed host command
-    /// with [`PhaseError::ExecNeedsTerminal`] when `terminal` holds, or
-    /// when any of the caller's standard input, output and error is a
-    /// terminal, which `exec` checks itself. A sandboxed command that
-    /// inherited the terminal could read what the user types into it, and
-    /// one that runs without it would not get the terminal it expects.
-    ///
     /// A command that the cancel flag kills may leave the terminal in the
     /// raw mode that it set, which the caller can reset.
     ///
-    /// [`Phase::exec_sandboxed`]: crate::Phase::exec_sandboxed
     /// [`exec_runs_in_own_group`]: crate::exec_runs_in_own_group
     /// [`ExecFinished::survivors`]: crate::ExecFinished::survivors
-    /// [`PhaseError::ExecNeedsTerminal`]: crate::PhaseError::ExecNeedsTerminal
     Inherit {
-        /// Whether the caller's standard input is a terminal. A container
-        /// command then runs with a terminal of its own, through `docker
-        /// exec --tty`, and a sandboxed host command is refused. The host
-        /// program knows this. phase reads no standard stream, and checks
-        /// only whether each is a terminal.
+        /// Whether the caller's standard input is a terminal. phase reads no
+        /// standard stream, and checks only whether each is a terminal.
         terminal: bool,
     },
     /// The command reads the null device, and phase sends both of its
     /// output streams to `output`, from a pipe each, so no terminal reaches
     /// the command. It runs in a process group of its own, which no
-    /// terminal signals, or a sandboxed host command in a session of its
-    /// own. A cancel, the deadline and the command's own exit end the whole
-    /// group.
+    /// terminal signals. A cancel, the deadline and the command's own exit end
+    /// the whole group.
     ///
     /// phase gives `output` whole lines, one or more at a time, so a line
     /// of standard output never splits a line of standard error. A line

@@ -18,10 +18,9 @@ use crate::engine::run::waiting::Waiting;
 use crate::engine::run::{Begun, Op};
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
-use crate::plan::{AppPlan, ProcessKind, ProcessPlan, RunnerKind};
-use crate::record::run::{Ended, Exit, Launching, Listen, ObjectKey, Ready, Started};
+use crate::plan::{AppPlan, ProcessKind, ProcessPlan};
+use crate::record::run::{Ended, Exit, Launching, Listen, ObjectKey, PlanHash, Ready, Started};
 use crate::report::{Note, StartProblem};
-use crate::sandbox::{self, Platform};
 
 /// How one process's start ended.
 pub(super) enum Step {
@@ -141,12 +140,11 @@ impl Op<'_, '_> {
             &process.name,
             &Launching {
                 plan_hash: self.plan_hash.clone(),
-                part_hash: self.launch_part(app, process),
+                part_hash: PlanHash::new(app.process_digest(process)),
                 values,
                 stop: process.stop,
                 listen: listen.clone(),
                 restart: process.restart.clone(),
-                sandbox: sandbox::sandboxing(app, &sandbox::platform()),
                 oneshot: self.oneshot_launch(app, process),
                 log_start: length(
                     &self
@@ -208,11 +206,6 @@ impl Op<'_, '_> {
         } = waiting;
         if matches!(step, Step::Completed) {
             return self.complete(app, process, &target, notes);
-        }
-        if let Step::Failed(StartProblem::Exited { code, .. }) = &step
-            && let Some(message) = denial_hint(app, *code)
-        {
-            notes.push(Note::sandboxed(process.name.clone(), message));
         }
         if let Step::Failed(StartProblem::Exited { code, signal, .. }) = &step {
             // The keeper cannot record the end while this operation holds
@@ -328,11 +321,8 @@ impl Op<'_, '_> {
                 reason,
             })
         };
-        let Some(command) = self.engine.settings.keeper else {
+        if self.engine.settings.keeper.is_none() {
             return Some(unstartable(NO_KEEPER.to_owned()));
-        };
-        if let Err(error) = self.sandbox(app, process, command) {
-            return Some(unstartable(error.to_string()));
         }
         let listen = listen(app, process)?;
         let group = self.journal.record().map_or(0, |record| {
@@ -350,34 +340,4 @@ impl Op<'_, '_> {
             PortHolder::Free | PortHolder::Group(_) | PortHolder::Unknown(_) => None,
         }
     }
-}
-
-/// Returns where the sandbox's denials show for a process of `app` that
-/// exited with `code` before it was ready, or `None` when phase applied no
-/// sandbox to it. Linux reports a process under Landlock as unsandboxed,
-/// but Landlock can still deny it an access, so the note names Landlock.
-/// The process may have ended for another reason, so the note says only
-/// that a denial may be why.
-fn denial_hint(app: &AppPlan, code: Option<i32>) -> Option<String> {
-    if app.runner != RunnerKind::Host
-        || app.permissions.is_none()
-        || !matches!(sandbox::platform(), Platform::Available(_))
-    {
-        return None;
-    }
-    let kind = if cfg!(target_os = "linux") {
-        "Landlock"
-    } else {
-        "Seatbelt"
-    };
-    if code == Some(i32::from(sandbox::SANDBOX_REFUSED)) {
-        return Some(format!(
-            "the process was to run under {kind}, and its log may say why the sandbox or the program could not start"
-        ));
-    }
-    Some(if kind == "Seatbelt" {
-        "the process ran under Seatbelt, which may have denied an access it needed: Seatbelt fails each access it denies with \"Operation not permitted\", and `log show --last 5m --style compact --predicate 'sender == \"Sandbox\"'` lists the denials".to_owned()
-    } else {
-        "the process ran under Landlock, which may have denied an access it needed: Landlock fails each access it denies with \"Permission denied\" or \"Operation not permitted\"".to_owned()
-    })
 }

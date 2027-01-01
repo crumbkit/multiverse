@@ -7,7 +7,6 @@ use super::{
 };
 use crate::name::{AppName, ProcessName};
 use crate::plan::restart::{Restart, Stop};
-use crate::sandbox::Sandboxing;
 
 /// What phase writes into a host process's entry before it launches the
 /// process: the plan it starts from, how the process stops, and its port.
@@ -26,8 +25,6 @@ pub(crate) struct Launching {
     pub(crate) listen: Option<Listen>,
     /// The restart policy that its keeper follows.
     pub(crate) restart: Restart,
-    /// How the process runs: under which sandbox, or unsandboxed and why.
-    pub(crate) sandbox: Option<Sandboxing>,
     /// What a oneshot is launched from, or `None` for a process that is
     /// not a oneshot.
     pub(crate) oneshot: Option<OneshotLaunch>,
@@ -156,7 +153,6 @@ impl RunRecord {
         entry.plan_hash = Some(launching.plan_hash.clone());
         entry.part_hash = Some(launching.part_hash.clone());
         entry.values.clone_from(&launching.values);
-        entry.sandbox.clone_from(&launching.sandbox);
         entry.oneshot.clone_from(&launching.oneshot);
         entry.log_start = Some(launching.log_start);
         entry.completed = None;

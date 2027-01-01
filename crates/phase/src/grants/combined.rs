@@ -22,11 +22,11 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::file::{self, MOST_GRANTS_BYTES, unreadable};
+use super::file::{MOST_GRANTS_BYTES, unreadable};
 use super::removal::remove_or_note;
 use super::{
-    Asked, Entry, GRANTS_DIR, Grant, GrantPlace, GrantScope, Grants, Revoked, SECRETS_EXTENSION,
-    SecretGrants, secrets, secrets_path,
+    GRANTS_DIR, GrantPlace, GrantScope, Revoked, SECRETS_EXTENSION, SecretGrants, secrets,
+    secrets_path,
 };
 use crate::error::PhaseError;
 use crate::name::AppName;
@@ -71,32 +71,14 @@ struct Combined {
     named: Named,
 }
 
-/// The two kinds of grant file.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    /// The permission grant.
-    Permissions,
-    /// The secret grant.
-    Secrets,
+/// Returns the stem of the secret grant file name `name`, if it is one.
+fn secret_stem(name: &str) -> Option<&str> {
+    name.strip_suffix(SECRETS_EXTENSION)
+        .and_then(|stem| stem.strip_suffix('.'))
 }
 
-impl Kind {
-    /// Returns the stem of the file name `name` when it names a file of this
-    /// kind.
-    fn stem(self, name: &str) -> Option<&str> {
-        let secrets = name
-            .strip_suffix(SECRETS_EXTENSION)
-            .and_then(|stem| stem.strip_suffix('.'));
-        match self {
-            Self::Secrets => secrets,
-            Self::Permissions if secrets.is_some() => None,
-            Self::Permissions => name.strip_suffix(".json"),
-        }
-    }
-}
-
-/// The combined files of one kind that name a repository, and the first file
-/// or directory that could not be opened, which may be one more.
+/// The combined secret grant files that name a repository, and the first
+/// file or directory that could not be opened, which may be one more.
 #[derive(Default)]
 struct Found {
     /// The files, in name order.
@@ -142,9 +124,9 @@ fn bytes_of(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok(fits.then_some(bytes))
 }
 
-/// Returns the combined files of `kind` under `state_dir` that name the
+/// Returns the combined secret grant files under `state_dir` that name the
 /// repository `source`. A file that holds no JSON of a grant file names none.
-fn found(state_dir: &Path, source: &Path, kind: Kind) -> Found {
+fn found(state_dir: &Path, source: &Path) -> Found {
     let dir = state_dir.join(GRANTS_DIR);
     let mut found = Found::default();
     let listed = store::read_dir(&dir).and_then(Iterator::collect::<io::Result<Vec<_>>>);
@@ -159,7 +141,7 @@ fn found(state_dir: &Path, source: &Path, kind: Kind) -> Found {
     };
     for entry in listed {
         let name = entry.file_name();
-        let Some(stem) = name.to_str().and_then(|name| kind.stem(name)) else {
+        let Some(stem) = name.to_str().and_then(secret_stem) else {
             continue;
         };
         let path = entry.path();
@@ -218,35 +200,6 @@ fn is_of(from: Option<&GrantPlace>, source: &Path) -> bool {
     matches!(from, Some(GrantPlace::Checkout(checkout)) if checkout == source)
 }
 
-/// Returns `own`, the grants that the file of `scope` holds, with what the
-/// combined files under `state_dir` hold for the same repository.
-pub(super) fn with_permissions(
-    state_dir: &Path,
-    scope: &GrantScope,
-    own: Option<Grants>,
-) -> Option<Grants> {
-    let Some(source) = only_source(scope) else {
-        return own;
-    };
-    let mut grants = own;
-    for combined in found(state_dir, source, Kind::Permissions).files {
-        let Some(scope) = combined.scope() else {
-            continue;
-        };
-        let Ok(Some(old)) = file::read(state_dir, &scope) else {
-            continue;
-        };
-        for (app, entry) in old.apps {
-            if is_of(entry.from.as_ref(), source)
-                && let Some(app) = own_name(scope.checkouts(), source, &app)
-            {
-                grants.get_or_insert_default().add(app, entry.grant);
-            }
-        }
-    }
-    grants
-}
-
 /// Returns `own`, the secret grants that the file of `scope` holds, with what
 /// the combined files under `state_dir` hold for the same repository.
 pub(super) fn with_secrets(
@@ -258,7 +211,7 @@ pub(super) fn with_secrets(
         return own;
     };
     let mut grants = own;
-    for combined in found(state_dir, source, Kind::Secrets).files {
+    for combined in found(state_dir, source).files {
         let Some(scope) = combined.scope() else {
             continue;
         };
@@ -278,33 +231,29 @@ pub(super) fn with_secrets(
     grants
 }
 
-/// Reports which kinds of combined file under `state_dir` name the repository
-/// of `scope`. A kind of which a file cannot be opened counts as held, so the
-/// caller still asks and a revoke still runs.
+/// Reports whether combined secret grant files under `state_dir` name the
+/// repository of `scope`. A file that cannot be opened counts as held, so
+/// the caller still asks and a revoke still runs.
 pub(super) fn held(state_dir: &Path, scope: &GrantScope) -> Revoked {
     let Some(source) = only_source(scope) else {
         return Revoked::default();
     };
-    let holds = |kind| {
-        let found = found(state_dir, source, kind);
-        !found.files.is_empty() || !found.unread.is_empty()
-    };
+    let found = found(state_dir, source);
     Revoked {
-        permissions: holds(Kind::Permissions),
-        secrets: holds(Kind::Secrets),
+        secrets: !found.files.is_empty() || !found.unread.is_empty(),
     }
 }
 
-/// Removes each combined file under `state_dir` that names the repository of
-/// `scope`, each while it holds that file's lock, waiting at most `wait`. It
-/// returns which kinds it removed, and adds to `failed` the failure of each file
-/// that could not be opened or removed. The caller removes the repository's own
-/// two files by name, so one of them that cannot be opened is no failure here.
+/// Removes each combined secret grant file under `state_dir` that names the
+/// repository of `scope`, each while it holds that file's lock, waiting at
+/// most `wait`. It returns whether it removed one, and adds to `failed` the
+/// failure of each file that could not be opened or removed. The caller
+/// removes the repository's own file by name, so that file cannot fail here.
 ///
 /// # Errors
 ///
-/// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock. The files
-/// before that one are removed.
+/// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock. The
+/// files before that one are removed.
 pub(super) fn remove(
     state_dir: &Path,
     scope: &GrantScope,
@@ -315,59 +264,17 @@ pub(super) fn remove(
     let Some(source) = only_source(scope) else {
         return Ok(removed);
     };
-    for kind in [Kind::Permissions, Kind::Secrets] {
-        let found = found(state_dir, source, kind);
-        for file in found.files {
-            // The lock of a file stands beside it, and its name ends with
-            // `.lock` in place of the `.json` of a permission grant.
-            let lock = match kind {
-                Kind::Permissions => file.path.with_file_name(format!("{}.lock", file.stem)),
-                Kind::Secrets => file
-                    .path
-                    .with_file_name(format!("{}.{SECRETS_EXTENSION}.lock", file.stem)),
-            };
-            let gone = remove_or_note(&file.path, &lock, wait, failed)?;
-            match kind {
-                Kind::Permissions => removed.permissions |= gone,
-                Kind::Secrets => removed.secrets |= gone,
-            }
-        }
-        let own = match kind {
-            Kind::Permissions => super::path(state_dir, scope),
-            Kind::Secrets => secrets_path(state_dir, scope),
-        };
-        let others = found.unread.into_iter().filter(|(path, _)| *path != own);
-        failed.extend(others.map(|(_, failure)| failure));
+    let found = found(state_dir, source);
+    for file in found.files {
+        let lock = file
+            .path
+            .with_file_name(format!("{}.{SECRETS_EXTENSION}.lock", file.stem));
+        removed.secrets |= remove_or_note(&file.path, &lock, wait, failed)?;
     }
+    let own = secrets_path(state_dir, scope);
+    let others = found.unread.into_iter().filter(|(path, _)| *path != own);
+    failed.extend(others.map(|(_, failure)| failure));
     Ok(removed)
-}
-
-impl Grants {
-    /// Adds `grant` to what these grants hold for `app`.
-    fn add(&mut self, app: AppName, grant: Grant) {
-        let grant = match self.apps.remove(&app) {
-            Some(held) => held.grant.with(&Asked::New(grant)),
-            None => grant,
-        };
-        self.apps.insert(app, Entry::new(None, grant));
-    }
-
-    /// Returns these grants, of one repository, with what `combined` holds for
-    /// the app `app` that the workspace's own manifest declares. `combined` are
-    /// the grants of exactly the checkouts of that workspace, so the entry
-    /// counts only in the combination it was given for. A host uses the result
-    /// for that app alone, because another app of the same name, which a
-    /// checkout declares, has no share in the entry.
-    #[must_use]
-    pub fn with_workspace_entry(&self, app: &AppName, combined: &Self) -> Self {
-        let mut grants = self.clone();
-        if combined.placed
-            && let Some(entry) = combined.entry_from(app, Some(&GrantPlace::Workspace))
-        {
-            grants.add(app.clone(), entry.grant.clone());
-        }
-        grants
-    }
 }
 
 impl SecretGrants {
@@ -381,8 +288,7 @@ impl SecretGrants {
     }
 
     /// Returns these secret grants, of one repository, with what `combined`
-    /// holds for the app `app` that the workspace's own manifest declares, as
-    /// [`Grants::with_workspace_entry`] does for permissions.
+    /// holds for the app `app` that the workspace's own manifest declares.
     #[must_use]
     pub fn with_workspace_entry(&self, app: &AppName, combined: &Self) -> Self {
         let mut grants = self.clone();

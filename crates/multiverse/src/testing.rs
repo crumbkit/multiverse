@@ -57,17 +57,6 @@ pub(crate) fn named_pipe(path: &Path) {
     assert!(made.unwrap().success());
 }
 
-/// Returns the `PATH` of the test alone, as the caller's environment of a sealed
-/// git command, so the command runs the git that [`git`] runs.
-pub(crate) fn own_path() -> std::collections::BTreeMap<String, String> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test gives git the PATH that git is found on"
-    )]
-    let path = std::env::var("PATH").unwrap_or_default();
-    std::collections::BTreeMap::from([("PATH".to_owned(), path)])
-}
-
 /// Returns a new fixture whose clone is named `app`.
 pub(crate) fn fixture() -> Fixture {
     fixture_named("app")

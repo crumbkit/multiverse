@@ -2,9 +2,9 @@
 //! binary without a terminal, as an agent runs it.
 //!
 //! No test here can answer the grant question, because it is asked only at
-//! a terminal and no flag answers it. A test that needs a grant writes it
-//! through the library with `support/grants.rs`, as a person's yes would.
-//! The unit tests in `src/grants/tests.rs` answer the question.
+//! a terminal and no flag answers it. A test that needs a secret grant writes
+//! it through the library, as a person's yes would. The unit tests in
+//! `src/grants/tests.rs` answer the question.
 
 #![cfg(test)]
 #![expect(
@@ -12,12 +12,6 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-#[path = "support/grants.rs"]
-#[expect(
-    dead_code,
-    reason = "the tests grant every workspace through grant_all, never through before"
-)]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 
@@ -200,15 +194,14 @@ impl Setup {
     }
 
     /// Returns the setup whose workspaces `triage` and `triage-2` declare the
-    /// unit `api-web`, which reads [`SECRET_SPEC`], with every permission
-    /// granted and no secret, and an `op` that records that it ran.
+    /// unit `api-web`, which reads [`SECRET_SPEC`], with no secret granted, and
+    /// an `op` that records that it ran.
     fn waiting_for_a_secret() -> Self {
         let setup = Self::new();
         setup.recording_op();
         for name in ["triage", "triage-2"] {
             setup.declare_secret(name, "app", &["idle"], "api-web");
         }
-        grants::grant_all(&setup.state());
         setup
     }
 
@@ -220,7 +213,13 @@ impl Setup {
         let runs = multiverse::Runs::new(&state);
         let name = multiverse::WorkspaceName::try_from(name.to_owned()).unwrap();
         let workspace = store.read(&name).unwrap().unwrap();
-        let id = workspace.id.clone().unwrap();
+        let id = match &workspace.id {
+            Some(id) => id.clone(),
+            None => {
+                let lock = runs.lock(&workspace.name).unwrap();
+                runs.stable_id(&lock, &store, &workspace.name).unwrap()
+            }
+        };
         let manifest = workspace.manifest().unwrap().unwrap();
         let asks = runs
             .secret_granting(&id, &workspace, &manifest, &[])
@@ -264,19 +263,9 @@ impl Setup {
         files
     }
 
-    /// Grants what every workspace asks for, as a person's yes would, and
-    /// plants a secret grant beside the permission grant.
+    /// Grants the secret reference of `triage`, as a person's yes would.
     fn granted(&self) {
-        grants::grant_all(&self.state());
-        let files = self.grant_files();
-        assert_eq!(files.len(), 1, "{files:?}");
-        let grant: Value = serde_json::from_str(&fs::read_to_string(&files[0]).unwrap()).unwrap();
-        let secrets = serde_json::json!({
-            "schema": "phase/secret-grants/v1",
-            "paths": grant["paths"],
-            "apps": {},
-        });
-        fs::write(files[0].with_extension("secrets.json"), secrets.to_string()).unwrap();
+        self.grant_secrets("triage");
     }
 
     /// Runs `mxv` with `args` and `--json`, with standard input from a
@@ -321,7 +310,7 @@ fn shown(files: &[PathBuf]) -> Vec<&Path> {
 
 #[test]
 fn grant_list_names_each_waiting_repository_once_with_its_workspaces_and_writes_nothing() {
-    let setup = Setup::new();
+    let setup = Setup::waiting_for_a_secret();
 
     let (exit, document) = setup.json(&["grant", "--list"]);
 
@@ -335,28 +324,6 @@ fn grant_list_names_each_waiting_repository_once_with_its_workspaces_and_writes_
         serde_json::json!(["triage", "triage-2"])
     );
     assert_eq!(document["data"]["granted"], false);
-    assert!(
-        setup.grant_files().is_empty(),
-        "{:?}",
-        shown(&setup.grant_files())
-    );
-}
-
-#[test]
-fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_nothing() {
-    let setup = Setup::new();
-
-    let (exit, document) = setup.json(&["grant", "--all"]);
-
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::permissions::not_granted");
-    assert_eq!(
-        document["recovery"]["then"],
-        serde_json::json!({"kind": "terminal", "call": "mxv grant --all"}),
-        "{document}"
-    );
-    let message = document["message"].as_str().unwrap();
-    assert!(message.contains("1 repository waits: \"app\""), "{message}");
     assert!(
         setup.grant_files().is_empty(),
         "{:?}",
@@ -468,25 +435,8 @@ fn a_second_workspace_of_the_same_repositories_waits_for_nothing() {
 }
 
 #[test]
-fn up_refusal_offers_mxv_grant_list_beside_the_terminal_step() {
-    let setup = Setup::new();
-
-    let (exit, document) = setup.json(&["up", "-w", "triage"]);
-
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::permissions::not_granted");
-    let alternatives = document["alternatives"].as_array().unwrap();
-    assert!(
-        alternatives
-            .iter()
-            .any(|alternative| alternative["call"] == "mxv grant --list"),
-        "{document}"
-    );
-}
-
-#[test]
 fn revoke_without_a_terminal_or_yes_refuses_and_keeps_the_grant() {
-    let setup = Setup::new();
+    let setup = Setup::waiting_for_a_secret();
     setup.granted();
     let before = setup.grant_files();
 
@@ -501,17 +451,17 @@ fn revoke_without_a_terminal_or_yes_refuses_and_keeps_the_grant() {
 }
 
 #[test]
-fn revoke_with_yes_removes_both_files_and_the_next_up_asks_again() {
-    let setup = Setup::new();
+fn revoke_with_yes_removes_the_secret_grant_and_the_next_up_asks_again() {
+    let setup = Setup::waiting_for_a_secret();
     setup.granted();
-    assert_eq!(setup.grant_files().len(), 2);
+    assert_eq!(setup.grant_files().len(), 1);
 
     let (exit, document) = setup.json(&["revoke", "triage", "--yes"]);
 
     assert_eq!(exit, 0, "{document}");
     let revoked = &document["data"]["repositories"][0];
     assert_eq!(revoked["repository"], "app", "{document}");
-    assert_eq!(revoked["permissions"], true, "{document}");
+    assert_eq!(revoked["permissions"], false, "{document}");
     assert_eq!(revoked["secrets"], true, "{document}");
     assert!(
         setup.grant_files().is_empty(),
@@ -519,8 +469,13 @@ fn revoke_with_yes_removes_both_files_and_the_next_up_asks_again() {
         shown(&setup.grant_files())
     );
     let (up, refused) = setup.json(&["up", "-w", "triage-2"]);
+    let (down, stopped) = setup.json(&["down", "-w", "triage-2"]);
     assert_eq!(up, 1, "{refused}");
-    assert_eq!(refused["code"], "mxv::permissions::not_granted");
+    assert_eq!(down, 0, "{stopped}");
+    assert_eq!(
+        refused["failures"][0]["code"], "mxv::secret::not_granted",
+        "{refused}"
+    );
 }
 
 #[test]
@@ -551,7 +506,7 @@ fn revoke_of_a_repository_without_a_grant_asks_nothing_and_succeeds_without_a_te
 
 #[test]
 fn grant_of_a_selection_where_nothing_waits_reports_nothing_granted() {
-    let setup = Setup::new();
+    let setup = Setup::waiting_for_a_secret();
     setup.granted();
 
     let (exit, document) = setup.json(&["grant", "--all"]);
@@ -567,7 +522,8 @@ fn grant_of_a_selection_where_nothing_waits_reports_nothing_granted() {
 
 #[test]
 fn a_revoked_repository_keeps_its_running_units_and_the_next_up_asks_again() {
-    let setup = Setup::new();
+    let setup = Setup::waiting_for_a_secret();
+    setup.fake_op();
     setup.granted();
     let (up, started) = setup.json(&["up", "-w", "triage"]);
     assert_eq!(up, 0, "{started}");
@@ -580,86 +536,9 @@ fn a_revoked_repository_keeps_its_running_units_and_the_next_up_asks_again() {
     assert_eq!(exit, 0, "{document}");
     assert_eq!(status["data"][0]["state"], "running", "{status}");
     assert_eq!(again, 1, "{refused}");
-    assert_eq!(refused["code"], "mxv::permissions::not_granted");
-    assert_eq!(down, 0, "{stopped}");
-}
-
-#[test]
-fn up_in_a_workspace_of_the_same_repositories_in_other_folders_asks_nothing() {
-    let setup = Setup::empty();
-    setup.two_repositories();
-    setup.swapped("first", "auth", "web");
-    grants::grant_all(&setup.state());
-    let before = setup.grant_files();
-    setup.swapped("second", "web", "auth");
-
-    let (exit, document) = setup.json(&["up", "-w", "second"]);
-    let (down, stopped) = setup.json(&["down", "-w", "second"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(down, 0, "{stopped}");
-    assert_eq!(setup.grant_files(), before);
-    assert_eq!(before.len(), 2, "{:?}", shown(&before));
-    let (listed, list) = setup.json(&["grant", "--list"]);
-    assert_eq!(listed, 0, "{list}");
     assert_eq!(
-        list["data"]["repositories"],
-        serde_json::json!([]),
-        "{list}"
-    );
-}
-
-#[test]
-fn up_refuses_only_the_repository_that_no_person_approved_yet() {
-    let setup = Setup::empty();
-    setup.two_repositories();
-    setup.swapped("first", "auth", "web");
-    setup.declare("first", "web", &[]);
-    grants::grant_all(&setup.state());
-    setup.declare("first", "web", &["api"]);
-
-    let (exit, document) = setup.json(&["up", "-w", "first"]);
-
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(
-        document["code"], "mxv::permissions::not_granted",
-        "{document}"
-    );
-    let fields = &document["fields"];
-    assert_eq!(fields["repository"], "app", "{document}");
-    assert_eq!(
-        fields["paths"],
-        serde_json::json!([setup.repo("y")]),
-        "{document}"
-    );
-    assert_eq!(
-        fields["asks"],
-        serde_json::json!([
-            "api, nothing granted before, asks to run outside the sandbox, with everything your account can reach"
-        ]),
-        "{document}"
-    );
-}
-
-#[test]
-fn a_grant_entry_names_its_checkout() {
-    let setup = Setup::empty();
-    setup.two_repositories();
-    setup.swapped("first", "auth", "auth-api");
-    setup.declare("first", "auth", &["api-web", "keep"]);
-    setup.declare("first", "auth-api", &["other"]);
-    grants::grant_all(&setup.state());
-    setup.declare("first", "auth", &["keep"]);
-    setup.declare("first", "auth-api", &["other", "web"]);
-
-    let (exit, document) = setup.json(&["up", "-w", "first"]);
-    // A failing run started the units, which the test stops.
-    let (down, stopped) = setup.json(&["down", "-w", "first"]);
-
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(
-        document["code"], "mxv::permissions::not_granted",
-        "{document}"
+        refused["failures"][0]["code"], "mxv::secret::not_granted",
+        "{refused}"
     );
     assert_eq!(down, 0, "{stopped}");
 }
@@ -672,11 +551,9 @@ fn a_secret_grant_entry_names_its_checkout() {
     setup.swapped("first", "auth", "auth-api");
     setup.declare_secret("first", "auth", &["keep"], "api-web");
     setup.declare("first", "auth-api", &["other"]);
-    grants::grant_all(&setup.state());
     setup.grant_secrets("first");
     setup.declare("first", "auth", &["keep"]);
     setup.declare_secret("first", "auth-api", &["other"], "web");
-    grants::grant_all(&setup.state());
 
     let (exit, document) = setup.json(&["up", "-w", "first"]);
     // A failing run started the units, which the test stops.
@@ -696,50 +573,16 @@ fn a_secret_grant_entry_names_its_checkout() {
 }
 
 #[test]
-fn revoke_removes_the_grant_written_before_folders_were_recorded() {
-    let setup = Setup::empty();
-    setup.two_repositories();
-    setup.swapped("first", "auth", "web");
-    // A grant that an mxv before checkout folders wrote: its scope names
-    // the repositories' sources alone.
-    let before = multiverse::phase::GrantScope::new(
-        "app-app",
-        [
-            PathBuf::from(setup.repo("x")),
-            PathBuf::from(setup.repo("y")),
-        ],
-    );
-    let growth =
-        multiverse::phase::Grants::default().growth(&std::collections::BTreeMap::from([(
-            "auth-api".parse().unwrap(),
-            multiverse::phase::GrantRequest::from(multiverse::phase::Grant::Unsandboxed),
-        )]));
-    multiverse::phase::Phase::new(setup.state().join("phase"))
-        .grant(&before, &growth)
-        .unwrap();
-    assert_eq!(setup.grant_files().len(), 1);
-
-    let (exit, document) = setup.json(&["revoke", "first", "--yes"]);
-
-    assert_eq!(exit, 0, "{document}");
-    // The one old file held the grants of both.
-    for revoked in document["data"]["repositories"].as_array().unwrap() {
-        assert_eq!(revoked["permissions"], true, "{document}");
-    }
-    assert!(
-        setup.grant_files().is_empty(),
-        "{:?}",
-        shown(&setup.grant_files())
-    );
-}
-
-#[test]
 fn revoke_of_one_workspace_removes_the_grants_of_its_repositories_for_the_other() {
     let setup = Setup::empty();
     setup.two_repositories();
     setup.swapped("first", "auth", "web");
+    setup.declare_secret("first", "auth", &[], "api");
+    setup.declare_secret("first", "web", &[], "api");
     setup.swapped("second", "web", "auth");
-    grants::grant_all(&setup.state());
+    setup.declare_secret("second", "web", &[], "api");
+    setup.declare_secret("second", "auth", &[], "api");
+    setup.grant_secrets("first");
     assert_eq!(
         setup.grant_files().len(),
         2,
@@ -753,10 +596,7 @@ fn revoke_of_one_workspace_removes_the_grants_of_its_repositories_for_the_other(
     assert_eq!(exit, 0, "{document}");
     let rows = document["data"]["repositories"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{document}");
-    assert!(
-        rows.iter().all(|row| row["permissions"] == true),
-        "{document}"
-    );
+    assert!(rows.iter().all(|row| row["secrets"] == true), "{document}");
     assert_eq!(up, 1, "{refused}");
     assert!(
         setup.grant_files().is_empty(),

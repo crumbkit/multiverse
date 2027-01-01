@@ -18,8 +18,6 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 #[expect(
     dead_code,
@@ -209,7 +207,6 @@ impl Setup {
     fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
         assert_only_the_fake_op_is_on_path(&self.bin());
-        grants::before(&root.join("state/mxv"), args);
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(&root)

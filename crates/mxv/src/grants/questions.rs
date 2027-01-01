@@ -1,10 +1,9 @@
 //! The question that `mxv up`, `mxv restart`, `mxv run` and `mxv grant` ask
-//! about the repositories that wait.
+//! about the repositories that wait for secret approvals.
 //!
-//! The question names only what a yes grants, in one line each, and gives the
-//! number of the routine permissions beside it. When it does not fit the person's
-//! screen, mxv prints every detail first and ends with a summary that fits, so
-//! nothing is asked that was not printed.
+//! The question names only what a yes grants, in one line each. When it does
+//! not fit the person's screen, mxv prints every detail first and ends with a
+//! summary that fits, so nothing is asked that was not printed.
 
 use multiverse::in_quotes;
 
@@ -55,12 +54,8 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
             short.push_str(&format!("{indent}{line}\n"));
         }
     }
-    let routine: usize = repositories
-        .iter()
-        .map(|waits| waits.routine().count())
-        .sum();
     short.push('\n');
-    short.push_str(&last(screen, repositories, whole, routine, true));
+    short.push_str(&last(screen, repositories, whole, true));
     let details = details::of_all(repositories);
     if ending::fits(screen, &short) {
         return Question {
@@ -75,7 +70,7 @@ fn asking(screen: Screen, skipped: &[Skipped], repositories: &[Waits]) -> Questi
             "{}\n{}\n\n{}",
             heading(screen, repositories, brief, ". In short:"),
             units.summary(screen, &entries, shown),
-            last(screen, repositories, brief, routine, false)
+            last(screen, repositories, brief, false)
         )
     };
     let mut shown = units.most();
@@ -99,18 +94,13 @@ type Shown<'a> = &'a dyn Fn(&str) -> String;
 fn heading(screen: Screen, repositories: &[Waits], shown: Shown<'_>, end: &str) -> String {
     let words = match repositories {
         [one] if one.is_workspace() => format!(
-            "The workspace {} asks for access that leaves it{end}",
+            "The workspace {} asks to read secrets{end}",
             shown(one.repository())
         ),
-        [one] => format!(
-            "{} asks for access that leaves its workspace{end}",
-            shown(one.repository())
-        ),
+        [one] => format!("{} asks to read secrets{end}", shown(one.repository())),
         all => {
-            let own = all.iter().all(Waits::is_workspace);
-            let left = if own { "them" } else { "their workspaces" };
             let count = counts(all.iter().map(Waits::is_workspace));
-            format!("{count} ask for access that leaves {left}{end}")
+            format!("{count} ask to read secrets{end}")
         }
     };
     ending::wrapped(screen, &words, "")
@@ -141,31 +131,15 @@ fn covers(repositories: &[Waits], shown: Shown<'_>) -> Vec<String> {
     }
 }
 
-/// Returns the last lines of the question about `repositories`: the number
-/// `routine` of permissions that need no yes, unless there are none, what a yes
+/// Returns the last lines of the question about `repositories`: what a yes
 /// covers, the offer of the `details`, and the words that ask.
-fn last(
-    screen: Screen,
-    repositories: &[Waits],
-    shown: Shown<'_>,
-    routine: usize,
-    details: bool,
-) -> String {
-    let (inside, asks) = if repositories.len() == 1 {
-        ("workspace", "Grant this?")
+fn last(screen: Screen, repositories: &[Waits], shown: Shown<'_>, details: bool) -> String {
+    let asks = if repositories.len() == 1 {
+        "Grant this?"
     } else {
-        ("workspaces", "Grant all of this?")
+        "Grant all of this?"
     };
-    let mut lines = match routine {
-        0 => Vec::new(),
-        1 => vec![format!(
-            "1 routine permission inside the {inside} needs no yes."
-        )],
-        count => vec![format!(
-            "{count} routine permissions inside the {inside} need no yes."
-        )],
-    };
-    lines.extend(covers(repositories, shown));
+    let mut lines = covers(repositories, shown);
     if details {
         let offer = "Type d for details.";
         let one = lines.last().map(|covers| format!("{covers} {offer}"));

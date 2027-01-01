@@ -162,35 +162,3 @@ impl ProcessPlan {
         }
     }
 }
-
-/// What an app's processes may do inside the sandbox. phase compares these
-/// with the permissions granted to the app, and asks before it runs an app
-/// whose permissions grew.
-///
-/// Until phase runs the allowlist proxy that reaches external hosts, an app
-/// may connect over loopback only to the ports of the apps its `connect`
-/// names. Each of those must be an app it depends on, and a plan whose
-/// `connect` names anything else is refused. A dependency that `connect`
-/// leaves out stays unreachable.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[non_exhaustive]
-pub struct Permissions {
-    /// The paths the app may write besides its own state and temporary
-    /// directories, which it may always write. `$STATE` stands for the
-    /// app's own state directory. Any other entry is an absolute path, or a
-    /// path relative to the app's checkout that stays inside it, such as
-    /// `target`.
-    #[serde(default)]
-    pub write: BTreeSet<String>,
-    /// The app ports the app may listen on.
-    #[serde(default)]
-    pub listen: BTreeSet<PortName>,
-    /// The apps, by name, and the external hosts the app may connect to.
-    /// The sandbox opens the loopback ports of these apps and of no other.
-    #[serde(default)]
-    pub connect: BTreeSet<String>,
-    /// The names of the app's environment variables that are secrets.
-    #[serde(default)]
-    pub secrets: BTreeSet<String>,
-}

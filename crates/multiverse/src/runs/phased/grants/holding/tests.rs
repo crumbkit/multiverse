@@ -5,22 +5,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use phase::{
-    AppName, Grant, GrantPlace, GrantRequest, GrantScope, Grants, Phase, SecretRead, SecretRequest,
-    WorkspaceId,
-};
+use phase::{AppName, GrantPlace, GrantScope, Phase, SecretRead, SecretRequest, WorkspaceId};
 
 use super::{Holding, combined_scope};
 use crate::phase_plan::secrets::TaskSecrets;
 use crate::record::{Checkout, Workspace};
-use crate::runs::{GrantRepository, Granting, Runs};
+use crate::runs::{GrantRepository, Runs};
 use crate::testing::{unmade_clone, write};
 
-/// The unit `api`, which runs outside the sandbox and reads its starmap file.
-const OUTSIDE: &str = "[processes.api]\nargv = [\"true\"]\n";
-
-/// The unit `api`, which runs inside the sandbox and reads its starmap file.
-const INSIDE: &str = "[processes.api]\nargv = [\"true\"]\npermissions = {}\n";
+/// The unit `api`, which reads its starmap file.
+const API_UNIT: &str = "[processes.api]\nargv = [\"true\"]\n";
 
 /// The task `report`, which lists the secret TOKEN.
 const REPORT: &str = "[tasks.report]\nargv = [\"true\"]\nsecrets = [\"TOKEN\"]\n";
@@ -121,27 +115,6 @@ impl Place {
             let name = format!("{kind}{}", repository.repository());
             found.entry(name).or_default().extend(what);
         };
-        match runs.granting(id, workspace, &manifest, &[]).unwrap() {
-            Granting::Covered => {}
-            Granting::Asks(asks) => {
-                for ask in asks {
-                    let units = ask.units().into_iter();
-                    let words = units.map(|unit| {
-                        let writes = unit.writes.iter().map(|write| write.path.as_str());
-                        let out = unit.outside.then_some("outside");
-                        let what: Vec<&str> = out.into_iter().chain(writes).collect();
-                        format!("{} {}", unit.unit, what.join(" "))
-                    });
-                    add(ask.grant_repository(), words.collect());
-                    if yes {
-                        runs.grant(&ask).unwrap();
-                    }
-                }
-            }
-            other @ (Granting::UnknownProcess(_) | Granting::Unrunnable(_)) => {
-                panic!("{other:?}")
-            }
-        }
         let homes = workspace.task_homes().unwrap();
         let tasks = TaskSecrets::declared(workspace, &homes).unwrap();
         let units = runs.secret_granting(id, workspace, &manifest, &[]);
@@ -172,17 +145,11 @@ impl Place {
         assert_eq!(self.asks(workspace), []);
     }
 
-    /// Writes into the combined file of `workspace`, as mxv 0.27.0 did, that the
-    /// unit or task `name` of `from` may run outside the sandbox, when `outside`,
-    /// and read TOKEN.
-    fn plant(&self, workspace: &Workspace, name: &str, from: &GrantPlace, outside: bool) {
+    /// Writes into the combined secret file of `workspace`, as mxv 0.27.0 did,
+    /// that the unit or task `name` of `from` may read TOKEN.
+    fn plant(&self, workspace: &Workspace, name: &str, from: &GrantPlace) {
         let scope = combined_scope(workspace).unwrap();
         let app: AppName = name.parse().unwrap();
-        if outside {
-            let request = GrantRequest::new(Grant::Unsandboxed, Some(from.clone()));
-            let growth = Grants::default().growth(&BTreeMap::from([(app.clone(), request)]));
-            self.phase().grant(&scope, &growth).unwrap();
-        }
         let read = SecretRead::new("TOKEN", "1password", SHELF);
         let reads = BTreeMap::from([(app, SecretRequest::new(vec![read], Some(from.clone())))]);
         self.phase()
@@ -208,8 +175,8 @@ fn checkout(source: &str) -> GrantPlace {
     GrantPlace::Checkout(Path::new("/nowhere").join(source))
 }
 
-/// The two approvals of the unit `api` that runs outside the sandbox.
-const API: [&str; 2] = ["api outside", "api op://library/shelf/token"];
+/// The secret approval of the unit `api`.
+const API: [&str; 1] = ["api op://library/shelf/token"];
 
 /// Checks that an approval of a repository in one combination holds in the next,
 /// when `make` returns the workspace of the repositories in its second argument,
@@ -235,7 +202,7 @@ fn once(what: &[&str], make: &dyn Fn(&Place, &str, [&str; 2]) -> Workspace) {
 #[test]
 fn a_repository_approved_beside_one_is_not_asked_about_beside_another() {
     once(&API, &|place, name, [one, two]| {
-        place.workspace(name, &[(one, one, OUTSIDE), (two, two, OUTSIDE)], None)
+        place.workspace(name, &[(one, one, API_UNIT), (two, two, API_UNIT)], None)
     });
 }
 
@@ -254,10 +221,7 @@ fn a_unit_of_the_workspace_manifest_has_the_approval_of_the_repository_it_runs_i
     let second = make(&place, "second", ["auth", "cart"]);
     assert_eq!(
         place.asks(&second),
-        all(
-            &["cart"],
-            &["cart-tool outside", "cart-tool op://library/shelf/token"]
-        )
+        all(&["cart"], &["cart-tool op://library/shelf/token"])
     );
     place.yes(&second);
     assert_eq!(place.asks(&make(&place, "third", ["billing", "cart"])), []);
@@ -286,7 +250,7 @@ fn a_task_has_the_approval_of_its_repository_in_every_combination() {
 #[test]
 fn an_approval_holds_whatever_folder_the_checkout_has_and_alone_as_beside_another() {
     let place = Place::new();
-    let units = format!("{OUTSIDE}{REPORT}");
+    let units = format!("{API_UNIT}{REPORT}");
     let make = |name: &str, folder: &str, beside: bool| {
         let mut checkouts = vec![("shop", folder, &*units)];
         checkouts.extend(beside.then_some(("billing", "billing", "")));
@@ -309,10 +273,10 @@ fn an_approval_holds_whatever_folder_the_checkout_has_and_alone_as_beside_anothe
 fn two_repositories_with_one_folder_name_share_no_approval() {
     let place = Place::new();
     let beside = ("billing", "billing", "");
-    let mine = [("mine/shop", "shop", OUTSIDE), beside];
+    let mine = [("mine/shop", "shop", API_UNIT), beside];
     place.yes(&place.workspace("first", &mine, None));
 
-    let theirs = [("theirs/shop", "shop", OUTSIDE), beside];
+    let theirs = [("theirs/shop", "shop", API_UNIT), beside];
     let second = place.workspace("second", &theirs, None);
 
     assert_eq!(place.asks(&second), all(&["shop"], &API));
@@ -321,9 +285,9 @@ fn two_repositories_with_one_folder_name_share_no_approval() {
 #[test]
 fn a_repository_that_declares_the_name_and_secret_of_an_approved_one_asks_for_itself() {
     let place = Place::new();
-    let shop = ("shop", "shop", OUTSIDE);
+    let shop = ("shop", "shop", API_UNIT);
     place.yes(&place.workspace("first", &[shop], None));
-    let units = format!("{OUTSIDE}{REPORT}");
+    let units = format!("{API_UNIT}{REPORT}");
 
     for (name, folder) in [("beside", "stranger"), ("like", "shop-2"), ("under", "a")] {
         let checkouts = [shop, ("stranger", folder, &*units)];
@@ -346,7 +310,7 @@ fn a_repository_that_declares_the_name_and_secret_of_an_approved_one_asks_for_it
 fn a_linked_workspace_manifest_has_no_repositorys_approval_and_gives_none() {
     for hard in [false, true] {
         let place = Place::new();
-        let shop = ("shop", "shop", OUTSIDE);
+        let shop = ("shop", "shop", API_UNIT);
         place.yes(&place.workspace("first", &[shop], None));
         let before = place.files();
         let checkouts = [("shop", "shop", ""), ("stranger", "stranger", "")];
@@ -369,7 +333,7 @@ fn a_linked_workspace_manifest_has_no_repositorys_approval_and_gives_none() {
 
         place.yes(&workspace);
         let after = place.files();
-        assert_eq!(after.len(), before.len() + 2, "{after:?}");
+        assert_eq!(after.len(), before.len() + 1, "{after:?}");
         assert!(before.iter().all(|file| after.contains(file)));
         // The yes gave the repository nothing.
         let alone = place.workspace("third", &[("shop", "shop", REPORT)], None);
@@ -385,7 +349,7 @@ fn a_unit_whose_directory_is_in_no_checkout_asks_in_each_workspace() {
     for name in ["one", "two"] {
         let workspace = place.workspace(name, &checkouts, Some(own));
         let whose = format!("workspace {name}");
-        let what = ["tunnel outside", "tunnel op://library/shelf/token"];
+        let what = ["tunnel op://library/shelf/token"];
         assert_eq!(place.asks(&workspace), all(&[&whose], &what));
         place.yes(&workspace);
     }
@@ -411,58 +375,50 @@ fn a_directory_that_leaves_one_checkout_belongs_to_where_it_ends() {
 
 #[test]
 fn two_units_that_share_one_approval_are_each_compared_and_their_asks_added() {
-    let own_of = |unit: &str| unit.replace("argv", "cwd = \"shop\"\nargv");
-    for (own, declared) in [(OUTSIDE, INSIDE), (INSIDE, OUTSIDE)] {
-        let place = Place::new();
-        let make = |name: &str, own: &str| {
-            let checkouts = [("shop", "shop", declared), ("billing", "billing", "")];
-            place.workspace(name, &checkouts, Some(own))
-        };
-        let own = own_of(own);
-        let workspace = make("first", &own);
-        // The two units read TOKEN from two files with a reference each.
-        write(
-            workspace.path.join("shop/other.toml"),
-            token("op://library/other/token"),
-        );
-        write(
-            workspace.path.join("mxv.toml"),
-            format!("{own}starmap = \"shop/other.toml\"\n"),
-        );
-
-        let asks = place.asks(&workspace);
-
-        assert_eq!(asks.len(), 1);
-        assert_eq!(asks[0].0, "shop");
-        let mut what = asks[0].1.clone();
-        what.sort();
-        assert_eq!(
-            what,
-            [
-                "api op://library/other/token",
-                "api op://library/shelf/token",
-                "api outside"
-            ]
-        );
-        place.yes(&workspace);
-    }
-    // The approval of the unit inside the sandbox covers no unit outside it.
+    let own = API_UNIT.replace("argv", "cwd = \"shop\"\nargv");
     let place = Place::new();
-    let checkouts = [("shop", "shop", INSIDE), ("billing", "billing", "")];
-    place.yes(&place.workspace("first", &checkouts, None));
-    let both = place.workspace("second", &checkouts, Some(&own_of(OUTSIDE)));
-    assert_eq!(place.asks(&both), all(&["shop"], &["api outside"]));
+    let checkouts = [("shop", "shop", API_UNIT), ("billing", "billing", "")];
+    let workspace = place.workspace("first", &checkouts, Some(&own));
+    // The two units read TOKEN from two files with a reference each.
+    write(
+        workspace.path.join("shop/other.toml"),
+        token("op://library/other/token"),
+    );
+    write(
+        workspace.path.join("mxv.toml"),
+        format!("{own}starmap = \"shop/other.toml\"\n"),
+    );
+
+    let asks = place.asks(&workspace);
+
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].0, "shop");
+    let mut what = asks[0].1.clone();
+    what.sort();
+    assert_eq!(
+        what,
+        [
+            "api op://library/other/token",
+            "api op://library/shelf/token",
+        ]
+    );
+    place.yes(&workspace);
 }
 
 #[test]
 fn one_repository_checked_out_twice_asks_once_for_what_either_checkout_needs() {
     let place = Place::new();
-    let writes = "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"data\"] }\n";
-    let more = writes.replace("data", "logs");
-    let checkouts = [("shop", "shop", writes), ("shop", "shop-next", &*more)];
+    let checkouts = [("shop", "shop", API_UNIT), ("shop", "shop-next", API_UNIT)];
     let workspace = place.workspace("first", &checkouts, None);
+    write(
+        workspace.path.join("shop-next/starmap.toml"),
+        token("op://library/next/token"),
+    );
 
-    let what = ["api data logs", "api op://library/shelf/token"];
+    let what = [
+        "api op://library/shelf/token",
+        "api op://library/next/token",
+    ];
     assert_eq!(place.asks(&workspace), all(&["shop"], &what));
     place.yes(&workspace);
 }
@@ -470,8 +426,8 @@ fn one_repository_checked_out_twice_asks_once_for_what_either_checkout_needs() {
 #[test]
 fn a_new_reference_is_all_that_is_asked_and_no_other_workspace_asks_for_it() {
     let place = Place::new();
-    let shop = ("shop", "shop", OUTSIDE);
-    let billing = ("billing", "billing", OUTSIDE);
+    let shop = ("shop", "shop", API_UNIT);
+    let billing = ("billing", "billing", API_UNIT);
     let first = place.workspace("first", &[shop, billing], None);
     let second = place.workspace("second", &[shop], None);
     place.yes(&first);
@@ -490,22 +446,22 @@ fn a_new_reference_is_all_that_is_asked_and_no_other_workspace_asks_for_it() {
 #[test]
 fn an_approval_of_an_earlier_mxv_covers_its_repository_in_another_combination() {
     let place = Place::new();
-    let units = format!("{OUTSIDE}{REPORT}");
+    let units = format!("{API_UNIT}{REPORT}");
     let checkouts = [("shop", "store", &*units), ("billing", "billing", "")];
     let old = place.workspace("old", &checkouts, None);
-    place.plant(&old, "store-api", &checkout("shop"), true);
-    place.plant(&old, "mxv-task-report", &checkout("shop"), false);
+    place.plant(&old, "store-api", &checkout("shop"));
+    place.plant(&old, "mxv-task-report", &checkout("shop"));
     let before = place.files();
     assert_eq!(place.asks(&old), []);
 
-    let checkouts = [("shop", "shop", &*units), ("cart", "cart", OUTSIDE)];
+    let checkouts = [("shop", "shop", &*units), ("cart", "cart", API_UNIT)];
     let new = place.workspace("new", &checkouts, None);
     assert_eq!(place.asks(&new), all(&["cart"], &API));
     place.yes(&new);
 
-    // The yes wrote the two files of `cart` alone, and copied nothing.
+    // The yes wrote the secret file of `cart` alone, and copied nothing.
     let after = place.files();
-    assert_eq!(after.len(), before.len() + 2, "{after:?}");
+    assert_eq!(after.len(), before.len() + 1, "{after:?}");
     let alone = place.workspace("alone", &[("shop", "shop", &*units)], None);
     assert_eq!(place.asks(&alone), []);
 }
@@ -518,13 +474,12 @@ fn an_old_approval_of_a_workspace_manifest_covers_its_unit_in_that_combination_a
     let billing = ("billing", "billing", "");
     let same = [("shop", "shop", ""), billing];
     let old = place.workspace("old", &same, Some(&own));
-    place.plant(&old, "web", &GrantPlace::Workspace, true);
-    place.plant(&old, "mxv-task-report", &GrantPlace::Workspace, false);
+    place.plant(&old, "web", &GrantPlace::Workspace);
+    place.plant(&old, "mxv-task-report", &GrantPlace::Workspace);
     assert_eq!(place.asks(&old), []);
     assert_eq!(place.asks(&place.workspace("same", &same, Some(&own))), []);
 
     let what = [
-        "web outside",
         "web op://library/shelf/token",
         "mxv-task-report op://library/shelf/token",
     ];
@@ -537,21 +492,21 @@ fn an_old_approval_of_a_workspace_manifest_covers_its_unit_in_that_combination_a
         assert_eq!(place.asks(&workspace), all(&["shop"], &what), "{name}");
     }
     // A unit of that name in the repository's own file has no share in it.
-    let theirs = OUTSIDE.replace("api", "web");
+    let theirs = API_UNIT.replace("api", "web");
     let checkouts = [("shop", "shop", &*theirs), billing];
     let declared = place.workspace("declared", &checkouts, None);
-    assert_eq!(place.asks(&declared), all(&["shop"], &what[..2]));
+    assert_eq!(place.asks(&declared), all(&["shop"], &what[..1]));
     let both = place.workspace("both", &checkouts, Some(&own));
-    assert_eq!(place.asks(&both), all(&["shop"], &what[..2]));
+    assert_eq!(place.asks(&both), all(&["shop"], &what[..1]));
 }
 
 #[test]
 fn a_damaged_old_file_stops_no_approved_repository_and_the_other_one_asks() {
     let place = Place::new();
-    let shop = ("shop", "shop", OUTSIDE);
+    let shop = ("shop", "shop", API_UNIT);
     place.yes(&place.workspace("first", &[shop], None));
-    let both = place.workspace("both", &[shop, ("billing", "billing", OUTSIDE)], None);
-    place.plant(&both, "billing-api", &checkout("billing"), true);
+    let both = place.workspace("both", &[shop, ("billing", "billing", API_UNIT)], None);
+    place.plant(&both, "billing-api", &checkout("billing"));
     assert_eq!(place.asks(&both), []);
     let alone = place.files();
     let old = combined_scope(&both).unwrap();
@@ -568,10 +523,10 @@ fn a_damaged_old_file_stops_no_approved_repository_and_the_other_one_asks() {
 #[test]
 fn a_revoke_through_one_combination_holds_in_every_other_and_removes_the_old_file() {
     let place = Place::new();
-    let shop = ("shop", "shop", OUTSIDE);
-    let first = place.workspace("first", &[shop, ("billing", "billing", OUTSIDE)], None);
-    let second = place.workspace("second", &[shop, ("cart", "cart", OUTSIDE)], None);
-    place.plant(&first, "shop-api", &checkout("shop"), true);
+    let shop = ("shop", "shop", API_UNIT);
+    let first = place.workspace("first", &[shop, ("billing", "billing", API_UNIT)], None);
+    let second = place.workspace("second", &[shop, ("cart", "cart", API_UNIT)], None);
+    place.plant(&first, "shop-api", &checkout("shop"));
     place.yes(&second);
     place.yes(&first);
     let names: Vec<_> = GrantRepository::of(&first)
@@ -599,8 +554,8 @@ fn a_revoke_through_one_combination_holds_in_every_other_and_removes_the_old_fil
 #[test]
 fn two_yeses_for_one_repository_from_two_combinations_keep_both_additions() {
     let place = Place::new();
-    let worker = OUTSIDE.replace("api", "worker");
-    let first = [("shop", "shop", OUTSIDE), ("billing", "billing", "")];
+    let worker = API_UNIT.replace("api", "worker");
+    let first = [("shop", "shop", API_UNIT), ("billing", "billing", "")];
     let first = place.workspace("first", &first, None);
     let second = [("shop", "store", &*worker), ("cart", "cart", "")];
     let second = place.workspace("second", &second, None);
@@ -611,20 +566,16 @@ fn two_yeses_for_one_repository_from_two_combinations_keep_both_additions() {
     let compared = [&first, &second].map(|workspace| {
         let id = workspace.id.as_ref().unwrap();
         let manifest = workspace.manifest().unwrap().unwrap();
-        let Granting::Asks(permissions) = runs.granting(id, workspace, &manifest, &[]).unwrap()
-        else {
-            panic!("{workspace:?} asks for nothing")
-        };
-        let secrets = runs.secret_granting(id, workspace, &manifest, &[]);
-        (permissions, secrets.unwrap().asks)
+        runs.secret_granting(id, workspace, &manifest, &[])
+            .unwrap()
+            .asks
     });
-    for (permissions, secrets) in &compared {
-        assert_eq!((permissions.len(), secrets.len()), (1, 1));
-        runs.grant(&permissions[0]).unwrap();
+    for secrets in &compared {
+        assert_eq!(secrets.len(), 1);
         runs.grant_secrets(&secrets[0]).unwrap();
     }
 
-    let both = format!("{OUTSIDE}{worker}");
+    let both = format!("{API_UNIT}{worker}");
     let third = place.workspace("third", &[("shop", "shop", &*both)], None);
     assert_eq!(place.asks(&third), []);
 }
@@ -632,12 +583,12 @@ fn two_yeses_for_one_repository_from_two_combinations_keep_both_additions() {
 #[test]
 fn an_unreadable_secret_file_keeps_no_other_repository_from_its_ask() {
     let place = Place::new();
-    let alone = place.workspace("alone", &[("shop", "shop", INSIDE)], None);
+    let alone = place.workspace("alone", &[("shop", "shop", API_UNIT)], None);
     place.yes(&alone);
     let mut files = place.files();
     files.retain(|file| file.to_string_lossy().ends_with(".secrets.json"));
     write(files.remove(0), "{");
-    let manifest = format!("{INSIDE}{REPORT}");
+    let manifest = format!("{API_UNIT}{REPORT}");
     let checkouts = ["shop", "billing"].map(|name| (name, name, &*manifest));
     let both = place.workspace("both", &checkouts, None);
     let runs = place.runs();
@@ -663,7 +614,7 @@ fn an_unreadable_secret_file_keeps_no_other_repository_from_its_ask() {
 #[test]
 fn what_no_file_is_known_to_declare_belongs_to_the_workspace() {
     let place = Place::new();
-    let checkouts = [("shop", "shop", OUTSIDE), ("billing", "billing", "")];
+    let checkouts = [("shop", "shop", API_UNIT), ("billing", "billing", "")];
     let workspace = place.workspace("first", &checkouts, None);
     let id = workspace.id.clone().unwrap();
     let unit: AppName = "shop-api".parse().unwrap();
@@ -676,16 +627,12 @@ fn what_no_file_is_known_to_declare_belongs_to_the_workspace() {
     let holding = of(&manifest);
     assert!(holding.repository.is_workspace());
     assert_eq!(holding.entry, unit);
-    assert_eq!(
-        Holding::of_known_unit(&workspace, None, &manifest, &unit).map(|_| ()),
-        None
-    );
 }
 
 #[test]
 fn one_checkout_has_the_file_that_the_last_version_gave_its_repository() {
     let place = Place::new();
-    let workspace = place.workspace("first", &[("shop", "store", OUTSIDE)], None);
+    let workspace = place.workspace("first", &[("shop", "store", API_UNIT)], None);
     let repositories = GrantRepository::of(&workspace);
     let shop = GrantScope::new("shop", [PathBuf::from("/nowhere/shop")]);
     assert_eq!(repositories[0].scope(), &shop);

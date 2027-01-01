@@ -11,8 +11,6 @@
 
 #[path = "support/build_dir.rs"]
 mod build_dir;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/ports.rs"]
@@ -81,7 +79,6 @@ impl Setup {
     /// Returns the command `mxv <args>`.
     fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         let mut command = Command::new(env!("CARGO_BIN_EXE_mxv"));
         command
             .args(args)

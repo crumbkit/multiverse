@@ -34,7 +34,7 @@ workspace that holds the current directory. Pass `-w NAME` elsewhere.
 | Run the app | `mxv up [UNIT]...` | Builds and starts the processes in `mxv.toml`, in dependency order, and returns once each is ready. `mxv restart [UNIT]...` builds, stops and starts them again, and `mxv down` stops them. |
 | Run a job that finishes, such as tests | `mxv run TASK` | Starts the services the task needs, waits for them, runs it, exits with its code. TASK is a `[tasks.<name>]` of `mxv.toml` or a mise task. No TASK lists them. Never start a database yourself. List its secrets in `secrets`; never fetch or print one. |
 | Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory if inside a checkout or at the top of `--repo FOLDER`. It needs no unit or `mxv.toml`, starts no services, and prints the command that does. |
-| Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory, variables and sandbox. |
+| Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory and variables. |
 
 If old data fails a test, `mxv down` stops the app and clears all
 but PostgreSQL and MySQL. A process `left out` blocks only `mxv up`.
@@ -78,13 +78,12 @@ its thread limits. With `--now` they start at once. Keep to the queue, and use
 so run a heavy one with `mxv exec -- COMMAND`. Where deadband runs, start
 other heavy jobs with `deadband run --label <label> -- <command>`.
 
-## When mxv asks for permissions or secrets
+## When mxv asks for secrets
 
-mxv fails with `mxv::permissions::not_granted` and changes nothing, or names
-unapproved secrets and starts the rest. `mxv grant --list NAME` shows both.
-Never retry: only a person approves at a terminal with `mxv grant NAME`.
-Quote it. Go on if it skips only tasks and lists only tasks' secrets or,
-with `--verbose`, "it starts without it". A task stops only itself.
+mxv names unapproved secrets and starts the rest. `mxv grant --list NAME` shows
+what waits. Never retry: only a person approves at a terminal with
+`mxv grant NAME`. Quote it. Go on if it skips only tasks and lists only tasks'
+secrets or, with `--verbose`, "it starts without it". A task stops only itself.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too.
 

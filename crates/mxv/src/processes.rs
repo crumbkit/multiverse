@@ -20,7 +20,7 @@ use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::proxy::{self, Served};
 use crate::rows::{LogLine, PortRow, ProcessRow, StatusSummary, UnitRow};
-use crate::run_failures::{RunFailure, Start};
+use crate::run_failures::RunFailure;
 use crate::verbs;
 pub(crate) use building::{Interrupted, finish_interruptible};
 pub(crate) use down::{down, reclaim_stop};
@@ -153,16 +153,6 @@ pub(crate) struct Context {
 }
 
 impl Context {
-    /// Returns the command that a person runs again to grant what its units
-    /// ask for.
-    fn starting(&self) -> Start<'_> {
-        Start {
-            units: &self.processes,
-            restart: self.restart,
-            now: self.now,
-        }
-    }
-
     /// Narrows the mark that `mxv reclaim` left on the workspace once
     /// `up`, `restart` or `down` has started or stopped the processes
     /// `names`, or every process when `names` is empty, while the command

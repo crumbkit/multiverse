@@ -53,9 +53,6 @@ pub struct Phase {
     /// The variables that keepers and their apps inherit from the program
     /// that links phase: only ever `PATH` and `HOME`.
     inherited: BTreeMap<String, String>,
-    /// The paths that sandboxed apps may never read or write, besides those
-    /// that phase always protects.
-    protected: Vec<PathBuf>,
     /// What phase tells of a long wait, or `None` when the builder names
     /// nothing.
     wait_notice: Option<WaitNotice>,
@@ -94,21 +91,8 @@ impl Phase {
             kill_wait: DEFAULT_KILL_WAIT,
             keeper: None,
             inherited: BTreeMap::new(),
-            protected: Vec::new(),
             wait_notice: None,
         }
-    }
-
-    /// Returns this `Phase` with `protected` as paths that a sandboxed app
-    /// may never read or write, such as the host program's own state and
-    /// data directories. phase always protects its own state directory,
-    /// `~/.ssh`, the Keychains, the directory of the agent's socket and
-    /// the workspace directory outside the app's checkout, and refuses to
-    /// start a sandboxed app whose allowed paths would reach one.
-    #[must_use]
-    pub fn with_protected(mut self, protected: Vec<PathBuf>) -> Self {
-        self.protected = protected;
-        self
     }
 
     /// Returns this `Phase` with `program` as the program that runs
@@ -207,7 +191,6 @@ impl Phase {
                 kill_wait: self.kill_wait,
                 keeper: self.keeper.as_ref(),
                 inherited: &self.inherited,
-                protected: &self.protected,
                 wait_notice: notices,
             },
             host: &System,

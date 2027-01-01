@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use phase::{
-    AppName, GrantScope, Grants, PhaseError, SecretGrants, SecretRead, SecretRequest, WorkspaceId,
+    AppName, GrantScope, PhaseError, SecretGrants, SecretRead, SecretRequest, WorkspaceId,
 };
 
 use super::GrantRepository;
@@ -198,21 +198,6 @@ impl Holding {
     ) -> Self {
         Owner::of_task(workspace, task).holding(workspace, id)
     }
-
-    /// Returns what [`Holding::of_unit`] does for a workspace whose record may
-    /// hold no stable id. It is then `None` for a unit that belongs to the
-    /// workspace itself, because no grant can name the workspace yet.
-    pub(super) fn of_known_unit(
-        workspace: &Workspace,
-        id: Option<&WorkspaceId>,
-        manifest: &Manifest,
-        unit: &AppName,
-    ) -> Option<Self> {
-        let owner = Owner::of_unit(workspace, manifest, unit);
-        let own = || Some(GrantRepository::of_workspace(workspace, id?));
-        let repository = owner.repository().or_else(own)?;
-        Some(owner.held_by(repository))
-    }
 }
 
 /// Returns the checkout of a workspace that has exactly one.
@@ -278,8 +263,6 @@ impl<G: Clone> Files<G> {
 pub(in crate::runs::phased) struct Granted<'r> {
     /// The runs whose phase reads the files.
     runs: &'r Runs,
-    /// The permission grants.
-    permissions: Files<Grants>,
     /// The secret grants.
     secrets: Files<SecretGrants>,
 }
@@ -289,30 +272,8 @@ impl<'r> Granted<'r> {
     pub(in crate::runs::phased) const fn new(runs: &'r Runs) -> Self {
         Self {
             runs,
-            permissions: Files(Vec::new()),
             secrets: Files(Vec::new()),
         }
-    }
-
-    /// Returns the permission grants that hold for the entry of `holding`. The
-    /// caller asks them about that entry alone.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error of a repository's own file that cannot be read. A
-    /// combined file that cannot be read covers nothing.
-    pub(in crate::runs::phased) fn permissions(
-        &mut self,
-        holding: &Holding,
-    ) -> Result<Grants, PhaseError> {
-        let read = |scope: &GrantScope| Ok(self.runs.phase.granted(scope)?.unwrap_or_default());
-        let own = self.permissions.get(holding.repository.scope(), read)?;
-        let combined = holding.combined.as_ref();
-        let combined = combined.and_then(|scope| self.permissions.get(scope, read).ok());
-        Ok(match combined {
-            Some(combined) => own.with_workspace_entry(&holding.entry, &combined),
-            None => own,
-        })
     }
 
     /// Returns those of `reads`, of the unit or task whose approval `holding`
@@ -320,7 +281,8 @@ impl<'r> Granted<'r> {
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Granted::permissions`], for the secret grants.
+    /// Returns the error of a repository's own file that cannot be read. A
+    /// combined file that cannot be read covers nothing.
     pub(in crate::runs::phased) fn missing(
         &mut self,
         holding: &Holding,
@@ -331,8 +293,7 @@ impl<'r> Granted<'r> {
         Ok(missing.remove(&holding.entry))
     }
 
-    /// Returns the secret grants that hold for the entry of `holding`, as
-    /// [`Granted::permissions`] does.
+    /// Returns the secret grants that hold for the entry of `holding`.
     fn secrets(&mut self, holding: &Holding) -> Result<SecretGrants, PhaseError> {
         let read =
             |scope: &GrantScope| Ok(self.runs.phase.secrets_granted(scope)?.unwrap_or_default());

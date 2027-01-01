@@ -84,6 +84,33 @@ workspace may need to act on.
     `Error::Docker*`, `Error::VolumesInUse`, `Runs::volumes`,
     `Runs::delete_volumes`, `Runs::archived_volumes`, `Runs::volume_ids`,
     `Runs::container_memory`, and `Runs::remember_containers`.
+- Removed OS process sandboxing (`nono`) and per-unit permission grants across
+  `mxv-phase`, `multiverse`, and `mxv`. Host processes now run directly as the
+  current user; secret approvals (`mxv grant`, `mxv revoke`, and
+  `phase/secret-grants/v1` `.secrets.json` files) and Keychain-backed secrets
+  remain unchanged.
+  - Existing manifests declaring `[processes.<name>.permissions]` continue to
+    parse and emit a deprecation warning instead of failing.
+  - Released CLI JSON schemas (`mxv/{status,up,restart,down,grant-list,revoke}/v1`
+    and `mxv/manifest/v1`) keep their shapes: `sandbox` is always `null`,
+    `routine` and `asks` are always empty, `outside_sandbox` is `true`, and
+    `revoked.permissions` is `false`.
+  - mxv: removed the unreachable failure codes `mxv::permissions::not_granted`
+    (`PERMISSIONS_NOT_GRANTED`) and `mxv::exec::sandboxed_terminal`
+    (`EXEC_SANDBOXED_TERMINAL`), and removed the hidden `mxv phase launch`
+    sandbox launcher command.
+  - phase: removed the `sandbox` Cargo feature and `nono` dependency,
+    `phase::sandbox`, `AppPlan::permissions`, `ProcessRun::sandbox` (legacy
+    `phase/run/v8` records with a `sandbox` field remain readable),
+    `ExecOptions::allow_unsandboxed`, `ExecError::SandboxedTerminal`,
+    `Error::SandboxUnsupported`, `Phase::granted`, `Phase::grant`,
+    `Phase::revoke` (replaced by `Phase::revoke_secrets`), `Phase::launch`,
+    `Permissions`, `WritePath`, `BadWritePath`, `OwnServer`, `Grant`,
+    `GrantRequest`, `Grants`, `Growth`, `UnitGrowth`, and `Revoked`.
+  - multiverse: removed `Process::permissions`, `Permissions`, `WritePath`,
+    `Granting`, `PermissionAsk`, `RoutineAccess`, `Access`, `UnitOutside`,
+    `BuildEnd::NotGranted`, `Runs::granting`, `Runs::access`, `Runs::grant`,
+    and `Runs::outside`.
 
 ## [0.33.0] - 2027-01-01
 

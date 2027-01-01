@@ -135,10 +135,9 @@ pub enum Note {
     /// changed since phase started it, or because the run record does not
     /// say which part or which values phase started it from, as in a record
     /// that an older phase wrote. The part covers the app's runner, source,
-    /// ports, permissions and override names, and the process's own plan.
-    /// The values are those of
-    /// [`ProcessPlan::compared`](crate::ProcessPlan::compared), and never a
-    /// secret's.
+    /// ports and override names, and the process's own plan. The values are
+    /// those of [`ProcessPlan::compared`](crate::ProcessPlan::compared), and
+    /// never a secret's.
     #[non_exhaustive]
     PlanChanged {
         /// The process.
@@ -148,27 +147,9 @@ pub enum Note {
         /// plan changed`.
         message: String,
     },
-    /// The process ran under the sandbox and ended before it was ready, so
-    /// the sandbox may have denied it something. The message says where
-    /// the denials show.
-    #[non_exhaustive]
-    Sandboxed {
-        /// The process.
-        process: ProcessName,
-        /// Where the sandbox's denials show, as a sentence that holds no
-        /// value.
-        message: String,
-    },
 }
 
 impl Note {
-    /// Returns the note that `process` ran under the sandbox, with
-    /// `message`, which says where the sandbox's denials show.
-    #[must_use]
-    pub const fn sandboxed(process: ProcessName, message: String) -> Self {
-        Self::Sandboxed { process, message }
-    }
-
     /// Returns the note that phase could not find the listener of `port`
     /// of `process`, because of `reason`.
     #[must_use]

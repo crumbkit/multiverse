@@ -162,72 +162,14 @@ fn words(shown: &str) -> String {
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Returns a manifest with `outside` units outside the sandbox and one inside
-/// it, whose write paths fill more rows than the terminal has.
-fn units(outside: usize) -> String {
-    let mut text = String::new();
-    for index in 0..outside {
-        text.push_str(&format!("[processes.api-{index}]\nargv = [\"true\"]\n"));
-    }
-    let paths: Vec<String> = (0..30)
-        .map(|index| format!("\"{index}/{}\"", "shelf/".repeat(40)))
-        .collect();
-    text.push_str(&format!(
-        "[processes.web]\nargv = [\"true\"]\npermissions = {{ write = [{}] }}\n",
-        paths.join(", ")
-    ));
-    text
-}
-
-#[test]
-fn the_last_rows_of_a_long_question_name_each_unit_outside_the_sandbox() {
-    let setup = Setup::new(&[("mxv.toml", units(1))]);
-    for columns in WIDTHS {
-        for args in [
-            ["up", "--workspace", "triage"].as_slice(),
-            &["restart", "--workspace", "triage"],
-            &["grant", "triage"],
-            &["grant", "--all"],
-        ] {
-            let shown = setup.questions(columns, args, &["n"]).remove(0);
-
-            // The details went off the screen, and the heading of the end did not.
-            assert!(!shown.contains("Needs your yes"), "{shown}");
-            let line = words(&shown);
-            assert!(
-                line.contains(
-                    "\"app\" asks for access that leaves its workspace. In short: 1 of 2 units would run outside the sandbox: api-0 30 writes outside the build folders A yes covers every workspace that contains \"app\", later ones too. Grant this?"
-                ),
-                "{columns}, {args:?}: {shown}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_question_about_many_units_names_the_first_few_and_gives_the_number_of_the_others() {
-    let setup = Setup::new(&[("mxv.toml", units(11))]);
-    for columns in WIDTHS {
-        let up = ["up", "--workspace", "triage"];
-        let shown = setup.questions(columns, &up, &["n"]).remove(0);
-
-        assert!(
-            words(&shown).contains(
-                "11 of 12 units would run outside the sandbox: api-0, api-1, api-10, api-2, api-3 and 6 more, which the list above names 30 writes outside the build folders"
-            ),
-            "{columns}: {shown}"
-        );
-    }
-}
-
 /// The reference that a person has to see.
 const REFERENCE: &str = "op://library/reading list/key";
 
-/// Returns a manifest with the units `web`, which is sandboxed, and `zoo`,
-/// which is not, and their starmap file: `web` reads `count` references that
-/// repeat `words`, and `zoo` reads [`REFERENCE`].
+/// Returns a manifest with the units `web` and `zoo` and their starmap files:
+/// `web` reads `count` references that repeat `words`, and `zoo` reads
+/// [`REFERENCE`].
 fn secrets(count: usize, words: &str) -> [(&'static str, String); 3] {
-    let manifest = "[processes.web]\nargv = [\"true\"]\npermissions = {}\n\n[processes.zoo]\nargv = [\"true\"]\nstarmap = \"zoo.toml\"\n";
+    let manifest = "[processes.web]\nargv = [\"true\"]\n\n[processes.zoo]\nargv = [\"true\"]\nstarmap = \"zoo.toml\"\n";
     let variable = |name: &str, reference: &str| {
         format!(
             "[variables.{name}]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = {{ one-password = \"{reference}\" }}\n\n"
@@ -263,7 +205,7 @@ fn the_last_rows_of_a_question_with_many_secrets_name_the_unit_and_the_number_of
 
                     assert!(!shown.contains("Needs your yes"), "{shown}");
                     let ending = format!(
-                        "In short: 1 of 2 units would run outside the sandbox: zoo a yes lets mxv read {total} secrets A yes covers"
+                        "In short: 2 units: web and zoo a yes lets mxv read {total} secrets A yes covers"
                     );
                     assert!(words(&shown).contains(&ending), "{columns}: {shown}");
                 }
@@ -291,7 +233,7 @@ fn the_last_rows_of_the_preflight_question_name_each_check_that_a_yes_runs() {
                 line.contains("In short:  a_first: \"sh -c exit 1\"  b_second: \"true "),
                 "{columns}: {shown}"
             );
-            assert!(line.contains(" characters, in full above)A yes runs 2 checks outside the sandbox, with everything your account can reach.Run these checks now"), "{columns}: {shown}");
+            assert!(line.contains(" characters, in full above)A yes runs 2 checks on this machine, with everything your account can reach.Run these checks now"), "{columns}: {shown}");
         }
     }
 }

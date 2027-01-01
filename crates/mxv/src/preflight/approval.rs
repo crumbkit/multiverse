@@ -171,7 +171,7 @@ pub(super) fn approval_prompt<'a>(
     text.push_str("mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n");
     text.push_str("A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n");
     let last = format!(
-        "A yes runs {} outside the sandbox, with everything your account can reach.\nRun these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails?",
+        "A yes runs {} on this machine, with everything your account can reach.\nRun these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails?",
         crate::archive::counted(entries.len(), "check", "checks")
     );
     let rest = |left| format!("and {left} more, which the list above names");

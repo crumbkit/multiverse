@@ -75,11 +75,18 @@ fn production_is_the_default_mode_and_local_mode_makes_a_locally_optional_secret
 fn the_json_puts_mode_after_selection_and_the_text_prints_it_after_commit() {
     let setup = Setup::new();
     app_with_a_production_secret(&setup);
-    let (exit, document, _) = setup.json(&["definition", "--repo", "app", "--unit", "server"]);
-    assert_eq!(exit, 0, "{document}");
-    let keys: Vec<&String> = document["data"].as_object().unwrap().keys().collect();
-    let selection = keys.iter().position(|key| *key == "selection").unwrap();
-    assert_eq!(keys[selection + 1], "mode", "{keys:?}");
+    let (exit, stdout, _) =
+        setup.text(&["definition", "--repo", "app", "--unit", "server", "--json"]);
+    assert_eq!(exit, 0, "{stdout}");
+    let after = stdout
+        .split_once("\"selection\"")
+        .unwrap_or_else(|| panic!("no selection key in {stdout}"))
+        .1;
+    let between = after
+        .split_once("\"mode\"")
+        .unwrap_or_else(|| panic!("mode does not follow selection in {stdout}"))
+        .0;
+    assert_eq!(between.matches(':').count(), 1, "{stdout}");
     for (args, mode) in [(vec![], "production"), (vec!["--mode", "local"], "local")] {
         let mut all = vec!["definition", "--repo", "app", "--unit", "server"];
         all.extend(args);

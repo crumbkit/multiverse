@@ -44,7 +44,7 @@ Columns:
   signal   The number of the signal that ended an exited unit, such as 15 for SIGTERM, or null.
   reason   Why mxv cannot tell the state of an `unknown` unit, or why it does not know the exit code of an exited unit, or null when it knows.
   ports    The ports that a process receives, as `VARIABLE=port`, or that a container publishes, as `port-name=port`.
-  sandbox  Whether phase runs a host process under its sandbox, as phase describes it: `seatbelt (partial: <what it leaves open>)` on macOS, or `unsandboxed (<reason>)`, such as `unsandboxed (its app declares no permissions)` for a process whose manifest has no `permissions` table. It is null for a container and for a process that phase does not run.
+  sandbox  Always null; mxv no longer sandboxes host processes, and this field is retained for schema compatibility.
 
 Columns that --long adds:
   log        The unit's log file, which `mxv logs` prints, or null for a container, whose output docker keeps and `mxv logs` also prints.

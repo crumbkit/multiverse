@@ -8,7 +8,6 @@ use phase::{BadLogPattern, LogPattern};
 use toml::Spanned;
 
 use super::parse::stays_inside;
-use super::permissions::{Granted, check_permissions};
 use super::raw::{RawProcess, RawReady};
 use super::starmap_file::check_starmap;
 use super::{
@@ -49,7 +48,6 @@ pub(super) fn check_process(
     names: &BTreeSet<&str>,
     root: &Root<'_>,
 ) -> Result<Process, ManifestError> {
-    let checkouts = root.checkouts;
     let process = name.get_ref();
     if !is_unit_name(process) {
         return Err(errors.invalid(
@@ -156,29 +154,8 @@ pub(super) fn check_process(
     )?;
     let other_units::Dependencies {
         own: depends_on,
-        other: mut other_units,
+        other: other_units,
     } = other_units::check_dependencies(errors, process, &raw.depends_on, names)?;
-    let permissions = match &raw.permissions {
-        Some(permissions) => Some(check_permissions(
-            errors,
-            process,
-            permissions,
-            &Granted {
-                ports,
-                listen: listen.as_ref(),
-                receives: &|port| {
-                    port_variables.values().any(|received| received == port)
-                        || templated.contains(port)
-                },
-                names,
-                depends_on: &depends_on,
-                other_units: &other_units,
-                checkouts,
-            },
-        )?),
-        None => None,
-    };
-    other_units::mark_connected(&mut other_units, raw);
     Ok(Process {
         oneshot,
         argv,
@@ -189,7 +166,6 @@ pub(super) fn check_process(
         ready,
         depends_on: other_units::apps(&depends_on),
         other_units,
-        permissions,
         needs: Vec::new(),
         build,
         gate: check_gate(errors, process, raw)?,

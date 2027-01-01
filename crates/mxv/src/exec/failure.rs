@@ -15,10 +15,6 @@ pub const PROCESS_NOT_RUNNING: Code = Code::from_spelling("mxv::process::not_run
 /// The code of a command that could not start in a process's context.
 pub const EXEC_UNSTARTABLE: Code = Code::from_spelling("mxv::exec::unstartable");
 
-/// The code of a command for a sandboxed process whose standard input,
-/// output or error is a terminal.
-pub const EXEC_SANDBOXED_TERMINAL: Code = Code::from_spelling("mxv::exec::sandboxed_terminal");
-
 /// A failure of `mxv exec` that the other process verbs do not have.
 #[derive(Debug, Failure)]
 pub(crate) enum ExecFailure {
@@ -67,19 +63,6 @@ pub(crate) enum ExecFailure {
         /// Why, in phase's words.
         reason: String,
     },
-    /// The process runs under the sandbox, and the command's standard
-    /// input, output or error is a terminal.
-    #[failure(
-        code = EXEC_SANDBOXED_TERMINAL,
-        hint = "run the command with no terminal on its standard input, output and error, such as with `</dev/null 2>&1 | cat` after it",
-        field(workspace = workspace, process = process)
-    )]
-    SandboxedTerminal {
-        /// The workspace's name.
-        workspace: String,
-        /// The process.
-        process: String,
-    },
     /// The caller passed `--json`, and the command's output is the
     /// command's own.
     #[failure(
@@ -110,10 +93,6 @@ impl fmt::Display for ExecFailure {
                 formatter,
                 "the command could not start in the workspace {workspace}: {}",
                 printable(reason)
-            ),
-            Self::SandboxedTerminal { process, .. } => write!(
-                formatter,
-                "{process} runs under the sandbox, and a command in its context cannot have the terminal, so mxv refuses a command whose standard input, output or error is a terminal"
             ),
             Self::JsonRefused => write!(formatter, "--json is not available, because {TEXT_ONLY}"),
         }

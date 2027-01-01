@@ -151,37 +151,6 @@ fn a_process_that_needs_services_depends_on_their_backends_and_the_provisioning(
 }
 
 #[test]
-fn a_sandboxed_process_that_needs_services_may_connect_to_their_backends() {
-    let built = plan(
-        "[service.store]\nkind = \"dynamodb\"\n[service.mail]\nkind = \"s3\"\n\
-         [processes.worker]\nargv = [\"worker\"]\nneeds = [\"store\", \"mail\"]\npermissions = {}\n",
-    );
-    let worker = built.plan.app(&app("worker")).unwrap();
-    let connect: Vec<&str> = worker
-        .permissions
-        .as_ref()
-        .unwrap()
-        .connect
-        .iter()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(connect, ["mxv-aws"]);
-}
-
-#[test]
-fn an_unsandboxed_process_that_needs_services_gets_no_permissions() {
-    let built = plan(APP);
-    assert!(
-        built
-            .plan
-            .app(&app("worker"))
-            .unwrap()
-            .permissions
-            .is_none()
-    );
-}
-
-#[test]
 fn a_process_that_needs_services_receives_only_the_aws_variables_that_mxv_sets() {
     let caller = CallerEnvironment::from_vars(
         [

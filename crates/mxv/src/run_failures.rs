@@ -16,16 +16,14 @@ pub use codes::{
     MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND, MANIFEST_PROVIDED_UNKNOWN,
     MANIFEST_RESERVED, MANIFEST_STARMAP_FILE, MANIFEST_STARMAP_INVALID, MANIFEST_UNIT_NAME,
     MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE, MYSQL_DATA_UNREADABLE,
-    MYSQL_SOCKET_PATH, PERMISSIONS_NOT_GRANTED, PLAN_CHECK, PORT_NOT_FOUND, PORT_TAKEN,
-    POSTGRES_CLUSTER_UNREADABLE, POSTGRES_CLUSTER_VERSION, PROCESS_DETACHED_LISTENER,
-    PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND, PROCESS_NOT_READY,
-    PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE, SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST,
-    SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
-    SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, TASK_AMBIGUOUS, TASK_UNKNOWN,
-    WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
+    MYSQL_SOCKET_PATH, PLAN_CHECK, PORT_NOT_FOUND, PORT_TAKEN, POSTGRES_CLUSTER_UNREADABLE,
+    POSTGRES_CLUSTER_VERSION, PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER,
+    PROCESS_NOT_FOUND, PROCESS_NOT_READY, PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE,
+    SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING,
+    SERVICE_BINARY_TOO_OLD, SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, TASK_AMBIGUOUS,
+    TASK_UNKNOWN, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
 };
 pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure, Revokee};
-pub(crate) use lacking::{Asking, Lacking, Start};
 use secrets::Withheld;
 
 mod binds;
@@ -33,7 +31,6 @@ mod codes;
 mod fields;
 mod grants;
 pub(crate) mod hints;
-mod lacking;
 mod manifest;
 mod message;
 mod ready;
@@ -45,7 +42,7 @@ mod transition;
 mod unfinished;
 mod unrunnable;
 
-pub(crate) use unfinished::{Partly, Unfinished};
+pub(crate) use unfinished::Unfinished;
 pub(crate) use unrunnable::TaskCall;
 
 /// A failure of a process verb.
@@ -236,27 +233,6 @@ pub(crate) enum RunFailure {
         /// service, and mxv cannot know whether it uses the one at fault.
         mise_task: Option<Box<TaskCall>>,
         /// Whether the caller gave `--now` to `mxv up` or `mxv restart`.
-        now: bool,
-    },
-    /// A selected host unit is new or asks for more than the grant of the
-    /// workspace's repository, and no person at a terminal granted it, so
-    /// the command built, stopped, started and ran nothing.
-    PermissionsNotGranted {
-        /// The workspace's name.
-        workspace: String,
-        /// The repositories that ask, and the workspace when units that belong to
-        /// no repository do.
-        asking: Vec<Asking>,
-        /// What no person granted, boxed so that the failure stays small.
-        lacking: Box<Lacking>,
-        /// Whether a person at a terminal answered something other than
-        /// yes, rather than no person being able to answer.
-        declined: bool,
-        /// The units that the caller named, or none for all of them.
-        units: Vec<String>,
-        /// Whether the caller ran `mxv restart`.
-        restart: bool,
-        /// Whether the caller gave `--now`.
         now: bool,
     },
     /// `mxv down` kept a named unit running, because running units that it

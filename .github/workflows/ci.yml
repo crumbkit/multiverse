@@ -2,9 +2,8 @@
 # standards (BASE-25, BASE-29), from their templates/ci.yml. The `lane` job
 # calls the standards' shared lane, so a pull request shows its check as
 # `lane / lane`. The `multiverse` job runs the steps that the shared lane does
-# not: the MSRV check (LIB-4), the tests of the host servers that mxv runs
-# from PATH, Rustack among them, and the tests of mxv-phase without its
-# sandbox feature. The map's `lanes` decision
+# not: the MSRV check (LIB-4) and the tests of the host servers that mxv runs
+# from PATH, Rustack among them. The map's `lanes` decision
 # in rust-standards.toml records every lane. The `uses:` commit is the commit
 # that `standards.commit` names, and the two move together. The step names are
 # the standards' step names, so a failure reads the same in CI and in
@@ -176,10 +175,6 @@ jobs:
         env:
           MXV_REQUIRE_HOST_BINARIES: "1"
           CRUMBKIT_EVERY_SHELL: "1"
-      # mxv-phase without its default sandbox feature runs every app
-      # unsandboxed, and its tests check that it never starts one sandboxed.
-      - name: tests without the sandbox
-        run: cargo nextest run --locked -p mxv-phase --no-default-features
       # Every command line in the embedded skills must parse against mxv's
       # command tree (crumbkit's KIT-SKILL-1). The shared lane is a reusable
       # workflow, so the step runs here. install-action offers no
@@ -244,46 +239,24 @@ jobs:
           # A PostgreSQL or a pgvector that is missing fails the tests here.
           MXV_REQUIRE_HOST_BINARIES: "1"
 
-  # Reports whether a pull request changes phase's sandbox, whose Seatbelt
-  # tests run only on macOS: the sandbox's own files, exec's sandbox and its
-  # tests, the keepers' sandbox in engine/run and the keeper's launcher
-  # command and its tests in engine/keeper, Cargo.toml and Cargo.lock,
-  # which pin nono, the library that writes the Seatbelt profile,
-  # crates/phase/Cargo.toml, which turns on nono's features and phase's
-  # sandbox feature, or crates/multiverse/Cargo.toml, the one other crate
-  # that depends on phase, whose default features turn the sandbox on for
-  # the mxv binary.
+  # Retained as a fast no-op check because the repository ruleset on `main`
+  # requires the `sandbox-changes` status check. Host-process sandboxing has
+  # been removed, so pull requests no longer trigger the macOS test partitions;
+  # macOS tests still run on the daily schedule and on manual dispatch.
   sandbox-changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      pull-requests: read # gh pr diff lists the pull request's files.
+    permissions: {}
     outputs:
       sandbox: ${{ steps.files.outputs.sandbox }}
     steps:
       - id: files
-        run: |
-          if gh pr diff "$PR" --repo "$REPO" --name-only \
-            | grep -qE '^(crates/phase/src/sandbox|crates/phase/src/engine/exec|crates/phase/src/engine/run|crates/phase/src/engine/keeper|crates/phase/Cargo\.toml$|crates/multiverse/Cargo\.toml$|Cargo\.toml$|Cargo\.lock$)'; then
-            echo sandbox=true >> "$GITHUB_OUTPUT"
-          else
-            echo sandbox=false >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
+        run: echo sandbox=false >> "$GITHUB_OUTPUT"
 
   # The macOS lane runs the code that only builds on macOS, such as
-  # process/darwin.rs and the sandbox's Seatbelt tests, daily, on demand,
-  # and on a pull request that changes crates/phase/src/sandbox.rs,
-  # crates/phase/src/sandbox/, crates/phase/src/engine/exec.rs,
-  # crates/phase/src/engine/exec/, crates/phase/src/engine/run.rs,
-  # crates/phase/src/engine/run/, crates/phase/src/engine/keeper.rs,
-  # crates/phase/src/engine/keeper/, crates/phase/Cargo.toml,
-  # crates/multiverse/Cargo.toml, Cargo.toml or Cargo.lock. Other pull requests do not wait for it, because macOS
-  # runners queue longer than Linux ones.
+  # process/darwin.rs, daily and on demand. Pull requests do not wait for it,
+  # because macOS runners queue longer than Linux ones.
   #
   # The tests are split into parts by a hash of each test's name, so a test
   # stays in the same part from run to run. Each part runs its own share of

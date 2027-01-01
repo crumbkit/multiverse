@@ -190,19 +190,3 @@ pub(crate) fn planned(
         declared,
     })
 }
-
-/// Returns the names of the secret and generated variables of `process`,
-/// named `name`, which the plan names and gives no value.
-///
-/// # Errors
-///
-/// Returns the errors of [`of_unit`].
-pub(crate) fn names(
-    inputs: &Inputs<'_>,
-    name: &str,
-    process: &Process,
-) -> Result<Vec<String>, Unrunnable> {
-    Ok(of_unit(inputs, name, process)?
-        .map(|secrets| secrets.names().map(str::to_owned).collect())
-        .unwrap_or_default())
-}

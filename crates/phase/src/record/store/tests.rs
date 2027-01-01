@@ -457,7 +457,6 @@ fn launching(grace_ms: u64, hash: u8) -> Launching {
         },
         listen: None,
         restart: Restart::No,
-        sandbox: Some(crate::sandbox::Sandboxing::seatbelt()),
         oneshot: None,
         log_start: 0,
     }
@@ -839,24 +838,7 @@ fn launching_a_process_records_its_restart_policy() {
 }
 
 #[test]
-fn a_v3_record_reads_as_one_that_recorded_no_sandbox() {
-    let state = tempfile::tempdir().unwrap();
-    let store = RunStore::new(state.path());
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal.plan(planned()).unwrap();
-    drop(journal);
-    let path = store.path(&workspace());
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(!text.contains("sandbox"), "{text}");
-    write_file(&path, &text.replace("phase/run/v8", "phase/run/v3"));
-
-    let record = on_disk(&store);
-
-    assert_eq!(record.processes[0].sandbox, None);
-}
-
-#[test]
-fn a_launched_host_process_records_its_sandbox_in_the_record() {
+fn a_legacy_v8_record_with_a_sandbox_field_still_reads() {
     let state = tempfile::tempdir().unwrap();
     let store = RunStore::new(state.path());
     let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
@@ -865,15 +847,17 @@ fn a_launched_host_process_records_its_sandbox_in_the_record() {
         .launching(&app("api"), &process("server"), &launching(500, 1))
         .unwrap();
     drop(journal);
+    let path = store.path(&workspace());
+    let mut json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json["processes"][0].get("sandbox").is_none(), "{json}");
+    json["processes"][0]["sandbox"] =
+        serde_json::json!({ "kind": "seatbelt", "partial": "loopback" });
+    write_file(&path, &json.to_string());
 
-    let json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(store.path(&workspace())).unwrap()).unwrap();
+    let record = on_disk(&store);
 
-    assert_eq!(json["schema"], "phase/run/v8");
-    assert_eq!(
-        json["processes"][0]["sandbox"],
-        serde_json::json!({ "kind": "seatbelt", "partial": crate::sandbox::SEATBELT_PARTIAL })
-    );
+    assert!(record.processes[0].sandbox.is_some());
 }
 
 #[test]

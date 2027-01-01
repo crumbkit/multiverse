@@ -15,10 +15,10 @@ use super::{
     BUILD_FAILED, BUILD_TIMED_OUT, BUILD_UNSTARTABLE, MANIFEST_INVALID, MANIFEST_NAME_CLASH,
     MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND, MANIFEST_RESERVED,
     MANIFEST_STARMAP_FILE, MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE,
-    MANIFEST_UNRUNNABLE, PERMISSIONS_NOT_GRANTED, PORT_NOT_FOUND, PORT_TAKEN,
-    PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND,
-    PROCESS_NOT_READY, PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE, RunFailure, SECRET_NOT_GRANTED,
-    SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
+    MANIFEST_UNRUNNABLE, PORT_NOT_FOUND, PORT_TAKEN, PROCESS_DETACHED_LISTENER, PROCESS_EXITED,
+    PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND, PROCESS_NOT_READY, PROCESS_STILL_NEEDED,
+    PROCESS_UNSTOPPABLE, RunFailure, SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST,
+    SECRET_UNAVAILABLE, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
 };
 use crate::failures::shown;
 
@@ -60,7 +60,6 @@ impl Failure for RunFailure {
             Self::Unstoppable { .. } => PROCESS_UNSTOPPABLE,
             Self::PortTaken { .. } => PORT_TAKEN,
             Self::UnknownPort { .. } => PORT_NOT_FOUND,
-            Self::PermissionsNotGranted { .. } => PERMISSIONS_NOT_GRANTED,
             Self::StillNeeded { .. } => PROCESS_STILL_NEEDED,
             Self::Secret { failure, .. } => match failure.failure.problem {
                 SecretProblem::NotGranted => SECRET_NOT_GRANTED,
@@ -222,41 +221,6 @@ impl Failure for RunFailure {
             Self::UnknownPort { workspace, port } => {
                 vec![Field::new("workspace", workspace), Field::new("port", port)]
             }
-            Self::PermissionsNotGranted { .. } | Self::StillNeeded { .. } => self.grant_fields(),
-            Self::Secret { workspace, failure } => secret_fields(workspace, failure),
-        }
-    }
-}
-
-impl RunFailure {
-    /// Returns the fields of [`RunFailure::PermissionsNotGranted`] and
-    /// [`RunFailure::StillNeeded`], and none for any other failure.
-    fn grant_fields(&self) -> Vec<Field<'_>> {
-        match self {
-            Self::PermissionsNotGranted {
-                workspace,
-                asking,
-                lacking,
-                declined,
-                ..
-            } => {
-                let names: Vec<&str> = asking.iter().map(|asking| asking.name.as_str()).collect();
-                let paths = asking.iter().flat_map(|asking| &asking.paths);
-                let mut fields = vec![
-                    Field::new("workspace", workspace),
-                    Field::new("repository", names.join("+")),
-                    Field::new("paths", FieldValue::list(paths.map(|path| shown(path)))),
-                    Field::new("asks", FieldValue::list(lacking.asks.iter())),
-                    Field::new("declined", *declined),
-                ];
-                if !lacking.secrets.is_empty() {
-                    fields.push(Field::new(
-                        "secrets",
-                        FieldValue::list(lacking.secrets.iter()),
-                    ));
-                }
-                fields
-            }
             Self::StillNeeded {
                 workspace,
                 unit,
@@ -273,23 +237,7 @@ impl RunFailure {
                 }
                 fields
             }
-            Self::NotCurrent
-            | Self::ManifestMissing { .. }
-            | Self::Manifest { .. }
-            | Self::UnknownProcess { .. }
-            | Self::BuildFailed { .. }
-            | Self::BuildUnstartable { .. }
-            | Self::BuildTimedOut { .. }
-            | Self::PortTaken { .. }
-            | Self::UnknownPort { .. }
-            | Self::Exited { .. }
-            | Self::NotReady { .. }
-            | Self::ForeignListener { .. }
-            | Self::DetachedListener { .. }
-            | Self::Unstoppable { .. }
-            | Self::Running { .. }
-            | Self::Unrunnable { .. }
-            | Self::Secret { .. } => Vec::new(),
+            Self::Secret { workspace, failure } => secret_fields(workspace, failure),
         }
     }
 }

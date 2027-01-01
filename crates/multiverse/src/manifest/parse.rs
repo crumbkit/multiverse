@@ -11,7 +11,6 @@ use super::error::place;
 use super::mistakes::unread_words;
 use super::not_parsed::Stage;
 use super::order::check_cycle;
-use super::permissions::check_listen_grants;
 use super::process::{Root, check_process};
 use super::raw::RawManifest;
 use super::routes::{Hosted, check_hosts, check_ports, check_routes};
@@ -176,9 +175,16 @@ impl Manifest {
                 &raw_process.hosts,
                 &mut hosted,
             )?;
+            if let Some(permissions) = &raw_process.permissions {
+                let line = errors.line(&permissions.span());
+                warnings.push(format!(
+                    "{}: `[processes.{}.permissions]` is ignored because mxv no longer sandboxes host processes",
+                    place(path, Some(line)),
+                    name.get_ref(),
+                ));
+            }
             processes.extend(other_units::app(name.get_ref()).map(|app| (app, process)));
         }
-        check_listen_grants(&errors, &raw, &listeners, joined)?;
         let mut tasks = BTreeMap::new();
         for (name, raw_task) in &raw.tasks {
             let (task_name, task) = check_task(&errors, name, raw_task, &services, joined, &root)?;

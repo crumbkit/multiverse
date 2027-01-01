@@ -22,7 +22,6 @@ mod concealed;
 mod contact;
 mod detached;
 mod heads;
-mod ignored;
 mod mirror_file;
 mod mirror_record;
 mod mirrors;
@@ -40,12 +39,11 @@ mod unheld;
 mod unpushed;
 
 pub use concealed::InnerRepository;
-pub(crate) use ignored::{ignores_folders, tracks_in_any_case};
 pub(crate) use mirror_record::chosen_address;
 use modules::module_dirs;
 use run::{
     Finished, Place, RAW_NAMES, Reads, lines, run, run_fed, run_in_holder, run_in_mirror,
-    run_keeping, run_ok, run_sealed, run_unswayed, run_with, trimmed,
+    run_keeping, run_ok, run_unswayed, run_with, trimmed,
 };
 #[cfg(test)]
 pub(crate) use ssh::{env_of_this_thread, take_env, with_env, without_config_of_the_person};

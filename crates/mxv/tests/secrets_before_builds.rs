@@ -19,8 +19,6 @@
 
 #[path = "support/fake_rustack.rs"]
 mod fake_rustack;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/terminal.rs"]
@@ -210,7 +208,6 @@ impl Setup {
 
     /// Runs `mxv` with `args` and `--json`, once every permission is granted.
     fn mxv(&self, args: &[&str]) -> Ran {
-        grants::before(&self.root().join("state/mxv"), args);
         self.ungranted(args)
     }
 
@@ -276,7 +273,6 @@ impl Setup {
     /// Starts `mxv` with `args` and waits until the fake `op` has run `runs`
     /// times.
     fn asking(&self, args: &[&str], runs: usize) -> Child {
-        grants::before(&self.root().join("state/mxv"), args);
         let child = self
             .command(args)
             .stdout(Stdio::null())
@@ -414,7 +410,6 @@ fn up_reads_every_secret_before_the_first_build() {
 fn a_person_at_a_terminal_has_two_minutes_and_a_run_without_input_has_20_seconds() {
     let setup = api_worker_and_web();
     setup.approve(&[]);
-    grants::grant_all(&setup.root().join("state/mxv"));
     for (more, wait) in [(None, "2 minutes"), (Some("--no-input"), "20 seconds")] {
         let mut words = vec![env!("CARGO_BIN_EXE_mxv").to_owned()];
         words.extend(["up", "-w", NAME].map(str::to_owned));
@@ -573,25 +568,6 @@ fn the_last_line_names_what_runs_and_the_down_that_stops_it() {
         "{}",
         status.document
     );
-}
-
-#[test]
-fn a_permission_refusal_lists_the_missing_secrets_too() {
-    let setup = two_with_dependencies();
-
-    let up = setup.ungranted(&["up", "-w", NAME, "api"]);
-
-    assert_eq!(up.code, 1, "{}", up.document);
-    assert_eq!(up.document["code"], "mxv::permissions::not_granted");
-    let message = up.document["message"].as_str().unwrap();
-    let secret = "reads DATABASE_URL from \"op://acme-staging/shop/DATABASE_URL\" in 1password";
-    let marked = format!("; api, outside the sandbox, {secret}");
-    assert!(message.contains(&marked), "{message}");
-    assert_eq!(
-        up.document["fields"]["secrets"],
-        serde_json::json!([format!("api {secret}")])
-    );
-    assert_eq!(setup.events(), Vec::<String>::new());
 }
 
 #[test]
@@ -964,7 +940,6 @@ fn changed_during_a_build(setup: &Setup, verb: &str, act: impl FnOnce()) -> (Ran
     });
     setup.forget_events();
     let args = [verb, "-w", NAME, "--json"];
-    grants::before(&setup.root().join("state/mxv"), &args);
     let mut command = setup.command(&args);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let child = command.spawn().unwrap();
