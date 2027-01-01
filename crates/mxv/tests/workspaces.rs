@@ -1968,11 +1968,18 @@ fn legacy_worktree_record_is_refused_safely_without_touching_files() {
         assert!(workspace.join("app").exists(), "{args:?}");
     }
     let (exit, listed) = setup.json(&["list", "--long"]);
-    assert_eq!(exit, 0, "{listed}");
+    assert_eq!(exit, 1, "{listed}");
     let rows = listed["data"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{listed}");
     assert_eq!(rows[0]["name"], "inbox-ingest");
-    assert_eq!(rows[0]["health"], "unreadable");
+    assert!(
+        rows[0]["problem"]
+            .as_str()
+            .unwrap_or("")
+            .contains("is corrupt"),
+        "{listed}"
+    );
+    assert_eq!(rows[0]["kind"], Value::Null);
     assert_eq!(rows[1]["name"], "reading-list");
     assert_eq!(rows[1]["kind"], "clone");
 }
