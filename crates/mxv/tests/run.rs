@@ -16,6 +16,8 @@
     reason = "the tests print on standard output why they skip, which the test runner shows"
 )]
 
+#[path = "support/fake_rustack.rs"]
+mod fake_rustack;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -72,6 +74,14 @@ impl Setup {
 
     fn root(&self) -> PathBuf {
         self.dir.path().canonicalize().unwrap()
+    }
+
+    /// Puts a fake `rustack` 0.12.2 first on `PATH` for tests that declare
+    /// a DynamoDB service.
+    fn fake_rustack(&mut self) {
+        let bin = self.root().join("bin");
+        fake_rustack::install(&bin);
+        self.path = format!("{}:{PATH}", bin.display());
     }
 
     /// Puts a script named `mise` that runs `body` first on `PATH`.
@@ -252,7 +262,8 @@ fn a_declared_task_runs_in_its_dir_with_the_workspaces_port_variables() {
 
 #[test]
 fn a_declared_task_receives_the_variables_of_the_services_it_needs() {
-    let setup = Setup::new();
+    let mut setup = Setup::new();
+    setup.fake_rustack();
     let manifest = format!(
         "[service.queues]\nkind = \"dynamodb\"\ntables.jobs = {{ hash = \"pk:S\" }}\nenv = {{ JOBS_QUEUE = \"set\" }}\n\n{}needs = [\"queues\"]\n\n{}",
         task("needs-it", "echo $JOBS_QUEUE > seen"),
@@ -1420,7 +1431,8 @@ fn an_agents_mise_task_gets_the_agents_id_beside_the_jobs_variables() {
 
 #[test]
 fn an_agent_variable_that_a_service_declares_keeps_its_value_under_an_agent() {
-    let setup = Setup::new();
+    let mut setup = Setup::new();
+    setup.fake_rustack();
     let manifest = format!(
         "[service.queues]\nkind = \"dynamodb\"\ntables.jobs = {{ hash = \"pk:S\" }}\nenv = {{ AI_AGENT = \"none\" }}\n\n{ENV_TASK}needs = [\"queues\"]\n"
     );
