@@ -13,7 +13,6 @@ use crate::backend::{Files, Hidden, Operation, Paused, SubmoduleWork, Unread};
 use crate::error::Error;
 use crate::git::Place;
 use crate::git::unpushed::{stashes, unpushed_in};
-use crate::host::Host;
 use crate::overlap::{both, each_inside};
 
 /// The operation that each file or directory of a git directory says
@@ -46,9 +45,7 @@ fn paused_in(dir: &Path) -> Vec<Operation> {
 }
 
 /// What the reading of a checkout and its submodules needs to know.
-pub(super) struct Reading<'a> {
-    /// The host whose references copy what `origin` holds.
-    pub(super) host: &'a Host,
+pub(super) struct Reading {
     /// Each git directory, without symbolic links, whose commits
     /// [`Backend::unpushed_commits`](crate::backend::Backend::unpushed_commits)
     /// counts for the checkout.
@@ -97,7 +94,7 @@ pub(super) fn read_checkout(
     dir: &Path,
     prefix: &str,
     depth: usize,
-    reading: &Reading<'_>,
+    reading: &Reading,
 ) -> Result<Found, Error> {
     let checkout = at.dir();
     let entries = index(at)?;
@@ -151,11 +148,7 @@ pub(super) fn read_checkout(
 /// Takes those of `submodules` out whose commits `reading` does not count, and
 /// returns them as submodules too deep to read. Their surrounding checkout is at
 /// `prefix` below the top checkout.
-fn too_deep(
-    submodules: &mut Vec<Initialised<'_>>,
-    prefix: &str,
-    reading: &Reading<'_>,
-) -> Vec<Unread> {
+fn too_deep(submodules: &mut Vec<Initialised<'_>>, prefix: &str, reading: &Reading) -> Vec<Unread> {
     let deep = submodules.extract_if(.., |one| !reading.counted.contains(&one.dir));
     deep.map(|one| Unread::SubmoduleDepth(format!("{prefix}{}", one.path)))
         .collect()
@@ -172,7 +165,7 @@ pub(super) fn read_commits(
     dir: &Path,
     prefix: &str,
     depth: usize,
-    reading: &Reading<'_>,
+    reading: &Reading,
     found: &mut Found,
 ) -> Result<(), Error> {
     let checkout = at.dir();
@@ -208,7 +201,7 @@ pub(super) fn read_commits(
             path,
             changes: changes(place)?,
             commits: if apart {
-                unpushed_in(place, reading.host)?
+                unpushed_in(place)?
             } else {
                 Vec::new()
             },
@@ -249,7 +242,7 @@ fn read_submodule(
     submodule: &Initialised<'_>,
     prefix: &str,
     depth: usize,
-    reading: &Reading<'_>,
+    reading: &Reading,
 ) -> Result<Found, Error> {
     let Initialised { path, folder, dir } = submodule;
     let place = submodule.place();
@@ -258,13 +251,7 @@ fn read_submodule(
     // the short reads follow the status.
     let (inner, (changed, stashed, commits)) = both(
         || read_checkout(place, dir, &format!("{path}/"), depth + 1, reading),
-        || {
-            (
-                changes(place),
-                stashes(place),
-                unpushed_in(place, reading.host),
-            )
-        },
+        || (changes(place), stashes(place), unpushed_in(place)),
     );
     let mut found = Found::default();
     found.submodules.push(SubmoduleWork {

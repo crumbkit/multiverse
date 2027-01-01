@@ -14,7 +14,6 @@ use super::{
 };
 use crate::backend::{Backend, Concealed, Files, LargeFile, SubmoduleWork, Unread};
 use crate::error::Error;
-use crate::host::Host;
 use crate::overlap::both;
 
 mod addresses;
@@ -72,7 +71,7 @@ fn orphaned(
     top: &Path,
     entered: &BTreeSet<PathBuf>,
     unread: &[Unread],
-    reading: &Reading<'_>,
+    reading: &Reading,
 ) -> Result<Vec<SubmoduleWork>, Error> {
     let mut left = BTreeSet::new();
     for dir in entered {
@@ -94,7 +93,7 @@ fn orphaned(
         let work = SubmoduleWork {
             path: replaced.map_or_else(|| name.to_string_lossy().into_owned(), str::to_owned),
             stashes: Git.stashes(&dir)?,
-            commits: unpushed_in(&dir, reading.host)?,
+            commits: unpushed_in(&dir)?,
             apart: !reading.counted.contains(&dir),
             files: replaced.map_or(Files::Gone, |_| Files::Replaced),
             dir,
@@ -132,24 +131,21 @@ fn unread_stashes(checkout: &Path, unread: &[Unread]) -> Result<Vec<SubmoduleWor
 }
 
 /// Returns what the reading of the checkout at `checkout` needs to know.
-fn reading<'a>(checkout: &Path, host: &'a Host) -> Result<Reading<'a>, Error> {
+fn reading(checkout: &Path) -> Result<Reading, Error> {
     let counted: Result<BTreeSet<PathBuf>, Error> = git_dirs(checkout)?
         .iter()
         .map(|dir| canonical(dir))
         .collect();
-    Ok(Reading {
-        host,
-        counted: counted?,
-    })
+    Ok(Reading { counted: counted? })
 }
 
 /// Returns what a removal of the checkout at `checkout` that may discard changes
 /// still needs to know, as
 /// [`FindsRewritten::apart_commits`](crate::backend::FindsRewritten::apart_commits)
 /// describes. It writes nothing.
-pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
+pub(super) fn apart_commits(checkout: &Path) -> Result<Concealed, Error> {
     let top = git_dir(checkout)?;
-    let reading = reading(checkout, host)?;
+    let reading = reading(checkout)?;
     let mut found = Found::default();
     read_commits(checkout.into(), &top, "", 0, &reading, &mut found)?;
     Ok(Concealed {
@@ -164,9 +160,9 @@ pub(super) fn apart_commits(checkout: &Path, host: &Host) -> Result<Concealed, E
 
 /// Returns what `git status` does not show about the checkout at
 /// `checkout`. It writes nothing.
-pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error> {
+pub(super) fn concealed(checkout: &Path) -> Result<Concealed, Error> {
     let top = git_dir(checkout)?;
-    let reading = reading(checkout, host)?;
+    let reading = reading(checkout)?;
     let (found, nested) = both(
         || read_checkout(checkout.into(), &top, "", 0, &reading),
         || nested(checkout),
@@ -189,21 +185,20 @@ pub(super) fn concealed(checkout: &Path, host: &Host) -> Result<Concealed, Error
 }
 
 /// Returns the configuration that gives a commit in the checkout at
-/// `checkout` an identity: nothing when git has one, or else `host`'s
-/// [`Host::wip_author`], such as `mxv <mxv@localhost.invalid>`, as on a
-/// machine or in a CI runner where nobody set `user.name`.
-pub(super) fn identity(checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
+/// `checkout` an identity: nothing when git has one, or else
+/// `mxv <mxv@localhost.invalid>`, as on a machine or in a CI runner where
+/// nobody set `user.name`.
+pub(super) fn identity(checkout: &Path) -> Result<Vec<String>, Error> {
     for variable in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
         if !run(checkout, ["var", variable], "var", LOCAL_DEADLINE)?
             .status
             .success()
         {
-            let (name, email) = host.wip_author();
             return Ok(vec![
                 "-c".to_owned(),
-                format!("user.name={name}"),
+                "user.name=mxv".to_owned(),
                 "-c".to_owned(),
-                format!("user.email={email}"),
+                "user.email=mxv@localhost.invalid".to_owned(),
             ]);
         }
     }

@@ -67,17 +67,13 @@ impl ArchiveReading<'_> {
     /// started, and its repair, or `None` when nothing is. A stopped rename comes first, whatever
     /// state each of its records says, and both of its rows name the
     /// repair of the older name.
-    pub(super) fn broken(
-        &self,
-        name: &WorkspaceName,
-        host: &crate::Host,
-    ) -> Option<(Problem, Repair)> {
+    pub(super) fn broken(&self, name: &WorkspaceName) -> Option<(Problem, Repair)> {
         if let Some((old, _)) = self.rename {
             return Some((Problem::RenameUnfinished, Repair::Repair(old.name.clone())));
         }
         let problem = match self.case {
             ArchiveCase::Resumable(workspace)
-                if self.state == ArchiveState::Retiring && untouched(workspace, host) =>
+                if self.state == ArchiveState::Retiring && untouched(workspace) =>
             {
                 Problem::ArchiveNotStarted
             }

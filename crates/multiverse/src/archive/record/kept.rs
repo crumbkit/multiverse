@@ -5,11 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::foreign::below_a_host;
 use super::read::stays_inside;
-use crate::archive::{ArchivedOrigin, HEAD_PIN};
+use crate::archive::{ArchivedOrigin, HEAD_PIN, KEPT_NAMESPACE};
 use crate::backend::RefHolder;
-use crate::host::Host;
 use crate::printable::in_quotes;
 
 /// One checkout of an archived workspace.
@@ -229,22 +227,19 @@ impl ArchivedCheckout {
     }
 }
 
-/// A reference below a host's kept namespace, `refs/<host>/kept/`, such
-/// as [`KEPT_NAMESPACE`](crate::KEPT_NAMESPACE), the only kind of
-/// reference that a restore creates in a person's repository and so the
-/// only kind that undoing one deletes. A record's text is untrusted, so a
-/// name outside such a namespace, or one that climbs out of it, is refused
-/// when the record is read, and [`Archives`](crate::Archives) refuses a record whose
-/// references lie in another host's namespace.
+/// A reference below [`KEPT_NAMESPACE`], the only kind of reference that a
+/// restore creates in a person's repository and so the only kind that
+/// undoing one deletes. A record's text is untrusted, so a name outside
+/// [`KEPT_NAMESPACE`], or one that climbs out of it, is refused when the
+/// record is read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct KeptRef(String);
 
 impl KeptRef {
-    /// Returns the reference below `host`'s kept namespace that keeps
-    /// `commit`.
-    pub(crate) fn of_commit(host: &Host, commit: &str) -> Result<Self, String> {
-        Self::try_from(format!("{}{commit}", host.kept_namespace()))
+    /// Returns the reference below [`KEPT_NAMESPACE`] that keeps `commit`.
+    pub(crate) fn of_commit(commit: &str) -> Result<Self, String> {
+        Self::try_from(format!("{KEPT_NAMESPACE}{commit}"))
     }
 
     /// Returns the reference's full name.
@@ -257,11 +252,11 @@ impl TryFrom<String> for KeptRef {
     type Error = String;
 
     fn try_from(name: String) -> Result<Self, String> {
-        if below_a_host(&name, "kept") {
+        if name.strip_prefix(KEPT_NAMESPACE).is_some_and(stays_inside) {
             Ok(Self(name))
         } else {
             Err(format!(
-                "the reference {name} is not below refs/<host>/kept/",
+                "the reference {name} is not below {KEPT_NAMESPACE}",
                 name = in_quotes(&name)
             ))
         }

@@ -112,7 +112,7 @@ impl<B: Backend> Workspaces<B> {
                 .checkouts
                 .iter()
                 .map(|checkout| checkout.name.as_str())
-                .chain([self.host.manifest_file()]),
+                .chain([crate::manifest::MANIFEST_FILE]),
         ) || (stopped.is_none()
             && Entry::at(&workspace.path.join(&folder))? != Entry::Absent);
         if taken {
@@ -258,7 +258,7 @@ impl<B: Backend> Workspaces<B> {
         match leftover {
             Leftover::Finished(commit) => checkout.commit = Some(commit),
             Leftover::Debris => {
-                delete_clone(&checkout.path, &self.host)?;
+                delete_clone(&checkout.path)?;
                 self.make_clone(checkout, fetch, &mut 0)?;
             }
             Leftover::Absent | Leftover::Kept(_) => self.make_clone(checkout, fetch, &mut 0)?,
@@ -316,7 +316,7 @@ impl<B: Backend> Workspaces<B> {
         if finished && let Some(work) = self.work_in(workspace, checkout, true) {
             return Some(work);
         }
-        if delete_clone(&checkout.path, &self.host).is_ok() {
+        if delete_clone(&checkout.path).is_ok() {
             let mut before = before;
             let _ = self.store.update(&mut before);
         }

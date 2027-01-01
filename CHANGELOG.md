@@ -41,6 +41,20 @@ workspace may need to act on.
     `ServiceBackend::Services`, `SERVICES_APP`, `SERVICES_READY`, and
     `ProvisionSpec::dynamodb`.
 
+### Removed
+
+- multiverse: removed multi-host profile plumbing (`Host`, `HostName`,
+  `BadHost`, `HostData`, `HostKey`, `ArchiveHook`, `HookError`, `HostFile`,
+  `CreateOptions`, `Workspaces::with_host`, `Workspaces::create_with`,
+  `Workspaces::set_host_data`, `Archives::with_host`,
+  `Archives::with_archive_hook`, `Runs::with_host`, `Proxy::with_host`,
+  `Store::with_host`, `health::classify_for`, `health::classify_live_for`,
+  `HOST_RECORD_VERSION`, `HOST_ARCHIVE_VERSION`, `NO_HOST_ARCHIVE_VERSION`,
+  and the `Host*` / `OtherHost` error and refusal variants). `mxv` names
+  (`mxv.toml`, `mxv-`, `mxv.localhost`, `refs/mxv/`) are now fixed directly.
+- mxv: removed the unreachable failure codes `mxv::workspace::host_mismatch`,
+  `mxv::workspace::other_host`, and `mxv::restore::host_hook_missing`.
+
 ## [0.32.0] - 2026-12-31
 
 ### Changed

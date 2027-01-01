@@ -6,12 +6,8 @@ use crate::health::{archive_name, could_be_half, record_path, rename_pair};
 use crate::name::WorkspaceName;
 
 /// Reports whether `problem`, the error of a record that cannot be read,
-/// could be of the other half of `archive`. A record of another host is
-/// readable and names its owner, and a move keeps the owner, so it is none.
+/// could be of the other half of `archive`.
 fn suspect(archive: &Archive, problem: &Error) -> bool {
-    if let Error::OtherHost { .. } = problem {
-        return false;
-    }
     let Some(name) = record_path(problem).and_then(archive_name) else {
         return true;
     };

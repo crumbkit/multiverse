@@ -17,7 +17,6 @@ use crate::error::Error;
 use crate::git::archive::{local_only_commits, orphans};
 use crate::git::shared_names::listed;
 use crate::git::unpushed::{held_commits, unpushed_commits};
-use crate::host::Host;
 use crate::testing::{git, write};
 
 /// A bare mirror that holds the commits A, B and C, and a clone of it that
@@ -105,24 +104,21 @@ impl Setup {
     }
 
     fn unpushed(&self) -> Vec<String> {
-        unpushed_commits(&self.clone(), &Host::mxv()).unwrap()
+        unpushed_commits(&self.clone()).unwrap()
     }
 
     /// Returns what each reader of origin's commits answers, by its name.
     fn readers(&self) -> [(&'static str, Result<Vec<String>, Error>); 4] {
-        let (clone, host) = (self.clone(), Host::mxv());
-        let held = held_commits(Some(&clone), &[], &host).map(|held| {
+        let clone = self.clone();
+        let held = held_commits(Some(&clone), &[]).map(|held| {
             let commits = held.into_iter().flat_map(|held| held.commits);
             commits.map(|held| held.commit).collect()
         });
         [
-            ("unpushed_commits", unpushed_commits(&clone, &host)),
+            ("unpushed_commits", unpushed_commits(&clone)),
             ("held_commits", held),
-            ("orphans", orphans(&clone, &[], false, &host)),
-            (
-                "local_only_commits",
-                local_only_commits(&clone, "HEAD", &host),
-            ),
+            ("orphans", orphans(&clone, &[], false)),
+            ("local_only_commits", local_only_commits(&clone, "HEAD")),
         ]
     }
 

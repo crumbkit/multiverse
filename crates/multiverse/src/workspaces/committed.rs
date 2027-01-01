@@ -97,27 +97,24 @@ impl Workspaces<Git> {
             .backend
             .resolve_commit(RefHolder::Mirror(&mirror), &format!("refs/heads/{branch}"))?
             .ok_or_else(|| no_branch(&mirror, &address.url))?;
-        let names = self.host.manifest_names();
         let file = CommittedFile {
             origin: match &found {
                 Found::Repository(_) => address.url.url().to_string(),
                 Found::Origin { origin, .. } => origin.to_string(),
             },
             commit,
-            file: names.file.to_string(),
+            file: crate::manifest::MANIFEST_FILE.to_owned(),
         };
         let Some(text) = Git.mirror_file_at(&mirror, &file.commit, &file.file)? else {
             return Ok(CommittedRepos::NoTable(file));
         };
         let own = mirror.strip_prefix(mirrors).unwrap_or(&mirror);
         let path = file.to_string();
-        Ok(
-            match workspace_table::repos(&text, Path::new(&path), own, &names) {
-                Ok(None) => CommittedRepos::NoTable(file),
-                Ok(Some(origins)) if origins.is_empty() => CommittedRepos::Empty(file),
-                Ok(Some(origins)) => CommittedRepos::Listed { file, origins },
-                Err(refused) => CommittedRepos::Refused(Box::new(refused)),
-            },
-        )
+        Ok(match workspace_table::repos(&text, Path::new(&path), own) {
+            Ok(None) => CommittedRepos::NoTable(file),
+            Ok(Some(origins)) if origins.is_empty() => CommittedRepos::Empty(file),
+            Ok(Some(origins)) => CommittedRepos::Listed { file, origins },
+            Err(refused) => CommittedRepos::Refused(Box::new(refused)),
+        })
     }
 }

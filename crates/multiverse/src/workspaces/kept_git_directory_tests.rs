@@ -325,7 +325,7 @@ fn the_commits_of_a_submodule_are_read_in_its_folder_when_the_folder_leads_to_th
     };
     let places: [&dyn Fn(&Path); 2] = [&|_: &Path| {}, &linked];
     for place in places {
-        let (setup, checkout) = with_library();
+        let (_setup, checkout) = with_library();
         git(
             &checkout.join("library"),
             &["branch", "--quiet", "--no-track", "draft"],
@@ -337,9 +337,7 @@ fn the_commits_of_a_submodule_are_read_in_its_folder_when_the_folder_leads_to_th
             &["update-ref", "refs/heads/draft", commit.trim()],
         );
         place(&checkout);
-        let held = Git
-            .held_commits(Some(&checkout), &[], &setup.workspaces.host)
-            .unwrap();
+        let held = Git.held_commits(Some(&checkout), &[]).unwrap();
         let [one] = &held[..] else {
             panic!("{held:?}");
         };

@@ -161,7 +161,6 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
         | ArchiveFailure::RootFileChanged { .. }
         | ArchiveFailure::IgnoredDamaged { .. }
         | ArchiveFailure::IgnoredTaken { .. }
-        | ArchiveFailure::HostHookMissing { .. }
         | ArchiveFailure::RepositoryGone { .. }
         | ArchiveFailure::OriginRefused { .. } => restore_steps(failure),
     }

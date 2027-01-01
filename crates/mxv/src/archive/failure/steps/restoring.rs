@@ -128,10 +128,6 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
         ArchiveFailure::RepositoryGone { name, path, given } => {
             again(repository_back(path), *given, &restore(name))
         }
-        ArchiveFailure::HostHookMissing { name, owner } => Recovery::hint(format!(
-            "restore {name} with the program whose host profile is {owner}, which checks its files"
-        ))
-        .into(),
         ArchiveFailure::NotFound { .. }
         | ArchiveFailure::NameTaken { .. }
         | ArchiveFailure::SourceChanged { .. }

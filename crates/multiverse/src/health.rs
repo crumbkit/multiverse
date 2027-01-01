@@ -159,80 +159,6 @@ pub enum Repair {
 /// counts as there, so the repair stays `mxv archive -w`.
 #[must_use]
 pub fn classify<B: Backend>(backend: &B, records: &Records, archives: &ArchiveRecords) -> Health {
-    classify_for(backend, records, archives, &crate::Host::mxv())
-}
-
-/// Returns each live workspace record of `records` that does not match the
-/// state it should be in, without scanning unrelated archive records.
-///
-/// It reads an archive record only when one exists under a live workspace's
-/// own name, so `mxv list` stays proportional to the number of live workspaces
-/// rather than total archive history.
-#[must_use]
-pub fn classify_live<B: Backend>(
-    backend: &B,
-    records: &Records,
-    archives: &Archives,
-) -> Vec<Broken> {
-    classify_live_for(backend, records, archives, &crate::Host::mxv())
-}
-
-/// Returns what [`classify_live`] returns, for the records of `host`.
-#[must_use]
-pub fn classify_live_for<B: Backend>(
-    backend: &B,
-    records: &Records,
-    archives: &Archives,
-    host: &crate::Host,
-) -> Vec<Broken> {
-    let mut broken: Vec<Broken> = records
-        .problems
-        .iter()
-        .map(|error| unreadable(error, Path::file_stem))
-        .collect();
-    let mut named = Vec::new();
-    for workspace in &records.workspaces {
-        if let Ok(Some(archive)) = archives.read(&workspace.name) {
-            let Ok(reading) =
-                archive_case_indexed(&archive, Some(workspace), &[], count_as_there(backend));
-            if let Some((problem, repair)) = reading.broken(&archive.name, host)
-                && same_workspace(&archive, workspace)
-            {
-                named.push(Broken {
-                    name: workspace.name.to_string(),
-                    repair: Some(repair),
-                    problem,
-                });
-                continue;
-            }
-        }
-        let problem = if workspace.state() == WorkspaceState::Creating {
-            Problem::CreateUnfinished
-        } else if checkouts_gone(workspace) {
-            Problem::CheckoutsGone
-        } else {
-            continue;
-        };
-        named.push(Broken {
-            name: workspace.name.to_string(),
-            repair: Some(repair_of(&problem, &workspace.name)),
-            problem,
-        });
-    }
-    named.sort_by(|left, right| left.name.cmp(&right.name));
-    broken.extend(named);
-    broken
-}
-
-/// Returns what [`classify`] returns, for the records of `host`, so an
-/// archive that `host` started reads under `host`'s quarantine suffix.
-#[must_use]
-pub fn classify_for<B: Backend>(
-    backend: &B,
-    records: &Records,
-    archives: &ArchiveRecords,
-    host: &crate::Host,
-) -> Health {
     let mut health = Health {
         workspaces: records
             .problems
@@ -266,7 +192,7 @@ pub fn classify_for<B: Backend>(
             .get(archive.id.as_str())
             .map_or(&[][..], Vec::as_slice);
         let Ok(reading) = archive_case_indexed(archive, live, same_id, count_as_there(backend));
-        let Some((problem, repair)) = reading.broken(&archive.name, host) else {
+        let Some((problem, repair)) = reading.broken(&archive.name) else {
             continue;
         };
         // A newer workspace of the name is whole, so its row stays as it is.
@@ -352,6 +278,58 @@ pub(crate) fn checkouts_gone(workspace: &Workspace) -> bool {
 
 /// Reports whether an archive of `workspace` has deleted nothing of it:
 /// the workspace has at least one checkout, the workspace's directory and
+/// Returns each live workspace record of `records` that does not match the
+/// state it should be in, without scanning unrelated archive records.
+///
+/// It reads an archive record only when one exists under a live workspace's
+/// own name, so `mxv list` stays proportional to the number of live workspaces
+/// rather than total archive history.
+#[must_use]
+pub fn classify_live<B: Backend>(
+    backend: &B,
+    records: &Records,
+    archives: &Archives,
+) -> Vec<Broken> {
+    let mut broken: Vec<Broken> = records
+        .problems
+        .iter()
+        .map(|error| unreadable(error, Path::file_stem))
+        .collect();
+    let mut named = Vec::new();
+    for workspace in &records.workspaces {
+        if let Ok(Some(archive)) = archives.read(&workspace.name) {
+            let Ok(reading) =
+                archive_case_indexed(&archive, Some(workspace), &[], count_as_there(backend));
+            if let Some((problem, repair)) = reading.broken(&archive.name)
+                && same_workspace(&archive, workspace)
+            {
+                named.push(Broken {
+                    name: workspace.name.to_string(),
+                    repair: Some(repair),
+                    problem,
+                });
+                continue;
+            }
+        }
+        let problem = if workspace.state() == WorkspaceState::Creating {
+            Problem::CreateUnfinished
+        } else if checkouts_gone(workspace) {
+            Problem::CheckoutsGone
+        } else {
+            continue;
+        };
+        named.push(Broken {
+            name: workspace.name.to_string(),
+            repair: Some(repair_of(&problem, &workspace.name)),
+            problem,
+        });
+    }
+    named.sort_by(|left, right| left.name.cmp(&right.name));
+    broken.extend(named);
+    broken
+}
+
+/// Reports whether `workspace` is untouched by an archive: its directory and
 /// every checkout's directory are directories, and no checkout lies at, or
 /// has a directory at, its quarantine name. An archive deletes the root
 /// files only after the last checkout retires, so while this holds the
@@ -359,12 +337,12 @@ pub(crate) fn checkouts_gone(workspace: &Workspace) -> bool {
 /// workspace without checkouts is never untouched, because nothing on
 /// disk says whether its archive already deleted the root files, whose
 /// only copies the archive then holds.
-pub(crate) fn untouched(workspace: &Workspace, host: &crate::Host) -> bool {
+pub(crate) fn untouched(workspace: &Workspace) -> bool {
     !workspace.checkouts.is_empty()
         && workspace.path.is_dir()
         && workspace.checkouts.iter().all(|checkout| {
             checkout.path.is_dir()
-                && crate::workspaces::beside(&checkout.path, &host.quarantine_suffix())
+                && crate::workspaces::beside(&checkout.path, crate::workspaces::QUARANTINE_SUFFIX)
                     .is_some_and(|held| held.symlink_metadata().is_err())
         })
 }
@@ -409,14 +387,6 @@ pub(crate) fn record_path(error: &Error) -> Option<&Path> {
         | Error::TransitionRefused { .. }
         | Error::MismatchedCheckout { .. }
         | Error::WrongLock { .. }
-        | Error::HostMismatch { .. }
-        | Error::OtherHost { .. }
-        | Error::HostDataTooLarge { .. }
-        | Error::HostHookFailed { .. }
-        | Error::HostFileUnkeepable { .. }
-        | Error::HostFilesTooMany { .. }
-        | Error::HostFileTooLarge { .. }
-        | Error::HostFilesTooLarge { .. }
         | Error::ArchiveUnfinished { .. }
         | Error::ProcessUnstartable { .. }
         | Error::ProcessTable { .. }

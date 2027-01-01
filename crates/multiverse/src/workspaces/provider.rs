@@ -37,7 +37,7 @@ impl<B: Backend> Workspaces<B> {
         if checkouts.any(|checkout| checkout.name.eq_ignore_ascii_case(folder)) {
             return Ok(Some(Holder::Checkout));
         }
-        let taken = folder_taken(folder, std::iter::once(self.host.manifest_file()))
+        let taken = folder_taken(folder, std::iter::once(crate::manifest::MANIFEST_FILE))
             || Entry::at(&workspace.path.join(folder))? != Entry::Absent;
         Ok(taken.then_some(Holder::Path))
     }
@@ -75,7 +75,7 @@ impl Workspaces<Git> {
             Err(error) => return Ok(Fetched::Unreachable(error.to_string())),
         };
         let branch = base.strip_prefix("refs/remotes/origin/").unwrap_or(&base);
-        let manifest_file = self.host.manifest_file();
+        let manifest_file = crate::manifest::MANIFEST_FILE;
         let Some(text) = Git.mirror_file(&mirror, branch, manifest_file)? else {
             return Ok(Fetched::NoManifest);
         };

@@ -87,32 +87,6 @@ A manifest's `dynamodb`, `s3`, `sqs`, `kms`, `ses` and `sts` services share one 
 2. `proxy::sync` in `crates/mxv/src/proxy.rs` calls `Proxy::sync` in `crates/multiverse/src/proxy.rs` and turns a failure into a warning with an error code.
 3. `Proxy::sync` derives `Route` values from the records (`proxy/routes.rs`), renders Caddy's JSON configuration (`proxy/caddy_config.rs`), starts Caddy through phase when needed (`proxy/running.rs`) and talks to its admin socket (`proxy/admin.rs`).
 
-## Host profiles
-
-A host is a program built on `multiverse`, such as `mxv`. `multiverse::Host` (`crates/multiverse/src/host.rs`) holds every name that a host leaves on disk, in git or in docker.
-
-- `Host::mxv()` is mxv's profile. Its values are those that the public constants `MANIFEST_FILE`, `RESERVED_PREFIX`, `proxy::DOMAIN`, `AGENTS_FILE`, `KEPT_NAMESPACE` and `WIP_MESSAGE` hold.
-- `Host::named(name)` derives another profile from a name of at most 32 bytes of lowercase letters, digits and dashes.
-- The profile derives the manifest file `<name>.toml`, the reserved unit prefix `<name>-`, the git namespace `refs/<name>/`, the archive pins under `refs/<name>/archives/`, the kept commits under `refs/<name>/kept/`, the origin copies under `refs/<name>/origin/`, the work-in-progress commit's author and message, the suffixes `.<name>-removing` and `.<name>-archiving` of folders set aside, and phase's docker label prefix `<name>.`.
-- `with_manifest_file`, `with_proxy_domain` and `with_agents_text` override the manifest file name, the proxy domain below `.localhost` and the text of a workspace's generated `AGENTS.md`.
-- `Workspaces`, `Archives`, `Runs` and `Proxy` each take a profile with `with_host`, and default to `Host::mxv()`. `Runs::with_host` passes the label prefix to `phase::Phase::with_labels`.
-- `Store::with_host` sets the manifest file, the unit prefix and the proxy domain that a record's manifest reads use. The proxy domain is the domain that a manifest's `hosts` entries may not lie below. A record on disk does not store these names, and two records that differ only in them compare equal. A record may store the data of the host that owns it, as the next section says.
-- Each `Workspaces` method that takes an `Archives` refuses one of another host with `Error::HostMismatch` before it reads or writes anything, so one host names every archive reference, folder and commit.
-- A manifest under any host refuses unit names that start with `mxv-` as well as the host's own prefix, because `Runs` adds its internal apps and ledger ports under `mxv-` for every host.
-- mxv passes `Host::mxv()` to each of these in `crates/mxv/src/environment.rs`, `crates/mxv/src/verbs.rs` and `crates/mxv/src/archive.rs`.
-- The state directory, the `MXV_*` environment variables, the names of mxv's own apps (including the proxy's phase workspace `mxv-proxy`), the Caddy server name `mxv` in the generated Caddy configuration and the text of error messages do not change with the profile.
-
-## Host data and the archive hook
-
-A host may keep its own facts and files for each workspace, and multiverse carries them without reading them.
-
-- `Workspace::host` (`crates/multiverse/src/record/host_data.rs`) holds `HostData`: the name of the profile that owns the workspace and at most 64 string values under keys of 1 to 64 bytes of `[a-z0-9_.-]`, in at most 16,384 bytes of JSON. `Workspaces::create_with` takes it through `CreateOptions`, and `Workspaces::set_host_data` replaces it. Data over the limits is refused with `Error::HostDataTooLarge` before anything is written.
-- A record that holds host data is written at record version 5, and an archive record that holds host data or host files at archive version 4. A record or archive without either keeps the version and the bytes that 0.6.0 writes, so mxv's own records do not change, as `a_0_6_0_record_and_archive_are_byte_identical_after_a_0_7_0_rewrite` checks against records that 0.6.0 wrote, and multiverse 0.6.0 refuses a version-5 record rather than rewrite it without the data.
-- `Workspaces::remove`, `archive` and `set_host_data` refuse a workspace whose `host.profile` names another profile than their own with `Error::OtherHost`, and `Archives::read` and `Archives::list` refuse such an archive the same way, before anything is written. `restore` and `Archives::rename` read through `Archives::read`, so they refuse it too. Other writes of a workspace record do not check the owner: `Workspaces::add` and the port writes in `runs.rs` and `merged.rs` rewrite another profile's record, and keep its `host` field as it was. A workspace without host data keeps the behaviour of every profile.
-- `Archives::with_archive_hook` takes an `ArchiveHook` (`crates/multiverse/src/archive/host_files.rs`). An archive calls `save` after it copies the root files and before it moves any checkout, records each file that the hook wrote with its SHA-256 digest in `Archive::host_files`, and keeps the files in `host/` in the archive's data directory. A resumed archive keeps the files that an earlier run listed when `host/` still matches the list, and calls `save` again only when the record lists no host files. A list that `host/` no longer matches stays, and a restore refuses the damaged files. A restore of an archive that holds host data or host files copies them into `<workspace>/.<host>-host/`, checks each digest, and calls `check` before it writes the workspace's record as live. A damaged file or a failed check undoes the restore and keeps the archive. An archive keeps at most 1,000 host files, 100 MiB of one file and 1 GiB in all.
-- A restore whose `Archives` has no hook refuses an archive that holds host files with `RestoreRefusal::HostHookMissing`, so mxv, which registers no hook, never drops another host's files.
-- Host data and host files are plain files with mode 0600 or 0700 in the caller's directories, so a host must not keep a secret in them.
-
 ## Key decisions
 
 Decision records in `crates/mxv/docs/decisions/`:

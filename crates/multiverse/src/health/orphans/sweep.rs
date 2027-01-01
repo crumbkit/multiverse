@@ -77,8 +77,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when `archives` belongs to another
-    /// host than the workspaces, before it reads or writes anything.
     /// Returns the errors of the lock, of the fresh listing and of reading
     /// the volumes of the id, which come before anything of the item
     /// changes. A failure after that returns
@@ -89,7 +87,6 @@ impl<B: Backend> Workspaces<B> {
         runs: &Runs,
         orphan: &Orphan,
     ) -> Result<Swept, Error> {
-        self.same_host(archives)?;
         let _lock = match &orphan.kind {
             OrphanKind::Unrecorded => return Ok(Swept::Kept(vec![UNRECORDED.to_owned()])),
             OrphanKind::RunFiles { name } => Some(runs.lock(name)?),

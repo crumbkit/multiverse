@@ -6,15 +6,12 @@ use std::fmt;
 use std::net::SocketAddr;
 
 use crate::error::Error;
-use crate::host::Host;
 use crate::manifest::{MOST_LABEL_BYTES, host_label};
 use crate::name::WorkspaceName;
 use crate::store::Store;
 
 /// The domain below which every route lives. Browsers and resolvers send
 /// every name below `localhost` to the loopback address.
-/// This is the value of mxv's profile, [`Host::mxv`](crate::Host::mxv);
-/// another host's is [`Host::proxy_domain`](crate::Host::proxy_domain).
 pub const DOMAIN: &str = "mxv.localhost";
 
 /// One route: a host name that the proxy answers, and the host port it
@@ -290,10 +287,7 @@ pub(crate) fn derive_under(mut declared: Vec<Declared>, domain: &str) -> Derived
 /// # Errors
 ///
 /// Returns the error of listing the store's directory.
-pub(super) fn declared(
-    store: &Store,
-    host: &Host,
-) -> Result<(Vec<Declared>, Vec<ProxyProblem>), Error> {
+pub(super) fn declared(store: &Store) -> Result<(Vec<Declared>, Vec<ProxyProblem>), Error> {
     let records = store.list()?;
     let mut problems: Vec<ProxyProblem> = records
         .problems
@@ -304,7 +298,6 @@ pub(super) fn declared(
         .collect();
     let mut found = Vec::new();
     for workspace in records.workspaces {
-        let workspace = workspace.with_host(host);
         match workspace.manifest() {
             Ok(Some(manifest)) if !manifest.routes.is_empty() => {
                 let listeners: BTreeMap<String, String> = manifest

@@ -9,30 +9,36 @@ use super::removal::loses_more;
 use super::{BranchFate, Fate, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Workspaces};
 use crate::backend::Backend;
 use crate::error::Error;
-use crate::host::Host;
 use crate::record::{Checkout, WorkspaceKind};
+
+/// The suffix of a checkout's directory while a removal holds it aside.
+pub(crate) const ASIDE_SUFFIX: &str = ".mxv-removing";
+
+/// The suffix of a checkout's directory while an archive holds it in
+/// quarantine.
+pub(crate) const QUARANTINE_SUFFIX: &str = ".mxv-archiving";
 
 /// Returns the hidden path beside `checkout` whose name ends in `suffix`,
 /// or `None` for a path without a name.
 ///
-/// Under [`Host::quarantine_suffix`], such as `.app.mxv-archiving` beside
-/// `app`, an archive holds a checkout while it compares it with what it
-/// admitted, so what stands there is whole. A checkout that passes moves on
-/// to the name under [`Host::aside_suffix`], such as `.app.mxv-removing`,
-/// from which [`delete_clone`] and an archive delete it.
+/// Under [`QUARANTINE_SUFFIX`], `.app.mxv-archiving` beside `app`, an
+/// archive holds a checkout while it compares it with what it admitted, so
+/// what stands there is whole. A checkout that passes moves on to the name
+/// under [`ASIDE_SUFFIX`], `.app.mxv-removing`, from which [`delete_clone`]
+/// and an archive delete it.
 pub(crate) fn beside(checkout: &Path, suffix: &str) -> Option<PathBuf> {
     let name = checkout.file_name()?.to_str()?;
     Some(checkout.with_file_name(format!(".{name}{suffix}")))
 }
 
 /// Deletes the clone at `checkout` and everything in it. It first moves
-/// the clone in one rename to the path that [`beside`] gives for `host`'s
-/// aside suffix, so a deletion that stops partway leaves no checkout behind
-/// that has lost its `.git`, and the next removal finds the clone gone and
-/// deletes what is left aside. It then deletes the moved clone as
+/// the clone in one rename to the path that [`beside`] gives for
+/// [`ASIDE_SUFFIX`], so a deletion that stops partway leaves no checkout
+/// behind that has lost its `.git`, and the next removal finds the clone
+/// gone and deletes what is left aside. It then deletes the moved clone as
 /// [`delete_directory`] does. A clone that is already gone is no error.
-pub(crate) fn delete_clone(checkout: &Path, host: &Host) -> Result<(), Error> {
-    let Some(aside) = beside(checkout, &host.aside_suffix()) else {
+pub(crate) fn delete_clone(checkout: &Path) -> Result<(), Error> {
+    let Some(aside) = beside(checkout, ASIDE_SUFFIX) else {
         return Err(Error::Unwritable {
             path: checkout.to_path_buf(),
             source: io::ErrorKind::InvalidInput.into(),
@@ -147,7 +153,7 @@ impl<B: Backend> Workspaces<B> {
         for (planned, seen) in removal.checkouts.iter_mut().zip(&confirmed.checkouts) {
             let checkout = &planned.checkout;
             // What an interrupted deletion of a clone left aside goes first.
-            if let Some(aside) = beside(&checkout.path, &self.host.aside_suffix()) {
+            if let Some(aside) = beside(&checkout.path, ASIDE_SUFFIX) {
                 delete_directory(&aside)?;
             }
             if planned.directory == Fate::Removed && !planned.partial_worktree() {
@@ -157,7 +163,7 @@ impl<B: Backend> Workspaces<B> {
                 // The clone holds its branch, so deleting the clone deletes
                 // the branch, and nothing of the person's repository changes.
                 if planned.directory == Fate::Removed {
-                    delete_clone(&checkout.path, &self.host)?;
+                    delete_clone(&checkout.path)?;
                 }
                 planned.branch = seen.branch;
                 continue;

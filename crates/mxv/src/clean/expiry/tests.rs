@@ -156,8 +156,7 @@ fn every_held(count: usize) -> Vec<Held> {
         | Held::Tags(_)
         | Held::WorktreeReferences(_)
         | Held::LooseFiles
-        | Held::WorkspaceManifest
-        | Held::HostFiles(_) => (),
+        | Held::WorkspaceManifest => (),
     };
     vec![
         Held::StoppedRestore,
@@ -170,7 +169,6 @@ fn every_held(count: usize) -> Vec<Held> {
         Held::WorktreeReferences(count),
         Held::LooseFiles,
         Held::WorkspaceManifest,
-        Held::HostFiles(count),
     ]
 }
 

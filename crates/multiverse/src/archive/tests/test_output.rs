@@ -15,14 +15,13 @@ fn yes() -> ArchiveOptions {
 
 /// The steps before the archive moves the checkout at which a kill can stop
 /// it.
-const STEPS_BEFORE: [&str; 8] = [
+const STEPS_BEFORE: [&str; 7] = [
     "state",
     "record",
     "wip",
     "pins",
     "ignored",
     "root",
-    "host",
     "before-move:app",
 ];
 

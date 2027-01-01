@@ -14,7 +14,6 @@ use super::{
 };
 use crate::backend::{RefHolder, StashEntry};
 use crate::error::Error;
-use crate::host::Host;
 use crate::printable::in_quotes;
 
 mod left_out;
@@ -174,13 +173,12 @@ pub(super) fn orphans(
     checkout: &Path,
     kept: &[String],
     shared: bool,
-    host: &Host,
 ) -> Result<Vec<String>, Error> {
     let mut held: Vec<String> = vec!["--not".to_owned(), "HEAD".to_owned()];
     held.extend(kept.iter().cloned());
     let mut found = Vec::new();
     let reads = Reads::found_from(checkout);
-    let origin = OriginHolds::of(checkout, host)?;
+    let origin = OriginHolds::of(checkout)?;
     let upstream = Upstream::Origin(&origin);
     if !shared {
         // Every reference counts except the copies of other repositories'
@@ -319,12 +317,8 @@ pub(super) fn resolve_commit(
 }
 
 /// Returns the commits of `revision` in `dir` that `origin` does not hold.
-pub(super) fn local_only_commits(
-    dir: &Path,
-    revision: &str,
-    host: &Host,
-) -> Result<Vec<String>, Error> {
-    let origin = OriginHolds::of(dir, host)?;
+pub(super) fn local_only_commits(dir: &Path, revision: &str) -> Result<Vec<String>, Error> {
+    let origin = OriginHolds::of(dir)?;
     let mut args = ["rev-list", revision, "--not"].map(str::to_owned).to_vec();
     let input = Upstream::Origin(&origin).name_in(&mut args, "^");
     args.push("--".to_owned());

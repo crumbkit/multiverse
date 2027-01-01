@@ -17,7 +17,7 @@ mod stopped;
 
 /// The checkpoints of a restore after which a kill leaves something made,
 /// and `mirrors`, before which it leaves nothing.
-const KILL_STEPS: [&str; 9] = [
+const KILL_STEPS: [&str; 8] = [
     "mirrors",
     "directory",
     "checkout:app",
@@ -26,7 +26,6 @@ const KILL_STEPS: [&str; 9] = [
     "kept",
     "root",
     "marker",
-    "host",
 ];
 
 /// An archive of a workspace with an ignored file, uncommitted work, a root
@@ -202,11 +201,11 @@ fn a_repair_that_stopped_after_it_deleted_the_work_runs_again() {
     for kind in [Kind::Worktree, Kind::Clone] {
         let made = archived(kind);
         made.kill_at("root");
-        let mut stopped = made.marked();
+        let stopped = made.marked();
         made.repair(Mode::Change);
         // A kill between the undo and the write that clears the mark leaves
         // the mark over what is already gone.
-        made.setup.archives.write(&mut stopped).unwrap();
+        made.setup.archives.write(&stopped).unwrap();
         assert!(matches!(made.repair(Mode::Change), Repaired::Undone { .. }));
         assert_eq!(made.marked(), made.archive, "{kind:?}");
         assert_eq!(made.worktrees(), 1, "{kind:?}");
@@ -254,7 +253,7 @@ fn a_directory_that_the_person_made_is_not_touched_by_a_restore() {
     // cover a directory that holds files.
     let mut marked = archive;
     marked.restoring = Some(RestoreMark::default());
-    setup.archives.write(&mut marked).unwrap();
+    setup.archives.write(&marked).unwrap();
     assert!(matches!(
         setup.restore_refusal(),
         RestoreRefusal::NameTaken { record: false, .. }
@@ -271,7 +270,7 @@ fn an_empty_directory_left_before_the_mark_said_so_is_removed_and_the_restore_fi
     setup.create();
     let mut archive = setup.archive();
     archive.restoring = Some(RestoreMark::default());
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     fs::create_dir_all(setup.root.join("triage")).unwrap();
     setup.restore();
     assert!(setup.checkout().is_dir());
@@ -287,7 +286,7 @@ fn a_directory_that_the_mark_says_the_run_made_is_deleted_with_the_half_written_
     mark.0.directory = true;
     mark.0.agents = true;
     archive.restoring = Some(mark);
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     let left = setup.root.join("triage");
     fs::create_dir_all(&left).unwrap();
     write(left.join("AGENTS.md"), "half\n");
@@ -306,7 +305,7 @@ fn a_half_written_file_with_crumbkits_temporary_name_is_deleted_with_the_directo
     mark.0.directory = true;
     mark.0.agents = true;
     archive.restoring = Some(mark);
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     let left = setup.root.join("triage");
     fs::create_dir_all(&left).unwrap();
     write(left.join(".AGENTS.md.99999.0.tmp"), "half\n");
@@ -449,7 +448,7 @@ fn a_regular_file_where_the_mark_names_a_checkout_or_a_root_directory_is_the_per
         path: "docs".to_owned(),
         kind: crate::archive::RootKind::Directory { mode: 0o755 },
     });
-    made.setup.archives.write(&mut stopped).unwrap();
+    made.setup.archives.write(&stopped).unwrap();
     write(dir.join("docs"), "mine\n");
     // A checkout's folder that the person replaced with a file.
     git(
@@ -513,10 +512,10 @@ fn a_record_without_a_mark_has_no_restoring_key_and_a_mark_round_trips() {
     mark.0.directory = true;
     mark.0.refs.push((
         archive.checkouts[0].source.clone(),
-        KeptRef::of_commit(&crate::Host::mxv(), "abc").unwrap(),
+        KeptRef::of_commit("abc").unwrap(),
     ));
     archive.restoring = Some(mark);
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     assert_eq!(setup.record(), Some(archive));
 }
 
@@ -595,14 +594,13 @@ fn a_killed_restore_keeps_a_branch_that_has_moved_since_it_was_created() {
 
 /// The checkpoints of an archive after which a kill leaves every checkout
 /// in place, so a repair abandons the archive.
-const UNTOUCHED_STEPS: [&str; 8] = [
+const UNTOUCHED_STEPS: [&str; 7] = [
     "state",
     "record",
     "wip",
     "pins",
     "ignored",
     "root",
-    "host",
     "before-move:app",
 ];
 

@@ -24,7 +24,6 @@ use toml::de::DeTable;
 use super::error::place;
 use super::not_parsed::Stage;
 use super::{Errors, MOST_MANIFEST_BYTES, ManifestError, ManifestProblem, Mistake, MistakeKind};
-use crate::host::ManifestNames;
 use crate::mirror::RepoOrigin;
 use crate::printable::{in_quotes, printable};
 use crate::repo_url::{RepoUrl, RepoUrlError};
@@ -98,9 +97,8 @@ pub(crate) fn repos(
     text: &str,
     path: &Path,
     own: &Path,
-    names: &ManifestNames,
 ) -> Result<Option<Vec<RepoOrigin>>, ManifestError> {
-    let errors = Errors { path, text, names };
+    let errors = Errors { path, text };
     if u64::try_from(text.len()).unwrap_or(u64::MAX) > MOST_MANIFEST_BYTES {
         let message = format!("the manifest is larger than {MOST_MANIFEST_BYTES} bytes");
         return Err(errors.at(None, ManifestProblem::Invalid { message }));

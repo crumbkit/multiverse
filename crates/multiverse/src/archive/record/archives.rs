@@ -2,16 +2,14 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use super::foreign::foreign_reference;
 use super::read::read_record;
 use super::wip_index;
 use super::{Archive, ArchiveId};
+use crate::archive::RECORD_FILE;
 use crate::archive::ignored::IGNORED_TAR;
-use crate::archive::{ArchiveHook, Hook, RECORD_FILE};
 use crate::error::Error;
-use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::store::{self, MOST_RECORD_BYTES};
 use crate::workspaces::delete_directory;
@@ -25,10 +23,6 @@ pub struct Archives {
     /// The directory that holds each archive's private tar of ignored
     /// files, in a directory named by the archive's id.
     data: PathBuf,
-    /// The host whose references, suffixes and commits the archives write.
-    host: Host,
-    /// The hook that keeps the host's own files of a workspace, or `None`.
-    hook: Option<Hook>,
 }
 
 /// The archives that [`Archives::list`] found.
@@ -47,59 +41,7 @@ impl Archives {
     /// `data`, such as `~/.local/share/mxv/archives`.
     #[must_use]
     pub const fn new(dir: PathBuf, data: PathBuf) -> Self {
-        Self {
-            dir,
-            data,
-            host: Host::mxv(),
-            hook: None,
-        }
-    }
-
-    /// Returns the archives with `hook`, which writes the host's own files
-    /// of a workspace into each archive and checks them after each
-    /// restore, as [`ArchiveHook`] says. Without a hook, a restore refuses
-    /// an archive that holds a host's files with
-    /// [`RestoreRefusal::HostHookMissing`](crate::RestoreRefusal::HostHookMissing).
-    #[must_use]
-    pub fn with_archive_hook(mut self, hook: Box<dyn ArchiveHook>) -> Self {
-        self.hook = Some(Hook(hook.into()));
-        self
-    }
-
-    /// Returns the error of the record `archive` at `path` when another
-    /// host owned its workspace, as [`Error::OtherHost`], or wrote its
-    /// references, or `None` when it is this host's.
-    fn foreign(&self, archive: &Archive, path: &Path) -> Option<Error> {
-        match archive.owner() {
-            Some(owner) if owner != self.host.name() => Some(Error::OtherHost {
-                workspace: archive.name.clone(),
-                owner: owner.clone(),
-            }),
-            _ => foreign_reference(archive, &self.host, path),
-        }
-    }
-
-    /// Returns the hook, or `None`.
-    pub(crate) const fn hook(&self) -> Option<&Hook> {
-        self.hook.as_ref()
-    }
-
-    /// Returns the archives with `host`'s names: its pins below
-    /// `refs/<host>/archives/`, its kept references below
-    /// `refs/<host>/kept/`, its quarantine suffix, its commit of
-    /// uncommitted work, its manifest file and its `AGENTS.md` text. They
-    /// read only the records whose references lie in `host`'s namespaces,
-    /// and refuse another host's record as corrupt. Without it they use
-    /// [`Host::mxv`].
-    #[must_use]
-    pub fn with_host(mut self, host: Host) -> Self {
-        self.host = host;
-        self
-    }
-
-    /// Returns the host whose names the archives write.
-    pub(crate) const fn host(&self) -> &Host {
-        &self.host
+        Self { dir, data }
     }
 
     /// Returns the directory of the archive of `name`.
@@ -128,9 +70,8 @@ impl Archives {
     ///
     /// Returns [`Error::StateUnreadable`] when the record cannot be read,
     /// [`Error::NewerRecord`] when a newer multiverse wrote it,
-    /// [`Error::CorruptRecord`] when it is not a record,
-    /// [`Error::MismatchedRecord`] when it holds another name, and
-    /// [`Error::OtherHost`] when another host profile owned the workspace.
+    /// [`Error::CorruptRecord`] when it is not a record, and
+    /// [`Error::MismatchedRecord`] when it holds another name.
     pub fn read(&self, name: &WorkspaceName) -> Result<Option<Archive>, Error> {
         let path = self.dir_of(name).join(RECORD_FILE);
         let found = read_record(&path)?;
@@ -139,11 +80,7 @@ impl Archives {
                 path,
                 name: archive.name.to_string(),
             }),
-            Some(archive) => match self.foreign(&archive, &path) {
-                Some(error) => Err(error),
-                None => Ok(Some(archive)),
-            },
-            None => Ok(None),
+            found => Ok(found),
         }
     }
 
@@ -180,10 +117,7 @@ impl Archives {
         paths.sort();
         for path in paths {
             match read_record(&path) {
-                Ok(Some(archive)) => match self.foreign(&archive, &path) {
-                    Some(error) => records.problems.push(error),
-                    None => records.archives.push(archive),
-                },
+                Ok(Some(archive)) => records.archives.push(archive),
                 Ok(None) => {}
                 Err(error) => records.problems.push(error),
             }
@@ -192,12 +126,8 @@ impl Archives {
     }
 
     /// Writes the record of `archive`, and syncs it and its directory before
-    /// it returns. The archive's directory is private to the person. This is
-    /// the one place that raises an archive's version to
-    /// [`HOST_ARCHIVE_VERSION`](crate::HOST_ARCHIVE_VERSION) when it holds a host's data or files, so the
-    /// record in memory and on disk name the same version.
-    pub(in crate::archive) fn write(&self, archive: &mut Archive) -> Result<(), Error> {
-        archive.raise_version();
+    /// it returns. The archive's directory is private to the person.
+    pub(in crate::archive) fn write(&self, archive: &Archive) -> Result<(), Error> {
         let dir = self.dir_of(&archive.name);
         store::private_dir(&dir)?;
         let target = dir.join(RECORD_FILE);
@@ -283,8 +213,8 @@ impl Archives {
         to: &WorkspaceName,
         checkpoint: fn(&str) -> Result<(), Error>,
     ) -> Result<Archive, Error> {
-        let mut renamed = archive.renamed(to);
-        self.write(&mut renamed)?;
+        let renamed = archive.renamed(to);
+        self.write(&renamed)?;
         checkpoint("renamed")?;
         let old = self.dir_of(&archive.name);
         let new = self.dir_of(to);

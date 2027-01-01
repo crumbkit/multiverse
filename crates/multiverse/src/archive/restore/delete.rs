@@ -56,8 +56,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when `archives` belongs to another
-    /// host than the workspaces, before it reads or writes anything.
     /// Returns [`Error::Unwritable`] when the archive cannot be deleted, and,
     /// before it deletes anything, when the move of the archive to a dated
     /// name stopped, because the other record names the same pins and tar.
@@ -67,7 +65,6 @@ impl<B: Backend> Workspaces<B> {
         archive: Archive,
         mode: Mode,
     ) -> Result<ArchivedRemoval, Error> {
-        self.same_host(archives)?;
         if let Some(other) = archives.other_half(&archive)? {
             return Err(Error::Unwritable {
                 path: archives.dir_of(&archive.name),
@@ -114,8 +111,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when `archives` belongs to another
-    /// host than the workspaces, before it reads or writes anything.
     /// Returns the errors of reading the workspace record, of
     /// [`Workspaces::remove_archive`] and of [`Store::abandon`](crate::Store::abandon).
     pub fn abandon_archive(
@@ -124,13 +119,12 @@ impl<B: Backend> Workspaces<B> {
         archive: Archive,
         mode: Mode,
     ) -> Result<Option<ArchivedRemoval>, Error> {
-        self.same_host(archives)?;
         let Some(mut workspace) = self.store.read(&archive.name)? else {
             return Ok(None);
         };
         if archive.state != ArchiveState::Retiring
             || !health::same_workspace(&archive, &workspace)
-            || !health::untouched(&workspace, &self.host)
+            || !health::untouched(&workspace)
         {
             return Ok(None);
         }

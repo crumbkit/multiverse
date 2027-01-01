@@ -121,11 +121,20 @@ fn text(
     text
 }
 
+/// Returns every text that this release or an earlier one wrote as the
+/// `AGENTS.md` of `workspace`, whose checkouts' origin URLs are `origins`.
+/// A file that holds any other text is the person's.
+pub(crate) fn written_agents_texts(workspace: &Workspace, origins: &[String]) -> Vec<String> {
+    let mut texts = vec![agents_text(workspace, origins)];
+    texts.extend(earlier_agents_texts(workspace, origins));
+    texts
+}
+
 /// Returns each other text that a released mxv wrote as the `AGENTS.md` of
 /// `workspace`, whose checkouts' origins are `origins`. mxv 0.18.0 and
 /// earlier named one start for every branch, and `mxv remove` alone as the way
 /// to finish. mxv 0.17.0 and earlier also wrote another `mxv cd` command.
-pub(crate) fn earlier_agents_texts(workspace: &Workspace, origins: &[String]) -> Vec<String> {
+fn earlier_agents_texts(workspace: &Workspace, origins: &[String]) -> Vec<String> {
     let name = workspace.name.as_str();
     let last = text(workspace, origins, |_, checkout| started_from(checkout))
         .replace(&finish(name), &remove_alone(workspace));

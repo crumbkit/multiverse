@@ -6,8 +6,8 @@ use phase::WorkspaceId;
 
 use super::{Broken, Health, Problem, Repair};
 use crate::archive::{
-    Archive, ArchiveId, ArchiveRecords, ArchiveState, ArchivedCheckout, Kept,
-    NO_HOST_ARCHIVE_VERSION, OLDER_ARCHIVE_VERSION,
+    ARCHIVE_VERSION, Archive, ArchiveId, ArchiveRecords, ArchiveState, ArchivedCheckout, Kept,
+    OLDER_ARCHIVE_VERSION,
 };
 use crate::error::Error;
 use crate::git::Git;
@@ -86,7 +86,7 @@ pub(super) fn workspace(root: &Path, text: &str, digit: char, folders: &[&str]) 
 /// `state`. The archive's own id is made of `digit` too.
 pub(super) fn archive(text: &str, digit: char, state: ArchiveState) -> Archive {
     Archive {
-        version: NO_HOST_ARCHIVE_VERSION,
+        version: ARCHIVE_VERSION,
         id: archive_id(digit),
         state,
         time: 0,
@@ -103,8 +103,6 @@ pub(super) fn archive(text: &str, digit: char, state: ArchiveState) -> Archive {
         manifest: None,
         manifest_mode: None,
         ignored: Vec::new(),
-        host: None,
-        host_files: Vec::new(),
         restoring: None,
     }
 }
@@ -268,7 +266,7 @@ fn a_retiring_archive_beside_its_untouched_workspace_has_not_started_and_is_repa
 fn an_archive_that_quarantined_or_deleted_one_checkout_is_finished_by_archiving_it() {
     fn quarantined(dir: &Path) {
         let held =
-            crate::workspaces::beside(&dir.join("web"), &crate::Host::mxv().quarantine_suffix())
+            crate::workspaces::beside(&dir.join("web"), crate::workspaces::QUARANTINE_SUFFIX)
                 .unwrap();
         crate::store::move_aside(&dir.join("web"), &held).unwrap();
     }
@@ -277,7 +275,7 @@ fn an_archive_that_quarantined_or_deleted_one_checkout_is_finished_by_archiving_
     }
     fn left_beside(dir: &Path) {
         fs::create_dir_all(
-            crate::workspaces::beside(&dir.join("web"), &crate::Host::mxv().quarantine_suffix())
+            crate::workspaces::beside(&dir.join("web"), crate::workspaces::QUARANTINE_SUFFIX)
                 .unwrap(),
         )
         .unwrap();
@@ -293,28 +291,6 @@ fn an_archive_that_quarantined_or_deleted_one_checkout_is_finished_by_archiving_
             "{what}"
         );
     }
-}
-
-#[test]
-fn a_quarantine_under_another_host_s_suffix_reads_as_unfinished_under_that_host() {
-    let example = crate::Host::named("example").unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let mut triage = workspace(dir.path(), "triage", '1', &["app", "web"]);
-    triage.set_state(WorkspaceState::retiring(archive_id('1')));
-    let web = dir.path().join("triage/web");
-    fs::create_dir_all(crate::workspaces::beside(&web, &example.quarantine_suffix()).unwrap())
-        .unwrap();
-    let records = records(vec![triage], vec![]);
-    let archives = archives(vec![archive("triage", '1', ArchiveState::Retiring)], vec![]);
-
-    let under_example = super::classify_for(&Git, &records, &archives, &example);
-    let under_mxv = classify(&records, &archives);
-
-    assert_eq!(
-        under_example.workspaces[0].problem,
-        Problem::ArchiveUnfinished
-    );
-    assert_eq!(under_mxv.workspaces[0].problem, Problem::ArchiveNotStarted);
 }
 
 #[test]

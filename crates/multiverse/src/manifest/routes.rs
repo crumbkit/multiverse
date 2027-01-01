@@ -132,7 +132,7 @@ pub(super) fn check_hosts(
     let mut hosts = Vec::new();
     for host in raw {
         let text = host.get_ref();
-        if let Some(reason) = host_problem(text, &errors.names.domain) {
+        if let Some(reason) = host_problem(text, crate::proxy::DOMAIN) {
             return Err(errors.invalid(
                 &host.span(),
                 format!(

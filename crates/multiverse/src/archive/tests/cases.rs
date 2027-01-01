@@ -168,7 +168,7 @@ fn retiring_beside_its_workspace_without_ids(setup: &Setup) -> WorkspaceName {
     );
     let mut archive = setup.record().unwrap();
     archive.workspace_id = None;
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     name()
 }
 
@@ -323,7 +323,7 @@ fn archived_with_a_restore_mark(setup: &Setup) -> WorkspaceName {
     setup.create();
     let mut archive = setup.archive();
     archive.restoring = Some(crate::archive::RestoreMark::default());
-    setup.archives.write(&mut archive).unwrap();
+    setup.archives.write(&archive).unwrap();
     name()
 }
 
@@ -340,7 +340,7 @@ fn stopped_rename(setup: &Setup, newer: bool) -> Archive {
     let archive = retired_alone(setup);
     setup
         .archives
-        .write(&mut archive.renamed(&dated(&archive)))
+        .write(&archive.renamed(&dated(&archive)))
         .unwrap();
     if newer {
         setup.create();
@@ -361,9 +361,9 @@ fn stopped_rename_read_by_its_dated_name(setup: &Setup) -> WorkspaceName {
 fn stopped_move(setup: &Setup, newer: bool) -> Archive {
     setup.create();
     let archive = setup.archive();
-    let mut copy = archive.renamed(&dated(&archive));
+    let copy = archive.renamed(&dated(&archive));
     assert_eq!(copy.state, ArchiveState::Archived);
-    setup.archives.write(&mut copy).unwrap();
+    setup.archives.write(&copy).unwrap();
     if newer {
         setup.create();
     }
@@ -477,7 +477,7 @@ fn repaired_text(repaired: Result<Repaired, Error>, old: &str) -> String {
             // A renamed archive is always one that `mxv archive -w`
             // finishes, at this version, or one that had finished.
             assert_ne!(archive.state, ArchiveState::Retiring);
-            assert_eq!(archive.version, NO_HOST_ARCHIVE_VERSION);
+            assert_eq!(archive.version, ARCHIVE_VERSION);
             "rename to the dated name".to_owned()
         }
         Ok(Repaired::Deleted(_)) => "delete".to_owned(),

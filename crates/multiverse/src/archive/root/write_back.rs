@@ -7,10 +7,11 @@ use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use super::{Owner, RootEntry, RootKind, is_regular, lost_name, scan};
+use super::{RootEntry, RootKind, is_regular, lost_name, scan};
 use crate::archive::ignored::IGNORED_TAR;
 use crate::archive::{Archive, Archives, MANIFEST_COPY, ROOT_DIR};
 use crate::error::Error;
+use crate::manifest::MANIFEST_FILE;
 use crate::printable::in_quotes;
 use crate::record::Workspace;
 use crate::store;
@@ -22,9 +23,8 @@ pub(in crate::archive) fn differences(
     archive: &Archive,
     workspace: &Workspace,
     generated: &[String],
-    host: Owner<'_>,
 ) -> Result<Vec<String>, Error> {
-    let scanned = scan(workspace, generated, host)?;
+    let scanned = scan(workspace, generated)?;
     let mut found = Vec::new();
     for entry in &scanned.entries {
         let Some(copied) = archive.root.iter().find(|kept| kept.path == entry.path) else {
@@ -62,10 +62,7 @@ pub(in crate::archive) fn differences(
         && is_regular(&manifest)
         && archive.manifest.as_ref() != Some(&store::file_digest(&manifest)?)
     {
-        found.push(format!(
-            "path changed after its copy: {}",
-            host.host.manifest_file()
-        ));
+        found.push(format!("path changed after its copy: {MANIFEST_FILE}"));
     }
     Ok(found)
 }
@@ -77,9 +74,8 @@ pub(in crate::archive) fn delete_originals(
     archive: &Archive,
     workspace: &Workspace,
     generated: &[String],
-    host: Owner<'_>,
 ) -> Result<(), Error> {
-    for special in scan(workspace, generated, host)?.special {
+    for special in scan(workspace, generated)?.special {
         if archive.lost.contains(&lost_name(&special)) {
             fs::remove_file(&special.path).map_err(|source| Error::Unwritable {
                 path: special.path.clone(),
@@ -126,7 +122,7 @@ impl Archives {
     #[must_use]
     pub fn copy_of(&self, archive: &Archive, path: &str) -> PathBuf {
         let dir = self.dir_of(&archive.name);
-        if archive.manifest.is_some() && path == self.host().manifest_file() {
+        if archive.manifest.is_some() && path == MANIFEST_FILE {
             dir.join(MANIFEST_COPY)
         } else {
             dir.join(ROOT_DIR).join(path)
@@ -153,12 +149,9 @@ pub(in crate::archive) fn first_changed(
         }
     };
     if let Some(digest) = &archive.manifest
-        && !same(
-            &archives.copy_of(archive, archives.host().manifest_file()),
-            digest,
-        )?
+        && !same(&archives.copy_of(archive, MANIFEST_FILE), digest)?
     {
-        return Ok(Some(archives.host().manifest_file().to_owned()));
+        return Ok(Some(MANIFEST_FILE.to_owned()));
     }
     for entry in &archive.root {
         if let RootKind::File { digest, .. } = &entry.kind

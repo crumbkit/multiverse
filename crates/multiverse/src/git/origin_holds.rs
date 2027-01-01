@@ -14,11 +14,14 @@ use std::path::{Path, PathBuf};
 use super::shared_names::{Held, parsed, without_shared};
 use super::{MOST_LISTING_BYTES, RAW_NAMES, Reads};
 use crate::error::Error;
-use crate::host::Host;
 use crate::store;
 
 #[cfg(test)]
 mod tests;
+
+/// The namespace in which an earlier mxv kept a clone's copies of what its
+/// mirror held. mxv writes none there now.
+const ORIGIN_NAMESPACE: &str = "refs/mxv/origin/";
 
 /// The kinds of names of a mirror that hold commits for the count.
 const KINDS: [&str; 2] = ["refs/heads/", "refs/tags/"];
@@ -28,9 +31,6 @@ const STRANGE: &str = "it is neither a folder nor a regular file";
 
 /// What `origin` holds for one repository.
 pub(super) struct OriginHolds {
-    /// The host's origin namespace, such as `refs/mxv/origin/`, in which an
-    /// earlier mxv kept copies of what the mirror held.
-    namespace: String,
     /// The id of each object that a head or tag of the mirror names, or `None`
     /// for a repository that shares no mirror.
     mirror: Option<BTreeSet<String>>,
@@ -44,10 +44,9 @@ impl OriginHolds {
     ///
     /// Returns the failure to read which mirror the checkout shares, or to read
     /// that mirror.
-    pub(super) fn of(checkout: &Path, host: &Host) -> Result<Self, Error> {
+    pub(super) fn of(checkout: &Path) -> Result<Self, Error> {
         let mirror = shared_mirror(checkout)?;
         Ok(Self {
-            namespace: host.origin_namespace(),
             mirror: mirror
                 .map(|mirror| names(&mirror).map(ids_of))
                 .transpose()?,
@@ -56,17 +55,14 @@ impl OriginHolds {
 
     /// Returns what `origin` holds for a repository that shares no mirror, such
     /// as a submodule.
-    pub(super) fn without_mirror(host: &Host) -> Self {
-        Self {
-            namespace: host.origin_namespace(),
-            mirror: None,
-        }
+    pub(super) const fn without_mirror() -> Self {
+        Self { mirror: None }
     }
 
     /// Returns the start of the name of each reference that an earlier mxv
     /// copied from the mirror.
-    pub(super) fn namespace(&self) -> &str {
-        &self.namespace
+    pub(super) const fn namespace(&self) -> &'static str {
+        ORIGIN_NAMESPACE
     }
 
     /// Returns the arguments that name the references of the repository itself
@@ -76,7 +72,7 @@ impl OriginHolds {
         let notes = if self.mirror.is_some() { "notes/" } else { "" };
         [
             "--remotes=origin".to_owned(),
-            format!("--glob={}{notes}*", self.namespace),
+            format!("--glob={ORIGIN_NAMESPACE}{notes}*"),
         ]
     }
 

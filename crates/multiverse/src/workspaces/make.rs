@@ -105,18 +105,20 @@ impl<B: Backend> Workspaces<B> {
     /// Returns the text of the `AGENTS.md` that mxv writes for `workspace`,
     /// from each checkout's origin as it is now.
     pub(super) fn generated_agents(&self, workspace: &Workspace) -> Result<String, Error> {
-        Ok(self
-            .host
-            .agents_text(workspace, &self.shown_origins(workspace)?))
+        Ok(crate::record::agents_text(
+            workspace,
+            &self.shown_origins(workspace)?,
+        ))
     }
 
     /// Returns every text that this release or an earlier one writes as the
     /// `AGENTS.md` of `workspace`, from each checkout's origin as it is now,
     /// so an archive takes a file that an earlier release wrote for mxv's.
     pub(crate) fn written_agents(&self, workspace: &Workspace) -> Result<Vec<String>, Error> {
-        Ok(self
-            .host
-            .written_agents_texts(workspace, &self.shown_origins(workspace)?))
+        Ok(crate::record::written_agents_texts(
+            workspace,
+            &self.shown_origins(workspace)?,
+        ))
     }
 
     /// Returns the texts of [`Workspaces::written_agents`] for `stopped`, the
@@ -131,7 +133,7 @@ impl<B: Backend> Workspaces<B> {
         if let Some(last) = origins.last_mut().filter(|last| *last == NO_ORIGIN) {
             *last = origin.url().to_string();
         }
-        Ok(self.host.written_agents_texts(stopped, &origins))
+        Ok(crate::record::written_agents_texts(stopped, &origins))
     }
 
     /// Returns the origin of each checkout of `workspace` as its `AGENTS.md`

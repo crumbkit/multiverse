@@ -209,7 +209,7 @@ fn a_symbolic_link_in_place_of_a_submodule_is_not_entered() {
     // git's own status fails on such a link, unless the index marks it.
     let mark = ["update-index", "--assume-unchanged", "shelf"];
     git(&checkout.join("library"), &mark);
-    let found = Git.concealed(&checkout, &setup.workspaces.host).unwrap();
+    let found = Git.concealed(&checkout).unwrap();
     let entered: Vec<&str> = found
         .submodules
         .iter()

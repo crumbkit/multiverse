@@ -10,9 +10,8 @@ use crate::backend::Backend;
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::{FETCH_DEADLINE, InnerRepository, LOCAL_DEADLINE};
-use crate::host::Host;
 use crate::name::WorkspaceName;
-use crate::record::{HostData, Workspace};
+use crate::record::Workspace;
 use crate::store::{Records, Store};
 
 mod add;
@@ -35,8 +34,6 @@ mod fetching_tests;
 mod hidden_repository_tests;
 #[cfg(test)]
 mod hidden_work_tests;
-#[cfg(test)]
-mod host_tests;
 #[cfg(test)]
 mod kept_git_directory_tests;
 mod leftover;
@@ -68,7 +65,6 @@ mod untracked_repository_tests;
 
 pub(crate) use clone::CloneStart;
 pub use committed::{CommittedFile, CommittedRepos};
-pub use create::CreateOptions;
 pub use disposable_set::DISPOSABLE;
 pub use existing::{Start, StartRefusal, StartRefused};
 pub use outcome::{AddOutcome, NewOutcome};
@@ -76,7 +72,7 @@ pub use removal::{
     Allow, ApartCommits, BranchFate, CheckoutRemoval, Fate, Removal, RemovalKind, RemovalOutcome,
     RemovalPlan,
 };
-pub(crate) use remove::{beside, delete_directory};
+pub(crate) use remove::{ASIDE_SUFFIX, QUARANTINE_SUFFIX, beside, delete_directory};
 pub use repo::{Repo, folder_name};
 pub use source::RepoSource;
 pub(crate) use start::default_branch;
@@ -127,9 +123,6 @@ pub struct Workspaces<B> {
     /// The submodules and linked worktrees of other checkouts that checkouts are
     /// made from.
     pub(crate) inner: Vec<InnerRepository>,
-    /// The host whose names the workspaces write: its manifest file, its
-    /// `AGENTS.md` text, its aside suffix and its git references.
-    pub(crate) host: Host,
 }
 
 /// How long `create` waits for another command to finish with a mirror: a
@@ -184,86 +177,7 @@ impl<B: Backend> Workspaces<B> {
             checkpoint: crate::archive::no_checkpoint,
             mirror_notice: None,
             inner: Vec::new(),
-            host: Host::mxv(),
         }
-    }
-
-    /// Returns the workspaces with `host`'s names: a new workspace reads
-    /// `host`'s manifest file and gets `host`'s `AGENTS.md` text, a removal
-    /// moves a clone aside under `host`'s suffix, and the copies of a
-    /// clone's mirror lie below `refs/<host>/origin/`. The store's records
-    /// read with `host`'s names, as [`Store::with_host`] says. Without it
-    /// the workspaces use [`Host::mxv`].
-    #[must_use]
-    pub fn with_host(mut self, host: Host) -> Self {
-        self.store = self.store.with_host(&host);
-        self.host = host;
-        self
-    }
-
-    /// Refuses `archives` when its host is not the workspaces' host, so an
-    /// archive's references, folders and commits are written and read
-    /// under one host's names. Each method that takes an [`Archives`]
-    /// calls it first, before it reads or writes anything.
-    pub(crate) fn same_host(&self, archives: &crate::archive::Archives) -> Result<(), Error> {
-        if archives.host().name() == self.host.name() {
-            Ok(())
-        } else {
-            Err(Error::HostMismatch {
-                workspaces: self.host.name().clone(),
-                archives: archives.host().name().clone(),
-            })
-        }
-    }
-
-    /// Refuses `workspace` with [`Error::OtherHost`] when another host
-    /// profile than the workspaces' host owns it, as its
-    /// [`Workspace::host`] says. A workspace that no host claims passes.
-    pub(crate) fn check_owner(&self, workspace: &Workspace) -> Result<(), Error> {
-        match workspace.owner() {
-            Some(owner) if owner != self.host.name() => Err(Error::OtherHost {
-                workspace: workspace.name.clone(),
-                owner: owner.clone(),
-            }),
-            _ => Ok(()),
-        }
-    }
-
-    /// Refuses `data` for the workspace `name` with [`Error::OtherHost`]
-    /// when it names another profile than the workspaces' host, and with
-    /// [`Error::HostDataTooLarge`] when it passes its limits.
-    fn check_host_data(&self, name: &WorkspaceName, data: &HostData) -> Result<(), Error> {
-        if data.profile != *self.host.name() {
-            return Err(Error::OtherHost {
-                workspace: name.clone(),
-                owner: data.profile.clone(),
-            });
-        }
-        data.check(name)
-    }
-
-    /// Replaces the host data of the workspace `name` with `data`, and
-    /// returns the record as written. The record is written at
-    /// [`HOST_RECORD_VERSION`](crate::HOST_RECORD_VERSION), which
-    /// multiverse 0.6.0 and older refuse to read, so they never rewrite it
-    /// without the data. The caller holds the workspace's lock.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::RecordMissing`] when no workspace has the name,
-    /// [`Error::OtherHost`] when another host owns the workspace or `data`
-    /// names another profile than the workspaces' host, and
-    /// [`Error::HostDataTooLarge`] when `data` passes its limits, each
-    /// before anything is written, and the errors of [`Store::update`].
-    pub fn set_host_data(&self, name: &WorkspaceName, data: HostData) -> Result<Workspace, Error> {
-        let Some(mut workspace) = self.store.read(name)? else {
-            return Err(Error::RecordMissing { name: name.clone() });
-        };
-        self.check_owner(&workspace)?;
-        self.check_host_data(name, &data)?;
-        workspace.host = Some(data);
-        self.store.update(&mut workspace)?;
-        Ok(workspace)
     }
 
     /// Returns the workspaces with `dir` as the directory of the bare

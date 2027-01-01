@@ -28,8 +28,6 @@ struct Declared {
     /// The extra host names, which keep their names in a merged manifest,
     /// because the proxy serves each name once.
     hosts: BTreeMap<String, PathBuf>,
-    /// The prefix of the unit names that the host keeps for itself.
-    unit_prefix: String,
 }
 
 impl Declared {
@@ -45,16 +43,16 @@ impl Declared {
     ) -> Result<(), ManifestError> {
         let units = manifest.processes.keys().chain(manifest.containers.keys());
         let units = units.map(|unit| merged(unit.as_str()));
-        declare(&mut self.units, units, path, &self.unit_prefix)?;
+        declare(&mut self.units, units, path)?;
         let ports = manifest.ports.iter().map(|port| merged(port));
-        declare(&mut self.ports, ports, path, &self.unit_prefix)?;
+        declare(&mut self.ports, ports, path)?;
         let volumes: BTreeSet<&String> = manifest
             .containers
             .values()
             .flat_map(|container| container.volumes.keys())
             .collect();
         let volumes = volumes.into_iter().map(|volume| merged(volume));
-        declare(&mut self.volumes, volumes, path, &self.unit_prefix)?;
+        declare(&mut self.volumes, volumes, path)?;
         self.add_hosts(manifest, path)?;
         self.add_services(manifest, path)
     }
@@ -138,7 +136,6 @@ fn declare(
     names: &mut BTreeMap<String, PathBuf>,
     added: impl Iterator<Item = String>,
     path: &Path,
-    unit_prefix: &str,
 ) -> Result<(), ManifestError> {
     let failure = |problem| ManifestError {
         path: path.to_path_buf(),
@@ -153,9 +150,9 @@ fn declare(
                 ),
             }));
         }
-        // A checkout folder named `mxv`, or the host's name, would prefix
-        // its names with a reserved prefix.
-        if let Some(prefix) = crate::manifest::reserved_prefix(&name, unit_prefix) {
+        // A checkout folder named `mxv` would prefix its names with a reserved
+        // prefix.
+        if let Some(prefix) = crate::manifest::reserved_prefix(&name) {
             return Err(failure(ManifestProblem::Invalid {
                 message: format!(
                     "the merged name {}, so give its checkout another folder name with `--as`",
@@ -259,19 +256,19 @@ impl Workspace {
         let shared = match (text, self.workspace_manifest_input()) {
             (Some(text), _) => {
                 let path = self.manifest_file();
-                let manifest =
-                    Manifest::parse_at_as(text, &path, &self.path, &joined, &self.names)?;
+                let manifest = Manifest::parse_at(text, &path, &self.path, &joined)?;
                 Some((path, manifest))
             }
-            (None, Some(path)) => Manifest::read_file_as(&path, &self.path, &joined, &self.names)?
-                .map(|mut manifest| {
+            (None, Some(path)) => {
+                Manifest::read_file_joining(&path, &self.path, &joined)?.map(|mut manifest| {
                     // A linked workspace manifest may be a repository's,
                     // so it marks no provider deployed.
                     if !self.manifest_trusted() {
                         crate::manifest::deployed::drop_untrusted(&mut manifest, &path);
                     }
                     (path, manifest)
-                }),
+                })
+            }
             (None, None) => None,
         };
         let mut shared = shared;
@@ -286,10 +283,7 @@ impl Workspace {
             other_units::check(manifest, path, &others)?;
             other_units::resolve(manifest, &others);
         }
-        let mut declared = Declared {
-            unit_prefix: self.names.unit_prefix.clone().into_owned(),
-            ..Declared::default()
-        };
+        let mut declared = Declared::default();
         let mut merged: Option<Manifest> = None;
         // Each checkout's name, prefix and renamed services, from which the
         // former databases follow.
