@@ -4,9 +4,8 @@
 //!
 //! Each kind belongs to a [`Family`]. The `aws` kinds are local stand-ins
 //! for AWS services, which a process reaches through the AWS SDKs'
-//! variables: dynamodb in `mxv-services`, and s3, sqs, kms, ses and sts in
-//! `mxv-aws`, which runs the host's Floci, or its Rustack without one, on
-//! one port for all five. The
+//! variables: dynamodb, s3, sqs, kms, ses and sts in `mxv-aws`, which runs
+//! the host's Floci, or its Rustack without one, on one port for all six. The
 //! `native` kinds run a server from the host's PATH as their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
 //! `mxv-redis`, Mailpit in `mxv-smtp` and MySQL in `mxv-mysql`, which a
 //! process reaches through the connection URL of its service's `env`.
@@ -15,7 +14,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{HOST, MYSQL_APP, POSTGRES_APP, REDIS_APP, SERVICES_APP, SMTP_APP};
+use super::{HOST, MYSQL_APP, POSTGRES_APP, REDIS_APP, SMTP_APP};
 use crate::host_binary::HostServer;
 
 mod names;
@@ -82,12 +81,9 @@ impl Family {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Backend {
-    /// The host app [`SERVICES_APP`], which serves every dynamodb service
-    /// in memory with Dynoxide.
-    Services,
     /// The host app `mxv-aws`, which runs the host's Floci, or its Rustack
-    /// without one, and serves every s3, sqs, kms, ses and sts service on
-    /// one port.
+    /// without one, and serves every dynamodb, s3, sqs, kms, ses and sts
+    /// service on one port.
     Rustack,
     /// The host app [`POSTGRES_APP`], which runs the host's PostgreSQL
     /// with one cluster for every postgres service.
@@ -108,7 +104,6 @@ impl Backend {
     #[must_use]
     pub const fn app(self) -> &'static str {
         match self {
-            Self::Services => SERVICES_APP,
             Self::Rustack => "mxv-aws",
             Self::Postgres => POSTGRES_APP,
             Self::Redis => REDIS_APP,
@@ -134,7 +129,6 @@ impl Backend {
             Self::Smtp => Some(HostServer::Mailpit),
             Self::Rustack => Some(HostServer::Rustack),
             Self::Mysql => Some(HostServer::Mysql),
-            Self::Services => None,
         }
     }
 
@@ -176,8 +170,8 @@ const DYNAMODB: Row = Row {
     kind: ServiceKind::Dynamodb,
     name: "dynamodb",
     family: Family::Aws,
-    backend: Backend::Services,
-    port: "mxv-dynamodb",
+    backend: Backend::Rustack,
+    port: "mxv-aws",
     endpoint_variables: &["AWS_ENDPOINT_URL_DYNAMODB"],
     resources_key: Some("tables"),
     http_port: None,
@@ -357,9 +351,9 @@ impl ServiceKind {
     }
 
     /// Returns the name of the port in the workspace's port ledger that
-    /// the kind's backend serves it on: `mxv-dynamodb` for dynamodb, and
-    /// `mxv-aws`, Rustack's one port, for s3, sqs, kms, ses and sts, and the
-    /// name of the host app for each native kind, such as `mxv-smtp`.
+    /// the kind's backend serves it on: `mxv-aws`, the AWS backend's one
+    /// port, for dynamodb, s3, sqs, kms, ses and sts, and the name of the
+    /// host app for each native kind, such as `mxv-smtp`.
     #[must_use]
     pub const fn port(self) -> &'static str {
         self.row().port

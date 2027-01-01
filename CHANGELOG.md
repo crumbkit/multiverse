@@ -5,6 +5,22 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- Local `dynamodb` services now run in `mxv-aws` (the host's `floci-aws` 2.7.0
+  or `rustack` 0.12.2+) alongside `s3`, `sqs`, `kms`, `ses` and `sts`, instead
+  of the embedded `mxv-services` process.
+  - Workspaces that declare a `dynamodb` service need `rustack` 0.12.2+ (built
+    with `dynamodb`, which `cargo install rustack-cli` enables by default) or
+    `floci-aws` 2.7.0 on `PATH`.
+  - Commands that name the AWS backend unit now use `mxv-aws` in place of
+    `mxv-services` (for example `mxv up mxv-aws` and `mxv down mxv-aws`), and
+    `dynamodb` shares the `mxv-aws` port in the workspace port ledger in place
+    of `mxv-dynamodb`.
+  - multiverse / workspace: removed the `mxv-services` crate,
+    `ServiceBackend::Services`, `SERVICES_APP`, `SERVICES_READY`, and
+    `ProvisionSpec::dynamodb`.
+
 ## [0.33.0] - 2027-01-01
 
 ### Changed

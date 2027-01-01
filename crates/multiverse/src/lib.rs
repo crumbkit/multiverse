@@ -178,8 +178,8 @@ pub use crate::service::{
     ACCOUNT, AWS_PREFIX, AttributeType, Backend as ServiceBackend, COMMON_VARIABLES,
     Collation as PostgresCollation, Extension as PostgresExtension, Family as ServiceFamily, HOST,
     Index, KeyAttribute, MOST_VISIBILITY_SECONDS, MYSQL_APP, POSTGRES_APP, PROVISION_APP,
-    Placeholder, Queue, REDIS_APP, REGION, RESERVED_PREFIX, SERVICES_APP, SERVICES_READY, SMTP_APP,
-    Service, ServiceKind, ServiceValue, Table, Urls as ServiceUrls,
+    Placeholder, Queue, REDIS_APP, REGION, RESERVED_PREFIX, SMTP_APP, Service, ServiceKind,
+    ServiceValue, Table, Urls as ServiceUrls,
 };
 pub use crate::store::{Created, LOCK_WAIT, MOST_RECORD_BYTES, Records, Store};
 pub use crate::template::{

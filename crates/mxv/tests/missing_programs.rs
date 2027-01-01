@@ -17,6 +17,8 @@
 
 #[path = "support/build_dir.rs"]
 mod build_dir;
+#[path = "support/fake_rustack.rs"]
+mod fake_rustack;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -49,7 +51,7 @@ const SERVICES: &str = "[service.store]\nkind = \"dynamodb\"\ntables.mxv-test-it
 const LEFT_OUT: &str = "warning: mxv-redis is left out, because this machine cannot start it: mxv runs `redis-server` or `valkey-server` from PATH, and no directory of PATH holds it; install Redis or Valkey 7.2 or later with `brew install redis` or `brew install valkey`, or with any tool that puts `redis-server` or `valkey-server` on PATH.\n";
 
 /// The line of a run that starts what this machine can start for `check`.
-const STARTS_STORE: &str = "mxv: starting mxv-services and mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n";
+const STARTS_STORE: &str = "mxv: starting mxv-aws and mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n";
 
 /// The script of a task that asks DynamoDB for its table and fails when it
 /// is not there.
@@ -109,6 +111,7 @@ impl Setup {
         repository(&root);
         fs::create_dir_all(root.join("config/mxv")).unwrap();
         fs::create_dir_all(root.join("bin")).unwrap();
+        fake_rustack::install(&root.join("bin"));
         let ports = PortBlock::claim();
         fs::write(root.join("config/mxv/config.toml"), ports.config_line()).unwrap();
         let setup = Self {
@@ -297,7 +300,7 @@ fn a_task_runs_with_its_service_when_the_program_of_another_service_is_missing()
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stdout(&output), "reached\n");
     assert_eq!(stderr(&output), format!("{STARTS_STORE}{LEFT_OUT}"));
-    let served = setup.pid("mxv-services");
+    let served = setup.pid("mxv-aws");
     assert!(served.is_some());
 
     let second = setup.run();
@@ -305,7 +308,7 @@ fn a_task_runs_with_its_service_when_the_program_of_another_service_is_missing()
     assert_eq!(second.status.code(), Some(0), "{second:?}");
     assert_eq!(stdout(&second), "reached\n");
     assert_eq!(stderr(&second), "");
-    assert_eq!(setup.pid("mxv-services"), served);
+    assert_eq!(setup.pid("mxv-aws"), served);
 }
 
 #[test]
@@ -317,7 +320,7 @@ fn a_task_without_needs_runs_and_prints_nothing_when_a_program_is_missing() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stdout(&output), "done\n");
     assert_eq!(stderr(&output), "");
-    assert_eq!(setup.pid("mxv-services"), None);
+    assert_eq!(setup.pid("mxv-aws"), None);
 }
 
 #[test]
@@ -332,7 +335,7 @@ fn a_task_that_needs_the_missing_program_is_refused_and_does_not_run() {
     assert!(!shown.contains("--no-services"), "{shown}");
     assert!(!shown.contains("is left out"), "{shown}");
     assert!(!setup.checkout("app").join("ran").exists());
-    assert_eq!(setup.pid("mxv-services"), None);
+    assert_eq!(setup.pid("mxv-aws"), None);
 }
 
 #[test]
@@ -397,7 +400,7 @@ fn exec_runs_the_command_and_warns_once_for_each_service_that_cannot_start() {
     assert_eq!(
         stderr(&output),
         format!(
-            "{LEFT_OUT}mxv: mxv-services is not running, and `mxv exec` starts no services; `mxv up --workspace triage mxv-services` starts it.\n"
+            "{LEFT_OUT}mxv: mxv-aws is not running, and `mxv exec` starts no services; `mxv up --workspace triage mxv-aws` starts it.\n"
         )
     );
     let received = stdout(&output);
@@ -415,7 +418,7 @@ fn a_run_starts_the_service_that_was_left_out_once_its_program_is_installed() {
     let before = setup.run();
     assert_eq!(before.status.code(), Some(0), "{before:?}");
     assert!(stderr(&before).ends_with(LEFT_OUT), "{before:?}");
-    let served = setup.pid("mxv-services");
+    let served = setup.pid("mxv-aws");
     assert_eq!(setup.pid("mxv-redis"), None);
     setup.install_redis("7.2.4");
 
@@ -428,7 +431,7 @@ fn a_run_starts_the_service_that_was_left_out_once_its_program_is_installed() {
     );
     assert_eq!(stdout(&output), stdout(&before));
     assert!(setup.pid("mxv-redis").is_some());
-    assert_eq!(setup.pid("mxv-services"), served);
+    assert_eq!(setup.pid("mxv-aws"), served);
     assert_eq!(stderr(&setup.run()), "");
 }
 
@@ -464,7 +467,7 @@ fn up_of_one_service_starts_it_when_the_program_of_another_is_missing() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stderr(&output), LEFT_OUT);
     assert!(!stdout(&output).contains("mxv-redis"), "{output:?}");
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
     // The provisioning creates the resources of every service, so its name
     // needs them all, and so does the name of the missing one.
     for name in ["mxv-provision", "mxv-redis", "cache"] {
@@ -502,7 +505,7 @@ fn no_services_warns_only_for_a_service_that_the_task_receives() {
         let output = setup.mxv(&["run", "-w", NAME, "--no-services", "check"]);
         assert_eq!(output.status.code(), Some(7), "{output:?}");
         assert_eq!(stdout(&output), "done\n");
-        assert_eq!(setup.pid("mxv-services"), None);
+        assert_eq!(setup.pid("mxv-aws"), None);
         stderr(&output)
     };
 

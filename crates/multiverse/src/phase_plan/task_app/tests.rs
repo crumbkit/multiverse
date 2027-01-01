@@ -62,7 +62,7 @@ fn task_on(native: Native) -> (BTreeMap<String, String>, Vec<Backend>, Vec<Strin
             own_ports: &BTreeMap::new(),
             secrets: &[],
         },
-        &[Backend::Services].into(),
+        &[Backend::Rustack].into(),
     )
     .unwrap();
     let variables = task.built.environment.values[&task.app]
@@ -95,6 +95,6 @@ fn a_task_receives_the_same_variables_when_a_backend_is_left_out() {
     });
 
     assert_eq!(left, [Backend::Redis]);
-    assert_eq!(apps, ["mxv-services", "mxv-provision", "web", "mxv-task"]);
+    assert_eq!(apps, ["mxv-aws", "mxv-provision", "web", "mxv-task"]);
     assert_eq!(narrowed, whole);
 }

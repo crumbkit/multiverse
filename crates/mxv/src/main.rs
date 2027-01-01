@@ -46,11 +46,6 @@ fn main() -> ExitCode {
     if mxv::is_mysql(&args) {
         return mxv::mysql(&args, &vars);
     }
-    // phase starts the app `mxv-services` as `mxv phase services`, which
-    // writes no usage line and reads only its arguments.
-    if mxv::is_services(&args) {
-        return mxv::services(&args);
-    }
     // The guard writes this run's line to the usage log when `main`
     // returns, after the output is flushed. It starts before parsing, so a
     // refused command line also leaves a line (KIT-8, KIT-USE-1), and

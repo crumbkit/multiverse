@@ -2407,7 +2407,7 @@ fn a_workspace_manifest_that_links_to_the_repositorys_never_deletes_without_a_co
     fs::create_dir_all(workspace.join("app/data")).unwrap();
     write_text(&workspace.join("app/data/file"), "");
     std::os::unix::fs::symlink("app/mxv.toml", workspace.join("mxv.toml")).unwrap();
-    let (exit, shown) = setup.json(&["show", "s", "--long"]);
+    let (exit, shown) = setup.json(&["show", "s", "--long", "--sizes"]);
     assert_eq!(exit, 0, "{shown}");
     let paths = &shown["data"][0]["disposable_paths"];
     assert_eq!(paths[0]["path"], "data/", "{shown}");

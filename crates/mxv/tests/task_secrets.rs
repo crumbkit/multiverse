@@ -12,6 +12,8 @@
     reason = "the tests write the files that a person would, start mxv and wait for it"
 )]
 
+#[path = "support/fake_rustack.rs"]
+mod fake_rustack;
 #[path = "support/grants.rs"]
 #[expect(
     dead_code,
@@ -133,6 +135,7 @@ impl Setup {
         repository(&root);
         fs::create_dir_all(root.join("config/mxv")).unwrap();
         fs::create_dir_all(root.join("bin")).unwrap();
+        fake_rustack::install(&root.join("bin"));
         let ports = PortBlock::claim();
         fs::write(root.join("config/mxv/config.toml"), ports.config_line()).unwrap();
         let setup = Self { dir, _ports: ports };
@@ -323,7 +326,7 @@ impl Setup {
     fn services_run(&self) -> bool {
         let status = self.json(&["status", "-w", NAME]);
         let rows = status["data"].as_array().unwrap();
-        let mut services = rows.iter().filter(|row| row["name"] == "mxv-services");
+        let mut services = rows.iter().filter(|row| row["name"] == "mxv-aws");
         services.any(|row| row["state"] == "running")
     }
 }

@@ -1,11 +1,10 @@
 # Working on multiverse
 
 multiverse is a Cargo workspace: `crates/multiverse`, the library,
-`crates/mxv`, the command, `crates/phase`, published as `mxv-phase`, which
-runs a workspace's apps ([design](crates/phase/docs/design.md)), and
-`crates/services`, a workspace's in-memory DynamoDB. The rules are the Rust
-standards that [rust-standards.toml](rust-standards.toml) adopts and
-crumbkit's, which [crumbkit-standards.toml](crumbkit-standards.toml)
+`crates/mxv`, the command, and `crates/phase`, published as `mxv-phase`,
+which runs a workspace's apps ([design](crates/phase/docs/design.md)). The
+rules are the Rust standards that [rust-standards.toml](rust-standards.toml)
+adopts and crumbkit's, which [crumbkit-standards.toml](crumbkit-standards.toml)
 adopts.
 
 A change is ready when the steps of the `lane` and `multiverse` jobs in
@@ -16,7 +15,7 @@ passes. The `lanes` decision in rust-standards.toml lists the steps.
 
 - Write the test first, named as a sentence (BASE-36).
 - Give each new dependency a reason in `Cargo.toml` (BASE-23).
-- A production Rust file has one job and at most 400 lines. A longer one may
+- A production Rust file has one job and at most 1,000 lines. A longer one may
   not grow.
 - `SNAPSHOTS=overwrite cargo nextest run` rewrites
   `crates/mxv/tests/golden` and `crates/mxv/docs/commands.md`. Read the

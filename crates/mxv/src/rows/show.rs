@@ -24,11 +24,12 @@ pub(crate) struct ShowRow {
     id: Option<String>,
     /// The bytes that the workspace's directory takes on disk, with each
     /// file that has several hard links counted once and no symbolic link
-    /// followed.
-    size: Size,
+    /// followed, or null when `--sizes` was not given.
+    size: Option<Size>,
     /// The bytes that the workspace's disposable directories take on disk,
-    /// such as `target/` and `node_modules/`, which `mxv clean` deletes.
-    disposable: Size,
+    /// such as `target/` and `node_modules/`, which `mxv clean` deletes, or
+    /// null when `--sizes` was not given.
+    disposable: Option<Size>,
     /// Each disposable path with its checkout and the bytes it takes.
     disposable_paths: Vec<DisposablePathRow>,
     /// Each path that the disposable set matches and that mxv keeps, with
@@ -137,38 +138,48 @@ impl ShowRow {
     }
 
     /// Returns the row of `workspace` with `root`, the root that the run
-    /// used, and the sizes of `usage`.
-    pub(crate) fn new(workspace: &Workspace, root: &Root, usage: &DiskUsage) -> Self {
+    /// used, without disk sizes.
+    pub(crate) fn new(workspace: &Workspace, root: &Root) -> Self {
         Self {
             placed: PlacedRow::new(workspace, root),
             id: stable_id(workspace),
-            size: Size(usage.bytes),
-            disposable: Size(usage.disposable_bytes),
-            disposable_paths: usage
-                .disposable
-                .iter()
-                .map(|found| DisposablePathRow {
-                    checkout: found.checkout.clone(),
-                    path: found.path.clone(),
-                    bytes: Size(found.bytes),
-                    source: found.source.into(),
-                })
-                .collect(),
-            kept_paths: usage
-                .kept
-                .iter()
-                .map(|kept| {
-                    format!(
-                        "{}: {}, because {}",
-                        in_quotes(&kept.checkout),
-                        in_quotes(&kept.path),
-                        kept.reason
-                    )
-                })
-                .collect(),
-            warnings: joined(&usage.warnings),
+            size: None,
+            disposable: None,
+            disposable_paths: Vec::new(),
+            kept_paths: Vec::new(),
+            warnings: None,
             services: BTreeMap::new(),
         }
+    }
+
+    /// Returns the row with the sizes, disposable paths and warnings of `usage`.
+    pub(crate) fn with_usage(mut self, usage: &DiskUsage) -> Self {
+        self.size = Some(Size(usage.bytes));
+        self.disposable = Some(Size(usage.disposable_bytes));
+        self.disposable_paths = usage
+            .disposable
+            .iter()
+            .map(|found| DisposablePathRow {
+                checkout: found.checkout.clone(),
+                path: found.path.clone(),
+                bytes: Size(found.bytes),
+                source: found.source.into(),
+            })
+            .collect();
+        self.kept_paths = usage
+            .kept
+            .iter()
+            .map(|kept| {
+                format!(
+                    "{}: {}, because {}",
+                    in_quotes(&kept.checkout),
+                    in_quotes(&kept.path),
+                    kept.reason
+                )
+            })
+            .collect();
+        self.warnings = joined(&usage.warnings);
+        self
     }
 
     /// Returns the row with `warnings` after the warnings it holds.

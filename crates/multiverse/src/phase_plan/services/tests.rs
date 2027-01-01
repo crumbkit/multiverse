@@ -6,9 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use phase::{
-    AppName, EnvironmentSource as _, ProbeCheck, ProcessKind, ProcessName, RunnerKind, WorkspaceId,
-};
+use phase::{AppName, EnvironmentSource as _, ProcessKind, ProcessName, RunnerKind, WorkspaceId};
 
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
@@ -43,11 +41,7 @@ listen = "api"
 "#;
 
 fn ports() -> BTreeMap<String, u16> {
-    BTreeMap::from([
-        ("api".to_owned(), 41_000),
-        ("mxv-dynamodb".to_owned(), 41_001),
-        ("mxv-aws".to_owned(), 41_002),
-    ])
+    BTreeMap::from([("api".to_owned(), 41_000), ("mxv-aws".to_owned(), 41_002)])
 }
 
 fn plan_with(
@@ -121,36 +115,7 @@ fn the_services_add_each_backend_and_the_provisioning_before_the_units() {
         .iter()
         .map(|app| app.name.as_str())
         .collect();
-    assert_eq!(
-        names,
-        ["mxv-services", "mxv-aws", "mxv-provision", "api", "worker"]
-    );
-}
-
-#[test]
-fn dynamodb_runs_in_the_host_app_mxv_services_on_its_ledger_port_until_it_says_it_is_ready() {
-    let built = plan(APP);
-    let services = built.plan.app(&app("mxv-services")).unwrap();
-    assert_eq!(services.runner, RunnerKind::Host);
-    assert!(services.depends.is_empty() && services.permissions.is_none());
-    let main = &services.processes[0];
-    assert_eq!(
-        main.run,
-        ["/bin/mxv", "phase", "services", "dynamodb=41001"]
-    );
-    assert_eq!(main.port.as_ref().unwrap().as_str(), "mxv-dynamodb");
-    let ports: Vec<(&str, u16)> = services
-        .ports
-        .iter()
-        .map(|(port, number)| (port.as_str(), number.get()))
-        .collect();
-    assert_eq!(ports, [("mxv-dynamodb", 41_001)]);
-    assert!(main.publish.is_empty());
-    assert!(matches!(
-        &main.ready.as_ref().unwrap().check,
-        ProbeCheck::Log { pattern, .. } if pattern == "^mxv-services ready$"
-    ));
-    assert!(main.env.is_empty());
+    assert_eq!(names, ["mxv-aws", "mxv-provision", "api", "worker"]);
 }
 
 #[test]
@@ -158,13 +123,13 @@ fn the_provisioning_is_a_host_oneshot_that_reruns_and_depends_on_the_backends() 
     let built = plan(APP);
     let provision = built.plan.app(&app("mxv-provision")).unwrap();
     assert_eq!(provision.runner, RunnerKind::Host);
-    assert_eq!(provision.depends, [app("mxv-services"), app("mxv-aws")]);
+    assert_eq!(provision.depends, [app("mxv-aws")]);
     let main = &provision.processes[0];
     assert_eq!(main.kind, ProcessKind::oneshot(false));
     assert!(main.ready.is_none() && main.port.is_none());
     assert_eq!(main.run[..3], ["/bin/mxv", "phase", "provision"]);
     let spec = Spec::parse(&main.run[3]).unwrap();
-    assert_eq!((spec.dynamodb, spec.aws), (Some(41_001), Some(41_002)));
+    assert_eq!(spec.aws, Some(41_002));
     assert!(spec.tables.contains_key("inbox"));
     assert!(main.env.is_empty());
 }
@@ -174,17 +139,14 @@ fn a_manifest_with_services_and_no_command_for_mxvs_own_apps_is_unrunnable() {
     let error = plan_with(APP, &CallerEnvironment::default(), None)
         .err()
         .unwrap();
-    assert_eq!(error.unit.as_deref(), Some("mxv-services"));
+    assert_eq!(error.unit.as_deref(), Some("mxv-provision"));
 }
 
 #[test]
 fn a_process_that_needs_services_depends_on_their_backends_and_the_provisioning() {
     let built = plan(APP);
     let worker = built.plan.app(&app("worker")).unwrap();
-    assert_eq!(
-        worker.depends,
-        [app("mxv-services"), app("mxv-aws"), app("mxv-provision")]
-    );
+    assert_eq!(worker.depends, [app("mxv-aws"), app("mxv-provision")]);
     assert!(built.plan.app(&app("api")).unwrap().depends.is_empty());
 }
 
@@ -203,7 +165,7 @@ fn a_sandboxed_process_that_needs_services_may_connect_to_their_backends() {
         .iter()
         .map(String::as_str)
         .collect();
-    assert_eq!(connect, ["mxv-aws", "mxv-services"]);
+    assert_eq!(connect, ["mxv-aws"]);
 }
 
 #[test]
@@ -245,7 +207,7 @@ fn a_process_that_needs_services_receives_only_the_aws_variables_that_mxv_sets()
             ("AWS_CONFIG_FILE", "/dev/null"),
             ("AWS_EC2_METADATA_DISABLED", "true"),
             ("AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
-            ("AWS_ENDPOINT_URL_DYNAMODB", "http://127.0.0.1:41001"),
+            ("AWS_ENDPOINT_URL_DYNAMODB", "http://127.0.0.1:41002"),
             ("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:41002"),
             ("AWS_REGION", "us-east-1"),
             ("AWS_SECRET_ACCESS_KEY", "test"),
@@ -271,7 +233,6 @@ fn the_provisioning_and_the_backends_receive_no_variable_of_the_caller() {
     );
     let built = plan_with(APP, &caller, own_command()).unwrap();
     assert!(resolved(&built, "mxv-provision").is_empty());
-    assert!(resolved(&built, "mxv-services").is_empty());
 }
 
 #[test]

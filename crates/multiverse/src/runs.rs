@@ -118,8 +118,9 @@ pub struct Runs {
     /// The host's servers that the plans found in the environment of
     /// `caller`.
     looked_up: LookedUp,
-    /// The command that starts mxv's own apps, `mxv-provision` and
-    /// `mxv-services`, or `None` until [`Runs::with_own_command`] names it.
+    /// The command that starts mxv's own apps, such as `mxv-provision`,
+    /// `mxv-postgres` and `mxv-mysql`, or `None` until
+    /// [`Runs::with_own_command`] names it.
     own_command: Option<Vec<String>>,
     /// The directory of the workspace records and the proxy's HTTPS address,
     /// from which plans name the proxy's routes, or `None` until
@@ -248,10 +249,8 @@ impl Runs {
     /// `leading`, as the command that starts mxv's own apps, such as mxv
     /// itself and `phase`. The app `mxv-provision`, which creates the
     /// resources of a workspace's services, adds `provision` and the
-    /// resources as one argument. The app `mxv-services`, which serves the
-    /// services, adds `services` and a `<kind>=<port>` argument for each
-    /// kind it serves. `up` cannot start a manifest with services until
-    /// the command is named.
+    /// resources as one argument. `up` cannot start a manifest with
+    /// services until the command is named.
     #[must_use]
     pub fn with_own_command(mut self, program: &Path, leading: &[&str]) -> Self {
         let mut command = vec![program.to_string_lossy().into_owned()];

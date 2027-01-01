@@ -2,8 +2,7 @@ use std::ffi::OsString;
 
 use super::terminal::warning_line;
 use super::{
-    KEEPER_WORDS, POSTGRES_WORDS, PROVISION_WORDS, SERVICES_WORDS, is_keeper, is_postgres,
-    is_provisioner, is_services,
+    KEEPER_WORDS, POSTGRES_WORDS, PROVISION_WORDS, is_keeper, is_postgres, is_provisioner,
 };
 
 /// A predicate that reports whether a whole command line starts one of
@@ -12,10 +11,9 @@ type Predicate = fn(&[OsString]) -> bool;
 
 /// Each predicate of mxv's own command lines, with the two words that
 /// follow the program on its command line.
-const PREDICATES: [(Predicate, [&str; 2]); 4] = [
+const PREDICATES: [(Predicate, [&str; 2]); 3] = [
     (is_keeper, KEEPER_WORDS),
     (is_provisioner, PROVISION_WORDS),
-    (is_services, SERVICES_WORDS),
     (is_postgres, POSTGRES_WORDS),
 ];
 

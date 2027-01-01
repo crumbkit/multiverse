@@ -42,8 +42,8 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
             (
                 "dynamodb",
                 Family::Aws,
-                Backend::Services,
-                "mxv-dynamodb",
+                Backend::Rustack,
+                "mxv-aws",
                 &["AWS_ENDPOINT_URL_DYNAMODB"][..],
                 Some("tables"),
             ),
@@ -186,7 +186,7 @@ fn a_name_no_row_holds_parses_to_none() {
 }
 
 #[test]
-fn s3_sqs_kms_ses_and_sts_share_the_host_app_mxv_aws_which_runs_the_hosts_rustack() {
+fn dynamodb_s3_sqs_kms_ses_and_sts_share_the_host_app_mxv_aws_which_runs_the_hosts_rustack() {
     let served: Vec<ServiceKind> = ServiceKind::ALL
         .into_iter()
         .filter(|kind| kind.backend() == Backend::Rustack)
@@ -194,6 +194,7 @@ fn s3_sqs_kms_ses_and_sts_share_the_host_app_mxv_aws_which_runs_the_hosts_rustac
     assert_eq!(
         served,
         [
+            ServiceKind::Dynamodb,
             ServiceKind::S3,
             ServiceKind::Sqs,
             ServiceKind::Kms,

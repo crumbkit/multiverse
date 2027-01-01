@@ -63,8 +63,8 @@ pub(crate) const LIST: Document<Listing<WorkspaceRow>> = Document::new(
 pub(crate) const SHOW: Document<Batch<ShowRow, MxvFailure>> = Document::new(
     "mxv",
     "show",
-    1,
-    "The workspaces with the given names and their sizes on disk, and a failure for each name that no workspace has.",
+    2,
+    "The workspaces with the given names, with their sizes on disk when --sizes is given, and a failure for each name that no workspace has.",
 );
 
 /// The document that `mxv cd` prints.

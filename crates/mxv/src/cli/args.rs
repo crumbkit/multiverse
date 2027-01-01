@@ -256,6 +256,10 @@ pub(crate) struct ShowArgs {
     /// The names of the workspaces to show, separated by spaces
     #[arg(required = true, value_name = "NAME", num_args = 1..=100)]
     pub(crate) names: Vec<String>,
+
+    /// Measure each workspace's size on disk and its disposable size, which reads every file of each workspace
+    #[arg(long)]
+    pub(crate) sizes: bool,
 }
 
 /// The arguments of `mxv up` and `mxv restart`.

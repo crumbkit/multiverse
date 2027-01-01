@@ -136,7 +136,7 @@ fn bytes(value: &Value) -> u64 {
 }
 
 #[test]
-fn list_measures_sizes_only_with_sizes_and_show_always_measures_them() {
+fn list_and_show_measure_sizes_only_with_sizes() {
     let setup = Setup::new();
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 200 * 1024);
@@ -150,6 +150,10 @@ fn list_measures_sizes_only_with_sizes_and_show_always_measures_them() {
     assert!(disposable >= 200 * 1024, "{listed}");
     assert!(bytes(&listed["data"][0]["size"]) >= disposable, "{listed}");
     let (exit, shown) = setup.json(&["show", "reading-list"]);
+    assert_eq!(exit, 0, "{shown}");
+    assert_eq!(shown["data"][0]["size"], Value::Null);
+    assert_eq!(shown["data"][0]["disposable"], Value::Null);
+    let (exit, shown) = setup.json(&["show", "reading-list", "--sizes"]);
     assert_eq!(exit, 0, "{shown}");
     assert_eq!(bytes(&shown["data"][0]["disposable"]), disposable);
     let path = &shown["data"][0]["disposable_paths"][0];
@@ -363,7 +367,7 @@ fn a_manifest_that_declares_every_path_disposable_is_refused_and_nothing_else_is
     git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
     write_text(&checkout.join(".env"), "TOKEN=x");
     write_bytes(&checkout.join("target/debug/app"), 1024);
-    let (_, shown) = setup.json(&["show", "reading-list"]);
+    let (_, shown) = setup.json(&["show", "reading-list", "--sizes"]);
     let warning = shown["data"][0]["warnings"].as_str().unwrap();
     assert!(warning.contains("mxv.toml"), "{shown}");
     let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
@@ -878,7 +882,7 @@ fn show_and_clean_mark_a_path_that_only_the_manifest_declares_disposable() {
     );
     write_text(&checkout.join("data/pg.db"), "rows");
     write_bytes(&checkout.join("target/debug/app"), 1024);
-    let (_, shown) = setup.json(&["show", "reading-list"]);
+    let (_, shown) = setup.json(&["show", "reading-list", "--sizes"]);
     let paths = shown["data"][0]["disposable_paths"].as_array().unwrap();
     let source = |path: &str| {
         paths

@@ -9,13 +9,14 @@
 //! [`Workspaces::orphans`](crate::Workspaces::orphans) finds what no record
 //! names.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::archive::ArchiveRecords;
 #[cfg(doc)]
 use crate::archive::ArchiveState;
+use crate::archive::{Archive, ArchiveRecords, Archives};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::name::WorkspaceName;
@@ -27,8 +28,8 @@ mod orphans;
 mod repair;
 
 pub(crate) use archive_case::{
-    ArchiveCase, ArchiveReading, archive_case, could_be_half, count_as_there, pins_gone,
-    rename_pair,
+    ArchiveCase, ArchiveReading, archive_case, archive_case_indexed, could_be_half, count_as_there,
+    pins_gone, rename_pair,
 };
 pub use archive_case::{Rebuilt, rebuilt, same_workspace};
 pub use orphans::{Orphan, OrphanKind, RUN_RECORD_REMAINS, Swept, UNRECORDED};
@@ -161,6 +162,68 @@ pub fn classify<B: Backend>(backend: &B, records: &Records, archives: &ArchiveRe
     classify_for(backend, records, archives, &crate::Host::mxv())
 }
 
+/// Returns each live workspace record of `records` that does not match the
+/// state it should be in, without scanning unrelated archive records.
+///
+/// It reads an archive record only when one exists under a live workspace's
+/// own name, so `mxv list` stays proportional to the number of live workspaces
+/// rather than total archive history.
+#[must_use]
+pub fn classify_live<B: Backend>(
+    backend: &B,
+    records: &Records,
+    archives: &Archives,
+) -> Vec<Broken> {
+    classify_live_for(backend, records, archives, &crate::Host::mxv())
+}
+
+/// Returns what [`classify_live`] returns, for the records of `host`.
+#[must_use]
+pub fn classify_live_for<B: Backend>(
+    backend: &B,
+    records: &Records,
+    archives: &Archives,
+    host: &crate::Host,
+) -> Vec<Broken> {
+    let mut broken: Vec<Broken> = records
+        .problems
+        .iter()
+        .map(|error| unreadable(error, Path::file_stem))
+        .collect();
+    let mut named = Vec::new();
+    for workspace in &records.workspaces {
+        if let Ok(Some(archive)) = archives.read(&workspace.name) {
+            let Ok(reading) =
+                archive_case_indexed(&archive, Some(workspace), &[], count_as_there(backend));
+            if let Some((problem, repair)) = reading.broken(&archive.name, host)
+                && same_workspace(&archive, workspace)
+            {
+                named.push(Broken {
+                    name: workspace.name.to_string(),
+                    repair: Some(repair),
+                    problem,
+                });
+                continue;
+            }
+        }
+        let problem = if workspace.state() == WorkspaceState::Creating {
+            Problem::CreateUnfinished
+        } else if checkouts_gone(workspace) {
+            Problem::CheckoutsGone
+        } else {
+            continue;
+        };
+        named.push(Broken {
+            name: workspace.name.to_string(),
+            repair: Some(repair_of(&problem, &workspace.name)),
+            problem,
+        });
+    }
+    named.sort_by(|left, right| left.name.cmp(&right.name));
+    broken.extend(named);
+    broken
+}
+
 /// Returns what [`classify`] returns, for the records of `host`, so an
 /// archive that `host` started reads under `host`'s quarantine suffix.
 #[must_use]
@@ -182,13 +245,27 @@ pub fn classify_for<B: Backend>(
             .map(|error| unreadable(error, archive_name))
             .collect(),
     };
-    let mut named = Vec::new();
+    let live_by_name: HashMap<&WorkspaceName, &Workspace> = records
+        .workspaces
+        .iter()
+        .map(|workspace| (&workspace.name, workspace))
+        .collect();
+    let mut archives_by_id: HashMap<&str, Vec<&Archive>> =
+        HashMap::with_capacity(archives.archives.len());
     for archive in &archives.archives {
-        let live = records
-            .workspaces
-            .iter()
-            .find(|workspace| workspace.name == archive.name);
-        let Ok(reading) = archive_case(archive, live, &archives.archives, count_as_there(backend));
+        archives_by_id
+            .entry(archive.id.as_str())
+            .or_default()
+            .push(archive);
+    }
+    let mut named = Vec::new();
+    let mut named_names: HashSet<&str> = HashSet::new();
+    for archive in &archives.archives {
+        let live = live_by_name.get(&archive.name).copied();
+        let same_id = archives_by_id
+            .get(archive.id.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        let Ok(reading) = archive_case_indexed(archive, live, same_id, count_as_there(backend));
         let Some((problem, repair)) = reading.broken(&archive.name, host) else {
             continue;
         };
@@ -201,6 +278,7 @@ pub fn classify_for<B: Backend>(
         };
         health.archives.push(broken.clone());
         if !newer {
+            named_names.insert(archive.name.as_str());
             named.push(broken);
         }
     }
@@ -211,11 +289,7 @@ pub fn classify_for<B: Backend>(
     let own: Vec<Broken> = records
         .workspaces
         .iter()
-        .filter(|workspace| {
-            !named
-                .iter()
-                .any(|broken| broken.name == workspace.name.as_str())
-        })
+        .filter(|workspace| !named_names.contains(workspace.name.as_str()))
         .filter_map(|workspace| {
             let problem = if workspace.state() == WorkspaceState::Creating {
                 Problem::CreateUnfinished
