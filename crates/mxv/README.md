@@ -3375,10 +3375,8 @@ file that `--manifest` names.
 a run is killed partway, running the same `mxv add` again resumes it: it
 clones again in place of a partial clone, keeps a clone that reached the
 checkout's branch, and refuses with `mxv::checkout::resume_blocked`
-when the directory holds work: a stash, a commit that origin lacks, an
-uncommitted change or untracked path, work that `git status` does not show,
-as [Removing a workspace](#removing-a-workspace) lists it, or an ignored path
-outside its disposable set, such as `.env`. Any other `mxv add` to that workspace,
+when the directory holds work: a stash, a commit that origin lacks, or an
+uncommitted change or untracked path. Any other `mxv add` to that workspace,
 and `up`, `restart`, `ports reset`, `clean` and `cd` of the unfinished
 checkout, fail with `mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
 the unfinished checkout. That step names the checkout's branch with
@@ -3440,8 +3438,8 @@ prints one line for each checkout below the manifest's lines.
 ### Trusting the workspace manifest
 
 The globs in the workspace manifest's `disposable` count as the person's
-own, as the config file's do. `remove --yes` and `clean --yes` delete the
-paths they match without `remove --force` or `clean --disposable`, and
+own, as the config file's do. `clean --yes` deletes the
+paths they match without `clean --disposable`, and
 `show` gives them the source `workspace`. They
 follow the manifest's rules for globs, so each names a directory, such as
 `data/`, and none may name `.git`. The globs of the repository's `mxv.toml`
@@ -3480,7 +3478,7 @@ mxv checks the rest itself:
 - A workspace manifest that is a symbolic link, or a hard link of another
   file, could be the repository's own `mxv.toml`. mxv still reads it, but
   its `disposable` globs count as the repository's, so their paths wait
-  for a confirmation at the prompt, `remove --force`, `clean --disposable`
+  for a confirmation at the prompt, `clean --disposable`
   or `reclaim --disposable`, and `remove` and `show`
   warn about the link.
 - `--manifest` refuses a file that lies, once symbolic links are resolved,
@@ -3895,6 +3893,8 @@ only the listed items. These refuse:
   Move the file out of the workspace, or delete it.
 - An untracked path holds a git repository that git does not track. A commit
   would store that repository as a commit id without its files.
+- A submodule whose git directory lives under `.git/modules` holds unpushed
+  commits or stash entries. Archives do not pin submodule git directories.
 - A rebase, merge, cherry-pick, revert or bisect stands paused in the checkout.
   Its state lives in the git directory that the archive deletes. The failure
   names the git command that finishes it, and the one with which a person can

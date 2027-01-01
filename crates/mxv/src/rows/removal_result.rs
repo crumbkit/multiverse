@@ -43,16 +43,16 @@ pub(crate) struct RemovalResult {
     /// What happens to each checkout and its branch.
     pub(super) checkouts: Vec<CheckoutRemovalRow>,
     /// Whether `--force` allowed discarding uncommitted changes, untracked
-    /// files and ignored files.
+    /// files, stashes, and unpushed or unmerged commits.
     pub(super) force: bool,
-    /// Whether `--delete-unmerged` allowed deleting commits that no other
-    /// branch holds.
+    /// Whether `--delete-unmerged` (hidden compatibility alias) or `--force`
+    /// allowed deleting commits that no other branch holds.
     pub(super) delete_unmerged: bool,
     /// The ignored build directories, such as `app: target/`, that the
     /// removal deletes without asking, because a build makes them again.
     pub(super) disposable: Vec<String>,
-    /// The changes and other ignored paths, such as `app: .env`, that
-    /// the removal discards because of `--force`.
+    /// The uncommitted changes and untracked files that the removal discards
+    /// because of `--force`.
     pub(super) discarded: Vec<String>,
     /// The workspace's docker containers, running or stopped, that the
     /// removal removes.
@@ -107,8 +107,8 @@ pub(crate) struct CheckoutRemovalRow {
     pub(super) repository: String,
     /// What happens to the branch: `deleted` when its commits are all on
     /// its base, `kept_unmerged` when it holds other commits, which
-    /// `--delete-unmerged` would delete, `deleted_unmerged` when
-    /// `--delete-unmerged` deletes such commits, `kept_moved` when it
+    /// `--force` would delete, `deleted_unmerged` when
+    /// `--force` deletes such commits, `kept_moved` when it
     /// pointed at another commit when the removal came to delete it than
     /// when mxv planned the removal, or `missing` when it was already gone.
     pub(super) branch_fate: BranchState,
@@ -117,11 +117,9 @@ pub(crate) struct CheckoutRemovalRow {
     /// unknown and the branch counts as unmerged, or when the branch moved
     /// after mxv planned the removal.
     pub(super) unmerged_commits: Option<u32>,
-    /// The number of commits that `--delete-unmerged` allowed the removal to
-    /// delete: commits of a clone, and of the submodules of a clone or a
-    /// worktree, that origin does not hold, commits on a worktree's detached
-    /// `HEAD` that no branch holds, and commits of a repository in the checkout
-    /// that git does not track which no remote of it holds.
+    /// The number of commits that `--force` allowed the removal to
+    /// delete: commits of a clone, and of the submodules kept under its
+    /// `.git/modules`, that origin does not hold.
     pub(super) stray_commits: u32,
     /// The parts of `stray_commits`, as [`lost_commits`] prints them.
     #[serde(skip)]

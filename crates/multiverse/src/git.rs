@@ -206,6 +206,13 @@ impl Backend for Git {
         unpushed::stashes(checkout)
     }
 
+    fn submodule_stashes(
+        &self,
+        checkout: &Path,
+    ) -> Result<Vec<(String, crate::backend::Files, PathBuf, Vec<String>)>, Error> {
+        unpushed::submodule_stashes(checkout)
+    }
+
     fn write_ref(&self, repository: &Path, reference: &str, commit: &str) -> Result<(), Error> {
         archive::write_ref(repository, reference, commit)
     }

@@ -1015,6 +1015,7 @@ fn remove_deletes_an_ignored_env_file_and_an_ignored_target_directory() {
     let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["disposable"][0], "app: target/");
+    assert_eq!(document["data"]["discarded"], serde_json::json!([]));
     assert!(!workspace.exists());
 }
 

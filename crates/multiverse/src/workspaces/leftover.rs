@@ -121,13 +121,13 @@ impl<B: Backend> Workspaces<B> {
             }
             Entry::Present => {}
         }
-        let Ok(entries) = store::read_dir(path) else {
+        let Ok(mut entries) = store::read_dir(path) else {
             return Ok(Leftover::Kept(
                 "something other than a directory that mxv can read is at the checkout's path"
                     .to_owned(),
             ));
         };
-        let only_git = entries.flatten().all(|entry| entry.file_name() == ".git");
+        let only_git = entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() == ".git"));
         let head = match self.own_head(path) {
             Some(head) => head,
             None if only_git => return Ok(Leftover::Debris),

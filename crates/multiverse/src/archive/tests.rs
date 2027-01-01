@@ -2221,3 +2221,64 @@ fn remove_archive_deletes_legacy_retiring_and_retired_records() {
         assert_eq!(setup.record(), None);
     }
 }
+
+#[test]
+fn archive_refuses_unpushed_commits_in_a_submodule_even_after_deinit() {
+    let setup = setup();
+    setup.create();
+    add_submodule(&setup);
+    let sub = setup.checkout().join("sub");
+    write(sub.join("local.txt"), "unpushed\n");
+    git(&sub, &["add", "local.txt"]);
+    git(&sub, &["commit", "--quiet", "-m", "Local submodule work"]);
+
+    let ArchiveRefusal::Unkeepable(unkeepable) = setup.refusal(ArchiveOptions::default()) else {
+        panic!("expected Unkeepable refusal for unpushed submodule commit");
+    };
+    assert!(
+        unkeepable.items.iter().any(|item| matches!(
+            &item.kind,
+            UnkeptKind::Submodule { path, work, files, .. }
+                if path == "sub" && work == "1 unpushed commit" && *files == crate::backend::Files::Present
+        )),
+        "{unkeepable:?}"
+    );
+
+    // Even after deinit drops submodule.sub.* from .git/config, .git/modules/sub
+    // still holds the unpushed commit and must still refuse archiving.
+    git(&setup.checkout(), &["submodule", "deinit", "-f", "sub"]);
+    let ArchiveRefusal::Unkeepable(unkeepable) = setup.refusal(ArchiveOptions::default()) else {
+        panic!("expected Unkeepable refusal after submodule deinit");
+    };
+    assert!(
+        unkeepable.items.iter().any(|item| matches!(
+            &item.kind,
+            UnkeptKind::Submodule { path, work, files, .. }
+                if path == "sub" && work == "1 unpushed commit" && *files == crate::backend::Files::Gone
+        )),
+        "{unkeepable:?}"
+    );
+}
+
+#[test]
+fn archive_refuses_stashes_in_a_submodule() {
+    let setup = setup();
+    setup.create();
+    add_submodule(&setup);
+    let sub = setup.checkout().join("sub");
+    write(sub.join("stash.txt"), "stashed\n");
+    git(&sub, &["add", "stash.txt"]);
+    git(&sub, &["stash", "push", "--quiet", "-m", "sub stash"]);
+
+    let ArchiveRefusal::Unkeepable(unkeepable) = setup.refusal(ArchiveOptions::default()) else {
+        panic!("expected Unkeepable refusal for submodule stash");
+    };
+    assert!(
+        unkeepable.items.iter().any(|item| matches!(
+            &item.kind,
+            UnkeptKind::Submodule { path, work, .. }
+                if path == "sub" && work == "1 stash entry"
+        )),
+        "{unkeepable:?}"
+    );
+}

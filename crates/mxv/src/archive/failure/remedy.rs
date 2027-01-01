@@ -21,6 +21,12 @@ pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
         UnkeptKind::Nested { .. } => {
             "Push it to a remote of its own and move it out of the workspace, or add it as a submodule.".to_owned()
         }
+        UnkeptKind::Submodule { dir, .. } => {
+            let shown = crate::question::seen(dir);
+            format!(
+                "Push the submodule's commits or save its stashes from {shown} before archiving."
+            )
+        }
         UnkeptKind::TooLarge { .. } | _ => {
             "Move it out of the workspace. Only a person decides to delete it.".to_owned()
         }

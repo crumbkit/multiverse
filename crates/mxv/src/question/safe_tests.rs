@@ -210,7 +210,7 @@ const SAFE: &[Safe] = &[
     safe(
         RETRY,
         "mxv remove * [--yes]",
-        "it repeats the caller's own request, which nothing has changed since, and without a flag it refuses each change, stash, ignored file and commit that it finds; the text beside it names what it deletes without a refusal",
+        "it repeats the caller's own request, which nothing has changed since, and without a flag it refuses each change, stash and unpushed commit that it finds; the text beside it names what it deletes without a refusal",
     ),
     Safe {
         places: STEP,
@@ -1045,6 +1045,12 @@ fn kinds() -> Vec<UnkeptKind> {
         .collect();
     kinds.extend([
         UnkeptKind::Nested { path: path() },
+        UnkeptKind::Submodule {
+            path: "libs/sub".to_owned(),
+            work: "1 unpushed commit".to_owned(),
+            files: multiverse::Files::Present,
+            dir: Path::new("/w/app/libs/sub").to_path_buf(),
+        },
         UnkeptKind::TooLarge {
             path: path(),
             bytes: 2,

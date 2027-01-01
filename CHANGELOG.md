@@ -113,21 +113,24 @@ workspace may need to act on.
     unpushed/unmerged commits, running units, and outside processes in one flag.
     `--delete-unmerged` remains accepted as a hidden compatibility alias.
   - `mxv archive` continues to refuse paused git operations (`merge`, `rebase`,
-    `cherry-pick`, `revert`, `bisect`), untracked nested repositories, and
-    uncommitted files over `archive_max_file` unless `--force` is passed.
-  - `mxv status` no longer emits `uncounted_submodules` on checkout rows.
+    `cherry-pick`, `revert`, `bisect`), untracked nested repositories, unpushed
+    commits or stashes in submodules kept under `.git/modules`, and uncommitted
+    files over `archive_max_file` unless `--force` is passed.
+  - Document schema bumped: `mxv/status/v2` (`mxv status` no longer emits
+    `uncounted_submodules` on checkout rows). `mxv::checkout::unpushed_commits`
+    no longer emits `unread_submodule` or `unread_repository` fields.
   - multiverse: removed `Backend::concealed`,
     `FindsRewritten::{apart_commits, untracked_repositories}`, `Concealed`,
     `Hidden`, `Paused`, `SubmoduleWork`, `Unread`, `Repositories`,
     `RepositorySearch`, `OwnSubmodules`, `ApartCommits`, `HeldBy::Repository`,
     `RemovalPlan::IgnoredFiles`, `RemovalPlan::Dirty::uncounted_submodule`,
     `RemovalPlan::Unpushed::unread`, `CheckoutRemoval::{apart, unread}`,
-    `Changes::unread`, `UnkeptKind::{Unread, Submodule, Hidden, Unlisted}`,
-    `UnkeptKind::Paused::at`, `UnkeptKind::Nested::held`, and
-    `Unkeepable::add_concealed`; simplified `FindsRewritten::held_commits` to
-    take `&Path`; added `Backend::{paused_operations, nested_repositories}`.
-  - mxv: removed `WORKSPACE_IGNORED_FILES` (`mxv::workspace::ignored_files`)
-    and `MxvFailure::IgnoredFiles`.
+    `Changes::unread`, `UnkeptKind::{Unread, Hidden, Unlisted}`,
+    `UnkeptKind::Paused::at`, and `UnkeptKind::Nested::held`; simplified
+    `FindsRewritten::held_commits` to take `&Path` and `UnkeptKind::Submodule`
+    to report `.git/modules` unpushed commits and stashes; added
+    `Backend::{paused_operations, nested_repositories, submodule_stashes}`.
+  - mxv: removed `WORKSPACE_IGNORED_FILES` (`mxv::workspace::ignored_files`).
 
 ### Removed
 

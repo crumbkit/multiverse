@@ -260,7 +260,9 @@ pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
 /// shows it, for the message and for the lines of the `items` field.
 fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
     match &mut kind {
-        UnkeptKind::Nested { path } | UnkeptKind::TooLarge { path, .. } => *path = in_quotes(path),
+        UnkeptKind::Nested { path }
+        | UnkeptKind::Submodule { path, .. }
+        | UnkeptKind::TooLarge { path, .. } => *path = in_quotes(path),
         UnkeptKind::Paused { .. } | _ => {}
     }
     kind

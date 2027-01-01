@@ -437,7 +437,7 @@ fn an_ignored_file_outside_the_disposable_set_does_not_stop_the_removal() {
     write(checkout.join("target/debug/mxv"), "binary");
     let removal = ready(&setup, "reading-list", NOTHING);
     assert_eq!(removal.ignored, ["app: .env"]);
-    assert_eq!(removal.discarded, ["app: .env"]);
+    assert!(removal.discarded.is_empty());
     assert_eq!(removal.disposable, ["app: target/"]);
     done(setup.workspaces.remove(removal).unwrap());
     assert!(!workspace.path.exists());
@@ -811,6 +811,15 @@ impl Backend for Scripted {
             return Err(error);
         }
         Git.stashes(checkout)
+    }
+    fn submodule_stashes(
+        &self,
+        checkout: &Path,
+    ) -> Result<Vec<(String, crate::backend::Files, PathBuf, Vec<String>)>, Error> {
+        if let Some(error) = (self.before_read)("submodule_stashes", checkout) {
+            return Err(error);
+        }
+        Git.submodule_stashes(checkout)
     }
     fn write_ref(&self, repository: &Path, reference: &str, commit: &str) -> Result<(), Error> {
         Git.write_ref(repository, reference, commit)

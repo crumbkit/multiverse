@@ -171,7 +171,7 @@ fn kept(at: Place<'_>, folder: &Path) -> Result<Option<InnerRepository>, Error> 
         return enter(InnerRepository { tree, dir, found });
     }
     let dir = own_git_dir(at)?;
-    for (tree, sub_dir) in kept_submodules(at, &dir)? {
+    for (tree, sub_dir) in kept_submodules(at, &dir, folder)? {
         let found = Folder::of(&tree)?;
         if found.holds(folder) {
             return enter(InnerRepository {
@@ -193,13 +193,13 @@ fn through_link(checkout: &Path, path: &str) -> bool {
     })
 }
 
-/// Reports whether the git directory `dir` names `folder` as its work tree (or
-/// names none).
+/// Reports whether the git directory `dir` names `folder` as its work tree in
+/// its own local configuration.
 fn is_tree_of(dir: &Path, folder: &Path) -> Result<bool, Error> {
-    let args = ["config", "--get", "core.worktree"];
+    let args = ["config", "--local", "--get", "core.worktree"];
     let named = run(Place::submodule(dir, dir), args, "config", LOCAL_DEADLINE)?;
     match named.status.code() {
-        Some(1) => return Ok(true),
+        Some(1) => return Ok(false),
         Some(0) => {}
         _ => return Err(named.failure("config", dir)),
     }
@@ -207,24 +207,41 @@ fn is_tree_of(dir: &Path, folder: &Path) -> Result<bool, Error> {
     Ok(matches!((tree, folder.canonicalize()), (Ok(tree), Ok(folder)) if tree == folder))
 }
 
-/// Returns each initialised submodule of `at` whose git directory lies inside
-/// `dir` (the git directory kept by the checkout) and names the submodule
-/// folder as its work tree.
-fn kept_submodules(at: Place<'_>, dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, Error> {
+/// Returns each initialised submodule of `at` that holds `target`, whose git
+/// directory lies inside `<dir>/modules` (the modules directory kept by the
+/// checkout) and names the submodule folder as its work tree.
+fn kept_submodules(
+    at: Place<'_>,
+    dir: &Path,
+    target: &Path,
+) -> Result<Vec<(PathBuf, PathBuf)>, Error> {
     let checkout = at.dir();
+    let canonical_checkout = canonical(checkout)?;
+    let modules = dir.join("modules");
     let paths: BTreeSet<String> = submodule_paths(at)?
         .into_iter()
         .filter(|path| fs::symlink_metadata(checkout.join(path).join(".git")).is_ok())
         .filter(|path| !through_link(checkout, path))
+        .filter(|path| {
+            let folder = checkout.join(path);
+            Folder::of(&folder).is_ok_and(|found| found.holds(target))
+        })
         .collect();
     let paths: Vec<String> = paths.into_iter().collect();
     let found = each_inside(
         &paths,
         &|path: &String| -> Result<Option<(PathBuf, PathBuf)>, Error> {
             let folder = checkout.join(path);
-            let own = git_dir(folder.as_path())?;
-            if own != dir && own.starts_with(dir) && is_tree_of(&own, &folder)? {
-                Ok(Some((folder, own)))
+            if through_link(checkout, path) {
+                return Ok(None);
+            }
+            let real_folder = canonical(&folder)?;
+            if !real_folder.starts_with(&canonical_checkout) || real_folder == canonical_checkout {
+                return Ok(None);
+            }
+            let own = git_dir(real_folder.as_path())?;
+            if own != modules && own.starts_with(&modules) && is_tree_of(&own, &real_folder)? {
+                Ok(Some((real_folder, own)))
             } else {
                 Ok(None)
             }
@@ -266,4 +283,90 @@ fn worktree_around(at: Place<'_>, folder: &Path) -> Result<Option<(PathBuf, Path
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the tests set up git repositories and symlinks on disk"
+)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::testing::{git, write};
+
+    fn init_repo(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-b", "main"]);
+        write(dir.join("file.txt"), "hello\n");
+        git(dir, &["add", "file.txt"]);
+        git(dir, &["commit", "-m", "init"]);
+    }
+
+    fn repo_with_submodule(root: &Path) -> (PathBuf, PathBuf) {
+        let sub_origin = root.join("sub-origin");
+        init_repo(&sub_origin);
+        let checkout = root.join("app");
+        init_repo(&checkout);
+        git(
+            &checkout,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                sub_origin.to_str().unwrap(),
+                "libs/sub",
+            ],
+        );
+        git(&checkout, &["commit", "-m", "add submodule"]);
+        let sub = checkout.join("libs/sub");
+        (checkout, sub)
+    }
+
+    #[test]
+    fn kept_finds_an_initialised_submodule_under_git_modules() {
+        let dir = tempdir().unwrap();
+        let (checkout, sub) = repo_with_submodule(dir.path());
+        let found = Git.kept(&checkout, &sub).unwrap().unwrap();
+        assert_eq!(found.folder(), sub.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn kept_refuses_a_submodule_whose_git_dir_is_outside_modules_or_lacks_core_worktree() {
+        let dir = tempdir().unwrap();
+        let (checkout, sub) = repo_with_submodule(dir.path());
+
+        // Removing core.worktree makes is_tree_of fail closed.
+        let module_dir = checkout.join(".git/modules/libs/sub");
+        git(
+            &module_dir,
+            &["config", "--local", "--unset", "core.worktree"],
+        );
+        assert!(Git.kept(&checkout, &sub).unwrap().is_none());
+
+        // Pointing .git at .git/worktrees/<name> is also refused because it is
+        // outside .git/modules.
+        let fake_wt = checkout.join(".git/worktrees/fake");
+        fs::create_dir_all(&fake_wt).unwrap();
+        write(fake_wt.join("HEAD"), "ref: refs/heads/main\n");
+        write(fake_wt.join("commondir"), "../..\n");
+        write(sub.join(".git"), format!("gitdir: {}\n", fake_wt.display()));
+        assert!(Git.kept(&checkout, &sub).unwrap().is_none());
+    }
+
+    #[test]
+    fn kept_refuses_a_submodule_reached_through_a_symlink() {
+        let dir = tempdir().unwrap();
+        let (checkout, sub) = repo_with_submodule(dir.path());
+        let moved = dir.path().join("moved-libs");
+        fs::rename(checkout.join("libs"), &moved).unwrap();
+        symlink(&moved, checkout.join("libs")).unwrap();
+        assert!(Git.kept(&checkout, &sub).unwrap().is_none());
+    }
 }

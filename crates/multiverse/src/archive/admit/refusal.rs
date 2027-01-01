@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::archive::{Archive, UnusableReason};
-use crate::backend::Operation;
+use crate::backend::{Files, Operation};
 
 /// How git sees a file of a checkout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +30,19 @@ pub enum UnkeptKind {
     Nested {
         /// Its path, relative to the checkout, with `/` after it.
         path: String,
+    },
+    /// Work of a submodule kept under `.git/modules` that an archive does not
+    /// pin: unpushed commits or stash entries.
+    Submodule {
+        /// The submodule's path, relative to the checkout, or module name.
+        path: String,
+        /// The work (e.g. an unpushed commit or stash entries).
+        work: String,
+        /// What the submodule's folder holds.
+        files: Files,
+        /// A directory in which git answers for the submodule: its folder, or
+        /// its git directory when `files` is not [`Files::Present`].
+        dir: PathBuf,
     },
     /// A file of the uncommitted work that is larger than the limit.
     TooLarge {
@@ -73,6 +86,15 @@ impl fmt::Display for Unkept {
             }
             UnkeptKind::Nested { path } => {
                 write!(formatter, "the repository {path}, which git does not track")
+            }
+            UnkeptKind::Submodule {
+                path, work, files, ..
+            } => {
+                let clause = match files.clause() {
+                    "" => String::new(),
+                    clause => format!("{clause},"),
+                };
+                write!(formatter, "the submodule {path}{clause} holds {work}")
             }
             UnkeptKind::TooLarge {
                 path, bytes, most, ..

@@ -1,5 +1,5 @@
 //! The commits that a removal of a checkout would lose, by the repository that
-//! holds them, and the parts of a checkout whose commits mxv cannot tell.
+//! holds them.
 
 use std::fmt;
 use std::path::PathBuf;

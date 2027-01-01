@@ -55,9 +55,7 @@ impl Upstream<'_> {
     /// and for `origin` a remote branch and an earlier mxv's copies.
     fn copies(self) -> Vec<String> {
         let Self::Origin(origin) = self;
-        let mut copies: Vec<String> = ["refs/remotes/", origin.namespace()]
-            .map(str::to_owned)
-            .to_vec();
+        let mut copies = Vec::from(["refs/remotes/", origin.namespace()].map(str::to_owned));
         let fetched = ["refs/prefetch/", "refs/pull/", "refs/merge-requests/"];
         copies.extend(fetched.map(str::to_owned));
         copies
@@ -232,6 +230,29 @@ pub(super) fn held_commits(clone: &Path) -> Result<Vec<HeldCommits>, Error> {
         });
     }
     Ok(held)
+}
+
+/// Returns the stashes of each submodule whose git directory `clone` keeps
+/// under `.git/modules`, without those that hold none: `(path, files, dir, stashes)`.
+pub(super) fn submodule_stashes(
+    clone: &Path,
+) -> Result<Vec<(String, Files, PathBuf, Vec<String>)>, Error> {
+    let mut found = Vec::new();
+    let modules = clone.join(".git").join("modules");
+    for dir in git_dirs(clone)? {
+        let Ok(name) = dir.strip_prefix(&modules) else {
+            continue;
+        };
+        let entries = stashes(Place::submodule(&dir, &dir))?;
+        if entries.is_empty() {
+            continue;
+        }
+        let (files, folder) = folder_of(clone, &dir)?;
+        let path = folder.as_deref().unwrap_or(name).display().to_string();
+        let answer_dir = answers_in(files, folder.map(|folder| clone.join(folder)), &dir);
+        found.push((path, files, answer_dir, entries));
+    }
+    Ok(found)
 }
 
 /// Returns the commit that `refs/stash` of the repository of `at` names,

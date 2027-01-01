@@ -241,6 +241,18 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// Returns the failure of the listing.
     fn stashes(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
+    /// Returns the stashes of each submodule whose git directory `checkout`
+    /// keeps under `.git/modules`, as `(path, files, dir, commits)`, omitting
+    /// submodules without stashes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the listing.
+    fn submodule_stashes(
+        &self,
+        checkout: &Path,
+    ) -> Result<Vec<(String, Files, PathBuf, Vec<String>)>, Error>;
+
     /// Writes the reference `reference` at `commit` in the repository at
     /// `repository`, replacing what it held. The reference keeps the commit
     /// from garbage collection.

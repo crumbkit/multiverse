@@ -267,18 +267,21 @@ fn refusal(
             worktrees,
             fetched,
             ..
-        } => MxvFailure::Unpushed {
-            archives: archives(),
-            name,
-            path: checkout,
-            work: Box::new(Unpushed {
-                commits,
-                held,
-                worktrees,
-                fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
-            }),
-            flags,
-        },
+        } => {
+            let has_submodule = held.iter().any(|h| h.by == multiverse::HeldBy::Submodule);
+            MxvFailure::Unpushed {
+                archives: !has_submodule && archives(),
+                name,
+                path: checkout,
+                work: Box::new(Unpushed {
+                    commits,
+                    held,
+                    worktrees,
+                    fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
+                }),
+                flags,
+            }
+        }
         RemovalPlan::Stashed {
             checkout, stashes, ..
         } => MxvFailure::Stashed {

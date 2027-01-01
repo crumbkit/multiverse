@@ -31,26 +31,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// [`Store::read`]: crate::Store::read
     pub fn plan_removal(&self, name: &WorkspaceName, allow: Allow) -> Result<RemovalPlan, Error> {
-        self.plan_with(name, allow, false)
-    }
-
-    /// Plans as [`Workspaces::plan_removal`] does, allowing everything, for
-    /// [`Workspaces::plan_archive`](crate::Workspaces::plan_archive).
-    pub(crate) fn plan_for_archive(&self, name: &WorkspaceName) -> Result<RemovalPlan, Error> {
-        let everything = Allow {
-            discard_changes: true,
-            delete_unmerged: true,
-        };
-        self.plan_with(name, everything, true)
-    }
-
-    /// Plans as [`Workspaces::plan_removal`] does.
-    pub(super) fn plan_with(
-        &self,
-        name: &WorkspaceName,
-        allow: Allow,
-        _for_archive: bool,
-    ) -> Result<RemovalPlan, Error> {
         let Some(workspace) = self.store.read(name)? else {
             return Ok(RemovalPlan::NotFound);
         };
@@ -73,8 +53,8 @@ impl<B: Backend> Workspaces<B> {
             }
         }
         let Sorted {
-            mut changes,
-            mut ignored,
+            changes,
+            ignored,
             disposables,
             warnings,
             manifest,
@@ -82,8 +62,6 @@ impl<B: Backend> Workspaces<B> {
         if !allow.discard_changes && !changes.is_empty() {
             return Ok(RemovalPlan::Dirty { workspace, changes });
         }
-        let ignored_only = ignored.clone();
-        changes.append(&mut ignored);
         let workspace_manifest = Some(workspace.manifest_file()).filter(|path| {
             fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.file_type().is_dir())
         });
@@ -94,11 +72,21 @@ impl<B: Backend> Workspaces<B> {
             allow,
             disposable: disposables,
             discarded: changes,
-            ignored: ignored_only,
+            ignored,
             manifest,
             warnings,
             workspace_manifest,
         }))
+    }
+
+    /// Plans as [`Workspaces::plan_removal`] does, allowing everything, for
+    /// [`Workspaces::plan_archive`](crate::Workspaces::plan_archive).
+    pub(crate) fn plan_for_archive(&self, name: &WorkspaceName) -> Result<RemovalPlan, Error> {
+        let everything = Allow {
+            discard_changes: true,
+            delete_unmerged: true,
+        };
+        self.plan_removal(name, everything)
     }
 
     /// Reads the changes of the checkout `checkout`, whose directory

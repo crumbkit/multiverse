@@ -144,10 +144,10 @@ pub struct Removal {
     ///
     /// [`DISPOSABLE`]: crate::DISPOSABLE
     pub disposable: Vec<String>,
-    /// The changes and ignored paths that the removal discards, in the form of
-    /// [`RemovalPlan::Dirty`].
+    /// The uncommitted changes and untracked paths that the removal discards
+    /// because the caller allowed it, in the form of [`RemovalPlan::Dirty`].
     pub discarded: Vec<String>,
-    /// The paths of `discarded` that git ignores.
+    /// The non-disposable gitignored paths of the checkouts.
     pub ignored: Vec<String>,
     /// The paths of `disposable` that only a glob of the repository's own
     /// `mxv.toml` makes disposable, which a caller deletes only after the
