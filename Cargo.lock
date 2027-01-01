@@ -1400,7 +1400,7 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "multiverse"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "crumbkit-durable 0.11.0",
  "crumbkit-process 0.11.0",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "mxv"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "anstream",
  "clap",
@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "mxv-phase"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "crumbkit-durable 0.11.0",
  "crumbkit-process 0.11.0",
