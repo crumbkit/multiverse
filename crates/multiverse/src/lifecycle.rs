@@ -9,7 +9,7 @@ use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::KeychainPlace;
 use crate::record::Workspace;
 use crate::runs::{DownOutcome, DownResult, Needed, Runs, WorkspaceLock};
-use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, RemoveAllow, Workspaces};
+use crate::workspaces::{Allow, Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 
 mod archive;
 mod earlier;
@@ -188,7 +188,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     pub fn remove_yes(
         &self,
         name: &WorkspaceName,
-        allow: RemoveAllow,
+        allow: Allow,
         asked: &RemoveAsked,
     ) -> Result<Removed, Error> {
         let lock = self.runs.lock(name)?;

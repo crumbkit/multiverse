@@ -1734,7 +1734,7 @@ fn remove_yes_locks_once_and_removes_or_refuses_without_replanning() {
     std::fs::write(checkout.join("dirty.txt"), "wip").unwrap();
     let refused = setup
         .lifecycle()
-        .remove_yes(&name(), RemoveAllow::default(), &RemoveAsked::default())
+        .remove_yes(&name(), Allow::default(), &RemoveAsked::default())
         .unwrap();
     assert!(
         matches!(refused, Removed::Refused(RemovalPlan::Dirty { .. })),
@@ -1743,7 +1743,7 @@ fn remove_yes_locks_once_and_removes_or_refuses_without_replanning() {
     assert!(setup.record_exists());
 
     // Forced removal deletes under one lock and releases the lock.
-    let allow = RemoveAllow {
+    let allow = Allow {
         discard_changes: true,
         delete_unmerged: false,
     };
