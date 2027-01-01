@@ -63,7 +63,8 @@ const NO_LAMBDA_PORT: &str = "1";
 
 /// Returns the host app `mxv-aws`, which runs the server that the plan
 /// found, Floci or Rustack, on 127.0.0.1 and the port `mxv-aws`, serving
-/// S3, SQS, KMS, SES and STS there whichever of them the manifest declares.
+/// DynamoDB, S3, SQS, KMS, SES and STS there whichever of them the manifest
+/// declares.
 /// Its process's inputs hold the server's version and the services that mxv
 /// turns on in it, so a new version, or an mxv that serves another list,
 /// restarts it, and it stops with SIGTERM.
@@ -141,7 +142,7 @@ fn confine(plan: &mut AppPlan) {
     plan.own_server = Some(OwnServer::new(true));
 }
 
-/// Returns the variables of Rustack on `port`: its address and the five
+/// Returns the variables of Rustack on `port`: its address and the six
 /// services, and the caller's `TMPDIR`, where Rustack writes each S3
 /// object over 512 KiB and which it cleans on SIGTERM.
 fn rustack_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {
@@ -167,8 +168,8 @@ fn rustack_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {
 
 /// Returns the variables that mxv sets for Floci on `port`. They start
 /// Floci on 127.0.0.1 and `port`, name that address as the base of the URLs
-/// it returns, such as a queue's URL, and turn on S3, SQS, KMS, SES, IAM
-/// with STS, and Route 53: each other service of [`FLOCI_SERVICES`] gets the setting
+/// it returns, such as a queue's URL, and turn on DynamoDB, S3, SQS, KMS,
+/// SES, IAM with STS, and Route 53: each other service of [`FLOCI_SERVICES`] gets the setting
 /// `false`, and so do Floci's DNS bridge listener and its TLS listener.
 /// `DOCKER_HOST` names a socket that does not exist.
 ///
