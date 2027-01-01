@@ -5,17 +5,20 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.33.0] - 2027-01-01
+
 ### Changed
 
-- `mxv remove` and `mxv archive` count the commits that only a clone holds against
-  the clone's mirror itself. They write no copies of the mirror's branches and tags
-  into `refs/mxv/origin` of the clone any more. A mirror that mxv cannot read fails
-  the command. A commit counts as unpushed when only branches or tags of the mirror
-  hold it whose names differ from another one only in letter case or in their
-  Unicode form.
-- `mxv clean --expire` and `mxv list --archived` read a mirror in the same way. An
-  archive stays when only such names of the mirror hold one of its commits or tags,
-  and when mxv cannot read a folder of the mirror's names.
+- `mxv remove` and `mxv archive` read what origin holds from the clone's mirror
+  itself. They write no copies of the mirror's branches and tags into
+  `refs/mxv/origin` of the clone. They fail when mxv cannot read the mirror.
+- Branches and tags of a mirror whose names differ only in letter case or in their
+  Unicode form, such as `Fix` and `fix`, do not show that origin holds a commit.
+  - `mxv remove` and `mxv archive` count a commit that only such names hold as
+    unpushed.
+  - `mxv clean --expire` and `mxv list --archived` keep an archive when only such
+    names hold one of its commits or tags. They also keep it when mxv cannot read a
+    folder of the mirror's names.
 - With git 2.41 or later, mxv compares a mirror with the branches and tags that
   origin reports during a fetch. When they differ, it fetches once more, and the
   command fails when they still differ. With an earlier git, mxv fetches a mirror
