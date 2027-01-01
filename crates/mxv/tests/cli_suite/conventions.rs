@@ -67,6 +67,21 @@ fn every_test_file_that_runs_mxv_takes_the_shared_variables_that_keep_it_off_the
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();
+        // A command or test that sets or unsets the Keychain variable by hand
+        // would bypass the shared environment helpers or mutate the process
+        // environment of a shared test binary.
+        let manual_keychain = [
+            ".env(\"MXV_TEST_KEYCHAIN\"",
+            ".env_remove(\"MXV_TEST_KEYCHAIN\"",
+            "set_var(\"MXV_TEST_KEYCHAIN\"",
+            "remove_var(\"MXV_TEST_KEYCHAIN\"",
+            "(\"MXV_TEST_KEYCHAIN\",",
+        ];
+        if manual_keychain.iter().any(|needle| text.contains(needle)) {
+            missing.push(format!(
+                "{rel_display} sets or unsets MXV_TEST_KEYCHAIN itself in place of GIT_ENV"
+            ));
+        }
         if !text.contains("CARGO_BIN_EXE_mxv") {
             continue;
         }
@@ -108,13 +123,6 @@ fn every_test_file_that_runs_mxv_takes_the_shared_variables_that_keep_it_off_the
         if !SHARED_ENV_WORDS.iter().any(|word| text.contains(word)) && !parent_uses_shared {
             missing.push(format!(
                 "{rel_display} does not use GIT_ENV or crate::fixture"
-            ));
-        }
-        // A command that set the Keychain variable by hand would lack the
-        // other shared variables.
-        if text.contains(".env(\"MXV_TEST_KEYCHAIN\"") || text.contains(SHARED_ENV_PAIRS[0]) {
-            missing.push(format!(
-                "{rel_display} sets MXV_TEST_KEYCHAIN itself in place of GIT_ENV"
             ));
         }
     }
