@@ -33,54 +33,17 @@ pub(crate) enum Decision {
     Unchecked(String),
 }
 
-/// What a sweep decided about the live workspaces.
-pub(super) struct Verdicts {
-    /// Each live workspace with whether its change has merged.
-    pub(super) found: Vec<(Workspace, Decision)>,
-    /// How many of them the sweep keeps because it had no time to check
-    /// them.
-    pub(super) unchecked: usize,
-}
-
 /// Returns what `verdict` says of each live workspace of `workspaces`, in
-/// their order. It asks no more once `out_of_time` returns true, which it
-/// calls right before each question, and it keeps the workspace `named`
-/// without asking.
+/// their order.
 pub(super) fn decide(
     workspaces: Vec<Workspace>,
-    named: Option<&str>,
-    out_of_time: impl Fn() -> bool + Sync,
     verdict: impl Fn(&Workspace) -> Decision + Sync,
-) -> Verdicts {
+) -> Vec<(Workspace, Decision)> {
     let live = workspaces
         .into_iter()
         .filter(|workspace| workspace.state() == WorkspaceState::Live)
         .collect();
-    let decided = judged(
-        live,
-        |workspace| workspace,
-        |workspace| {
-            if named == Some(workspace.name.as_str()) {
-                Some(Decision::Kept("`mxv new` names it".to_owned()))
-            } else if out_of_time() {
-                None
-            } else {
-                Some(verdict(workspace))
-            }
-        },
-    );
-    let mut unchecked = 0;
-    let found = decided
-        .into_iter()
-        .map(|(workspace, verdict)| {
-            let verdict = verdict.unwrap_or_else(|| {
-                unchecked += 1;
-                Decision::Kept("mxv ran out of time to check it".to_owned())
-            });
-            (workspace, verdict)
-        })
-        .collect();
-    Verdicts { found, unchecked }
+    judged(live, |workspace| workspace, verdict)
 }
 
 /// Returns each of `items` with what `judge` says of its workspace, which

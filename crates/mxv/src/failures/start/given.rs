@@ -1,9 +1,7 @@
 //! The `mxv new` or `mxv add` that a refused run was, for the steps that run
 //! it again with another branch. A step keeps every `--repo` and every flag
 //! of the caller, because one that dropped a `--dry-run` would do more than
-//! the caller asked. A step that makes a workspace also has `--no-sweep`,
-//! because the refused run already swept, and a sweep deletes the docker
-//! volumes of merged workspaces.
+//! the caller asked.
 
 use std::path::PathBuf;
 
@@ -82,9 +80,6 @@ pub(crate) struct GivenNew {
     board_mount: Vec<BoardMount>,
     /// Whether the caller gave `--no-clone`.
     no_clone: bool,
-    /// Whether the step has `--no-sweep`: the caller gave it, or the step is
-    /// no dry run.
-    no_sweep: bool,
     /// Whether the caller gave `--dry-run`.
     dry_run: bool,
 }
@@ -100,7 +95,6 @@ impl GivenNew {
             manifest: args.manifest.clone(),
             board_mount: args.board_mount.clone(),
             no_clone: args.no_clone,
-            no_sweep: args.no_sweep || !dry_run,
             dry_run,
         }
     }
@@ -144,11 +138,7 @@ impl GivenNew {
                 None => call.arg("board_mount"),
             };
         }
-        for (flag, given) in [
-            ("no_clone", self.no_clone),
-            ("no_sweep", self.no_sweep),
-            (DRY_RUN, self.dry_run),
-        ] {
+        for (flag, given) in [("no_clone", self.no_clone), (DRY_RUN, self.dry_run)] {
             if given {
                 call = call.flag(flag);
             }

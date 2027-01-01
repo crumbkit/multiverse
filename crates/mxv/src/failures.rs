@@ -139,17 +139,6 @@ pub(crate) enum MxvFailure {
         /// The test output that the offered `mxv archive` deletes; `None` offers none.
         archives: Option<Vec<String>>,
     },
-    /// The removal would delete paths that only the repository's own
-    /// `mxv.toml` declares disposable, and `--yes` without `--force` gave
-    /// no person a chance to confirm them.
-    ManifestDisposable {
-        /// The workspace's name.
-        name: String,
-        /// Each such path, with its checkout's name in front.
-        paths: Vec<String>,
-        /// What the caller gave.
-        flags: RemoveFlags,
-    },
     /// The workspace changed while mxv waited for the confirmation, so the
     /// removal would lose more than mxv showed, and mxv removed nothing.
     Changed {

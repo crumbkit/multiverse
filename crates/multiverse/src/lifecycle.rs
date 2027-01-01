@@ -9,7 +9,7 @@ use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::KeychainPlace;
 use crate::record::Workspace;
 use crate::runs::{DownOutcome, DownResult, Needed, Runs, WorkspaceLock};
-use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
+use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, RemoveAllow, Workspaces};
 
 mod archive;
 mod earlier;
@@ -172,6 +172,61 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             RemovalOutcome::Changed(RemovalPlan::NotFound) => return Ok(Removed::Unchanged),
             RemovalOutcome::Changed(plan) => return Ok(Removed::Refused(plan)),
         };
+        Ok(self.delete_rest(removal, secrets))
+    }
+
+    /// Removes the workspace `name` without a confirmation prompt (e.g. when
+    /// `--yes` is passed). Takes the workspace lock once, checks running units
+    /// and outside processes once, plans the removal once under the lock, and
+    /// executes it without re-planning.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Busy`] when another command holds the lock for the
+    /// whole lock wait, the errors of [`Workspaces::plan_removal`], the
+    /// deletion of secrets, stopping units, and deleting the workspace.
+    pub fn remove_yes(
+        &self,
+        name: &WorkspaceName,
+        allow: RemoveAllow,
+        asked: &RemoveAsked,
+    ) -> Result<Removed, Error> {
+        let lock = self.runs.lock(name)?;
+        let Some(record) = self.workspaces.store.read(name)? else {
+            return Ok(Removed::Unchanged);
+        };
+        let running = self.runs.running(&record)?;
+        if !running.is_empty() && !asked.force {
+            return Ok(Removed::Running(running));
+        }
+        if !asked.force
+            && let Some(reason) = (self.in_use)(&record)?
+        {
+            return Ok(Removed::InUse(reason));
+        }
+        let removal = match self.workspaces.plan_removal(name, allow)? {
+            RemovalPlan::Ready(removal) => removal,
+            RemovalPlan::NotFound => return Ok(Removed::Unchanged),
+            refused => return Ok(Removed::Refused(refused)),
+        };
+        if !running.is_empty() {
+            let outcome = self.runs.down(&lock, &record, None, &[], Needed::Stop)?;
+            if let DownOutcome::Down(results) = outcome {
+                for result in results {
+                    if let DownResult::Unstoppable(unstoppable) = result {
+                        return Ok(Removed::Unstoppable(unstoppable));
+                    }
+                }
+            }
+        }
+        (self.workspaces.checkpoint)("stopped")?;
+        // The secrets go before the record, so a Keychain that refuses
+        // keeps the record, and the removal can run again.
+        let secrets = match &record.id {
+            Some(id) => (self.forget)(self.runs.keychain(), id)?,
+            None => 0,
+        };
+        let removal = self.workspaces.delete_planned(removal)?;
         Ok(self.delete_rest(removal, secrets))
     }
 

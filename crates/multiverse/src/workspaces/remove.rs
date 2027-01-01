@@ -142,6 +142,16 @@ impl<B: Backend> Workspaces<B> {
             | RemovalPlan::Unowned { .. }) => return Ok(RemovalOutcome::Changed(plan)),
         };
         for (planned, seen) in removal.checkouts.iter_mut().zip(&confirmed.checkouts) {
+            planned.branch = seen.branch;
+        }
+        Ok(RemovalOutcome::Done(self.delete_planned(removal)?))
+    }
+
+    /// Executes an already-planned removal without running [`Workspaces::plan_removal`]
+    /// a second time. Callers must hold the workspace lock and have planned
+    /// `removal` under that lock.
+    pub(crate) fn delete_planned(&self, mut removal: Removal) -> Result<Removal, Error> {
+        for planned in &removal.checkouts {
             let checkout = &planned.checkout;
             // What an interrupted deletion of a clone left aside goes first.
             if let Some(aside) = beside(&checkout.path, ASIDE_SUFFIX) {
@@ -153,7 +163,6 @@ impl<B: Backend> Workspaces<B> {
                 // the branch, and nothing of the person's repository changes.
                 delete_clone(&checkout.path)?;
             }
-            planned.branch = seen.branch;
         }
         let manifest = removal.workspace.manifest_file();
         match fs::remove_file(&manifest) {
@@ -192,6 +201,6 @@ impl<B: Backend> Workspaces<B> {
             }
         };
         self.store.delete(&removal.workspace.name)?;
-        Ok(RemovalOutcome::Done(removal))
+        Ok(removal)
     }
 }

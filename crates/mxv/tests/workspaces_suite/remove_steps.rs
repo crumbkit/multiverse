@@ -339,19 +339,8 @@ fn a_stash_comes_back_with_the_version_of_a_file_that_was_staged() {
 fn a_path_with_backticks_stands_escaped_in_the_message_and_in_no_step() {
     let setup = Setup::new();
     let name = "out of `print` stock";
-    write(
-        &setup.checkout().join("mxv.toml"),
-        &format!("disposable = [\"{name}/\"]\n"),
-    );
-    let exclude = "/out*\n/mxv.toml\n";
-    write(&setup.checkout().join(".git/info/exclude"), exclude);
+    write(&setup.checkout().join(".git/info/exclude"), "/out*\n");
     write(&setup.checkout().join(name).join("a"), "1\n");
-    git(&setup.checkout(), &["add", "--force", "mxv.toml"]);
-    git(&setup.checkout(), &["commit", "--quiet", "-m", "Globs"]);
-    git(
-        &setup.checkout(),
-        &["push", "--quiet", "origin", "HEAD:refs/heads/globs"],
-    );
 
     let (exit, document) = setup.run(REMOVE);
 
@@ -362,7 +351,6 @@ fn a_path_with_backticks_stands_escaped_in_the_message_and_in_no_step() {
     assert!(message.contains(&shown), "{message}");
     assert!(!message.contains('`'), "{message}");
     for step in crate::driver::steps(&document) {
-        assert!(repair(&step).contains("the paths that this error lists"));
         assert!(!step.to_string().contains("stock"), "{step}");
     }
 }

@@ -50,11 +50,9 @@ pub(crate) struct NewArgs {
     #[arg(long, value_name = "MOUNT", value_parser = board_mount, action = clap::ArgAction::Append, value_delimiter = ',')]
     pub(crate) board_mount: Vec<multiverse::BoardMount>,
 
-    /// Without it, a real run archives merged workspaces first
-    #[arg(
-        long,
-        long_help = "Archive no merged workspace first. Without the flag, the command archives each one, and a dry run only names them"
-    )]
+    /// Accepted for compatibility; `mxv new` no longer sweeps merged workspaces
+    #[arg(long, hide = true)]
+    #[expect(dead_code, reason = "accepted for compatibility as a no-op")]
     pub(crate) no_sweep: bool,
 
     /// Print the workspace that the command would create, and create nothing.

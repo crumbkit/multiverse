@@ -26,8 +26,8 @@ mod verbs;
 
 use self::consequences::SWEEP_GOES;
 pub(crate) use self::consequences::{
-    FORWARD_ALLOWS, REPAIR_GOES, SWEPT_FIRST, TRUST_ALLOWS, UNFORWARD_ALLOWS, expiry_goes,
-    grant_allows, orphans_goes,
+    FORWARD_ALLOWS, REPAIR_GOES, TRUST_ALLOWS, UNFORWARD_ALLOWS, expiry_goes, grant_allows,
+    orphans_goes,
 };
 pub(crate) use self::told::Told;
 
@@ -36,9 +36,6 @@ pub(crate) use self::told::Told;
 pub(crate) enum Caller {
     /// A command that loses nothing, or its dry run.
     Safe,
-    /// A command whose retry is always the caller's, beside the sentence that
-    /// says what it loses: `mxv new`, which sweeps first.
-    Tells(&'static str),
     /// A command that deletes `goes`.
     Deletes {
         /// The words after `mxv`.
@@ -87,7 +84,6 @@ impl Caller {
             Verb::Proxy { command } => Self::proxy(command),
             Verb::Grant(args) if !args.list => Self::grant(args),
             _ if dry_run => Self::Safe,
-            Verb::New(args) if !args.no_sweep => Self::Tells(SWEPT_FIRST),
             Verb::Remove(args) => Self::remove(args),
             Verb::Archive(args) => {
                 let name = args.named().cloned().or_else(current);
@@ -186,10 +182,6 @@ impl Caller {
         }
         let told: Vec<Recovery> = match self {
             Self::Safe => return None,
-            Self::Tells(loses) => {
-                let beside = |step| repeated(step, loses, Then::Retry);
-                steps.into_iter().map(beside).collect()
-            }
             Self::Asks { words, allows } => {
                 let why = format!("let a person answer it, because {allows}");
                 let person = |step| repeated(step, &why, terminal(words));

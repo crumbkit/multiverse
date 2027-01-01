@@ -1723,3 +1723,43 @@ fn a_repair_undoes_a_restore_that_was_killed_after_it_made_the_directory() {
     assert!(!setup.record_exists());
     assert!(setup.runs.lock(&name()).is_ok());
 }
+
+#[test]
+fn remove_yes_locks_once_and_removes_or_refuses_without_replanning() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let checkout = &workspace.checkouts[0].path;
+
+    // Dirty checkout is refused without deleting anything.
+    std::fs::write(checkout.join("dirty.txt"), "wip").unwrap();
+    let refused = setup
+        .lifecycle()
+        .remove_yes(&name(), RemoveAllow::default(), &RemoveAsked::default())
+        .unwrap();
+    assert!(
+        matches!(refused, Removed::Refused(RemovalPlan::Dirty { .. })),
+        "{refused:?}"
+    );
+    assert!(setup.record_exists());
+
+    // Forced removal deletes under one lock and releases the lock.
+    let allow = RemoveAllow {
+        discard_changes: true,
+        delete_unmerged: false,
+    };
+    let done = setup
+        .lifecycle()
+        .remove_yes(&name(), allow, &RemoveAsked::new(true))
+        .unwrap();
+    assert!(matches!(done, Removed::Done(_)), "{done:?}");
+    assert!(!setup.record_exists());
+    assert!(!workspace.path.exists());
+    assert!(setup.runs.lock(&name()).is_ok());
+
+    // Removing again reports Unchanged.
+    let again = setup
+        .lifecycle()
+        .remove_yes(&name(), allow, &RemoveAsked::new(true))
+        .unwrap();
+    assert!(matches!(again, Removed::Unchanged), "{again:?}");
+}

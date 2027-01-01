@@ -569,8 +569,7 @@ fn add_refuses_a_workspace_whose_one_checkout_has_a_folder_that_cannot_be_a_pref
     );
     assert_eq!(document["fields"]["folder"], "_infra", "{document}");
     assert_eq!(
-        document["recovery"]["call"],
-        "mxv new <NAME> --repo <PATH|ORIGIN> --as <FOLDER> --no-sweep",
+        document["recovery"]["call"], "mxv new <NAME> --repo <PATH|ORIGIN> --as <FOLDER>",
         "{document}"
     );
     assert!(!setup.workspace("solo").join("api").exists());

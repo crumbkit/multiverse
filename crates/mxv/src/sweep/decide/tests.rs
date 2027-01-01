@@ -1,10 +1,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use multiverse::{MergeTips, Workspace};
 
-use super::{Decision, MOST_AT_ONCE, Verdicts, decide};
+use super::{Decision, MOST_AT_ONCE, decide};
 use crate::sweep::tests::live;
 use crate::together::tests::Open;
 
@@ -29,18 +27,12 @@ fn four_decisions_overlap_and_each_workspace_keeps_its_place_and_its_own_verdict
     ];
     let open = Open::default();
 
-    let Verdicts { found, unchecked } = decide(
-        names.map(live).to_vec(),
-        None,
-        || false,
-        |workspace| {
-            open.wait_for(MOST_AT_ONCE);
-            own_verdict(workspace)
-        },
-    );
+    let found = decide(names.map(live).to_vec(), |workspace| {
+        open.wait_for(MOST_AT_ONCE);
+        own_verdict(workspace)
+    });
 
     assert_eq!(open.most(), MOST_AT_ONCE);
-    assert_eq!(unchecked, 0);
     let expected: Vec<_> = names
         .map(live)
         .into_iter()
@@ -57,52 +49,10 @@ fn four_decisions_overlap_and_each_workspace_keeps_its_place_and_its_own_verdict
 }
 
 #[test]
-fn the_sweep_before_new_starts_no_decision_once_its_time_has_passed() {
-    let names = ["one", "own", "two", "three", "four", "five", "six"];
-    let begun = Open::default();
-    let decided = Mutex::new(Vec::new());
-    // The time passes while the first four decisions are open.
-    let asked = AtomicUsize::new(0);
-    let out_of_time = || asked.fetch_add(1, Ordering::SeqCst) >= MOST_AT_ONCE;
-
-    let Verdicts { found, unchecked } = decide(
-        names.map(live).to_vec(),
-        Some("own"),
-        out_of_time,
-        |workspace| {
-            decided.lock().unwrap().push(workspace.name.to_string());
-            begun.wait_for(MOST_AT_ONCE);
-            merged()
-        },
-    );
-
-    let mut decided = decided.into_inner().unwrap();
-    decided.sort();
-    assert_eq!(decided, ["four", "one", "three", "two"]);
-    assert_eq!(unchecked, 2);
-    let kept = |reason: &str| Decision::Kept(reason.to_owned());
-    let verdicts: Vec<Decision> = found.into_iter().map(|(_, verdict)| verdict).collect();
-    assert_eq!(
-        verdicts,
-        [
-            merged(),
-            kept("`mxv new` names it"),
-            merged(),
-            merged(),
-            merged(),
-            kept("mxv ran out of time to check it"),
-            kept("mxv ran out of time to check it"),
-        ]
-    );
-}
-
-#[test]
 fn a_decision_that_panics_gives_no_verdict_of_any_workspace() {
     let result = catch_unwind(AssertUnwindSafe(|| {
         decide(
             ["merged-a", "b", "merged-c"].map(live).to_vec(),
-            None,
-            || false,
             |workspace| {
                 assert_ne!(workspace.name.as_str(), "b", "this decision panics");
                 own_verdict(workspace)

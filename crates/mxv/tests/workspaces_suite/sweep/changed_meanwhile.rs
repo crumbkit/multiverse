@@ -179,15 +179,6 @@ fn a_clean_keeps_each_workspace_that_changed_after_its_check() {
     assert_kept(&setup, &[]);
 }
 
-#[test]
-fn the_sweep_of_mxv_new_keeps_each_workspace_that_changed_after_its_check() {
-    let setup = setup();
-    let output = run(&setup, &["new", "fresh", "--repo", "app"]);
-    let printed = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{printed}");
-    assert_kept(&setup, &["fresh"]);
-}
-
 /// Makes the merged workspace `name`, whose committed manifest runs `script`
 /// as the unit `web`, and starts the unit.
 fn with_unit(setup: &Setup, name: &str, script: &str) {

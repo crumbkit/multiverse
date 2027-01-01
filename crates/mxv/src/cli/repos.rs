@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use crumbkit::Call;
 use multiverse::{BadBranchName, Start, in_quotes};
 
-use crate::failures::add::DRY_RUN;
 use crate::misplaced;
 
 /// The branch of the origin that a `--repo` starts on, as the caller typed
@@ -127,9 +126,12 @@ impl clap::FromArgMatches for Repos {
         let mut repos: Vec<(usize, RepoArg)> = placed(matches, "repo", RepoArg::of);
         let words = placed(matches, "words", |word: PathBuf| word);
         if !words.is_empty() {
-            let set = |id| matches!(matches.try_get_one::<bool>(id), Ok(Some(true)));
-            let sweeps = !set("no_sweep") && !set(DRY_RUN);
-            repos = misplaced::words::repositories(words, sweeps)?;
+            repos = misplaced::words::repositories(words)?;
+        }
+        // A lone repository (whether `--repo` or positional `REPO`) accepts
+        // `--as`, `--branch`, and `--pr` either before or after it.
+        if let [(place, _)] = &mut repos[..] {
+            *place = 0;
         }
         let folders: Vec<(usize, String)> = placed(matches, "as", |folder| folder);
         let mut starts = placed(matches, "branch", StartArg::Branch);
@@ -186,7 +188,7 @@ impl clap::Args for Repos {
                     .num_args(0..)
                     .conflicts_with_all(["repo", "from"])
                     .help("In place of --repo")
-                    .long_help("Each repository, in place of a --repo: a directory in a git repository, an origin, or the last part of the origin of one repository that mxv has fetched, such as app for github.com/acme/app. mxv refuses a word that names no repository or several. The words need --no-sweep or --dry-run, so that they archive no merged workspace"),
+                    .long_help("Each repository, in place of a --repo: a directory in a git repository, an origin, or the last part of the origin of one repository that mxv has fetched, such as app for github.com/acme/app. mxv refuses a word that names no repository or several"),
             )
             .arg(
                 clap::Arg::new("repo")
@@ -206,7 +208,7 @@ impl clap::Args for Repos {
                     .action(clap::ArgAction::Append)
                     .value_delimiter(',')
                     .help("The folder of the repository before it")
-                    .long_help("The folder of the --repo or REPO before it, by default the repository's name. It applies to a lone REPO wherever that stands"),
+                    .long_help("The folder of the --repo or REPO before it, by default the repository's name. It applies to a lone --repo or REPO wherever that stands"),
             )
             .arg(
                 clap::Arg::new("branch")
@@ -214,7 +216,7 @@ impl clap::Args for Repos {
                     .value_name("BRANCH")
                     .action(clap::ArgAction::Append)
                     .help("Start the repository before it on this branch")
-                    .long_help("Start on this branch of the origin of the --repo or REPO before it, instead of on a new branch. It applies to a lone REPO wherever that stands"),
+                    .long_help("Start on this branch of the origin of the --repo or REPO before it, instead of on a new branch. It applies to a lone --repo or REPO wherever that stands"),
             )
             .arg(
                 clap::Arg::new("pr")
@@ -223,7 +225,7 @@ impl clap::Args for Repos {
                     .value_parser(clap::value_parser!(NonZeroU64))
                     .action(clap::ArgAction::Append)
                     .help("Start the repository before it on this pull request")
-                    .long_help("Start on the branch of the origin at the head of this pull request of the --repo or REPO before it. It applies to a lone REPO wherever that stands. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it"),
+                    .long_help("Start on the branch of the origin at the head of this pull request of the --repo or REPO before it. It applies to a lone --repo or REPO wherever that stands. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it"),
             )
             .arg(
                 clap::Arg::new("from")

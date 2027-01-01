@@ -15,9 +15,6 @@ pub(crate) const fn grant_allows(all: bool) -> &'static str {
 /// What a sweep of merged workspaces deletes.
 pub(super) const SWEEP_GOES: &str = "the directory and the build output of each merged workspace, whose commits and uncommitted work its archive keeps";
 
-/// What `mxv new` deletes, which sweeps first.
-pub(crate) const SWEPT_FIRST: &str = "unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory and its build output";
-
 /// Returns what the expiry of archives deletes.
 pub(crate) fn expiry_goes() -> String {
     format!(

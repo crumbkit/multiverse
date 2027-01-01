@@ -234,16 +234,53 @@ fn each_flag_applies_to_the_repository_right_before_it() {
 }
 
 #[test]
-fn a_flag_before_every_repository_and_two_for_one_are_usage_errors() {
+fn a_branch_pr_or_as_before_a_lone_repo_applies_to_it() {
+    let setup = Setup::new();
+    let head = setup.commit("api", "login");
+    setup.pull_request("api", 7, &head);
+    for (name, words, expected_folder, expected_branch) in [
+        (
+            "before-branch",
+            &["--branch", "login", "--repo", "api"][..],
+            "api",
+            "login",
+        ),
+        (
+            "before-pr",
+            &["--pr", "7", "--repo", "api"][..],
+            "api",
+            "login",
+        ),
+        (
+            "before-as",
+            &["--as", "backend", "--branch", "login", "--repo", "api"][..],
+            "backend",
+            "login",
+        ),
+    ] {
+        let new = setup.done(&[&["new", name, "--dry-run"][..], words].concat());
+        let checkouts = new["checkouts"].as_array().unwrap();
+        assert_eq!(checkouts.len(), 1, "{words:?}: {new}");
+        assert_eq!(checkouts[0]["folder"], expected_folder, "{words:?}: {new}");
+        assert_eq!(checkouts[0]["branch"], expected_branch, "{words:?}: {new}");
+    }
+}
+
+#[test]
+fn a_flag_before_multiple_repositories_and_two_for_one_are_usage_errors() {
     let setup = Setup::new();
     for (words, message) in [
         (
-            &["--branch", "x", "--repo", "api"][..],
+            &["--branch", "x", "--repo", "api", "--repo", "web"][..],
             "--branch \"x\" comes before any --repo, and applies to the --repo right before it",
         ),
         (
-            &["--pr", "7", "--repo", "api"],
+            &["--pr", "7", "--repo", "api", "--repo", "web"],
             "--pr 7 comes before any --repo, and applies to the --repo right before it",
+        ),
+        (
+            &["--as", "one", "--repo", "api", "--repo", "web"],
+            "--as \"one\" comes before any --repo, and names the folder of the --repo right before it",
         ),
         (
             &["--repo", "api", "--branch", "x", "--pr", "7"],
