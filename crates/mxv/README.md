@@ -4223,10 +4223,11 @@ When the archive holds a mark, the question and the dry run of `mxv restore` say
 what the run first deletes of the stopped restore. They name the directory, and
 so does the result, which gives it as `directory_deleted` in JSON. A restore
 that deletes the directory and then fails says in its error that it deleted it,
-and the JSON error gives it as the field `directory_deleted`. Files that you
-changed in that directory, and commits that you made there in a clone, go with
-it. mxv deletes a directory at the workspace's path,
-with everything in it, only when the mark says the restore made it and the mark
+and the JSON error gives it as the field `directory_deleted`. When every entry
+in the directory is accounted for by the mark, edits inside those accounted
+files or checkouts (and commits made there in a clone) go with it; any
+unaccounted entry refuses the deletion as below. mxv deletes a directory at the
+workspace's path only when the mark says the restore made it and the mark
 accounts for every entry in it. The mark accounts for each checkout folder that
 the restore started, with everything inside it, and for `AGENTS.md`,
 `mxv.toml`, and `.deadband-workspace` once the restore marked them as written.
