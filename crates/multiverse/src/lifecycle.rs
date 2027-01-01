@@ -2,7 +2,7 @@
 //! records again, compare them with what the person confirmed, and only then
 //! stop, delete or write.
 
-use crate::archive::{Archive, ArchiveState, Archives, StoppedRestore};
+use crate::archive::{Archive, Archives};
 use crate::error::Error;
 use crate::health::{Rebuilt, rebuilt};
 use crate::name::WorkspaceName;
@@ -12,19 +12,17 @@ use crate::runs::{DownOutcome, DownResult, Needed, Runs, WorkspaceLock};
 use crate::workspaces::{Allow, Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 
 mod archive;
-mod earlier;
 mod expiry;
 mod merged;
 mod outcome;
-mod repair;
 #[cfg(test)]
 mod tests;
 mod unfinished;
 
 pub use expiry::{Expired, ExpiryRecords, Unexpired};
 pub use outcome::{
-    ArchiveDeleted, Archived, Finish, FinishDone, Finished, RemovalDone, RemoveAsked, Removed,
-    RepairDone, Repairing, Restoration, RetireDone, VolumesAsked,
+    ArchiveDeleted, Archived, Finish, FinishDone, RemovalDone, RemoveAsked, Removed, Restoration,
+    RetireDone, VolumesAsked,
 };
 pub use unfinished::{Leftovers, RemovalStep, UnfinishedRemoval};
 
@@ -251,12 +249,8 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     }
 
     /// Deletes the archive that `confirmed` is, for a caller that holds the
-    /// lock of its name as `lock`, because a second lock of one name in one
-    /// process waits and fails with [`Error::Busy`]. It reads the archive of
-    /// the name again, and deletes nothing unless that is `confirmed`'s
-    /// archive, with the same id, and finished. It deletes nothing either
-    /// while a move of the archive to a dated name is half done, and returns
-    /// [`ArchiveDeleted::HalfMoved`].
+    /// lock of its name as `lock`. It reads the archive of the name again and
+    /// deletes nothing unless that is `confirmed`'s archive, with the same id.
     ///
     /// Deletes the workspace's generated and saved secrets through the
     /// deletion that [`Lifecycle::with_forget`] gave, its service data, the
@@ -265,53 +259,30 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// failure can be tried again.
     /// The secrets and service data stay when a live workspace has the
     /// archive's stable id, as after a restore that left its archive's
-    /// record, because they are that workspace's. An archive that holds the
-    /// mark of a restore that died, with no workspace of the name, has what
-    /// that restore made deleted before its record goes, because the mark
-    /// goes with the record.
-    /// [`Workspaces::stopped_restore`] decides what that is again here, and
-    /// when it names a directory or a branch that `asked` did not, nothing is
-    /// deleted.
+    /// record, because they are that workspace's.
     ///
     /// # Errors
     ///
     /// Returns [`Error::WrongLock`] when `lock` is not the lock of
-    /// `confirmed`'s name. Returns
-    /// [`Error::StoppedRestoreHoldsOtherFiles`], before it deletes
-    /// anything, when the archive holds the mark of a stopped restore whose
-    /// directory holds an entry that the mark does not account for, as
-    /// [`Workspaces::stopped_restore`] says. Returns the errors of the
-    /// archive's record, of the deletion of the secrets, such as
-    /// [`Error::KeychainRefused`], which keeps the archive, and of
-    /// [`Workspaces::remove_archive`]; when one of those fails, the
-    /// deletions before it stay done.
+    /// `confirmed`'s name, and the errors of the archive's record, of the
+    /// deletion of the secrets (such as [`Error::KeychainRefused`], which
+    /// keeps the archive), and of [`Workspaces::remove_archive`].
     pub fn delete_archive_held(
         &self,
         lock: &WorkspaceLock,
         confirmed: &Archive,
-        asked: &VolumesAsked,
+        _asked: &VolumesAsked,
     ) -> Result<ArchiveDeleted, Error> {
         lock.check(&confirmed.name)?;
         let Some(archive) = self.archives.read(&confirmed.name)? else {
             return Ok(ArchiveDeleted::Unchanged);
         };
-        if archive.id != confirmed.id || archive.state != ArchiveState::Archived {
-            return Ok(ArchiveDeleted::Changed);
-        }
-        if let Some(other) = self.archives.other_half(&archive)? {
-            return Ok(ArchiveDeleted::HalfMoved(Box::new(other)));
-        }
-        // A stopped restore whose directory holds the person's files, or
-        // that left more than the question named, ends the deletion before
-        // anything is deleted.
-        let stopped = self.workspaces.stopped_restore(&archive)?;
-        if !asked.stopped.covers(&stopped) {
+        if archive.id != confirmed.id {
             return Ok(ArchiveDeleted::Changed);
         }
         // The record holds the only copy of the stable id, so the secrets
         // and the service data go before it, and a Keychain that refuses
-        // keeps the archive. An archive runs no unit, so nothing has its
-        // cluster open.
+        // keeps the archive.
         let (mut services, mut secrets) = (None, 0);
         if let Some(id) = &archive.workspace_id
             && self.workspace_in_use(&archive)?.is_none()
@@ -320,25 +291,11 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             services = self.runs.delete_service_data(id)?;
         }
         (self.workspaces.checkpoint)("services")?;
-        // A restore that died leaves what its mark lists, and the mark goes
-        // with the record, so it is undone first. A workspace that holds the
-        // name means the restore finished, and the mark is stale.
-        let mut archive = archive;
-        let mut undone = StoppedRestore::nothing();
-        if archive.restoring.is_some() && self.workspaces.store.read(&archive.name)?.is_none() {
-            self.workspaces.undo_stopped_restore(
-                self.archives,
-                &mut archive,
-                &stopped,
-                &mut undone,
-            )?;
-        }
         let mut removed = self
             .workspaces
             .remove_archive(self.archives, archive, Mode::Change)?;
         removed.services = services;
         removed.secrets = secrets;
-        removed.stopped = undone;
         Ok(ArchiveDeleted::Done(Box::new(removed)))
     }
 

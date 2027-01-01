@@ -121,16 +121,7 @@ pub(crate) fn row(archive: &Archive) -> WorkspaceRow {
 fn archive_of<'a>(broken: &Broken, found: &'a [Archive]) -> Option<&'a Archive> {
     match broken.problem {
         Problem::Unreadable { .. } => None,
-        Problem::ArchiveUnfinished
-        | Problem::ArchiveNotStarted
-        | Problem::ArchiveWorkspaceRemoved
-        | Problem::ArchivePinsGone
-        | Problem::ArchiveBesideNewerWorkspace
-        | Problem::RenameUnfinished
-        | Problem::RestoreUnfinished
-        | Problem::RestoreStopped
-        | Problem::CheckoutsGone
-        | Problem::CreateUnfinished => found
+        Problem::CheckoutsGone | Problem::CreateUnfinished => found
             .iter()
             .find(|archive| archive.name.as_str() == broken.name),
     }

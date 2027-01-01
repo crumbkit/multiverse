@@ -6,13 +6,9 @@ use std::path::PathBuf;
 #[cfg(doc)]
 use super::Lifecycle;
 use super::UnfinishedRemoval;
-use crate::archive::{
-    Archive, ArchiveRefusal, ArchivedRemoval, RestoreRefusal, Restored, StoppedRestore, Unrestored,
-};
+use crate::archive::{Archive, ArchiveRefusal, ArchivedRemoval, RestoreRefusal, Restored};
 use crate::disk::DisposablePath;
-use crate::health::Repaired;
 use crate::merged::MergeTips;
-use crate::name::WorkspaceName;
 use crate::runs::Unstoppable;
 #[cfg(doc)]
 use crate::workspaces::Workspaces;
@@ -78,9 +74,7 @@ pub enum Removed {
     Unstoppable(Unstoppable),
 }
 
-/// For an archive the running units, and for the deletion of an archive what
-/// a stopped restore left, that the question named, which the command may
-/// delete and stop.
+/// What the person's answer to an archive question allowed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VolumesAsked {
     /// The units that the question of an archive said it stops.
@@ -88,23 +82,18 @@ pub struct VolumesAsked {
     /// Whether an archive may only do what the confirmed plan holds, as
     /// [`VolumesAsked::as_planned`] says.
     pub(super) planned_only: bool,
-    /// What the question of an archive's deletion said it deletes of a
-    /// stopped restore.
-    pub(super) stopped: StoppedRestore,
     /// What the workspace held when the check that found its change merged
     /// began, or `None` for an archive that no such check decided.
     pub(super) merged: Option<MergeTips>,
 }
 
 impl VolumesAsked {
-    /// Returns an empty confirmation with no running units or stopped
-    /// restore confirmed.
+    /// Returns an empty confirmation with no running units confirmed.
     #[must_use]
     pub const fn new() -> Self {
         Self {
             units: Vec::new(),
             planned_only: false,
-            stopped: StoppedRestore::nothing(),
             merged: None,
         }
     }
@@ -119,12 +108,7 @@ impl VolumesAsked {
     }
 
     /// Returns what the caller allowed, and also that an archive does only
-    /// what the confirmed plan holds, because a person read that plan in a
-    /// question, or the caller asked nothing because the plan held nothing
-    /// to ask about. A path that only a repository's `mxv.toml` declares
-    /// disposable, an item that `force` loses and a warning that the plan
-    /// under the lock holds and the confirmed one does not each end the
-    /// archive with [`Archived::Changed`].
+    /// what the confirmed plan holds.
     #[must_use]
     pub const fn as_planned(mut self) -> Self {
         self.planned_only = true;
@@ -133,23 +117,10 @@ impl VolumesAsked {
 
     /// Returns what the caller allowed, and also that an archive goes ahead
     /// only while the workspace holds what it held when the check that found
-    /// its change merged began, which `tips` says. A checkout with another
-    /// commit or branch checked out, with uncommitted changes or with
-    /// stashes ends the archive with [`Archived::ChangedSinceMerged`].
+    /// its change merged began, which `tips` says.
     #[must_use]
     pub fn while_merged(mut self, tips: MergeTips) -> Self {
         self.merged = Some(tips);
-        self
-    }
-
-    /// Returns what the question allowed, and also that the deletion of an
-    /// archive deletes `stopped`, which [`Workspaces::stopped_restore`]
-    /// returned. A directory or a branch that the deletion would also delete
-    /// and that the question did not name ends it with
-    /// [`ArchiveDeleted::Changed`].
-    #[must_use]
-    pub fn with_stopped(mut self, stopped: StoppedRestore) -> Self {
-        self.stopped = stopped;
         self
     }
 }
@@ -162,13 +133,8 @@ pub enum ArchiveDeleted {
     /// No archive has the name, so nothing was deleted.
     Unchanged,
     /// The archive of the name is another one than the question was about,
-    /// is no longer finished, or a stopped restore left a directory or a
-    /// branch that the question did not name, and nothing was deleted.
+    /// and nothing was deleted.
     Changed,
-    /// The move of the archive to a dated name stopped, and this other
-    /// record names the same pins and tar, so nothing was deleted.
-    /// [`Workspaces::repair`] of either name finishes the move.
-    HalfMoved(Box<Archive>),
 }
 
 /// What the finish of an archive did.
@@ -179,28 +145,13 @@ pub struct Finish {
     pub held: Vec<String>,
 }
 
-/// An archive that [`Lifecycle::finish`] marked finished.
+/// An archive that [`Lifecycle::archive`] finished.
 #[derive(Debug)]
 pub struct FinishDone {
-    /// The archive record as the finish wrote it.
+    /// The archive record as written.
     pub archive: Archive,
     /// What the finish deleted.
     pub finish: Finish,
-}
-
-/// How [`Lifecycle::finish`] ended without an error.
-#[derive(Debug)]
-pub enum Finished {
-    /// The archive's run files are gone, and the archive is marked finished.
-    Done(Box<FinishDone>),
-    /// The archive of the name has finished already, so there is nothing to
-    /// do.
-    Unchanged(Box<Archive>),
-    /// The archive of the name is another one than the question was about, or
-    /// the name has a workspace again, and nothing was deleted.
-    Changed,
-    /// The archive cannot be finished, and nothing was deleted.
-    Refused(ArchiveRefusal),
 }
 
 /// An archive that [`Lifecycle::archive`] retired and finished.
@@ -210,12 +161,8 @@ pub struct RetireDone {
     pub removal: Removal,
     /// Each disposable directory that the archive deleted.
     pub disposable: Vec<DisposablePath>,
-    /// Each entry that appeared in a disposable directory after the
-    /// measurement and that the archive deleted with it.
+    /// Unused (retained as empty).
     pub late: Vec<String>,
-    /// The dated name that the finished archive of an earlier workspace of
-    /// this name took, or `None` when no such archive held the name.
-    pub earlier: Option<WorkspaceName>,
     /// The finished archive and what its finish deleted.
     pub finished: FinishDone,
 }
@@ -226,9 +173,6 @@ pub enum Archived {
     /// The workspace is retired, its run files are gone, and the archive is
     /// finished.
     Done(Box<RetireDone>),
-    /// An earlier run retired the workspace's checkouts and stopped, and
-    /// this run finished that archive.
-    Finished(Box<FinishDone>),
     /// The archive of the name has finished already, so there is nothing to
     /// do.
     Unchanged(Box<Archive>),
@@ -236,16 +180,13 @@ pub enum Archived {
     /// deleted.
     Refused(ArchiveRefusal),
     /// A unit runs that the question did not name, the plan holds more than
-    /// the caller saw, as [`VolumesAsked::as_planned`] says, or the archive
-    /// of the name belongs to another workspace, and nothing was stopped or
+    /// the caller saw, as [`VolumesAsked::as_planned`] says, or the workspace
+    /// changed while waiting for confirmation, and nothing was stopped or
     /// deleted.
     Changed,
     /// The workspace changed after the check that found its change merged
     /// began, as [`VolumesAsked::while_merged`] says. No checkout was
-    /// deleted. The archive compares twice. When the first comparison finds
-    /// the change, nothing was stopped or moved. When only the second one
-    /// does, the units are stopped, and the finished archive of an earlier
-    /// workspace of the name may already have its dated name, which it keeps.
+    /// deleted.
     ChangedSinceMerged {
         /// What changed, such as that a checkout has uncommitted changes.
         change: String,
@@ -265,45 +206,11 @@ pub enum Restoration {
     /// The workspace is back, and the archive is deleted.
     Done(Box<Restored>),
     /// A workspace of the archive's stable id holds the name already, or no
-    /// archive of the name needs restoring, so there is nothing to do. An
-    /// archive that an earlier restore left stays until `mxv restore` or
-    /// `mxv repair` deletes it.
+    /// archive of the name needs restoring, so there is nothing to do.
     Unchanged,
     /// The archive of the name is another one than the confirmed plan was
-    /// about, or a stopped restore left a directory that the plan does not
-    /// name, and nothing was deleted or built.
+    /// about, and nothing was deleted or built.
     Changed,
     /// The restore cannot go ahead, and nothing was deleted or built.
     Refused(RestoreRefusal),
-    /// The restore deleted the directory that an earlier restore left, which
-    /// `stopped` names, and then ended without the workspace. The archive
-    /// stays.
-    Unrestored {
-        /// What the restore deleted of the earlier one.
-        stopped: StoppedRestore,
-        /// Why it ended.
-        why: Box<Unrestored>,
-    },
-}
-
-/// What [`Lifecycle::repair`] did.
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct RepairDone {
-    /// What the repair did.
-    pub repaired: Repaired,
-    /// What the finish of a renamed archive deleted, or `None` when the
-    /// repair renamed no archive.
-    pub finish: Option<Finish>,
-}
-
-/// How [`Lifecycle::repair`] ended without an error.
-#[derive(Debug)]
-pub enum Repairing {
-    /// The repair ran.
-    Done(Box<RepairDone>),
-    /// The records plan another repair than the confirmed one, and nothing
-    /// was changed. It also ends a rename that chose another dated name
-    /// than the second plan, after the rename and before the finish.
-    Changed,
 }

@@ -69,14 +69,11 @@ pub(crate) fn record_name(problem: &Error) -> String {
         | Error::StateChanged { .. }
         | Error::TransitionRefused { .. }
         | Error::WrongLock { .. }
-        | Error::ArchiveUnfinished { .. }
         | Error::ProcessUnstartable { .. }
         | Error::ProcessTable { .. }
         | Error::UnsupportedOs { .. }
         | Error::Busy { .. }
         | Error::GrantsBusy { .. }
-        | Error::DatedNamesTaken { .. }
-        | Error::StoppedRestoreHoldsOtherFiles { .. }
         | Error::MirrorBusy { .. }
         | Error::MirrorFetchFailed { .. }
         | Error::SshRefused { .. }

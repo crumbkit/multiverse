@@ -26,9 +26,6 @@ pub struct ExpiryRecords {
 /// exhaustive, so a caller that prints each reason must handle a new one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unexpired {
-    /// The move of the archive to a dated name stopped, and this other name
-    /// holds the other record of it.
-    HalfMoved(WorkspaceName),
     /// The archive holds these things that are found nowhere else. There is
     /// at least one.
     Holds(Vec<Held>),
@@ -87,11 +84,6 @@ impl<B: Backend + KnowsOrigin> Lifecycle<'_, B> {
                 reason: problem.to_string(),
             })
         };
-        match records.archives.other_half(archive) {
-            Ok(None) => {}
-            Ok(Some(other)) => return Ok(Some(Unexpired::HalfMoved(other.name.clone()))),
-            Err(problem) => return Ok(unreadable(problem)),
-        }
         if let Some(workspace) = records
             .workspaces
             .workspaces

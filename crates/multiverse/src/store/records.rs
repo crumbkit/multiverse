@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use super::replace::write_temp;
 use super::{replace_file, sync_dir};
-use crate::archive::{ArchiveId, MintHeld, mint_held};
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::record::{Workspace, WorkspaceState};
@@ -121,32 +120,20 @@ impl Store {
     /// errors of [`Workspace::ensure_id`].
     pub fn update(&self, workspace: &mut Workspace) -> Result<(), Error> {
         self.check_stored(workspace)?;
-        if workspace.id.is_none() && self.mint_held(&workspace.name).is_some() {
-            workspace.raise_version();
-            let target = self.path(&workspace.name);
-            let bytes = record_bytes(workspace, &target)?;
-            return replace_file(&target, &bytes);
-        }
         self.write(workspace)
     }
 
-    /// Returns why an update of the record of `name` must not mint a stable
-    /// id, or `None` when it may. The archives lie in `archives`, beside
-    /// the store's directory.
-    pub(crate) fn mint_held(&self, name: &WorkspaceName) -> Option<MintHeld> {
-        let archives = self.dir.parent()?.join("archives");
-        mint_held(&archives, name)
+    /// Ensures `workspace` holds a stable id, minting and persisting one if
+    /// missing (for legacy workspace records written without an id).
+    pub(crate) fn ensure_id(&self, workspace: &mut Workspace) -> Result<(), Error> {
+        if workspace.id.is_none() {
+            self.update(workspace)?;
+        }
+        Ok(())
     }
 
-    /// Moves the workspace to the state `to` and writes its record. It
-    /// makes two moves: from [`WorkspaceState::Creating`] to
-    /// [`WorkspaceState::Live`], which `mxv new` makes with its last write,
-    /// and from [`WorkspaceState::Live`] to [`WorkspaceState::Retiring`],
-    /// which `mxv archive` makes before it writes the archive record. A
-    /// move from retiring into an archive to retiring into the same
-    /// archive writes nothing, so a resumed archive may make it again.
-    /// Like [`Store::update`], it writes nothing when no record of the name
-    /// exists or the record on disk holds another state than `workspace`.
+    /// Moves the workspace to the state `to` and writes its record (from
+    /// [`WorkspaceState::Creating`] to [`WorkspaceState::Live`]).
     ///
     /// # Errors
     ///
@@ -172,50 +159,6 @@ impl Store {
             }
         }
         self.move_to(workspace, to)
-    }
-
-    /// Moves a retiring workspace to retiring into the archive `archive`,
-    /// for `mxv archive` when the archive record that an earlier run wrote
-    /// carries another id than the workspace's state names.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::TransitionRefused`] when the workspace is not
-    /// retiring, and the errors of [`Store::update`]. `workspace` keeps its
-    /// state after a failure.
-    pub fn repoint(&self, workspace: &mut Workspace, archive: &ArchiveId) -> Result<(), Error> {
-        let to = WorkspaceState::retiring(archive.clone());
-        let from = workspace.state();
-        if from.archive().is_none() {
-            return Err(Error::TransitionRefused {
-                name: workspace.name.clone(),
-                from,
-                to,
-            });
-        }
-        self.move_to(workspace, to)
-    }
-
-    /// Moves a retiring workspace back to live, for an archive that is
-    /// abandoned before it deleted any checkout. The caller deletes the
-    /// archive record first, so a failure here leaves a retiring workspace
-    /// without an archive record, which the next repair moves again.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::TransitionRefused`] when the workspace is not
-    /// retiring, and the errors of [`Store::update`]. `workspace` keeps its
-    /// state after a failure.
-    pub fn abandon(&self, workspace: &mut Workspace) -> Result<(), Error> {
-        let from = workspace.state();
-        if from.archive().is_none() {
-            return Err(Error::TransitionRefused {
-                name: workspace.name.clone(),
-                from,
-                to: WorkspaceState::Live,
-            });
-        }
-        self.move_to(workspace, WorkspaceState::Live)
     }
 
     /// Writes the record of `workspace` in the state `to`, once its

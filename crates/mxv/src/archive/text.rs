@@ -128,24 +128,12 @@ impl fmt::Display for ArchiveResult {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.state == LifecycleState::Unchanged {
             let restore = calls::restore(&self.name);
-            write!(
+            return writeln!(
                 formatter,
-                "The workspace {} is already archived, so there is nothing to do. ",
-                printable(&self.name)
-            )?;
-            return if self.marked {
-                writeln!(
-                    formatter,
-                    "A restore of it stopped, and {} names what the next one first deletes of what that one made; to bring the workspace back, {}.",
-                    calls::ticked(&calls::dry_run(restore.clone())),
-                    calls::left_to_person(
-                        &restore,
-                        "that, with files that you changed there since, and then the archive once the workspace is back"
-                    )
-                )
-            } else {
-                writeln!(formatter, "{} brings it back.", calls::ticked(&restore))
-            };
+                "The workspace {} is already archived, so there is nothing to do. {} brings it back.",
+                printable(&self.name),
+                calls::ticked(&restore)
+            );
         }
         let (archived, stops, deletes, loses, keeps, is) = if self.planned {
             (
@@ -202,17 +190,6 @@ impl fmt::Display for ArchiveResult {
         }
         let restore = calls::ticked(&calls::restore(&self.name));
         writeln!(formatter, "{restore} brings the workspace back.")?;
-        if let Some(to) = self.earlier_archive.as_deref().map(printable) {
-            let name = printable(&self.name);
-            if self.planned {
-                writeln!(
-                    formatter,
-                    "mxv would give the earlier archive of {name} the name {to}."
-                )?;
-            } else {
-                writeln!(formatter, "The earlier archive of {name} is now {to}.")?;
-            }
-        }
         match self.would_ask {
             Some(true) => writeln!(
                 formatter,

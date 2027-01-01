@@ -212,15 +212,12 @@ impl<B: Backend> Workspaces<B> {
             | Error::StateChanged { .. }
             | Error::TransitionRefused { .. }
             | Error::WrongLock { .. }
-            | Error::ArchiveUnfinished { .. }
             | Error::NewerRecord { .. }
             | Error::ProcessUnstartable { .. }
             | Error::ProcessTable { .. }
             | Error::UnsupportedOs { .. }
             | Error::GrantsBusy { .. }
             | Error::KeychainRefused { .. }
-            | Error::DatedNamesTaken { .. }
-            | Error::StoppedRestoreHoldsOtherFiles { .. }
             | Error::MirrorBusy { .. }
             | Error::MirrorFetchFailed { .. }
             | Error::SshRefused { .. }

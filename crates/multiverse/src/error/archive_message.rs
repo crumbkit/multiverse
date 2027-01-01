@@ -1,6 +1,4 @@
-//! The sentences about an archive that a repair, a restore or a removal
-//! found in its way, about a template or a `--manifest` file that mxv cannot
-//! use, and about a host's data and files.
+//! The sentences about a template or a `--manifest` file that mxv cannot use.
 
 use std::fmt;
 
@@ -8,57 +6,6 @@ use super::Error;
 use crate::printable::{in_quotes, path_in_quotes, printable};
 
 impl Error {
-    /// Writes the text of a repair, a restore or a removal of an archive
-    /// that found something in its way and changed nothing.
-    pub(super) fn fmt_repair(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DatedNamesTaken { name, last } => write!(
-                formatter,
-                "every dated name for the older archive of {name}, up to {last}, is already taken"
-            ),
-            Self::StoppedRestoreHoldsOtherFiles { name, path, found } => write!(
-                formatter,
-                "a stopped restore of {name} made the directory {}, {found}",
-                path_in_quotes(path)
-            ),
-            Self::RepositoryNotFound { .. }
-            | Self::NoOrigin { .. }
-            | Self::OriginRefused { .. }
-            | Self::EmptyOrigin { .. }
-            | Self::NoDefaultBranch { .. }
-            | Self::OriginNoBranch { .. }
-            | Self::AddressUnknown { .. }
-            | Self::ProgramMissing { .. }
-            | Self::CommandFailed { .. }
-            | Self::TimedOut { .. }
-            | Self::StateUnreadable { .. }
-            | Self::Unwritable { .. }
-            | Self::CorruptRecord { .. }
-            | Self::Inaccessible { .. }
-            | Self::MismatchedRecord { .. }
-            | Self::RecordMissing { .. }
-            | Self::StateChanged { .. }
-            | Self::TransitionRefused { .. }
-            | Self::WrongLock { .. }
-            | Self::ArchiveUnfinished { .. }
-            | Self::NewerRecord { .. }
-            | Self::ProcessUnstartable { .. }
-            | Self::ProcessTable { .. }
-            | Self::UnsupportedOs { .. }
-            | Self::Busy { .. }
-            | Self::GrantsBusy { .. }
-            | Self::KeychainRefused { .. }
-            | Self::MirrorBusy { .. }
-            | Self::MirrorFetchFailed { .. }
-            | Self::SshRefused { .. }
-            | Self::TemplateInvalid { .. }
-            | Self::TemplateAmbiguous { .. }
-            | Self::ManifestUntrusted { .. }
-            | Self::NoFreePort { .. }
-            | Self::Phase { .. } => Ok(()),
-        }
-    }
-
     /// Writes the text of a template or a `--manifest` file that mxv
     /// cannot use.
     pub(super) fn fmt_template(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -104,7 +51,6 @@ impl Error {
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
             | Self::WrongLock { .. }
-            | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
             | Self::ProcessUnstartable { .. }
             | Self::ProcessTable { .. }
@@ -112,8 +58,6 @@ impl Error {
             | Self::Busy { .. }
             | Self::GrantsBusy { .. }
             | Self::KeychainRefused { .. }
-            | Self::DatedNamesTaken { .. }
-            | Self::StoppedRestoreHoldsOtherFiles { .. }
             | Self::MirrorBusy { .. }
             | Self::MirrorFetchFailed { .. }
             | Self::SshRefused { .. }

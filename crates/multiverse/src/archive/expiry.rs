@@ -13,8 +13,6 @@ use crate::error::Error;
 /// prints each one must handle a new one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
-    /// A restore stopped and left its mark, which a repair undoes first.
-    StoppedRestore,
     /// This many commits that `origin` does not hold: those that the archive
     /// recorded as local, those of `HEAD`, and those that no reference of the
     /// workspace reached.
@@ -89,7 +87,6 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         manifest_mode: _,
         checkouts,
         manifest,
-        restoring,
     } = archive;
     let mut counts = Counts::default();
     for checkout in checkouts {
@@ -105,7 +102,6 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         worktree,
     } = counts;
     Ok([
-        (restoring.is_some(), Held::StoppedRestore),
         (commits > 0, Held::Commits(commits)),
         (pushed > 0, Held::PushedCommits(pushed)),
         (uncommitted, Held::UncommittedWork),

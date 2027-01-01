@@ -211,7 +211,6 @@ impl RemovalResult {
             name: removal.workspace.name.to_string(),
             path: removal.workspace.path.display().to_string(),
             directory: removal.directory.into(),
-            branches_deleted: Vec::new(),
             checkouts: removal
                 .checkouts
                 .iter()
@@ -251,7 +250,6 @@ impl RemovalResult {
             name: name.to_string(),
             path: path.display().to_string(),
             directory: DirectoryFate::Missing,
-            branches_deleted: Vec::new(),
             checkouts: Vec::new(),
             force: false,
             delete_unmerged: false,

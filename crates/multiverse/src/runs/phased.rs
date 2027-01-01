@@ -8,7 +8,6 @@ use std::time::Duration;
 use phase::{AppName, Note, PhaseError, ProcessName, StatusRow, WorkspaceId};
 
 use super::{LEGACY_LOCK_FILE, Runs, Unstoppable};
-use crate::archive::MintHeld;
 use crate::disk::service_data::ServiceData;
 use crate::error::Error;
 use crate::manifest::Manifest;
@@ -90,17 +89,9 @@ pub(super) fn saved_workspace_id(
 }
 
 /// Returns the stable id that `record`, read from `store`, holds. When it
-/// holds none, `store` mints one and saves the record with it first,
-/// unless an archive record of the name holds the mint, and then it
-/// returns [`Error::ArchiveUnfinished`] before anything starts.
+/// holds none, `store` mints one and saves the record with it first.
 fn id_of_record(store: &Store, mut record: Workspace) -> Result<WorkspaceId, Error> {
     if record.id.is_none() {
-        if let Some(held) = store.mint_held(&record.name) {
-            return Err(Error::ArchiveUnfinished {
-                name: record.name.clone(),
-                readable: held == MintHeld::OlderRetiring,
-            });
-        }
         store.update(&mut record)?;
     }
     record

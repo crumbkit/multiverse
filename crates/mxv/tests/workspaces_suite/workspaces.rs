@@ -472,26 +472,13 @@ impl Leftover {
         self.fill();
     }
 
-    /// Writes the mark that a restore keeps in the archive's record into the
-    /// record that [`Leftover::finished_archive`] wrote back, as a restore
-    /// that was killed after it wrote the workspace's record and before it
-    /// cleared the mark leaves it.
-    fn mark_restoring(&self) {
-        let mut archive = read_json(&self.archive_record());
-        archive["restoring"] = serde_json::json!({
-            "directory": true, "agents": true, "marker": true, "manifest": true, "clones": 1
-        });
-        write_text(&self.archive_record(), &archive.to_string());
-    }
-
     /// Checks that `failure` says in its message, which prints before the
-    /// first step, that the commands of an archive can delete the directory of
-    /// `triage`, where it is, and to move files out of it.
+    /// first step, to move files out of the workspace directory of `triage`.
     fn assert_names_directory(&self, failure: &Value, case: &str) {
         let message = failure["message"].as_str().unwrap();
         let directory = self.setup.workspace("triage");
         let warning = format!(
-            " The removal of that archive and a restore of triage can also delete the workspace's directory \"{}\", so first move the files that you want to keep out of it",
+            " Move any files that you want to keep out of \"{}\"",
             directory.display()
         );
         let (_, after) = message
@@ -604,23 +591,12 @@ fn in_order(failure: &Value) -> Vec<String> {
 
 #[test]
 fn an_unfinished_removal_beside_its_stopped_archive_names_the_commands_that_delete_everything() {
-    let aside = &[
-        "mxv repair triage",
-        "mxv repair --orphans --delete-aside",
+    let expected = &[
+        "mxv remove --archived triage --dry-run",
+        "mxv remove --archived triage",
         "mxv repair --orphans",
     ][..];
-    for (state, pinned, expected) in [
-        ("retiring", true, aside),
-        ("retired", false, aside),
-        (
-            "retired",
-            true,
-            &[
-                "mxv archive --workspace triage",
-                "mxv remove --archived triage",
-            ][..],
-        ),
-    ] {
+    for (state, pinned) in [("retiring", true), ("retired", false), ("retired", true)] {
         for blocked in [Blocked::RunFiles, Blocked::ServiceData] {
             let leftover = Leftover::new();
             let id = leftover.id();
@@ -680,80 +656,6 @@ fn an_unfinished_removal_beside_its_finished_archive_names_the_commands_that_del
         leftover.assert_gone(&id, &case);
         assert!(!leftover.archive_record().exists(), "{case}");
         leftover.assert_no_orphans(&case);
-    }
-}
-
-#[test]
-fn an_unfinished_removal_beside_the_archive_of_a_killed_restore_names_the_directory_that_goes_with_it()
- {
-    // `mxv remove --archived` deletes the workspace's directory only when
-    // the archive still has the mark of a restore, and the failure says in
-    // both cases that it can.
-    for (marked, command) in [(true, "remove"), (true, "restore"), (false, "remove")] {
-        let case = format!("marked: {marked}, {command}");
-        let leftover = Leftover::new();
-        let workspace = leftover.setup.workspace("triage");
-        let manifest = workspace.join("mxv.toml");
-        let note = workspace.join("note.txt");
-        write_text(&manifest, "# archived\n");
-        leftover.finished_archive();
-        // The archive's own copy of the manifest, which such a restore keeps.
-        write_text(
-            &leftover.archive_record().with_file_name("manifest"),
-            "# archived\n",
-        );
-        if marked {
-            leftover.mark_restoring();
-        }
-        write_text(&note, "edited\n");
-
-        let failure = leftover.unfinished(Blocked::ServiceData);
-
-        assert_eq!(fs::read_to_string(&note).unwrap(), "edited\n", "{case}");
-        leftover.assert_names_directory(&failure, &case);
-        let commands = in_order(&failure);
-        assert_eq!(
-            commands,
-            [
-                "mxv restore triage --dry-run",
-                "mxv remove --archived triage"
-            ],
-            "{case}"
-        );
-        // The directory is in the way of a restore when no restore marked it
-        // as its own.
-        let check = failure["recovery"]["repair"].as_str().unwrap();
-        let in_the_way = check.starts_with("move the workspace's directory out of the way, ");
-        assert_eq!(in_the_way, !marked, "{case}: {check}");
-        if in_the_way {
-            let aside = leftover.setup.root().join("aside");
-            fs::rename(&workspace, &aside).unwrap();
-            leftover.run_each(&commands[..1]);
-            fs::rename(&aside, &workspace).unwrap();
-        } else {
-            // An unarchived root file is never silently deleted, even when the
-            // restore mark covers the directory.
-            let (exit, refused) = leftover.json(&["remove", "--archived", "triage", "--yes"]);
-            assert_eq!(exit, 1, "{case}: {refused}");
-            assert_eq!(
-                refused["code"], "mxv::restore::stopped_holds_other_files",
-                "{case}: {refused}"
-            );
-            fs::remove_file(&note).unwrap();
-            write_text(&manifest, "# edited\n");
-        }
-        let commands = &commands[usize::from(in_the_way)..];
-        if command == "restore" {
-            leftover.run_each(&["mxv restore triage".to_owned()]);
-            assert_eq!(
-                fs::read_to_string(&manifest).unwrap(),
-                "# archived\n",
-                "{case}"
-            );
-        } else {
-            leftover.run_each(commands);
-            assert_eq!(workspace.exists(), !marked, "{case}");
-        }
     }
 }
 
@@ -891,10 +793,7 @@ fn the_finished_archive_that_an_unfinished_removal_names_can_be_kept_and_a_dry_r
 #[test]
 fn an_unfinished_removal_whose_run_files_an_older_stopped_archive_holds_names_the_commands_that_delete_them()
  {
-    for (state, first) in [
-        ("retiring", "mxv repair triage"),
-        ("retired", "mxv archive --workspace triage"),
-    ] {
+    for state in ["retiring", "retired"] {
         let leftover = Leftover::new();
         leftover.stopped_archive(state, false);
         let newer = leftover.id();
@@ -903,21 +802,23 @@ fn an_unfinished_removal_whose_run_files_an_older_stopped_archive_holds_names_th
 
         leftover.assert_names_directory(&failure, state);
         let commands = in_order(&failure);
-        assert_eq!(commands, [first, "mxv repair --orphans"], "{state}");
+        assert_eq!(
+            commands,
+            [
+                "mxv remove --archived triage --dry-run",
+                "mxv remove --archived triage",
+                "mxv repair --orphans"
+            ],
+            "{state}"
+        );
         leftover.run_each(&commands);
         leftover.assert_gone(&newer, state);
-        let check = failure["alternatives"][0]["repair"].as_str().unwrap();
+        let check = failure["alternatives"][1]["repair"].as_str().unwrap();
         assert!(
             check.ends_with(", and keeps each archive that a repair moved aside"),
             "{state}: {check}"
         );
-        // The first command moved a `retiring` archive aside.
-        let kept = leftover.text(&["repair", "--orphans", "--dry-run"]);
-        assert_eq!(
-            kept.contains("an archive that mxv repair moved aside"),
-            state == "retiring",
-            "{state}: {kept}"
-        );
+        leftover.assert_no_orphans(state);
     }
 }
 

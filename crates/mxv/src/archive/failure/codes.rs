@@ -17,18 +17,6 @@ pub const ARCHIVE_UNKEEPABLE: Code = Code::from_spelling("mxv::archive::unkeepab
 pub const ARCHIVE_IN_USE: Code = Code::from_spelling("mxv::archive::in_use");
 /// The code of a checkout that an archive cannot read.
 pub const ARCHIVE_CHECKOUT_UNUSABLE: Code = Code::from_spelling("mxv::archive::checkout_unusable");
-/// The code of an archive that has not finished, for a command that needs
-/// a finished one.
-pub const ARCHIVE_UNFINISHED: Code = Code::from_spelling("mxv::archive::unfinished");
-/// The code of an archive that has not finished and whose pins are gone,
-/// so it cannot be finished.
-pub const ARCHIVE_PINS_GONE: Code = Code::from_spelling("mxv::archive::pins_gone");
-/// The code of an archive that stopped before it retired every checkout and
-/// whose workspace was removed, so it cannot be finished.
-pub const ARCHIVE_WORKSPACE_REMOVED: Code = Code::from_spelling("mxv::archive::workspace_removed");
-/// The code of an archive whose move to a dated name a repair started and
-/// did not finish.
-pub const ARCHIVE_RENAME_UNFINISHED: Code = Code::from_spelling("mxv::archive::rename_unfinished");
 /// The code of an archive whose record would be larger than a record may be.
 pub const ARCHIVE_RECORD_TOO_LARGE: Code = Code::from_spelling("mxv::archive::record_too_large");
 /// The code of an archive or workspace that another command replaced or

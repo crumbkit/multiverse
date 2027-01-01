@@ -281,25 +281,6 @@ fn with_a_hook(setup: &Setup) {
     write(&hook, "#!/bin/sh\n");
 }
 
-/// Archives the workspace `triage`, marks the archive as one that stopped
-/// before it finished, and deletes its pin, which `mxv repair` moves aside.
-fn retired_without_pins(setup: &Setup) {
-    archived(setup);
-    let path = setup.archive_record();
-    let record = fs::read_to_string(&path).unwrap();
-    write(
-        &path,
-        &record.replace("\"state\": \"archived\"", "\"state\": \"retired\""),
-    );
-    let record: Value = serde_json::from_str(&record).unwrap();
-    let checkout = &record["checkouts"][0];
-    let mirror = PathBuf::from(checkout["mirror"].as_str().unwrap());
-    git(
-        &mirror,
-        &["update-ref", "-d", checkout["pin"].as_str().unwrap()],
-    );
-}
-
 /// Gives the checkout an ignored build directory, which `mxv clean`
 /// deletes.
 fn with_build_output(setup: &Setup) {
@@ -403,12 +384,6 @@ const ANSWERED: &[Answered] = &[
         args: &["clean", "--all", "--idle", "0s"],
         prepare: with_build_output,
         kept: |setup| setup.checkout().join("target/debug/app"),
-    },
-    Answered {
-        command: "repair",
-        args: &["repair", "triage"],
-        prepare: retired_without_pins,
-        kept: Setup::archive_record,
     },
     Answered {
         command: "repair",

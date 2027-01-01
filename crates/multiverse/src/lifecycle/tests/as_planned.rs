@@ -131,61 +131,8 @@ fn an_archive_that_a_sweep_or_yes_allows_goes_on_when_only_a_warning_is_new() {
     assert!(matches!(outcome, Archived::Done(_)), "{outcome:?}");
 }
 
-#[test]
-fn a_declared_path_that_appears_after_the_comparison_under_the_lock_is_never_deleted() {
-    let (setup, checkout) = declared();
-    let plan = plan(&setup, false);
-    // The in-use check runs after the comparison and before the archive.
-    let lifecycle = setup.lifecycle().with_in_use(|workspace| {
-        write_data(&workspace.checkouts[0].path);
-        Ok(None)
-    });
-
-    let asked = VolumesAsked::default().as_planned();
-    let outcome = lifecycle.archive(plan, &asked).unwrap();
-
-    assert!(matches!(outcome, Archived::Refused(_)), "{outcome:?}");
-    assert_eq!(
-        fs::read_to_string(checkout.join("data/rows.db")).unwrap(),
-        "rows"
-    );
-    assert_eq!(setup.archive_record(), None);
-}
-
 /// Changes the checkout at the path that it is given.
 type Change = fn(&Path);
-
-/// What another process can change in a clone while an archive runs, each of
-/// which a restore would not bring back.
-const LATE: [(&str, Change); 7] = [
-    ("a hook", |checkout| {
-        fs::create_dir_all(checkout.join(".git/hooks")).unwrap();
-        write(checkout.join(".git/hooks/pre-push"), "#!/bin/sh\n");
-    }),
-    ("a key", |checkout| {
-        git(checkout, &["config", "alias.mine", "status"]);
-    }),
-    ("a value", |checkout| {
-        git(checkout, &["config", "user.name", "Another"]);
-    }),
-    ("a linked worktree", |checkout| {
-        let to = checkout.parent().unwrap().parent().unwrap().join("linked");
-        let to = to.to_str().unwrap();
-        git(checkout, &["worktree", "add", "--quiet", "--detach", to]);
-    }),
-    ("an attribute rule", |checkout| {
-        fs::create_dir_all(checkout.join(".git/info")).unwrap();
-        write(checkout.join(".git/info/attributes"), "*.md diff\n");
-    }),
-    ("line endings that git converts", |checkout| {
-        write(checkout.join("notes.txt"), "one\r\n");
-    }),
-    ("stricter permissions", |checkout| {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::Permissions::from_mode(0o600);
-        fs::set_permissions(checkout.join("notes.txt"), mode).unwrap();
-    }),
-];
 
 /// Returns a setup whose clone has a key of its own and an uncommitted file
 /// under an attribute that converts line endings.
@@ -197,61 +144,6 @@ fn ready() -> (Setup, PathBuf) {
     git(&checkout, &["commit", "--quiet", "-m", "Attributes"]);
     write(checkout.join("notes.txt"), "one\n");
     (setup, checkout)
-}
-
-#[test]
-fn what_a_restore_would_not_bring_back_and_that_appears_during_the_archive_keeps_the_workspace() {
-    for (what, change) in LATE {
-        for step in ["wip", "before-move:app"] {
-            // With `--yes` and in a sweep the caller sees no plan, and the
-            // archive stops here all the same.
-            for asked in [
-                VolumesAsked::default().as_planned(),
-                VolumesAsked::default(),
-            ] {
-                let (setup, checkout) = ready();
-                let plan = plan(&setup, false);
-                let at = checkout.clone();
-                set_hook(move |now| {
-                    if now == step {
-                        change(&at);
-                    }
-                    Ok(())
-                });
-                let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
-                HOOK.with(|hook| *hook.borrow_mut() = None);
-                assert!(
-                    matches!(outcome, Archived::Refused(_)),
-                    "{what} at {step}: {outcome:?}"
-                );
-                assert!(checkout.join("notes.txt").is_file(), "{what} at {step}");
-                assert_eq!(setup.archive_record(), None, "{what} at {step}");
-            }
-        }
-    }
-}
-
-#[test]
-fn a_hook_that_appears_between_the_comparison_and_the_archive_keeps_the_workspace() {
-    let (setup, checkout) = ready();
-    let plan = plan(&setup, false);
-    // The in-use check runs after the comparison and before the archive.
-    let lifecycle = setup.lifecycle().with_in_use(|workspace| {
-        let hooks = workspace.checkouts[0].path.join(".git/hooks");
-        fs::create_dir_all(&hooks).unwrap();
-        write(hooks.join("pre-push"), "#!/bin/sh\n");
-        Ok(None)
-    });
-
-    let outcome = lifecycle.archive(plan, &VolumesAsked::default()).unwrap();
-
-    let Archived::Refused(refusal) = outcome else {
-        panic!("{outcome:?}");
-    };
-    let shown = format!("{refusal:?}");
-    assert!(shown.contains("new hook"), "{shown}");
-    assert!(!shown.contains("Someone"), "{shown}");
-    assert!(checkout.join(".git/hooks/pre-push").is_file());
 }
 
 #[test]

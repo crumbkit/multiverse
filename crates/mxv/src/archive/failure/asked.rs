@@ -5,23 +5,22 @@
 
 use std::path::{Path, PathBuf};
 
-use multiverse::{ArchiveRefusal, Checkout, UnusableReason, WorkspaceName};
+use multiverse::health::{Rebuilt, rebuilt};
+use multiverse::{Archive, ArchiveRefusal, Checkout, UnusableReason, Workspace, WorkspaceName};
 
-use super::{ArchiveFailure, Repair};
+use super::{ArchiveFailure, NameHolder, Occupant, PinHolder, Repair};
+use crate::archive::archives;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, add};
 use crate::question::seen;
 use crate::verbs::configured;
 
 mod given;
-mod holder;
 mod restore;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub(crate) use given::Given;
-use holder::holder;
-pub(crate) use holder::lost;
 
 /// A command about the archive of a name, which mxv refuses.
 pub(crate) struct Asked<'a> {
@@ -62,6 +61,51 @@ impl<'a> Asked<'a> {
         self.name
     }
 
+    /// Returns the live workspace record of this name, when it can be read.
+    fn live(&self) -> Option<Workspace> {
+        let store = multiverse::Store::new(self.environment.records().ok()?);
+        store.read(self.name).ok().flatten()
+    }
+
+    /// Returns the archive record of this name, when it can be read.
+    fn archive(&self) -> Option<Archive> {
+        archives(self.environment)
+            .ok()?
+            .read(self.name)
+            .ok()
+            .flatten()
+    }
+
+    /// Returns what holds the name of a refused restore when a live record
+    /// exists.
+    pub(super) fn occupant(&self) -> Occupant {
+        let Some(workspace) = self.live() else {
+            return Occupant::Workspace;
+        };
+        let Some(archive) = self.archive() else {
+            return Occupant::Workspace;
+        };
+        match rebuilt(&archive, &workspace) {
+            Rebuilt::Partly => Occupant::Partly(first_gone(&workspace)),
+            Rebuilt::Whole | Rebuilt::Unrelated => Occupant::Workspace,
+        }
+    }
+
+    /// Returns what held the commit of `folder` in the archive.
+    pub(super) fn pin_holder(&self, folder: &str) -> PinHolder {
+        let Some(archive) = self.archive() else {
+            return PinHolder::Mirror(PathBuf::from(folder));
+        };
+        let Some(checkout) = archive
+            .checkouts
+            .iter()
+            .find(|checkout| checkout.folder == folder)
+        else {
+            return PinHolder::Mirror(PathBuf::from(folder));
+        };
+        PinHolder::Mirror(checkout.mirror.clone())
+    }
+
     /// Returns the error of `refusal`: the failure of a workspace that
     /// `mxv new` did not finish, which every verb that needs a finished
     /// workspace shares, or else the archive's own.
@@ -80,17 +124,7 @@ impl<'a> Asked<'a> {
         match refusal {
             ArchiveRefusal::NameTaken(archive) => ArchiveFailure::NameTaken {
                 name,
-                holder: holder(&archive, self.live().as_ref()),
-            },
-            ArchiveRefusal::PinsGone(archive) => ArchiveFailure::PinsGone {
-                name,
-                lost: lost(&archive),
-                given,
-            },
-            ArchiveRefusal::WorkspaceRemoved(_) => ArchiveFailure::WorkspaceRemoved { name },
-            ArchiveRefusal::RenameUnfinished(other) => ArchiveFailure::RenameUnfinished {
-                name,
-                other: other.name.to_string(),
+                holder: name_holder(&archive, self.live().as_ref()),
             },
             ArchiveRefusal::MirrorMissing { folder, mirror } => ArchiveFailure::MirrorMissing {
                 repo: self.repo_of_mirror(&folder),
@@ -163,7 +197,7 @@ impl<'a> Asked<'a> {
             && let Some(MxvFailure::Incomplete { resume, .. }) =
                 add::unfinished(&workspace, mirrors.as_deref())
         {
-            return vec![Repair::Resume(resume)];
+            return vec![Repair::Resume(*resume)];
         }
         let path = self
             .checkout(folder)
@@ -173,6 +207,30 @@ impl<'a> Asked<'a> {
         }
         vec![Repair::Hand(by_hand(&path, reason))]
     }
+}
+
+/// Returns how `archive` relates to `live`, the workspace of the same name.
+fn name_holder(archive: &Archive, live: Option<&Workspace>) -> NameHolder {
+    let Some(live) = live else {
+        return NameHolder::Older;
+    };
+    match rebuilt(archive, live) {
+        Rebuilt::Whole => NameHolder::Rebuilt,
+        Rebuilt::Partly => NameHolder::Partly(first_gone(live)),
+        Rebuilt::Unrelated => NameHolder::Older,
+    }
+}
+
+/// Returns the first missing directory of `workspace`.
+fn first_gone(workspace: &Workspace) -> PathBuf {
+    if !workspace.path.is_dir() {
+        return workspace.path.clone();
+    }
+    workspace
+        .checkouts
+        .iter()
+        .find(|checkout| !checkout.path.is_dir())
+        .map_or_else(|| workspace.path.clone(), |checkout| checkout.path.clone())
 }
 
 /// Returns the repair of the clone at `path`, whose `.git` is no directory,

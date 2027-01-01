@@ -511,23 +511,8 @@ fn an_archive_whose_mirror_is_gone_is_kept_with_the_reason() {
 #[test]
 fn records_that_a_repair_or_a_person_owns_stay_and_say_so() {
     let setup = Setup::new();
-    setup.expired(&[("spike", 34), ("old-api", 40), ("halted", 50)]);
+    setup.expired(&[("spike", 34), ("halted", 50)]);
     setup.change("halted", |record| record["state"] = "retired".into());
-    // The move of an archive to its dated name was killed, so two records
-    // name one archive.
-    let half = setup.read_record("old-api");
-    let days = i64::try_from(half["time"].as_u64().unwrap() / DAY).unwrap();
-    let (year, month, day) = multiverse::phase::calendar::civil_from_days(days);
-    let dated = format!("old-api-{year:04}-{month:02}-{day:02}");
-    let mut other = half;
-    other["name"] = dated.clone().into();
-    write(
-        &setup.record(&dated),
-        &other
-            .to_string()
-            .replace("/old-api\"", &format!("/{dated}\""))
-            .replace("/old-api/", &format!("/{dated}/")),
-    );
     write(&setup.record("damaged"), "{ damaged");
     let before = setup.kept();
 
@@ -540,8 +525,6 @@ fn records_that_a_repair_or_a_person_owns_stay_and_say_so() {
         "{document}"
     );
     for (name, says) in [
-        ("old-api", "`mxv repair old-api` finishes the move"),
-        (dated.as_str(), "finishes the move"),
         (
             "halted",
             "the archive stopped before it finished; `mxv list --archived --all`",
@@ -555,7 +538,7 @@ fn records_that_a_repair_or_a_person_owns_stay_and_say_so() {
     assert_eq!(exit, 0, "{document}");
     assert!(!setup.record("spike").exists());
     let after = setup.kept();
-    for name in ["old-api", dated.as_str(), "halted", "damaged"] {
+    for name in ["halted", "damaged"] {
         let path = setup.record(name);
         assert_eq!(after.0.get(&path), before.0.get(&path), "{name}");
     }
@@ -798,8 +781,10 @@ fn a_new_archive_that_took_an_agreed_name_stays() {
     let commit = git(&checkout, &["rev-parse", "HEAD"]).trim().to_owned();
     let (_, seen) = setup.json(&["clean", "--expire", "--dry-run"]);
     assert_eq!(row(&seen, "spike")["state"], "would_delete", "{seen}");
-    // Another session archives the live workspace, which moves the old archive
-    // to a dated name.
+    // Another session deletes the old archive and archives the live workspace
+    // under the same name.
+    let (exit, removed) = setup.json(&["remove", "--archived", "spike", "--yes"]);
+    assert_eq!(exit, 0, "{removed}");
     setup.put_away("spike");
     assert_ne!(setup.read_record("spike")["id"], agreed);
     let before = setup.kept();

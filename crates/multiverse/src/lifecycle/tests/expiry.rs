@@ -661,46 +661,6 @@ fn a_repository_that_the_callers_variables_name_answers_for_no_archive() {
 }
 
 #[test]
-fn an_archive_with_the_mark_of_a_stopped_restore_is_left_to_a_repair() {
-    let setup = clones();
-    setup.merged();
-    let archive = setup.put_away();
-    let planned = setup
-        .workspaces
-        .plan_restore(&setup.archives, &name(), RestoreOptions::default())
-        .unwrap();
-    let RestorePlanned::Ready(plan) = planned else {
-        panic!("{planned:?}");
-    };
-    // A kill runs no undo, so the mark and what the restore made stay.
-    set_hook(|step| {
-        assert_ne!(step, "directory", "killed by the test");
-        Ok(())
-    });
-    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        setup
-            .workspaces
-            .restore(&setup.archives, *plan, &setup.runs)
-            .map(drop)
-    }));
-    HOOK.with(|hook| *hook.borrow_mut() = None);
-    assert!(killed.is_err());
-    let marked = setup.archive_record().unwrap();
-    assert!(marked.restoring.is_some());
-
-    // The question was about the archive before the restore began.
-    let ended = setup
-        .lifecycle()
-        .expire_archive(&archive, &VolumesAsked::default())
-        .unwrap();
-    assert!(
-        matches!(ended, Expired::Ended(ArchiveDeleted::Changed)),
-        "{ended:?}"
-    );
-    setup.assert_held(&marked, &[Held::StoppedRestore]);
-}
-
-#[test]
 fn an_archive_that_was_restored_and_archived_again_during_the_question_stays() {
     let setup = fresh();
     let (first, second) = archived_twice(&setup);
@@ -718,82 +678,7 @@ fn an_archive_that_was_restored_and_archived_again_during_the_question_stays() {
 }
 
 #[test]
-fn neither_half_of_a_move_that_stopped_expires() {
-    let setup = fresh();
-    let earlier = setup.reused();
-    setup.stop_the_move("renamed");
-    let records = setup.lifecycle().expiry_records().unwrap();
-    let halves: Vec<Archive> = records
-        .archives
-        .archives
-        .iter()
-        .filter(|archive| archive.id == earlier.id)
-        .cloned()
-        .collect();
-    assert_eq!(halves.len(), 2);
-    for (half, other) in [(&halves[0], &halves[1]), (&halves[1], &halves[0])] {
-        let ended = setup
-            .lifecycle()
-            .expire_archive(half, &VolumesAsked::default())
-            .unwrap();
-
-        assert!(
-            matches!(&ended, Expired::Kept(Unexpired::HalfMoved(name)) if *name == other.name),
-            "{ended:?}"
-        );
-        assert_eq!(
-            setup.archives.read(&half.name).unwrap().as_ref(),
-            Some(half)
-        );
-    }
-}
-
-#[test]
-fn an_archive_stays_while_the_record_that_could_be_its_other_half_cannot_be_read() {
-    let setup = fresh();
-    let earlier = setup.reused();
-    setup.stop_the_move("renamed");
-    let dated = setup
-        .archives
-        .list()
-        .unwrap()
-        .archives
-        .into_iter()
-        .find(|archive| archive.name != name())
-        .unwrap();
-    for (unreadable, whole) in [(name(), &dated), (dated.name.clone(), &earlier)] {
-        let path = setup.archives.dir_of(&unreadable).join("archive.json");
-        let record = fs::read_to_string(&path).unwrap();
-        write(&path, "{ damaged");
-
-        let deleted = setup
-            .lifecycle()
-            .delete_archive(whole, &VolumesAsked::default());
-        let without_a_lifecycle =
-            setup
-                .workspaces
-                .remove_archive(&setup.archives, whole.clone(), Mode::Change);
-        let expiry = setup.unexpired(whole);
-
-        assert!(
-            matches!(deleted, Err(Error::CorruptRecord { .. })),
-            "{unreadable}: {deleted:?}"
-        );
-        assert!(
-            matches!(without_a_lifecycle, Err(Error::CorruptRecord { .. })),
-            "{unreadable}: {without_a_lifecycle:?}"
-        );
-        assert!(
-            matches!(expiry, Some(Unexpired::Unreadable { .. })),
-            "{unreadable}: {expiry:?}"
-        );
-        assert!(!setup.pins_of(&earlier).is_empty(), "{unreadable}");
-        write(&path, &record);
-    }
-}
-
-#[test]
-fn an_unreadable_record_that_is_no_other_half_keeps_no_archive() {
+fn an_unreadable_archive_record_keeps_no_other_archive() {
     let setup = fresh();
     setup.create();
     let archive = setup.archive();

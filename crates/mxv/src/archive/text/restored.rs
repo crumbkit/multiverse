@@ -10,7 +10,7 @@ use super::super::restore_result::{PutBackRow, RestoreResult};
 use super::super::{and_list, counted};
 use super::shown;
 use crate::command;
-use crate::rows::{LifecycleState, left_directory};
+use crate::rows::LifecycleState;
 
 impl PutBackRow {
     /// Writes the sentences of this row, with `puts` as the verb, such as
@@ -131,10 +131,6 @@ impl fmt::Display for RestoreResult {
                 formatter,
                 "The workspace {name} is already restored, so there is nothing to do."
             );
-        }
-        // The warning of a dry run names the directory.
-        if let Some(path) = self.directory_deleted.as_ref().filter(|_| !self.planned) {
-            writeln!(formatter, "mxv deleted {}.", left_directory(path))?;
         }
         for warning in self.warnings.iter().map(|warning| printable(warning)) {
             writeln!(formatter, "Warning: {warning}.")?;

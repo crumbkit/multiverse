@@ -40,11 +40,7 @@ impl Asked<'_> {
                 checkouts,
                 given,
             },
-            RestoreRefusal::Unfinished(_) => ArchiveFailure::RestoreUnfinished {
-                name,
-                finisher: self.finisher(),
-                lost: self.lost(),
-            },
+            RestoreRefusal::Unfinished(_) => ArchiveFailure::RestoreUnfinished { name },
             RestoreRefusal::NameTaken { path, record } => ArchiveFailure::RestoreNameTaken {
                 name,
                 path: path.display().to_string(),

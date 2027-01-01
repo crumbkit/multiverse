@@ -112,7 +112,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             seen(path)
         ))
         .into(),
-        MxvFailure::RepairChanged { name } => repair_changed(name),
         MxvFailure::RestoreChanged { name, given } => {
             crate::archive::failure::restore_changed(name, *given)
         }
@@ -312,23 +311,6 @@ fn or_archive(archives: bool, repairs: &[&str], name: &str, flags: RemoveFlags) 
     };
     let steps = steps.fold(Steps::from(first), Steps::or);
     steps.or(or_person(name, flags))
-}
-
-/// Returns the steps of a repair of the records of `name` that changed after
-/// the question: its dry run, and then the repair for a person, who has not
-/// seen what it does now.
-fn repair_changed(name: &str) -> Steps {
-    let repair = |last: &[&str]| {
-        let words = ["repair", name].into_iter().chain(last.iter().copied());
-        Call::typed(words.map(str::to_owned).collect())
-    };
-    Steps::from(Recovery::Run(repair(&["--dry-run"]))).or(Recovery::after(
-        format!(
-            "then check that you can do without what goes, because the command can delete {}",
-            crate::caller::REPAIR_GOES
-        ),
-        Then::Terminal(repair(&[])),
-    ))
 }
 
 /// Returns the steps that resume the unfinished checkout in the folder

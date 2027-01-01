@@ -55,7 +55,7 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
         | Error::Unwritable { path, .. } => vec![Field::new("path", shown(path))],
         Error::Busy { .. } | Error::GrantsBusy { .. } => lock_fields(error),
         Error::KeychainRefused { .. } => lock_fields(error),
-        Error::StateChanged { name } | Error::ArchiveUnfinished { name, .. } => {
+        Error::StateChanged { name } => {
             vec![Field::new("name", name.as_str())]
         }
         Error::TransitionRefused { name, from, to } => vec![
@@ -66,14 +66,6 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
         Error::WrongLock { locked, acted_on } => vec![
             Field::new("locked", locked.as_str()),
             Field::new("acted_on", acted_on.as_str()),
-        ],
-        Error::DatedNamesTaken { name, last } => {
-            vec![Field::new("name", name.as_str()), Field::new("last", last)]
-        }
-        Error::StoppedRestoreHoldsOtherFiles { name, path, found } => vec![
-            Field::new("name", name.as_str()),
-            Field::new("path", shown(path)),
-            Field::new("paths", FieldValue::list(found.entries())),
         ],
         Error::MirrorBusy { mirror } => vec![Field::new("mirror", shown(mirror))],
         Error::TemplateInvalid { path, message } => vec![

@@ -14,18 +14,8 @@ use crate::record::Checkout;
 /// The suffix of a checkout's directory while a removal holds it aside.
 pub(crate) const ASIDE_SUFFIX: &str = ".mxv-removing";
 
-/// The suffix of a checkout's directory while an archive holds it in
-/// quarantine.
-pub(crate) const QUARANTINE_SUFFIX: &str = ".mxv-archiving";
-
 /// Returns the hidden path beside `checkout` whose name ends in `suffix`,
 /// or `None` for a path without a name.
-///
-/// Under [`QUARANTINE_SUFFIX`], `.app.mxv-archiving` beside `app`, an
-/// archive holds a checkout while it compares it with what it admitted, so
-/// what stands there is whole. A checkout that passes moves on to the name
-/// under [`ASIDE_SUFFIX`], `.app.mxv-removing`, from which [`delete_clone`]
-/// and an archive delete it.
 pub(crate) fn beside(checkout: &Path, suffix: &str) -> Option<PathBuf> {
     let name = checkout.file_name()?.to_str()?;
     Some(checkout.with_file_name(format!(".{name}{suffix}")))
@@ -164,6 +154,7 @@ impl<B: Backend> Workspaces<B> {
                 delete_clone(&checkout.path)?;
             }
         }
+        (self.checkpoint)("delete")?;
         let manifest = removal.workspace.manifest_file();
         match fs::remove_file(&manifest) {
             Ok(()) => removal.workspace_manifest = Some(manifest),

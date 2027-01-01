@@ -208,7 +208,7 @@ impl Expiry {
                 CleanState::Kept,
                 words::kept(due.age, &words::unexpired(&name, &why)),
             )),
-            Expired::Ended(ArchiveDeleted::Changed | ArchiveDeleted::HalfMoved(_)) => {
+            Expired::Ended(ArchiveDeleted::Changed) => {
                 Err(ArchiveFailure::ExpiryChanged { name }.into())
             }
         }

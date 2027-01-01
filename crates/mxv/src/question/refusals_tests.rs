@@ -24,7 +24,7 @@ use multiverse::{
 };
 
 use super::steps_tests::every;
-use crate::archive::failure::{ArchiveFailure, Finisher, Holder, Occupant, PinHolder};
+use crate::archive::failure::{ArchiveFailure, NameHolder, Occupant, PinHolder};
 use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
 use crate::exec::ExecFailure;
@@ -75,7 +75,7 @@ const UNQUOTED: [&str; 2] = ["r`s", "q\"r"];
 /// `FailedAfterDeletion` escapes its directory, and then shows a failure
 /// of this list. `Told` shows a failure of this list, and the walk of
 /// safe_tests.rs reads the steps that it gives each one.
-const ELSEWHERE: [&str; 3] = ["RemoveUnfinished", "FailedAfterDeletion", "Told"];
+const ELSEWHERE: [&str; 2] = ["RemoveUnfinished", "Told"];
 
 /// Returns the text of a field that a repository can control.
 fn unusual<T: From<&'static str>>() -> T {
@@ -175,7 +175,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         }
         MxvFailure {
             NotFound { name: WorkspaceName } Replaced { name: WorkspaceName, id: WorkspaceId } Creating { name: WorkspaceName }
-            Exists { name: WorkspaceName } RepairChanged { name: WorkspaceName }
+            Exists { name: WorkspaceName }
             RestoreChanged { name: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
             Dirty { name: WorkspaceName, changes = vec![unusual()], uncounted_submodule = false, flags = none(), archives = true }
@@ -212,20 +212,18 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             ; Manifest { error, workspace } ; Secret { workspace, failure }
         }
         ArchiveFailure {
-            NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(unusual()) }
+            NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = NameHolder::Partly(unusual()) }
             SourceChanged { name: WorkspaceName, folder, differences = vec![told()], given = none() }
             RestoreMirrorMissing { name: WorkspaceName, checkouts = none(), given = none() } MirrorMissing { folder, mirror, repo = Some(unusual()), name: WorkspaceName, given = none() }
             Unkeepable { name: WorkspaceName, items = none(), manifest = vec![unusual()], given = none() } InUse { name: WorkspaceName, reason = told(), given = none() }
-            Unusable { folder, reason = told(), name: WorkspaceName, repairs = none(), given = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair, lost = vec![unusual()] }
-            PinsGone { name: WorkspaceName, lost = vec![unusual()], given = none() } WorkspaceRemoved { name: WorkspaceName }
-            RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
+            Unusable { folder, reason = told(), name: WorkspaceName, repairs = none(), given = none() }
             RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, largest = Some(unusual()), given = none() }
             Changed { name: WorkspaceName, given = none() }
             ExpiryChanged { name: WorkspaceName }
             WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
-            RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }
+            RestoreUnfinished { name: WorkspaceName }
             RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(unusual()), given = none() }
-            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(unusual()), given = none() }
+            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Mirror(unusual()), given = none() }
             RepositoryGone { name: WorkspaceName, path, given = none() }
             OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
             RestoreLegacyFiles { name: WorkspaceName, paths = vec![unusual()], given = none() }

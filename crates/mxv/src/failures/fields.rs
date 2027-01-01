@@ -13,14 +13,12 @@ use super::codes::{
     MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, ORIGIN_NO_DEFAULT_BRANCH,
     ORIGIN_REFUSED, PATH_INACCESSIBLE, PHASE_FAILED, PORT_EXHAUSTED, PROCESS_TABLE_UNREADABLE,
     PROCESS_UNSTARTABLE, PROCESS_UNSUPPORTED_OS, RECORD_CORRUPT, RECORD_MISMATCHED, RECORD_NEWER,
-    RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN,
-    REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND,
-    REPOSITORY_ORIGIN_REFUSED, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES,
+    RECORD_UNREADABLE, REMOVE_IN_USE, REPOSITORY_EMPTY_ORIGIN, REPOSITORY_NO_DEFAULT_BRANCH,
+    REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND, REPOSITORY_ORIGIN_REFUSED, RESTORE_CHANGED,
     SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, TEMPLATE_AMBIGUOUS,
-    TEMPLATE_INVALID, WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY,
-    WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS,
-    WORKSPACE_IGNORED_FILES, WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
-    WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
+    TEMPLATE_INVALID, WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED, WORKSPACE_CREATING,
+    WORKSPACE_DIRTY, WORKSPACE_EXISTS, WORKSPACE_IGNORED_FILES, WORKSPACE_NOT_FOUND,
+    WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
 };
 use super::library_fields::library_fields;
 use super::steps::steps;
@@ -38,7 +36,6 @@ impl Failure for MxvFailure {
             Self::IgnoredFiles { .. } => WORKSPACE_IGNORED_FILES,
             Self::Changed { .. } => WORKSPACE_CHANGED,
             Self::RemoveInUse { .. } => REMOVE_IN_USE,
-            Self::RepairChanged { .. } => REPAIR_CHANGED,
             Self::RestoreChanged { .. } => RESTORE_CHANGED,
             Self::Unpushed { .. } => CHECKOUT_UNPUSHED_COMMITS,
             Self::Stashed { .. } => CHECKOUT_STASHES,
@@ -83,9 +80,6 @@ impl Failure for MxvFailure {
                 Error::StateChanged { .. } => WORKSPACE_STATE_CHANGED,
                 Error::TransitionRefused { .. } => WORKSPACE_TRANSITION_REFUSED,
                 Error::WrongLock { .. } => WORKSPACE_WRONG_LOCK,
-                Error::ArchiveUnfinished { .. } => WORKSPACE_ARCHIVE_UNFINISHED,
-                Error::DatedNamesTaken { .. } => REPAIR_NAMES_TAKEN,
-                Error::StoppedRestoreHoldsOtherFiles { .. } => RESTORE_STOPPED_HOLDS_OTHER_FILES,
                 Error::MirrorBusy { .. } => MIRROR_LOCKED,
                 Error::MirrorFetchFailed { .. } => MIRROR_FETCH_FAILED,
                 Error::SshRefused { refusal, .. } => match refusal {
@@ -122,7 +116,6 @@ impl Failure for MxvFailure {
             | Self::Exists { name }
             | Self::BadName { name, .. }
             | Self::Changed { name }
-            | Self::RepairChanged { name }
             | Self::RestoreChanged { name, .. } => {
                 vec![Field::new("name", name)]
             }
@@ -289,7 +282,6 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
         | MxvFailure::IgnoredFiles { .. }
         | MxvFailure::Changed { .. }
         | MxvFailure::RemoveInUse { .. }
-        | MxvFailure::RepairChanged { .. }
         | MxvFailure::RestoreChanged { .. }
         | MxvFailure::Unpushed { .. }
         | MxvFailure::Stashed { .. }

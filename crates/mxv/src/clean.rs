@@ -62,8 +62,8 @@ pub(crate) const DEFAULT_IDLE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(crate) const CLEAN: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
     "mxv",
     "clean",
-    2,
-    "Each archive that the run finished or deleted, and each workspace that it considered, with the disposable directories it deleted, or whether it archived the workspace, or would on a dry run, and the bytes that this freed, or why it kept the workspace, and a failure for each archive, leftover or workspace that it could not finish, delete or clean.",
+    3,
+    "Each expired archive that the run deleted, and each workspace that it considered, with the disposable directories it deleted, or whether it archived the workspace, or would on a dry run, and the bytes that this freed, or why it kept the workspace, and a failure for each archive, leftover or workspace that it could not delete or clean.",
 );
 
 /// Returns the question that `clean` asks before it deletes the paths of
@@ -265,7 +265,6 @@ pub(crate) fn run(
 fn rank(result: &Result<CleanRow, crumbkit::Error>) -> u8 {
     match result {
         Ok(row) => match row.state {
-            CleanState::Finished | CleanState::WouldFinish => 0,
             CleanState::Cleaned | CleanState::WouldClean => 1,
             CleanState::Archived | CleanState::WouldArchive => 2,
             // Only the expiry, which ranks no row, deletes an archive.

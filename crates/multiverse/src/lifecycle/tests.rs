@@ -18,7 +18,6 @@ use crate::archive::{
 };
 use crate::archive::{Archives, RestoreOptions, RestorePlanned};
 use crate::git::Git;
-use crate::health::Repaired;
 use crate::name::WorkspaceName;
 use crate::record::Workspace;
 use crate::store::Store;
@@ -28,7 +27,6 @@ use crate::workspaces::{Allow, Mode, NewOutcome};
 mod as_planned;
 mod changed_since_merged;
 mod expiry;
-mod reused_name;
 
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;
 
@@ -150,12 +148,7 @@ impl Setup {
         };
         let plan = *plan;
         match self.workspaces.archive(&self.archives, plan).unwrap() {
-            ArchiveOutcome::Retired { mut archive, .. } => {
-                self.workspaces
-                    .finish_archive(&self.archives, &mut archive)
-                    .unwrap();
-                *archive
-            }
+            ArchiveOutcome::Retired { archive, .. } => *archive,
             ArchiveOutcome::Refused(refusal) => panic!("{refusal:?}"),
         }
     }
@@ -331,7 +324,8 @@ fn remove_holds_the_lock_at_every_step() {
     let steps = seen.borrow().clone();
     assert_eq!(
         steps,
-        ["stopped", "removed", "forgotten", "services"].map(|step| (step.to_owned(), true))
+        ["stopped", "delete", "removed", "forgotten", "services"]
+            .map(|step| (step.to_owned(), true))
     );
     assert!(
         setup.runs.lock(&name()).is_ok(),
@@ -794,7 +788,7 @@ fn deleting_an_archive_holds_the_lock_at_every_step() {
 }
 
 #[test]
-fn deleting_an_archive_whose_state_is_not_archived_changes_nothing() {
+fn deleting_a_legacy_retired_archive_deletes_it_cleanly() {
     let setup = fresh();
     setup.create();
     let archive = setup.archive();
@@ -803,7 +797,7 @@ fn deleting_an_archive_whose_state_is_not_archived_changes_nothing() {
     assert!(text.contains("\"state\": \"archived\""), "{text}");
     #[expect(
         clippy::disallowed_methods,
-        reason = "the test sets the state of a record, as an interrupted run would leave it"
+        reason = "the test sets the state of a record, as an older mxv could leave it"
     )]
     std::fs::write(
         &record,
@@ -815,12 +809,12 @@ fn deleting_an_archive_whose_state_is_not_archived_changes_nothing() {
 
     let outcome = setup
         .lifecycle()
-        .delete_archive(&archive, &VolumesAsked::default())
+        .delete_archive(&retired, &VolumesAsked::default())
         .unwrap();
 
-    assert!(matches!(outcome, ArchiveDeleted::Changed), "{outcome:?}");
-    assert_eq!(setup.archive_record().as_ref(), Some(&retired));
-    assert!(!setup.pins_of(&archive).is_empty());
+    assert!(matches!(outcome, ArchiveDeleted::Done(_)), "{outcome:?}");
+    assert_eq!(setup.archive_record(), None);
+    assert_eq!(setup.pins_of(&archive), "");
 }
 
 thread_local! {
@@ -974,16 +968,6 @@ impl Setup {
         *plan
     }
 
-    /// Runs the archive of `plan` until the run stops at `step`, as a
-    /// process that died there leaves it, and returns the archive record.
-    fn stopped_archive(&self, plan: ArchivePlan, step: &'static str) -> Archive {
-        stop_at(step);
-        let first = self.lifecycle().archive(plan, &VolumesAsked::default());
-        assert!(matches!(first, Err(Error::Unwritable { .. })), "{first:?}");
-        HOOK.with(|hook| *hook.borrow_mut() = None);
-        self.archive_record().unwrap()
-    }
-
     /// Returns a probe that asks for the lock with no wait.
     fn probe(&self) -> Runs {
         Runs::new(&self.base.join("runs")).with_lock_wait(Duration::ZERO)
@@ -1029,9 +1013,9 @@ fn a_second_archive_that_plans_during_the_first_archives_retire_fails_busy_and_m
     let log = std::rc::Rc::clone(&seen);
     let base = setup.base.clone();
     set_hook(move |step| {
-        if step.starts_with("moved:") {
-            // A second archive plans while the first holds a checkout in
-            // quarantine, with its own handles on the same records.
+        if step == "pins" {
+            // A second archive plans while the first holds the lock during
+            // pinning, with its own handles on the same records.
             let workspaces =
                 Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
             let archives = Archives::new(base.join("archives"), base.join("data/archives"));
@@ -1050,30 +1034,7 @@ fn a_second_archive_that_plans_during_the_first_archives_retire_fails_busy_and_m
         .unwrap();
 
     assert!(matches!(outcome, Archived::Done(_)), "{outcome:?}");
-    assert_eq!(*seen.borrow(), [(true, false)]);
-}
-
-#[test]
-fn a_second_archive_finishes_the_archive_that_the_first_retired() {
-    let setup = fresh();
-    setup.create();
-    let plan = setup.archive_plan();
-    let retired = setup.stopped_archive(plan.clone(), "removed");
-    assert_eq!(retired.state, ArchiveState::Retired);
-    assert!(!setup.record_exists());
-
-    let outcome = setup
-        .lifecycle()
-        .archive(plan, &VolumesAsked::default())
-        .unwrap();
-
-    let Archived::Finished(done) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(done.archive.id, retired.id);
-    let kept = setup.archive_record().unwrap();
-    assert_eq!(kept.state, ArchiveState::Archived);
-    assert_eq!(kept.id, retired.id);
+    assert_eq!(*seen.borrow(), [(true, true)]);
 }
 
 #[test]
@@ -1122,78 +1083,6 @@ fn an_archive_holds_the_lock_from_its_second_plan_to_its_last_write() {
     );
     assert!(steps.iter().all(|(_, held)| *held), "{steps:?}");
     assert!(setup.probe().lock(&name()).is_ok());
-}
-
-#[test]
-fn a_finish_stopped_after_each_step_finishes_when_it_runs_again() {
-    let step = "forgotten";
-    let setup = fresh();
-    setup.create();
-    let plan = setup.archive_plan();
-    let retired = setup.stopped_archive(plan, "removed");
-    setup.leave_run_file();
-    stop_at(step);
-
-    let first = setup.lifecycle().finish(&retired);
-
-    assert!(
-        matches!(first, Err(Error::Unwritable { .. })),
-        "{step}: {first:?}"
-    );
-    assert_eq!(setup.archive_record().unwrap().state, ArchiveState::Retired);
-    HOOK.with(|hook| *hook.borrow_mut() = None);
-
-    let second = setup.lifecycle().finish(&retired).unwrap();
-
-    assert!(matches!(second, Finished::Done(_)), "{step}: {second:?}");
-    assert_eq!(
-        setup.archive_record().unwrap().state,
-        ArchiveState::Archived
-    );
-}
-
-#[test]
-fn a_finish_of_an_archive_that_is_already_finished_has_nothing_to_do() {
-    let setup = fresh();
-    setup.create();
-    let plan = setup.archive_plan();
-    let retired = setup.stopped_archive(plan, "removed");
-    let first = setup.lifecycle().finish(&retired).unwrap();
-    assert!(matches!(first, Finished::Done(_)), "{first:?}");
-
-    let second = setup.lifecycle().finish(&retired).unwrap();
-
-    assert!(matches!(second, Finished::Unchanged(_)), "{second:?}");
-}
-
-#[test]
-fn a_finish_fails_busy_while_another_command_holds_the_lock_and_changes_nothing() {
-    let setup = fresh();
-    setup.create();
-    let plan = setup.archive_plan();
-    let retired = setup.stopped_archive(plan, "removed");
-    let held = setup.runs.lock(&name()).unwrap();
-
-    let outcome = setup.lifecycle().finish(&retired);
-
-    assert!(matches!(outcome, Err(Error::Busy { .. })), "{outcome:?}");
-    assert_eq!(setup.archive_record().unwrap().state, ArchiveState::Retired);
-    drop(held);
-}
-
-#[test]
-fn a_finish_of_another_archive_than_the_one_confirmed_changes_nothing() {
-    let setup = fresh();
-    setup.create();
-    let plan = setup.archive_plan();
-    let retired = setup.stopped_archive(plan, "removed");
-    let mut other = retired.clone();
-    other.id = crate::archive::ArchiveId::mint().unwrap();
-
-    let outcome = setup.lifecycle().finish(&other).unwrap();
-
-    assert!(matches!(outcome, Finished::Changed), "{outcome:?}");
-    assert_eq!(setup.archive_record().unwrap().state, ArchiveState::Retired);
 }
 
 #[test]
@@ -1248,14 +1137,6 @@ impl Setup {
             panic!("{planned:?}");
         };
         *plan
-    }
-
-    /// Returns what the repair of the name plans, as the person confirms
-    /// it.
-    fn repair_plan(&self) -> Repaired {
-        self.workspaces
-            .repair(&self.archives, &name(), Mode::DryRun)
-            .unwrap()
     }
 }
 
@@ -1355,180 +1236,6 @@ fn a_restore_stopped_after_its_record_leaves_an_archive_that_a_second_restore_re
     assert!(setup.record_exists());
 }
 
-impl Setup {
-    /// Leaves a restored workspace beside the archive that the restore
-    /// stopped before it deleted, which `mxv repair` deletes.
-    fn stopped_restore(&self) -> Archive {
-        self.create();
-        let archive = self.archive();
-        let plan = self.restore_plan();
-        stop_at("record");
-        let stopped = self.lifecycle().restore(&plan);
-        assert!(
-            matches!(stopped, Err(Error::Unwritable { .. })),
-            "{stopped:?}"
-        );
-        HOOK.with(|hook| *hook.borrow_mut() = None);
-        archive
-    }
-
-    /// Leaves a retired archive of the name beside a newer workspace of
-    /// it, which `mxv repair` finishes under a dated name.
-    fn retired_beside_a_newer_workspace(&self) -> Archive {
-        self.create();
-        let plan = self.archive_plan();
-        let archive = self.stopped_archive(plan, "removed");
-        self.create();
-        archive
-    }
-}
-
-#[test]
-fn a_repair_fails_busy_while_another_command_holds_the_lock_and_deletes_nothing() {
-    let setup = fresh();
-    let archive = setup.stopped_restore();
-    let planned = setup.repair_plan();
-    assert!(matches!(planned, Repaired::Deleted(_)), "{planned:?}");
-    let held = setup.runs.lock(&name()).unwrap();
-
-    let outcome = setup.lifecycle().repair(&name(), &planned);
-
-    assert!(matches!(outcome, Err(Error::Busy { .. })), "{outcome:?}");
-    drop(held);
-    assert_eq!(setup.archive_record().as_ref(), Some(&archive));
-    assert!(!setup.pins_of(&archive).is_empty());
-}
-
-#[test]
-fn a_repair_deletes_the_archive_that_a_restore_already_rebuilt() {
-    let setup = fresh();
-    let archive = setup.stopped_restore();
-    let planned = setup.repair_plan();
-
-    let outcome = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    let Repairing::Done(done) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(matches!(done.repaired, Repaired::Deleted(_)));
-    assert!(done.finish.is_none());
-    assert_eq!(setup.archive_record(), None);
-    assert_eq!(setup.pins_of(&archive), "");
-    assert!(setup.runs.lock(&name()).is_ok());
-}
-
-#[test]
-fn a_repair_whose_plan_changed_after_the_question_changes_nothing() {
-    let setup = fresh();
-    let archive = setup.stopped_restore();
-    let planned = setup.repair_plan();
-    // Another repair deletes the archive while the question is open.
-    let first = setup.lifecycle().repair(&name(), &planned).unwrap();
-    assert!(matches!(first, Repairing::Done(_)), "{first:?}");
-
-    let second = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    assert!(matches!(second, Repairing::Changed), "{second:?}");
-    assert_eq!(setup.pins_of(&archive), "");
-    assert!(setup.record_exists());
-}
-
-#[test]
-fn a_repair_that_would_delete_another_archive_than_the_one_confirmed_changes_nothing() {
-    let setup = fresh();
-    let first = setup.stopped_restore();
-    let planned = setup.repair_plan();
-    // While the question is open, another repair deletes the first
-    // archive, the workspace is archived again, and a restore of the
-    // second archive stops after its record, so the name needs the same
-    // kind of repair of another archive.
-    let other = setup.lifecycle().repair(&name(), &planned).unwrap();
-    assert!(matches!(other, Repairing::Done(_)), "{other:?}");
-    let second = setup.archive();
-    assert_ne!(first.id, second.id);
-    let plan = setup.restore_plan();
-    stop_at("record");
-    let stopped = setup.lifecycle().restore(&plan);
-    assert!(
-        matches!(stopped, Err(Error::Unwritable { .. })),
-        "{stopped:?}"
-    );
-    HOOK.with(|hook| *hook.borrow_mut() = None);
-    assert!(matches!(setup.repair_plan(), Repaired::Deleted(_)));
-
-    let outcome = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    assert!(matches!(outcome, Repairing::Changed), "{outcome:?}");
-    assert_eq!(setup.archive_record().as_ref(), Some(&second));
-    assert!(!setup.pins_of(&second).is_empty());
-}
-
-#[test]
-fn a_repair_that_renames_holds_both_locks_and_finishes_the_archive_under_the_dated_name() {
-    let setup = fresh();
-    let older = setup.retired_beside_a_newer_workspace();
-    let planned = setup.repair_plan();
-    let Repaired::Renamed { archive: dated, .. } = &planned else {
-        panic!("{planned:?}");
-    };
-    let dated_name = dated.name.clone();
-    let probe = setup.probe();
-    let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
-    let log = std::rc::Rc::clone(&seen);
-    let held_names = [name(), dated_name.clone()];
-    set_hook(move |step| {
-        let busy: Vec<bool> = held_names
-            .iter()
-            .map(|held| probe.lock(held).is_err())
-            .collect();
-        log.borrow_mut().push((step.to_owned(), busy));
-        Ok(())
-    });
-
-    let outcome = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    let Repairing::Done(done) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(done.finish.is_some());
-    let seen = seen.borrow();
-    assert!(!seen.is_empty());
-    assert!(
-        seen.iter().all(|(_, busy)| busy.iter().all(|held| *held)),
-        "{seen:?}"
-    );
-    let finished = setup.archives.read(&dated_name).unwrap().unwrap();
-    assert_eq!(finished.id, older.id);
-    assert_eq!(finished.state, ArchiveState::Archived);
-    assert_eq!(setup.archive_record(), None);
-    assert!(setup.runs.lock(&name()).is_ok());
-    assert!(setup.runs.lock(&dated_name).is_ok());
-}
-
-#[test]
-fn a_repair_of_a_rename_whose_dated_name_was_taken_after_the_question_changes_nothing() {
-    let setup = fresh();
-    setup.retired_beside_a_newer_workspace();
-    let planned = setup.repair_plan();
-    let Repaired::Renamed { archive: dated, .. } = &planned else {
-        panic!("{planned:?}");
-    };
-    let dated_name = dated.name.clone();
-    // Another run took the dated name with a workspace.
-    let taken = setup.workspaces.create(
-        &setup.base.join("mxv"),
-        &dated_name,
-        &setup.fixture.clone,
-        Mode::Change,
-    );
-    assert!(taken.is_ok(), "{taken:?}");
-
-    let outcome = setup.lifecycle().repair(&name(), &planned);
-
-    assert!(matches!(outcome, Ok(Repairing::Changed)), "{outcome:?}");
-    assert!(setup.archive_record().is_some());
-}
-
 #[test]
 fn a_held_deletion_refuses_the_lock_of_another_name_and_deletes_nothing() {
     let setup = fresh();
@@ -1549,175 +1256,6 @@ fn a_held_deletion_refuses_the_lock_of_another_name_and_deletes_nothing() {
         setup.archive_record().as_ref().map(|a| &a.name),
         Some(&name())
     );
-}
-
-#[test]
-fn a_held_finish_refuses_the_lock_of_another_name_and_changes_nothing() {
-    let setup = fresh();
-    setup.create();
-    let mut archive = setup.archive();
-    let before = archive.clone();
-    let other: WorkspaceName = "other".parse().unwrap();
-    let lock = setup.runs.lock(&other).unwrap();
-
-    let refused = setup.lifecycle().finish_held(&lock, &mut archive);
-
-    assert!(
-        matches!(&refused, Err(Error::WrongLock { locked, acted_on }) if *locked == other && *acted_on == name()),
-        "{refused:?}"
-    );
-    assert_eq!(archive, before);
-}
-
-#[test]
-fn a_refused_archive_abandons_its_archive_and_leaves_the_workspace_live() {
-    let setup = fresh();
-    let workspace = setup.create();
-    let checkout = workspace.checkouts[0].path.clone();
-    let late = crate::workspaces::beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
-        .unwrap()
-        .join("late.txt");
-    let plan = setup.archive_plan();
-    set_hook(move |step| {
-        if step == "moved:app" {
-            write(&late, "late\n");
-        }
-        Ok(())
-    });
-
-    let outcome = setup
-        .lifecycle()
-        .archive(plan, &VolumesAsked::default())
-        .unwrap();
-
-    HOOK.with(|hook| *hook.borrow_mut() = None);
-    assert!(matches!(outcome, Archived::Refused(_)), "{outcome:?}");
-    assert_eq!(setup.archive_record(), None);
-    assert!(!setup.archives.dir_of(&name()).exists());
-    let stored = setup.workspaces.store.read(&name()).unwrap().unwrap();
-    assert_eq!(stored.state(), crate::record::WorkspaceState::Live);
-    assert!(checkout.join("late.txt").is_file());
-    let pins = git(
-        &setup.fixture.clone,
-        &["for-each-ref", "--format=%(refname)", "refs/mxv/archives/"],
-    );
-    assert_eq!(pins, "");
-    assert!(
-        setup
-            .workspaces
-            .repair(&setup.archives, &name(), Mode::DryRun)
-            .is_ok_and(|repaired| matches!(repaired, Repaired::Unchanged { repair: None }))
-    );
-}
-
-#[test]
-fn a_repair_abandons_an_archive_that_stopped_before_it_deleted_a_checkout() {
-    let setup = fresh();
-    let workspace = setup.create();
-    let archive = setup.stopped_archive(setup.archive_plan(), "root");
-    assert!(!setup.pins_of(&archive).is_empty());
-    let planned = setup.repair_plan();
-    assert!(
-        matches!(&planned, Repaired::Abandoned { id, removal: Some(_) } if *id == archive.id),
-        "{planned:?}"
-    );
-
-    let outcome = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    let Repairing::Done(done) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(matches!(done.repaired, Repaired::Abandoned { .. }));
-    assert_eq!(setup.archive_record(), None);
-    assert_eq!(setup.pins_of(&archive), "");
-    let stored = setup.workspaces.store.read(&name()).unwrap().unwrap();
-    assert_eq!(stored.state(), crate::record::WorkspaceState::Live);
-    assert_eq!(stored.id, workspace.id);
-    assert!(workspace.checkouts[0].path.is_dir());
-    assert!(setup.runs.lock(&name()).is_ok());
-}
-
-#[test]
-fn a_repair_of_an_abandon_whose_checkout_was_deleted_after_the_question_changes_nothing() {
-    let setup = fresh();
-    let workspace = setup.create();
-    let archive = setup.stopped_archive(setup.archive_plan(), "root");
-    let planned = setup.repair_plan();
-    assert!(matches!(planned, Repaired::Abandoned { .. }), "{planned:?}");
-    std::fs::remove_dir_all(&workspace.checkouts[0].path).unwrap();
-
-    let outcome = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    assert!(matches!(outcome, Repairing::Changed), "{outcome:?}");
-    assert_eq!(setup.archive_record().as_ref(), Some(&archive));
-    assert!(!setup.pins_of(&archive).is_empty());
-    let replanned = setup.repair_plan();
-    assert!(
-        matches!(
-            &replanned,
-            Repaired::Unchanged {
-                repair: Some(crate::health::Repair::Archive(_))
-            }
-        ),
-        "{replanned:?}"
-    );
-}
-
-#[test]
-fn a_repair_moves_aside_an_archive_whose_workspace_was_removed() {
-    let setup = fresh();
-    setup.create();
-    setup.stopped_archive(setup.archive_plan(), "pins");
-    let removed = setup.workspaces.remove(setup.removal()).unwrap();
-    assert!(matches!(removed, RemovalOutcome::Done(_)), "{removed:?}");
-    let planned = setup.repair_plan();
-    assert!(
-        matches!(planned, Repaired::MovedAside { .. }),
-        "{planned:?}"
-    );
-
-    let outcome = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    let Repairing::Done(done) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(matches!(done.repaired, Repaired::MovedAside { .. }));
-    assert!(done.finish.is_none());
-    assert_eq!(setup.archive_record(), None);
-}
-
-#[test]
-fn a_repair_undoes_a_restore_that_was_killed_after_it_made_the_directory() {
-    let setup = fresh();
-    setup.create();
-    let archive = setup.archive();
-    let plan = setup.restore_plan();
-    // A kill unwinds without the undo that a failed step runs, so the
-    // restore leaves its mark in the archive's record.
-    set_hook(|step| {
-        assert_ne!(step, "root", "killed at {step}");
-        Ok(())
-    });
-    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        drop(setup.lifecycle().restore(&plan));
-    }));
-    HOOK.with(|hook| *hook.borrow_mut() = None);
-    assert!(killed.is_err(), "the restore was not killed");
-    let planned = setup.repair_plan();
-    assert!(
-        matches!(&planned, Repaired::Undone { archive: undone, .. } if undone.id == archive.id),
-        "{planned:?}"
-    );
-
-    let outcome = setup.lifecycle().repair(&name(), &planned).unwrap();
-
-    let Repairing::Done(done) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(matches!(done.repaired, Repaired::Undone { .. }));
-    assert!(done.finish.is_none());
-    assert!(!setup.record_exists());
-    assert!(setup.runs.lock(&name()).is_ok());
 }
 
 #[test]

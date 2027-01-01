@@ -64,8 +64,8 @@ pub enum OrphanKind {
         /// The id.
         id: WorkspaceId,
     },
-    /// An archive that `mxv repair NAME` moved aside to `.<name>.<id>`,
-    /// because its pins were gone.
+    /// A legacy archive that an earlier version of `mxv repair` moved aside
+    /// to `.<name>.<id>`.
     MovedAside {
         /// Any legacy data directory of its archive id, or `None` when it has
         /// none.

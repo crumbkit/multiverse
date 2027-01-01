@@ -4,9 +4,8 @@ use crumbkit::{Call, Failure as _, Recovery, Then};
 use multiverse::{Allow, Files, HeldBy, HeldCommit, HeldCommits, SshRefusal, Unread};
 
 use super::{
-    MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RemoveFlags,
-    SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, Unpushed,
-    WORKSPACE_NOT_FOUND,
+    MxvFailure, RESTORE_CHANGED, RemoveFlags, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
+    SSH_HOST_KEY_UNVERIFIED, Unpushed, WORKSPACE_NOT_FOUND,
 };
 use crate::archive::failure::Given;
 use crate::command::testing::{program_line, run_line};
@@ -76,34 +75,6 @@ fn a_restore_whose_records_changed_after_the_question_offers_its_dry_run() {
         panic!("{failure:?} leaves a person no restore");
     };
     assert_eq!(*then, Then::Terminal(words(&[])));
-}
-
-#[test]
-fn a_stopped_restore_beside_the_persons_files_names_them_and_says_to_move_them() {
-    let failure = MxvFailure::from(multiverse::Error::StoppedRestoreHoldsOtherFiles {
-        name: "triage".parse().unwrap(),
-        path: "/work/triage".into(),
-        found: multiverse::OtherFiles::Entries(vec!["mine.txt".to_owned(), "notes".to_owned()]),
-    });
-
-    assert_eq!(failure.code(), RESTORE_STOPPED_HOLDS_OTHER_FILES);
-    assert_eq!(
-        failure.to_string(),
-        "a stopped restore of triage made the directory \"/work/triage\", which now holds entries that the restore did not make, so mxv deleted nothing and kept the record of what the restore made: \"mine.txt\", \"notes\""
-    );
-    assert_eq!(
-        failure.recovery(),
-        Recovery::after(
-            "move the entries that this error lists away from \"/work/triage\", because the stopped restore did not make them",
-            Then::Retry
-        )
-    );
-    let fields: Vec<String> = failure
-        .fields()
-        .iter()
-        .map(|field| field.name().to_owned())
-        .collect();
-    assert_eq!(fields, ["name", "path", "paths"]);
 }
 
 /// Returns the failure of an ssh refusal of `refusal` by the host
@@ -337,30 +308,6 @@ fn a_library_error_that_no_command_reaches_reads_as_a_defect_of_mxv_to_report() 
         panic!("{failure:?} offers no hint");
     };
     assert!(hint.contains("this is a defect of mxv"), "{hint}");
-}
-
-/// Returns the failure of a workspace without a stable id beside an archive
-/// record, which is `readable` or not.
-fn archive_unfinished(readable: bool) -> MxvFailure {
-    MxvFailure::from(multiverse::Error::ArchiveUnfinished {
-        name: "triage".parse().unwrap(),
-        readable,
-    })
-}
-
-#[test]
-fn a_workspace_without_an_id_beside_an_older_archive_runs_an_archive_or_leaves_a_person_the_removal()
- {
-    for (readable, first) in [
-        (true, "`mxv archive --workspace triage`"),
-        (false, "`mxv list --archived`"),
-    ] {
-        let failure = archive_unfinished(readable);
-        assert_eq!(failure.code(), super::WORKSPACE_ARCHIVE_UNFINISHED);
-        assert_eq!(run_line(&failure.recovery()), first);
-        let [removal] = failure.alternatives().try_into().unwrap();
-        assert_eq!(person_line(&removal), "`mxv remove triage`");
-    }
 }
 
 /// Returns the command line that `step` leaves to a person in a terminal,

@@ -4,10 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use crate::archive::{Archive, ArchiveId, Archives, UnusableReason};
+use crate::archive::{Archive, ArchiveId, ArchiveState, Archives, UnusableReason};
 use crate::backend::Backend;
 use crate::error::Error;
-use crate::health::{ArchiveCase, archive_case, pins_gone};
 use crate::name::WorkspaceName;
 use crate::overlap::{both, each};
 use crate::record::{Workspace, WorkspaceState};
@@ -15,19 +14,13 @@ use crate::store::MOST_RECORD_BYTES;
 use crate::workspaces::{Mode, Removal, RemovalPlan, Workspaces};
 
 mod checkout;
-mod earlier;
 mod not_restored;
 mod plan;
 mod reads;
 mod refusal;
 mod submodules;
 
-pub use earlier::EarlierArchive;
-use earlier::{Beside, half_moved};
 pub(crate) use not_restored::{NotRestored, first_few, named, stops_working};
-#[cfg(test)]
-pub(super) use plan::RecordStart;
-pub(super) use plan::record_start;
 pub use plan::{ArchiveOptions, ArchivePlan, ArchivePlanned, Uncommitted};
 use reads::{Read, Reading};
 pub use refusal::{ArchiveRefusal, FileStatus, Unkeepable, Unkept, UnkeptKind};
@@ -35,8 +28,9 @@ pub(super) use submodules::submodule_items;
 
 /// What the records say about an archive of one name.
 enum Subject {
-    /// The workspace to archive, and the archive that has its name.
-    Found(Box<Workspace>, Beside),
+    /// The workspace to archive, and an already-durable `Archived` record for
+    /// that exact workspace when resuming deletion after a crash.
+    Found(Box<Workspace>, Option<Box<Archive>>),
     /// The answer that needs no look at the workspace.
     Done(ArchivePlanned),
 }
@@ -44,8 +38,8 @@ enum Subject {
 /// Returns the refusal of a workspace that `mxv new` did not finish, of
 /// either kind, or of the first checkout of `workspace` that an archive
 /// cannot start on: one that `mxv add` left unfinished, or a clone whose
-/// mirror is gone, unless an earlier run of this archive `resuming` already
-/// retired the clone.
+/// mirror is gone, unless an already-durable `resuming` archive already holds
+/// it and its directory is already deleted.
 fn check_checkouts(workspace: &Workspace, resuming: Option<&Archive>) -> Option<ArchivePlanned> {
     if workspace.state() == WorkspaceState::Creating {
         return Some(ArchivePlanned::Refused(ArchiveRefusal::Creating));
@@ -89,10 +83,7 @@ fn folder_of(path: &Path) -> &str {
 
 impl<B: Backend> Workspaces<B> {
     /// Returns what archiving the workspace `name` would do, or why it
-    /// cannot be archived, and changes nothing but the remote branches that
-    /// a clone holds. In [`Mode::Change`] it first puts back a checkout that
-    /// an earlier run left moved aside, so the classification reads it in
-    /// its place.
+    /// cannot be archived, and changes nothing.
     ///
     /// # Errors
     ///
@@ -117,24 +108,14 @@ impl<B: Backend> Workspaces<B> {
         archives: &Archives,
         name: &WorkspaceName,
         options: ArchiveOptions,
-        mode: Mode,
+        _mode: Mode,
         id: Option<ArchiveId>,
         refresh: bool,
     ) -> Result<ArchivePlanned, Error> {
-        let (workspace, resuming, earlier) = match self.subject(archives, name)? {
-            Subject::Found(workspace, beside) => {
-                let (resuming, earlier) = beside.parts();
-                (*workspace, resuming, earlier)
-            }
+        let (workspace, resuming) = match self.subject(archives, name)? {
+            Subject::Found(workspace, resuming) => (*workspace, resuming.map(|archive| *archive)),
             Subject::Done(planned) => return Ok(planned),
         };
-        let start = match record_start(resuming.as_ref()) {
-            Ok(start) => start,
-            Err(refusal) => return Ok(ArchivePlanned::Refused(refusal)),
-        };
-        if mode == Mode::Change {
-            self.put_back(&workspace)?;
-        }
         if let Some(refused) = check_checkouts(&workspace, resuming.as_ref()) {
             return Ok(refused);
         }
@@ -148,27 +129,33 @@ impl<B: Backend> Workspaces<B> {
             Err(refused) => return Ok(refused),
         };
         let declared = removal.manifest.clone();
-        // The archive record's id comes first, because the pins that an
-        // earlier run made carry it, and then the id that the workspace's
-        // state names, which a run that stopped before it wrote the record
-        // left.
-        let id = id
-            .or_else(|| resuming.as_ref().map(|archive| archive.id.clone()))
-            .or_else(|| workspace.state().archive().cloned());
+        let id = id.or_else(|| resuming.as_ref().map(|archive| archive.id.clone()));
         let id = match id {
             Some(id) => id,
             None => ArchiveId::mint()?,
         };
+        if let Some(existing) = resuming {
+            return Ok(ArchivePlanned::Ready(Box::new(ArchivePlan {
+                removal,
+                options,
+                id: existing.id.clone(),
+                checkouts: existing.checkouts.clone(),
+                lost: existing.lost.clone(),
+                resuming: Some(existing),
+                uncommitted: Vec::new(),
+                disposable: Vec::new(),
+                warnings: Vec::new(),
+                not_restored: BTreeMap::new(),
+            })));
+        }
         let reading = Reading {
             archives,
             removal: &removal,
-            resuming: resuming.as_ref(),
+            resuming: None,
             options,
             id: &id,
             refresh,
         };
-        // The removal plans the disposable directories again once the checkouts
-        // are gone and finds none, so the result takes what this plan measures.
         let (disposable, read) = both(
             || {
                 let mut disposable = self.disk_usage(&workspace)?.disposable;
@@ -227,15 +214,13 @@ impl<B: Backend> Workspaces<B> {
             removal,
             options,
             id,
-            resuming,
-            earlier,
+            resuming: None,
             checkouts,
             lost,
             uncommitted,
             disposable,
             warnings,
             not_restored,
-            start,
         };
         let bytes = plan.predicted_bytes(name)?;
         if bytes > MOST_RECORD_BYTES {
@@ -262,53 +247,40 @@ impl<B: Backend> Workspaces<B> {
             })
     }
 
-    /// Returns what the record of the workspace `name` and its archive say
-    /// about an archive of it. The case of the two records comes from
-    /// `health::archive_case`, which `mxv list` and `mxv repair` read too.
+    /// Returns what the record of the workspace `name` and any existing
+    /// archive say about archiving `name`.
     fn subject(&self, archives: &Archives, name: &WorkspaceName) -> Result<Subject, Error> {
         let refused = |refusal| Ok(Subject::Done(ArchivePlanned::Refused(refusal)));
         let existing = archives.read(name)?;
         let live = self.store.read(name)?;
-        let Some(archive) = existing else {
-            return match live {
-                None => refused(ArchiveRefusal::NotFound),
-                Some(workspace) => Ok(Subject::Found(Box::new(workspace), Beside::Nothing)),
-            };
-        };
-        let all = archives.list()?;
-        let reading = archive_case(&archive, live.as_ref(), &all.archives, |archive| {
-            pins_gone(&self.backend, archive)
-        })?;
-        let boxed = || Box::new(archive.clone());
-        if let Some(refusal) = half_moved(&archive, live.as_ref(), &reading) {
-            return refused(refusal);
-        }
-        match reading.case {
-            ArchiveCase::Finishable => Ok(Subject::Done(ArchivePlanned::Finish(boxed()))),
-            ArchiveCase::WorkspaceRemoved => refused(ArchiveRefusal::WorkspaceRemoved(boxed())),
-            ArchiveCase::PinsGone => refused(ArchiveRefusal::PinsGone(boxed())),
-            ArchiveCase::Renaming(old, dated) => {
-                let other = if old.name == archive.name { dated } else { old };
-                refused(ArchiveRefusal::RenameUnfinished(Box::new(other.clone())))
-            }
-            ArchiveCase::Resumable(workspace) => {
-                let beside = Beside::Resumed(boxed());
-                Ok(Subject::Found(Box::new(workspace.clone()), beside))
-            }
-            ArchiveCase::ArchivedBesideWorkspace(workspace) => {
-                match self.earlier(archives, &archive, workspace, reading.rename)? {
-                    Some(earlier) => Ok(Subject::Found(
-                        Box::new(workspace.clone()),
-                        Beside::Earlier(Box::new(earlier)),
-                    )),
-                    None => refused(ArchiveRefusal::NameTaken(boxed())),
+        match (existing, live) {
+            (None, None) => refused(ArchiveRefusal::NotFound),
+            (None, Some(workspace)) => Ok(Subject::Found(Box::new(workspace), None)),
+            (Some(archive), None) => {
+                if archive.state == ArchiveState::Archived {
+                    Ok(Subject::Done(ArchivePlanned::Unchanged(Box::new(archive))))
+                } else {
+                    // Legacy v1–v3 unfinished archive with no workspace: refuse
+                    // with NameTaken so `mxv remove --archived` can delete it.
+                    refused(ArchiveRefusal::NameTaken(Box::new(archive)))
                 }
             }
-            ArchiveCase::BesideNewerWorkspace | ArchiveCase::RestoreUnfinished => {
-                refused(ArchiveRefusal::NameTaken(boxed()))
-            }
-            ArchiveCase::Archived | ArchiveCase::RestoreStopped => {
-                Ok(Subject::Done(ArchivePlanned::Unchanged(boxed())))
+            (Some(archive), Some(workspace)) => {
+                // If an earlier archive already wrote a durable `Archived`
+                // record for this exact workspace and crashed while deleting
+                // checkouts/workspace record, finish the deletion.
+                let same_id = archive.state == ArchiveState::Archived
+                    && workspace.id.is_some()
+                    && archive.workspace_id == workspace.id;
+                let any_checkout_gone = workspace
+                    .checkouts
+                    .iter()
+                    .any(|checkout| !checkout.path.is_dir());
+                if same_id && any_checkout_gone {
+                    Ok(Subject::Found(Box::new(workspace), Some(Box::new(archive))))
+                } else {
+                    refused(ArchiveRefusal::NameTaken(Box::new(archive)))
+                }
             }
         }
     }

@@ -2,12 +2,11 @@
 
 use std::path::Path;
 
-use crumbkit::{Call, Program, Recovery, Then};
-use multiverse::{Error, OtherFiles, in_quotes};
+use crumbkit::{Call, Program, Recovery};
+use multiverse::{Error, in_quotes};
 
 use super::add::own_address;
 use super::origin::repository_origin_recovery;
-use super::removal::RemoveFlags;
 use super::steps::{Steps, retry_after};
 use crate::command::git_in;
 use crate::question::seen;
@@ -35,20 +34,6 @@ pub(super) fn stashed(path: &Path) -> String {
 /// Returns the repair that moves `path` away, which loses nothing.
 pub(super) fn move_away(path: &Path) -> String {
     format!("move {} to another directory", seen(path))
-}
-
-/// Returns the repair when `found`, which a stopped restore did not make,
-/// is at the directory `path` that it made.
-fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
-    let path = seen(path);
-    retry_after(match found {
-        OtherFiles::Link => {
-            format!("move the symbolic link {path} away, which the stopped restore did not make")
-        }
-        OtherFiles::Entries(_) => format!(
-            "move the entries that this error lists away from {path}, because the stopped restore did not make them"
-        ),
-    })
 }
 
 /// Returns `git ls-remote` with `options`, the origin and `last`, which
@@ -105,31 +90,6 @@ fn record_steps(repair: String, path: &Path) -> Steps {
         "{}, which makes mxv forget that workspace",
         move_away(path)
     )))
-}
-
-/// Returns the next steps of the workspace `name` without a stable id
-/// beside an archive record, which is `readable` or not. `mxv remove` asks
-/// before it deletes, so a person runs it.
-fn archive_unfinished(name: &str, readable: bool) -> Steps {
-    let first = if readable {
-        Call::new(&["archive"]).value("workspace", name)
-    } else {
-        Call::new(&["list"]).flag("archived")
-    };
-    Steps::from(Recovery::Run(first))
-        .or(RemoveFlags::default().person(name, "check that you need nothing in the workspace"))
-}
-
-/// Returns the next steps of a repair of `name` when each dated name that it
-/// can give the older archive is taken, up to `last`. Only a removal frees
-/// one, so a person decides which.
-fn names_taken(name: &str, last: &str) -> Steps {
-    Steps::from(Recovery::Run(Call::new(&["list"]).flag("archived").flag("all"))).or(Recovery::after(
-        format!(
-            "remove a workspace or an archive that holds a dated name of {name}, such as {last}, once you need nothing in it, because the command finishes the older archive under that name"
-        ),
-        Then::Terminal(Call::new(&["repair"]).value("name", name)),
-    ))
 }
 
 /// Returns the next steps when no template can be chosen for a new
@@ -256,16 +216,11 @@ pub(super) fn library_steps(error: &Error) -> Steps {
             "read {}, copy it to a file of your own outside every git repository and outside the workspaces' root, such as a template in the config directory's `mxv/templates`, and pass that file to `--manifest`",
             seen(path)
         )),
-        Error::DatedNamesTaken { name, last } => return names_taken(name.as_str(), last),
-        Error::StoppedRestoreHoldsOtherFiles { path, found, .. } => other_files(path, found),
         // The error names no workspace, and the caller may stand outside
         // it, where a bare `mxv status` is refused.
         Error::Phase { .. } => {
             return Steps::from(retry_after("read phase's message and fix what it names"))
                 .or(Recovery::Run(Call::new(&["status"]).arg("workspace")));
-        }
-        Error::ArchiveUnfinished { name, readable } => {
-            return archive_unfinished(name.as_str(), *readable);
         }
         Error::TransitionRefused { .. }
         | Error::WrongLock { .. }

@@ -7,14 +7,13 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Code, Failure, Field, Recovery};
 use multiverse::health::same_workspace;
 use multiverse::{
-    Archive, ArchiveRecords, ArchiveState, Archives, Error, Leftovers, RemovalStep,
-    UnfinishedRemoval, Workspace, path_is_free,
+    Archive, ArchiveState, Archives, Error, Leftovers, RemovalStep, UnfinishedRemoval, Workspace,
+    path_is_free,
 };
 
 #[cfg(test)]
 use super::add::DRY_RUN;
 use super::shown;
-use crate::archive::failure::Finisher;
 use crate::question::seen;
 
 mod steps;
@@ -25,44 +24,12 @@ pub(crate) mod tests;
 /// and then failed, so what its message names remains.
 pub(crate) const REMOVE_UNFINISHED: Code = Code::from_spelling("mxv::remove::unfinished");
 
-/// An archive of the workspace's name that stopped partway, so that
-/// `mxv repair --orphans` leaves out something that the removal left. It
-/// leaves out the run files of a name whose archive has not finished, and
-/// the service data of an id that any archive record holds,
-/// one that a repair moved aside included.
-#[derive(Clone, Copy, Debug)]
-struct StoppedArchive {
-    /// The command that finishes the archive, or moves it aside, now that no
-    /// workspace has its name.
-    finisher: Finisher,
-    /// Whether the archive is of the removed workspace, so its record holds
-    /// the workspace's stable id, and not of an older one of the name.
-    same: bool,
-}
-
-impl StoppedArchive {
-    /// Returns how `archive` holds back what remains of `workspace`, or
-    /// `None` when it is an older workspace's and no run files remain.
-    fn holding(
-        archive: &Archive,
-        archives: &ArchiveRecords,
-        workspace: &Workspace,
-        left: &Leftovers,
-    ) -> Option<Self> {
-        let same = same_workspace(archive, workspace);
-        (same || left.run_files.is_some()).then(|| Self {
-            finisher: Finisher::without_workspace(archives, &workspace.name),
-            same,
-        })
-    }
-}
-
 /// An archive of the workspace's name that keeps `mxv repair --orphans`
 /// from something that the removal left.
 #[derive(Clone, Copy, Debug)]
 enum HoldingArchive {
-    /// The archive stopped partway.
-    Stopped(StoppedArchive),
+    /// A legacy archive stopped partway in an earlier version of mxv.
+    Stopped,
     /// The archive finished, and its record holds the workspace's stable
     /// id, as a restore that stopped before it deleted the archive leaves
     /// it. `mxv remove --archived` deletes it.
@@ -78,14 +45,10 @@ impl HoldingArchive {
     /// `None` when `mxv repair --orphans` deletes all of it. A finished
     /// archive holds only what that repair finds by the stable id, so it
     /// does not hold the directory of the run files.
-    fn holding(
-        archive: &Archive,
-        archives: &ArchiveRecords,
-        workspace: &Workspace,
-        left: &Leftovers,
-    ) -> Option<Self> {
+    fn holding(archive: &Archive, workspace: &Workspace, left: &Leftovers) -> Option<Self> {
         if archive.state != ArchiveState::Archived {
-            return StoppedArchive::holding(archive, archives, workspace, left).map(Self::Stopped);
+            let same = same_workspace(archive, workspace);
+            return (same || left.run_files.is_some()).then_some(Self::Stopped);
         }
         let same_id = workspace.id.is_some() && workspace.id == archive.workspace_id;
         let by_id = !left.phase.is_empty() || left.services.is_some();
@@ -124,7 +87,7 @@ impl RemoveUnfinished {
                 .archives
                 .iter()
                 .find(|archive| archive.name == workspace.name)?;
-            let holding = HoldingArchive::holding(archive, &records, workspace, &unfinished.left)?;
+            let holding = HoldingArchive::holding(archive, workspace, &unfinished.left)?;
             Some((holding, archive.path.clone()))
         });
         Self {
@@ -147,21 +110,14 @@ impl RemoveUnfinished {
     fn archive_message(&self, archive: HoldingArchive, directory: &Path) -> String {
         let name = &self.name;
         let (state, order) = match archive {
-            HoldingArchive::Stopped(StoppedArchive {
-                finisher: Finisher::Repair | Finisher::Abandon,
-                ..
-            }) => (
-                "stopped partway, a repair moves it aside or finishes it",
-                ". To delete what remains, take each next step in order",
-            ),
-            HoldingArchive::Stopped(_) => (
+            HoldingArchive::Stopped => (
                 "stopped partway",
                 ". To delete what remains, take each next step in order",
             ),
             HoldingArchive::Finished { .. } => ("also remains", ""),
         };
         format!(
-            "An archive of {name} {state}, and a repair of what no record names skips what it holds. The removal of that archive and a restore of {name} can also delete the workspace's directory {}, so first move the files that you want to keep out of it{order}",
+            "An archive of {name} {state}, and a repair of what no record names skips what it holds. Move any files that you want to keep out of {}{order}",
             seen(directory)
         )
     }

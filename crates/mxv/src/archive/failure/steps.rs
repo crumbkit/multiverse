@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use crumbkit::{Call, Recovery, Then};
 use multiverse::in_quotes;
 
-use super::{ArchiveFailure, Finisher, Given, Holder};
+use super::{ArchiveFailure, Given, NameHolder};
 use crate::caller::expiry_goes;
 use crate::failures::steps::{Steps, retry_after};
 use crate::question::seen;
@@ -68,33 +68,10 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
             given,
             ..
         } => unusable(name, folder, repairs, *given),
-        ArchiveFailure::Unfinished {
-            name,
-            finisher,
-            lost,
-        }
-        | ArchiveFailure::RestoreUnfinished {
-            name,
-            finisher,
-            lost,
-        } => match finisher {
-            Finisher::Archive => {
-                Recovery::Run(Call::new(&["archive"]).value("workspace", name)).into()
-            }
-            Finisher::Repair => repaired(name, lost).into(),
-            Finisher::Abandon => abandoned(name),
-        },
-        ArchiveFailure::PinsGone { name, lost, given } => {
-            if lost.is_empty() {
-                return Recovery::Run(repair(name)).into();
-            }
-            again(put_back(lost), *given, &archive(name)).or(after(
-                "when it is gone for good, give the archive up, because the command moves it aside and no restore brings it back",
-                repair(name),
-            ))
-        }
-        ArchiveFailure::WorkspaceRemoved { name }
-        | ArchiveFailure::RenameUnfinished { name, .. } => Recovery::Run(repair(name)).into(),
+        ArchiveFailure::RestoreUnfinished { name } => Steps::from(Recovery::Run(
+            Given::default().checking().call(&removal(name)),
+        ))
+        .or(delete_archive(name)),
         ArchiveFailure::RecordTooLarge {
             name,
             largest,
@@ -154,11 +131,6 @@ const fn removal(name: &str) -> [&str; 3] {
 /// Returns the step that makes `repair` and then runs `call`.
 fn after(repair: impl Into<String>, call: Call) -> Recovery {
     Recovery::after(repair, Then::Run(call))
-}
-
-/// Returns `mxv repair` of the records of `name`.
-fn repair(name: &str) -> Call {
-    Call::new(&["repair"]).value("name", name)
 }
 
 /// Returns the steps that make `repair` and then run the refused command,
@@ -234,57 +206,15 @@ fn finish_restore(name: &str, gone: Option<&PathBuf>) -> Steps {
     ))
 }
 
-/// Returns the repair that puts `lost`, the repositories and mirrors that
-/// held pins, back.
-pub(crate) fn put_back(lost: &[PathBuf]) -> String {
-    let lost: Vec<String> = lost.iter().map(|path| seen(path)).collect();
-    format!(
-        "put {} back, because the pins of the archive's commits were there",
-        lost.join(" and ")
-    )
-}
-
-/// Returns the steps that abandon the archive `name`, which stopped before it
-/// deleted a checkout. The archive can hold the only copy of work that the
-/// workspace has lost since, so a person abandons it.
-pub(crate) fn abandoned(name: &str) -> Steps {
-    let check = Call::typed(vec![
-        "repair".to_owned(),
-        name.to_owned(),
-        "--dry-run".to_owned(),
-    ]);
-    Steps::from(Recovery::Run(check)).or(Recovery::after(
-        "check that the workspace holds every commit and file that you need, because the command deletes the archive's record, its pins, which keep commits and uncommitted work, and its copies of ignored files, and leaves the workspace as it stands",
-        Then::Terminal(repair(name)),
-    ))
-}
-
-/// Returns the repair of the unfinished archive `name`, after `lost`, which
-/// held its pins, is back.
-pub(crate) fn repaired(name: &str, lost: &[PathBuf]) -> Recovery {
-    if lost.is_empty() {
-        return Recovery::Run(repair(name));
-    }
-    after(
-        format!(
-            "{}; without them, the command moves the archive aside, and no restore brings it back",
-            put_back(lost)
-        ),
-        repair(name),
-    )
-}
-
 /// Returns the steps of an archive of the workspace `name`, whose name
 /// `holder` holds.
-fn name_taken(name: &str, holder: &Holder) -> Steps {
+fn name_taken(name: &str, holder: &NameHolder) -> Steps {
     match holder {
-        Holder::Older => Steps::from(Recovery::Run(
+        NameHolder::Older => Steps::from(Recovery::Run(
             Given::default().checking().call(&removal(name)),
         ))
         .or(delete_archive(name)),
-        Holder::Rebuilt => finish_restore(name, None),
-        Holder::Partly(gone) => finish_restore(name, Some(gone)),
-        Holder::Retired(lost) => repaired(name, lost).into(),
-        Holder::Retiring => Recovery::Run(repair(name)).into(),
+        NameHolder::Rebuilt => finish_restore(name, None),
+        NameHolder::Partly(gone) => finish_restore(name, Some(gone)),
     }
 }

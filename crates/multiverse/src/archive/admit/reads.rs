@@ -3,12 +3,7 @@
 //! The reads change nothing in the checkout, in its repository or in its
 //! mirror, so those that do not need each other's answers overlap, and
 //! [`Workspaces::admit`] reads several checkouts at the same time. Each plan
-//! reads everything afresh. The reads of one plan end at different moments, so
-//! a plan alone can miss a change that is made while it reads, such as a commit
-//! on a detached `HEAD` once [`Workspaces::kept`] has ended. The snapshot of the
-//! checkout after its move therefore reads again each kind of work that a plan
-//! keeps, and the archive compares it with a snapshot that it took before the
-//! last plan began. A new kind of work that a plan keeps belongs in both.
+//! reads everything afresh.
 
 use super::{
     ArchiveOptions, ArchivePlanned, FileStatus, NotRestored, Uncommitted, Unkeepable, UnkeptKind,

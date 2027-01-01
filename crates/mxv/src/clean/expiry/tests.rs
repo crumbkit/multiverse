@@ -119,8 +119,7 @@ fn the_question_writes_whole_days_out_and_other_lengths_in_the_form_of_retain() 
 /// is added, until this list holds it.
 fn every_held(count: usize) -> Vec<Held> {
     let _ = |held: Held| match held {
-        Held::StoppedRestore
-        | Held::Commits(_)
+        Held::Commits(_)
         | Held::PushedCommits(_)
         | Held::UncommittedWork
         | Held::Stashes(_)
@@ -130,7 +129,6 @@ fn every_held(count: usize) -> Vec<Held> {
         | Held::WorkspaceManifest => (),
     };
     vec![
-        Held::StoppedRestore,
         Held::Commits(count),
         Held::PushedCommits(count),
         Held::UncommittedWork,
@@ -146,7 +144,6 @@ fn every_held(count: usize) -> Vec<Held> {
 fn every_reason() -> Vec<Unexpired> {
     let _ = |why: &Unexpired| match why {
         Unexpired::Holds(_)
-        | Unexpired::HalfMoved(_)
         | Unexpired::UsedByWorkspace(_)
         | Unexpired::UsedByArchive(_)
         | Unexpired::Unreadable { .. } => (),
@@ -158,8 +155,7 @@ fn every_reason() -> Vec<Unexpired> {
         .map(|held| Unexpired::Holds(vec![held]))
         .collect();
     all.extend([
-        Unexpired::Holds(every_held(2).split_off(1)),
-        Unexpired::HalfMoved(other()),
+        Unexpired::Holds(every_held(2)),
         Unexpired::UsedByWorkspace(other()),
         Unexpired::UsedByArchive(other()),
         Unexpired::Unreadable {

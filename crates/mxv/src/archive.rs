@@ -15,7 +15,6 @@ use crate::failures::MxvFailure;
 
 mod asking;
 mod delete;
-mod earlier;
 pub(crate) mod failure;
 mod listing;
 mod options;
@@ -25,22 +24,18 @@ mod restore;
 mod restore_result;
 mod result;
 mod run;
-mod stopped;
 #[cfg(test)]
 pub(crate) mod tests;
 mod text;
 
 pub(crate) use asking::can_archive_unasked;
 pub(crate) use delete::Deletion;
-pub(crate) use earlier::moved;
 pub(crate) use failure::ArchiveFailure;
 pub use failure::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
-    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
-    ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
-    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, RESTORE_COMMIT_MISSING,
-    RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
-    RESTORE_UNFINISHED,
+    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_RECORD_TOO_LARGE,
+    ARCHIVE_SOURCE_CHANGED, ARCHIVE_UNKEEPABLE, RESTORE_COMMIT_MISSING, RESTORE_LEGACY_FILES,
+    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_UNFINISHED,
 };
 pub(crate) use listing::{list, row};
 pub(crate) use options::options;
@@ -55,7 +50,7 @@ pub(crate) use run::{Ended, archive, archive_while_merged};
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
     "mxv",
     "archive",
-    3,
+    4,
     "What the archive kept and where each checkout's commit is pinned, or what it would do on a dry run.",
 );
 
@@ -63,7 +58,7 @@ pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
 pub(crate) const RESTORE: Document<Prose<RestoreResult>> = Document::new(
     "mxv",
     "restore",
-    2,
+    3,
     "The workspace that the restore rebuilt and each port that changed, or what it would do on a dry run.",
 );
 

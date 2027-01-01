@@ -2,13 +2,11 @@
 
 use std::path::Path;
 
-use crumbkit::help::quote;
 use crumbkit::{Call, Recovery, Then};
 use multiverse::{RepoUrlError, in_quotes};
 
 use super::super::{ArchiveFailure, Given, Occupant, PinHolder};
 use super::{after, after_a_look, again, delete_archive, finish_restore, goes, restore, steps};
-use crate::command::git_in;
 use crate::failures::removal::REMOVED_TOO;
 use crate::failures::steps::Steps;
 use crate::question::seen;
@@ -96,10 +94,6 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
         | ArchiveFailure::Unkeepable { .. }
         | ArchiveFailure::InUse { .. }
         | ArchiveFailure::Unusable { .. }
-        | ArchiveFailure::Unfinished { .. }
-        | ArchiveFailure::PinsGone { .. }
-        | ArchiveFailure::WorkspaceRemoved { .. }
-        | ArchiveFailure::RenameUnfinished { .. }
         | ArchiveFailure::RecordTooLarge { .. }
         | ArchiveFailure::Changed { .. }
         | ArchiveFailure::ExpiryChanged { .. }
@@ -128,17 +122,8 @@ fn remove_workspace(name: &str) -> Recovery {
 }
 
 /// Returns the repair that brings `commit`, which `holder` held, back.
-fn commit_back(holder: &PinHolder, commit: &str) -> String {
+fn commit_back(holder: &PinHolder, _commit: &str) -> String {
     match holder {
-        PinHolder::Repository(repository) => format!(
-            "bring the commit back from a repository that still holds it with {}",
-            git_in(
-                repository,
-                &[&"fetch"],
-                &format!("<REPOSITORY> {}", quote(commit)),
-                "fetch"
-            )
-        ),
         PinHolder::Mirror(mirror) => format!(
             "put the mirror {} back as it was, with every reference that it held",
             seen(mirror)

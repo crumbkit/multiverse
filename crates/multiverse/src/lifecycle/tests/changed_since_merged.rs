@@ -103,21 +103,3 @@ fn a_workspace_with_another_id_or_other_checkouts_has_changed() {
     fewer.checkouts.clear();
     assert!(changed(&fewer));
 }
-
-#[test]
-fn a_change_before_the_lock_leaves_an_earlier_archive_under_the_name() {
-    let setup = fresh();
-    let earlier = setup.reused();
-    let workspace = setup.workspaces.store.read(&name()).unwrap().unwrap();
-    let tips = setup.workspaces.merge_tips(&workspace).unwrap();
-    write(workspace.checkouts[0].path.join("late.md"), "late");
-    let plan = setup.archive_plan();
-    assert!(plan.earlier.is_some());
-    let asked = VolumesAsked::default().while_merged(tips);
-
-    let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
-
-    assert!(change_of(&outcome).contains("uncommitted"), "{outcome:?}");
-    assert_eq!(setup.archive_record().unwrap().id, earlier.id);
-    assert_eq!(setup.archives.list().unwrap().archives.len(), 1);
-}

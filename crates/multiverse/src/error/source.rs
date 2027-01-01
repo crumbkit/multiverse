@@ -27,15 +27,12 @@ impl std::error::Error for Error {
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
             | Self::WrongLock { .. }
-            | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
             | Self::ProcessTable { .. }
             | Self::UnsupportedOs { .. }
             | Self::Busy { .. }
             | Self::GrantsBusy { .. }
             | Self::KeychainRefused { .. }
-            | Self::DatedNamesTaken { .. }
-            | Self::StoppedRestoreHoldsOtherFiles { .. }
             | Self::MirrorBusy { .. }
             | Self::MirrorFetchFailed { .. }
             | Self::SshRefused { .. }

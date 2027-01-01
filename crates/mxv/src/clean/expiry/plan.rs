@@ -120,7 +120,7 @@ impl Expiry {
         let lifecycle = self.lifecycle();
         // Only a stopped restore leaves something else to delete, and an
         // archive with one stays.
-        let deletion = Deletion::plan(environment, &self.workspaces, &lifecycle, archive);
+        let deletion = Deletion::plan(environment, &lifecycle, archive);
         match deletion {
             Ok(deletion) => Planned::Delete(Box::new(Due {
                 archive: archive.clone(),
@@ -133,11 +133,11 @@ impl Expiry {
     }
 
     /// Returns each record that is no finished archive: one that cannot be
-    /// read, and one whose archive stopped partway.
+    /// read, and one whose archive stopped partway (legacy `Retiring`/`Retired`).
     fn unfinished(&self) -> Vec<Unfinished<'_>> {
         let records = &self.records;
         let broken = health::classify(&Git, &records.workspaces, &records.archives).archives;
-        broken
+        let mut found: Vec<Unfinished<'_>> = broken
             .into_iter()
             .filter_map(|broken| {
                 let why = words::broken(&text_of_problem(&broken.problem, &broken.name));
@@ -155,6 +155,18 @@ impl Expiry {
                     why,
                 })
             })
-            .collect()
+            .collect();
+        for archive in &records.archives.archives {
+            if archive.state != ArchiveState::Archived
+                && !found.iter().any(|item| item.name == archive.name.as_str())
+            {
+                found.push(Unfinished {
+                    name: archive.name.to_string(),
+                    archive: Some(archive),
+                    why: words::broken("the archive stopped before it finished"),
+                });
+            }
+        }
+        found
     }
 }

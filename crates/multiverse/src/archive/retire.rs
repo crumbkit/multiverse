@@ -1,59 +1,39 @@
-//! Carrying out an archive in its fixed order: writing the record,
-//! committing the uncommitted work, pinning what the archive keeps, copying
-//! the workspace manifest, and retiring each checkout.
+//! Carrying out an archive in a single fail-safe order: commit uncommitted
+//! work via a temporary index, pin every ref into each mirror and verify each
+//! pin resolves, copy workspace `mxv.toml`, write `archive.json` atomically,
+//! and only then delete the checkouts, workspace directory (when empty), and
+//! workspace record.
 
 use std::path::Path;
 
 use crate::archive::admit::{ArchivePlan, ArchivePlanned, ArchiveRefusal};
 use crate::archive::record::manifest;
-use crate::archive::{ARCHIVE_VERSION, Archive, ArchiveState, ArchivedCheckout, Archives, KeptWip};
+use crate::archive::{Archive, ArchivedCheckout, Archives, KeptWip};
 use crate::backend::Backend;
 use crate::disk::DisposablePath;
 use crate::error::Error;
 use crate::printable::in_quotes;
-use crate::record::WorkspaceState;
-use crate::workspaces::{
-    BranchFate, CheckoutRemoval, Fate, Mode, Removal, RemovalOutcome, Workspaces,
-};
+use crate::workspaces::{BranchFate, CheckoutRemoval, Fate, Mode, Removal, Workspaces};
 
 mod checkout;
-mod snapshot;
-
-use checkout::Retiring;
 
 /// The outcome of [`Workspaces::archive`].
 #[derive(Debug)]
 pub enum ArchiveOutcome {
-    /// The workspace is gone, and the record says
-    /// [`ArchiveState::Retired`] until [`Lifecycle::archive`](crate::Lifecycle::archive)
-    /// or `mxv archive -w` marks it archived.
+    /// The pins and `archive.json` are durable and the workspace is deleted.
     Retired {
-        /// The record.
+        /// The durable `Archived` record.
         archive: Box<Archive>,
         /// What the removal of the workspace did.
         removal: Box<Removal>,
         /// Each disposable directory that the archive deleted, with its
-        /// size measured before the checkouts moved.
+        /// size measured before deletion.
         disposable: Vec<DisposablePath>,
-        /// Each entry that appeared at the top level of a disposable
-        /// directory after the measurement and that the archive deleted
-        /// with the directory, with the checkout's folder in front, such as
-        /// `app: target/late.o`.
+        /// Unused (retained as empty for schema compatibility).
         late: Vec<String>,
     },
-    /// The archive stopped, and the workspace's remaining checkouts are in
-    /// their places.
+    /// The archive stopped before deleting anything.
     Refused(ArchiveRefusal),
-}
-
-/// Returns the refusal of `plan` when an earlier archive still holds the
-/// name, because the record of this one would replace it.
-/// [`Lifecycle::archive`](crate::Lifecycle::archive) moves that archive and
-/// takes it out of the plan first.
-fn overwrites(plan: &ArchivePlan) -> Option<ArchiveOutcome> {
-    let earlier = plan.earlier.as_ref()?;
-    let refusal = ArchiveRefusal::NameTaken(Box::new(earlier.archive.clone()));
-    Some(ArchiveOutcome::Refused(refusal))
 }
 
 /// Returns each checkout that `plan` retires, with its entry in `archive`,
@@ -74,26 +54,21 @@ impl<B: Backend> Workspaces<B> {
     /// and the caller confirmed. The caller holds the workspace's lock and
     /// has stopped its processes.
     ///
+    /// Failsafe invariant: nothing in the live workspace is deleted until
+    /// every checkout's WIP commit (if dirty) and mirror pins are verified
+    /// and `archive.json` is durably written.
+    ///
     /// # Errors
     ///
     /// Returns the failures of the backend's commands and of the writes.
-    /// The record stays, so the same command finishes the archive.
     pub fn archive(
         &self,
         archives: &Archives,
         confirmed: ArchivePlan,
     ) -> Result<ArchiveOutcome, Error> {
         let name = confirmed.removal.workspace.name.clone();
-        if let Some(refused) = overwrites(&confirmed) {
-            return Ok(refused);
-        }
-        let index = archives.wip_index(&name)?;
-        // What counts is what the checkouts hold from here on: anything that
-        // appears later, even between the pin and the rename, refuses.
-        let admitted = self.baselines(&confirmed, &index)?;
-        // The workspace may have changed while the caller confirmed, and
-        // the processes that the caller stopped may have written files, so
-        // what counts is what is there now.
+        // Re-plan under the lock after processes have stopped so we capture
+        // the exact current state.
         let mut plan = match self.admit(
             archives,
             &name,
@@ -102,12 +77,9 @@ impl<B: Backend> Workspaces<B> {
             Some(confirmed.id.clone()),
             false,
         )? {
-            ArchivePlanned::Ready(plan) => match overwrites(&plan) {
-                Some(refused) => return Ok(refused),
-                None => *plan,
-            },
+            ArchivePlanned::Ready(plan) => *plan,
             ArchivePlanned::Refused(refusal) => return Ok(ArchiveOutcome::Refused(refusal)),
-            ArchivePlanned::Finish(_) | ArchivePlanned::Unchanged(_) => {
+            ArchivePlanned::Unchanged(_) => {
                 return Ok(ArchiveOutcome::Refused(ArchiveRefusal::NotFound));
             }
         };
@@ -120,97 +92,42 @@ impl<B: Backend> Workspaces<B> {
                 )],
             }));
         }
-        let retiring = || {
-            plan.removal
-                .checkouts
-                .iter()
-                .zip(&plan.checkouts)
-                .filter(|(planned, _)| planned.directory == Fate::Removed)
-        };
-        for (_, archived) in retiring() {
-            let baseline = admitted
-                .get(&archived.folder)
-                .and_then(|snapshot| snapshot.head.commit.as_deref());
-            if baseline != Some(archived.commit.as_str()) {
-                return Ok(ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
-                    folder: archived.folder.clone(),
-                    differences: vec![format!(
-                        "HEAD moved from {baseline:?} to {} while mxv admitted it",
-                        archived.commit
-                    )],
-                }));
-            }
+        // If resuming a crash that happened during workspace deletion after
+        // `archive.json` was already written, skip pinning and finish removal.
+        if let Some(existing) = plan.resuming.take() {
+            return self.finish_removal(existing, plan.removal, plan.disposable);
         }
-        // The workspace's state names the archive before the archive
-        // record exists, so a workspace removed after this point leaves a
-        // record that says the removal came before every checkout retired.
-        // A record that an earlier run wrote under another id than the
-        // state names wins, because its pins carry its id.
+        let index = archives.wip_index(&name)?;
+        // Ensure a legacy workspace without a stable id gets one before
+        // `archive.json` is written.
         let workspace = &mut plan.removal.workspace;
-        let names_other = workspace
-            .state()
-            .archive()
-            .is_some_and(|archive| *archive != plan.id);
-        if plan.resuming.is_some() && names_other {
-            self.store.repoint(workspace, &plan.id)?;
+        if workspace.id.is_none() {
+            self.store.ensure_id(workspace)?;
         }
-        self.store
-            .advance(workspace, WorkspaceState::retiring(plan.id.clone()))?;
-        (self.checkpoint)("state")?;
-        // The record comes before the pins, so a run that stops between
-        // them leaves the archive's id, and the next run writes the same
-        // pins again instead of leaving these behind under an id nothing
-        // names. The record takes the stable id that the move to retiring
-        // gave a workspace without one.
         let mut archive = plan.record(&name);
-        archives.write(&archive)?;
-        (self.checkpoint)("record")?;
         self.commit_wip(&plan, &mut archive, &index)?;
-        archives.write(&archive)?;
         (self.checkpoint)("wip")?;
         for (planned, archived) in retiring_in(&plan, &archive) {
             self.pin(planned, archived)?;
         }
-        (self.checkpoint)("pins")?;
-        let had_workspace_dir = plan.removal.workspace.path.exists();
-        if had_workspace_dir {
-            manifest::copy_in(archives, &mut archive, &plan.removal.workspace)?;
-        }
-        archives.write(&archive)?;
-        (self.checkpoint)("root")?;
-        let mut late = Vec::new();
-        for (planned, archived) in retiring_in(&plan, &archive) {
-            let folder = planned.checkout.name.as_str();
-            let Some(admitted) = admitted.get(folder) else {
-                continue;
-            };
-            let retired = self.retire(
-                &plan.removal,
-                planned,
-                archived,
-                admitted,
-                Retiring {
-                    left_out: plan.left_out(folder),
-                    archives,
-                    not_restored: confirmed.not_restored.get(folder),
-                },
-                &index,
-            )?;
-            match retired {
-                Ok(found) => late.extend(found),
-                Err(refusal) => return Ok(ArchiveOutcome::Refused(refusal)),
+        let persist = (|| -> Result<(), Error> {
+            (self.checkpoint)("pins")?;
+            for (_, archived) in retiring_in(&plan, &archive) {
+                self.verify_pins(archived)?;
             }
+            manifest::copy_in(archives, &mut archive, &plan.removal.workspace)?;
+            (self.checkpoint)("root")?;
+            archives.write(&archive)?;
+            Ok(())
+        })();
+        if let Err(error) = persist {
+            // Best-effort cleanup of pins written before `archive.json` became
+            // durable so failed runs leave no orphan pins in mirrors.
+            let _ = self.delete_pins(&archive);
+            return Err(error);
         }
-        if had_workspace_dir && manifest::changed(&archive, &plan.removal.workspace)? {
-            return Ok(ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
-                folder: name.to_string(),
-                differences: vec![
-                    "the workspace manifest changed after the archive copied it".to_owned(),
-                ],
-            }));
-        }
-        (self.checkpoint)("delete")?;
-        self.finish_removal(archives, archive, plan.removal, plan.disposable, late)
+        (self.checkpoint)("archived")?;
+        self.finish_removal(archive, plan.removal, plan.disposable)
     }
 
     /// Writes the commits of the uncommitted work of each checkout that
@@ -250,66 +167,26 @@ impl<B: Backend> Workspaces<B> {
         Ok(())
     }
 
-    /// Marks `archive` retired, now that every checkout is retired and the
-    /// extra files are deleted, removes the workspace, and names in the
-    /// outcome the disposable directories `disposable` that went with the
-    /// checkouts and the entries `late` that appeared in them after they
-    /// were measured. The record says retired before the workspace record
-    /// goes, so an archive without its workspace is finished only when it
-    /// retired every checkout.
+    /// Deletes the workspace's checkouts, managed files, empty workspace
+    /// directory (preserving extra root files), and live workspace record
+    /// after `archive` is durable on disk.
     fn finish_removal(
         &self,
-        archives: &Archives,
-        mut archive: Archive,
+        archive: Archive,
         mut removal: Removal,
         disposable: Vec<DisposablePath>,
-        late: Vec<String>,
     ) -> Result<ArchiveOutcome, Error> {
-        let name = archive.name.clone();
-        archive.state = ArchiveState::Retired;
-        archives.write(&archive)?;
-        (self.checkpoint)("retired")?;
         for planned in &mut removal.checkouts {
-            // A worktree's branch stays in its repository, and the pin
-            // keeps a commit that a later change of the branch abandons.
             planned.branch = BranchFate::KeptUnmerged { commits: None };
             planned.tip = None;
         }
-        match self.remove(removal)? {
-            RemovalOutcome::Done(removal) => {
-                (self.checkpoint)("removed")?;
-                Ok(ArchiveOutcome::Retired {
-                    archive: Box::new(archive),
-                    removal: Box::new(removal),
-                    disposable,
-                    late,
-                })
-            }
-            RemovalOutcome::Changed(_) => {
-                Ok(ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
-                    folder: name.to_string(),
-                    differences: vec!["the workspace changed while mxv removed it".to_owned()],
-                }))
-            }
-        }
-    }
-
-    /// Marks `archive`, whose workspace is gone, as finished. Only the
-    /// library calls it, with the archive of an [`ArchivePlanned::Finish`],
-    /// of an [`ArchiveOutcome::Retired`] or of a repaired rename, because an
-    /// archive that does not count as retired
-    /// ([`Archive::counts_as_retired`]) must never be finished.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Unwritable`] when the record cannot be written.
-    pub(crate) fn finish_archive(
-        &self,
-        archives: &Archives,
-        archive: &mut Archive,
-    ) -> Result<(), Error> {
-        archive.state = ArchiveState::Archived;
-        archive.version = ARCHIVE_VERSION;
-        archives.write(archive)
+        let removal = self.delete_planned(removal)?;
+        (self.checkpoint)("removed")?;
+        Ok(ArchiveOutcome::Retired {
+            archive: Box::new(archive),
+            removal: Box::new(removal),
+            disposable,
+            late: Vec::new(),
+        })
     }
 }

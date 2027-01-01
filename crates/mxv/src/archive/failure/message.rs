@@ -4,7 +4,7 @@ use std::fmt;
 
 use multiverse::{FileStatus, MirrorLoss, RepoUrlError, Unkept, UnkeptKind, in_quotes, printable};
 
-use super::{ArchiveFailure, Finisher, Holder, Occupant, remedy};
+use super::{ArchiveFailure, NameHolder, Occupant, remedy};
 use crate::question::seen;
 
 /// Writes the message of [`ArchiveFailure::RestoreMirrorMissing`] for the
@@ -64,20 +64,18 @@ fn fmt_unkeepable(
 
 /// Writes the message of [`ArchiveFailure::NameTaken`] for the name `name`,
 /// which the archive that `holder` describes holds.
-fn fmt_name_taken(formatter: &mut fmt::Formatter<'_>, name: &str, holder: &Holder) -> fmt::Result {
+fn fmt_name_taken(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    holder: &NameHolder,
+) -> fmt::Result {
     let whose = match holder {
-        Holder::Older => "it is of an older workspace",
-        Holder::Rebuilt => {
+        NameHolder::Older => "it is of an older workspace",
+        NameHolder::Rebuilt => {
             "a restore rebuilt the workspace from it and stopped before it deleted it"
         }
-        Holder::Partly(_) => {
+        NameHolder::Partly(_) => {
             "a restore rebuilt the workspace from it, and part of the workspace is gone since, so the archive may hold the only copies of its files"
-        }
-        Holder::Retired(_) => {
-            "it is of an older workspace and has not finished; a repair finishes it under a dated name, or moves it aside when one of its pins is gone"
-        }
-        Holder::Retiring => {
-            "it is of an older workspace and stopped before it retired every checkout; a repair moves it aside"
         }
     };
     write!(
@@ -159,30 +157,9 @@ impl fmt::Display for ArchiveFailure {
                     printable(reason)
                 )
             }
-            Self::Unfinished { name, finisher, .. }
-            | Self::RestoreUnfinished { name, finisher, .. } => {
-                write!(formatter, "the archive of {name} stopped partway")?;
-                match finisher {
-                    Finisher::Archive => Ok(()),
-                    Finisher::Repair => formatter.write_str(
-                        "; a repair finishes it, or moves it aside and deletes nothing",
-                    ),
-                    Finisher::Abandon => formatter.write_str(
-                        " before it deleted a checkout; a repair abandons it, which deletes its record, its pins and its copies of ignored files, and leaves the workspace as it stands",
-                    ),
-                }
-            }
-            Self::RenameUnfinished { name, other } => write!(
+            Self::RestoreUnfinished { name } => write!(
                 formatter,
-                "mxv stopped while it moved the archive {name} to its dated name, so the record {other} holds the same archive and its files are split between the two; a repair finishes the move and then the archive"
-            ),
-            Self::PinsGone { name, .. } => write!(
-                formatter,
-                "the archive of {name} stopped partway, and the pins that keep its commits are gone, so mxv cannot finish it; a repair moves it aside and deletes nothing, and no restore then brings it back"
-            ),
-            Self::WorkspaceRemoved { name } => write!(
-                formatter,
-                "the archive of {name} stopped before it finished, and its workspace was removed, so mxv cannot finish it; a repair moves it aside and deletes nothing, and no restore then brings it back"
+                "the archive of {name} stopped partway in an earlier version of mxv and cannot be restored"
             ),
             Self::RecordTooLarge {
                 name, bytes, most, ..

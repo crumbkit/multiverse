@@ -48,9 +48,8 @@ add` gives it several. `mxv archive` puts a workspace away and `mxv restore`
 rebuilds it at the same commits, with the uncommitted work, the stashes, the
 other local branches, the tags that origin lacks and the commits that no
 branch reaches put back as they were. `mxv list` lists broken records first,
-each with the command that repairs it, and `mxv repair NAME` repairs the
-archives that a stopped archive or restore left behind. `mxv repair
---orphans` lists what no record names. It deletes the run files and run
+each with the command that repairs it, and `mxv repair --orphans` lists what no
+record names. It deletes the run files and run
 records among it after phase stops what they name, and the service data,
 such as a PostgreSQL cluster, of a workspace that no record holds, and
 deletes the archive leftovers only with `--delete-aside`.

@@ -4,7 +4,7 @@
 use std::fmt;
 
 use super::ssh::ssh_host;
-use super::texts::{archive_unfinished, fmt_busy, fmt_keychain, fmt_timed_out};
+use super::texts::{fmt_busy, fmt_keychain, fmt_timed_out};
 use super::{Error, SshRefusal, origin, texts};
 use crate::needs::follow::ADDRESS_UNKNOWN;
 use crate::printable::{in_quotes, path_in_quotes, printable};
@@ -84,7 +84,6 @@ impl Error {
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
             | Self::WrongLock { .. }
-            | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
             | Self::ProcessUnstartable { .. }
             | Self::ProcessTable { .. }
@@ -92,8 +91,6 @@ impl Error {
             | Self::Busy { .. }
             | Self::GrantsBusy { .. }
             | Self::KeychainRefused { .. }
-            | Self::DatedNamesTaken { .. }
-            | Self::StoppedRestoreHoldsOtherFiles { .. }
             | Self::TemplateInvalid { .. }
             | Self::TemplateAmbiguous { .. }
             | Self::ManifestUntrusted { .. }
@@ -178,9 +175,6 @@ impl fmt::Display for Error {
                 formatter,
                 "the lock held is the lock of the workspace {locked}, not of {acted_on}, so mxv did nothing to {acted_on}"
             ),
-            Self::ArchiveUnfinished { name, readable } => {
-                archive_unfinished(formatter, name, *readable)
-            }
             Self::RecordMissing { name } => write!(
                 formatter,
                 "the workspace {name} has no record, so mxv wrote none"
@@ -212,9 +206,6 @@ impl fmt::Display for Error {
             Self::Busy { path } => fmt_busy(formatter, "lock", path),
             Self::GrantsBusy { path } => fmt_busy(formatter, "grant lock", path),
             Self::KeychainRefused { service, reason } => fmt_keychain(formatter, service, reason),
-            Self::DatedNamesTaken { .. } | Self::StoppedRestoreHoldsOtherFiles { .. } => {
-                self.fmt_repair(formatter)
-            }
             Self::MirrorBusy { .. }
             | Self::MirrorFetchFailed { .. }
             | Self::SshRefused { .. }

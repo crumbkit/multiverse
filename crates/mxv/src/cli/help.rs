@@ -238,16 +238,10 @@ pub(super) const HELP: Help = Help::new()
             .effects(Effects::additive().idempotent().open_world())
             .document(RESTORE),
         Leaf::new(&["repair"])
-            .examples(&[
-                Example::new(
-                    &["sample", "--dry-run"],
-                    "Print what repairing the records of sample would do",
-                ),
-                Example::new(
-                    &["--orphans", "--delete-aside", "--dry-run"],
-                    "Print what deleting the archive leftovers that no record names would delete",
-                ),
-            ])
+            .examples(&[Example::new(
+                &["--orphans", "--delete-aside", "--dry-run"],
+                "Print what deleting the archive leftovers that no record names would delete",
+            )])
             .effects(Effects::destructive().idempotent())
             .document(REPAIR),
         Leaf::new(&["remove"])

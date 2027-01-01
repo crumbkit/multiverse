@@ -38,34 +38,6 @@ pub(in crate::archive) fn copy_in(
     Ok(())
 }
 
-/// Reports whether the workspace's own `mxv.toml` changed after [`copy_in`].
-pub(in crate::archive) fn changed(archive: &Archive, workspace: &Workspace) -> Result<bool, Error> {
-    let manifest = workspace.manifest_file();
-    if manifest == workspace.path {
-        return Ok(false);
-    }
-    let found = match store::read_regular_nofollow(&manifest) {
-        Ok(RegularFile::File { bytes, mode }) => Some((bytes, mode)),
-        Ok(RegularFile::Missing | RegularFile::NotRegular) => None,
-        Err(source) => {
-            return Err(Error::StateUnreadable {
-                path: manifest,
-                source,
-            });
-        }
-    };
-    let Some((bytes, mode)) = found else {
-        return Ok(archive.manifest.is_some());
-    };
-    let Some(expected) = &archive.manifest else {
-        return Ok(true);
-    };
-    if archive.manifest_mode.map(|saved| saved & 0o0777) != Some(mode & 0o0777) {
-        return Ok(true);
-    }
-    Ok(store::bytes_digest(&bytes) != *expected)
-}
-
 /// Writes the saved workspace manifest back to `target`, verifying that the
 /// saved copy is a regular file matching `archive.manifest` and setting its
 /// ordinary permission bits (`0o0777`) on the temporary file before atomic

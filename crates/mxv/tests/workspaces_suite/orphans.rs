@@ -168,10 +168,10 @@ impl Setup {
             .join("data/mxv/archives")
             .join(record["id"].as_str().unwrap());
         write(&data.join("ignored.tar"), "legacy\n");
-        let (exit, document) = self.json(&["repair", "docs", "--yes"]);
-        assert_eq!(exit, 0, "{document}");
-        let aside = PathBuf::from(document["data"]["kept"][0].as_str().unwrap());
-        assert!(aside.is_dir() && data.is_dir(), "{document}");
+        let id = record["id"].as_str().unwrap();
+        let aside = self.state().join("archives").join(format!(".docs.{id}"));
+        fs::rename(self.state().join("archives/docs"), &aside).unwrap();
+        assert!(aside.is_dir() && data.is_dir());
         (aside, data)
     }
 }

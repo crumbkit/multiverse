@@ -518,33 +518,3 @@ fn sweep_prints_no_part_of_an_origins_password_when_the_fetch_fails() {
         }
     }
 }
-
-#[test]
-fn sweep_archives_a_reused_name_and_says_what_the_earlier_archive_is_called_now() {
-    let setup = Setup::new();
-    setup.workspace("merged", false, &[]);
-    let (exit, _, stderr) = setup.text(&["archive", "-w", "merged", "--yes"]);
-    assert_eq!(exit, 0, "{stderr}");
-    let (exit, _, stderr) = setup.text(&["new", "merged", "--repo", "app"]);
-    assert_eq!(exit, 0, "{stderr}");
-    let checkout = setup.checkout("merged");
-    commit(&checkout, "later.md");
-    git(
-        &checkout,
-        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
-    );
-
-    let (exit, _, stderr) = setup.text(&["sweep", "--yes"]);
-
-    assert_eq!(exit, 0, "{stderr}");
-    assert!(!checkout.exists(), "{stderr}");
-    let (_, rest) = stderr
-        .split_once("the earlier archive of merged is now merged-")
-        .unwrap_or_else(|| panic!("{stderr}"));
-    let earlier = format!("merged-{}", &rest[.."2026-12-23".len()]);
-    for (name, file) in [("merged", "later.md"), (earlier.as_str(), "merged.md")] {
-        let (exit, _, stderr) = setup.text(&["restore", name, "--yes"]);
-        assert_eq!(exit, 0, "{stderr}");
-        assert!(setup.checkout(name).join(file).exists(), "{name}: {file}");
-    }
-}

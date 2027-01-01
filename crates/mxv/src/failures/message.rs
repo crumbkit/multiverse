@@ -57,7 +57,6 @@ fn add_message(failure: &MxvFailure) -> String {
         | MxvFailure::IgnoredFiles { .. }
         | MxvFailure::Changed { .. }
         | MxvFailure::RemoveInUse { .. }
-        | MxvFailure::RepairChanged { .. }
         | MxvFailure::RestoreChanged { .. }
         | MxvFailure::Unpushed { .. }
         | MxvFailure::Stashed { .. }
@@ -150,10 +149,6 @@ impl fmt::Display for MxvFailure {
             Self::RemoveInUse { name, reason, .. } => {
                 write!(formatter, "the workspace {name} is in use: {}", printable(reason))
             }
-            Self::RepairChanged { name } => write!(
-                formatter,
-                "the records of {name} changed after mxv asked, so mxv repaired nothing"
-            ),
             Self::RestoreChanged { name, .. } => write!(
                 formatter,
                 "the records of {name} changed after mxv asked, so mxv changed nothing"

@@ -66,11 +66,10 @@ pub use crate::address::{Address, ChosenBy};
 pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveId, ArchiveOptions, ArchiveOutcome,
     ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState, ArchivedCheckout,
-    ArchivedOrigin, ArchivedRemoval, Archives, EarlierArchive, FileStatus, Held, KEPT_NAMESPACE,
-    Kept, KeptStash, KeptWip, LostPin, MirrorLoss, OLDER_ARCHIVE_VERSION, OtherFiles, PortChange,
-    PutBack, RestoreMark, RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned,
-    RestoreRefusal, Restored, StoppedBranch, StoppedRestore, Uncommitted, Unkeepable, Unkept,
-    UnkeptKind, Unrestored, UnusableReason, WIP_MESSAGE, path_is_free,
+    ArchivedOrigin, ArchivedRemoval, Archives, FileStatus, Held, KEPT_NAMESPACE, Kept, KeptStash,
+    KeptWip, LostPin, MirrorLoss, OLDER_ARCHIVE_VERSION, PortChange, PutBack, RestoreOptions,
+    RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, Uncommitted, Unkeepable,
+    Unkept, UnkeptKind, UnusableReason, WIP_MESSAGE, path_is_free,
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits,
@@ -92,9 +91,9 @@ pub use crate::git::{
     CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, InnerRepository, LOCAL_DEADLINE, MOST_OUTPUT_BYTES,
 };
 pub use crate::lifecycle::{
-    ArchiveDeleted, Archived, Expired, ExpiryRecords, Finish, FinishDone, Finished, Forget, InUse,
-    Leftovers, Lifecycle, RemovalDone, RemovalStep, RemoveAsked, Removed, RepairDone, Repairing,
-    Restoration, RetireDone, Unexpired, UnfinishedRemoval, VolumesAsked,
+    ArchiveDeleted, Archived, Expired, ExpiryRecords, Finish, FinishDone, Forget, InUse, Leftovers,
+    Lifecycle, RemovalDone, RemovalStep, RemoveAsked, Removed, Restoration, RetireDone, Unexpired,
+    UnfinishedRemoval, VolumesAsked,
 };
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};

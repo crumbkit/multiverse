@@ -13,9 +13,11 @@
 //!
 //! [`Workspaces::plan_archive`] classifies the workspace, checks what an
 //! archive keeps and what it cannot represent, and refuses for the second.
-//! [`Workspaces::archive`] then writes the record, commits the uncommitted
-//! work through a temporary index, writes the pins, copies the workspace
-//! manifest, and retires each checkout.
+//! [`Workspaces::archive`] commits uncommitted work through a temporary index,
+//! pins every ref into each checkout's mirror and verifies the pins resolve,
+//! copies the workspace manifest, writes `archive.json` atomically, and only
+//! then deletes the checkouts, workspace directory (when empty), and workspace
+//! record.
 //!
 //! Restoring lives in [`restore`].
 
@@ -33,22 +35,21 @@ mod tests;
 mod unusable;
 
 pub use admit::{
-    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, EarlierArchive, FileStatus,
-    Uncommitted, Unkeepable, Unkept, UnkeptKind,
+    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, FileStatus, Uncommitted,
+    Unkeepable, Unkept, UnkeptKind,
 };
 pub(crate) use admit::{first_few, named, stops_working};
 pub use expiry::Held;
 pub(crate) use expiry::held;
 pub use origin::ArchivedOrigin;
+pub(crate) use record::KeptRef;
 pub use record::{
     Archive, ArchiveId, ArchiveRecords, ArchiveState, ArchivedCheckout, Archives, Kept, KeptStash,
-    KeptWip, OLDER_ARCHIVE_VERSION, RestoreMark,
+    KeptWip, OLDER_ARCHIVE_VERSION,
 };
-pub(crate) use record::{KeptRef, MintHeld, mint_held};
 pub use restore::{
-    ArchivedRemoval, LostPin, MirrorLoss, OtherFiles, PortChange, PutBack, RestoreOptions,
-    RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, StoppedBranch,
-    StoppedRestore, Unrestored, path_is_free,
+    ArchivedRemoval, LostPin, MirrorLoss, PortChange, PutBack, RestoreOptions, RestoreOutcome,
+    RestorePlan, RestorePlanned, RestoreRefusal, Restored, path_is_free,
 };
 pub use retire::ArchiveOutcome;
 pub use unusable::UnusableReason;

@@ -55,7 +55,7 @@ pub(crate) const DEFAULT_STOP_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
 pub(crate) const RECLAIM: Document<Batch<ReclaimRow, crumbkit::Error>> = Document::new(
     "mxv",
     "reclaim",
-    1,
+    2,
     "Each workspace that the run considered, with what it stopped or cleaned, or would on a dry run, the bytes that frees, and why the workspace counts as idle or why the run kept it, and a failure for each workspace that could not be measured, stopped or cleaned.",
 );
 
@@ -269,8 +269,6 @@ fn disk(
             let state = match row.state {
                 CleanState::Cleaned => ReclaimState::Cleaned,
                 CleanState::WouldClean => ReclaimState::WouldClean,
-                CleanState::Finished => ReclaimState::Finished,
-                CleanState::WouldFinish => ReclaimState::WouldFinish,
                 CleanState::Archived => ReclaimState::Archived,
                 CleanState::WouldArchive => ReclaimState::WouldArchive,
                 // No run of a reclaim deletes an archive.
@@ -278,10 +276,7 @@ fn disk(
                     ReclaimState::Kept
                 }
             };
-            if !matches!(
-                state,
-                ReclaimState::Kept | ReclaimState::Finished | ReclaimState::WouldFinish
-            ) {
+            if !matches!(state, ReclaimState::Kept) {
                 count += 1;
             }
             ReclaimRow {

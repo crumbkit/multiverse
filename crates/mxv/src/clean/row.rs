@@ -18,11 +18,6 @@ pub(crate) enum CleanState {
     Cleaned,
     /// A dry run would delete the workspace's disposable directories.
     WouldClean,
-    /// The run finished an archive that an earlier run had stopped
-    /// partway, as `mxv archive -w NAME` finishes it.
-    Finished,
-    /// A dry run would finish an archive that stopped partway.
-    WouldFinish,
     /// The run archived the workspace.
     Archived,
     /// A dry run would archive the workspace.

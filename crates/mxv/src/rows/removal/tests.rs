@@ -26,7 +26,6 @@ fn removal(fate: BranchState, planned: bool) -> RemovalResult {
         name: "triage".to_owned(),
         path: NAME.to_owned(),
         directory: DirectoryFate::Kept,
-        branches_deleted: Vec::new(),
         checkouts: vec![CheckoutRemovalRow {
             name: "app".to_owned(),
             path: NAME.to_owned(),

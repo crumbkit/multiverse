@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
-use multiverse::{Error, OtherFiles, RepoUrl, RepoUrlError, SshRefusal};
+use multiverse::{Error, RepoUrl, RepoUrlError, SshRefusal};
 
 use super::refusals_tests::{SENTENCE, UNUSUAL, refusals};
 use crate::archive::tests::cases as archive_cases;
@@ -308,14 +308,6 @@ fn machine() -> Vec<Error> {
             locked: name(),
             acted_on: name(),
         },
-        Error::ArchiveUnfinished {
-            name: name(),
-            readable: true,
-        },
-        Error::ArchiveUnfinished {
-            name: name(),
-            readable: false,
-        },
         Error::NewerRecord {
             path: text(),
             version: 9,
@@ -331,20 +323,6 @@ fn machine() -> Vec<Error> {
         Error::KeychainRefused {
             service: "own".to_owned(),
             reason: told(),
-        },
-        Error::DatedNamesTaken {
-            name: name(),
-            last: "own-99".to_owned(),
-        },
-        Error::StoppedRestoreHoldsOtherFiles {
-            name: name(),
-            path: text(),
-            found: OtherFiles::Entries(vec![text()]),
-        },
-        Error::StoppedRestoreHoldsOtherFiles {
-            name: name(),
-            path: text(),
-            found: OtherFiles::Link,
         },
         Error::NoFreePort { source: denied() },
         Error::Phase {

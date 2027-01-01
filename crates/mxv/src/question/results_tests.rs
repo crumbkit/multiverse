@@ -125,7 +125,6 @@ fn the_check_finds_a_command_of_a_text_that_can_lose_work() {
         "`mxv list` shows it; let a person run `mxv clean own --yes`, because the command deletes it",
         // A restore, a repair and a remove say what they do.
         "run `mxv restore own`",
-        "`mxv repair own` repairs the records",
         "`mxv archive -w` finishes it",
         "run \"mxv remove own\"",
         "delete the directory",
@@ -135,7 +134,6 @@ fn the_check_finds_a_command_of_a_text_that_can_lose_work() {
     }
     for text in [
         "`mxv restore own` brings it back.",
-        "`mxv repair own` moves it aside",
         "`mxv clean own --dry-run` names what goes; let a person run `mxv clean own`, because the command deletes all of it",
         "mxv deleted the branch \"own`rm -rf`\".",
     ] {
@@ -198,7 +196,6 @@ const WRITTEN: &[Prose] = &[
         TELLS,
     ),
     prose("clean/expiry/words.rs", "`mxv restore` cannot bring", ASKED),
-    prose("clean/repair.rs", "Finish the archives that stopped", ASKED),
     prose("clean/repair.rs", "mxv clean leaves {}", TELLS),
     prose("exec.rs", "mxv exec hands the terminal", FAILS),
     prose("exec.rs", "mxv exec", TELLS),
@@ -228,7 +225,6 @@ const WRITTEN: &[Prose] = &[
     prose("reclaim.rs", "the idle age of mxv clean", TELLS),
     prose("reclaim/pin.rs", "so mxv reclaim", TELLS),
     prose("repair/orphans.rs", "that mxv repair moved aside", TELLS),
-    prose("repair/result.rs", "mxv repair changed nothing", TELLS),
     prose("rows.rs", "mxv new did not finish it", TELLS),
     prose("rows/status.rs", "mxv reclaim stopped {}", TELLS),
     prose("rows/status.rs", "so mxv reclaim never stops it", TELLS),

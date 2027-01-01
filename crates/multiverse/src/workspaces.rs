@@ -71,7 +71,7 @@ pub use outcome::{AddOutcome, NewOutcome};
 pub use removal::{
     Allow, ApartCommits, BranchFate, CheckoutRemoval, Fate, Removal, RemovalOutcome, RemovalPlan,
 };
-pub(crate) use remove::{ASIDE_SUFFIX, QUARANTINE_SUFFIX, beside, delete_directory};
+pub(crate) use remove::delete_directory;
 pub use repo::{Repo, folder_name};
 pub use source::RepoSource;
 pub(crate) use start::default_branch;
