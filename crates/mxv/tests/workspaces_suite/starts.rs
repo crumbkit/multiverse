@@ -236,7 +236,7 @@ fn each_flag_applies_to_the_repository_right_before_it() {
 #[test]
 fn a_branch_pr_or_as_before_a_lone_repo_applies_to_it() {
     let setup = Setup::new();
-    let head = setup.commit("api", "login");
+    let head = setup.push("api", "login", "");
     setup.pull_request("api", 7, &head);
     for (name, words, expected_folder, expected_branch) in [
         (

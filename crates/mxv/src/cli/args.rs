@@ -52,7 +52,6 @@ pub(crate) struct NewArgs {
 
     /// Accepted for compatibility; `mxv new` no longer sweeps merged workspaces
     #[arg(long, hide = true)]
-    #[expect(dead_code, reason = "accepted for compatibility as a no-op")]
     pub(crate) no_sweep: bool,
 
     /// Print the workspace that the command would create, and create nothing.

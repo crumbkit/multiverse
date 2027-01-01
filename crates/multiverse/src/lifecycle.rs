@@ -207,7 +207,11 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         let removal = match self.workspaces.plan_removal(name, allow)? {
             RemovalPlan::Ready(removal) => removal,
             RemovalPlan::NotFound => return Ok(Removed::Unchanged),
-            refused => return Ok(Removed::Refused(refused)),
+            refused @ (RemovalPlan::Dirty { .. }
+            | RemovalPlan::IgnoredFiles { .. }
+            | RemovalPlan::Unpushed { .. }
+            | RemovalPlan::Stashed { .. }
+            | RemovalPlan::Unowned { .. }) => return Ok(Removed::Refused(refused)),
         };
         if !running.is_empty() {
             let outcome = self.runs.down(&lock, &record, None, &[], Needed::Stop)?;
