@@ -9,9 +9,9 @@ use crate::archive::{
     Archive, ArchivedCheckout, Archives, Kept, KeptRef, PortChange, PutBack, RECORD_FILE,
     RestoreRefusal, root,
 };
-use crate::backend::{Backend, RefHolder, WipCommits};
+use crate::backend::{Backend, WipCommits};
 use crate::error::Error;
-use crate::record::{Checkout, Workspace, WorkspaceKind};
+use crate::record::{Checkout, Workspace};
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::runs::Runs;
 use crate::store::Created;
@@ -53,22 +53,11 @@ impl<B: Backend> Workspaces<B> {
         self.mark(archives, &archive.name, Some(made))?;
         (self.checkpoint)("directory")?;
         for (checkout, archived) in workspace.checkouts.iter_mut().zip(&archive.checkouts) {
-            // The mark names what this checkout is about to make: its
-            // clone, or the branch that its worktree creates.
+            // The mark names the clone this checkout is about to make.
             let mut ahead = made.clone();
-            if archive.kind == WorkspaceKind::Clone {
-                ahead.clones += 1;
-            } else {
-                ahead
-                    .branches
-                    .push(self.branch_to_create(checkout, archived)?);
-            }
+            ahead.clones += 1;
             self.mark(archives, &archive.name, Some(&ahead))?;
-            if archive.kind == WorkspaceKind::Clone {
-                self.rebuild_clone(checkout, archived, made)?;
-            } else {
-                self.rebuild_worktree(checkout, archived, made)?;
-            }
+            self.rebuild_clone(checkout, archived, made)?;
             (self.checkpoint)(&format!("checkout:{}", checkout.name))?;
         }
         for (checkout, archived) in workspace.checkouts.iter().zip(&archive.checkouts) {
@@ -110,14 +99,7 @@ impl<B: Backend> Workspaces<B> {
         (self.checkpoint)("ignored")?;
         for (checkout, archived) in workspace.checkouts.iter().zip(&archive.checkouts) {
             let record = archives.dir_of(&archive.name).join(RECORD_FILE);
-            let mut kept = self.put_back_kept(
-                &record,
-                archive.kind,
-                checkout,
-                &archived.kept,
-                made,
-                &|made| self.mark(archives, &archive.name, Some(made)),
-            )?;
+            let mut kept = self.put_back_kept(&record, checkout, &archived.kept)?;
             kept.ignored = written
                 .iter()
                 .filter(|path| folder_of(path) == checkout.name)
@@ -185,79 +167,18 @@ impl<B: Backend> Workspaces<B> {
         Ok(())
     }
 
-    /// Makes the worktree of `checkout` at its archived commit, on its
-    /// branch, which the archive left in the repository, or which the run
-    /// creates at the pin when it has gone.
-    fn rebuild_worktree(
-        &self,
-        checkout: &mut Checkout,
-        archived: &ArchivedCheckout,
-        made: &mut MadeSoFar,
-    ) -> Result<(), Error> {
-        // A restore that stopped partway leaves the repository listing a
-        // worktree whose directory the person deleted, and git refuses to
-        // check the branch out again until that entry is gone.
-        self.backend.prune_checkouts(&checkout.source)?;
-        if archived.detached {
-            made.branches.push(None);
-            let commit = self.backend.add_detached_checkout(
-                &checkout.source,
-                &checkout.path,
-                &archived.commit,
-            )?;
-            checkout.commit = Some(commit);
-            return Ok(());
-        }
-        let created = if self.branch_to_create(checkout, archived)?.is_none() {
-            None
-        } else {
-            self.backend
-                .create_branch(&checkout.source, &checkout.branch, &archived.commit)?
-        };
-        made.branches.push(created);
-        let commit =
-            self.backend
-                .add_checkout(&checkout.source, &checkout.path, &checkout.branch)?;
-        checkout.commit = Some(commit);
-        Ok(())
-    }
-
-    /// Returns the commit at which the restore of the worktree `checkout`
-    /// creates its branch, or `None` when it makes none, because the
-    /// worktree is detached or the repository holds the branch already.
-    fn branch_to_create(
-        &self,
-        checkout: &Checkout,
-        archived: &ArchivedCheckout,
-    ) -> Result<Option<String>, Error> {
-        if archived.detached
-            || self
-                .backend
-                .branch_tip(&checkout.source, &checkout.branch)?
-                .is_some()
-        {
-            return Ok(None);
-        }
-        Ok(Some(archived.commit.clone()))
-    }
-
-    /// Puts back what `kept` holds into `checkout`, a checkout of a
-    /// workspace of `kind` whose uncommitted work is back already, and
-    /// returns what it put back. A clone's references go with the clone, so
-    /// a reference that the clone already holds, such as a branch that the
-    /// clone started with, takes the kept value. A reference that it makes
-    /// in a worktree's shared repository is recorded in `made`, so a failed
-    /// restore deletes it. `record` is the archive's record, which a kept
-    /// reference that cannot be made is reported against; `read_record`
-    /// refuses such a record, so a record that was read never fails so.
+    /// Puts back what `kept` holds into `checkout`, whose uncommitted work is
+    /// back already, and returns what it put back. A clone's references go
+    /// with the clone, so a reference that the clone already holds, such as a
+    /// branch that the clone started with, takes the kept value. `record` is
+    /// the archive's record, which a kept reference that cannot be made is
+    /// reported against; `read_record` refuses such a record, so a record that
+    /// was read never fails so.
     fn put_back_kept(
         &self,
         record: &Path,
-        kind: WorkspaceKind,
         checkout: &Checkout,
         kept: &Kept,
-        made: &mut MadeSoFar,
-        journal: &dyn Fn(&MadeSoFar) -> Result<(), Error>,
     ) -> Result<PutBack, Error> {
         let path = &checkout.path;
         let mut put_back = PutBack {
@@ -303,26 +224,7 @@ impl<B: Backend> Workspaces<B> {
                 source: serde::de::Error::custom(reason),
             })?;
             let reference = kept_ref.as_str().to_owned();
-            // The mark names the reference before the run creates it, so a
-            // death in between leaves nothing unlisted. A reference that the
-            // repository holds already stays, as it may belong to another
-            // source.
-            let journaled = kind == WorkspaceKind::Worktree
-                && self
-                    .backend
-                    .resolve_commit(RefHolder::Repository(&checkout.source), &reference)?
-                    .is_none();
-            if journaled {
-                made.refs.push((checkout.source.clone(), kept_ref.clone()));
-                journal(made)?;
-            }
-            let created = self.backend.create_ref(path, &reference, commit)?;
-            if journaled && !created {
-                // Another restore made the reference between the check and
-                // the creation, so it is not this run's to delete.
-                made.refs.pop();
-                journal(made)?;
-            }
+            let _ = self.backend.create_ref(path, &reference, commit)?;
             put_back.kept.push(reference);
         }
         put_back.submodules = self.backend.submodule_paths(path)?;

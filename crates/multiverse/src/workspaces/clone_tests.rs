@@ -14,12 +14,11 @@ use tempfile::TempDir;
 use crate::error::Error;
 use crate::git::Git;
 use crate::name::WorkspaceName;
-use crate::record::{Workspace, WorkspaceKind, WorkspaceState};
+use crate::record::{Workspace, WorkspaceState};
 use crate::store::{self, Store};
 use crate::testing::{Fixture, advance_origin, fixture, git, write};
 use crate::workspaces::{
-    Allow, BranchFate, Fate, Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome, RemovalPlan,
-    Workspaces,
+    Allow, BranchFate, Fate, Mode, NewOutcome, Removal, RemovalOutcome, RemovalPlan, Workspaces,
 };
 
 pub(super) const NOTHING: Allow = Allow {
@@ -52,8 +51,7 @@ pub(super) fn setup() -> Setup {
     let state = tempfile::tempdir().unwrap();
     let base = state.path().canonicalize().unwrap();
     let mirrors = base.join("mirrors");
-    let workspaces =
-        Workspaces::new(Store::new(base.join("state")), Git).with_mirrors(mirrors.clone());
+    let workspaces = Workspaces::new(Store::new(base.join("state")), Git, mirrors.clone());
     Setup {
         fixture,
         root: base.join("mxv"),
@@ -114,7 +112,6 @@ fn a_new_workspace_is_a_clone_with_a_git_directory_of_its_own() {
     let before = person_state(&setup);
     let workspace = created(&setup, "reading-list");
     let checkout = &workspace.checkouts[0];
-    assert_eq!(workspace.kind, WorkspaceKind::Clone);
     assert!(checkout.path.join(".git").is_dir());
     assert_eq!(checkout.commit.as_deref(), Some(latest.as_str()));
     assert_eq!(
@@ -123,7 +120,7 @@ fn a_new_workspace_is_a_clone_with_a_git_directory_of_its_own() {
     );
     let origin = git(&checkout.path, &["remote", "get-url", "origin"]);
     assert_eq!(Path::new(origin.trim()), setup.fixture.origin);
-    let mirror = checkout.mirror().unwrap().to_path_buf();
+    let mirror = checkout.mirror().to_path_buf();
     assert!(mirror.starts_with(&setup.mirrors));
     let alternates =
         fs::read_to_string(checkout.path.join(".git/objects/info/alternates")).unwrap();
@@ -158,7 +155,7 @@ fn a_new_clone_has_no_hooks_and_none_of_the_persons_repository_config() {
 fn a_mirror_never_collects_or_prunes_objects() {
     let setup = setup();
     let workspace = created(&setup, "reading-list");
-    let mirror = workspace.checkouts[0].mirror().unwrap().to_path_buf();
+    let mirror = workspace.checkouts[0].mirror().to_path_buf();
     assert_eq!(git(&mirror, &["config", "gc.auto"]).trim(), "0");
     assert_eq!(git(&mirror, &["config", "gc.pruneExpire"]).trim(), "never");
     assert_eq!(
@@ -173,7 +170,7 @@ fn two_workspaces_of_one_origin_share_its_mirror() {
     let first = created(&setup, "reading-list");
     advance_origin(&setup.fixture);
     let second = created(&setup, "inbox");
-    assert_eq!(first.checkouts[0].made, second.checkouts[0].made);
+    assert_eq!(first.checkouts[0].mirror(), second.checkouts[0].mirror());
     assert_ne!(first.checkouts[0].commit, second.checkouts[0].commit);
 }
 
@@ -192,7 +189,6 @@ fn a_dry_run_of_a_clone_creates_nothing_and_fetches_nothing() {
     let NewOutcome::Planned(workspace) = outcome else {
         panic!("{outcome:?}");
     };
-    assert_eq!(workspace.kind, WorkspaceKind::Clone);
     assert!(!workspace.path.exists());
     assert!(!setup.mirrors.exists());
 }
@@ -223,7 +219,7 @@ fn a_mirror_that_another_command_holds_fails_as_busy_and_leaves_nothing() {
     let mut setup = setup();
     setup.workspaces.mirror_wait = Duration::from_millis(50);
     let first = created(&setup, "reading-list");
-    let mirror = first.checkouts[0].mirror().unwrap().to_path_buf();
+    let mirror = first.checkouts[0].mirror().to_path_buf();
     let mut lock = mirror.into_os_string();
     lock.push(".lock");
     let _held = store::lock(Path::new(&lock), Duration::ZERO).unwrap();
@@ -252,13 +248,7 @@ fn removing_a_pushed_clone_deletes_it_keeps_the_mirror_and_leaves_the_persons_re
     assert_eq!(removal.checkouts[0].directory, Fate::Removed);
     assert_eq!(removal.checkouts[0].branch, BranchFate::Deleted);
     assert!(!workspace.path.exists());
-    assert!(
-        workspace.checkouts[0]
-            .mirror()
-            .unwrap()
-            .to_path_buf()
-            .is_dir()
-    );
+    assert!(workspace.checkouts[0].mirror().is_dir());
     assert_eq!(person_state(&setup), before);
     assert_eq!(setup.workspaces.find(&name("reading-list")).unwrap(), None);
 }
@@ -369,35 +359,6 @@ fn a_clone_whose_directory_is_gone_is_removed_with_its_record() {
     let removal = removed(&setup, "reading-list", NOTHING);
     assert_eq!(removal.checkouts[0].directory, Fate::Missing);
     assert_eq!(setup.workspaces.find(&name("reading-list")).unwrap(), None);
-}
-
-#[test]
-fn a_workspace_of_worktrees_keeps_working_after_workspaces_gain_mirrors() {
-    let setup = setup();
-    let worktrees = Workspaces::new(setup.workspaces.store.clone(), Git);
-    let outcome = worktrees
-        .create(
-            &setup.root,
-            &name("inbox-ingest"),
-            &setup.fixture.clone,
-            Mode::Change,
-        )
-        .unwrap();
-    let NewOutcome::Created(legacy) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(legacy.kind, WorkspaceKind::Worktree);
-    assert_eq!(legacy.version, crate::record::ID_RECORD_VERSION);
-    let found = setup
-        .workspaces
-        .find(&name("inbox-ingest"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(found.kind, WorkspaceKind::Worktree);
-    let removal = removed(&setup, "inbox-ingest", NOTHING);
-    assert_eq!(removal.checkouts[0].branch, BranchFate::Deleted);
-    assert!(git(&setup.fixture.clone, &["branch", "--list", "inbox-ingest"]).is_empty());
-    assert!(!legacy.path.exists());
 }
 
 #[test]
@@ -670,10 +631,7 @@ fn a_stash_added_after_the_plan_stops_a_forced_removal() {
     let RemovalPlan::Ready(confirmed) = plan(&setup, "reading-list", FORCE) else {
         panic!("the forced removal is refused");
     };
-    let RemovalKind::Clone { stashes, .. } = &confirmed.checkouts[0].kind else {
-        panic!("{:?}", confirmed.checkouts[0].kind);
-    };
-    assert_eq!(stashes.len(), 1);
+    assert_eq!(confirmed.checkouts[0].stashes.len(), 1);
     git(&checkout, &["stash", "drop", "--quiet"]);
     write(checkout.join("notes.md"), "second");
     git(
@@ -754,7 +712,7 @@ fn a_held_mirror_lock_is_announced_once_before_waiting() {
     setup.workspaces.mirror_wait = Duration::from_millis(50);
     let first = created(&setup, "reading-list");
     assert_eq!(NOTICES.load(Ordering::SeqCst), 0);
-    let mirror = first.checkouts[0].mirror().unwrap().to_path_buf();
+    let mirror = first.checkouts[0].mirror().to_path_buf();
     let mut lock = mirror.into_os_string();
     lock.push(".lock");
     let _held = store::lock(Path::new(&lock), Duration::ZERO).unwrap();
@@ -1119,7 +1077,7 @@ fn a_workspace_of_an_origin_url_clones_its_default_branch_with_no_repository_of_
     assert_eq!(checkout.name, "origin");
     assert_eq!(checkout.base, "refs/remotes/origin/main");
     assert_eq!(checkout.commit.as_deref(), Some(latest.as_str()));
-    let mirror = checkout.mirror().unwrap().to_path_buf();
+    let mirror = checkout.mirror().to_path_buf();
     assert!(mirror.starts_with(&setup.mirrors), "{}", mirror.display());
     assert_eq!(checkout.source, mirror);
     assert_eq!(checkout.working_source(), None);
@@ -1258,7 +1216,7 @@ fn adding_an_origin_to_a_workspace_clones_it_beside_the_first_checkout() {
     };
     let added = workspace.checkouts.last().unwrap();
     assert_eq!(added.name, "dispatcher");
-    assert_eq!(Some(added.source.as_path()), added.mirror());
+    assert_eq!(added.source.as_path(), added.mirror());
     assert_eq!(
         git(&added.path, &["branch", "--show-current"]).trim(),
         "reading-list"

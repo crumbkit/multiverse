@@ -62,9 +62,10 @@ impl Setup {
     /// on `branch`, with the fields of `more`.
     fn record(&self, name: &str, branch: &str, path: &Path, more: &Value) {
         let mut record = json!({
-            "version": 1,
+            "version": 2,
             "name": name,
             "path": path,
+            "kind": "clone",
             "checkouts": [{
                 "name": "app",
                 "backend": "git",
@@ -73,6 +74,7 @@ impl Setup {
                 "branch": branch,
                 "base": "refs/remotes/origin/main",
                 "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                "mirror": self.root().join("mirrors/app.git"),
             }],
         });
         let fields = record.as_object_mut().unwrap();

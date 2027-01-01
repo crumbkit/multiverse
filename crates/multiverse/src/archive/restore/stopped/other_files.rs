@@ -114,7 +114,7 @@ struct Accounted {
 /// stops.
 fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error> {
     let workspace = archive.workspace();
-    let started = made.clones.max(made.branches.len());
+    let started = made.clones;
     let mut accounted = Accounted {
         whole: Vec::new(),
         files: Vec::new(),

@@ -131,7 +131,7 @@ impl StartFailure {
                     None => self.with_another_branch().into(),
                 }
             }
-            StartRefused::NoMirrors | _ => Recovery::hint(
+            _ => Recovery::hint(
                 "this is a defect of mxv, and no command should reach it; report it with the command that you ran",
             )
             .into(),
@@ -207,9 +207,7 @@ impl fmt::Display for StartFailure {
                     more => write!(formatter, " and {more} more"),
                 }
             }
-            StartRefused::NoMirrors | _ => {
-                formatter.write_str("mxv keeps no mirror, so it starts only on a new branch")
-            }
+            _ => formatter.write_str("mxv keeps no mirror, so it starts only on a new branch"),
         }
     }
 }
@@ -225,7 +223,7 @@ impl Failure for StartFailure {
             StartRefused::PullRequestNotFound(_) => PULL_REQUEST_NOT_FOUND,
             StartRefused::NoBranchOfPullRequest(_) => PULL_REQUEST_NO_BRANCH,
             StartRefused::SeveralBranches { .. } => PULL_REQUEST_SEVERAL_BRANCHES,
-            StartRefused::BranchNotFound(_) | StartRefused::NoMirrors | _ => BRANCH_NOT_FOUND,
+            StartRefused::BranchNotFound(_) | _ => BRANCH_NOT_FOUND,
         }
     }
 
@@ -264,7 +262,7 @@ impl Failure for StartFailure {
                 fields.push(Field::new("pull_request", number.get()));
                 fields.push(Field::new("branches", FieldValue::list(branches)));
             }
-            StartRefused::NoMirrors | _ => {}
+            _ => {}
         }
         fields
     }

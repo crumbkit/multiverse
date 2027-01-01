@@ -83,7 +83,6 @@ impl Error {
             | Self::RecordMissing { .. }
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
-            | Self::MismatchedCheckout { .. }
             | Self::WrongLock { .. }
             | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
@@ -180,11 +179,6 @@ impl fmt::Display for Error {
             Self::TransitionRefused { name, from, to } => write!(
                 formatter,
                 "mxv cannot move the workspace {name} from {from} to {to}, so it wrote nothing"
-            ),
-            Self::MismatchedCheckout { name, folder } => write!(
-                formatter,
-                "the checkout {folder} of the workspace {name} does not match the workspace's kind, so mxv wrote nothing",
-                folder = in_quotes(&folder)
             ),
             Self::WrongLock { locked, acted_on } => write!(
                 formatter,

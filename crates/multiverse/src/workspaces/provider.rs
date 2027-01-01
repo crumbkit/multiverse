@@ -60,12 +60,7 @@ impl Workspaces<Git> {
     /// Returns the failure of reading the mirror after the fetch. A
     /// failed fetch is [`Fetched::Unreachable`], with git's reason.
     pub fn provider_needs(&self, origin: &RepoOrigin) -> Result<Fetched, Error> {
-        let Some(mirrors) = &self.mirrors else {
-            return Ok(Fetched::Unreachable(
-                "mxv keeps no mirrors, so it fetches no origin".to_owned(),
-            ));
-        };
-        let mirror = mirrors.join(origin.key());
+        let mirror = self.mirrors.join(origin.key());
         let address = match self.address_of(&mirror, origin, ChosenBy::Committed) {
             Err(Error::AddressUnknown { .. }) => return Ok(Fetched::AddressUnknown),
             address => address?,

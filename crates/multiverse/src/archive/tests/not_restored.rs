@@ -7,14 +7,14 @@ use crate::backend::FindsRewritten as _;
 mod states;
 
 /// Returns a setup whose git commands read no configuration of the person.
-fn alone(kind: Kind) -> Setup {
+fn alone() -> Setup {
     crate::git::without_config_of_the_person();
-    setup(kind)
+    setup()
 }
 
 /// Returns a clone whose committed `.gitattributes` holds `rules`.
 fn with_attributes(rules: &str) -> Setup {
-    let setup = alone(Kind::Clone);
+    let setup = alone();
     setup.create();
     write(setup.checkout().join(".gitattributes"), rules);
     git(&setup.checkout(), &["add", ".gitattributes"]);
@@ -101,7 +101,7 @@ fn a_file_that_the_conversions_leave_alone_is_not_named_and_comes_back() {
 
 #[test]
 fn a_line_ending_that_the_stored_version_has_too_is_not_named() {
-    let setup = alone(Kind::Clone);
+    let setup = alone();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("notes.txt"), "one\r\n");
@@ -187,24 +187,22 @@ fn the_comparison_changes_nothing_in_the_clone_and_leaves_no_file() {
 }
 
 #[test]
-fn a_file_with_stricter_permissions_than_a_new_one_is_named_in_both_kinds() {
+fn a_file_with_stricter_permissions_than_a_new_one_is_named() {
     use std::os::unix::fs::PermissionsExt as _;
-    for kind in [Kind::Clone, Kind::Worktree] {
-        let setup = alone(kind);
-        setup.create();
-        let secret = setup.checkout().join("secret.txt");
-        write(&secret, "mine\n");
-        assert_eq!(warnings(&setup), [""; 0]);
-        set_mode(&secret, 0o600);
-        warns(&setup, &["\"secret.txt\"", "permissions"]);
-        // A wider mode, and the owner's execute bit, are no reason to ask.
-        set_mode(&secret, 0o777);
-        assert_eq!(warnings(&setup), [""; 0]);
-        set_mode(&secret, 0o600);
-        round_trip(&setup, "secret.txt");
-        let mode = fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
-        assert_ne!(mode, 0o600);
-    }
+    let setup = alone();
+    setup.create();
+    let secret = setup.checkout().join("secret.txt");
+    write(&secret, "mine\n");
+    assert_eq!(warnings(&setup), [""; 0]);
+    set_mode(&secret, 0o600);
+    warns(&setup, &["\"secret.txt\"", "permissions"]);
+    // A wider mode, and the owner's execute bit, are no reason to ask.
+    set_mode(&secret, 0o777);
+    assert_eq!(warnings(&setup), [""; 0]);
+    set_mode(&secret, 0o600);
+    round_trip(&setup, "secret.txt");
+    let mode = fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
+    assert_ne!(mode, 0o600);
 }
 
 #[test]
@@ -221,7 +219,7 @@ fn a_key_or_a_rule_that_a_rebuilt_clone_lacks_is_named_without_its_value() {
         ("remote.origin.tagopt", "--no-tags"),
         ("remote.pushdefault", "origin"),
     ] {
-        let setup = alone(Kind::Clone);
+        let setup = alone();
         setup.create();
         git(&setup.checkout(), &["config", key, value]);
         warns(&setup, &["configuration keys", &format!("\"{key}\"")]);
@@ -239,7 +237,7 @@ fn a_second_value_of_a_key_that_a_clone_writes_is_named() {
         ("remote.origin.fetch", "+refs/notes/*:refs/notes/*"),
         ("remote.origin.url", "https://example.com/second"),
     ] {
-        let setup = alone(Kind::Clone);
+        let setup = alone();
         setup.create();
         git(&setup.checkout(), &["config", "--add", key, value]);
         warns(&setup, &[&format!("\"{key}\"")]);
@@ -248,7 +246,7 @@ fn a_second_value_of_a_key_that_a_clone_writes_is_named() {
 
 #[test]
 fn the_rules_of_the_clones_own_attributes_file_are_named() {
-    let setup = alone(Kind::Clone);
+    let setup = alone();
     setup.create();
     let info = setup.checkout().join(".git/info");
     fs::create_dir_all(&info).unwrap();
@@ -259,7 +257,7 @@ fn the_rules_of_the_clones_own_attributes_file_are_named() {
 
 #[test]
 fn an_ordinary_clone_with_an_upstream_and_the_marks_of_tools_has_no_warning() {
-    let setup = alone(Kind::Clone);
+    let setup = alone();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("change.txt"), "text\n");

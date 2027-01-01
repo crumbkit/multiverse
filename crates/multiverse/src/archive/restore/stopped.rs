@@ -120,47 +120,11 @@ impl<B: Backend> Workspaces<B> {
             return Ok(StoppedRestore::nothing());
         }
         refuse_other_files(archive)?;
-        let mut branches = Vec::new();
-        let checkouts = archive.workspace_checkouts();
-        for (checkout, start) in checkouts.iter().zip(&made.branches) {
-            let Some(start) = start else {
-                continue;
-            };
-            if self.branch_in_use(&archive.name, checkout)? {
-                continue;
-            }
-            let (repository, branch) = (&checkout.source, &checkout.branch);
-            if self.backend.branch_tip(repository, branch)?.as_ref() == Some(start) {
-                branches.push(StoppedBranch {
-                    repository: repository.clone(),
-                    branch: branch.clone(),
-                    unmerged_commits: self.backend.unmerged_commits(
-                        repository,
-                        start,
-                        &checkout.base,
-                    )?,
-                });
-            }
-        }
         let directory = directory_to_delete(archive, made)?;
         Ok(StoppedRestore {
-            commits_in_directory: directory.is_some() && self.can_lose_commits(archive),
+            commits_in_directory: directory.is_some() && !archive.checkouts.is_empty(),
             directory,
-            branches,
-        })
-    }
-
-    /// Reports whether the directory of `archive` can hold commits that go
-    /// with it, as [`StoppedRestore::commits_in_directory`] says. The answer
-    /// only chooses the words of a question, so a worktree that git cannot
-    /// list counts as one that can, and the deletion reports git's failure.
-    fn can_lose_commits(&self, archive: &Archive) -> bool {
-        archive.checkouts.iter().any(|checkout| {
-            checkout.mirror.is_some()
-                || self
-                    .backend
-                    .listed_checkout(&checkout.source, &checkout.path)
-                    .map_or(true, |listed| listed.is_some_and(|listed| listed.detached))
+            branches: Vec::new(),
         })
     }
 
@@ -213,12 +177,6 @@ impl<B: Backend> Workspaces<B> {
                 "the directory appeared after mxv decided what to delete",
             ));
         }
-        for (checkout, start) in archive.checkouts.iter().zip(&mut made.branches) {
-            if !decided.names_branch(&checkout.source, &checkout.branch) {
-                *start = None;
-            }
-        }
-        made.refs = self.refs_to_delete(archives, archive, &made)?;
         made.record_not_ours = true;
         let workspace = archive.workspace().finished();
         let mut clean = self.unmake(archive, &workspace, &made);
@@ -241,17 +199,6 @@ impl<B: Backend> Workspaces<B> {
             return Err(kept(
                 "mxv could not delete everything that the stopped restore made",
             ));
-        }
-        // git deletes a branch only while it is at the archived commit, so
-        // one that moved after the decision is still there.
-        for named in &decided.branches {
-            if self
-                .backend
-                .branch_tip(&named.repository, &named.branch)?
-                .is_none()
-            {
-                gone.branches.push(named.clone());
-            }
         }
         archive.restoring = None;
         archives.write(archive)

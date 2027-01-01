@@ -6,10 +6,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::removal::loses_more;
-use super::{BranchFate, Fate, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Workspaces};
+use super::{Fate, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 use crate::backend::Backend;
 use crate::error::Error;
-use crate::record::{Checkout, WorkspaceKind};
+use crate::record::Checkout;
 
 /// The suffix of a checkout's directory while a removal holds it aside.
 pub(crate) const ASIDE_SUFFIX: &str = ".mxv-removing";
@@ -144,10 +144,8 @@ impl<B: Backend> Workspaces<B> {
             | RemovalPlan::NotFound
             | RemovalPlan::Dirty { .. }
             | RemovalPlan::IgnoredFiles { .. }
-            | RemovalPlan::StrayCommits { .. }
             | RemovalPlan::Unpushed { .. }
             | RemovalPlan::Stashed { .. }
-            | RemovalPlan::Locked { .. }
             | RemovalPlan::Unowned { .. }) => return Ok(RemovalOutcome::Changed(plan)),
         };
         for (planned, seen) in removal.checkouts.iter_mut().zip(&confirmed.checkouts) {
@@ -156,66 +154,13 @@ impl<B: Backend> Workspaces<B> {
             if let Some(aside) = beside(&checkout.path, ASIDE_SUFFIX) {
                 delete_directory(&aside)?;
             }
-            if planned.directory == Fate::Removed && !planned.partial_worktree() {
+            if planned.directory == Fate::Removed {
                 self.delete_disposable(checkout, &planned.disposable)?;
-            }
-            if removal.workspace.kind == WorkspaceKind::Clone {
                 // The clone holds its branch, so deleting the clone deletes
                 // the branch, and nothing of the person's repository changes.
-                if planned.directory == Fate::Removed {
-                    delete_clone(&checkout.path)?;
-                }
-                planned.branch = seen.branch;
-                continue;
+                delete_clone(&checkout.path)?;
             }
-            if matches!(planned.kind, RemovalKind::Worktree { unlock: true, .. }) {
-                self.backend
-                    .unlock_checkout(&checkout.source, &checkout.path)?;
-            }
-            match planned.directory {
-                Fate::Removed if planned.partial_worktree() => {
-                    delete_directory(&checkout.path)?;
-                    if checkout.source.is_dir() {
-                        self.backend.prune_checkouts(&checkout.source)?;
-                    }
-                }
-                Fate::Removed => {
-                    self.backend.remove_checkout(
-                        &checkout.source,
-                        &checkout.path,
-                        removal.allow.discard_changes,
-                    )?;
-                }
-                Fate::Missing | Fate::Kept => {
-                    if checkout.source.is_dir() {
-                        self.backend.prune_checkouts(&checkout.source)?;
-                    }
-                }
-            }
-            // The branch's fate is the one that the caller confirmed, at
-            // the commit that the caller saw.
             planned.branch = seen.branch;
-            planned.tip.clone_from(&seen.tip);
-            let deletes = matches!(
-                planned.branch,
-                BranchFate::Deleted | BranchFate::DeletedUnmerged { .. }
-            );
-            let Some(tip) = planned.tip.as_deref().filter(|_| deletes) else {
-                continue;
-            };
-            if let Err(error) =
-                self.backend
-                    .delete_branch_at(&checkout.source, &checkout.branch, tip)
-            {
-                planned.branch = match self
-                    .backend
-                    .branch_tip(&checkout.source, &checkout.branch)?
-                {
-                    None => BranchFate::Missing,
-                    Some(now) if now != tip => BranchFate::KeptMoved,
-                    Some(_) => return Err(error),
-                };
-            }
         }
         let manifest = removal.workspace.manifest_file();
         match fs::remove_file(&manifest) {

@@ -1,7 +1,8 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "triage",
   "path": "/home/agent/mxv/reading-list",
+  "kind": "clone",
   "checkouts": [
     {
       "name": "app",
@@ -10,7 +11,8 @@
       "path": "/home/agent/mxv/reading-list/app",
       "branch": "reading-list",
       "base": "refs/remotes/origin/main",
-      "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+      "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "mirror": "/home/agent/mirrors/app.git"
     }
   ]
 }

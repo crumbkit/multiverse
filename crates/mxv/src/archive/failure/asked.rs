@@ -5,10 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use multiverse::{ArchiveRefusal, Checkout, UnusableReason, WorkspaceName, in_quotes};
+use multiverse::{ArchiveRefusal, Checkout, UnusableReason, WorkspaceName};
 
 use super::{ArchiveFailure, Repair};
-use crate::command::git_in;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, add};
 use crate::question::seen;
@@ -169,19 +168,10 @@ impl<'a> Asked<'a> {
         let path = self
             .checkout(folder)
             .map_or_else(|| PathBuf::from(folder), |checkout| checkout.path);
-        let checkout = self.checkout(folder);
-        let clone = checkout
-            .as_ref()
-            .is_some_and(|checkout| !checkout.made.is_worktree());
-        if clone && *reason == UnusableReason::NotListed {
+        if *reason == UnusableReason::NotListed {
             return vec![Repair::Hand(linked_clone(&path))];
         }
-        let source = checkout.map(|checkout| checkout.source);
-        vec![Repair::Hand(by_hand(
-            &path,
-            source.as_deref().unwrap_or(&path),
-            reason,
-        ))]
+        vec![Repair::Hand(by_hand(&path, reason))]
     }
 }
 
@@ -194,59 +184,21 @@ fn linked_clone(path: &Path) -> String {
     )
 }
 
-/// Returns the repair by hand of the checkout at `path`, whose repository is
-/// `source` when it is a worktree, and which an archive cannot read for
-/// `reason`. It holds a git command only where mxv read what makes the command
-/// work and lose nothing: `UnusableReason::GitFileLost` and
-/// `UnusableReason::Locked` both say that the repository lists the worktree.
-/// Otherwise it says what is wrong and what to put back.
-fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
-    let (at, repository) = (seen(path), seen(source));
+/// Returns the repair by hand of the checkout at `path`, which an archive
+/// cannot read for `reason`.
+fn by_hand(path: &Path, reason: &UnusableReason) -> String {
+    let at = seen(path);
     match reason {
-        UnusableReason::RepositoryGone => format!(
-            "put the repository {repository} back, because the checkout {at} is a worktree of it"
-        ),
-        UnusableReason::GitFileLost => format!(
-            "write the .git file of the worktree {at} with {}",
-            git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
-        ),
-        // The lock keeps git from pruning its entry of the worktree, which can
-        // be all that names a commit, so the directory comes back first.
-        UnusableReason::Locked(_) if !path.is_dir() => format!(
-            "put the directory {at} back, which is gone, and leave the lock of the worktree until then"
-        ),
-        UnusableReason::Locked(_) => format!(
-            "when nothing else uses the checkout {at}, whose directory is there, unlock it with {}",
-            git_in(
-                source,
-                &[&"worktree", &"unlock", &path],
-                "",
-                "worktree unlock"
-            )
-        ),
         UnusableReason::DirectoryGone => format!("put the directory {at} back"),
-        UnusableReason::GitGone | UnusableReason::RemovalStopped => {
+        UnusableReason::GitGone => {
             format!("put the .git of the checkout {at} back, which is gone")
         }
         UnusableReason::GitUnreadable => format!(
             "put the .git of the checkout {at} back as it was, because it is there and git cannot read a repository through it"
         ),
-        UnusableReason::NotListedHead | UnusableReason::NotListed => format!(
-            "put back the repository that the worktree {at} was made from when another one is at {repository} now, or else what git kept there about the worktree, because the repository at {repository} does not list it; keep a copy of the worktree's files first"
-        ),
-        UnusableReason::GitReplaced => format!(
-            "put the .git file of the worktree {at} back, because a .git directory of another repository is in its place; keep that directory somewhere else when you need it"
-        ),
+        UnusableReason::NotListed => linked_clone(path),
         UnusableReason::NoCommit => format!(
             "give the checkout {at} a commit, because its HEAD names none: commit to its branch, or save its files and switch it to a branch that holds a commit"
-        ),
-        UnusableReason::Submodule(submodule) => format!(
-            "push the commits of the submodule {} in {at}, and copy its ignored files somewhere else. Only a person decides to deinitialise it with git, which deletes every file in it",
-            in_quotes(submodule)
-        ),
-        UnusableReason::UnreadSubmodule(submodule) => format!(
-            "move the submodule {} of the checkout {at} out of the workspace, and run no git command in it, because its folder does not hold the repository that the checkout keeps for it",
-            in_quotes(submodule)
         ),
         UnusableReason::Link(link) => format!(
             "put the directory that the symbolic link {} points to in the link's place",

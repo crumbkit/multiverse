@@ -37,8 +37,8 @@ fn edited_in_the_second_of(checkout: &Path, ending: &str, record: &dyn Fn()) -> 
     panic!("git was too slow here: no record and edit fell in one second");
 }
 
-fn keeps_an_edit_made_right_after(kind: Kind, stage_only: bool) {
-    let setup = setup(kind);
+fn keeps_an_edit_made_right_after(stage_only: bool) {
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let (recorded, edited) = edited_in_the_second_of(&checkout, "\n", &|| {
@@ -56,19 +56,17 @@ fn keeps_an_edit_made_right_after(kind: Kind, stage_only: bool) {
 
 #[test]
 fn an_edit_in_the_second_of_its_git_add_comes_back_with_the_archive() {
-    keeps_an_edit_made_right_after(Kind::Worktree, true);
-    keeps_an_edit_made_right_after(Kind::Clone, true);
+    keeps_an_edit_made_right_after(true);
 }
 
 #[test]
 fn an_edit_in_the_second_of_its_commit_comes_back_with_the_archive() {
-    keeps_an_edit_made_right_after(Kind::Worktree, false);
-    keeps_an_edit_made_right_after(Kind::Clone, false);
+    keeps_an_edit_made_right_after(false);
 }
 
 #[test]
 fn an_edit_in_the_second_of_its_git_add_is_compared_with_its_own_text() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join(".gitattributes"), "*.txt text eol=crlf\n");

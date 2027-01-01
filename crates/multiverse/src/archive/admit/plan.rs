@@ -280,7 +280,6 @@ impl ArchivePlan {
             time: earlier.map_or_else(now, |archive| archive.time),
             name: name.clone(),
             workspace_id: workspace.id.clone(),
-            kind: workspace.kind,
             path: workspace.path.clone(),
             ports: workspace.ports.clone(),
             pinned: workspace.pinned,

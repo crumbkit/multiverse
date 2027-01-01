@@ -11,9 +11,9 @@ fn commit(setup: &Setup, file: &str, text: &[u8]) {
     git(&checkout, &["commit", "--quiet", "-m", file]);
 }
 
-/// Returns a new workspace of `kind`.
-fn made(kind: Kind) -> Setup {
-    let setup = alone(kind);
+/// Returns a new workspace.
+fn made() -> Setup {
+    let setup = alone();
     setup.create();
     setup
 }
@@ -89,7 +89,7 @@ fn a_setting_or_an_attribute_counts_as_git_reads_it() {
 
 #[test]
 fn an_ignored_attributes_file_above_an_uncommitted_file_is_named() {
-    let setup = made(Kind::Clone);
+    let setup = made();
     let checkout = setup.checkout();
     commit(&setup, ".gitignore", b"/sub/.gitattributes\n/built/\n");
     for dir in ["sub", "built"] {
@@ -104,7 +104,7 @@ fn an_ignored_attributes_file_above_an_uncommitted_file_is_named() {
 
 #[test]
 fn contents_of_git_lfs_in_the_clone_give_a_warning() {
-    let setup = made(Kind::Clone);
+    let setup = made();
     let objects = setup.checkout().join(".git/lfs/objects/ab/cd");
     fs::create_dir_all(&objects).unwrap();
     assert_eq!(warnings(&setup), [""; 0], "no file lies there");
@@ -122,7 +122,7 @@ fn an_upstream_whose_address_holds_a_credential_is_named_without_it_and_not_reco
         ("git@example.com:a/b", false),
         ("https://example.com/a@b", false),
     ] {
-        let setup = made(Kind::Clone);
+        let setup = made();
         let checkout = setup.checkout();
         for (key, value) in [("remote", address), ("merge", "refs/heads/triage")] {
             git(
@@ -147,21 +147,8 @@ fn an_upstream_whose_address_holds_a_credential_is_named_without_it_and_not_reco
 }
 
 #[test]
-fn the_configuration_of_a_worktree_alone_is_named_without_its_value() {
-    let setup = made(Kind::Worktree);
-    let checkout = setup.checkout();
-    assert_eq!(warnings(&setup), [""; 0]);
-    git(&checkout, &["config", "extensions.worktreeConfig", "true"]);
-    assert_eq!(warnings(&setup), [""; 0], "it has none of its own");
-    let own = ["config", "--worktree", "user.email", "me@example.com"];
-    git(&checkout, &own);
-    warns(&setup, &["the restored worktree", "\"user.email\""]);
-    assert!(!warnings(&setup).join("").contains("me@example.com"));
-}
-
-#[test]
 fn a_branch_that_tracks_its_own_name_on_origin_gives_no_warning_and_another_upstream_does() {
-    let setup = made(Kind::Clone);
+    let setup = made();
     let checkout = setup.checkout();
     git(&checkout, &["push", "--quiet", "-u", "origin", "HEAD"]);
     git(&checkout, &["switch", "--quiet", "-c", "second"]);
@@ -186,7 +173,7 @@ fn a_value_that_a_new_clone_does_not_write_is_named() {
         ("core.filemode", "false"),
         ("maintenance.auto", "true"),
     ] {
-        let setup = made(Kind::Clone);
+        let setup = made();
         git(&setup.checkout(), &["config", key, value]);
         warns(&setup, &[&format!("\"{key}\"")]);
     }
@@ -194,7 +181,7 @@ fn a_value_that_a_new_clone_does_not_write_is_named() {
 
 #[test]
 fn a_rebase_setting_of_an_included_or_a_system_file_counts() {
-    let setup = made(Kind::Clone);
+    let setup = made();
     git(
         &setup.checkout(),
         &["config", "branch.triage.rebase", "true"],

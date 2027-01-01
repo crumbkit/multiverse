@@ -279,33 +279,6 @@ fn holds_file(dir: &Path) -> Result<bool, Error> {
     Ok(false)
 }
 
-/// Returns the configuration that only the worktree at `checkout` has, which git
-/// reads when `extensions.worktreeConfig` is on. Everything else that a clone
-/// holds alone, a worktree shares with its repository.
-pub(in crate::git) fn worktree_names(checkout: &Path) -> Result<LocalNames, Error> {
-    let extension = [
-        "config",
-        "--type=bool",
-        "--get",
-        "extensions.worktreeConfig",
-    ];
-    let on = run(checkout, extension, "config", LOCAL_DEADLINE)?;
-    let file = git_dir(checkout)?.join("config.worktree");
-    // Without the extension, `--worktree` lists the shared configuration.
-    if trimmed(&on.stdout) != "true" || !file.is_file() {
-        return Ok(LocalNames::default());
-    }
-    let entries = scoped_config(checkout, "--worktree")?;
-    let mut config: Vec<String> = entries.iter().map(|(key, _)| key.clone()).collect();
-    config.sort_unstable();
-    config.dedup();
-    Ok(LocalNames {
-        digest: digest(&entries, checkout, &[]),
-        config,
-        ..LocalNames::default()
-    })
-}
-
 /// Returns what the clone at `checkout` holds that a clone rebuilt from its
 /// mirror at `mirror` and the person's repository at `source` would not.
 /// A clone made from an origin has no `source`, and a rebuilt clone copies

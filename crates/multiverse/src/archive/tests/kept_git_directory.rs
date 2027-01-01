@@ -4,11 +4,11 @@
 use super::*;
 use crate::testing::{filter_runs, name_programs, replace_repository};
 
-/// Makes a workspace of `kind` with the submodule `sub`, whose repository a
+/// Makes a workspace with the submodule `sub`, whose repository a
 /// clone replaced, and returns it with the file that the clone's programs write.
 /// The submodule has an edit, which its index hides when `hidden` is set.
-fn with_other_repository(kind: Kind, hidden: bool) -> (Setup, PathBuf) {
-    let setup = setup(kind);
+fn with_other_repository(hidden: bool) -> (Setup, PathBuf) {
+    let setup = setup();
     let book = setup.fixture.clone.join("book.txt");
     write(book, "committed\n");
     git(&setup.fixture.clone, &["add", "book.txt"]);
@@ -38,7 +38,7 @@ fn none_ran(ran: &Path) {
 
 #[test]
 fn a_clone_with_another_repository_in_the_folder_of_a_submodule_is_not_archived() {
-    let (setup, ran) = with_other_repository(Kind::Clone, true);
+    let (setup, ran) = with_other_repository(true);
     let planned = setup.planned(ArchiveOptions::default());
     none_ran(&ran);
     let text = refusal_text(planned);
@@ -47,17 +47,8 @@ fn a_clone_with_another_repository_in_the_folder_of_a_submodule_is_not_archived(
 }
 
 #[test]
-fn a_worktree_with_another_repository_in_the_folder_of_a_submodule_is_not_archived() {
-    let (setup, ran) = with_other_repository(Kind::Worktree, true);
-    let planned = setup.planned(force());
-    none_ran(&ran);
-    let text = refusal_text(planned);
-    assert!(text.contains("Unusable") && text.contains("sub"), "{text}");
-}
-
-#[test]
 fn force_records_a_submodule_whose_folder_holds_another_repository_as_lost() {
-    let (setup, ran) = with_other_repository(Kind::Clone, true);
+    let (setup, ran) = with_other_repository(true);
     write(setup.checkout().join("draft.txt"), "draft\n");
     let archive = setup.archive_with(force());
     none_ran(&ran);
@@ -72,7 +63,7 @@ fn force_records_a_submodule_whose_folder_holds_another_repository_as_lost() {
 
 #[test]
 fn the_tree_of_the_working_files_names_a_submodule_by_its_commit_alone() {
-    let (setup, ran) = with_other_repository(Kind::Clone, false);
+    let (setup, ran) = with_other_repository(false);
     let (checkout, index) = (setup.checkout(), setup.base.join("index"));
     write(checkout.join("draft.txt"), "draft\n");
     let recorded = git(&checkout, &["rev-parse", ":sub"]);
@@ -91,7 +82,7 @@ fn the_tree_of_the_working_files_names_a_submodule_by_its_commit_alone() {
 
 #[test]
 fn the_working_files_of_a_partial_clone_are_stored_without_a_look_into_a_submodule() {
-    let (setup, ran) = with_other_repository(Kind::Clone, false);
+    let (setup, ran) = with_other_repository(false);
     let (checkout, index) = (setup.checkout(), setup.base.join("index"));
     git(&checkout, &["config", "remote.origin.promisor", "true"]);
     write(checkout.join("draft.txt"), "draft\n");
@@ -122,7 +113,7 @@ fn staged_mode(setup: &Setup, path: &str) -> String {
 
 #[test]
 fn the_tree_of_the_working_files_holds_what_stands_in_the_place_of_a_submodule() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let sub = setup.checkout().join("sub");
@@ -151,7 +142,7 @@ fn a_submodule_folder_that_comes_back_before_any_command_of_the_staging_is_not_r
 /// submodule out.
 fn comes_back_during_the_staging(sparse: bool) {
     use std::os::unix::fs::PermissionsExt as _;
-    let (setup, ran) = with_other_repository(Kind::Clone, false);
+    let (setup, ran) = with_other_repository(false);
     let (sub, aside) = (setup.checkout().join("sub"), setup.base.join("aside"));
     // git reads the folder of a submodule with a file `.git` in more commands.
     let planted = setup.base.join("planted");
@@ -234,7 +225,7 @@ fn a_submodule_whose_git_entry_is_no_repository_is_named_and_force_archives_besi
         },
     ];
     for make in entries {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         add_submodule(&setup);
         let sub = setup.checkout().join("sub");
@@ -259,7 +250,7 @@ fn a_submodule_whose_git_entry_is_no_repository_is_named_and_force_archives_besi
 
 #[test]
 fn force_records_the_stash_entries_of_a_submodule_with_another_repository_as_lost() {
-    let (setup, ran) = with_other_repository(Kind::Clone, false);
+    let (setup, ran) = with_other_repository(false);
     let sub = setup.checkout().join("sub");
     git(&sub, &["stash", "push", "--quiet"]);
     let stash = git(&sub, &["rev-parse", "refs/stash"]);

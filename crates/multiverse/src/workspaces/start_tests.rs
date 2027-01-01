@@ -46,8 +46,7 @@ fn setup() -> Setup {
     Setup {
         api: fixture_named("api"),
         web: fixture_named("web"),
-        workspaces: Workspaces::new(Store::new(base.join("state")), Git)
-            .with_mirrors(base.join("mirrors")),
+        workspaces: Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors")),
         root: base.join("mxv"),
         base,
         _dir: dir,
@@ -122,10 +121,7 @@ fn commit(checkout: &Path, file: &str) -> String {
 }
 
 fn mirror_head(checkout: &Checkout) -> String {
-    text(
-        checkout.mirror().unwrap(),
-        &["--git-dir=.", "symbolic-ref", "HEAD"],
-    )
+    text(checkout.mirror(), &["--git-dir=.", "symbolic-ref", "HEAD"])
 }
 
 /// Returns why the repository at `index` is refused, in a run and in a dry
@@ -332,27 +328,6 @@ fn a_local_branch_of_the_persons_repository_refuses_no_start() {
 }
 
 #[test]
-fn a_start_without_mirrors_is_refused() {
-    let setup = setup();
-    push_branch(&setup.api, "login");
-    let workspaces = Workspaces::new(Store::new(setup.base.join("other-state")), Git);
-    let outcome = workspaces
-        .create_repos(
-            &setup.root,
-            &name("triage"),
-            &[on_login(&setup)],
-            Mode::Change,
-            None,
-        )
-        .unwrap();
-    let NewOutcome::StartRefused(refusal) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(refusal.reason, StartRefused::NoMirrors);
-    assert!(!setup.root.join("triage").exists());
-}
-
-#[test]
 fn a_dry_run_with_a_start_plans_the_branch_and_fetches_nothing() {
     let setup = setup();
     let tip = push_branch(&setup.api, "login");
@@ -411,7 +386,7 @@ fn a_pull_request_whose_commit_is_on_no_branch_is_refused_and_never_fetched() {
     }
     // Another workspace fetches the mirror, which still lacks the commit.
     let workspace = created(&setup, "later", &[Repo::new(&setup.api.clone)]);
-    let mirror = RefHolder::Mirror(workspace.checkouts[0].mirror().unwrap());
+    let mirror = RefHolder::Mirror(workspace.checkouts[0].mirror());
     assert_eq!(Git.resolve_commit(mirror, &fork).unwrap(), None);
     assert_eq!(Git.refs_under(mirror, "refs/pull/").unwrap(), []);
 }
@@ -505,7 +480,7 @@ fn a_branch_that_another_fetch_drops_after_the_check_fails_the_clone() {
         .unwrap()
         .unwrap();
     git(&setup.api.origin, &["update-ref", "-d", "refs/heads/login"]);
-    let mirror = checkout.mirror().unwrap().to_path_buf();
+    let mirror = checkout.mirror().to_path_buf();
     Git.fetch_mirror(&mirror, &fetch.address, "main").unwrap();
     fs::create_dir_all(setup.root.join("triage")).unwrap();
     let error = setup
@@ -629,7 +604,7 @@ fn a_branch_whose_name_another_has_but_for_letter_case_is_refused() {
 fn a_mirror_that_merged_two_names_never_starts_a_clone() {
     let setup = with_a_shared_name();
     let warm = setup.workspaces.find(&name("warm")).unwrap().unwrap();
-    let mirror = warm.checkouts[0].mirror().unwrap();
+    let mirror = warm.checkouts[0].mirror();
     git(
         mirror,
         &[
@@ -781,7 +756,7 @@ fn stopped_at(stop: Stop, started: &str) -> (Setup, PathBuf) {
     };
     let checkout = workspace.checkouts.last_mut().unwrap();
     let path = checkout.path.clone();
-    let mirror = checkout.mirror().unwrap().to_path_buf();
+    let mirror = checkout.mirror().to_path_buf();
     checkout.commit = None;
     setup.workspaces.store.update(&mut workspace).unwrap();
     if stop != Stop::Switched {

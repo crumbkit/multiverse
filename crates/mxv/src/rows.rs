@@ -262,7 +262,7 @@ impl From<&Checkout> for CheckoutRow {
             branch: checkout.branch.clone(),
             base: checkout.base.clone(),
             commit: checkout.commit.clone(),
-            mirror: checkout.mirror().map(|mirror| mirror.display().to_string()),
+            mirror: Some(checkout.mirror().display().to_string()),
         }
     }
 }
@@ -283,7 +283,7 @@ impl From<&Workspace> for WorkspaceRow {
                 .iter()
                 .map(|checkout| checkout.source.display().to_string())
                 .collect(),
-            kind: Some(workspace.kind.into()),
+            kind: Some(KindRow::Clone),
             manifest: Some(inputs.source().into()),
             manifest_path: inputs.chosen().map(|path| path.display().to_string()),
             manifest_paths: inputs

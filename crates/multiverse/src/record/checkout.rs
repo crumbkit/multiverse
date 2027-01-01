@@ -1,17 +1,15 @@
-//! The record of one checkout of a workspace, and what made it.
+//! The record of one checkout of a workspace.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-
-use super::WorkspaceKind;
 
 /// The version-control system that made a checkout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum BackendKind {
-    /// git, with the checkout as a git worktree.
+    /// git, with the checkout as a shared clone of a bare mirror.
     Git,
 }
 
@@ -42,93 +40,14 @@ pub struct Checkout {
     /// or `mxv add` wrote into the record before it made it and did not
     /// finish.
     pub commit: Option<String>,
-    /// How the checkout was made. The record writes a clone's mirror as
-    /// `mirror` and leaves the key out for a worktree. A record whose
-    /// checkouts do not match its [`Workspace::kind`] is corrupt.
-    ///
-    /// [`Workspace::kind`]: crate::Workspace::kind
-    #[serde(
-        rename = "mirror",
-        default,
-        skip_serializing_if = "Made::is_worktree",
-        with = "made_as_mirror"
-    )]
-    pub made: Made,
-}
-
-/// How a checkout was made, which matches its workspace's
-/// [`WorkspaceKind`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Made {
-    /// A `git clone --shared` of the bare mirror `mirror`, whose objects
-    /// the checkout borrows.
-    Clone {
-        /// The bare mirror of the checkout's origin.
-        mirror: PathBuf,
-    },
-    /// A git worktree of the person's repository. A record's checkout
-    /// without a `mirror` is one.
-    #[default]
-    Worktree,
-}
-
-impl Made {
-    /// Returns how a clone of the bare mirror `mirror` is made.
-    #[must_use]
-    pub const fn clone_of(mirror: PathBuf) -> Self {
-        Self::Clone { mirror }
-    }
-
-    /// Returns the bare mirror of a clone, or `None` for a worktree.
-    #[must_use]
-    pub fn mirror(&self) -> Option<&Path> {
-        match self {
-            Self::Clone { mirror } => Some(mirror),
-            Self::Worktree => None,
-        }
-    }
-
-    /// Reports whether the checkout is a worktree, whose record leaves
-    /// `mirror` out.
-    #[must_use]
-    pub const fn is_worktree(&self) -> bool {
-        matches!(self, Self::Worktree)
-    }
-
-    /// Returns the kind of workspace whose checkouts are made this way.
-    #[must_use]
-    pub const fn kind(&self) -> WorkspaceKind {
-        match self {
-            Self::Clone { .. } => WorkspaceKind::Clone,
-            Self::Worktree => WorkspaceKind::Worktree,
-        }
-    }
-}
-
-/// Writes [`Checkout::made`] as the record's optional `mirror`, the form
-/// that every mxv has written, and reads it back.
-mod made_as_mirror {
-    use std::path::PathBuf;
-
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    use super::Made;
-
-    pub(super) fn serialize<S: Serializer>(made: &Made, serializer: S) -> Result<S::Ok, S::Error> {
-        made.mirror().serialize(serializer)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Made, D::Error> {
-        Ok(Option::<PathBuf>::deserialize(deserializer)?.map_or(Made::Worktree, Made::clone_of))
-    }
+    /// The bare mirror of the checkout's origin whose objects this
+    /// `git clone --shared` checkout borrows.
+    pub mirror: PathBuf,
 }
 
 impl Checkout {
     /// Returns the checkout of the repository `name` at `source`, in the
-    /// directory `path`, on `branch` from `base`, made as `made` says.
+    /// directory `path`, on `branch` from `base`, cloned from `mirror`.
     #[must_use]
     pub fn new(
         name: String,
@@ -136,7 +55,7 @@ impl Checkout {
         path: PathBuf,
         branch: String,
         base: String,
-        made: Made,
+        mirror: PathBuf,
     ) -> Self {
         Self {
             name,
@@ -146,15 +65,14 @@ impl Checkout {
             branch,
             base,
             commit: None,
-            made,
+            mirror,
         }
     }
 
-    /// Returns the bare mirror whose objects a clone borrows, or `None` for
-    /// a worktree.
+    /// Returns the bare mirror whose objects this clone borrows.
     #[must_use]
-    pub fn mirror(&self) -> Option<&Path> {
-        self.made.mirror()
+    pub fn mirror(&self) -> &Path {
+        &self.mirror
     }
 
     /// Returns the person's repository that the checkout was made from, or
@@ -163,6 +81,6 @@ impl Checkout {
     /// from.
     #[must_use]
     pub fn working_source(&self) -> Option<&Path> {
-        (self.mirror() != Some(self.source.as_path())).then_some(self.source.as_path())
+        (self.mirror.as_path() != self.source.as_path()).then_some(self.source.as_path())
     }
 }

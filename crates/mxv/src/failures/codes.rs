@@ -24,10 +24,6 @@ pub const WORKSPACE_CHANGED: Code = Code::from_spelling("mxv::workspace::changed
 /// The code of a removal that a process outside phase stops, because it
 /// works in the workspace and `--force` did not allow the removal.
 pub const REMOVE_IN_USE: Code = Code::from_spelling("mxv::remove::in_use");
-/// The code of a removal that commits on no branch, such as commits on a
-/// detached `HEAD`, stop.
-pub const CHECKOUT_UNREACHABLE_COMMITS: Code =
-    Code::from_spelling("mxv::checkout::unreachable_commits");
 /// The code of a removal that a clone's commits stop, because no remote
 /// branch of its `origin` holds them.
 pub const CHECKOUT_UNPUSHED_COMMITS: Code = Code::from_spelling("mxv::checkout::unpushed_commits");
@@ -56,9 +52,6 @@ pub const SSH_HOST_KEY_UNVERIFIED: Code = Code::from_spelling("mxv::ssh::host_ke
 /// The code of a fetch from an SSH origin whose host showed a key that
 /// differs from the one in the known hosts file.
 pub const SSH_HOST_KEY_CHANGED: Code = Code::from_spelling("mxv::ssh::host_key_changed");
-/// The code of a removal that a checkout locked for a reason other than
-/// `initializing` stops.
-pub const CHECKOUT_LOCKED: Code = Code::from_spelling("mxv::checkout::locked");
 /// The code of a path that mxv cannot inspect, such as one below a
 /// directory it cannot search.
 pub const PATH_INACCESSIBLE: Code = Code::from_spelling("mxv::path::inaccessible");
@@ -92,9 +85,6 @@ pub const CHECKOUT_NAME_TAKEN: Code = Code::from_spelling("mxv::checkout::name_t
 pub const CHECKOUT_INVALID_NAME: Code = Code::from_spelling("mxv::checkout::invalid_name");
 /// The code of a checkout folder that the workspace does not have.
 pub const CHECKOUT_NOT_FOUND: Code = Code::from_spelling("mxv::checkout::not_found");
-/// The code of `mxv add` on a workspace of git worktrees, which mxv made
-/// before clones.
-pub const WORKSPACE_WORKTREE_KIND: Code = Code::from_spelling("mxv::workspace::worktree_kind");
 /// The code of `mxv add` without `--manifest` on a workspace with one
 /// checkout and a workspace manifest, whose paths are relative to that
 /// checkout and would name other places once the workspace has two
@@ -170,10 +160,6 @@ pub const WORKSPACE_STATE_CHANGED: Code = Code::from_spelling("mxv::workspace::s
 /// makes, which is a defect of mxv.
 pub const WORKSPACE_TRANSITION_REFUSED: Code =
     Code::from_spelling("mxv::workspace::transition_refused");
-/// The code of a record write that the store refused because a checkout is
-/// not made the way the workspace's kind says, which is a defect of mxv.
-pub const WORKSPACE_MISMATCHED_CHECKOUT: Code =
-    Code::from_spelling("mxv::workspace::mismatched_checkout");
 /// The code of a method that acts on one workspace and was given the lock of
 /// another, which is a defect of mxv.
 pub const WORKSPACE_WRONG_LOCK: Code = Code::from_spelling("mxv::workspace::wrong_lock");
@@ -247,10 +233,8 @@ pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_CHANGED,
     REMOVE_IN_USE,
     unfinished::REMOVE_UNFINISHED,
-    CHECKOUT_UNREACHABLE_COMMITS,
     CHECKOUT_UNPUSHED_COMMITS,
     CHECKOUT_STASHES,
-    CHECKOUT_LOCKED,
     PATH_INACCESSIBLE,
     DIRECTORY_TAKEN,
     CHECKOUT_UNOWNED,
@@ -266,7 +250,6 @@ pub(crate) const CODES: &[Code<'static>] = &[
     CHECKOUT_NAME_TAKEN,
     CHECKOUT_INVALID_NAME,
     CHECKOUT_NOT_FOUND,
-    WORKSPACE_WORKTREE_KIND,
     MANIFEST_NEEDED,
     CHECKOUT_INCOMPLETE,
     CHECKOUT_RESUME_BLOCKED,
@@ -308,7 +291,6 @@ pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_CREATING,
     WORKSPACE_STATE_CHANGED,
     WORKSPACE_TRANSITION_REFUSED,
-    WORKSPACE_MISMATCHED_CHECKOUT,
     WORKSPACE_WRONG_LOCK,
     WORKSPACE_ARCHIVE_UNFINISHED,
     REPAIR_NAMES_TAKEN,

@@ -131,7 +131,6 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
                 | Error::RecordMissing { .. }
                 | Error::StateChanged { .. }
                 | Error::TransitionRefused { .. }
-                | Error::MismatchedCheckout { .. }
                 | Error::WrongLock { .. }
                 | Error::ArchiveUnfinished { .. }
                 | Error::NewerRecord { .. }

@@ -21,8 +21,9 @@ fn deinitialised_submodule(setup: &Setup) {
     );
 }
 
-fn refuses_and_names_a_file_in_a_submodule_directory_that_is_not_initialised(kind: Kind) {
-    let setup = setup(kind);
+#[test]
+fn a_file_in_a_clones_uninitialised_submodule_directory_refuses_the_archive_and_is_named() {
+    let setup = setup();
     setup.create();
     deinitialised_submodule(&setup);
     write(setup.checkout().join("sub/notes.txt"), "mine\n");
@@ -32,17 +33,8 @@ fn refuses_and_names_a_file_in_a_submodule_directory_that_is_not_initialised(kin
 }
 
 #[test]
-fn a_file_in_a_clones_uninitialised_submodule_directory_refuses_the_archive_and_is_named() {
-    refuses_and_names_a_file_in_a_submodule_directory_that_is_not_initialised(Kind::Clone);
-}
-
-#[test]
-fn a_file_in_a_worktrees_uninitialised_submodule_directory_refuses_the_archive_and_is_named() {
-    refuses_and_names_a_file_in_a_submodule_directory_that_is_not_initialised(Kind::Worktree);
-}
-
-fn force_lists_a_file_in_a_submodule_directory_that_is_not_initialised(kind: Kind) {
-    let setup = setup(kind);
+fn force_lists_a_file_in_a_clones_uninitialised_submodule_directory_as_lost() {
+    let setup = setup();
     setup.create();
     deinitialised_submodule(&setup);
     write(setup.checkout().join("sub/notes.txt"), "mine\n");
@@ -58,32 +50,20 @@ fn force_lists_a_file_in_a_submodule_directory_that_is_not_initialised(kind: Kin
 }
 
 #[test]
-fn force_lists_a_file_in_a_clones_uninitialised_submodule_directory_as_lost() {
-    force_lists_a_file_in_a_submodule_directory_that_is_not_initialised(Kind::Clone);
-}
-
-#[test]
-fn force_lists_a_file_in_a_worktrees_uninitialised_submodule_directory_as_lost() {
-    force_lists_a_file_in_a_submodule_directory_that_is_not_initialised(Kind::Worktree);
-}
-
-#[test]
 fn an_empty_uninitialised_submodule_directory_does_not_refuse_the_archive() {
-    for kind in [Kind::Clone, Kind::Worktree] {
-        let setup = setup(kind);
-        setup.create();
-        deinitialised_submodule(&setup);
-        git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
-        assert!(matches!(
-            setup.planned(ArchiveOptions::default()),
-            ArchivePlanned::Ready(_)
-        ));
-    }
+    let setup = setup();
+    setup.create();
+    deinitialised_submodule(&setup);
+    git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
+    assert!(matches!(
+        setup.planned(ArchiveOptions::default()),
+        ArchivePlanned::Ready(_)
+    ));
 }
 
 #[test]
 fn a_git_directory_inside_a_tracked_directory_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     fs::create_dir_all(checkout.join("tracked")).unwrap();
@@ -97,7 +77,7 @@ fn a_git_directory_inside_a_tracked_directory_refuses_the_archive_and_is_named()
 
 #[test]
 fn a_tracked_file_whose_name_differs_only_in_case_on_disk_is_not_reported_as_unlisted() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     git(&checkout, &["config", "core.ignorecase", "true"]);
@@ -128,7 +108,7 @@ fn commit_only_a_backup_reference_keeps(setup: &Setup) -> String {
 
 #[test]
 fn a_commit_only_another_reference_keeps_comes_back_as_a_kept_reference() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let commit = commit_only_a_backup_reference_keeps(&setup);
     let archive = setup.archive();
@@ -158,7 +138,7 @@ fn a_commit_that_a_restore_kept_refuses_the_removal_of_the_workspace() {
         let texts = held.iter().flat_map(crate::backend::HeldCommits::texts);
         Some((commits, texts.collect()))
     };
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     // A restored workspace without such a commit is removed as before.
     setup.archive();
@@ -174,7 +154,7 @@ fn a_commit_that_a_restore_kept_refuses_the_removal_of_the_workspace() {
 
 #[test]
 fn an_archive_keeps_only_the_tips_of_the_commits_that_other_references_keep() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let commit = |message: &str| {
@@ -199,7 +179,7 @@ fn an_archive_keeps_only_the_tips_of_the_commits_that_other_references_keep() {
 
 #[test]
 fn another_reference_that_names_a_commit_origin_holds_does_not_refuse_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let head = setup.head();
     git(&setup.checkout(), &["update-ref", "refs/backup/x", &head]);
@@ -210,26 +190,8 @@ fn another_reference_that_names_a_commit_origin_holds_does_not_refuse_the_archiv
 }
 
 #[test]
-fn a_worktree_does_not_answer_for_another_reference_of_its_repository() {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    let checkout = setup.checkout();
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "Local"],
-    );
-    let commit = setup.head();
-    git(&checkout, &["update-ref", "refs/backup/x", &commit]);
-    git(&checkout, &["reset", "--quiet", "--hard", "HEAD~1"]);
-    assert!(matches!(
-        setup.planned(ArchiveOptions::default()),
-        ArchivePlanned::Ready(_)
-    ));
-}
-
-#[test]
 fn a_stash_in_a_deinitialised_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let checkout = setup.checkout();
@@ -248,7 +210,7 @@ fn a_stash_in_a_deinitialised_submodule_refuses_the_archive_and_is_named() {
 
 #[test]
 fn a_nested_repository_in_a_submodules_disposable_directory_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let checkout = setup.checkout();
@@ -265,7 +227,7 @@ fn a_nested_repository_in_a_submodules_disposable_directory_refuses_the_archive_
 
 #[test]
 fn a_clone_in_a_paused_merge_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let head = setup.head();
@@ -276,7 +238,7 @@ fn a_clone_in_a_paused_merge_refuses_the_archive_and_is_named() {
 
 #[test]
 fn a_clone_in_a_paused_rebase_refuses_the_archive_and_force_lists_it_as_lost() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     fs::create_dir_all(checkout.join(".git/rebase-merge")).unwrap();
@@ -295,7 +257,7 @@ fn a_clone_in_a_paused_rebase_refuses_the_archive_and_force_lists_it_as_lost() {
 
 #[test]
 fn a_clone_archived_on_the_default_branch_of_its_mirror_comes_back_on_it() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     git(&checkout, &["switch", "--quiet", "main"]);
@@ -308,8 +270,8 @@ fn a_clone_archived_on_the_default_branch_of_its_mirror_comes_back_on_it() {
 }
 
 /// Archives a workspace and replaces `from` in its record with `to`.
-fn edited_record(kind: Kind, from: impl Fn(&Archive) -> String, to: &str) -> Setup {
-    let setup = setup(kind);
+fn edited_record(from: impl Fn(&Archive) -> String, to: &str) -> Setup {
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
     let path = setup.archives.dir_of(&name()).join("archive.json");
@@ -331,8 +293,8 @@ fn assert_corrupt(setup: &Setup) {
 fn a_record_whose_checkout_path_leaves_the_workspace_is_refused_as_corrupt() {
     let quoted =
         |archive: &Archive| format!("\"path\": \"{}\"", archive.checkouts[0].path.display());
-    assert_corrupt(&edited_record(Kind::Clone, quoted, "\"path\": \"/etc\""));
-    let setup = setup(Kind::Clone);
+    assert_corrupt(&edited_record(quoted, "\"path\": \"/etc\""));
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
     let path = setup.archives.dir_of(&name()).join("archive.json");
@@ -348,43 +310,18 @@ fn a_record_whose_checkout_path_leaves_the_workspace_is_refused_as_corrupt() {
 #[test]
 fn an_archive_of_clones_whose_checkout_names_no_mirror_is_refused_as_corrupt() {
     let quoted = |archive: &Archive| {
-        let mirror = archive.checkouts[0].mirror.as_ref().unwrap();
+        let mirror = &archive.checkouts[0].mirror;
         format!("\"mirror\": \"{}\",", mirror.display())
     };
-    assert_corrupt(&edited_record(Kind::Clone, quoted, ""));
+    assert_corrupt(&edited_record(quoted, ""));
 }
 
 #[test]
 fn an_archive_of_clones_whose_checkout_names_its_mirror_still_reads() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let archived = setup.archive();
     let read = setup.archives.read(&name()).unwrap().unwrap();
-    assert!(read.checkouts[0].mirror.is_some());
-    assert_eq!(read.checkouts, archived.checkouts);
-}
-
-#[test]
-fn an_archive_of_worktrees_whose_checkout_names_a_mirror_is_refused_as_corrupt() {
-    let pin = |archive: &Archive| format!("\"pin\": \"{}\"", archive.checkouts[0].pin);
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    let archive = setup.archive();
-    let path = setup.archives.dir_of(&name()).join("archive.json");
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains(&pin(&archive)), "{text}");
-    let with_mirror = format!("\"mirror\": \"/home/agent/mirror.git\", {}", pin(&archive));
-    write(&path, text.replace(&pin(&archive), &with_mirror));
-    assert_corrupt(&setup);
-}
-
-#[test]
-fn an_archive_of_worktrees_whose_checkout_names_no_mirror_still_reads() {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    let archived = setup.archive();
-    let read = setup.archives.read(&name()).unwrap().unwrap();
-    assert_eq!(read.checkouts[0].mirror, None);
     assert_eq!(read.checkouts, archived.checkouts);
 }
 
@@ -397,7 +334,7 @@ fn a_record_whose_pin_leaves_the_archive_namespace_is_refused_as_corrupt() {
         "refs/mxv/archives/",
     ] {
         let to = format!("\"pin\": \"{pin}\"");
-        assert_corrupt(&edited_record(Kind::Worktree, quoted, &to));
+        assert_corrupt(&edited_record(quoted, &to));
     }
 }
 
@@ -413,7 +350,7 @@ fn a_record_whose_id_is_not_32_lowercase_hex_digits_is_refused_as_corrupt() {
         "0123456789abcdef",
     ] {
         let to = format!("\"id\": \"{id}\"");
-        assert_corrupt(&edited_record(Kind::Clone, quoted, &to));
+        assert_corrupt(&edited_record(quoted, &to));
     }
 }
 
@@ -421,7 +358,7 @@ fn a_record_whose_id_is_not_32_lowercase_hex_digits_is_refused_as_corrupt() {
 fn a_record_whose_id_is_32_lowercase_hex_digits_still_reads() {
     let quoted = |archive: &Archive| format!("\"id\": \"{}\"", archive.id);
     let id = "0123456789abcdef0123456789abcdef";
-    let setup = edited_record(Kind::Clone, quoted, &format!("\"id\": \"{id}\""));
+    let setup = edited_record(quoted, &format!("\"id\": \"{id}\""));
     let archive = setup.archives.read(&name()).unwrap().unwrap();
     assert_eq!(archive.id.as_str(), id);
 }
@@ -429,7 +366,7 @@ fn a_record_whose_id_is_32_lowercase_hex_digits_still_reads() {
 #[test]
 fn an_archive_whose_id_is_malformed_lists_as_unreadable() {
     let quoted = |archive: &Archive| format!("\"id\": \"{}\"", archive.id);
-    let setup = edited_record(Kind::Clone, quoted, "\"id\": \"../outside\"");
+    let setup = edited_record(quoted, "\"id\": \"../outside\"");
     let listed = setup.archives.list().unwrap();
     assert!(listed.archives.is_empty(), "{:?}", listed.archives);
     assert!(
@@ -452,7 +389,7 @@ fn an_archive_whose_id_is_malformed_lists_as_unreadable() {
 
 #[test]
 fn a_restored_clone_tracks_the_remote_that_it_tracked_when_it_was_archived() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     git(&checkout, &["config", "branch.triage.remote", "fork"]);
@@ -469,7 +406,7 @@ fn a_restored_clone_tracks_the_remote_that_it_tracked_when_it_was_archived() {
 
 #[test]
 fn a_restored_clone_that_tracked_origin_still_tracks_origin() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     git(&checkout, &["config", "branch.triage.remote", "origin"]);
@@ -485,7 +422,7 @@ fn a_restored_clone_that_tracked_origin_still_tracks_origin() {
 
 #[test]
 fn what_an_earlier_forced_run_listed_and_the_rerun_kept_is_not_recorded_as_lost() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     write(setup.checkout().join("scratch.txt"), "doomed\n");
     let plan = setup.plan(force());
@@ -506,7 +443,7 @@ fn what_an_earlier_forced_run_listed_and_the_rerun_kept_is_not_recorded_as_lost(
 
 #[test]
 fn what_a_forced_run_lost_with_a_checkout_it_retired_stays_recorded_as_lost() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     write(setup.checkout().join(".env"), "x".repeat(2048));
@@ -524,14 +461,14 @@ fn what_a_forced_run_lost_with_a_checkout_it_retired_stays_recorded_as_lost() {
 
 #[test]
 fn a_run_stopped_after_the_pins_leaves_no_second_pin_when_it_runs_again() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     let workspace = setup.create();
     let plan = setup.plan(ArchiveOptions::default());
     stop_at("pins");
     assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
     clear_hook();
     setup.archive();
-    let mirror = workspace.checkouts[0].mirror().unwrap().to_path_buf();
+    let mirror = workspace.checkouts[0].mirror().to_path_buf();
     let pins = git(
         &mirror,
         &["for-each-ref", "--format=%(refname)", "refs/mxv/archives"],
@@ -541,7 +478,7 @@ fn a_run_stopped_after_the_pins_leaves_no_second_pin_when_it_runs_again() {
 
 #[test]
 fn a_fifo_named_agents_md_refuses_the_archive_and_does_not_hang_it() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let fifo = setup.root.join("triage/AGENTS.md");
     fs::remove_file(&fifo).unwrap();
@@ -564,7 +501,7 @@ fn a_fifo_named_agents_md_refuses_the_archive_and_does_not_hang_it() {
 
 #[test]
 fn hooks_local_config_and_exclude_rules_that_a_clone_drops_are_named_in_a_warning() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     fs::create_dir_all(checkout.join(".git/hooks")).unwrap();
@@ -581,7 +518,7 @@ fn hooks_local_config_and_exclude_rules_that_a_clone_drops_are_named_in_a_warnin
 
 #[test]
 fn the_hooks_of_a_clone_are_named_in_name_order_without_gits_samples() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let hooks = setup.checkout().join(".git/hooks");
     fs::create_dir_all(&hooks).unwrap();
@@ -594,7 +531,7 @@ fn the_hooks_of_a_clone_are_named_in_name_order_without_gits_samples() {
 
 #[test]
 fn a_plain_clone_has_no_warning_about_hooks_or_local_config() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let plan = setup.plan(ArchiveOptions::default());
     assert_eq!(plan.warnings, Vec::<String>::new());
@@ -603,7 +540,7 @@ fn a_plain_clone_has_no_warning_about_hooks_or_local_config() {
 #[test]
 fn an_edit_that_the_index_of_a_submodule_hides_refuses_the_archive_and_is_named() {
     for flag in ["skip-worktree", "assume-unchanged"] {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         add_submodule(&setup);
         let sub = setup.checkout().join("sub");
@@ -621,7 +558,7 @@ fn an_edit_that_the_index_of_a_submodule_hides_refuses_the_archive_and_is_named(
 
 #[test]
 fn a_moved_submodule_that_git_is_told_to_ignore_is_in_the_tree_of_the_working_files() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let checkout = setup.checkout();
@@ -660,7 +597,7 @@ fn a_moved_submodule_that_git_is_told_to_ignore_is_in_the_tree_of_the_working_fi
 #[test]
 fn a_moved_submodule_that_the_index_marks_refuses_the_archive_and_is_named() {
     for flag in ["skip-worktree", "assume-unchanged"] {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         add_submodule(&setup);
         let checkout = setup.checkout();
@@ -682,7 +619,7 @@ fn a_moved_submodule_that_the_index_marks_refuses_the_archive_and_is_named() {
 
 #[test]
 fn a_socket_or_a_named_pipe_of_a_checkout_does_not_stop_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join(".git/info/exclude"), "*.sock\nrun/\n");
@@ -706,7 +643,7 @@ fn a_socket_or_a_named_pipe_of_a_checkout_does_not_stop_the_archive() {
 
 #[test]
 fn a_stash_without_a_reflog_comes_back_with_the_restore() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("stashed.txt"), "stashed\n");
@@ -721,7 +658,7 @@ fn a_stash_without_a_reflog_comes_back_with_the_restore() {
 
 #[test]
 fn an_edit_that_a_file_system_monitor_does_not_report_is_in_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("watched.txt"), "committed\n");

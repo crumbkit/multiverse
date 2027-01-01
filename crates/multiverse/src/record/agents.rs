@@ -1,6 +1,6 @@
 //! The text of a workspace's `AGENTS.md` as mxv writes it.
 
-use super::{Checkout, Workspace, WorkspaceKind};
+use super::{Checkout, Workspace};
 use crate::printable::in_code;
 
 /// The name of the file in a workspace's directory that tells an agent how
@@ -70,15 +70,10 @@ fn text(
          \n"
     );
     for (index, checkout) in workspace.checkouts.iter().enumerate() {
-        let made = match workspace.kind {
-            WorkspaceKind::Worktree => {
-                format!("a git worktree of {}", in_code(&checkout.source.display()))
-            }
-            WorkspaceKind::Clone => format!(
-                "a clone of the origin of {} with a `.git` of its own",
-                in_code(&checkout.source.display())
-            ),
-        };
+        let made = format!(
+            "a clone of the origin of {} with a `.git` of its own",
+            in_code(&checkout.source.display())
+        );
         text.push_str(&format!(
             "- {} is {made} {}\n",
             in_code(&format!("{}/", checkout.name)),
@@ -158,20 +153,10 @@ fn finish(name: &str) -> String {
 /// [`finish`], which named `mxv remove` alone.
 fn remove_alone(workspace: &Workspace) -> String {
     let name = workspace.name.as_str();
-    let refuses = match workspace.kind {
-        WorkspaceKind::Worktree => {
-            "It refuses while a checkout has uncommitted\n  \
-             changes, untracked files, ignored files such as `.env`, or commits\n  \
-             that no branch holds. `--force` discards the files and keeps unmerged\n  \
-             branches; `--delete-unmerged` deletes unmerged commits."
-        }
-        WorkspaceKind::Clone => {
-            "It refuses while a checkout has uncommitted\n  \
-             changes, untracked files, ignored files such as `.env`, stashes, or\n  \
-             commits that `origin` does not hold. `--force` discards the files and\n  \
-             stashes; `--delete-unmerged` deletes unpushed commits."
-        }
-    };
+    let refuses = "It refuses while a checkout has uncommitted\n  \
+         changes, untracked files, ignored files such as `.env`, stashes, or\n  \
+         commits that `origin` does not hold. `--force` discards the files and\n  \
+         stashes; `--delete-unmerged` deletes unpushed commits.";
     format!(
         "- `mxv remove {name}` removes the checkouts, their branches when they are\n\
          \x20 merged, and the record. {refuses}"

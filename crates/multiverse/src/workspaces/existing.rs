@@ -9,7 +9,6 @@
 use std::num::NonZeroU64;
 use std::path::Path;
 
-use super::repo::{Found, Placed};
 use super::start::{default_branch, no_branch};
 use super::{Mode, Workspaces};
 use crate::address::Address;
@@ -60,9 +59,6 @@ impl StartRefusal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StartRefused {
-    /// The workspaces keep no mirrors, so they make git worktrees of new
-    /// branches only. mxv always keeps mirrors.
-    NoMirrors,
     /// The origin has no such branch.
     BranchNotFound(BranchName),
     /// The branch is the origin's default branch.
@@ -235,20 +231,5 @@ impl<B: Backend> Workspaces<B> {
             }
         }
         Ok(Ok(Existing { base, branch }))
-    }
-
-    /// Returns the refusal of the first of `placed` that has a start, for
-    /// workspaces that keep no mirrors.
-    pub(super) fn start_without_mirrors(
-        &self,
-        placed: &[Placed],
-    ) -> Result<Option<StartRefusal>, Error> {
-        for (index, placed) in placed.iter().enumerate() {
-            if let (Found::Repository(repository), Some(_)) = (&placed.found, &placed.start) {
-                let url = self.source_origin(&repository.root)?;
-                return Ok(Some(StartRefusal::of(index, &url, StartRefused::NoMirrors)));
-            }
-        }
-        Ok(None)
     }
 }

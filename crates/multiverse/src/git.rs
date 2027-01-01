@@ -9,9 +9,8 @@ use std::time::Duration;
 use crate::address::Address;
 use crate::archive::WIP_MESSAGE;
 use crate::backend::{
-    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, LinkedWorktree, Listed,
-    ListsCheckouts, LocalNames, OriginHeads, OriginReport, RefHolder, Repository, StashEntry,
-    WipCommits, WipTrees,
+    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, LinkedWorktree, ListsCheckouts,
+    LocalNames, OriginHeads, OriginReport, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::repo_url::GitRemote;
@@ -84,14 +83,6 @@ const MIRROR_ORIGIN_KEY: &str = "mxv.origin";
 pub struct Git;
 
 impl ListsCheckouts for Git {
-    fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
-        checkouts::listed_checkout(repository, checkout)
-    }
-
-    fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
-        checkouts::checkouts_on(repository, branch)
-    }
-
     fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<LinkedWorktree>, Error> {
         concealed::linked_worktrees(checkout)
     }
@@ -137,19 +128,6 @@ impl Backend for Git {
         branches::create_branch(repository, branch, base)
     }
 
-    fn add_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        branch: &str,
-    ) -> Result<String, Error> {
-        checkouts::add_checkout(repository, checkout, branch)
-    }
-
-    fn unlock_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error> {
-        checkouts::unlock_checkout(repository, checkout)
-    }
-
     fn head(&self, checkout: &Path) -> Result<Head, Error> {
         checkouts::head(checkout)
     }
@@ -166,19 +144,6 @@ impl Backend for Git {
         checkouts::ignores(checkout, paths)
     }
 
-    fn remove_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        force: bool,
-    ) -> Result<(), Error> {
-        checkouts::remove_checkout(repository, checkout, force)
-    }
-
-    fn prune_checkouts(&self, repository: &Path) -> Result<(), Error> {
-        checkouts::prune_checkouts(repository)
-    }
-
     fn unmerged_commits(
         &self,
         repository: &Path,
@@ -186,10 +151,6 @@ impl Backend for Git {
         base: &str,
     ) -> Result<Option<u32>, Error> {
         branches::unmerged_commits(repository, revision, base)
-    }
-
-    fn stray_commits(&self, dir: &Path, revision: &str) -> Result<u32, Error> {
-        branches::stray_commits(dir, revision)
     }
 
     fn origin_url(&self, repository: &Path) -> Result<GitRemote, Error> {
@@ -242,10 +203,6 @@ impl Backend for Git {
         unpushed::stashes(checkout)
     }
 
-    fn delete_branch_at(&self, repository: &Path, branch: &str, commit: &str) -> Result<(), Error> {
-        branches::delete_branch_at(repository, branch, commit)
-    }
-
     fn write_ref(&self, repository: &Path, reference: &str, commit: &str) -> Result<(), Error> {
         archive::write_ref(repository, reference, commit)
     }
@@ -271,13 +228,8 @@ impl Backend for Git {
         archive::stash_entries(checkout)
     }
 
-    fn orphans(
-        &self,
-        checkout: &Path,
-        kept: &[String],
-        shared: bool,
-    ) -> Result<Vec<String>, Error> {
-        archive::orphans(checkout, kept, shared)
+    fn orphans(&self, checkout: &Path, kept: &[String]) -> Result<Vec<String>, Error> {
+        archive::orphans(checkout, kept)
     }
 
     fn large_files(&self, checkout: &Path, most: u64) -> Result<Vec<LargeFile>, Error> {
@@ -367,19 +319,6 @@ impl Backend for Git {
         merge: &str,
     ) -> Result<(), Error> {
         archive::set_upstream(checkout, branch, remote, merge)
-    }
-
-    fn repair_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error> {
-        archive::repair_checkout(repository, checkout)
-    }
-
-    fn add_detached_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        commit: &str,
-    ) -> Result<String, Error> {
-        archive::add_detached_checkout(repository, checkout, commit)
     }
 
     fn detach_head(&self, checkout: &Path, commit: &str) -> Result<String, Error> {

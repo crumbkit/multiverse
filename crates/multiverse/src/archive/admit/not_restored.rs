@@ -22,10 +22,7 @@ const MOST_NAMED: usize = 20;
 /// What a restore of one checkout would not bring back as it was.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NotRestored {
-    /// Whether the checkout is a worktree.
-    worktree: bool,
-    /// What only the clone holds. A worktree shares all of it with its
-    /// repository, except a configuration of its own.
+    /// What only the clone holds.
     names: LocalNames,
     /// The files that git converts or filters, or `None` when mxv could not
     /// compare them.
@@ -87,7 +84,6 @@ impl NotRestored {
     pub(super) fn warnings(&self, folder: &str) -> Vec<String> {
         let folder = in_quotes(folder);
         let names = &self.names;
-        let kind = if self.worktree { "worktree" } else { "clone" };
         let mut warnings: Vec<String> = [
             ("remotes", &names.remotes),
             ("hooks", &names.hooks),
@@ -99,7 +95,7 @@ impl NotRestored {
         .filter(|(_, listed)| !listed.is_empty())
         .map(|(what, listed)| {
             format!(
-                "the restored {kind} {folder} will not have the {what} {}, which exist only in this {kind}",
+                "the restored clone {folder} will not have the {what} {}, which exist only in this clone",
                 each_in_quotes(listed, ", ")
             )
         })
@@ -261,18 +257,11 @@ impl<B: Backend> Workspaces<B> {
         left_out: &[String],
     ) -> Result<NotRestored, Error> {
         let checkout = &planned.checkout;
-        let worktree = checkout.made.is_worktree();
         let scratch = Scratch::of(archives);
         // The comparison writes below `scratch` alone, so neither read sees
         // the other.
         let (names, rewritten) = both(
-            || {
-                if worktree {
-                    self.backend.worktree_names(dir)
-                } else {
-                    self.backend.local_names(dir, checkout.working_source())
-                }
-            },
+            || self.backend.local_names(dir, checkout.working_source()),
             || self.backend.rewritten(dir, left_out, &scratch.0),
         );
         let names = names?;
@@ -286,7 +275,6 @@ impl<B: Backend> Workspaces<B> {
             Err(_) => (None, Vec::new()),
         };
         Ok(NotRestored {
-            worktree,
             names,
             rewritten,
             stricter,

@@ -8,9 +8,7 @@ use super::leftover::Leftover;
 use super::removal::count;
 use super::sorted::{Inside, Sorted};
 use super::untracked::{commit_warnings, unread_warnings};
-use super::{
-    Allow, BranchFate, CheckoutRemoval, Entry, Fate, RemovalKind, RemovalPlan, Workspaces,
-};
+use super::{Allow, BranchFate, CheckoutRemoval, Entry, Fate, RemovalPlan, Workspaces};
 use crate::archive::stops_working;
 use crate::backend::{Backend, Files, HeldCommits, OwnSubmodules, Unread};
 use crate::error::Error;
@@ -118,10 +116,8 @@ impl<B: Backend> Workspaces<B> {
             branch: BranchFate::Missing,
             tip: None,
             disposable: Vec::new(),
-            kind: RemovalKind::Clone {
-                lost: Vec::new(),
-                stashes: Vec::new(),
-            },
+            lost: Vec::new(),
+            stashes: Vec::new(),
             apart: Vec::new(),
             unread: Vec::new(),
         };
@@ -194,7 +190,7 @@ impl<B: Backend> Workspaces<B> {
                     .map(|one| one.path)
                     .collect(),
                 unread,
-                fetched: checkout.mirror().and_then(crate::mirror::fetched_at),
+                fetched: crate::mirror::fetched_at(&checkout.mirror),
             });
         }
         let folder = in_quotes(&checkout.name);
@@ -203,7 +199,8 @@ impl<B: Backend> Workspaces<B> {
         sorted.warnings.extend(warned);
         planned.directory = Fate::Removed;
         planned.unread = unread;
-        planned.kind = RemovalKind::Clone { lost, stashes };
+        planned.lost = lost;
+        planned.stashes = stashes;
         planned.branch = if own == 0 {
             BranchFate::Deleted
         } else {
@@ -241,7 +238,7 @@ impl<B: Backend> Workspaces<B> {
                 held: inside.repositories,
                 worktrees: Vec::new(),
                 unread: inside.unread,
-                fetched: checkout.mirror().and_then(crate::mirror::fetched_at),
+                fetched: crate::mirror::fetched_at(&checkout.mirror),
             }));
         }
         let warnings = commit_warnings(checkout, &inside.repositories);
@@ -249,10 +246,8 @@ impl<B: Backend> Workspaces<B> {
         let warnings = unread_warnings(checkout, &inside.unread);
         sorted.warnings.extend(warnings);
         planned.apart = inside.apart_commits();
-        planned.kind = RemovalKind::Clone {
-            lost: commits_of(&inside.repositories).collect(),
-            stashes: Vec::new(),
-        };
+        planned.lost = commits_of(&inside.repositories).collect();
+        planned.stashes = Vec::new();
         planned.unread = inside.unread;
         Ok(Ok(planned))
     }

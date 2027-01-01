@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crumbkit::Row;
-use multiverse::{ManifestSource, Workspace, WorkspaceKind};
+use multiverse::{ManifestSource, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -103,19 +103,14 @@ impl fmt::Display for ManifestRow {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum KindRow {
     /// A git worktree of the repository, which shares its `.git`.
+    #[expect(
+        dead_code,
+        reason = "kept in the released JSON schema enum for compatibility"
+    )]
     Worktree,
     /// A clone of a mirror of the repository's origin, with a `.git` of
     /// its own.
     Clone,
-}
-
-impl From<WorkspaceKind> for KindRow {
-    fn from(kind: WorkspaceKind) -> Self {
-        match kind {
-            WorkspaceKind::Worktree => Self::Worktree,
-            WorkspaceKind::Clone => Self::Clone,
-        }
-    }
 }
 
 impl Row for PlacedRow {
@@ -139,7 +134,7 @@ impl PlacedRow {
             root: root.path.display().to_string(),
             root_source: root.source,
             repositories: row.repositories,
-            kind: workspace.kind.into(),
+            kind: KindRow::Clone,
             manifest: row.manifest.unwrap_or(ManifestRow::None),
             manifest_path: row.manifest_path,
             manifest_paths: row.manifest_paths,

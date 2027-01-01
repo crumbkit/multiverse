@@ -1,11 +1,7 @@
 //! An archive of a workspace whose name a finished archive of an earlier
 //! workspace holds.
 
-use std::path::Path;
-
 use super::*;
-
-mod undo;
 
 /// The steps of the move of the earlier archive at which a kill leaves two
 /// records of one archive: right after the record under the dated name, and
@@ -36,12 +32,12 @@ impl Setup {
     pub(super) fn reused(&self) -> Archive {
         let earlier = self.create();
         write(earlier.path.join("notes.md"), "earlier\n");
-        write(self.fixture.clone.join(".git/info/exclude"), ".env\n");
+        write(
+            earlier.checkouts[0].path.join(".git/info/exclude"),
+            ".env\n",
+        );
         write(earlier.checkouts[0].path.join(".env"), "SECRET=1\n");
         let archive = self.archive();
-        // A worktree archive keeps its branch in the repository, which the
-        // newer workspace of the name needs.
-        git(&self.fixture.clone, &["branch", "-D", "triage"]);
         let newer = self.create();
         write(newer.path.join("notes.md"), "newer\n");
         archive

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{Concealed, HeldCommits, LocalNames, Repositories, RepositorySearch, SubmoduleWork};
+use super::{Concealed, HeldCommits, Repositories, RepositorySearch, SubmoduleWork};
 use crate::error::Error;
 
 /// The files of a checkout that git can write with other bytes than they hold
@@ -30,14 +30,11 @@ pub struct Rewritten {
 /// which it does for a checkout that git cannot read.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
-pub enum OwnSubmodules<'a> {
+pub enum OwnSubmodules {
     /// It does not, because the caller counts them.
     Counted,
     /// It counts those whose git directories the checkout's `.git` holds.
     OfClone,
-    /// It counts those whose git directories the repository in this folder holds
-    /// for the checkout, which is a worktree of it.
-    OfWorktreeOf(&'a Path),
 }
 
 /// The operations of a [`Backend`](super::Backend) that find what a restore of a
@@ -58,33 +55,6 @@ pub trait FindsRewritten {
         left_out: &[String],
         scratch: &Path,
     ) -> Result<Rewritten, Error>;
-
-    /// Returns the configuration that only the worktree at `checkout` has, and
-    /// nothing for a worktree that shares all of it with its repository.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of a listing.
-    fn worktree_names(&self, checkout: &Path) -> Result<LocalNames, Error>;
-
-    /// Returns each commit that only the reflog of the `HEAD` of `checkout`
-    /// holds, because it was made on a detached `HEAD`, whether or not `HEAD`
-    /// still names it. A commit that a branch, a tag, a note or `origin`
-    /// holds, also as a copy with the same patch, is left out.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of a listing.
-    fn detached_commits(&self, checkout: &Path) -> Result<Vec<String>, Error>;
-
-    /// Returns each commit that the reflog of the `HEAD` of `checkout` names,
-    /// the newest first, with one short command. A commit made since an
-    /// earlier read is new in it, also when a branch holds the commit.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the listing.
-    fn head_reflog(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
     /// Returns what a removal of `checkout` that may discard changes still needs
     /// to know: each submodule whose commits

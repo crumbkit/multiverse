@@ -270,26 +270,6 @@ pub struct Head {
     pub commit: Option<String>,
 }
 
-/// A checkout as its repository lists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Listed {
-    /// The commit that the checkout's `HEAD` names, or `None` for a
-    /// checkout whose `HEAD` names no commit yet.
-    pub head: Option<String>,
-    /// Whether the checkout's `HEAD` is detached from every branch.
-    pub detached: bool,
-    /// The lock of the checkout: `None` when it is unlocked, and the lock's
-    /// reason otherwise, which is empty when the lock gives none. `git
-    /// worktree add` locks a new checkout with the reason
-    /// [`INITIALIZING`] until it finishes, so a killed run leaves that lock.
-    pub locked: Option<String>,
-}
-
-/// The lock reason that `git worktree add` gives a checkout while it makes
-/// it.
-pub const INITIALIZING: &str = "initializing";
-
 /// The branches of an origin, as one listing of its references gave them.
 /// The names are the origin's own text, which other people wrote, so a name
 /// reaches git, a printed command or a file only as a

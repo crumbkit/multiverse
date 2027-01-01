@@ -201,32 +201,6 @@ pub(super) fn unmerged_commits(
     Ok(Some(count(&counted)))
 }
 
-pub(super) fn stray_commits(dir: &Path, revision: &str) -> Result<u32, Error> {
-    let args = [
-        "rev-list",
-        "--count",
-        revision,
-        "--not",
-        "--branches",
-        "--tags",
-        "--remotes",
-        "--",
-    ];
-    let counted = Reads::found_from(dir).run_ok(&args, "rev-list")?;
-    Ok(count(&counted))
-}
-
-pub(super) fn delete_branch_at(repository: &Path, branch: &str, commit: &str) -> Result<(), Error> {
-    let reference = format!("refs/heads/{branch}");
-    run_ok(
-        repository,
-        ["update-ref", "-d", reference.as_str(), commit],
-        "update-ref -d",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
-}
-
 /// Returns the number that `git rev-list --count` printed, or `u32::MAX`
 /// when git printed something else, so a caller that guards commits treats
 /// an unreadable count as commits that would be lost.

@@ -325,32 +325,10 @@ fn a_path_that_is_not_utf8_leaves_the_placeholder_of_its_argument() {
 
 /// Returns the refusals of a removal of a checkout at `path` of the
 /// repository `repository`, with the git commands that each prints.
-fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<String>>)> {
+fn removal_refusals(_repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<String>>)> {
     let (name, flags) = ("triage".to_owned(), RemoveFlags::default());
     let at = PathBuf::from(path);
     vec![
-        (
-            MxvFailure::Locked {
-                name: name.clone(),
-                repository: PathBuf::from(repository),
-                path: at.clone(),
-                gone: false,
-                reason: String::new(),
-            },
-            vec![words(&[
-                "git", "-C", repository, "worktree", "unlock", path,
-            ])],
-        ),
-        (
-            MxvFailure::StrayCommits {
-                name: name.clone(),
-                path: at.clone(),
-                gone: false,
-                commits: 1,
-                flags,
-            },
-            vec![words(&["git", "-C", path, "switch", "-c"])],
-        ),
         (
             MxvFailure::Unpushed {
                 name: name.clone(),

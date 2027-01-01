@@ -30,7 +30,7 @@ mod unseen;
 
 pub(super) use addresses::MOST_GIT_FILE;
 pub(super) use changes::{changes, own_changes};
-pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names, worktree_names};
+pub(super) use clone_state::{CLONE_OPTIONS, linked_worktrees, local_names};
 pub(super) use index::nested;
 use index::{GITLINK, index, is_absent};
 pub use inner::InnerRepository;

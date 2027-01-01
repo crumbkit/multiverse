@@ -366,7 +366,7 @@ impl Walk {
 /// Returns the folder of the checkout of `workspace` that provides
 /// `origin`, as the plan of `mxv up` matches a need to a checkout: the
 /// clone whose mirror's key below `mirrors` is the origin's key, whatever
-/// its folder, or a worktree whose folder is the origin's last name.
+/// its folder.
 #[must_use]
 pub fn checkout_of(
     workspace: &Workspace,
@@ -377,9 +377,6 @@ pub fn checkout_of(
         .into_iter()
         .find(|checkout| match &checkout.mirror {
             CheckoutMirror::Key(key) => key == origin.key(),
-            CheckoutMirror::Worktree => {
-                origin.folder().as_deref() == Some(checkout.folder.as_str())
-            }
             CheckoutMirror::Elsewhere => false,
         })
         .map(|checkout| checkout.folder)

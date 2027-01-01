@@ -162,12 +162,6 @@ pub(crate) fn add_with_warnings(
             }
             .into());
         }
-        AddOutcome::Worktrees(_) => {
-            return Err(MxvFailure::Worktrees {
-                name: name.to_string(),
-            }
-            .into());
-        }
         AddOutcome::FolderTaken {
             folder, repository, ..
         } => return Err(MxvFailure::FolderTaken { repository, folder }.into()),

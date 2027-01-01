@@ -26,8 +26,11 @@ pub struct CheckoutRemoval {
     /// before it hands the checkout to git or deletes the clone, so no
     /// deadline of git's covers the bulk of the deletion.
     pub disposable: Vec<String>,
-    /// What only a worktree or only a clone has.
-    pub kind: RemovalKind,
+    /// The commits that `origin` does not hold and those of
+    /// [`CheckoutRemoval::apart`], which the removal loses.
+    pub lost: Vec<String>,
+    /// The commit of each stash entry, which the removal deletes.
+    pub stashes: Vec<String>,
     /// The commits among [`CheckoutRemoval::lost_commits`] that a submodule or
     /// a repository which git does not track holds, one entry for each, but for
     /// those of a submodule whose git directory a clone keeps.
@@ -53,69 +56,18 @@ pub struct ApartCommits {
 }
 
 impl CheckoutRemoval {
-    /// Returns the number of commits that the removal loses: for a
-    /// worktree, those that its `HEAD` holds and no branch holds, and for a
-    /// clone, those that `origin` does not hold, both with those of
-    /// `apart`.
+    /// Returns the number of commits that the removal loses: those that
+    /// `origin` does not hold together with those of `apart`.
     #[must_use]
     pub fn lost_commits(&self) -> u32 {
-        match &self.kind {
-            RemovalKind::Worktree { stray_commits, .. } => *stray_commits,
-            RemovalKind::Clone { lost, .. } => count(lost),
-        }
+        count(&self.lost)
     }
 
-    /// Returns the commit of each stash entry that the removal deletes: a
-    /// clone's stashes, and none for a worktree, whose stashes stay in its
-    /// repository.
+    /// Returns the commit of each stash entry that the removal deletes.
     #[must_use]
     pub fn stashes(&self) -> &[String] {
-        match &self.kind {
-            RemovalKind::Clone { stashes, .. } => stashes,
-            RemovalKind::Worktree { .. } => &[],
-        }
+        &self.stashes
     }
-
-    /// Reports whether the checkout is a worktree whose `.git` file is
-    /// gone, as the worktree's `partial` says. A clone never is.
-    #[must_use]
-    pub const fn partial_worktree(&self) -> bool {
-        matches!(self.kind, RemovalKind::Worktree { partial: true, .. })
-    }
-}
-
-/// What removing a checkout does that depends on how the checkout was
-/// made.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RemovalKind {
-    /// A worktree of the person's repository.
-    Worktree {
-        /// The number of commits that the checkout's `HEAD` holds and no
-        /// branch holds, such as commits on a detached `HEAD`, and of those of
-        /// [`CheckoutRemoval::apart`], which the removal loses.
-        stray_commits: u32,
-        /// Whether the removal unlocks the checkout first, because a
-        /// killed `git worktree add` left it locked with the reason
-        /// [`INITIALIZING`].
-        ///
-        /// [`INITIALIZING`]: crate::backend::INITIALIZING
-        unlock: bool,
-        /// Whether the checkout's `.git` file is gone, because an earlier
-        /// removal stopped partway. Git can no longer read it, so the
-        /// removal deletes what is left by file descriptor and then prunes
-        /// the repository's entry, and only when the caller allowed
-        /// discarding changes.
-        partial: bool,
-    },
-    /// A clone of its own, whose branch and commits live only in its
-    /// `.git`.
-    Clone {
-        /// The commits that `origin` does not hold and those of
-        /// [`CheckoutRemoval::apart`], which the removal loses.
-        lost: Vec<String>,
-        /// The commit of each stash entry, which the removal deletes.
-        stashes: Vec<String>,
-    },
 }
 
 /// What removing a workspace does to a checkout's directory or to the
@@ -197,22 +149,12 @@ pub(super) fn loses_more(fresh: &Removal, confirmed: &Removal) -> bool {
             .checkouts
             .iter()
             .zip(&confirmed.checkouts)
-            .any(|(now, seen)| match (&now.kind, &seen.kind) {
-                (
-                    RemovalKind::Clone { lost, stashes },
-                    RemovalKind::Clone {
-                        lost: seen_lost,
-                        stashes: seen_stashes,
-                    },
-                ) => {
-                    lost.iter().any(|commit| !seen_lost.contains(commit))
-                        || stashes.iter().any(|stash| !seen_stashes.contains(stash))
-                }
-                (RemovalKind::Worktree { .. }, RemovalKind::Worktree { .. }) => {
-                    now.lost_commits() > seen.lost_commits()
-                }
-                // A checkout made another way is another checkout.
-                (RemovalKind::Clone { .. } | RemovalKind::Worktree { .. }, _) => true,
+            .any(|(now, seen)| {
+                now.lost.iter().any(|commit| !seen.lost.contains(commit))
+                    || now
+                        .stashes
+                        .iter()
+                        .any(|stash| !seen.stashes.contains(stash))
             })
         || fresh
             .discarded
@@ -314,17 +256,6 @@ pub enum RemovalPlan {
         /// `mxv.toml` declares, such as an invalid manifest.
         warnings: Vec<String>,
     },
-    /// A checkout's `HEAD` holds commits that no branch holds, such as
-    /// commits on a detached `HEAD`, and the caller did not allow deleting
-    /// unmerged commits.
-    StrayCommits {
-        /// The workspace's record.
-        workspace: Workspace,
-        /// The checkout's directory.
-        checkout: PathBuf,
-        /// The number of commits that removing the checkout would lose.
-        commits: u32,
-    },
     /// A clone holds commits that no remote branch of its `origin` holds,
     /// as the clone last fetched them, a submodule of a clone or a worktree
     /// does, or a repository in one that git does not track holds commits that
@@ -359,19 +290,6 @@ pub enum RemovalPlan {
         checkout: PathBuf,
         /// The number of stash entries.
         stashes: u32,
-    },
-    /// A checkout is locked for a reason other than
-    /// [`INITIALIZING`], so something else may
-    /// still use it, such as a checkout on a removable disk.
-    ///
-    /// [`INITIALIZING`]: crate::backend::INITIALIZING
-    Locked {
-        /// The workspace's record.
-        workspace: Workspace,
-        /// The checkout's directory.
-        checkout: PathBuf,
-        /// The lock's reason, which is empty when the lock gives none.
-        reason: String,
     },
     /// The workspace's directory or a checkout's directory is a symbolic
     /// link, or a checkout's directory exists but its repository does not

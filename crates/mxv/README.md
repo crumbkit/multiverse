@@ -147,8 +147,7 @@ repository bring the name up to date.
 `mxv add -w triage --repo ~/src/docs` adds a clone to an existing
 workspace under the same rules, on the workspace's branch, and takes
 `--as`, `--branch` and `--pr` as `new` does. `add` without `-w` adds to the workspace that holds
-the current directory. `add` refuses a workspace of git worktrees with
-`mxv::workspace::worktree_kind`. It also refuses while the workspace's
+the current directory. It refuses while the workspace's
 units run, because a second checkout renames the first
 checkout's units and ports, as
 [Manifests of several checkouts](#manifests-of-several-checkouts)
@@ -332,12 +331,9 @@ origin grows and as you archive commits that no remote holds. Never run
 but that a clone still borrows, such as the commits of a branch that the
 origin deleted, and every clone that borrows them breaks.
 
-A workspace that an mxv before clones made holds a git worktree of the
-person's repository instead. Its record has no `kind`, and `mxv show
---long` reports its `kind` as `worktree`. Every command keeps working on
-such a workspace as it did, and `mxv remove` removes it as
-[Removing a workspace](#removing-a-workspace) describes for worktrees. mxv
-does not convert it to a clone.
+Legacy worktree workspace records written by older versions of mxv (version 1
+or `kind: "worktree"`) are no longer supported: mxv refuses them as corrupt
+without modifying files on disk and prints manual removal instructions.
 
 ### A repository inside a workspace
 
@@ -428,9 +424,8 @@ and `show`, `cd` and `remove` still find each workspace where it was created.
 
 mxv keeps one JSON record for each workspace in
 `$XDG_STATE_HOME/mxv/workspaces/<name>.json`, which defaults to
-`~/.local/state/mxv/workspaces/<name>.json`. A record of a workspace of
-clones has the `kind` `clone`, and names each clone's mirror in `mirror`. A
-record of a workspace of worktrees has no `kind`. Every record also holds
+`~/.local/state/mxv/workspaces/<name>.json`. Each record has the `kind`
+`clone`, and names each clone's mirror in `mirror`. Every record also holds
 the workspace's stable `id`, 32 lowercase hex digits that mxv mints when it
 creates the workspace and never changes, and that labels the workspace's
 docker objects. A record that holds an `id` has version 3, so an mxv from
@@ -440,8 +435,7 @@ checkouts has version 4. An mxv from before several repositories refuses
 it with `mxv::record::newer` and says that the record has version 4, which
 that version of multiverse cannot read, so it never acts on the first
 checkout alone. A workspace of one checkout keeps version 3. mxv still
-reads the records that earlier versions wrote, version 1 for worktrees and
-version 2 for clones, and gives such a record an id the first time it
+reads version 2 clone records, and gives such a record an id the first time it
 writes it. `mxv list`, `mxv show` and `mxv new` print the id in `id`, which
 is null for a record that holds none. `mxv new` writes the record before it
 makes the checkout, so a run that stops partway leaves a record that
@@ -3882,12 +3876,7 @@ workspace with a reason. `status`, `show`, `down`, `logs` and `remove`
 keep working, and `mxv remove` and `mxv remove --force` remove it. A
 command that writes the record fails with `mxv::workspace::state_changed`
 when another command changed the record's state after this one read it,
-and writes nothing; running it again reads the new state. mxv also writes
-no record whose checkout is not made the way the workspace's kind says,
-such as a clone without a mirror, because it would read that record as
-corrupt. The write fails with `mxv::workspace::mismatched_checkout` and
-writes nothing. No command builds such a record, so the code reports a
-defect of mxv.
+and writes nothing; running it again reads the new state.
 
 A record that an older mxv wrote may hold no stable id, and mxv gives it
 one on its next write. When an older mxv also left an archive of the name
@@ -4197,19 +4186,6 @@ is never followed. It refuses, and changes nothing, in these cases:
 - A clone holds stash entries. The refusal is `mxv::checkout::stashes`, and
   `--force` deletes them with the clone. The prompt says how many stash
   entries the removal deletes.
-- A worktree's `HEAD` holds commits that no branch, tag or remote branch
-  holds, such as commits on a detached `HEAD`. The refusal is
-  `mxv::checkout::unreachable_commits`, and `--delete-unmerged` deletes the
-  commits. mxv also checks this when the checkout's directory is already
-  gone, from the `HEAD` that the repository still holds for it.
-- git lists a worktree as locked for a reason other than `initializing`.
-  The refusal is `mxv::checkout::locked`, and its next step names the
-  `git worktree unlock` command to run when nothing else uses the checkout.
-  While the checkout's directory is away, such as on a disk that is not
-  mounted, the step says to put it back first, because the lock keeps git's
-  entry of it.
-  A lock with the reason `initializing`, which a killed `git worktree add`
-  leaves, is removed without asking.
 
 A clone's branch is deleted with the clone, and the result reports
 `deleted`, or `deleted_unmerged` with `--delete-unmerged` when it held
@@ -4226,15 +4202,6 @@ When the person confirmed a removal at the prompt, mxv plans it again
 before it deletes anything, and stops with `mxv::workspace::changed` when
 a clone holds a commit or a stash entry that the confirmed plan did not
 list, even when the numbers are the same.
-
-A worktree's branch with commits that are not on its base stays, and the result reports
-`kept_unmerged` with the number of commits in `unmerged_commits`.
-`--delete-unmerged` deletes it and reports `deleted_unmerged`. When the
-base that the record names is gone, mxv cannot count the commits, so it
-treats the branch as unmerged and reports `unmerged_commits` as null. `--force`
-alone never deletes such a branch. The merge check reads the base as the
-repository last fetched it, so a branch that was merged by squashing reads as
-unmerged and is kept.
 
 With `--force`, mxv does not look for work that `git status` does not show, and
 deletes it with the checkout. With `--delete-unmerged` too, it removes a
@@ -4297,35 +4264,20 @@ commit that mxv checked. A branch that moved, such as one that gained a
 commit while mxv waited, stays, and the result reports `kept_moved`.
 
 mxv refuses with `mxv::checkout::unowned` when the workspace directory or a
-checkout directory is a symbolic link, when git does not list a worktree's
-directory as a worktree of its repository, or when a clone's `.git` is not a
+checkout directory is a symbolic link, or when a clone's `.git` is not a
 directory of its own.
 
 A checkout's disposable directories, such as a large `target/`, are deleted
 first, by file descriptor and with no deadline, as `mxv clean` deletes them.
 Each must still pass `clean`'s checks at that moment. Only then does mxv
-hand a worktree to `git worktree remove`, or delete a clone. Git's commands
-keep their deadlines, so `git worktree remove` has 30 seconds for the
-checkout's other files, and a checkout whose other files take longer fails
-with `mxv::git::timed_out`.
+delete the clone.
 
 A removal that fails or stops before it deletes the record keeps the
-record, and keeps each branch that it had not deleted yet, so `mxv remove`
-can run again:
+record, so `mxv remove` can run again:
 
 - A clone is moved aside to `.<name>.mxv-removing` in the workspace
   directory in one rename before mxv deletes it. A deletion that stops
   partway leaves only that directory, and the next removal deletes it.
-- A worktree that `git worktree remove` left partly deleted, with its
-  `.git` file still in place, is checked again as any checkout is. A
-  tracked file that git had already deleted counts as a change, as git
-  counts it, so the next removal needs `--force`.
-- A worktree whose `.git` file git had already deleted cannot be read by git,
-  so mxv cannot tell what is left in it. Without `--force`, the removal refuses
-  with `mxv::workspace::dirty`, which says so. With `--force`, and with
-  `--delete-unmerged` when a submodule or a repository inside it holds commits
-  that no remote holds, mxv deletes what is left by file descriptor and runs
-  `git worktree prune`, which drops the repository's entry for it.
 
 mxv deletes the run files, the docker volumes and the service data after
 the record. A removal that fails at one of them fails with

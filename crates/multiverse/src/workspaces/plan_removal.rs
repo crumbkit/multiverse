@@ -4,33 +4,13 @@ use std::fs;
 
 use super::concealed_work::{apart_of, sort_concealed};
 use super::sorted::{Inside, Sorted};
-use super::{
-    Allow, BranchFate, CheckoutRemoval, Entry, Fate, Removal, RemovalKind, RemovalPlan, Workspaces,
-};
-use crate::backend::{Backend, Concealed, INITIALIZING, Listed, Repositories, Unread};
+use super::{Allow, Entry, Fate, Removal, RemovalPlan, Workspaces};
+use crate::backend::{Backend, Concealed, Repositories, Unread};
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::overlap::both;
 use crate::printable::in_quotes;
-use crate::record::{Checkout, Workspace, WorkspaceKind};
-
-/// Reports whether the worktree `checkout`, whose directory exists, has
-/// lost its `.git` file, as a `git worktree remove` that stopped partway
-/// leaves it. Git cannot read such a checkout, so mxv cannot tell what is
-/// left in it.
-fn is_partial(checkout: &Checkout) -> Result<bool, Error> {
-    Ok(Entry::at(&checkout.path.join(".git"))? == Entry::Absent)
-}
-
-/// Returns the refusal of a removal of `workspace` without leave to
-/// discard changes, whose worktree named `checkout` [`is_partial`].
-fn partial_refusal(workspace: Workspace, checkout: &str) -> RemovalPlan {
-    let change = format!(
-        "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it",
-        checkout = in_quotes(&checkout)
-    );
-    dirty(workspace, vec![change], false)
-}
+use crate::record::{Checkout, Workspace};
 
 /// Returns the refusal of a removal of `workspace` for `changes`.
 const fn dirty(
@@ -62,16 +42,7 @@ impl<B: Backend> Workspaces<B> {
     ///   not hold, a repository in a checkout that git does not track holds
     ///   commits that no remote of it holds, or a checkout has a part that mxv
     ///   cannot read ([`RemovalPlan::Unpushed`]), and `allow.delete_unmerged`
-    ///   is not set;
-    /// - a checkout's `HEAD` holds commits that no branch holds
-    ///   ([`RemovalPlan::StrayCommits`]), and `allow.delete_unmerged` is not
-    ///   set.
-    ///
-    /// A branch whose commits are all on its base is deleted. A branch
-    /// with other commits is deleted only when `allow.delete_unmerged` is
-    /// set, and kept otherwise. The comparison reads the base as the
-    /// repository last fetched it, so a branch that was merged by
-    /// squashing, or merged after the last fetch, reads as unmerged.
+    ///   is not set.
     ///
     /// # Errors
     ///
@@ -111,98 +82,10 @@ impl<B: Backend> Workspaces<B> {
             ..Sorted::default()
         };
         for checkout in &workspace.checkouts {
-            if workspace.kind == WorkspaceKind::Clone {
-                match self.plan_clone(&workspace, checkout, allow, &mut sorted)? {
-                    Ok(planned) => checkouts.push(planned),
-                    Err(refusal) => return Ok(refusal.plan(workspace)),
-                }
-                continue;
+            match self.plan_clone(&workspace, checkout, allow, &mut sorted)? {
+                Ok(planned) => checkouts.push(planned),
+                Err(refusal) => return Ok(refusal.plan(workspace)),
             }
-            let source = checkout.source.is_dir();
-            let entry = Entry::at(&checkout.path)?;
-            if entry == Entry::Link {
-                return Ok(RemovalPlan::Unowned {
-                    checkout: checkout.path.clone(),
-                    workspace,
-                });
-            }
-            let listed = if source {
-                self.backend
-                    .listed_checkout(&checkout.source, &checkout.path)?
-            } else {
-                None
-            };
-            if entry == Entry::Present && listed.is_none() {
-                return Ok(RemovalPlan::Unowned {
-                    checkout: checkout.path.clone(),
-                    workspace,
-                });
-            }
-            let mut unlock = false;
-            if let Some(reason) = listed.as_ref().and_then(|listed| listed.locked.clone()) {
-                if reason != INITIALIZING {
-                    return Ok(RemovalPlan::Locked {
-                        checkout: checkout.path.clone(),
-                        reason,
-                        workspace,
-                    });
-                }
-                unlock = true;
-            }
-            let partial = entry == Entry::Present && is_partial(checkout)?;
-            if partial && !allow.discard_changes {
-                let checkout = checkout.name.clone();
-                return Ok(partial_refusal(workspace, &checkout));
-            }
-            let inside = match entry {
-                Entry::Present if partial => {
-                    self.inside_partial(&workspace, checkout, allow, &mut sorted)?
-                }
-                Entry::Present => self.sort(&workspace, checkout, allow, &mut sorted)?,
-                Entry::Absent | Entry::Link => Inside::default(),
-            };
-            let readable = entry == Entry::Present && !partial;
-            let stray = self.stray_of(checkout, listed.as_ref(), readable)?;
-            if stray > 0 && !allow.delete_unmerged {
-                return Ok(RemovalPlan::StrayCommits {
-                    checkout: checkout.path.clone(),
-                    commits: stray,
-                    workspace,
-                });
-            }
-            let commits = inside.count();
-            if sorted.refuses(allow, commits, inside.needs_leave()) {
-                return Ok(RemovalPlan::Unpushed {
-                    checkout: checkout.path.clone(),
-                    commits,
-                    held: self.held_inside(&inside)?,
-                    worktrees: Vec::new(),
-                    unread: inside.unread,
-                    fetched: None,
-                    workspace,
-                });
-            }
-            let stray = stray.saturating_add(commits);
-            let directory = if entry == Entry::Present {
-                Fate::Removed
-            } else {
-                Fate::Missing
-            };
-            let (tip, branch) = self.plan_branch(checkout, source, allow)?;
-            checkouts.push(CheckoutRemoval {
-                checkout: checkout.clone(),
-                directory,
-                branch,
-                tip,
-                kind: RemovalKind::Worktree {
-                    stray_commits: stray,
-                    unlock,
-                    partial,
-                },
-                apart: inside.apart_commits(),
-                disposable: inside.disposable,
-                unread: inside.unread,
-            });
         }
         let Sorted {
             mut changes,
@@ -243,54 +126,6 @@ impl<B: Backend> Workspaces<B> {
         }))
     }
 
-    /// Returns the number of commits that no branch holds of the worktree
-    /// `checkout`. When git cannot read its directory, because the directory or
-    /// its `.git` is gone, the repository still lists the checkout's `HEAD` until
-    /// a prune, as `listed`, which may name such commits.
-    fn stray_of(
-        &self,
-        checkout: &Checkout,
-        listed: Option<&Listed>,
-        readable: bool,
-    ) -> Result<u32, Error> {
-        if readable {
-            return self.backend.stray_commits(&checkout.path, "HEAD");
-        }
-        match listed.and_then(|listed| listed.head.as_deref()) {
-            Some(head) => self.backend.stray_commits(&checkout.source, head),
-            None => Ok(0),
-        }
-    }
-
-    /// Returns the tip of the branch of `checkout`, a worktree, and what the
-    /// removal does with the branch. `source` says whether its repository is
-    /// there.
-    fn plan_branch(
-        &self,
-        checkout: &Checkout,
-        source: bool,
-        allow: Allow,
-    ) -> Result<(Option<String>, BranchFate), Error> {
-        let repository = &checkout.source;
-        let tip = if source {
-            self.backend.branch_tip(repository, &checkout.branch)?
-        } else {
-            None
-        };
-        let Some(tip) = tip else {
-            return Ok((None, BranchFate::Missing));
-        };
-        let unmerged = self
-            .backend
-            .unmerged_commits(repository, &tip, &checkout.base)?;
-        let fate = match unmerged {
-            Some(0) => BranchFate::Deleted,
-            commits if allow.delete_unmerged => BranchFate::DeletedUnmerged { commits },
-            commits => BranchFate::KeptUnmerged { commits },
-        };
-        Ok((Some(tip), fate))
-    }
-
     /// Reads the changes of the checkout `checkout`, whose directory
     /// exists, and adds each to `sorted`: a change, a disposable path, a
     /// path that only the manifest makes disposable, or another ignored
@@ -316,10 +151,7 @@ impl<B: Backend> Workspaces<B> {
             // A submodule that git cannot read stops no removal that may
             // discard what the submodule holds, its commits included. The plan
             // of a clone asks for the leave that is missing.
-            Err(error @ Error::CommandFailed { .. })
-                if allow.discard_changes
-                    && (allow.delete_unmerged || workspace.kind == WorkspaceKind::Clone) =>
-            {
+            Err(error @ Error::CommandFailed { .. }) if allow.discard_changes => {
                 let found = self.backend.changes_outside_submodules(&checkout.path)?;
                 sorted.warnings.push(format!(
                     "git cannot read a submodule of the checkout {}, so mxv lists nothing that its submodules hold: {error}",

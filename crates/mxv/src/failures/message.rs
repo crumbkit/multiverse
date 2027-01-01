@@ -60,10 +60,8 @@ fn add_message(failure: &MxvFailure) -> String {
         | MxvFailure::RemoveInUse { .. }
         | MxvFailure::RepairChanged { .. }
         | MxvFailure::RestoreChanged { .. }
-        | MxvFailure::StrayCommits { .. }
         | MxvFailure::Unpushed { .. }
         | MxvFailure::Stashed { .. }
-        | MxvFailure::Locked { .. }
         | MxvFailure::DirectoryTaken { .. }
         | MxvFailure::Unowned { .. }
         | MxvFailure::BranchExists { .. }
@@ -71,7 +69,6 @@ fn add_message(failure: &MxvFailure) -> String {
         | MxvFailure::BadFolder { .. }
         | MxvFailure::OriginRefused { .. }
         | MxvFailure::CheckoutNotFound { .. }
-        | MxvFailure::Worktrees { .. }
         | MxvFailure::NoHome
         | MxvFailure::RelativeRoot { .. }
         | MxvFailure::BadConfig { .. }
@@ -167,25 +164,6 @@ impl fmt::Display for MxvFailure {
                 formatter,
                 "the records of {name} changed after mxv asked, so mxv changed nothing"
             ),
-            Self::Locked {
-                name, path, reason, ..
-            } => write!(
-                formatter,
-                "the checkout {} of the workspace {name} is locked: {}",
-                seen(path),
-                if reason.is_empty() { "git gives no reason".to_owned() } else { in_quotes(reason) }
-            ),
-            Self::StrayCommits {
-                name,
-                path,
-                commits,
-                ..
-            } => write!(
-                formatter,
-                "the checkout {} of the workspace {name} holds {commits} {} that no branch holds",
-                seen(path),
-                if *commits == 1 { "commit" } else { "commits" }
-            ),
             Self::Unpushed { name, path, work, archives, .. } => {
                 unpushed::text(formatter, name, path, work)?;
                 formatter.write_str(&kept_clause(archives.as_deref()))
@@ -224,10 +202,6 @@ impl fmt::Display for MxvFailure {
                 checkout,
                 checkouts,
             } => no_checkout(formatter, name, checkout, checkouts),
-            Self::Worktrees { name } => write!(
-                formatter,
-                "the workspace {name} holds git worktrees, and mxv adds checkouts only to a workspace of clones, so create one with every repository"
-            ),
             Self::ManifestNeeded { .. }
             | Self::Incomplete { .. }
             | Self::ExistingFolderInvalid { .. }

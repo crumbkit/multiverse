@@ -1,35 +1,10 @@
-//! The state of a workspace, which says where it is in its life, and its
-//! kind, which says how its checkouts are made.
+//! The state of a workspace, which says where it is in its life.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::archive::ArchiveId;
-
-/// How a workspace's checkouts are made.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WorkspaceKind {
-    /// Each checkout is a git worktree of the person's repository, sharing
-    /// its `.git`, hooks, config and branches. mxv made workspaces this way
-    /// before it made clones, and a record without a `kind` is one.
-    #[default]
-    Worktree,
-    /// Each checkout is a `git clone --shared` of a bare mirror that mxv
-    /// keeps, with a `.git` of its own, so nothing in the checkout can
-    /// change the person's repository or another workspace.
-    Clone,
-}
-
-impl WorkspaceKind {
-    /// Reports whether the kind is [`WorkspaceKind::Worktree`], which a
-    /// record leaves out.
-    #[must_use]
-    pub fn is_worktree(&self) -> bool {
-        *self == Self::Worktree
-    }
-}
 
 /// Where a workspace is in its life, which its record stores. JSON writes
 /// `"creating"`, `"live"` and `{"retiring": {"archive": "<id>"}}`.

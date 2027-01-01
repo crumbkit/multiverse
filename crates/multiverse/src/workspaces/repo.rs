@@ -228,12 +228,7 @@ impl<B: Backend> Workspaces<B> {
     /// Returns `origin`, which `chosen_by` named, with its mirror and the
     /// address to fetch it from.
     fn found_origin(&self, origin: &RepoOrigin, chosen_by: ChosenBy) -> Result<Found, Error> {
-        let Some(mirrors) = &self.mirrors else {
-            return Err(Error::RepositoryNotFound {
-                path: PathBuf::from(origin.to_string()),
-            });
-        };
-        let mirror = mirrors.join(origin.key());
+        let mirror = self.mirrors.join(origin.key());
         Ok(Found::Origin {
             origin: Box::new(origin.clone()),
             address: Box::new(self.address_of(&mirror, origin, chosen_by)?),

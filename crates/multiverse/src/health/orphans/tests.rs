@@ -25,7 +25,11 @@ impl Setup {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
         Self {
-            workspaces: Workspaces::new(Store::new(state.join("workspaces")), Git),
+            workspaces: Workspaces::new(
+                Store::new(state.join("workspaces")),
+                Git,
+                state.join("mirrors"),
+            ),
             archives: Archives::new(state.join("archives"), root.path().join("data")),
             runs: Runs::new(&state).with_services(root.path().join("services")),
             root,

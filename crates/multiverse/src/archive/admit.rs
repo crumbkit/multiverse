@@ -11,7 +11,7 @@ use crate::error::Error;
 use crate::health::{ArchiveCase, archive_case, pins_gone};
 use crate::name::WorkspaceName;
 use crate::overlap::{both, each};
-use crate::record::{Made, Workspace, WorkspaceState};
+use crate::record::{Workspace, WorkspaceState};
 use crate::store::MOST_RECORD_BYTES;
 use crate::workspaces::{Mode, Removal, RemovalPlan, Workspaces};
 
@@ -65,10 +65,8 @@ fn check_checkouts(workspace: &Workspace, resuming: Option<&Archive>) -> Option<
                 .iter()
                 .any(|kept| kept.folder == checkout.name)
         }) && !checkout.path.exists();
-        if let Made::Clone { mirror } = &checkout.made
-            && !mirror.is_dir()
-            && !retired
-        {
+        let mirror = &checkout.mirror;
+        if !mirror.is_dir() && !retired {
             return Some(ArchivePlanned::Refused(ArchiveRefusal::MirrorMissing {
                 folder: checkout.name.clone(),
                 mirror: mirror.clone(),
@@ -339,19 +337,12 @@ impl<B: Backend> Workspaces<B> {
         Ok(match self.plan_for_archive(name)? {
             RemovalPlan::Ready(removal) => Ok(removal),
             RemovalPlan::NotFound => Err(ArchivePlanned::Refused(ArchiveRefusal::NotFound)),
-            RemovalPlan::Locked {
-                checkout, reason, ..
-            } => Err(unusable(
-                folder_of(&checkout),
-                UnusableReason::Locked(reason),
-            )),
             RemovalPlan::Unowned { checkout, .. } => Err(unusable(
                 folder_of(&checkout),
                 UnusableReason::of_unowned(checkout.clone()),
             )),
             other @ (RemovalPlan::Dirty { .. }
             | RemovalPlan::IgnoredFiles { .. }
-            | RemovalPlan::StrayCommits { .. }
             | RemovalPlan::Unpushed { .. }
             | RemovalPlan::Stashed { .. }) => Err(unusable(
                 name.as_str(),

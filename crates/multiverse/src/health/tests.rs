@@ -12,7 +12,7 @@ use crate::archive::{
 use crate::error::Error;
 use crate::git::Git;
 use crate::name::WorkspaceName;
-use crate::record::{Checkout, Workspace, WorkspaceKind, WorkspaceState};
+use crate::record::{Checkout, Workspace, WorkspaceState};
 use crate::store::Records;
 use crate::testing::{fixture, git, unmade_clone};
 
@@ -24,7 +24,6 @@ fn classify(records: &Records, archives: &ArchiveRecords) -> Health {
 /// Returns `archive` with one checkout `app` whose pin lies in
 /// `repository` and names `commit`.
 fn with_checkout(mut archive: Archive, repository: &Path, commit: &str) -> Archive {
-    archive.kind = WorkspaceKind::Worktree;
     archive.checkouts = vec![ArchivedCheckout {
         folder: "app".to_owned(),
         path: archive.path.join("app"),
@@ -36,7 +35,7 @@ fn with_checkout(mut archive: Archive, repository: &Path, commit: &str) -> Archi
         upstream: None,
         upstream_remote: None,
         commit: commit.to_owned(),
-        mirror: None,
+        mirror: repository.to_path_buf(),
         pin: format!("refs/mxv/archives/{}/app/head", archive.id),
         local_only: Vec::new(),
         kept: Kept::default(),
@@ -92,7 +91,6 @@ pub(super) fn archive(text: &str, digit: char, state: ArchiveState) -> Archive {
         time: 0,
         name: name(text),
         workspace_id: Some(id(digit)),
-        kind: WorkspaceKind::Clone,
         path: PathBuf::from("/home/agent/mxv").join(text),
         ports: BTreeMap::new(),
         pinned: false,
@@ -440,14 +438,14 @@ fn a_retired_archive_whose_pins_are_gone_is_repaired_and_not_finished() {
 #[test]
 fn a_retired_archive_whose_pin_is_there_is_finished_by_archiving_it() {
     let fixture = fixture();
-    let commit = git(&fixture.clone, &["rev-parse", "HEAD"]);
+    let commit = git(&fixture.origin, &["rev-parse", "HEAD"]);
     let pinned = with_checkout(
         archive("old-api", '1', ArchiveState::Retired),
-        &fixture.clone,
+        &fixture.origin,
         commit.trim(),
     );
     git(
-        &fixture.clone,
+        &fixture.origin,
         &["update-ref", &pinned.checkouts[0].pin, commit.trim()],
     );
     let health = classify(&records(vec![], vec![]), &archives(vec![pinned], vec![]));
@@ -460,14 +458,14 @@ fn a_retired_archive_whose_pin_is_there_is_finished_by_archiving_it() {
 
 /// Returns a retired archive of `old-api` with the checkouts `app` and
 /// `web`, both at the fixture's `HEAD`, whose pins lie in the fixture's
-/// repository. With `both`, both pins are written; otherwise only the pin
+/// bare repository. With `both`, both pins are written; otherwise only the pin
 /// of `app` is.
 fn retired_with_two_checkouts(both: bool) -> (crate::testing::Fixture, Archive) {
     let fixture = fixture();
-    let commit = git(&fixture.clone, &["rev-parse", "HEAD"]);
+    let commit = git(&fixture.origin, &["rev-parse", "HEAD"]);
     let mut retired = with_checkout(
         archive("old-api", '1', ArchiveState::Retired),
-        &fixture.clone,
+        &fixture.origin,
         commit.trim(),
     );
     let mut web = retired.checkouts[0].clone();
@@ -478,7 +476,7 @@ fn retired_with_two_checkouts(both: bool) -> (crate::testing::Fixture, Archive) 
     let written = if both { 2 } else { 1 };
     for checkout in retired.checkouts.iter().take(written) {
         git(
-            &fixture.clone,
+            &fixture.origin,
             &["update-ref", &checkout.pin, commit.trim()],
         );
     }

@@ -13,9 +13,7 @@ use crate::testing::{advance_origin, by_person};
 
 /// Returns a setup whose workspaces are clones of a mirror.
 fn clones() -> Setup {
-    let mut setup = fresh();
-    setup.workspaces = setup.workspaces.with_mirrors(setup.base.join("mirrors"));
-    setup
+    fresh()
 }
 
 /// Commits a file `file` in `checkout`, and returns the commit.
@@ -47,13 +45,13 @@ impl Setup {
     /// Fetches origin into the mirror of `archive`, as the next `mxv new` of
     /// the repository does.
     fn mirror_moves_on(&self, archive: &Archive) {
-        self.fetch_into(archive.checkouts[0].mirror.as_deref().unwrap());
+        self.fetch_into(&archive.checkouts[0].mirror);
     }
 
     /// Fetches origin into the mirror of the live workspace.
     fn mirror_moves_on_before(&self) {
         let workspace = self.workspaces.store.read(&name()).unwrap().unwrap();
-        self.fetch_into(workspace.checkouts[0].mirror().unwrap());
+        self.fetch_into(workspace.checkouts[0].mirror());
     }
 
     fn fetch_into(&self, mirror: &Path) {
@@ -119,11 +117,6 @@ impl Setup {
     fn mirror_pins(&self, archive: &Archive) -> String {
         let checkout = &archive.checkouts[0];
         let dir = format!("--git-dir={}", checkout.pin_repository().display());
-        let dir = if checkout.mirror.is_some() {
-            dir
-        } else {
-            format!("{dir}/.git")
-        };
         git(
             &self.base,
             &[
@@ -139,7 +132,7 @@ impl Setup {
     /// its object, and returns the mirror. They stand in one file, where names
     /// that differ only in letter case stay apart on every file system.
     fn mirror_holds(&self, archive: &Archive, held: &[(&str, &str)]) -> PathBuf {
-        let mirror = archive.checkouts[0].mirror.clone().unwrap();
+        let mirror = archive.checkouts[0].mirror.clone();
         let dir = format!("--git-dir={}", mirror.display());
         let listed = "--format=%(objectname) %(refname)";
         let mut packed = git(&self.base, &[&dir, "for-each-ref", listed, "refs/mxv"]);
@@ -200,26 +193,6 @@ fn a_merged_archive_stays_until_the_mirror_has_fetched_the_merge() {
     setup.mirror_moves_on(&archive);
 
     setup.assert_expires(&archive);
-}
-
-#[test]
-fn an_archive_of_a_worktree_expires_when_its_repositorys_copy_of_origin_holds_the_commit() {
-    let setup = fresh();
-    setup.create();
-    let archive = setup.archive();
-    setup.assert_expires(&archive);
-
-    let setup = fresh();
-    let checkout = setup.create().checkouts[0].path.clone();
-    commit(&checkout, "change.txt");
-    let archive = setup.archive();
-    // The branch of the workspace and a local tag stay in the repository, and
-    // neither says that origin holds the commit.
-    git(
-        &setup.fixture.clone,
-        &["tag", "mine", &archive.checkouts[0].commit],
-    );
-    setup.assert_held(&archive, &[Held::Commits(1)]);
 }
 
 #[test]
@@ -406,17 +379,15 @@ fn an_annotated_tag_that_somebody_pushed_after_the_archive_does_not_keep_it() {
 
 #[test]
 fn a_reference_of_a_worktree_keeps_the_archive() {
-    for make in [clones, fresh] {
-        let setup = make();
-        let checkout = setup.create().checkouts[0].path.clone();
-        git(&checkout, &["switch", "--quiet", "--detach"]);
-        let own = commit(&checkout, "mine.txt");
-        git(&checkout, &["update-ref", "refs/worktree/mine", &own]);
-        git(&checkout, &["switch", "--quiet", "triage"]);
-        let archive = setup.archive();
+    let setup = clones();
+    let checkout = setup.create().checkouts[0].path.clone();
+    git(&checkout, &["switch", "--quiet", "--detach"]);
+    let own = commit(&checkout, "mine.txt");
+    git(&checkout, &["update-ref", "refs/worktree/mine", &own]);
+    git(&checkout, &["switch", "--quiet", "triage"]);
+    let archive = setup.archive();
 
-        setup.assert_held(&archive, &[Held::WorktreeReferences(1)]);
-    }
+    setup.assert_held(&archive, &[Held::WorktreeReferences(1)]);
 }
 
 #[test]
@@ -484,7 +455,7 @@ fn an_archive_whose_mirror_is_gone_or_whose_commit_is_strange_stays() {
     let setup = clones();
     setup.merged();
     let archive = setup.put_away();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     let strange = ["main", "--all", &"0".repeat(40), "ABCDEF"];
     for commit in strange {
         let odd = setup.rewrite(&archive, |record| {
@@ -516,7 +487,7 @@ fn a_mirror_without_any_branch_holds_nothing_for_origin() {
     setup.merged();
     setup.mirror_moves_on_before();
     let archive = setup.put_away();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     let dir = format!("--git-dir={}", mirror.display());
     for name in git(
         &setup.base,
@@ -616,14 +587,15 @@ fn an_archive_stays_while_a_folder_of_the_mirrors_names_cannot_be_read() {
     setup.assert_expires(&archive);
 }
 
-/// Leaves the archive of a worktree whose commit origin held on the day of
+/// Leaves the archive of a clone whose commit origin held on the day of
 /// the archive and lost later, and returns the archive and a commit of
 /// origin's `main`.
 fn lost_by_origin(setup: &Setup) -> (Archive, String) {
     let checkout = setup.create().checkouts[0].path.clone();
     commit(&checkout, "change.txt");
     git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
-    let archive = setup.archive();
+    git(&checkout, &["fetch", "--quiet", "origin"]);
+    let archive = setup.put_away();
     assert_eq!(archive.checkouts[0].local_only, [] as [String; 0]);
     git(&setup.fixture.origin, &["branch", "-D", "triage"]);
     let main = advance_origin(&setup.fixture);
@@ -632,46 +604,47 @@ fn lost_by_origin(setup: &Setup) -> (Archive, String) {
 
 #[test]
 fn a_replaced_commit_joins_no_archive_to_origin() {
-    let setup = fresh();
-    let clone = &setup.fixture.clone;
+    let setup = clones();
     let (archive, main) = lost_by_origin(&setup);
-    git(clone, &["fetch", "--quiet", "--prune", "origin"]);
-    // The person's repository shows the archived commit as the parent of a
-    // commit of origin, which it is not.
+    setup.mirror_moves_on(&archive);
+    let mirror = &archive.checkouts[0].mirror;
+    // The mirror shows the archived commit as the parent of a commit of
+    // origin, which it is not.
     git(
-        clone,
+        mirror,
         &["replace", "--graft", &main, &archive.checkouts[0].commit],
     );
 
-    setup.assert_held(&archive, &[Held::Commits(1)]);
+    setup.assert_held(&archive, &[Held::PushedCommits(1)]);
 }
 
 #[test]
 fn a_graft_joins_no_archive_to_origin() {
-    let setup = fresh();
-    let clone = &setup.fixture.clone;
+    let setup = clones();
     let (archive, main) = lost_by_origin(&setup);
-    git(clone, &["fetch", "--quiet", "--prune", "origin"]);
+    setup.mirror_moves_on(&archive);
+    let mirror = &archive.checkouts[0].mirror;
     let graft = format!("{main} {}\n", archive.checkouts[0].commit);
-    let file = clone.join(".git/info/grafts");
+    fs::create_dir_all(mirror.join("info")).unwrap();
+    let file = mirror.join("info/grafts");
     write(&file, &graft);
-    setup.assert_held(&archive, &[Held::Commits(1)]);
+    setup.assert_held(&archive, &[Held::PushedCommits(1)]);
 
     // The caller's variable names such a file too.
     let elsewhere = setup.base.join("grafts");
     fs::rename(&file, &elsewhere).unwrap();
     let elsewhere = elsewhere.display().to_string();
     with_env(&[("GIT_GRAFT_FILE", &elsewhere)], || {
-        setup.assert_held(&archive, &[Held::Commits(1)]);
+        setup.assert_held(&archive, &[Held::PushedCommits(1)]);
     });
 }
 
 #[test]
 fn a_repository_that_the_callers_variables_name_answers_for_no_archive() {
-    let setup = fresh();
-    let clone = &setup.fixture.clone;
+    let setup = clones();
     let (archive, _) = lost_by_origin(&setup);
-    // Another clone still shows the branch that origin lost.
+    let mirror = &archive.checkouts[0].mirror;
+    // Another mirror still shows the branch that origin lost.
     let other = setup.base.join("other");
     git(
         &setup.base,
@@ -679,18 +652,18 @@ fn a_repository_that_the_callers_variables_name_answers_for_no_archive() {
             "clone",
             "--quiet",
             "--mirror",
-            &clone.display().to_string(),
+            &mirror.display().to_string(),
             "other",
         ],
     );
-    git(clone, &["fetch", "--quiet", "--prune", "origin"]);
+    setup.mirror_moves_on(&archive);
     let other = other.display().to_string();
 
     for variable in ["GIT_DIR", "GIT_COMMON_DIR"] {
         with_env(&[(variable, &other)], || {
             assert_eq!(
                 setup.unexpired(&archive),
-                Some(Unexpired::Holds(vec![Held::Commits(1)])),
+                Some(Unexpired::Holds(vec![Held::PushedCommits(1)])),
                 "{variable}"
             );
         });

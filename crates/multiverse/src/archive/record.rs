@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 
 use phase::WorkspaceId;
 use phase::random::RANDOM_DEVICE;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::archive::ignored::IgnoredEntry;
 use crate::archive::root::RootEntry;
@@ -17,12 +17,11 @@ use crate::clock;
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::printable::in_quotes;
-use crate::record::{Checkout, Made, Workspace, WorkspaceKind};
+use crate::record::{Checkout, WORKSPACE_CLONE_KIND, Workspace};
 use crate::workspaces::MadeSoFar;
 use read::read_record;
 
 mod archives;
-mod foreign;
 mod half;
 mod kept;
 mod read;
@@ -121,7 +120,7 @@ pub enum ArchiveState {
 }
 
 /// The record of one archive.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct Archive {
     /// The version of the record form, which is [`ARCHIVE_VERSION`].
@@ -138,8 +137,6 @@ pub struct Archive {
     /// with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<WorkspaceId>,
-    /// How the workspace's checkouts were made.
-    pub kind: WorkspaceKind,
     /// The workspace's directory.
     pub path: PathBuf,
     /// The host port that the workspace held for each named port.
@@ -178,6 +175,66 @@ pub struct Archive {
     /// and a finished restore deletes the archive with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restoring: Option<RestoreMark>,
+}
+
+/// Serialized form of [`Archive`] that keeps `"kind": "clone"` on disk for
+/// compatibility with earlier versions.
+#[derive(Serialize)]
+struct WrittenArchive<'a> {
+    version: u32,
+    id: &'a ArchiveId,
+    state: ArchiveState,
+    time: u64,
+    name: &'a WorkspaceName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: &'a Option<WorkspaceId>,
+    kind: &'static str,
+    path: &'a PathBuf,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    ports: &'a BTreeMap<String, u16>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pinned: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    containers_ran: bool,
+    checkouts: &'a [ArchivedCheckout],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lost: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    root: &'a Vec<RootEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manifest: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manifest_mode: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ignored: &'a Vec<IgnoredEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restoring: &'a Option<RestoreMark>,
+}
+
+impl Serialize for Archive {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        WrittenArchive {
+            version: self.version,
+            id: &self.id,
+            state: self.state,
+            time: self.time,
+            name: &self.name,
+            workspace_id: &self.workspace_id,
+            kind: WORKSPACE_CLONE_KIND,
+            path: &self.path,
+            ports: &self.ports,
+            pinned: self.pinned,
+            containers_ran: self.containers_ran,
+            checkouts: &self.checkouts,
+            lost: &self.lost,
+            root: &self.root,
+            manifest: &self.manifest,
+            manifest_mode: self.manifest_mode,
+            ignored: &self.ignored,
+            restoring: &self.restoring,
+        }
+        .serialize(serializer)
+    }
 }
 
 /// What a restore wrote ahead of making it, so that
@@ -222,9 +279,7 @@ impl Archive {
     }
 
     /// Returns the archive's checkouts as the checkouts of a workspace, each
-    /// on its recorded branch, with no commit yet. A checkout with a mirror
-    /// is a clone of it, and one without is a worktree; reading the record
-    /// refused any checkout that does not match the archive's kind.
+    /// on its recorded branch, with no commit yet.
     pub(crate) fn workspace_checkouts(&self) -> Vec<Checkout> {
         self.checkouts
             .iter()
@@ -235,10 +290,7 @@ impl Archive {
                     archived.path.clone(),
                     archived.branch.clone(),
                     archived.base.clone(),
-                    archived
-                        .mirror
-                        .clone()
-                        .map_or(Made::Worktree, Made::clone_of),
+                    archived.mirror.clone(),
                 )
             })
             .collect()
@@ -257,9 +309,6 @@ impl Archive {
             self.workspace_checkouts(),
         );
         workspace.id.clone_from(&self.workspace_id);
-        if self.kind == WorkspaceKind::Worktree {
-            workspace = workspace.of_worktrees();
-        }
         workspace.ports.clone_from(&self.ports);
         workspace.pinned = self.pinned;
         workspace.raise_version();

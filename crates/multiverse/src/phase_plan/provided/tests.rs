@@ -1385,21 +1385,6 @@ fn a_need_bind_matches_its_repository_by_origin_whatever_the_checkouts_folder() 
 }
 
 #[test]
-fn a_checkout_without_a_mirror_matches_a_need_by_its_folder() {
-    let mut origins = origins_with("catalogue");
-    origins[0].mirror = CheckoutMirror::Worktree;
-    let vars = need_variables(
-        &variable(
-            "CATALOGUE_URL",
-            r#"{ provided = "multiverse/url", need = "catalogue-http" }"#,
-            false,
-        ),
-        origins,
-    );
-    assert_eq!(vars["CATALOGUE_URL"], "http://127.0.0.1:41000");
-}
-
-#[test]
 fn a_port_need_bind_gives_the_host_port_of_a_named_port_or_of_a_units_listen_port() {
     let vars = need_variables(
         &(variable(

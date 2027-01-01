@@ -30,7 +30,6 @@ pub(super) fn password_notes<'a>(
     }
     checkouts
         .into_iter()
-        .filter(|checkout| checkout.mirror().is_some())
         .filter_map(|checkout| Some((checkout, checkout.working_source()?)))
         .filter(|(_, source)| {
             workspaces

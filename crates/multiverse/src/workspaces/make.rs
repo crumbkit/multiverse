@@ -2,7 +2,7 @@
 //! its directory, its checkouts, its `AGENTS.md` and its marker.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::Workspaces;
 use super::manifest_source::write_manifest;
@@ -17,22 +17,6 @@ use crate::store;
 
 /// What an `AGENTS.md` names as the origin of a checkout that has none.
 const NO_ORIGIN: &str = "(none)";
-
-/// How [`Workspaces::make`] ended without an error.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Making {
-    /// The workspace is complete.
-    Done,
-    /// Another process created a checkout's branch after
-    /// [`Workspaces::create`] checked for it, so the run left that branch
-    /// alone and stopped.
-    BranchTaken {
-        /// The checkout's repository.
-        repository: PathBuf,
-        /// The branch.
-        branch: String,
-    },
-}
 
 impl<B: Backend> Workspaces<B> {
     /// Makes the directory, the clones and the `AGENTS.md` of `workspace`,
@@ -150,43 +134,6 @@ impl<B: Backend> Workspaces<B> {
                 Err(error) => Err(error),
             })
             .collect()
-    }
-
-    /// Makes the directory, the checkouts and the `AGENTS.md` of
-    /// `workspace`, whose record the store already holds, and writes the
-    /// record again with each checkout's commit. It creates each branch in
-    /// one step that fails when the branch exists, and then adds the
-    /// checkout on it. It notes in `made` each thing it creates.
-    pub(super) fn make(
-        &self,
-        root: &Path,
-        workspace: &mut Workspace,
-        manifest: Option<&ManifestCopy>,
-        made: &mut MadeSoFar,
-    ) -> Result<Making, Error> {
-        make_root(root, workspace, made)?;
-        for checkout in &mut workspace.checkouts {
-            let Some(start) =
-                self.backend
-                    .create_branch(&checkout.source, &checkout.branch, &checkout.base)?
-            else {
-                return Ok(Making::BranchTaken {
-                    repository: checkout.source.clone(),
-                    branch: checkout.branch.clone(),
-                });
-            };
-            made.branches.push(Some(start));
-            let commit =
-                self.backend
-                    .add_checkout(&checkout.source, &checkout.path, &checkout.branch)?;
-            checkout.commit = Some(commit);
-        }
-        made.agents = true;
-        self.write_agents(workspace)?;
-        self.write_marker(workspace, made)?;
-        write_manifest(workspace, manifest, made)?;
-        self.store.advance(workspace, WorkspaceState::Live)?;
-        Ok(Making::Done)
     }
 }
 

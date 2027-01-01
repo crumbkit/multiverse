@@ -13,10 +13,9 @@
 use super::{ArchiveOptions, ArchivePlanned, NotRestored, Uncommitted, Unkeepable, unusable};
 use crate::archive::ignored::IgnoredSource;
 use crate::archive::{Archive, ArchiveId, ArchivedCheckout, Archives, UnusableReason};
-use crate::backend::{Backend, Concealed, Unread};
+use crate::backend::Backend;
 use crate::error::Error;
 use crate::overlap::both;
-use crate::record::WorkspaceKind;
 use crate::workspaces::{CheckoutRemoval, Fate, Removal, Workspaces};
 
 /// What the plan of an archive needs to know to read each checkout.
@@ -80,15 +79,11 @@ impl<B: Backend> Workspaces<B> {
                 None => Err(unusable(folder, UnusableReason::DirectoryGone)),
             });
         }
-        if planned.partial_worktree() {
-            return Ok(Err(unusable(folder, UnusableReason::RemovalStopped)));
-        }
         let head = self.backend.head(path)?;
         let Some(commit) = head.commit.clone() else {
             let reason = self.why_no_commit(&planned.checkout, &head);
             return Ok(Err(unusable(folder, reason)));
         };
-        let kind = reading.removal.workspace.kind;
         let files = || {
             let large = self.backend.large_files(path, reading.options.max_file);
             let lacks = match &large {
@@ -106,7 +101,7 @@ impl<B: Backend> Workspaces<B> {
         let history = || {
             let (local_only, kept) = both(
                 || self.backend.local_only_commits(path, "HEAD"),
-                || self.kept(kind, planned, head.branch.as_deref()),
+                || self.kept(planned, head.branch.as_deref()),
             );
             self.archived(
                 planned,
@@ -120,11 +115,6 @@ impl<B: Backend> Workspaces<B> {
         let (concealed, ((large, not_restored), archived)) =
             both(|| self.backend.concealed(path), || both(files, history));
         let concealed = concealed?;
-        if kind == WorkspaceKind::Worktree
-            && let Some(reason) = submodule_reason(&concealed)
-        {
-            return Ok(Err(unusable(folder, reason)));
-        }
         let mut standing = self.scan_checkout(
             reading.removal,
             planned,
@@ -138,18 +128,4 @@ impl<B: Backend> Workspaces<B> {
             standing: Some(standing),
         }))
     }
-}
-
-/// Returns why a worktree with a submodule of `found` cannot be archived, or
-/// `None` when it has none.
-fn submodule_reason(found: &Concealed) -> Option<UnusableReason> {
-    // One whose changes mxv does not read comes first, because its stash entries
-    // are in `submodules` too.
-    let mut hidden = found.unread.iter().filter(|one| one.hides_changes());
-    if let Some(path) = hidden.find_map(Unread::submodule_path) {
-        return Some(UnusableReason::UnreadSubmodule(path.clone()));
-    }
-    let read = found.submodules.iter().map(|work| &work.path);
-    let mut all = read.chain(found.unread.iter().filter_map(Unread::submodule_path));
-    all.next().cloned().map(UnusableReason::Submodule)
 }

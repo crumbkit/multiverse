@@ -27,8 +27,7 @@ pub(super) fn setup() -> Setup {
     let fixture = fixture();
     let state = tempfile::tempdir().unwrap();
     let base = state.path().canonicalize().unwrap();
-    let workspaces =
-        Workspaces::new(Store::new(base.join("state")), Git).with_mirrors(base.join("mirrors"));
+    let workspaces = Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
     Setup {
         fixture,
         root: base.join("mxv"),

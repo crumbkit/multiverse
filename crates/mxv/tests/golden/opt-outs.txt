@@ -1,4 +1,4 @@
-mxv has 43 opt-outs from the conventions and sets 4 budgets.
+mxv has 42 opt-outs from the conventions and sets 4 budgets.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -184,10 +184,6 @@ twins/no-twin: mxv show reading-list
 
 twins/no-twin: mxv show reading-list
   Reason: The record that holds another name causes the failure, and every word of the command line that names it reads the same record.
-  Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
-
-twins/no-twin: mxv add -w reading-list --repo app --dry-run
-  Reason: The kind of the workspace's record causes the failure, and the fixture holds no workspace of clones to name instead.
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
 
 twins/no-twin: mxv new triage --repo app --dry-run

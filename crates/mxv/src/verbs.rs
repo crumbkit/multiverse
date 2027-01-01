@@ -96,7 +96,11 @@ pub(crate) fn store(environment: &Environment) -> Result<Store, MxvFailure> {
 
 /// Returns the workspaces whose records `environment` names, made by git.
 pub(crate) fn workspaces(environment: &Environment) -> Result<Workspaces<Git>, MxvFailure> {
-    Ok(Workspaces::new(store(environment)?, Git).with_mirrors(environment.mirrors()?))
+    Ok(Workspaces::new(
+        store(environment)?,
+        Git,
+        environment.mirrors()?,
+    ))
 }
 
 /// Returns the workspaces whose records `environment` names, made by git,

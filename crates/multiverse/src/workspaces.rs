@@ -69,8 +69,7 @@ pub use disposable_set::DISPOSABLE;
 pub use existing::{Start, StartRefusal, StartRefused};
 pub use outcome::{AddOutcome, NewOutcome};
 pub use removal::{
-    Allow, ApartCommits, BranchFate, CheckoutRemoval, Fate, Removal, RemovalKind, RemovalOutcome,
-    RemovalPlan,
+    Allow, ApartCommits, BranchFate, CheckoutRemoval, Fate, Removal, RemovalOutcome, RemovalPlan,
 };
 pub(crate) use remove::{ASIDE_SUFFIX, QUARANTINE_SUFFIX, beside, delete_directory};
 pub use repo::{Repo, folder_name};
@@ -106,10 +105,8 @@ pub struct Workspaces<B> {
     /// extend the built-in [`DISPOSABLE`] set and each repository's own
     /// globs in every checkout.
     pub(crate) disposable: Vec<PathGlob>,
-    /// The directory of the bare mirrors that the clones borrow objects
-    /// from, or `None`, in which case [`Workspaces::create`] makes git
-    /// worktrees of the person's repository as mxv did before clones.
-    pub(crate) mirrors: Option<PathBuf>,
+    /// The directory of the bare mirrors that the clones borrow objects from.
+    pub(crate) mirrors: PathBuf,
     /// How long [`Workspaces::create`] waits for the lock of a mirror that
     /// another command fetches, which is [`MIRROR_WAIT`] outside the tests.
     pub(crate) mirror_wait: Duration,
@@ -164,29 +161,20 @@ impl Entry {
 }
 
 impl<B: Backend> Workspaces<B> {
-    /// Returns the workspaces with their records in `store` and their
-    /// checkouts made by `backend`.
+    /// Returns the workspaces with their records in `store`, their checkouts
+    /// made by `backend`, and their bare mirrors below `mirrors`.
     #[must_use]
-    pub const fn new(store: Store, backend: B) -> Self {
+    pub const fn new(store: Store, backend: B, mirrors: PathBuf) -> Self {
         Self {
             store,
             backend,
             disposable: Vec::new(),
-            mirrors: None,
+            mirrors,
             mirror_wait: MIRROR_WAIT,
             checkpoint: crate::archive::no_checkpoint,
             mirror_notice: None,
             inner: Vec::new(),
         }
-    }
-
-    /// Returns the workspaces with `dir` as the directory of the bare
-    /// mirrors, so [`Workspaces::create`] makes each checkout a clone of a
-    /// mirror there, with a `.git` of its own.
-    #[must_use]
-    pub fn with_mirrors(mut self, dir: PathBuf) -> Self {
-        self.mirrors = Some(dir);
-        self
     }
 
     /// Reads `inner` through the git directory that its checkout keeps, whenever a

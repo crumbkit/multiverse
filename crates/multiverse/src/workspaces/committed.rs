@@ -77,11 +77,7 @@ impl Workspaces<Git> {
     /// the mirror.
     pub fn committed_repos(&self, repo: &Repo) -> Result<CommittedRepos, Error> {
         let found = self.found(repo)?;
-        let Some(mirrors) = &self.mirrors else {
-            return Err(Error::RepositoryNotFound {
-                path: found.shown(),
-            });
-        };
+        let mirrors = &self.mirrors;
         let (mirror, address, base) = self.origin_of((&found, repo.chosen_by), mirrors)?;
         let branch = match base {
             Some(base) => {

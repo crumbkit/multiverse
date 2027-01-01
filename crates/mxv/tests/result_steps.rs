@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::driver::{Kind, Setup, read_json, write};
+use crate::driver::{Setup, read_json, write};
 use crate::support::git;
 
 const LIST: &[&str] = &["list"];
@@ -281,21 +281,19 @@ fn a_workspace_that_mxv_new_did_not_finish_is_removed_by_the_step() {
 #[test]
 fn a_workspace_without_its_checkouts_is_removed_by_a_person_who_saw_the_dry_run() {
     for args in [LIST, STATUS] {
-        for kind in [Kind::Clone, Kind::Worktree] {
-            let setup = Setup::of(kind);
-            fs::remove_dir_all(setup.checkout()).unwrap();
-            let steps = setup.next(args);
-            assert_eq!(
-                lines(&steps),
-                ["mxv remove triage --dry-run", "person: mxv remove triage"],
-                "{args:?}"
-            );
-            assert!(steps[1].text.contains("service data"), "{steps:?}");
-            setup.takes(&steps[0]);
-            assert!(setup.record().exists());
-            setup.takes(&steps[1]);
-            setup.whole(LIST);
-        }
+        let setup = Setup::new();
+        fs::remove_dir_all(setup.checkout()).unwrap();
+        let steps = setup.next(args);
+        assert_eq!(
+            lines(&steps),
+            ["mxv remove triage --dry-run", "person: mxv remove triage"],
+            "{args:?}"
+        );
+        assert!(steps[1].text.contains("service data"), "{steps:?}");
+        setup.takes(&steps[0]);
+        assert!(setup.record().exists());
+        setup.takes(&steps[1]);
+        setup.whole(LIST);
     }
 }
 
@@ -559,47 +557,6 @@ fn a_repair_that_is_another_commands_names_that_command_as_the_list_does() {
     setup.takes_line("mxv remove triage --dry-run");
     setup.person_takes("mxv remove triage");
     setup.whole(LIST);
-}
-
-#[test]
-fn a_dry_run_of_a_removal_leaves_the_deletion_of_a_branch_to_a_person() {
-    let setup = Setup::of(Kind::Worktree);
-    let commit = setup.commit();
-    write(&setup.checkout().join("notes.md"), "mine\n");
-
-    let (exit, text) = printed(&setup, &["remove", "triage", "--force", "--dry-run"]);
-
-    assert_eq!(exit, 0, "{text}");
-    let remove = "mxv remove triage --force --delete-unmerged";
-    assert_eq!(commands(&text), [remove], "{text}");
-    assert!(text.contains(&format!("let a person run `{remove}`, because the command")));
-    assert!(!text.contains("--yes"), "{text}");
-    setup.person_takes(remove);
-    assert!(!setup.workspace().exists());
-    let held = git(&setup.source(), &["branch", "--contains", &commit]);
-    assert_eq!(held, "", "the branch is gone");
-}
-
-#[test]
-fn a_branch_that_a_removal_kept_is_shown_by_git_log_and_deleted_by_a_person() {
-    let setup = Setup::of(Kind::Worktree);
-    let commit = setup.commit();
-
-    let (exit, text) = printed(&setup, &["remove", "triage", "--yes"]);
-
-    assert_eq!(exit, 0, "{text}");
-    let source = setup.source().display().to_string();
-    let log = format!("git -C {source} log triage");
-    let delete = format!("git -C {source} branch -D triage");
-    assert_eq!(commands(&text), [log.clone(), delete.clone()], "{text}");
-    assert!(text.contains(&format!("let a person run `{delete}`, because the command")));
-    let run = |line: &str| {
-        let words: Vec<&str> = line.split(' ').skip(3).collect();
-        git(&setup.source(), &words)
-    };
-    assert!(run(&log).contains(&commit), "{commit}");
-    run(&delete);
-    assert_eq!(git(&setup.source(), &["branch", "--list", "triage"]), "");
 }
 
 #[test]

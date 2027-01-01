@@ -19,40 +19,6 @@ mod ssh;
 /// git, whose commands a step names.
 pub(crate) const GIT: Program = Program::new("git");
 
-/// Returns the repair of a removal that the lock of git's worktree at `path`
-/// of `repository` stops. While the directory is `gone`, the lock keeps git
-/// from dropping its entry, which can be all that names a commit.
-pub(super) fn locked(repository: &Path, path: &Path, gone: bool) -> String {
-    if gone {
-        return format!(
-            "put the checkout's directory {} back, such as by mounting its disk, because the lock keeps git's entry of it until then",
-            seen(path)
-        );
-    }
-    let unlock = git_in(
-        repository,
-        &[&"worktree", &"unlock", &path],
-        "",
-        "worktree unlock",
-    );
-    format!(
-        "when nothing else uses the checkout, whose directory is there, unlock it with {unlock}"
-    )
-}
-
-/// Returns the repair of a removal that commits on no branch of the checkout
-/// at `path` stop. Without the directory, no branch can be made in it.
-pub(super) fn stray(path: &Path, gone: bool) -> String {
-    let path_seen = seen(path);
-    if gone {
-        return format!(
-            "put the checkout's directory {path_seen} back, because git then names the commits that no branch holds"
-        );
-    }
-    let switch = git_in(path, &[&"switch", &"-c"], "<BRANCH>", "switch -c");
-    format!("keep the commits on a branch with {switch}")
-}
-
 /// Returns the repair of a removal that stash entries of the clone at `path`
 /// stop.
 pub(super) fn stashed(path: &Path) -> String {
@@ -347,7 +313,6 @@ pub(super) fn library_steps(error: &Error) -> Steps {
             return archive_unfinished(name.as_str(), *readable);
         }
         Error::TransitionRefused { .. }
-        | Error::MismatchedCheckout { .. }
         | Error::WrongLock { .. }
         | Error::RecordMissing { .. } => return defect(),
         _ => return defect(),

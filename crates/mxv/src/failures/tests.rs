@@ -491,30 +491,6 @@ fn a_clean_without_a_limit_offers_a_dry_run_of_every_workspace_with_the_flags_gi
 }
 
 #[test]
-fn a_write_refused_for_a_mismatched_checkout_reads_as_a_defect_of_mxv_to_report() {
-    let failure = MxvFailure::from(multiverse::Error::MismatchedCheckout {
-        name: "triage".parse().unwrap(),
-        folder: "app".to_owned(),
-    });
-
-    let code = failure.code();
-    assert_eq!(code, super::WORKSPACE_MISMATCHED_CHECKOUT);
-    assert_eq!(
-        (code.area(), code.reason()),
-        ("workspace", "mismatched_checkout")
-    );
-    assert_eq!(
-        failure.to_string(),
-        "the checkout \"app\" of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
-    );
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{failure:?} offers no hint");
-    };
-    assert!(hint.contains("this is a defect of mxv"), "{hint}");
-    assert!(hint.contains("report it"), "{hint}");
-}
-
-#[test]
 fn a_lock_of_another_workspace_reads_as_a_defect_of_mxv_to_report() {
     let failure = MxvFailure::from(multiverse::Error::WrongLock {
         locked: "other".parse().unwrap(),
@@ -568,20 +544,6 @@ fn repairable_refusals(
     flags: RemoveFlags,
 ) -> Vec<(MxvFailure, &'static str, Option<&'static str>)> {
     let name = || "triage".to_owned();
-    let stray = |gone| MxvFailure::StrayCommits {
-        name: name(),
-        path: "/w/app".into(),
-        gone,
-        commits: 1,
-        flags,
-    };
-    let locked = |gone| MxvFailure::Locked {
-        name: name(),
-        repository: "/r/app".into(),
-        path: "/w/app".into(),
-        gone,
-        reason: "in use".to_owned(),
-    };
     vec![
         (
             MxvFailure::Dirty {
@@ -604,26 +566,6 @@ fn repairable_refusals(
             },
             "move each ignored file",
             Some("--force"),
-        ),
-        (
-            stray(false),
-            "with `git -C /w/app switch -c <BRANCH>`",
-            Some("--delete-unmerged"),
-        ),
-        (
-            stray(true),
-            "put the checkout's directory \"/w/app\" back",
-            Some("--delete-unmerged"),
-        ),
-        (
-            locked(false),
-            "whose directory is there, unlock it with `git -C /r/app worktree unlock /w/app`",
-            None,
-        ),
-        (
-            locked(true),
-            "put the checkout's directory \"/w/app\" back",
-            None,
         ),
         (
             MxvFailure::Unpushed {
@@ -696,22 +638,6 @@ fn a_refused_removal_runs_again_after_its_repair_and_a_person_loses_the_cause() 
             );
         }
     }
-}
-
-#[test]
-fn an_add_to_a_workspace_of_git_worktrees_offers_a_new_workspace() {
-    let failure = MxvFailure::Worktrees {
-        name: "triage".to_owned(),
-    };
-
-    assert_eq!(
-        failure.to_string(),
-        "the workspace triage holds git worktrees, and mxv adds checkouts only to a workspace of clones, so create one with every repository"
-    );
-    assert_eq!(
-        run_line(&failure.recovery()),
-        "`mxv new <NAME> --repo <PATH|ORIGIN> --no-sweep`"
-    );
 }
 
 #[test]
@@ -852,26 +778,22 @@ fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
 
 #[test]
 fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
-    let refused = |in_worktree| {
-        let commits = (1..=12).map(|number| HeldCommit {
-            commit: number.to_string(),
-            holder: Some("refs/backup/x".to_owned()),
-        });
-        let failure = MxvFailure::Unpushed {
-            name: "triage".to_owned(),
-            path: "/w/app".into(),
-            work: Box::new(Unpushed {
-                in_worktree,
-                commits: 12,
-                held: vec![held(HeldBy::Checkout, "", commits.collect())],
-                ..Unpushed::default()
-            }),
-            flags: flags(true, false, false),
-            archives: None,
-        };
-        failure.to_string()
+    let commits = (1..=12).map(|number| HeldCommit {
+        commit: number.to_string(),
+        holder: Some("refs/backup/x".to_owned()),
+    });
+    let failure = MxvFailure::Unpushed {
+        name: "triage".to_owned(),
+        path: "/w/app".into(),
+        work: Box::new(Unpushed {
+            commits: 12,
+            held: vec![held(HeldBy::Checkout, "", commits.collect())],
+            ..Unpushed::default()
+        }),
+        flags: flags(true, false, false),
+        archives: None,
     };
-    let clone = refused(false);
+    let clone = failure.to_string();
     assert!(clone.starts_with("the clone "), "{clone}");
     assert!(
         clone.contains(r#"; origin lacks "1 in refs/backup/x", "#),
@@ -880,12 +802,6 @@ fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
     assert!(
         clone.ends_with(r#""10 in refs/backup/x" and 2 more"#),
         "{clone}"
-    );
-    let worktree = refused(true);
-    assert!(worktree.starts_with("the checkout "), "{worktree}");
-    assert!(
-        worktree.contains("12 commits that origin did not hold in its submodules"),
-        "{worktree}"
     );
 }
 

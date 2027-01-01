@@ -216,18 +216,6 @@ fn an_ssh_refusal_prints_the_host_and_the_line_ssh_gave() {
 }
 
 #[test]
-fn a_mismatched_checkout_names_its_folder_and_its_workspace_and_says_mxv_wrote_nothing() {
-    let error = Error::MismatchedCheckout {
-        name: "triage".parse().unwrap(),
-        folder: "app".to_owned(),
-    };
-    assert_eq!(
-        error.to_string(),
-        "the checkout \"app\" of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
-    );
-}
-
-#[test]
 fn a_wrong_lock_names_both_workspaces_and_says_mxv_did_nothing() {
     let error = Error::WrongLock {
         locked: "other".parse().unwrap(),

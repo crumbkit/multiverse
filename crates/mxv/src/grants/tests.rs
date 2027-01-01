@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use multiverse::{Checkout, Granting, Made, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
+use multiverse::{Checkout, Granting, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
 
 use super::revoke::revoke_with;
 use super::skipped::Skipped;
@@ -79,7 +79,7 @@ impl Place {
                     checkout_path,
                     name.to_owned(),
                     "origin/main".to_owned(),
-                    Made::clone_of(PathBuf::from(format!("/nowhere/mirrors/{repository}.git"))),
+                    PathBuf::from(format!("/nowhere/mirrors/{repository}.git")),
                 );
                 checkout.commit = Some("0".repeat(40));
                 checkout

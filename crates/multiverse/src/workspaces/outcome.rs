@@ -85,9 +85,6 @@ pub enum AddOutcome {
     /// `mxv new` has not finished the workspace, so its record names
     /// checkouts that may be missing or partial. `mxv remove` removes it.
     Creating(Workspace),
-    /// The workspace's checkouts are git worktrees, which mxv made before
-    /// clones, and mxv adds no checkout to such a workspace.
-    Worktrees(Workspace),
     /// The new checkout's folder is taken, as [`NewOutcome::FolderTaken`]
     /// describes.
     FolderTaken {

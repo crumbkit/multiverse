@@ -332,7 +332,6 @@ pub(crate) fn record_path(error: &Error) -> Option<&Path> {
         | Error::RecordMissing { .. }
         | Error::StateChanged { .. }
         | Error::TransitionRefused { .. }
-        | Error::MismatchedCheckout { .. }
         | Error::WrongLock { .. }
         | Error::ArchiveUnfinished { .. }
         | Error::ProcessUnstartable { .. }

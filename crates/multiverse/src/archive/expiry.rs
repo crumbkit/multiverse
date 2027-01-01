@@ -5,7 +5,7 @@
 //! does not compile until someone decides whether it protects the archive.
 
 use crate::archive::{Archive, ArchivedCheckout, Kept};
-use crate::backend::{KnowsOrigin, RefHolder};
+use crate::backend::KnowsOrigin;
 use crate::error::Error;
 
 /// Something that an archive holds and that mxv knows no other copy of, or
@@ -81,7 +81,6 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         time: _,
         name: _,
         workspace_id: _,
-        kind: _,
         path: _,
         // The settings of the workspace, which a new one gets again.
         ports: _,
@@ -174,15 +173,10 @@ fn count<B: KnowsOrigin>(
         // one counts as local, and so can one side of a merge. The mirror can
         // change between the two counts, so the second one counts at most
         // `all`, and each commit of `local_only` stays local.
-        // A push from a worktree updates the references that answer for
-        // `origin`, so they lack a pushed commit only once `origin` lost it.
-        let pushed = match holder {
-            RefHolder::Mirror(_) => backend
-                .count_unheld(holder, std::slice::from_ref(commit))?
-                .min(all)
-                .saturating_sub(local_only.len()),
-            RefHolder::Repository(_) => 0,
-        };
+        let pushed = backend
+            .count_unheld(holder, std::slice::from_ref(commit))?
+            .min(all)
+            .saturating_sub(local_only.len());
         counts.commits += all.saturating_sub(pushed);
         counts.pushed += pushed;
     }

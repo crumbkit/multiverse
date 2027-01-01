@@ -27,7 +27,6 @@ impl std::error::Error for Error {
             | Self::RecordMissing { .. }
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
-            | Self::MismatchedCheckout { .. }
             | Self::WrongLock { .. }
             | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }

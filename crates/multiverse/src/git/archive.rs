@@ -3,7 +3,7 @@
 //! that a restore makes from them. [`wip`] and [`upstream`](mod@upstream)
 //! hold the others.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::Path;
 
 use super::origin_holds::OriginHolds;
@@ -169,36 +169,30 @@ pub(super) fn stash_entries(checkout: &Path) -> Result<Vec<StashEntry>, Error> {
 /// neither `HEAD` nor `kept` reaches, each one that no other of them
 /// reaches, as [`Backend::orphans`](crate::backend::Backend::orphans)
 /// describes.
-pub(super) fn orphans(
-    checkout: &Path,
-    kept: &[String],
-    shared: bool,
-) -> Result<Vec<String>, Error> {
+pub(super) fn orphans(checkout: &Path, kept: &[String]) -> Result<Vec<String>, Error> {
     let mut held: Vec<String> = vec!["--not".to_owned(), "HEAD".to_owned()];
     held.extend(kept.iter().cloned());
     let mut found = Vec::new();
     let reads = Reads::found_from(checkout);
     let origin = OriginHolds::of(checkout)?;
     let upstream = Upstream::Origin(&origin);
-    if !shared {
-        // Every reference counts except the copies of other repositories'
-        // branches. A stash, a branch, a tag and a per-worktree reference
-        // are in `kept`, so what is left is what notes and other references
-        // such as `refs/backup/x` keep.
-        let mut args: Vec<String> = [
-            "rev-list",
-            "--exclude=refs/remotes/*",
-            "--exclude=refs/prefetch/*",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        args.push(format!("--exclude={}*", origin.namespace()));
-        args.push("--all".to_owned());
-        args.extend(held.iter().cloned());
-        let input = upstream.name_in(&mut args, "^");
-        args.push("--".to_owned());
-        found.extend(lines(&reads.run_fed_ok(&args, input, "rev-list")?));
-    }
+    // Every reference counts except the copies of other repositories'
+    // branches. A stash, a branch, a tag and a per-worktree reference
+    // are in `kept`, so what is left is what notes and other references
+    // such as `refs/backup/x` keep.
+    let mut args: Vec<String> = [
+        "rev-list",
+        "--exclude=refs/remotes/*",
+        "--exclude=refs/prefetch/*",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    args.push(format!("--exclude={}*", origin.namespace()));
+    args.push("--all".to_owned());
+    args.extend(held.iter().cloned());
+    let input = upstream.name_in(&mut args, "^");
+    args.push("--".to_owned());
+    found.extend(lines(&reads.run_fed_ok(&args, input, "rev-list")?));
     let detached = detached::detached_commits(reads, upstream)?;
     if !detached.is_empty() {
         let mut args: Vec<String> = vec!["rev-list".to_owned(), "--ignore-missing".to_owned()];
@@ -324,44 +318,6 @@ pub(super) fn local_only_commits(dir: &Path, revision: &str) -> Result<Vec<Strin
     args.push("--".to_owned());
     let listed = Reads::found_from(dir).run_fed_ok(&args, input, "rev-list")?;
     Ok(lines(&listed))
-}
-
-/// Points the entry of `repository` for the worktree at `checkout` at that
-/// directory again.
-pub(super) fn repair_checkout(repository: &Path, checkout: &Path) -> Result<(), Error> {
-    run_ok(
-        repository,
-        [
-            OsStr::new("worktree"),
-            OsStr::new("repair"),
-            checkout.as_os_str(),
-        ],
-        "worktree repair",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
-}
-
-/// Makes a worktree of `repository` at `checkout`, detached at `commit`.
-pub(super) fn add_detached_checkout(
-    repository: &Path,
-    checkout: &Path,
-    commit: &str,
-) -> Result<String, Error> {
-    run_ok(
-        repository,
-        [
-            OsStr::new("worktree"),
-            OsStr::new("add"),
-            OsStr::new("--quiet"),
-            OsStr::new("--detach"),
-            checkout.as_os_str(),
-            OsStr::new(commit),
-        ],
-        "worktree add",
-        CHECKOUT_DEADLINE,
-    )?;
-    Ok(commit.to_owned())
 }
 
 /// Detaches the `HEAD` of `checkout` at `commit`.

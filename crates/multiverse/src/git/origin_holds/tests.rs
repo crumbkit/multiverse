@@ -117,7 +117,7 @@ impl Setup {
         [
             ("unpushed_commits", unpushed_commits(&clone)),
             ("held_commits", held),
-            ("orphans", orphans(&clone, &[], false)),
+            ("orphans", orphans(&clone, &[])),
             ("local_only_commits", local_only_commits(&clone, "HEAD")),
         ]
     }

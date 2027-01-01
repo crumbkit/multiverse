@@ -11,7 +11,7 @@ use crate::error::Error;
 use crate::git::FETCH_DEADLINE;
 use crate::mirror::Origin;
 use crate::name::WorkspaceName;
-use crate::record::{self, Checkout};
+use crate::record::Checkout;
 use crate::repo_url::GitRemote;
 
 /// The address that a planned clone fetches its mirror from, and whether the
@@ -98,7 +98,7 @@ impl<B: Backend> Workspaces<B> {
             path.join(&placed.folder),
             branch,
             base,
-            record::Made::clone_of(mirror),
+            mirror,
         );
         let fetch = Fetch {
             address,

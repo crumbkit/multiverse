@@ -18,9 +18,6 @@ pub(crate) struct CheckoutOrigin {
 /// The mirror of a checkout, as a need's repository is matched against it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CheckoutMirror {
-    /// The checkout is a worktree with no mirror, which only an old
-    /// workspace holds.
-    Worktree,
     /// The clone borrows from the mirror whose path below the mirror
     /// directory is this key, such as `github.com/acme/app.git`.
     Key(PathBuf),
@@ -41,14 +38,11 @@ pub(crate) fn origins(workspace: &Workspace, mirrors: Option<&Path>) -> Vec<Chec
                 || checkout.name.clone(),
                 |folder| folder.to_string_lossy().into_owned(),
             ),
-            mirror: match checkout.mirror() {
-                None => CheckoutMirror::Worktree,
-                Some(mirror) => mirrors
-                    .and_then(|mirrors| mirror.strip_prefix(mirrors).ok())
-                    .map_or(CheckoutMirror::Elsewhere, |key| {
-                        CheckoutMirror::Key(key.to_path_buf())
-                    }),
-            },
+            mirror: mirrors
+                .and_then(|mirrors| checkout.mirror().strip_prefix(mirrors).ok())
+                .map_or(CheckoutMirror::Elsewhere, |key| {
+                    CheckoutMirror::Key(key.to_path_buf())
+                }),
         })
         .collect()
 }

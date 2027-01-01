@@ -34,8 +34,7 @@ impl Setup {
         Self {
             fixture: fixture(),
             root: base.join("mxv"),
-            workspaces: Workspaces::new(Store::new(base.join("state")), Git)
-                .with_mirrors(base.join("mirrors")),
+            workspaces: Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors")),
             _state: state,
         }
     }
@@ -269,8 +268,7 @@ fn a_checkout_is_known_through_a_link_to_the_mirrors_and_after_they_are_gone() {
     let base = setup.root.parent().unwrap();
     let link = base.join("link");
     std::os::unix::fs::symlink(base, &link).unwrap();
-    let through_link =
-        Workspaces::new(Store::new(base.join("state")), Git).with_mirrors(link.join("mirrors"));
+    let through_link = Workspaces::new(Store::new(base.join("state")), Git, link.join("mirrors"));
     let one = setup.create_of_the_persons("one");
     let checkout = one.checkouts[0].path.clone();
     git(&checkout, &["remote", "set-url", "origin", &setup.url()]);
