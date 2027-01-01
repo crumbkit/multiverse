@@ -6,12 +6,11 @@
 //! the [`Spec`] as one JSON argument, once the backends are ready. It
 //! sends plain HTTP/1.0 requests to `127.0.0.1`: the JSON protocols of
 //! DynamoDB, SQS and KMS, `PUT /<bucket>` for S3, and a form for IAM. The
-//! backends do not check signatures, so no request is signed. Dynoxide
-//! refuses a DynamoDB request without an `Authorization` header and a date,
-//! so its requests carry a fixed `X-Amz-Date` and an `Authorization` header
-//! that names the placeholder access key `test` and no real signature. An
-//! IAM request carries such an `Authorization` header too, which tells
-//! Floci that the request is for IAM.
+//! backends do not check signatures, so no request is signed. DynamoDB
+//! requests carry a fixed `X-Amz-Date` and an `Authorization` header that
+//! names the placeholder access key `test` and no real signature, and an IAM
+//! request carries such an `Authorization` header too, which tells Floci that
+//! the request is for IAM.
 //!
 //! A resource that exists already counts as created, so a second run
 //! changes nothing. A queue that exists with another visibility timeout

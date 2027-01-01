@@ -42,13 +42,11 @@ fn wait_until(deadline: Instant) -> io::Result<Duration> {
 /// still starting.
 const RETRY_INTERVAL: Duration = Duration::from_millis(500);
 
-/// The `Authorization` header of a DynamoDB request. Dynoxide checks only
-/// that the header names a credential, the signed headers and a signature,
-/// and never checks the signature.
+/// The `Authorization` header of a DynamoDB request, naming the placeholder
+/// access key `test` and no real signature.
 const DYNAMODB_AUTHORIZATION: &str = "AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/dynamodb/aws4_request, SignedHeaders=host, Signature=0";
 
-/// The `X-Amz-Date` header of a DynamoDB request. Dynoxide refuses a
-/// request without a date, and never compares it with the clock.
+/// The fixed `X-Amz-Date` header of a DynamoDB request.
 const DYNAMODB_DATE: &str = "20260101T000000Z";
 
 /// A backend's response.

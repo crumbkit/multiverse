@@ -1,11 +1,10 @@
 # Working on multiverse
 
 multiverse is a Cargo workspace: `crates/multiverse`, the library,
-`crates/mxv`, the command, `crates/phase`, published as `mxv-phase`, which
-runs a workspace's apps ([design](crates/phase/docs/design.md)), and
-`crates/services`, a workspace's in-memory DynamoDB. The rules are the Rust
-standards that [rust-standards.toml](rust-standards.toml) adopts and
-crumbkit's, which [crumbkit-standards.toml](crumbkit-standards.toml)
+`crates/mxv`, the command, and `crates/phase`, published as `mxv-phase`,
+which runs a workspace's apps ([design](crates/phase/docs/design.md)). The
+rules are the Rust standards that [rust-standards.toml](rust-standards.toml)
+adopts and crumbkit's, which [crumbkit-standards.toml](crumbkit-standards.toml)
 adopts.
 
 A change is ready when the steps of the `lane` and `multiverse` jobs in
