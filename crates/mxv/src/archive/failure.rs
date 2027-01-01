@@ -21,9 +21,8 @@ pub use codes::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
-    RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
-    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
-    RESTORE_UNFINISHED,
+    RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING,
+    RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
 };
 pub(crate) use holders::{Finisher, Holder, Occupant, PinHolder, Repair};
 pub(crate) use steps::{ARCHIVE_GOES, abandoned, goes, put_back, repaired, restore_changed};
@@ -211,23 +210,6 @@ pub(crate) enum ArchiveFailure {
         path: String,
         /// What holds the name or the directory.
         occupant: Occupant,
-        /// What the caller gave.
-        given: Given,
-    },
-    /// A worktree's branch moved.
-    BranchMoved {
-        /// The archive's name.
-        name: String,
-        /// The checkout's folder.
-        folder: String,
-        /// The branch.
-        branch: String,
-        /// The pinned commit.
-        pinned: String,
-        /// The branch's commit now.
-        tip: String,
-        /// The repository that holds the branch.
-        repository: PathBuf,
         /// What the caller gave.
         given: Given,
     },

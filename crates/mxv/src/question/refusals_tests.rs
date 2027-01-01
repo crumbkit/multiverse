@@ -228,7 +228,6 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
             RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }
             RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(unusual()), given = none() }
-            BranchMoved { name: WorkspaceName, folder, branch, pinned = made("git's commit id"), tip = made("git's commit id"), repository, given = none() }
             CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(unusual()), given = none() }
             RootFileChanged { name: WorkspaceName, path, copy, given = none() } IgnoredDamaged { name: WorkspaceName, paths = vec![unusual()], tar, given = none() }
             IgnoredTaken { name: WorkspaceName, paths = vec![unusual()], given = none() }

@@ -1012,7 +1012,6 @@ mxv/src/archive/failure/steps/restoring.rs | words | 1 | if given.force { ", and
 mxv/src/archive/failure/steps/restoring.rs | words | 1 | if given.from_origin { " and without each commit that no mirror or origin holds" } else { "" }
 mxv/src/archive/failure/steps/restoring.rs | name | 1 | name
 mxv/src/archive/failure/steps/restoring.rs | words | 1 | quote(commit)
-mxv/src/archive/failure/steps/restoring.rs | words | 1 | rename
 mxv/src/archive/failure/steps/restoring.rs | name | 1 | to
 mxv/src/archive/failure/steps/unkeepable.rs | words | 1 | declared
 mxv/src/archive/failure/steps/unkeepable.rs | words | 1 | volumes

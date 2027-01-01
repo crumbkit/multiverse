@@ -12,7 +12,6 @@ use super::testing::{
     UNPRINTABLE, VALUES, advice, check_read_back, given, leaves_out, lines, program_line, run_line,
     words,
 };
-use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
 use crate::failures::add::{Given, Resume};
 use crate::failures::origin::repository_origin_recovery;
@@ -67,40 +66,6 @@ fn a_submodule_with_a_paused_merge_is_one_word_of_each_git_command() {
                 words(&["git", "-C", &dir, "merge", "--abort"]),
             ],
         );
-    }
-}
-
-/// Returns the refusal of a restore of `triage` whose branch `branch` of
-/// `/r/app` moved.
-fn moved(branch: &str) -> ArchiveFailure {
-    ArchiveFailure::BranchMoved {
-        name: "triage".to_owned(),
-        folder: "app".to_owned(),
-        branch: branch.to_owned(),
-        pinned: "0123abc".to_owned(),
-        tip: "4567def".to_owned(),
-        repository: "/r/app".into(),
-        given: crate::archive::failure::Given::default(),
-    }
-}
-
-/// Checks that the step of `moved(branch)` reads the branch back as one word.
-fn check_moved(branch: &str) {
-    let failure = moved(branch);
-    check_read_back(
-        &advice(&failure.recovery()),
-        &[words(&["git", "-C", "/r/app", "branch", "-m", branch])],
-    );
-}
-
-#[test]
-fn a_branch_that_moved_before_a_restore_is_one_word_of_the_git_command() {
-    for value in VALUES {
-        check_moved(value);
-    }
-    for value in UNPRINTABLE {
-        let text = advice(&moved(value).recovery());
-        assert!(leaves_out(&text, "git", value), "{text}");
     }
 }
 
@@ -587,7 +552,6 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
                 words(&["git", "-C", &at, "merge", "--abort"]),
             ],
         );
-        check_moved(value);
         let repository = format!("/r/{value}");
         for (failure, expected) in removal_refusals(&repository, &dir) {
             check_read_back(&advice(&failure.recovery()), &expected);

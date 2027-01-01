@@ -55,17 +55,6 @@ pub enum RestoreRefusal {
         /// Whether a workspace record holds the name.
         record: bool,
     },
-    /// A worktree's branch points at another commit than the pin.
-    BranchMoved {
-        /// The checkout's folder.
-        folder: String,
-        /// The branch.
-        branch: String,
-        /// The commit that the archive pinned.
-        pinned: String,
-        /// The commit that the branch points at now.
-        tip: String,
-    },
     /// The pinned commit is nowhere that mxv can read it.
     CommitMissing {
         /// The checkout's folder.

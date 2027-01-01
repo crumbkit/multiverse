@@ -59,22 +59,6 @@ impl Asked<'_> {
                     Occupant::Directory
                 },
             },
-            RestoreRefusal::BranchMoved {
-                folder,
-                branch,
-                pinned,
-                tip,
-            } => ArchiveFailure::BranchMoved {
-                name,
-                repository: match self.pin_holder(&folder) {
-                    PinHolder::Repository(dir) | PinHolder::Mirror(dir) => dir,
-                },
-                folder,
-                branch,
-                pinned,
-                tip,
-                given,
-            },
             RestoreRefusal::CommitMissing { folder, commit } => ArchiveFailure::CommitMissing {
                 name,
                 holder: self.pin_holder(&folder),

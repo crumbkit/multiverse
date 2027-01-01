@@ -205,15 +205,6 @@ pub(crate) fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
         }),
     );
     cases.extend([
-        ArchiveFailure::BranchMoved {
-            name: name(),
-            folder: owned("app"),
-            branch: owned("triage"),
-            pinned: owned("1111111"),
-            tip: owned("2222222"),
-            repository: "/code/app".into(),
-            given,
-        },
         ArchiveFailure::CommitMissing {
             name: name(),
             folder: owned("app"),
@@ -430,13 +421,6 @@ mxv::restore::name_taken exits 1
   recovery After { repair: "move \"/work/triage\" out of the way", then: Retry }
   field name = Text("triage")
   field path = Text("/work/triage")
-mxv::restore::branch_moved exits 1
-  recovery After { repair: "give the branch another name with `git -C /code/app branch -m triage <BRANCH>`, which keeps its commits", then: Retry }
-  field name = Text("triage")
-  field folder = Text("app")
-  field branch = Text("triage")
-  field pinned = Text("1111111")
-  field tip = Text("2222222")
 mxv::restore::commit_missing exits 1
   recovery After { repair: "bring the commit back from a repository that still holds it with `git -C /code/app fetch <REPOSITORY> 1111111`", then: Retry }
   alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }

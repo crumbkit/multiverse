@@ -43,8 +43,6 @@ pub const ARCHIVE_ORIGIN_REFUSED: Code = Code::from_spelling("mxv::archive::orig
 pub const RESTORE_NOT_FOUND: Code = Code::from_spelling("mxv::restore::not_found");
 /// The code of a restore whose name or directory something else holds.
 pub const RESTORE_NAME_TAKEN: Code = Code::from_spelling("mxv::restore::name_taken");
-/// The code of a worktree's branch that moved after the archive.
-pub const RESTORE_BRANCH_MOVED: Code = Code::from_spelling("mxv::restore::branch_moved");
 /// The code of an archived commit that nothing holds any more.
 pub const RESTORE_COMMIT_MISSING: Code = Code::from_spelling("mxv::restore::commit_missing");
 /// The code of a restore of an archive that has not finished.

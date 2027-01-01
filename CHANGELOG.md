@@ -42,10 +42,11 @@ workspace may need to act on.
 - multiverse / mxv: removed legacy `git worktree` workspace support
   (`WorkspaceKind`, `Made`, `WORKTREE_RECORD_VERSION`, `Workspaces::with_mirrors`,
   `Error::MismatchedCheckout`, `AddOutcome::Worktrees`,
-  `RemovalPlan::{StrayCommits, Locked}`, worktree-only `Backend` methods, and the
-  unreachable failure codes `mxv::workspace::worktree_kind`,
-  `mxv::workspace::mismatched_checkout`, `mxv::checkout::unreachable_commits`,
-  and `mxv::checkout::locked`). Every workspace checkout is now a clone with a
+  `RemovalPlan::{StrayCommits, Locked}`, `RestoreRefusal::BranchMoved`,
+  worktree-only `Backend` methods, and the unreachable failure codes
+  `mxv::workspace::worktree_kind`, `mxv::workspace::mismatched_checkout`,
+  `mxv::checkout::unreachable_commits`, `mxv::checkout::locked`, and
+  `mxv::restore::branch_moved`). Every workspace checkout is now a clone with a
   required `mirror`. Legacy worktree workspace and archive records on disk are
   refused safely as corrupt with manual removal instructions and no files modified.
 
