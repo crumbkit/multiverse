@@ -3,6 +3,11 @@
 //! workspace, and runs the refused command again until it has done its work.
 //! A file that mounts it also mounts `grants`, `support` and `terminal`.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the test helper reads and writes fixture files and starts test processes"
+)]
+
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -62,6 +67,17 @@ impl Setup {
 
     pub(crate) fn record(&self) -> PathBuf {
         self.root().join("state/mxv/workspaces/triage.json")
+    }
+
+    pub(crate) fn archive_record(&self) -> PathBuf {
+        self.root().join("state/mxv/archives/triage/archive.json")
+    }
+
+    pub(crate) fn delete_pin(&self) {
+        let checkout = &read_json(&self.archive_record())["checkouts"][0];
+        let holder = checkout["mirror"].as_str().or(checkout["source"].as_str());
+        let pin = checkout["pin"].as_str().unwrap();
+        git(Path::new(holder.unwrap()), &["update-ref", "-d", pin]);
     }
 
     pub(crate) fn head(&self) -> String {

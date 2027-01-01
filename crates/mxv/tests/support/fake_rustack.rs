@@ -2,6 +2,11 @@
 //! `mxv-aws` to accept DynamoDB provisioning and `DescribeTable` without an
 //! installed host binary.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the test helper reads and writes fixture files and starts test processes"
+)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;

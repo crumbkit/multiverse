@@ -1,0 +1,827 @@
+//! End-to-end tests of a manifest's local AWS services: `up` starts
+//! `mxv-aws`, which runs the host's `rustack` for DynamoDB, S3, SQS, KMS,
+//! SES and STS on one port, provisions the declared resources, and gives a
+//! process that needs the services the AWS SDKs' variables. Each skips
+//! with a line that says so when the PATH holds no `rustack`, unless `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it
+//! after it installs the server.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests read the files and directories that they and the code under test write, read the test runner's PATH, run curl and connect to ports that they or the code under test listen on"
+)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::aws_workspace::{
+    Setup, assumes_declared_role, aws_directory, curl, row, toml_string, write,
+};
+
+/// Returns the `ETag` of the object at `url`, as `HEAD` answers it.
+fn etag(url: &str) -> String {
+    let (status, head) = curl(&["-I", url]);
+    assert_eq!(status, "200", "{head}");
+    head.lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("etag")
+                .then(|| value.trim().to_owned())
+        })
+        .unwrap_or_else(|| panic!("no ETag in {head}"))
+}
+
+/// A manifest of one s3 service with the bucket `mxv-test-files`.
+const FILES: &str = "[service.files]\nkind = \"s3\"\nbuckets = [\"mxv-test-files\"]\n";
+
+/// The script of the process `check`, which saves its environment and
+/// reaches each backend with plain HTTP through curl: DynamoDB with a date
+/// and an `Authorization` header that carries no real signature, as an
+/// SDK sends them, and Rustack with no header at all.
+const CHECK: &str = r#"set -e
+env | sort > env.txt
+curl -sSf -X POST "$AWS_ENDPOINT_URL_DYNAMODB" -H 'X-Amz-Date: 20260101T000000Z' -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/dynamodb/aws4_request, SignedHeaders=host, Signature=0' -H 'X-Amz-Target: DynamoDB_20120810.DescribeTimeToLive' -H 'Content-Type: application/x-amz-json-1.0' -d "{\"TableName\":\"$STORE_TABLE\"}" > dynamodb.json
+curl -sSf -o /dev/null -w '%{http_code}' -I "$AWS_ENDPOINT_URL_S3/$FILES_BUCKET" > s3.txt
+curl -sSf -X POST "$AWS_ENDPOINT_URL_SQS" -H 'X-Amz-Target: AmazonSQS.GetQueueAttributes' -H 'Content-Type: application/x-amz-json-1.0' -d "{\"QueueUrl\":\"$JOBS_URL\",\"AttributeNames\":[\"VisibilityTimeout\"]}" > sqs.json
+curl -sSf -X POST "$AWS_ENDPOINT_URL_KMS" -H 'X-Amz-Target: TrentService.DescribeKey' -H 'Content-Type: application/x-amz-json-1.1' -d "{\"KeyId\":\"$KEY_ALIAS\"}" > kms.json
+echo checked
+trap 'exit 0' TERM
+sleep 600 & wait"#;
+
+/// Returns a manifest with one service of each kind and the process
+/// `check`, which needs all four, with `buckets` as the s3 service's
+/// buckets.
+fn manifest(buckets: &str) -> String {
+    format!(
+        r#"[service.store]
+kind = "dynamodb"
+tables.mxv-test-items = {{ hash = "pk:S", range = "sk:S", ttl = "expires" }}
+env = {{ STORE_TABLE = "{{table.mxv-test-items}}", STORE_PORT = "{{port}}" }}
+
+[service.files]
+kind = "s3"
+buckets = [{buckets}]
+env = {{ FILES_BUCKET = "{{bucket.mxv-test-files}}", FILES_HOST = "{{host_port}}" }}
+
+[service.jobs]
+kind = "sqs"
+queues.mxv-test-jobs = {{ visibility_timeout_seconds = 45 }}
+env = {{ JOBS_URL = "{{queue_url.mxv-test-jobs}}" }}
+
+[service.keys]
+kind = "kms"
+keys = ["mxv-test-key"]
+env = {{ KEY_ALIAS = "{{key.mxv-test-key}}" }}
+
+[processes.check]
+argv = ["sh", "-c", {script}]
+needs = ["store", "files", "jobs", "keys"]
+ready = {{ log = "^checked$", timeout_seconds = 120 }}
+"#,
+        script = toml_string(CHECK)
+    )
+}
+
+/// Returns the variables that `check` saved, by name.
+fn saved_environment(setup: &Setup) -> Vec<(String, String)> {
+    fs::read_to_string(setup.checkout().join("env.txt"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+#[test]
+fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxvs_aws_variables() {
+    let Some(server) = aws_directory("up_starts_the_backends") else {
+        return;
+    };
+    let name = "mxvtest-services";
+    let setup = Setup::new(name, &manifest(r#""mxv-test-files""#), Some(&server));
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let names: Vec<&str> = document["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["mxv-aws", "mxv-provision", "check"]);
+    assert_eq!(row(&document, "mxv-aws")["kind"], "process");
+    assert_eq!(row(&document, "mxv-provision")["state"], "exited");
+    assert_eq!(row(&document, "mxv-provision")["code"], 0);
+    assert_eq!(row(&document, "check")["state"], "running");
+
+    let aws = setup.port("mxv-aws");
+    let environment = saved_environment(&setup);
+    let aws_variables: Vec<(&str, &str)> = environment
+        .iter()
+        .filter(|(variable, _)| variable.starts_with("AWS_"))
+        .map(|(variable, value)| (variable.as_str(), value.as_str()))
+        .collect();
+    let aws_endpoint = format!("http://127.0.0.1:{aws}");
+    assert_eq!(
+        aws_variables,
+        [
+            ("AWS_ACCESS_KEY_ID", "test"),
+            ("AWS_CONFIG_FILE", "/dev/null"),
+            ("AWS_EC2_METADATA_DISABLED", "true"),
+            ("AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
+            ("AWS_ENDPOINT_URL_DYNAMODB", aws_endpoint.as_str()),
+            ("AWS_ENDPOINT_URL_KMS", aws_endpoint.as_str()),
+            ("AWS_ENDPOINT_URL_S3", aws_endpoint.as_str()),
+            ("AWS_ENDPOINT_URL_SQS", aws_endpoint.as_str()),
+            ("AWS_REGION", "us-east-1"),
+            ("AWS_SECRET_ACCESS_KEY", "test"),
+            ("AWS_SHARED_CREDENTIALS_FILE", "/dev/null"),
+        ]
+    );
+    let value = |variable: &str| {
+        environment
+            .iter()
+            .find(|(name, _)| name == variable)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(value("STORE_TABLE").as_deref(), Some("mxv-test-items"));
+    assert_eq!(value("STORE_PORT"), Some(aws.to_string()));
+    assert_eq!(value("FILES_BUCKET").as_deref(), Some("mxv-test-files"));
+    assert_eq!(value("FILES_HOST"), Some(format!("127.0.0.1:{aws}")));
+    assert_eq!(
+        value("JOBS_URL"),
+        Some(format!("http://127.0.0.1:{aws}/000000000000/mxv-test-jobs"))
+    );
+    assert_eq!(value("KEY_ALIAS").as_deref(), Some("alias/mxv-test-key"));
+
+    // The process reached each backend and found each resource that
+    // mxv-provision created.
+    let read = |file: &str| fs::read_to_string(setup.checkout().join(file)).unwrap();
+    let ttl: Value = serde_json::from_str(&read("dynamodb.json")).unwrap();
+    assert_eq!(ttl["TimeToLiveDescription"]["TimeToLiveStatus"], "ENABLED");
+    assert_eq!(ttl["TimeToLiveDescription"]["AttributeName"], "expires");
+    assert_eq!(read("s3.txt"), "200");
+    let queue: Value = serde_json::from_str(&read("sqs.json")).unwrap();
+    assert_eq!(queue["Attributes"]["VisibilityTimeout"], "45");
+    let key: Value = serde_json::from_str(&read("kms.json")).unwrap();
+    assert_eq!(key["KeyMetadata"]["KeySpec"], "SYMMETRIC_DEFAULT");
+
+    let provisioned = setup.log("mxv-provision");
+    assert!(
+        provisioned.contains("created the table mxv-test-items, with expiry on `expires`"),
+        "{provisioned}"
+    );
+    assert!(
+        provisioned.contains("created the key alias/mxv-test-key"),
+        "{provisioned}"
+    );
+
+    // `show` lists each service's variables with the ports `up` gave.
+    let (_, shown) = setup.json(&["show", name, "--long"]);
+    assert_eq!(
+        shown["data"][0]["services"]["jobs"]["AWS_ENDPOINT_URL_SQS"],
+        aws_endpoint
+    );
+
+    // A second `up` finds everything running and changes nothing.
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "mxv-provision")["state"], "exited");
+    assert_eq!(row(&document, "mxv-provision")["code"], 0);
+
+    // A changed resource list runs the provisioning again, which finds the
+    // resources it made before and creates only the new bucket.
+    setup.write_manifest(&manifest(r#""mxv-test-files", "mxv-test-more""#));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let provisioned = setup.log("mxv-provision");
+    for line in [
+        "the table mxv-test-items exists already",
+        "the bucket mxv-test-files exists already",
+        "created the bucket mxv-test-more",
+        "the queue mxv-test-jobs exists already, and has the declared attributes",
+        "the key alias/mxv-test-key exists already",
+    ] {
+        assert!(provisioned.contains(line), "{line}: {provisioned}");
+    }
+
+    setup.down();
+    let (_, status) = setup.json(&["status", "-w", name]);
+    assert_eq!(row(&status, "mxv-aws")["state"], "stopped", "{status}");
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", aws)).is_err(),
+        "port {aws} still answers after down"
+    );
+}
+
+#[test]
+fn up_starts_a_manifest_of_services_alone_without_a_warning() {
+    let Some(server) = aws_directory("up_starts_a_manifest_of_services_alone") else {
+        return;
+    };
+    let name = "mxvtest-services-alone";
+    let setup = Setup::new(name, FILES, Some(&server));
+    let output = setup
+        .command(&["up", "-w", name, "--json"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("started nothing"), "{stderr}");
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let names: Vec<&str> = document["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["mxv-aws", "mxv-provision"]);
+    let document = setup.down();
+    assert_eq!(row(&document, "mxv-aws")["kind"], "process");
+}
+
+#[test]
+fn up_refuses_an_s3_service_when_no_rustack_is_on_path_and_starts_nothing() {
+    let name = "mxvtest-services-no-rustack";
+    let setup = Setup::new(name, FILES, None);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::service::binary_missing",
+        "{document}"
+    );
+    let message = document["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("`rustack`") && message.contains("cargo install rustack-cli"),
+        "{document}"
+    );
+    let (_, status) = setup.json(&["status", "-w", name]);
+    for unit in status["data"].as_array().cloned().unwrap_or_default() {
+        assert_eq!(unit["state"], "stopped", "{status}");
+    }
+}
+
+#[test]
+fn a_kind_added_to_a_running_workspace_keeps_mxv_aws_and_its_objects_and_up_provisions_it() {
+    let Some(server) = aws_directory("a_kind_added_to_a_running_workspace") else {
+        return;
+    };
+    let name = "mxvtest-services-added";
+    let setup = Setup::new(name, FILES, Some(&server));
+    setup.up();
+    let object = format!("{}/mxv-test-files/kept.txt", setup.aws());
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
+    assert_eq!(status, "200", "{body}");
+
+    setup.write_manifest(&format!(
+        "{FILES}\n[service.jobs]\nkind = \"sqs\"\nqueues.mxv-test-added = {{}}\n"
+    ));
+    setup.up();
+    let provisioned = setup.log("mxv-provision");
+    assert!(
+        provisioned.contains("created the queue mxv-test-added"),
+        "{provisioned}"
+    );
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "kept".to_owned()));
+}
+
+#[test]
+fn adding_dynamodb_beside_s3_keeps_s3_objects() {
+    let Some(server) = aws_directory("adding_dynamodb_beside_s3_keeps_s3_objects") else {
+        return;
+    };
+    let name = "mxvtest-services-beside";
+    let setup = Setup::new(name, FILES, Some(&server));
+    setup.up();
+    let object = format!("{}/mxv-test-files/kept.txt", setup.aws());
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
+    assert_eq!(status, "200", "{body}");
+
+    setup.write_manifest(&format!(
+        "{FILES}\n[service.store]\nkind = \"dynamodb\"\ntables.mxv-test-beside = {{ hash = \"pk:S\" }}\n"
+    ));
+    let document = setup.up();
+    assert_eq!(row(&document, "mxv-aws")["state"], "running");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "kept".to_owned()));
+}
+
+#[test]
+fn a_put_with_a_stale_if_match_fails_with_412_and_keeps_the_object() {
+    let Some(server) = aws_directory("a_put_with_a_stale_if_match") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-stale", FILES, Some(&server));
+    setup.up();
+    let object = format!("{}/mxv-test-files/note.txt", setup.aws());
+    curl(&["-X", "PUT", "--data-binary", "first", &object]);
+    let first = etag(&object);
+    curl(&["-X", "PUT", "--data-binary", "second", &object]);
+
+    let stale = format!("If-Match: {first}");
+    let (status, body) = curl(&["-X", "PUT", "-H", &stale, "--data-binary", "third", &object]);
+
+    assert_eq!(status, "412", "{body}");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "second".to_owned()));
+}
+
+#[test]
+fn a_put_with_a_matching_if_match_replaces_the_object() {
+    let Some(server) = aws_directory("a_put_with_a_matching_if_match") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-match", FILES, Some(&server));
+    setup.up();
+    let object = format!("{}/mxv-test-files/note.txt", setup.aws());
+    curl(&["-X", "PUT", "--data-binary", "first", &object]);
+    let current = format!("If-Match: {}", etag(&object));
+
+    let (status, body) = curl(&[
+        "-X",
+        "PUT",
+        "-H",
+        &current,
+        "--data-binary",
+        "second",
+        &object,
+    ]);
+
+    assert_eq!(status, "200", "{body}");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "second".to_owned()));
+}
+
+#[test]
+fn a_created_queue_url_carries_the_workspace_port() {
+    let Some(server) = aws_directory("a_created_queue_url_carries_the_workspace_port") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-services-queue",
+        "[service.jobs]\nkind = \"sqs\"\nqueues.mxv-test-jobs = {}\n",
+        Some(&server),
+    );
+    setup.up();
+    let aws = setup.aws();
+
+    let (status, body) = curl(&[
+        "-X",
+        "POST",
+        "-H",
+        "X-Amz-Target: AmazonSQS.CreateQueue",
+        "-H",
+        "Content-Type: application/x-amz-json-1.0",
+        "-d",
+        r#"{"QueueName":"mxv-test-made"}"#,
+        &aws,
+    ]);
+
+    assert_eq!(status, "200", "{body}");
+    let created: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        created["QueueUrl"],
+        format!("{aws}/000000000000/mxv-test-made")
+    );
+}
+
+#[test]
+fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
+    let Some(server) = aws_directory("an_ses_service_accepts_a_verify_request") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-services-ses",
+        "[service.outbound]\nkind = \"ses\"\n",
+        Some(&server),
+    );
+    setup.up();
+    let aws = setup.aws();
+    // Rustack routes an SES request by the service its Authorization
+    // header names, and checks no signature.
+    let ses = |form: &str| {
+        curl(&[
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/x-www-form-urlencoded",
+            "-H",
+            "Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/ses/aws4_request, SignedHeaders=host, Signature=0",
+            "-d",
+            form,
+            &aws,
+        ])
+    };
+
+    let (status, body) = ses("Action=VerifyEmailIdentity&EmailAddress=sender%40example.test");
+    assert_eq!(status, "200", "{body}");
+    let (status, body) = ses(
+        "Action=SendEmail&Source=sender%40example.test&Destination.ToAddresses.member.1=person%40example.test&Message.Subject.Data=mxv-test-subject&Message.Body.Text.Data=Hello",
+    );
+    assert_eq!(status, "200", "{body}");
+
+    let (status, body) = curl(&[&format!("{aws}/_aws/ses")]);
+    assert_eq!(status, "200", "{body}");
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    let messages = sent["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{body}");
+    assert_eq!(messages[0]["subject"], "mxv-test-subject", "{body}");
+    assert_eq!(messages[0]["source"], "sender@example.test", "{body}");
+}
+
+/// The script of a process that saves its environment and asks STS for a
+/// session with a session tag. Rustack routes the request by the service
+/// that its Authorization header names, and checks no signature.
+const ASSUME: &str = r#"set -e
+env | sort > env.txt
+curl -sSf -X POST "$AWS_ENDPOINT_URL_STS" -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/sts/aws4_request, SignedHeaders=host, Signature=0' -H 'Content-Type: application/x-www-form-urlencoded' -d 'Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A000000000000%3Arole%2Fmxv-test&RoleSessionName=mxv-test&Tags.member.1.Key=mxv-test-tag&Tags.member.1.Value=one' > sts.xml
+echo ready
+trap 'exit 0' TERM
+sleep 600 & wait"#;
+
+/// Returns a manifest with the s3 service of [`FILES`], an sts service and
+/// the process `assumes`, which needs both.
+fn files_and_tokens() -> String {
+    format!(
+        "{FILES}\n[service.tokens]\nkind = \"sts\"\n\n[processes.assumes]\nargv = [\"sh\", \"-c\", {}]\nneeds = [\"files\", \"tokens\"]\nready = {{ log = \"^ready$\", timeout_seconds = 120 }}\n",
+        toml_string(ASSUME)
+    )
+}
+
+#[test]
+fn a_process_that_needs_sts_assumes_a_role_with_a_session_tag_at_the_sts_endpoint() {
+    let Some(server) = aws_directory("a_process_that_needs_sts_assumes_a_role") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-sts", &files_and_tokens(), Some(&server));
+
+    setup.up();
+
+    let environment = saved_environment(&setup);
+    let endpoint = ("AWS_ENDPOINT_URL_STS".to_owned(), setup.aws());
+    assert!(environment.contains(&endpoint), "{environment:?}");
+    let session = fs::read_to_string(setup.checkout().join("sts.xml")).unwrap();
+    for element in ["AccessKeyId", "SecretAccessKey", "SessionToken"] {
+        let value = session
+            .split_once(&format!("<{element}>"))
+            .and_then(|(_, rest)| rest.split_once(&format!("</{element}>")))
+            .map(|(value, _)| value);
+        assert!(value.is_some_and(|value| !value.is_empty()), "{session}");
+    }
+}
+
+#[test]
+fn a_process_assumes_its_declared_role_through_the_arn_that_its_variable_holds() {
+    let Some(rustack) = aws_directory("a_process_assumes_its_declared_role") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-services-role",
+        &assumes_declared_role(),
+        Some(&rustack),
+    );
+
+    setup.up();
+
+    let arn = (
+        "ORDERS_ROLE_ARN".to_owned(),
+        "arn:aws:iam::000000000000:role/orders-account".to_owned(),
+    );
+    let environment = saved_environment(&setup);
+    assert!(environment.contains(&arn), "{environment:?}");
+    let session = fs::read_to_string(setup.checkout().join("sts.xml")).unwrap();
+    assert!(
+        session.contains("assumed-role/orders-account/mxv-test"),
+        "{session}"
+    );
+    let provisioned = setup.log("mxv-provision");
+    assert!(!provisioned.contains("role"), "{provisioned}");
+}
+
+/// A Rustack built without STS exits at once when `SERVICES` names sts. The
+/// stand-in does what Rustack 0.12.2 built with `--no-default-features
+/// --features s3,sqs,kms,ses` does.
+#[test]
+fn up_with_a_rustack_built_without_sts_fails_and_says_how_to_install_one_with_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let program = dir.path().join("rustack");
+    write(
+        &program,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'rustack 0.12.2'; exit 0; fi\ncase \",$SERVICES,\" in\n*,sts,*) echo \"Error: requested service 'sts' is unknown or not compiled in; see rustack --help\" >&2; exit 1 ;;\nesac\nexec sleep 600\n",
+    );
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let setup = Setup::new("mxvtest-services-no-sts", FILES, Some(dir.path()));
+
+    let (exit, document) = setup.json(&["up", "-w", &setup.name]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+    assert_eq!(document["fields"]["process"], "mxv-aws", "{document}");
+    let repair = document["alternatives"][0]["repair"].as_str().unwrap();
+    assert!(
+        repair.contains("`sts`") && repair.contains("`cargo install --force rustack-cli`"),
+        "{document}"
+    );
+    let log = fs::read_to_string(document["fields"]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("not compiled in"), "{log}");
+}
+
+#[test]
+fn an_sts_service_added_to_a_running_workspace_keeps_mxv_aws_and_its_objects() {
+    let Some(server) = aws_directory("an_sts_service_added_to_a_running_workspace") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-sts-added", FILES, Some(&server));
+    setup.up();
+    let object = format!("{}/mxv-test-files/kept.txt", setup.aws());
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
+    assert_eq!(status, "200", "{body}");
+
+    setup.write_manifest(&files_and_tokens());
+    let document = setup.up();
+
+    assert_eq!(row(&document, "assumes")["state"], "running", "{document}");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "kept".to_owned()));
+}
+
+/// Pins Rustack's answer to SESv2, which `AWS_ENDPOINT_URL_SESV2` points
+/// at: every request under `/v2/email` fails at once with a JSON
+/// `InternalError` that names SES v2 as not implemented. A Rustack that
+/// starts to serve SESv2, or that stops answering, fails this test, and
+/// the README's SES paragraph then changes with it.
+#[test]
+fn an_sesv2_request_to_an_ses_service_fails_at_once_as_not_implemented() {
+    let Some(server) = aws_directory("an_sesv2_request_to_an_ses_service_fails") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-services-sesv2",
+        "[service.outbound]\nkind = \"ses\"\n",
+        Some(&server),
+    );
+    setup.up();
+    let aws = setup.aws();
+
+    let (status, body) = curl(&[
+        "--max-time",
+        "30",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        "Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/ses/aws4_request, SignedHeaders=host, Signature=0",
+        "-d",
+        r#"{"FromEmailAddress":"sender@example.test","Destination":{"ToAddresses":["person@example.test"]},"Content":{"Simple":{"Subject":{"Data":"mxv-test-subject"},"Body":{"Text":{"Data":"Hello"}}}}}"#,
+        &format!("{aws}/v2/email/outbound-emails"),
+    ]);
+
+    assert_eq!(status, "500", "{body}");
+    let error: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(error["__type"], "InternalError", "{body}");
+    assert_eq!(
+        error["message"], "Operation SES v2 is not yet implemented",
+        "{body}"
+    );
+    let (status, body) = curl(&[&format!("{aws}/_aws/ses")]);
+    assert_eq!(status, "200", "{body}");
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(sent["messages"].as_array().unwrap().len(), 0, "{body}");
+}
+
+/// A program that holds the `mxv-aws` port, such as the LocalStack
+/// container of an older mxv, fails `up` with `mxv::port::taken` before
+/// Rustack starts, and `up` starts `mxv-aws` once the port is free.
+#[test]
+fn mxv_aws_whose_port_another_program_holds_fails_up_with_port_taken_and_starts_once_it_is_free() {
+    let Some(server) = aws_directory("mxv_aws_whose_port_another_program_holds") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-taken", FILES, Some(&server));
+    setup.up();
+    let port = setup.port("mxv-aws");
+    setup.down();
+    let holder = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+
+    let (exit, document) = setup.json(&["up", "-w", &setup.name]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::port::taken", "{document}");
+    assert_eq!(document["fields"]["number"], port, "{document}");
+    drop(holder);
+    setup.up();
+    let (status, body) = curl(&[&format!("{}/mxv-test-files", setup.aws()), "-I"]);
+    assert_eq!(status, "200", "{body}");
+}
+
+/// Returns the files in `dir` of at least `bytes` bytes.
+fn files_of_at_least(dir: &Path, bytes: u64) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() >= bytes)
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+#[test]
+fn an_object_over_512_kib_lives_in_tmpdir_until_down_deletes_it() {
+    let Some(server) = aws_directory("an_object_over_512_kib_lives_in_tmpdir") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-spill", FILES, Some(&server));
+    setup.up();
+    let large = setup.root().join("large.bin");
+    write(&large, &"x".repeat(600 * 1024));
+    let object = format!("{}/mxv-test-files/large.bin", setup.aws());
+    let upload = format!("@{}", large.display());
+
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", &upload, &object]);
+
+    assert_eq!(status, "200", "{body}");
+    let spilled = files_of_at_least(&setup.tmp(), 600 * 1024);
+    assert_eq!(spilled.len(), 1, "{spilled:?}");
+    setup.down();
+    assert!(
+        !spilled[0].exists(),
+        "{} outlived down",
+        spilled[0].display()
+    );
+}
+
+#[test]
+fn a_table_whose_keys_change_fails_up_with_the_provisioning_log_until_down_resets_it() {
+    let Some(server) = aws_directory(
+        "a_table_whose_keys_change_fails_up_with_the_provisioning_log_until_down_resets_it",
+    ) else {
+        return;
+    };
+    let name = "mxvtest-services-changed";
+    let table = |hash: &str| {
+        format!(
+            "[service.store]\nkind = \"dynamodb\"\ntables.mxv-test-changed = {{ hash = \"{hash}\" }}\n"
+        )
+    };
+    let setup = Setup::new(name, &table("pk:S"), Some(&server));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+
+    setup.write_manifest(&table("pk:N"));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+    assert_eq!(document["fields"]["process"], "mxv-provision", "{document}");
+    let log = document["fields"]["log"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{document}"));
+    assert!(log.ends_with("mxv-provision.main.log"), "{log}");
+    assert_eq!(
+        document["recovery"]["call"],
+        format!("mxv logs --workspace {name} mxv-provision"),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"][0]["then"]["kind"], "retry",
+        "{document}"
+    );
+    let provisioned = fs::read_to_string(log).unwrap();
+    assert!(
+        provisioned.contains("the table mxv-test-changed exists with keys, attribute types or indexes other than the manifest declares")
+            && provisioned.contains("run `mxv down`"),
+        "{provisioned}"
+    );
+
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+/// The script of the process `check` of [`dynamodb_only`], which saves its
+/// environment and asks DynamoDB for the expiry of its table.
+const CHECK_DYNAMODB: &str = r#"set -e
+env | sort > env.txt
+curl -sSf -X POST "$AWS_ENDPOINT_URL_DYNAMODB" -H 'X-Amz-Date: 20260101T000000Z' -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/dynamodb/aws4_request, SignedHeaders=host, Signature=0' -H 'X-Amz-Target: DynamoDB_20120810.DescribeTimeToLive' -H 'Content-Type: application/x-amz-json-1.0' -d "{\"TableName\":\"$STORE_TABLE\"}" > dynamodb.json
+echo checked
+trap 'exit 0' TERM
+sleep 600 & wait"#;
+
+/// Returns a manifest with one dynamodb service and the process `check`,
+/// which needs it.
+fn dynamodb_only() -> String {
+    format!(
+        r#"[service.store]
+kind = "dynamodb"
+tables.mxv-test-items = {{ hash = "pk:S", ttl = "expires" }}
+env = {{ STORE_TABLE = "{{table.mxv-test-items}}" }}
+
+[processes.check]
+argv = ["sh", "-c", {script}]
+needs = ["store"]
+ready = {{ log = "^checked$", timeout_seconds = 60 }}
+"#,
+        script = toml_string(CHECK_DYNAMODB)
+    )
+}
+
+#[test]
+fn up_serves_dynamodb_from_mxv_aws_and_down_stops_it() {
+    let Some(server) = aws_directory("up_serves_dynamodb_from_mxv_aws_and_down_stops_it") else {
+        return;
+    };
+    let name = "mxvtest-services-native";
+    let setup = Setup::new(name, &dynamodb_only(), Some(&server));
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let names: Vec<&str> = document["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["mxv-aws", "mxv-provision", "check"]);
+    assert_eq!(row(&document, "mxv-aws")["kind"], "process");
+    assert_eq!(row(&document, "mxv-aws")["state"], "running");
+    assert_eq!(row(&document, "mxv-provision")["code"], 0);
+    assert_eq!(row(&document, "check")["state"], "running");
+
+    let port = setup.port("mxv-aws");
+    let environment = saved_environment(&setup);
+    let value = |variable: &str| {
+        environment
+            .iter()
+            .find(|(name, _)| name == variable)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        value("AWS_ENDPOINT_URL_DYNAMODB"),
+        Some(format!("http://127.0.0.1:{port}"))
+    );
+    assert_eq!(value("AWS_ACCESS_KEY_ID").as_deref(), Some("test"));
+    assert_eq!(value("STORE_TABLE").as_deref(), Some("mxv-test-items"));
+    let ttl: Value =
+        serde_json::from_str(&fs::read_to_string(setup.checkout().join("dynamodb.json")).unwrap())
+            .unwrap();
+    assert_eq!(ttl["TimeToLiveDescription"]["TimeToLiveStatus"], "ENABLED");
+    assert_eq!(ttl["TimeToLiveDescription"]["AttributeName"], "expires");
+
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (_, status) = setup.json(&["status", "-w", name]);
+    assert_eq!(row(&status, "mxv-aws")["state"], "stopped", "{status}");
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "port {port} still answers after down"
+    );
+}
+
+#[test]
+fn exec_in_a_process_that_needs_a_service_receives_the_same_service_variables_as_the_process() {
+    let Some(server) = aws_directory("exec_in_a_process_that_needs_a_service") else {
+        return;
+    };
+    let name = "mxvtest-services-exec";
+    let setup = Setup::new(
+        name,
+        "[service.files]\nkind = \"s3\"\nbuckets = [\"mxv-test-exec\"]\nenv = { FILES_BUCKET = \"{bucket.mxv-test-exec}\" }\n\n[processes.worker]\nargv = [\"sh\", \"-c\", \"env | sort > env.txt; echo ready; exec sleep 600\"]\nneeds = [\"files\"]\nready = { log = \"^ready$\", timeout_seconds = 120 }\n",
+        Some(&server),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+
+    let output = setup
+        .command(&["exec", "-w", name, "worker", "--", "env"])
+        .env("MXV_TEST_SECRET", "not-for-the-command")
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let service_lines = |text: &str| -> Vec<String> {
+        let mut lines: Vec<String> = text
+            .lines()
+            .filter(|line| line.starts_with("AWS_") || line.starts_with("FILES_"))
+            .map(str::to_owned)
+            .collect();
+        lines.sort();
+        lines
+    };
+    let exec_env = String::from_utf8(output.stdout).unwrap();
+    let process_env = fs::read_to_string(setup.checkout().join("env.txt")).unwrap();
+    assert_eq!(service_lines(&exec_env), service_lines(&process_env));
+    assert!(
+        exec_env.contains("FILES_BUCKET=mxv-test-exec"),
+        "{exec_env}"
+    );
+    assert!(!exec_env.contains("MXV_TEST_SECRET"), "{exec_env}");
+    assert!(!exec_env.contains("AWS_PROFILE"), "{exec_env}");
+    assert!(!exec_env.contains("not-a-real-key"), "{exec_env}");
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+}
