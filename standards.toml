@@ -29,9 +29,8 @@ index = "standards/crumbkit.toml"
 
 # crumbkit/standards' repo-standards, whose REPO-1 holds each AGENTS.md to
 # at most 200 words, whose REPO-2, REPO-3 and REPO-4 judge
-# .github/dependabot.yml, whose REPO-10 asks for a record in secrets.toml
-# of each secret the repository uses or stores, and whose REPO-11 asks for
-# a rotation of each one that gives access. standards/repo-standards.toml
+# .github/dependabot.yml, and whose REPO-10 asks for a record in secrets.toml
+# of each secret the repository uses or stores. standards/repo-standards.toml
 # is its index, which trew's scripts/write-index writes from
 # crumbkit/standards' commit.
 [[adopt]]
@@ -128,15 +127,3 @@ on = 2026-12-24
 rule = "crumbkit/KIT-USE-1"
 by = "the review report of crumbkit/multiverse#273"
 on = 2026-12-23
-
-# The index of repo-standards was written again for REPO-10 and REPO-11,
-# which brought in REPO-2 to REPO-9 and REPO-12. repo-standards.toml binds
-# the rules that trew 0.9.0 reports this repository meets. Each rule below
-# is one it does not meet yet, so it is an opt-out until the work that
-# adopts REPO-5 to REPO-9 in this repository lands. REPO-5, REPO-6,
-# REPO-8, REPO-9 and REPO-12 stay unbound, because trew does not measure
-# them from the files alone.
-
-[[opt_out]]
-rule = "repo-standards/REPO-7"
-reason = "multiverse has no DOCS.md yet. The work that adopts REPO-5 to REPO-9 in this repository adds the docs tree and removes this opt-out."

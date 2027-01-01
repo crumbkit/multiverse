@@ -3,17 +3,16 @@
 # of the standard's profiles names its concern group and its profile,
 # [groups] gives each group's title, and each [[pin]] is read from the
 # standard's profiles/pins.toml. Do not edit; run the script.
-schema = "trew/index/v3"
+schema = "trew/index/v5"
 standard = "rust-standards"
 source = "crumbkit/rust-standards"
-commit = "d7213853f146f375c77d75fd4e7116414db745e3"
-groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
+commit = "c8ed9754099cd35653b5a07885be0b0de84f693f"
+groups_commit = "02d0a2305824dd5364f3468a78f9b653016595ac"
 
 [groups]
 "build" = "Build and lints"
 "concurrency" = "Concurrency and deadlines"
 "dependencies" = "Dependencies and pins"
-"design" = "Design and documentation"
 "effects" = "Effects and configuration"
 "errors" = "Errors and failures"
 "interface" = "Interfaces and compatibility"
@@ -41,10 +40,13 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "BASE-15" = { group = "build", profile = "base" }
 "BASE-16" = { group = "build", profile = "base" }
 "BASE-56" = { group = "types", profile = "base" }
+"BASE-50" = { group = "concurrency", profile = "base" }
 "BASE-17" = { group = "build", profile = "base" }
 "BASE-18" = { group = "dependencies", profile = "base" }
 "BASE-19" = { group = "dependencies", profile = "base" }
 "BASE-20" = { group = "testing", profile = "base" }
+"BASE-59" = { group = "build", profile = "base" }
+"BASE-60" = { group = "build", profile = "base" }
 "BASE-21" = { group = "size", profile = "base" }
 "BASE-22" = { group = "testing", profile = "base" }
 "BASE-23" = { group = "dependencies", profile = "base" }
@@ -54,52 +56,21 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "BASE-27" = { group = "build", profile = "base" }
 "BASE-54" = { group = "testing", profile = "base" }
 "BASE-58" = { group = "language-version", profile = "base" }
-"BASE-28" = { group = "effects", profile = "base" }
 "BASE-29" = { group = "dependencies", profile = "base" }
 "BASE-30" = { group = "dependencies", profile = "base" }
-"BASE-31" = { group = "types", profile = "base" }
-"BASE-32" = { group = "types", profile = "base" }
-"BASE-33" = { group = "testing", profile = "base" }
 "BASE-34" = { group = "concurrency", profile = "base" }
 "BASE-35" = { group = "testing", profile = "base" }
-"BASE-36" = { group = "testing", profile = "base" }
-"BASE-37" = { group = "design", profile = "base" }
-"BASE-38" = { group = "design", profile = "base" }
-"BASE-39" = { group = "design", profile = "base" }
-"BASE-40" = { group = "build", profile = "base" }
-"BASE-41" = { group = "design", profile = "base" }
 "BASE-42" = { group = "types", profile = "base" }
-"BASE-43" = { group = "types", profile = "base" }
 "BASE-44" = { group = "errors", profile = "base" }
 "BASE-45" = { group = "types", profile = "base" }
-"BASE-46" = { group = "types", profile = "base" }
-"BASE-47" = { group = "errors", profile = "base" }
-"BASE-48" = { group = "dependencies", profile = "base" }
-"BASE-49" = { group = "design", profile = "base" }
-"BASE-50" = { group = "concurrency", profile = "base" }
-"BASE-51" = { group = "effects", profile = "base" }
-"BASE-52" = { group = "design", profile = "base" }
-"BASE-53" = { group = "testing", profile = "base" }
-"BASE-55" = { group = "size", profile = "base" }
-"BASE-57" = { group = "types", profile = "base" }
 "PROC-1" = { group = "effects", profile = "child-process" }
 "PROC-2" = { group = "effects", profile = "child-process" }
-"PROC-3" = { group = "security", profile = "child-process" }
 "CLI-1" = { group = "effects", profile = "cli" }
 "CLI-16" = { group = "dependencies", profile = "cli" }
-"CLI-2" = { group = "interface", profile = "cli" }
-"CLI-3" = { group = "errors", profile = "cli" }
-"CLI-4" = { group = "interface", profile = "cli" }
-"CLI-5" = { group = "interface", profile = "cli" }
-"CLI-6" = { group = "testing", profile = "cli" }
-"CLI-7" = { group = "interface", profile = "cli" }
 "CLI-8" = { group = "interface", profile = "cli" }
-"CLI-11" = { group = "interface", profile = "cli" }
 "CLI-12" = { group = "interface", profile = "cli" }
 "CLI-13" = { group = "errors", profile = "cli" }
 "CLI-14" = { group = "interface", profile = "cli" }
-"CLI-15" = { group = "interface", profile = "cli" }
-"CLI-9" = { group = "interface", profile = "cli" }
 "CLI-10" = { group = "security", profile = "cli" }
 "DUR-1" = { group = "effects", profile = "durable-state" }
 "DUR-2" = { group = "effects", profile = "durable-state" }
@@ -108,12 +79,12 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "LIB-1" = { group = "effects", profile = "library" }
 "LIB-2" = { group = "interface", profile = "library" }
 "LIB-3" = { group = "interface", profile = "library" }
+"LIB-8" = { group = "effects", profile = "library" }
+"LIB-9" = { group = "interface", profile = "library" }
 "LIB-4" = { group = "language-version", profile = "library" }
 "LIB-5" = { group = "build", profile = "library" }
 "LIB-6" = { group = "interface", profile = "library" }
 "LIB-7" = { group = "interface", profile = "library" }
-"LIB-8" = { group = "effects", profile = "library" }
-"LIB-9" = { group = "interface", profile = "library" }
 "SVC-1" = { group = "concurrency", profile = "service" }
 "SVC-12" = { group = "effects", profile = "service" }
 "SVC-2" = { group = "concurrency", profile = "service" }
@@ -123,7 +94,6 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "SVC-6" = { group = "interface", profile = "service" }
 "SVC-10" = { group = "interface", profile = "service" }
 "SVC-11" = { group = "security", profile = "service" }
-"SVC-7" = { group = "concurrency", profile = "service" }
 "SVC-8" = { group = "concurrency", profile = "service" }
 "SVC-9" = { group = "effects", profile = "service" }
 
