@@ -35,7 +35,7 @@ impl Failure for MxvFailure {
             Self::Exists { .. } => WORKSPACE_EXISTS,
             Self::BadName { .. } => WORKSPACE_BAD_NAME,
             Self::Dirty { .. } => WORKSPACE_DIRTY,
-            Self::IgnoredFiles { .. } | Self::ManifestDisposable { .. } => WORKSPACE_IGNORED_FILES,
+            Self::IgnoredFiles { .. } => WORKSPACE_IGNORED_FILES,
             Self::Changed { .. } => WORKSPACE_CHANGED,
             Self::RemoveInUse { .. } => REMOVE_IN_USE,
             Self::RepairChanged { .. } => REPAIR_CHANGED,
@@ -134,10 +134,6 @@ impl Failure for MxvFailure {
             Self::RemoveInUse { name, reason, .. } => {
                 vec![Field::new("name", name), Field::new("reason", reason)]
             }
-            Self::ManifestDisposable { name, paths, .. } => vec![
-                Field::new("name", name),
-                Field::new("paths", FieldValue::list(paths.iter())),
-            ],
             Self::IgnoredFiles {
                 name,
                 paths,
@@ -291,7 +287,6 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
         | MxvFailure::BadName { .. }
         | MxvFailure::Dirty { .. }
         | MxvFailure::IgnoredFiles { .. }
-        | MxvFailure::ManifestDisposable { .. }
         | MxvFailure::Changed { .. }
         | MxvFailure::RemoveInUse { .. }
         | MxvFailure::RepairChanged { .. }

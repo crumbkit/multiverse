@@ -8,7 +8,6 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-use crate::held_lock;
 use crate::secret_origins;
 #[path = "sweep/at_the_same_time.rs"]
 mod at_the_same_time;
@@ -247,12 +246,6 @@ fn new_with_a_repository_as_a_word_never_sweeps() {
 
     let (exit, _, stderr) = setup.text(&["new", "fresh", "app"]);
 
-    assert_eq!(exit, 2, "{stderr}");
-    let step = "run `mxv new fresh --repo app --no-sweep`";
-    assert!(stderr.contains(step), "{stderr}");
-    assert_eq!(setup.live(), ["merged"]);
-    assert!(setup.checkout("merged").is_dir());
-    let (exit, _, stderr) = setup.text(&["new", "fresh", "app", "--no-sweep"]);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(setup.live(), ["fresh", "merged"]);
     assert!(setup.checkout("merged").is_dir());
@@ -331,36 +324,6 @@ fn the_json_of_a_sweep_that_archived_a_workspace_holds_no_step() {
     assert_eq!(row(&document, "merged")["state"], "archived");
     let steps = document["next"].as_array().map_or(0, Vec::len);
     assert_eq!(steps, 0, "{document}");
-}
-
-#[test]
-fn mxv_new_names_each_workspace_it_archives_with_the_space_and_the_restore_command() {
-    let setup = Setup::new();
-    setup.workspace("first", true, &[]);
-    setup.workspace("second", true, &[]);
-    let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app"]);
-    assert_eq!(exit, 0, "{stderr}");
-    for name in ["first", "second"] {
-        let end = format!("; `mxv restore {name}` brings it back.");
-        archived_line(&stderr, name, &end);
-    }
-    assert!(
-        stderr.lines().any(
-            |line| line.starts_with("mxv archived 2 workspaces and freed ")
-                && line.ends_with('.')
-                && !line.ends_with("..")
-        ),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("mxv: mxv"), "{stderr}");
-    assert_eq!(setup.live(), vec!["fresh".to_owned()]);
-    // The printed command asks a person at a terminal to confirm; the test
-    // has no terminal, so it answers with `--yes`.
-    let (exit, _, stderr) = setup.text(&["restore", "first", "--yes"]);
-    assert_eq!(exit, 0, "{stderr}");
-    let mut live = setup.live();
-    live.sort();
-    assert_eq!(live, vec!["first".to_owned(), "fresh".to_owned()]);
 }
 
 #[test]
@@ -454,238 +417,20 @@ fn a_failed_board_mount_update_warns_and_names_the_command_to_run_again() {
 }
 
 #[test]
-fn mxv_new_archives_a_merged_workspace_first_and_says_so() {
+fn mxv_new_leaves_a_merged_workspace_alone_by_default_and_accepts_no_sweep() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
     let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app"]);
     assert_eq!(exit, 0, "{stderr}");
-    assert!(
-        stderr.contains("archived 1 workspace and freed"),
-        "{stderr}"
-    );
-    assert_eq!(setup.live(), vec!["fresh".to_owned()]);
-}
-
-#[test]
-fn mxv_new_keeps_a_merged_workspace_of_the_name_it_was_given_and_refuses_the_name() {
-    let setup = Setup::new();
-    setup.workspace("merged", true, &[]);
-    let (exit, _, stderr) = setup.text(&["new", "merged", "--repo", "app"]);
-    assert_ne!(exit, 0, "{stderr}");
     assert!(!stderr.contains("archived"), "{stderr}");
-    assert_eq!(setup.live(), vec!["merged".to_owned()]);
-}
-
-#[test]
-fn mxv_new_still_creates_the_workspace_when_gh_fails_for_an_unpublished_branch() {
-    let setup = Setup::new();
-    setup.failing_gh();
-    setup.workspace("local", false, &[]);
-    let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app"]);
-    assert_eq!(exit, 0, "{stderr}");
     let mut live = setup.live();
     live.sort();
-    assert_eq!(live, vec!["fresh".to_owned(), "local".to_owned()]);
-}
+    assert_eq!(live, vec!["fresh".to_owned(), "merged".to_owned()]);
 
-#[test]
-fn mxv_new_with_no_sweep_leaves_a_merged_workspace_alone() {
-    let setup = Setup::new();
-    setup.workspace("merged", true, &[]);
-    let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app", "--no-sweep"]);
+    // `--no-sweep` stays accepted as a hidden compatibility no-op.
+    let (exit, _, stderr) = setup.text(&["new", "second", "--repo", "app", "--no-sweep"]);
     assert_eq!(exit, 0, "{stderr}");
-    assert_eq!(setup.live().len(), 2);
-}
-
-/// Returns the names in the lines of `printed` that start with `start`, in
-/// order.
-fn named_after(printed: &str, start: &str) -> Vec<String> {
-    let mut names: Vec<String> = printed
-        .lines()
-        .filter_map(|line| line.strip_prefix(start))
-        .map(|rest| rest.split([' ', ',']).next().unwrap().to_owned())
-        .collect();
-    names.sort();
-    names
-}
-
-/// The start of the line in which a dry run of `mxv new` names a workspace
-/// that the run would archive.
-const WOULD_ARCHIVE: &str = "mxv would first archive the merged workspace ";
-
-/// Words that each line about the sweep in a dry run of `mxv new` has one of.
-const ABOUT_THE_SWEEP: &[&str] = &["archive", "--no-sweep", "sweep"];
-
-#[test]
-fn a_dry_run_of_mxv_new_names_the_workspaces_that_the_real_run_archives() {
-    let setup = Setup::new();
-    setup.workspace("merged", true, &[]);
-    setup.workspace("dirty", true, &[]);
-    setup.workspace("own", true, &[]);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test writes a file that a person would edit"
-    )]
-    fs::write(setup.checkout("dirty").join("scratch.md"), "more").unwrap();
-
-    let (dry_exit, _, dry) = setup.text(&["new", "own", "--repo", "app", "--dry-run"]);
-    assert_eq!(setup.live().len(), 3, "the dry run archived one: {dry}");
-    let (exit, _, real) = setup.text(&["new", "own", "--repo", "app"]);
-
-    let planned = named_after(&dry, WOULD_ARCHIVE);
-    assert_eq!(planned, ["merged"], "{dry}");
-    let archived = named_after(&real, "mxv archived the workspace ");
-    assert_eq!(planned, archived, "{dry}{real}");
-    assert_eq!(dry_exit, exit, "{dry}{real}");
-    let mut live = setup.live();
-    live.sort();
-    assert_eq!(live, ["dirty", "own"]);
-}
-
-#[test]
-fn a_dry_run_of_mxv_new_gives_the_space_the_total_and_the_flag_that_keeps_them() {
-    let setup = Setup::new();
-    setup.workspace("first", true, &[]);
-    setup.workspace("second", true, &[]);
-
-    let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app", "--dry-run"]);
-
-    assert_eq!(exit, 0, "{stderr}");
-    let lines: Vec<&str> = stderr
-        .lines()
-        .filter(|line| ABOUT_THE_SWEEP.iter().any(|word| line.contains(word)))
-        .collect();
-    assert_eq!(lines.len(), 4, "{stderr}");
-    for name in ["first", "second"] {
-        let start = format!("{WOULD_ARCHIVE}{name}, which frees ");
-        let end = ".";
-        assert!(
-            lines[..2]
-                .iter()
-                .any(|line| line.starts_with(&start) && line.ends_with(end)),
-            "{stderr}"
-        );
-    }
-    let total = lines[2];
-    assert!(
-        total.starts_with("mxv would archive 2 workspaces and would free "),
-        "{stderr}"
-    );
-    let (_, stdout, swept) = setup.text(&["sweep", "--dry-run"]);
-    assert!(
-        format!("{stdout}{swept}").contains(total),
-        "{stdout}{swept}"
-    );
-    assert_eq!(
-        lines[3],
-        "With --no-sweep, mxv new leaves them as they are."
-    );
-    assert_eq!(setup.live().len(), 2);
-}
-
-#[test]
-fn a_dry_run_of_mxv_new_that_would_archive_nothing_says_nothing_about_it() {
-    let setup = Setup::new();
-    setup.empty_gh();
-    setup.workspace("open", false, &[]);
-    let silent = |args: &[&str]| {
-        let (exit, _, stderr) = setup.text(args);
-        assert_eq!(exit, 0, "{stderr}");
-        for word in ABOUT_THE_SWEEP {
-            assert!(!stderr.contains(word), "{args:?}: {stderr}");
-        }
-    };
-    silent(&["new", "fresh", "--repo", "app", "--dry-run"]);
-    setup.workspace("merged", true, &[]);
-    silent(&["new", "fresh", "--repo", "app", "--dry-run", "--no-sweep"]);
-}
-
-#[test]
-fn the_document_of_a_dry_run_of_mxv_new_does_not_name_what_it_would_archive() {
-    let setup = Setup::new();
-    setup.workspace("merged", true, &[]);
-    let run = |extra: &[&str]| {
-        let output = setup
-            .command()
-            .args(["new", "fresh", "--repo", "app", "--dry-run", "--json"])
-            .args(extra)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        (output.status.code(), output.stdout, stderr)
-    };
-
-    let (exit, document, stderr) = run(&[]);
-    let (exit_without, document_without, _) = run(&["--no-sweep"]);
-
-    assert_eq!(named_after(&stderr, WOULD_ARCHIVE), ["merged"], "{stderr}");
-    assert_eq!(exit, Some(0), "{stderr}");
-    assert_eq!(exit, exit_without);
-    assert_eq!(document, document_without);
-}
-
-#[test]
-fn a_dry_run_of_mxv_new_warns_and_prints_its_result_when_the_sweep_itself_fails() {
-    let setup = Setup::new();
-    setup.workspace("merged", true, &[]);
-    let records = setup.root().join("state/mxv/workspaces");
-    // Without read permission the sweep cannot list the records.
-    set_mode(&records, 0o333);
-    let (exit, stdout, stderr) = setup.text(&["new", "fresh", "--repo", "app", "--dry-run"]);
-    set_mode(&records, 0o755);
-    assert_eq!(exit, 0, "{stderr}");
-    assert!(
-        stderr.contains("mxv could not sweep merged workspaces"),
-        "{stderr}"
-    );
-    assert!(stdout.contains("fresh"), "{stdout}");
-    assert_eq!(setup.live(), ["merged"]);
-}
-
-/// What the retry of an `mxv new` that sweeps first says.
-const SWEEPS_FIRST: &str =
-    "unless it has --no-sweep, the command first archives each merged workspace";
-
-/// Returns the words beside the step of the failure in `document`, which has
-/// `code`, that repeats the command.
-fn retry<'a>(document: &'a Value, code: &str) -> &'a str {
-    assert_eq!(document["code"], code, "{document}");
-    let others = document["alternatives"].as_array().into_iter().flatten();
-    let step = std::iter::once(&document["recovery"])
-        .chain(others)
-        .find(|step| step["then"]["kind"] == "retry")
-        .unwrap_or_else(|| panic!("no step repeats the command: {document}"));
-    step["repair"].as_str().unwrap()
-}
-
-#[test]
-fn the_retry_of_a_failed_mxv_new_says_that_it_sweeps_first_and_what_goes() {
-    let setup = Setup::new();
-    fs::remove_dir_all(setup.root().join("origin.git")).unwrap();
-
-    let document = setup.json(&["new", "fresh", "--repo", "app"]);
-    let step = retry(&document, "mxv::mirror::fetch_failed");
-    assert!(step.contains(SWEEPS_FIRST), "{document}");
-    assert!(step.contains("build output"), "{document}");
-
-    let document = setup.json(&["new", "fresh", "--repo", "app", "--no-sweep"]);
-    assert!(!document.to_string().contains(SWEEPS_FIRST), "{document}");
-}
-
-#[test]
-fn the_retry_of_an_mxv_new_after_a_held_lock_says_to_wait_and_that_it_sweeps_first() {
-    let setup = Setup::new();
-    let held = held_lock::hold(&setup.root().join("state/mxv"), "fresh");
-
-    let document = setup.json(&["new", "fresh", "--repo", "app"]);
-
-    let step = retry(&document, "mxv::workspace::busy");
-    assert!(
-        step.starts_with("wait until the other command has finished; "),
-        "{document}"
-    );
-    assert!(step.contains(SWEEPS_FIRST), "{document}");
-    drop(held);
+    assert_eq!(setup.live().len(), 3);
 }
 
 #[test]
@@ -742,26 +487,6 @@ fn a_failed_write_of_the_board_mounts_fails_mxv_new_and_leaves_the_workspace_wit
     assert_eq!(record["state"], "live", "{record}");
     assert!(record.get("board_mounts").is_none(), "{record}");
     assert_eq!(setup.live(), vec!["mounted".to_owned()]);
-}
-
-#[test]
-fn mxv_new_warns_and_creates_the_workspace_when_the_sweep_itself_fails() {
-    let setup = Setup::new();
-    setup.workspace("merged", true, &[]);
-    let records = setup.root().join("state/mxv/workspaces");
-    // Without read permission the sweep cannot list the records, while
-    // mxv new can still write and read a record by its name.
-    set_mode(&records, 0o333);
-    let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app"]);
-    set_mode(&records, 0o755);
-    assert_eq!(exit, 0, "{stderr}");
-    assert!(
-        stderr.contains("mxv could not sweep merged workspaces"),
-        "{stderr}"
-    );
-    let mut live = setup.live();
-    live.sort();
-    assert_eq!(live, vec!["fresh".to_owned(), "merged".to_owned()]);
 }
 
 #[test]
@@ -823,59 +548,48 @@ fn merged_with_test_output(setup: &Setup) {
 }
 
 #[test]
-fn sweep_and_new_archive_a_workspace_with_test_output_and_delete_it() {
-    for args in [
-        &["sweep", "--yes"][..],
-        &["new", "fresh", "--repo", "app"][..],
-    ] {
-        let setup = Setup::new();
-        merged_with_test_output(&setup);
-        let (exit, _, stderr) = setup.text(args);
-        assert_eq!(exit, 0, "{stderr}");
-        assert!(!setup.checkout("merged").exists(), "{args:?}: {stderr}");
-        let (exit, _, stderr) = setup.text(&["restore", "merged", "--yes"]);
-        assert_eq!(exit, 0, "{stderr}");
-        let checkout = setup.checkout("merged");
-        assert!(!checkout.join("test-results").exists(), "{args:?}");
-        assert_eq!(
-            fs::read_to_string(checkout.join("data/pg.db")).unwrap(),
-            "rows",
-            "{args:?}"
-        );
-    }
+fn sweep_archives_a_workspace_with_test_output_and_deletes_it() {
+    let setup = Setup::new();
+    merged_with_test_output(&setup);
+    let (exit, _, stderr) = setup.text(&["sweep", "--yes"]);
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(!setup.checkout("merged").exists(), "{stderr}");
+    let (exit, _, stderr) = setup.text(&["restore", "merged", "--yes"]);
+    assert_eq!(exit, 0, "{stderr}");
+    let checkout = setup.checkout("merged");
+    assert!(!checkout.join("test-results").exists());
+    assert_eq!(
+        fs::read_to_string(checkout.join("data/pg.db")).unwrap(),
+        "rows"
+    );
 }
 
 #[test]
-fn sweep_and_new_archive_a_reused_name_and_say_what_the_earlier_archive_is_called_now() {
-    for args in [
-        &["sweep", "--yes"][..],
-        &["new", "fresh", "--repo", "app"][..],
-    ] {
-        let setup = Setup::new();
-        setup.workspace("merged", false, &[]);
-        let (exit, _, stderr) = setup.text(&["archive", "-w", "merged", "--yes"]);
-        assert_eq!(exit, 0, "{stderr}");
-        let (exit, _, stderr) = setup.text(&["new", "merged", "--repo", "app", "--no-sweep"]);
-        assert_eq!(exit, 0, "{stderr}");
-        let checkout = setup.checkout("merged");
-        commit(&checkout, "later.md");
-        git(
-            &checkout,
-            &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
-        );
+fn sweep_archives_a_reused_name_and_says_what_the_earlier_archive_is_called_now() {
+    let setup = Setup::new();
+    setup.workspace("merged", false, &[]);
+    let (exit, _, stderr) = setup.text(&["archive", "-w", "merged", "--yes"]);
+    assert_eq!(exit, 0, "{stderr}");
+    let (exit, _, stderr) = setup.text(&["new", "merged", "--repo", "app"]);
+    assert_eq!(exit, 0, "{stderr}");
+    let checkout = setup.checkout("merged");
+    commit(&checkout, "later.md");
+    git(
+        &checkout,
+        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+    );
 
-        let (exit, _, stderr) = setup.text(args);
+    let (exit, _, stderr) = setup.text(&["sweep", "--yes"]);
 
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(!checkout.exists(), "{stderr}");
+    let (_, rest) = stderr
+        .split_once("the earlier archive of merged is now merged-")
+        .unwrap_or_else(|| panic!("{stderr}"));
+    let earlier = format!("merged-{}", &rest[.."2026-12-23".len()]);
+    for (name, file) in [("merged", "later.md"), (earlier.as_str(), "merged.md")] {
+        let (exit, _, stderr) = setup.text(&["restore", name, "--yes"]);
         assert_eq!(exit, 0, "{stderr}");
-        assert!(!checkout.exists(), "{args:?}: {stderr}");
-        let (_, rest) = stderr
-            .split_once("the earlier archive of merged is now merged-")
-            .unwrap_or_else(|| panic!("{args:?}: {stderr}"));
-        let earlier = format!("merged-{}", &rest[.."2026-12-23".len()]);
-        for (name, file) in [("merged", "later.md"), (earlier.as_str(), "merged.md")] {
-            let (exit, _, stderr) = setup.text(&["restore", name, "--yes"]);
-            assert_eq!(exit, 0, "{stderr}");
-            assert!(setup.checkout(name).join(file).exists(), "{name}: {file}");
-        }
+        assert!(setup.checkout(name).join(file).exists(), "{name}: {file}");
     }
 }

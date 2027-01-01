@@ -91,6 +91,6 @@ fn a_taken_folder_names_each_repository_and_leaves_the_folder_to_the_caller() {
     };
     assert_eq!(
         run_line(&refused.recovery()),
-        "`mxv new triage --repo dev --repo github.com/acme/auth --repo github.com/other/auth --as <FOLDER> --manifest next.toml --no-sweep`"
+        "`mxv new triage --repo dev --repo github.com/acme/auth --repo github.com/other/auth --as <FOLDER> --manifest next.toml`"
     );
 }

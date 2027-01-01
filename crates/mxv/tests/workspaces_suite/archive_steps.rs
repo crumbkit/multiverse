@@ -397,7 +397,7 @@ fn a_lost_mirror_comes_back_with_a_new_workspace_of_the_repository() {
             lines(&steps),
             [
                 "retry",
-                format!("mxv new <NAME> --repo {} --no-sweep", repo.display()).as_str()
+                format!("mxv new <NAME> --repo {}", repo.display()).as_str()
             ]
         );
         let (exit, document) = setup.take(&steps[1], ARCHIVE, &[("<NAME>", "other")]);
@@ -429,10 +429,7 @@ fn a_mirror_that_the_repository_no_longer_names_is_made_from_the_clone_and_recor
 
     assert_eq!(
         line(&steps[1]),
-        format!(
-            "mxv new <NAME> --repo {} --no-sweep",
-            setup.checkout().display()
-        )
+        format!("mxv new <NAME> --repo {}", setup.checkout().display())
     );
     let (exit, document) = setup.take(&steps[1], ARCHIVE, &[("<NAME>", "other")]);
     assert_eq!(exit, 0, "{document}");
@@ -1010,7 +1007,7 @@ fn a_restore_whose_record_holds_a_refused_origin_goes_on_once_the_record_has_ano
 
     assert_eq!(
         lines(&steps),
-        ["retry", "mxv new <NAME> --repo <PATH|ORIGIN> --no-sweep"]
+        ["retry", "mxv new <NAME> --repo <PATH|ORIGIN>"]
     );
     assert_eq!(
         repair(&steps[0]),

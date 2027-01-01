@@ -19,16 +19,13 @@ use crate::cli::{Cli, RepoArg};
 /// # Errors
 ///
 /// Refuses the first word, as clap refuses a word that no command takes, when
-/// `sweeps`, because a line that mxv refused before must not archive merged
-/// workspaces unexpectedly. Refuses it too when a word names no repository or
-/// several, holds a credential, or cannot be looked up.
+/// a word names no repository or several, holds a credential, or cannot be
+/// looked up.
 pub(crate) fn repositories(
     words: Vec<(usize, PathBuf)>,
-    sweeps: bool,
 ) -> Result<Vec<(usize, RepoArg)>, clap::Error> {
     let first = words.first().map(|(_, word)| word.clone());
-    let found = if sweeps { None } else { named(words) };
-    found.ok_or_else(|| {
+    named(words).ok_or_else(|| {
         let mut refusal = clap::Error::new(ErrorKind::UnknownArgument);
         let word = first.unwrap_or_default().to_string_lossy().into_owned();
         refusal.insert(ContextKind::InvalidArg, ContextValue::String(word));

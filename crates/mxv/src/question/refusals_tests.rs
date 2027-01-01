@@ -180,7 +180,6 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
             Dirty { name: WorkspaceName, changes = vec![unusual()], uncounted_submodule = false, flags = none(), archives = Some(vec![unusual()]) }
             IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![told()], flags = none(), archives = Some(Vec::new()) }
-            ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
             Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual()), Unread::SubmoduleOwnGitDir(unusual()), Unread::SubmoduleElsewhere(unusual()), Unread::SubmoduleReplaced { path: unusual(), kept: unusual::<String>().into() }], fetched_ago: None }), flags = none(), archives = Some(Vec::new()) }
             Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = Some(Vec::new()) }

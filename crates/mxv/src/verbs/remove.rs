@@ -124,27 +124,6 @@ pub(crate) fn remove(
     // Running processes stop the removal unless it is forced, and a forced
     // removal stops them after the person confirms.
     let flags = RemoveFlags::new(args, output.is_dry_run());
-    let mut outside = None;
-    let mut services = None;
-    if let Some(workspace) = workspaces.find(&name).map_err(MxvFailure::from)? {
-        services = service_dir(environment, workspace.id.as_ref())?;
-        let running = processes::running(environment, &workspace)?;
-        if !running.is_empty() && !args.force {
-            return Err(RunFailure::Running {
-                workspace: name.to_string(),
-                processes: running,
-            }
-            .into());
-        }
-        // Phase's own units work in the checkouts, so a workspace with
-        // running units has no process outside phase to look for.
-        if running.is_empty() {
-            outside = outside_user(&name, &workspace, flags)?;
-        }
-    }
-    let plan = workspaces
-        .plan_removal(&name, flags.allow)
-        .map_err(MxvFailure::from)?;
     let planned = output.is_dry_run();
     let gone = || -> Result<Prose<RemovalResult>, crumbkit::Error> {
         let path = environment.root()?.path.join(name.as_str());
@@ -152,50 +131,70 @@ pub(crate) fn remove(
             &name, &path, false, planned,
         )))
     };
-    let removal = match plan {
-        RemovalPlan::Ready(removal) => removal,
-        RemovalPlan::NotFound => return gone(),
-        refused @ (RemovalPlan::Dirty { .. }
-        | RemovalPlan::IgnoredFiles { .. }
-        | RemovalPlan::Unpushed { .. }
-        | RemovalPlan::Stashed { .. }
-        | RemovalPlan::Unowned { .. }) => {
-            return Err(refusal(environment, &name, flags, refused).into());
-        }
-    };
-    if output.is_dry_run() {
-        return Ok(Prose::new(
-            RemovalResult::new(&removal, true).with_services(services.as_deref()),
-        ));
-    }
-    // A repository's own mxv.toml is shared, so the paths that only it
-    // makes disposable are deleted only when a person confirms them at the
-    // prompt, or when `--force` allows discarding them.
-    let from_manifest = !args.force && !removal.manifest.is_empty();
     // `Yes` hides its flag, and only its default holds no `--yes`.
     let passed_yes = args.yes != crumbkit::Yes::default();
-    if from_manifest && passed_yes {
-        return Err(MxvFailure::ManifestDisposable {
-            name: name.to_string(),
-            paths: removal.manifest.clone(),
-            flags,
-        }
-        .into());
-    }
-    let mut question = removal_question(&name, &removal, from_manifest);
-    question.push_str(&services_clause(services.as_deref()));
-    question.push_str(&crate::failures::removal::unlisted_clause(args.force));
-    question.push_str(&outside_clause(outside.as_deref().map(printable)));
-    question.push_str(&last_line(&name, &removal));
-    crate::question::confirm(output, args.yes, &question)?;
     let runs = environment.runs()?;
     let archives = crate::archive::archives(environment)?;
     let asked = RemoveAsked::new(args.force);
-    let outcome = Lifecycle::new(&workspaces, &archives, &runs)
-        .with_in_use(crate::archive::outside_reason)
-        .with_forget(multiverse::forget_keychain)
-        .remove(removal, &asked)
-        .map_err(MxvFailure::from)?;
+    let outcome = if passed_yes && !planned {
+        // `--yes` skips the interactive prompt, so lock and plan once inside
+        // `Lifecycle::remove_yes` instead of planning before and after.
+        Lifecycle::new(&workspaces, &archives, &runs)
+            .with_in_use(crate::archive::outside_reason)
+            .with_forget(multiverse::forget_keychain)
+            .remove_yes(&name, flags.allow, &asked)
+            .map_err(MxvFailure::from)?
+    } else {
+        let mut outside = None;
+        let mut services = None;
+        if let Some(workspace) = workspaces.find(&name).map_err(MxvFailure::from)? {
+            services = service_dir(environment, workspace.id.as_ref())?;
+            let running = processes::running(environment, &workspace)?;
+            if !running.is_empty() && !args.force {
+                return Err(RunFailure::Running {
+                    workspace: name.to_string(),
+                    processes: running,
+                }
+                .into());
+            }
+            // Phase's own units work in the checkouts, so a workspace with
+            // running units has no process outside phase to look for.
+            if running.is_empty() {
+                outside = outside_user(&name, &workspace, flags)?;
+            }
+        }
+        let plan = workspaces
+            .plan_removal(&name, flags.allow)
+            .map_err(MxvFailure::from)?;
+        let removal = match plan {
+            RemovalPlan::Ready(removal) => removal,
+            RemovalPlan::NotFound => return gone(),
+            refused @ (RemovalPlan::Dirty { .. }
+            | RemovalPlan::IgnoredFiles { .. }
+            | RemovalPlan::Unpushed { .. }
+            | RemovalPlan::Stashed { .. }
+            | RemovalPlan::Unowned { .. }) => {
+                return Err(refusal(environment, &name, flags, refused).into());
+            }
+        };
+        if planned {
+            return Ok(Prose::new(
+                RemovalResult::new(&removal, true).with_services(services.as_deref()),
+            ));
+        }
+        let from_manifest = !args.force && !removal.manifest.is_empty();
+        let mut question = removal_question(&name, &removal, from_manifest);
+        question.push_str(&services_clause(services.as_deref()));
+        question.push_str(&crate::failures::removal::unlisted_clause(args.force));
+        question.push_str(&outside_clause(outside.as_deref().map(printable)));
+        question.push_str(&last_line(&name, &removal));
+        crate::question::confirm(output, args.yes, &question)?;
+        Lifecycle::new(&workspaces, &archives, &runs)
+            .with_in_use(crate::archive::outside_reason)
+            .with_forget(multiverse::forget_keychain)
+            .remove(removal, &asked)
+            .map_err(MxvFailure::from)?
+    };
     match outcome {
         Removed::Done(done) => {
             let removed = done.removal;

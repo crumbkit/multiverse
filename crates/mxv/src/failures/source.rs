@@ -84,7 +84,6 @@ impl std::error::Error for MxvFailure {
             | Self::ExistingFolderInvalid { .. }
             | Self::ResumeBlocked { .. }
             | Self::IgnoredFiles { .. }
-            | Self::ManifestDisposable { .. }
             | Self::Changed { .. }
             | Self::RemoveInUse { .. }
             | Self::RepairChanged { .. }

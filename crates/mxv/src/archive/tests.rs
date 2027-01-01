@@ -301,12 +301,12 @@ mxv::archive::source_changed exits 1
   field differences = List([Text("HEAD moved"), Text("a file changed")])
 mxv::archive::mirror_missing exits 1
   recovery After { repair: "put the mirror \"/mirrors/app.git\" back as it was", then: Retry }
-  alternative After { repair: "when it is gone for good, make another workspace of the same repository, whose name you choose, which makes a mirror with what origin holds", then: Run(Call { target: Command { path: ["new"], args: [Placeholder("name"), Value { id: "repo", value: "/code/app" }, Flag("no_sweep")] }, slot: None, root: [] }) }
+  alternative After { repair: "when it is gone for good, make another workspace of the same repository, whose name you choose, which makes a mirror with what origin holds", then: Run(Call { target: Command { path: ["new"], args: [Placeholder("name"), Value { id: "repo", value: "/code/app" }] }, slot: None, root: [] }) }
   field folder = Text("app")
   field mirror = Text("/mirrors/app.git")
 mxv::archive::mirror_missing exits 1
   recovery After { repair: "put the mirror \"/mirrors/app.git\" back as it was", then: Retry }
-  alternative After { repair: "when it is gone for good, make another workspace of the same repository, whose name you choose, which makes a mirror with what origin holds", then: Run(Call { target: Command { path: ["new"], args: [Placeholder("name"), Placeholder("repo"), Flag("no_sweep")] }, slot: None, root: [] }) }
+  alternative After { repair: "when it is gone for good, make another workspace of the same repository, whose name you choose, which makes a mirror with what origin holds", then: Run(Call { target: Command { path: ["new"], args: [Placeholder("name"), Placeholder("repo")] }, slot: None, root: [] }) }
   field folder = Text("app")
   field mirror = Text("/mirrors/app.git")
 mxv::archive::unkeepable exits 1
@@ -441,7 +441,7 @@ mxv::repository::not_found exits 1
   field path = Text("/code/app")
 mxv::archive::origin_refused exits 1
   recovery After { repair: "change the origin of the clone \"app\" in the archive's record \"/archives/triage/archive.json\" to a URL without the query and fragment", then: Retry }
-  alternative After { repair: "choose a name for a new workspace, which has only what origin holds, and leave the archive as it is", then: Run(Call { target: Command { path: ["new"], args: [Placeholder("name"), Placeholder("repo"), Flag("no_sweep")] }, slot: None, root: [] }) }
+  alternative After { repair: "choose a name for a new workspace, which has only what origin holds, and leave the archive as it is", then: Run(Call { target: Command { path: ["new"], args: [Placeholder("name"), Placeholder("repo")] }, slot: None, root: [] }) }
   field name = Text("triage")
   field folder = Text("app")
 "#;

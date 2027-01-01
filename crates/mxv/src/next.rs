@@ -318,6 +318,6 @@ pub(crate) fn of_ended(workspace: &str, unit: &str) -> Next {
 pub(crate) fn of_empty() -> Next {
     Next::new(
         "Make a workspace of a repository",
-        Recovery::Run(Call::new(&["new"]).arg("name").arg("repo").flag("no_sweep")),
+        Recovery::Run(Call::new(&["new"]).arg("name").arg("repo")),
     )
 }

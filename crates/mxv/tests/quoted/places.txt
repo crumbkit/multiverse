@@ -1198,7 +1198,7 @@ mxv/src/failures/message.rs | name | 1 | id
 mxv/src/failures/message.rs | words | 1 | if changes.len() == 1 { "change" } else { "changes" }
 mxv/src/failures/message.rs | words | 1 | if paths.len() == 1 { "path" } else { "paths" }
 mxv/src/failures/message.rs | words | 2 | kept_clause(archives.as_deref())
-mxv/src/failures/message.rs | name | 18 | name
+mxv/src/failures/message.rs | name | 17 | name
 mxv/src/failures/message.rs | words | 4 | printable(reason)
 mxv/src/failures/message.rs | system | 1 | source
 mxv/src/failures/origin.rs | words | 1 | crate::command::git_in( repository, &[&"remote", &"set-url", &"origin"], "<url>", "remote set-url origin" )
@@ -1739,7 +1739,7 @@ mxv/src/run_failures/unrunnable.rs | words | 1 | program
 mxv/src/run_failures/unrunnable.rs | words | 1 | server
 mxv/src/run_failures/unrunnable.rs | name | 2 | variable
 mxv/src/run_failures/unrunnable.rs | name | 1 | workspace
-mxv/src/sweep.rs | system | 4 | error
+mxv/src/sweep.rs | system | 3 | error
 mxv/src/sweep.rs | name | 1 | merged.join(", ")
 mxv/src/sweep.rs | name | 3 | name
 mxv/src/sweep.rs | words | 1 | reason
@@ -1748,15 +1748,11 @@ mxv/src/sweep/row.rs | number | 1 | Size(*bytes)
 mxv/src/sweep/row.rs | number | 1 | Size(self.freed)
 mxv/src/sweep/row.rs | number | 1 | count
 mxv/src/sweep/row.rs | words | 1 | counted(self.archived)
-mxv/src/sweep/row.rs | words | 1 | counted(unchecked)
 mxv/src/sweep/row.rs | name | 1 | name
 mxv/src/sweep/row.rs | words | 1 | noun
 mxv/src/sweep/row.rs | words | 1 | retry(mount)
-mxv/src/sweep/row.rs | number | 1 | row.freed
-mxv/src/sweep/row.rs | name | 2 | row.name
+mxv/src/sweep/row.rs | name | 1 | row.name
 mxv/src/sweep/row.rs | words | 1 | text
-mxv/src/sweep/row.rs | words | 1 | them
-mxv/src/sweep/row.rs | words | 1 | those
 mxv/src/sweep/row.rs | words | 1 | verb
 mxv/src/sweep/row.rs | words | 1 | why
 mxv/src/terminal.rs | words | 2 | dim

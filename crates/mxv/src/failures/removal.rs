@@ -4,7 +4,6 @@
 use crumbkit::{Call, Recovery, Then};
 use multiverse::Allow;
 
-use super::steps::{Steps, retry_after};
 use crate::cli::RemoveArgs;
 
 /// What each removal of a workspace deletes beside its checkouts, which no
@@ -141,33 +140,4 @@ fn removal_words(name: &str, allow: Allow) -> Vec<String> {
         words.push("--delete-unmerged".to_owned());
     }
     words
-}
-
-/// Returns the words after `mxv` of `mxv clean NAME --disposable --idle
-/// 0s` for the workspace `name`, which deletes the workspace's whole
-/// disposable set, the paths that only a repository's own `mxv.toml`
-/// declares included, and no file outside that set.
-fn clean_words(name: &str) -> Vec<String> {
-    ["clean", name, "--disposable", "--idle", "0s"]
-        .map(str::to_owned)
-        .to_vec()
-}
-
-/// Returns the steps of a removal with `--yes` of the workspace `name` that
-/// only paths that a repository's own `mxv.toml` declares disposable stop. The
-/// error lists them, and no step repeats what a repository chose. The first works whatever uses the workspace. `mxv clean` skips a
-/// workspace in which a process works, the caller's shell included, so its
-/// step says so.
-pub(super) fn manifest_disposable(name: &str, flags: RemoveFlags) -> Steps {
-    Steps::from(retry_after(
-        "move the paths that this error lists out of the workspace, to a directory that you keep",
-    ))
-    .or(Recovery::after(
-        "check that you need nothing in the paths that this error lists, and leave the workspace's directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the removal still follows it",
-        Then::Terminal(Call::typed(clean_words(name))),
-    ))
-    .or(flags.person(
-        name,
-        "check that you need nothing in the paths that this error lists, which go too",
-    ))
 }

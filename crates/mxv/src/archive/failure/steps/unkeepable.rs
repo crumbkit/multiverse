@@ -19,7 +19,7 @@ pub(super) fn new_mirror(repo: Option<&Path>) -> Recovery {
     };
     after(
         "when it is gone for good, make another workspace of the same repository, whose name you choose, which makes a mirror with what origin holds",
-        call.flag("no_sweep"),
+        call,
     )
 }
 

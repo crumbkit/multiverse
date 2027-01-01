@@ -1126,9 +1126,9 @@ fn a_refused_removal_and_an_archive_with_yes_escape_a_line_separator_in_a_path()
     write(&checkout.join(".git/info/exclude"), "li*ne/\n");
     write(&checkout.join("li\u{2028}ne/output"), "built");
 
-    // The removal refuses the path, and the archive keeps it.
+    // Both removal dry-run and archive with `--yes` escape the line separator.
     for (args, exit) in [
-        (["remove", "triage", "--yes"].as_slice(), 1),
+        (["remove", "triage", "--dry-run"].as_slice(), 0),
         (&["archive", "-w", "triage", "--yes"], 0),
     ] {
         let output = setup

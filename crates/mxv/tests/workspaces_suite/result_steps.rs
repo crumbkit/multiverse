@@ -179,10 +179,7 @@ fn an_empty_list_gives_the_command_that_makes_a_workspace() {
 
     let steps = setup.next(LIST);
 
-    assert_eq!(
-        lines(&steps),
-        ["mxv new <NAME> --repo <PATH|ORIGIN> --no-sweep"]
-    );
+    assert_eq!(lines(&steps), ["mxv new <NAME> --repo <PATH|ORIGIN>"]);
     let (_, text) = setup.run_text(LIST);
     assert!(text.contains("note: no workspace exists yet\n"), "{text}");
     let step = json!({"kind": "run", "call": steps[0].line});

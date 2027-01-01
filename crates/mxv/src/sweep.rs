@@ -1,5 +1,5 @@
 //! The verb `sweep`, which archives the workspaces whose change has
-//! merged, and the sweep that `mxv new` runs first.
+//! merged.
 //!
 //! The library in [`multiverse`] decides whether a change has merged
 //! ([`Workspaces::merge_verdict`]) and advances a board mount. This module
@@ -10,7 +10,6 @@
 //! workspace that it considered.
 
 use std::process::ExitCode;
-use std::time::Duration;
 
 use crumbkit::{Document, DryRun, Listing, Run, Yes};
 use multiverse::{GitHub, MergeTips, Verdict, Workspace, each_in_quotes};
@@ -19,7 +18,6 @@ use crate::archive::{self, ArchiveArgs, Ended};
 use crate::caller::Caller;
 use crate::calls;
 use crate::cli::{NewArgs, SweepArgs};
-use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::next;
@@ -31,10 +29,10 @@ mod row;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use decide::decide;
 pub(crate) use decide::{Decision, judged};
-use decide::{Verdicts, decide};
+use row::steps;
 pub(crate) use row::{Summary, SweepRow, SweepState};
-use row::{planned_before_new, steps};
 
 /// The document that `mxv sweep` prints.
 pub(crate) const SWEEP: Document<Listing<SweepRow>> = Document::new(
@@ -62,8 +60,7 @@ impl ArchiveArgs {
     }
 }
 
-/// Runs `mxv new`, which first archives the merged workspaces, or names them
-/// on a dry run, unless `--no-sweep` is given, and prints its result.
+/// Runs `mxv new` and prints its result.
 pub(crate) fn new(
     output: Run,
     environment: &Environment,
@@ -72,17 +69,7 @@ pub(crate) fn new(
 ) -> ExitCode {
     proxy::serving(
         output,
-        |output, served| {
-            if !args.no_sweep {
-                match before_new(output, environment, &args.name, served) {
-                    Ok(note) => crate::say(&note),
-                    Err(error) => {
-                        crate::warn(&[format!("mxv could not sweep merged workspaces: {error}")])
-                    }
-                }
-            }
-            caller.told(verbs::new(output, environment, args))
-        },
+        |output, _served| caller.told(verbs::new(output, environment, args)),
         |output, result| crumbkit::finish(output, verbs::NEW, result),
     )
 }
@@ -110,7 +97,7 @@ pub(crate) fn sweep(
     served: &mut Served,
 ) -> Result<Listing<SweepRow>, crumbkit::Error> {
     let planned = output.is_dry_run();
-    let verdicts = verdicts(environment, None, None)?.found;
+    let verdicts = verdicts(environment)?;
     let merged: Vec<&str> = verdicts
         .iter()
         .filter(|(_, decision)| matches!(decision, Decision::Merged(_)))
@@ -131,40 +118,6 @@ pub(crate) fn sweep(
     let listing = Listing::from_all(rows, None).note(crumbkit::Lines::new(summary.lines()));
     Ok(next::with(listing, steps))
 }
-
-/// Archives each merged workspace without a question, as `mxv new` does
-/// before it makes a workspace, and returns the lines of the note that names
-/// each workspace that it archived and what it freed, or no line when it
-/// archived nothing. A dry run decides the same workspaces, archives none,
-/// and returns the lines of [`planned_before_new`]. Both keep the workspace
-/// `named`, the name that `mxv new` was given, so that `mxv new` refuses a
-/// name that a workspace holds as it does without the sweep.
-pub(crate) fn before_new(
-    output: &mut Run,
-    environment: &Environment,
-    named: &str,
-    served: &mut Served,
-) -> Result<Vec<String>, crumbkit::Error> {
-    let planned = output.is_dry_run();
-    let Verdicts { found, unchecked } =
-        verdicts(environment, Some(BEFORE_NEW_BUDGET), Some(named))?;
-    let (rows, summary) = archive_merged(output, environment, found, planned, served)?;
-    if planned {
-        return Ok(planned_before_new(&rows, &summary, unchecked));
-    }
-    let archived = rows.iter().any(|row| row.state == SweepState::Archived);
-    Ok(if archived {
-        summary.lines()
-    } else {
-        Vec::new()
-    })
-}
-
-/// The time after which the sweep before `mxv new` starts no new decision.
-/// A decision that has started runs to the end, within the deadlines of its
-/// fetch and its `gh` call. A workspace that the sweep reaches after this
-/// time stays, and `mxv sweep` decides it later.
-const BEFORE_NEW_BUDGET: Duration = Duration::from_secs(45);
 
 /// Returns whether the change of `workspace` has merged, as `mxv sweep`
 /// decides it, with the fetch and `gh` deadlines of
@@ -189,24 +142,14 @@ pub(crate) fn verdict(
         .unwrap_or_else(|error| Decision::Unchecked(format!("mxv could not read it: {error}")))
 }
 
-/// Returns each live workspace with whether its change has merged. It
-/// starts no new decision once `budget` has passed, and it keeps the
-/// workspace `named` without deciding it.
-fn verdicts(
-    environment: &Environment,
-    budget: Option<Duration>,
-    named: Option<&str>,
-) -> Result<Verdicts, crumbkit::Error> {
-    let started = clock::now();
+/// Returns each live workspace with whether its change has merged.
+fn verdicts(environment: &Environment) -> Result<Vec<(Workspace, Decision)>, crumbkit::Error> {
     let workspaces = configured(environment)?;
     let records = workspaces.list().map_err(MxvFailure::from)?;
     let github = GitHub::on_path(environment.caller().path_dirs());
-    Ok(decide(
-        records.workspaces,
-        named,
-        || budget.is_some_and(|budget| started.elapsed() > budget),
-        |workspace| verdict(&workspaces, &github, workspace),
-    ))
+    Ok(decide(records.workspaces, |workspace| {
+        verdict(&workspaces, &github, workspace)
+    }))
 }
 
 /// Archives each merged workspace of `verdicts`, or reports it on a dry

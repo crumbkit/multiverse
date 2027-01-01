@@ -15,7 +15,7 @@ use super::MxvFailure;
 use super::add::Resume;
 use super::origin::origin_recovery;
 use super::recovery::{library_steps, move_away, stashed};
-use super::removal::{RemoveFlags, manifest_disposable};
+use super::removal::RemoveFlags;
 use super::unpushed;
 use crate::command::git_in;
 use crate::formats;
@@ -101,7 +101,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         | MxvFailure::IgnoredFiles { .. }
         | MxvFailure::Unpushed { .. }
         | MxvFailure::Stashed { .. } => work_steps(failure),
-        MxvFailure::ManifestDisposable { name, flags, .. } => manifest_disposable(name, *flags),
         MxvFailure::Changed { .. } => retry_after("look at the workspace as it now stands").into(),
         MxvFailure::RemoveInUse { name, flags, .. } => or_removal(
             "stop that process or move it out of the workspace",
@@ -154,7 +153,7 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         } => resume_steps(name, folder, resume),
         MxvFailure::ExistingFolderInvalid { .. } => {
             let new = Call::new(&["new"]).arg("name").arg("repo").arg("as");
-            Recovery::Run(new.flag("no_sweep")).into()
+            Recovery::Run(new).into()
         }
         MxvFailure::ResumeBlocked { path, .. } => retry_after(format!(
             "move {} out of the workspace, to a directory that you keep",

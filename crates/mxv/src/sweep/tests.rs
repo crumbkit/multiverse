@@ -1,8 +1,6 @@
-use clap::CommandFactory as _;
 use multiverse::Workspace;
 
-use super::row::{MOST_STEPS, Summary, SweepRow, SweepState, planned_before_new, steps};
-use crate::caller::SWEPT_FIRST;
+use super::row::{MOST_STEPS, Summary, SweepRow, SweepState, steps};
 use crate::next::tests::lines;
 use crate::question::results_tests::{check_steps, check_text};
 use crate::units::Size;
@@ -72,71 +70,6 @@ fn the_note_of_a_sweep_names_the_restore() {
     check_text(&line);
 }
 
-/// Returns the summary of a dry run that would archive each of `rows` in the
-/// state [`SweepState::WouldArchive`].
-fn planned(rows: &[SweepRow]) -> Summary {
-    let would = rows
-        .iter()
-        .filter(|row| row.state == SweepState::WouldArchive);
-    Summary {
-        archived: would.clone().count(),
-        freed: would.map(|row| row.freed.0).sum(),
-        planned: true,
-        restorable: Vec::new(),
-    }
-}
-
-#[test]
-fn a_dry_run_of_new_names_one_workspace_that_it_would_archive_as_one() {
-    let rows = [
-        SweepRow {
-            freed: Size(2048),
-            ..row("own", SweepState::WouldArchive, None)
-        },
-        row("open", SweepState::Kept, Some("it is not merged")),
-    ];
-
-    let lines = planned_before_new(&rows, &planned(&rows), 0);
-
-    assert_eq!(
-        lines,
-        [
-            "mxv would first archive the merged workspace own, which frees 2.0 KiB.",
-            "mxv would archive 1 workspace and would free 2.0 KiB.",
-            "With --no-sweep, mxv new leaves it as it is.",
-        ]
-    );
-    for line in &lines {
-        check_text(line);
-    }
-}
-
-#[test]
-fn a_dry_run_of_new_counts_the_workspaces_that_it_had_no_time_to_check() {
-    let none = planned(&[]);
-    assert_eq!(planned_before_new(&[], &none, 0), [""; 0]);
-    assert_eq!(
-        planned_before_new(&[], &none, 1),
-        [
-            "mxv ran out of time to check 1 workspace, and the run without --dry-run may archive it too.",
-            "With --no-sweep, mxv new leaves it as it is.",
-        ]
-    );
-
-    let rows = [row("own", SweepState::WouldArchive, None)];
-    let lines = planned_before_new(&rows, &planned(&rows), 2);
-    assert_eq!(
-        lines[2..],
-        [
-            "mxv ran out of time to check 2 workspaces, and the run without --dry-run may archive those too.",
-            "With --no-sweep, mxv new leaves them as they are.",
-        ]
-    );
-    for line in &lines {
-        check_text(line);
-    }
-}
-
 /// Returns the live workspace `name` of clones, which has no checkout. Only a
 /// store moves a workspace on from its first state, so the function reads a
 /// record that says it is live.
@@ -145,15 +78,4 @@ pub(crate) fn live(name: &str) -> Workspace {
     let mut record = serde_json::to_value(new).unwrap();
     record["state"] = "live".into();
     serde_json::from_value(record).unwrap()
-}
-
-#[test]
-fn the_help_of_new_says_what_the_sweep_before_it_deletes_in_the_words_of_its_retry() {
-    let mut command = crate::Cli::command();
-    let new = command.find_subcommand_mut("new").unwrap();
-    let help = new.render_long_help().to_string();
-    // The help starts a sentence with these words, so its first letter is a
-    // capital.
-    assert!(help.contains(&SWEPT_FIRST[1..]), "{help}");
-    assert!(help.contains("Archive no merged workspace first"), "{help}");
 }

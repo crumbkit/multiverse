@@ -25,6 +25,13 @@ workspace may need to act on.
   `null` when `--sizes` is not given, and `disposable_paths`, `kept_paths`, and
   disk-usage warnings (such as paths waiting for confirmation) are omitted
   unless `--sizes` is given.
+- `mxv new` no longer sweeps merged workspaces before creating a workspace
+  (use `mxv sweep` explicitly; `--no-sweep` remains accepted as a hidden no-op).
+  Positional `mxv new NAME REPO...` now works without `--no-sweep`, and
+  `--branch`, `--pr`, and `--as` work either before or after a lone `--repo`.
+- `mxv remove --yes` now locks and plans the removal once (via
+  `multiverse::Lifecycle::remove_yes`) instead of planning twice, and no longer
+  refuses on paths that only `mxv.toml` declares disposable.
 
 ### Removed
 

@@ -55,7 +55,6 @@ fn add_message(failure: &MxvFailure) -> String {
         | MxvFailure::BadName { .. }
         | MxvFailure::Dirty { .. }
         | MxvFailure::IgnoredFiles { .. }
-        | MxvFailure::ManifestDisposable { .. }
         | MxvFailure::Changed { .. }
         | MxvFailure::RemoveInUse { .. }
         | MxvFailure::RepairChanged { .. }
@@ -143,11 +142,6 @@ impl fmt::Display for MxvFailure {
                 if paths.len() == 1 { "path" } else { "paths" },
                 crate::question::first_listed(paths),
                 kept_clause(archives.as_deref())
-            ),
-            Self::ManifestDisposable { name, paths, .. } => write!(
-                formatter,
-                "the removal of the workspace {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
-                crate::question::listed(paths)
             ),
             Self::Changed { name } => write!(
                 formatter,

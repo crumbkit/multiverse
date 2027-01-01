@@ -206,6 +206,6 @@ fn origin_refused(
     )
     .or(after(
         "choose a name for a new workspace, which has only what origin holds, and leave the archive as it is",
-        Call::new(&["new"]).arg("name").arg("repo").flag("no_sweep"),
+        Call::new(&["new"]).arg("name").arg("repo"),
     ))
 }

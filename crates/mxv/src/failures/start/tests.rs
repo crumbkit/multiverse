@@ -60,7 +60,7 @@ const GITHUB: &str = "https://github.com/acme/app.git";
 /// Returns a refusal of each reason, with `text` in each name that an origin
 /// gives, and one for each state that changes the steps.
 pub(crate) fn start_cases(text: &str) -> Vec<StartFailure> {
-    let words = &["--repo", "app", "--branch", "login", "--no-sweep"];
+    let words = &["--repo", "app", "--branch", "login"];
     let github = |reason| failure(GITHUB, reason, words);
     vec![
         github(StartRefused::BranchNotFound(branch("login"))),
@@ -133,7 +133,7 @@ fn a_refusal_of_many_branches_names_five_and_counts_the_rest() {
     );
     assert_eq!(
         run_line(&refused.recovery()),
-        "`mxv new triage --repo app --branch b1 --no-sweep`"
+        "`mxv new triage --repo app --branch b1`"
     );
     assert_eq!(refused.alternatives().len(), 4);
 }
@@ -156,19 +156,18 @@ fn a_step_keeps_every_repository_and_flag_that_the_caller_gave() {
         "--board-mount",
         "/b:/repos/app",
         "--no-clone",
-        "--no-sweep",
         "--dry-run",
     ];
     let mut refused = failure(GITHUB, StartRefused::DefaultBranch(branch("login")), words);
     assert_eq!(
         run_line(&refused.recovery()),
-        "`mxv new triage --repo 'a b' --as one --repo web --pr 7 --manifest next.toml --board-mount /b:/repos/app --no-clone --no-sweep --dry-run`"
+        "`mxv new triage --repo 'a b' --as one --repo web --pr 7 --manifest next.toml --board-mount /b:/repos/app --no-clone --dry-run`"
     );
     refused.index = 1;
     refused.reason = StartRefused::PullRequestNotFound(seven());
     assert_eq!(
         run_line(&refused.recovery()),
-        "`mxv new triage --repo 'a b' --as one --branch login --repo web --branch <BRANCH> --manifest next.toml --board-mount /b:/repos/app --no-clone --no-sweep --dry-run`"
+        "`mxv new triage --repo 'a b' --as one --branch login --repo web --branch <BRANCH> --manifest next.toml --board-mount /b:/repos/app --no-clone --dry-run`"
     );
 }
 
@@ -188,8 +187,8 @@ fn a_step_quotes_a_branch_and_holds_no_name_that_mxv_does_not_take() {
     assert_eq!(
         lines,
         [
-            "`mxv new triage --repo app --branch '#12' --no-sweep`",
-            "`mxv new triage --repo app --branch '=ls' --no-sweep`"
+            "`mxv new triage --repo app --branch '#12'`",
+            "`mxv new triage --repo app --branch '=ls'`"
         ]
     );
     let refused = failure(GITHUB, named("a`id`"), &["--repo", "app", "--pr", "7"]);

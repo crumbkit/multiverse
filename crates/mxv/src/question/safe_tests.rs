@@ -175,7 +175,7 @@ const SAFE: &[Safe] = &[
     safe(
         RETRY,
         "mxv new * --repo *",
-        "it makes a workspace under a free name; the sweep before it runs with each mxv new, a first one too, and archives only merged workspaces",
+        "it makes a workspace under a free name without archiving or deleting anything",
     ),
     safe(
         RETRY,
@@ -200,7 +200,7 @@ const SAFE: &[Safe] = &[
     safe(
         RETRY,
         "mxv sweep [--yes]",
-        "it repeats the caller's own request, and archives only merged workspaces, as each mxv new does",
+        "it repeats the caller's own request, and archives only merged workspaces",
     ),
     safe(
         RETRY,
@@ -241,8 +241,8 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         STEP,
-        "mxv new * --repo * [--as] [*] [--branch] [*] --no-sweep",
-        "it makes a workspace under a free name, and --no-sweep keeps it from archiving merged workspaces",
+        "mxv new * --repo * [--as] [*] [--branch] [*]",
+        "it makes a workspace under a free name without archiving or deleting anything",
     ),
     Safe {
         places: STEP,
@@ -1016,7 +1016,6 @@ pub(super) fn faults_of_steps(message: &str, steps: Vec<Recovery>, refused: &str
 /// words of it.
 const TOLD: &[(&str, &str)] = &[
     ("mxv sweep", "each merged workspace"),
-    ("mxv new ", "each merged workspace"),
     ("mxv clean own", "each merged or idle workspace"),
     ("mxv clean --all", "each merged or idle workspace"),
     ("mxv reclaim --need disk", "each idle workspace"),
@@ -1195,7 +1194,6 @@ fn always() -> Vec<String> {
         .iter()
         .filter_map(|line| match caller_of(line) {
             Caller::Deletes { always, .. } => always.as_deref().map(also),
-            Caller::Tells(says) => Some(says.to_owned()),
             Caller::Safe | Caller::Asks { .. } => None,
         })
         .collect();
@@ -1287,7 +1285,6 @@ fn an_agent_can_run_only_the_commands_that_lose_nothing() {
 fn the_check_finds_a_command_that_it_does_not_know_and_words_that_lose_work() {
     let step = |line: &str| unsafe_line(Place::Step, line, "a repair moves it aside").is_some();
     for line in [
-        "mxv new own --repo app",
         "mxv restore own",
         "mxv archive --workspace own --force",
         "mxv repair --orphans",
@@ -1300,7 +1297,7 @@ fn the_check_finds_a_command_that_it_does_not_know_and_words_that_lose_work() {
         "mxv exec --workspace own api -- rm -rf data --dry-run"
     ));
     for line in [
-        "mxv new own --repo app --no-sweep",
+        "mxv new own --repo app",
         "mxv restore own --dry-run",
         "mxv repair own",
     ] {
@@ -1456,7 +1453,6 @@ fn a_retry_after_a_held_lock_says_to_wait_and_then_what_the_command_deletes() {
     for (line, says) in [
         ("mxv remove own", REMOVED_TOO),
         ("mxv sweep", "each merged workspace"),
-        ("mxv new own --repo app", "each merged workspace"),
         ("mxv clean own", "each merged or idle workspace"),
         ("mxv clean --all", "each merged or idle workspace"),
         (
@@ -1519,16 +1515,13 @@ fn an_agent_loses_nothing_by_a_step_of_a_refused_command_line() {
     for (line, step) in [
         (
             "mxv new fix github.com/acme/app",
-            "mxv new fix --repo github.com/acme/app --no-sweep",
+            "mxv new fix --repo github.com/acme/app",
         ),
         (
             "mxv new fix github.com/acme/app --as web --branch topic",
-            "mxv new fix --repo github.com/acme/app --as web --branch topic --no-sweep",
+            "mxv new fix --repo github.com/acme/app --as web --branch topic",
         ),
-        (
-            "mxv new fix nothing",
-            "mxv new fix --repo <PATH|ORIGIN> --no-sweep",
-        ),
+        ("mxv new fix nothing", "mxv new fix --repo <PATH|ORIGIN>"),
         (
             "mxv new fix github.com/acme/app --dry-run",
             "mxv new fix --repo github.com/acme/app --dry-run",

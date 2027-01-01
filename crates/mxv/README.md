@@ -110,19 +110,16 @@ the listed repositories nothing: each is read as its own `mxv.toml`, as after
 - When one listed repository cannot be fetched, `new` creates nothing.
 - `--dry-run` fetches the `--from` repository into mxv's mirror, and asks the
   listed ones for nothing. `unchecked` lists each of them, because mxv does not
-  know yet whether you can fetch it. Their checkouts have an empty `base`. The
-  sweep before it still contacts the origins of the workspaces that you have,
-  unless you give `--no-sweep`.
+  know yet whether you can fetch it. Their checkouts have an empty `base`.
 
-`mxv new NAME REPO... --no-sweep` takes each further word in place of a `--repo`, when the
+`mxv new NAME REPO...` takes each further word in place of a `--repo`, when the
 line has no `--repo` and no `--from`: a directory in a git repository, an
 origin, or the last part of the origin of a repository that mxv has fetched,
 such as `app` for `github.com/acme/app`. A `--as`, `--branch` or `--pr` applies
-to a lone word wherever it stands, and otherwise to the word before it. A word
-that names no repository or several is refused, and the steps name the ones that
-mxv knows. The `origins` field, and a note on standard error, name the origin
-that such a short name chose. A line with a word needs `--no-sweep` or
-`--dry-run`: without either, mxv refuses it and archives no merged workspace.
+to a lone `--repo` or `REPO` wherever it stands, and otherwise to the repository
+before it. A word that names no repository or several is refused, and the steps
+name the ones that mxv knows. The `origins` field, and a note on standard error,
+name the origin that such a short name chose.
 
 mxv finds the branch before it writes the workspace's record, so a refusal
 leaves no workspace, also when it is about the second repository of two:
@@ -4334,22 +4331,6 @@ until one of these is decided. The archives follow one at a time, once every
 workspace is decided. `mxv clean` decides in the same way which workspaces have
 merged.
 
-`mxv new` runs the same sweep first, without a question, so a person who starts
-the next task frees the last one's disk. `mxv new --no-sweep` skips it, and a
-sweep that fails only warns, so it never stops a new workspace. `mxv new
---dry-run` makes the same decisions, with the same `git fetch` in each checkout
-that holds commits of its own, and archives nothing. It names on standard error
-each workspace that the run would archive, with the space that this frees, and
-says how many workspaces it had no time to check.
-
-The sweep before `mxv new` keeps the workspace whose name `mxv new` was given,
-so `mxv new` refuses a name that a workspace holds, as it does without the
-sweep. That sweep starts no new decision 45 seconds after it began. Each
-workspace that it has not reached by then stays, with the reason that mxv ran
-out of time to check it, and a later `mxv sweep` decides it. A decision that
-has started runs to the end, which the fetch's deadline of 120 seconds for
-each checkout and the 30-second deadline of `gh` bound.
-
 The sweep decides every workspace before the first archive, so a workspace can
 change between its decision and its archive. The archive contacts neither origin
 nor GitHub again. Under the workspace's lock, it compares each checkout with
@@ -4490,10 +4471,9 @@ as `*.log`, or a wildcard in the last name. A literal directory name in
 `mxv.toml` can still name a directory that holds data, such as `data/`, so
 mxv marks each path that only the manifest makes disposable. `show` gives
 it the source `manifest`, the prompts of `clean` and `remove` name it and
-say that it comes from the repository's `mxv.toml`, `remove --yes`
-refuses it without `--force`, and `clean --yes` keeps it without `--disposable`
-and lists it in `skipped`, and `reclaim --need disk` keeps it without
-`--disposable`. The reason of a kept path names the dry run that lists it, and
+say that it comes from the repository's `mxv.toml`, `clean --yes` keeps it
+without `--disposable` and lists it in `skipped`, and `reclaim --need disk`
+keeps it without `--disposable`. The reason of a kept path names the dry run that lists it, and
 leaves the command that deletes it to a person. Any glob that is empty, starts
 with `/`, holds a `..`, `.` or empty component, or names `.git` in any
 case, as in `**/.git/`, fails, with

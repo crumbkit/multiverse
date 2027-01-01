@@ -242,7 +242,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str, now: bool) -> Steps {
             format!(
                 "push what a new workspace needs of {workspace}, because a new one has only what origin holds; choose its name, and set XDG_DATA_HOME to a directory with a shorter path for each command on it"
             ),
-            Then::Run(Call::new(&["new"]).arg("name").arg("repo").flag("no_sweep")),
+            Then::Run(Call::new(&["new"]).arg("name").arg("repo")),
         )
         .into(),
         UnrunnableKind::MysqlDataUnreadable => Steps::from(retry_after(

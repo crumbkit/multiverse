@@ -287,7 +287,7 @@ fn the_check_refuses_what_clap_accepts_and_mxv_does_not() {
         ("mxv remove --long --fields name", "required"),
         ("mxv status --colour", "--colour"),
         ("mxv statsu", "statsu"),
-        ("mxv new NAME REPO", "github.com/acme/app"),
+        ("mxv new NAME app", "app"),
         ("mxv new NAME app --no-sweep", "app"),
     ] {
         let message = problem(line).unwrap_or_else(|| panic!("mxv accepts `{line}`"));
@@ -299,6 +299,7 @@ fn the_check_refuses_what_clap_accepts_and_mxv_does_not() {
         "mxv up [UNIT]...",
         "mxv exec UNIT",
         "mxv <command> --help",
+        "mxv new NAME REPO",
         "mxv new NAME REPO... --no-sweep",
         "mxv new NAME REPO --dry-run",
     ] {

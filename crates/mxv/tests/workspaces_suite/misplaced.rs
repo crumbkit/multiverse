@@ -224,103 +224,65 @@ fn run(call: &str) -> Value {
 }
 
 #[test]
-fn a_repository_after_the_name_without_no_sweep_is_refused_with_the_command_that_works() {
+fn a_repository_after_the_name_works_without_no_sweep() {
     let setup = Setup::fetched(&["acme/widget"]);
-    let args = ["new", "fix-login", "widget"];
-    let ran = setup.ran(&args);
-    assert_eq!(ran.exit, 2);
-    assert_eq!(
-        ran.stderr,
-        "error: unexpected argument 'widget' found\n  \
-         usage: mxv new [OPTIONS] <NAME> [REPO]...\n  \
-         help:  run `mxv new fix-login --repo github.com/acme/widget --no-sweep`\n  \
-         help:  run `mxv new -h`\n  \
-         code:  mxv::cli::usage\n"
-    );
-    assert_eq!(
-        setup.document(&args),
-        json!({
-            "schema": "mxv/failure/v1",
-            "code": "mxv::cli::usage",
-            "message": "unexpected argument 'widget' found",
-            "fields": { "argument": "widget" },
-            "recovery": run("mxv new fix-login --repo github.com/acme/widget --no-sweep"),
-            "alternatives": [run("mxv new -h")],
-        })
-    );
-    let followed = setup.follow(ran.helps()[0]);
-    assert_eq!(followed.exit, 0, "{}", followed.stderr);
+    let ran = setup.ran(&["new", "fix-login", "widget"]);
+    assert_eq!(ran.exit, 0, "{}", ran.stderr);
+    assert!(setup.root().join("mxv/fix-login/widget").is_dir());
 }
 
 #[test]
 fn the_step_keeps_each_flag_of_the_caller_beside_the_repository_that_it_belongs_to() {
     let setup = Setup::fetched(&["acme/widget", "acme/gadget"]);
     let widget = "fix-login --repo github.com/acme/widget";
-    let both = "fix-login --repo github.com/acme/widget --repo github.com/acme/gadget";
     for (args, step) in [
-        (&["fix-login", "widget"][..], format!("{widget} --no-sweep")),
-        (&["fix-login", "widget", "gadget"], format!("{both} --no-sweep")),
-        (&["fix-login", "widget,gadget"], format!("{both} --no-sweep")),
         (
-            &["fix-login", "widget", "--branch", "topic"],
-            format!("{widget} --branch topic --no-sweep"),
+            &["fix-login", "nothing"][..],
+            "fix-login --repo <PATH|ORIGIN>".to_owned(),
         ),
         (
-            &["fix-login", "--branch", "topic", "widget"],
-            format!("{widget} --branch topic --no-sweep"),
-        ),
-        (
-            &["--branch=topic", "fix-login", "widget"],
-            format!("{widget} --branch topic --no-sweep"),
-        ),
-        (
-            &["fix-login", "widget", "--pr", "12"],
-            format!("{widget} --pr 12 --no-sweep"),
-        ),
-        (
-            &["fix-login", "widget", "gadget", "--branch", "topic"],
-            format!("{both} --branch topic --no-sweep"),
-        ),
-        (
-            &["fix-login", "widget", "--as", "one", "gadget", "--branch", "topic"],
-            "fix-login --repo github.com/acme/widget --as one --repo github.com/acme/gadget --branch topic --no-sweep".to_owned(),
-        ),
-        (
-            &["fix-login", "widget", "--no-clone", "--manifest", "next file.toml"],
-            format!("{widget} --manifest 'next file.toml' --no-clone --no-sweep"),
-        ),
-        (
-            &["fix-login", "https://github.com/acme/widget"],
-            "fix-login --repo https://github.com/acme/widget --no-sweep".to_owned(),
-        ),
-        (
-            &["fix-login", "github.com/acme/other"],
-            "fix-login --repo github.com/acme/other --no-sweep".to_owned(),
-        ),
-        (
-            &["fix-login", "nothing", "--no-sweep"],
-            "fix-login --repo <PATH|ORIGIN> --no-sweep".to_owned(),
-        ),
-        (
-            &["fix-login", "widget", "nothing", "--no-sweep"],
-            format!("{widget} --repo <PATH|ORIGIN> --no-sweep"),
+            &["fix-login", "widget", "nothing"],
+            format!("{widget} --repo <PATH|ORIGIN>"),
         ),
         (
             &["fix-login", "widget", "nothing", "--dry-run"],
             format!("{widget} --repo <PATH|ORIGIN> --dry-run"),
         ),
+        (
+            &[
+                "fix-login",
+                "widget",
+                "--as",
+                "one",
+                "nothing",
+                "--branch",
+                "topic",
+            ],
+            "fix-login --repo github.com/acme/widget --as one --repo <PATH|ORIGIN> --branch topic"
+                .to_owned(),
+        ),
+        (
+            &[
+                "fix-login",
+                "nothing",
+                "--no-clone",
+                "--manifest",
+                "next file.toml",
+            ],
+            "fix-login --repo <PATH|ORIGIN> --manifest 'next file.toml' --no-clone".to_owned(),
+        ),
         // Only a whole last part is the name of an origin.
         (
             &["fix-login", "widge"],
-            "fix-login --repo <PATH|ORIGIN> --no-sweep".to_owned(),
+            "fix-login --repo <PATH|ORIGIN>".to_owned(),
         ),
         (
             &["fix-login", "Widget"],
-            "fix-login --repo <PATH|ORIGIN> --no-sweep".to_owned(),
+            "fix-login --repo <PATH|ORIGIN>".to_owned(),
         ),
         (
             &["fix-login", "acme/widget"],
-            "fix-login --repo <PATH|ORIGIN> --no-sweep".to_owned(),
+            "fix-login --repo <PATH|ORIGIN>".to_owned(),
         ),
     ] {
         setup.first(args, &step);
@@ -331,10 +293,7 @@ fn the_step_keeps_each_flag_of_the_caller_beside_the_repository_that_it_belongs_
 fn each_whole_step_runs_without_the_refusal_that_printed_it() {
     let setup = Setup::fetched(&["acme/widget", "acme/gadget"]);
     for (name, args) in [
-        ("one", &["widget"][..]),
-        ("two", &["widget,gadget"]),
-        ("three", &["--branch", "topic", "widget"]),
-        ("four", &["--repo", "widget", "--no-sweep"]),
+        ("four", &["--repo", "widget"][..]),
         (
             "five",
             &["--repo", "widget", "--repo", "gadget", "--branch", "topic"],
@@ -352,28 +311,23 @@ fn a_directory_in_a_repository_comes_before_an_origin_of_the_same_name() {
     let setup = Setup::fetched(&["acme/widget"]);
     let here = setup.here();
     fs::create_dir(here.join("widget")).unwrap();
-    let origin = "fix-login --repo github.com/acme/widget --no-sweep";
-    // A directory outside every repository is no repository.
-    setup.first(&["fix-login", "widget"], origin);
-    Setup::repository(&here.join("widget"));
-    setup.first(
-        &["fix-login", "widget"],
-        "fix-login --repo widget --no-sweep",
+    // A directory outside every repository is no repository, so the word picks
+    // the fetched origin.
+    let row = setup.made(&["from-origin", "widget"]);
+    assert_eq!(row["origins"], json!(["widget: github.com/acme/widget"]));
+
+    // Once a real git repository exists at `widget`, it wins over the mirror.
+    let origin = setup.root().join("origins/acme/widget.git");
+    git(
+        &here,
+        &["clone", "--quiet", origin.to_str().unwrap(), "local-repo"],
     );
-    let path = here.join("widget").display().to_string();
-    setup.first(
-        &["fix-login", &path],
-        &format!("fix-login --repo {path} --no-sweep"),
-    );
-    Setup::repository(&here.join("my repo"));
-    setup.first(
-        &["fix-login", "my repo"],
-        "fix-login --repo 'my repo' --no-sweep",
-    );
-    Setup::repository(&here.join("jane's"));
-    setup.first(
-        &["fix-login", "jane's"],
-        r"fix-login --repo 'jane'\''s' --no-sweep",
+    fs::remove_dir(here.join("widget")).unwrap();
+    fs::rename(here.join("local-repo"), here.join("widget")).unwrap();
+    let row = setup.made(&["from-dir", "widget"]);
+    assert_eq!(
+        row["origins"],
+        json!([format!("widget: {}", origin.display())])
     );
 }
 
@@ -382,9 +336,9 @@ fn several_fetched_origins_of_the_name_give_the_caller_the_choice() {
     let setup = Setup::fetched(&["example/widget", "acme/widget", "acme/gadget"]);
     let choose =
         "choose the repository that you mean, because mxv has fetched 2 origins named \"widget\"";
-    let acme = "mxv new fix-login --repo github.com/acme/widget --no-sweep";
-    let example = "mxv new fix-login --repo github.com/example/widget --no-sweep";
-    let args = ["new", "fix-login", "widget", "--no-sweep"];
+    let acme = "mxv new fix-login --repo github.com/acme/widget";
+    let example = "mxv new fix-login --repo github.com/example/widget";
+    let args = ["new", "fix-login", "widget"];
     setup.helps(
         &args,
         &[
@@ -406,10 +360,10 @@ fn several_fetched_origins_of_the_name_give_the_caller_the_choice() {
     // One of several words leaves its place to the caller.
     setup.first(
         &["fix-login", "widget", "gadget"],
-        "fix-login --repo <PATH|ORIGIN> --repo github.com/acme/gadget --no-sweep",
+        "fix-login --repo <PATH|ORIGIN> --repo github.com/acme/gadget",
     );
     // The refusal of the value of `--repo` gives the same choice.
-    let args = ["new", "fix-login", "--repo", "widget", "--no-sweep"];
+    let args = ["new", "fix-login", "--repo", "widget"];
     setup.helps(
         &args,
         &[
@@ -448,10 +402,7 @@ fn an_origin_that_no_fetch_finished_or_that_no_person_named_is_not_offered() {
         &["config", "--unset-all", "mxv.origin"],
     );
     for word in ["widget", "gadget"] {
-        setup.first(
-            &["fix-login", word],
-            "fix-login --repo <PATH|ORIGIN> --no-sweep",
-        );
+        setup.first(&["fix-login", word], "fix-login --repo <PATH|ORIGIN>");
     }
 }
 
@@ -460,12 +411,9 @@ fn a_word_that_no_command_line_prints_is_left_to_the_caller() {
     let setup = Setup::fetched(&["acme/widget"]);
     for word in ["a\u{202e}b", "a\nb", "a`b"] {
         Setup::repository(&setup.here().join(word));
-        setup.first(
-            &["fix-login", word],
-            "fix-login --repo <PATH|ORIGIN> --no-sweep",
-        );
+        setup.first(&["fix-login", word], "fix-login --repo <PATH|ORIGIN>");
         for flag in ["--branch", "--as", "--manifest"] {
-            setup.unchanged(&["new", "fix-login", "widget", flag, word]);
+            setup.unchanged(&["new", "fix-login", "nothing", flag, word]);
         }
     }
 }
@@ -475,7 +423,7 @@ fn a_line_that_may_mean_something_else_keeps_its_refusal() {
     let setup = Setup::fetched(&["acme/widget"]);
     for args in [
         &["new", "fix-login", "-widget"][..],
-        &["new", "fix-login", "--", "widget"],
+        &["new", "fix-login", "--", "nothing"],
         &["new", "fix-login", "--repo", "widget", "gadget"],
         &["new", "fix-login", "--from", "widget", "gadget"],
         &[
@@ -494,7 +442,7 @@ fn a_line_that_may_mean_something_else_keeps_its_refusal() {
             "widget",
             "--no-sweep",
         ],
-        &["new", "my/login", "widget"],
+        &["new", "my/login", "nothing"],
         &["new", "fix-login", "widget", "--unknown"],
     ] {
         setup.unchanged(args);
@@ -539,10 +487,7 @@ fn the_lookup_waits_for_no_lock_and_contacts_no_origin() {
     let _workspace = held_lock::hold(&setup.root().join("state/mxv"), "triage");
     fs::remove_dir_all(setup.root().join("origins")).unwrap();
     let started = Instant::now();
-    setup.first(
-        &["fix-login", "widget"],
-        "fix-login --repo github.com/acme/widget --no-sweep",
-    );
+    setup.first(&["fix-login", "nothing"], "fix-login --repo <PATH|ORIGIN>");
     // mxv waits five seconds for a lock.
     assert!(started.elapsed() < Duration::from_secs(5));
 }
@@ -550,13 +495,13 @@ fn the_lookup_waits_for_no_lock_and_contacts_no_origin() {
 #[test]
 fn a_repo_value_that_names_a_fetched_origin_is_refused_with_its_short_form() {
     let setup = Setup::fetched(&["acme/widget", "acme/gadget"]);
-    let args = ["new", "fix-login", "--repo", "widget", "--no-sweep"];
+    let args = ["new", "fix-login", "--repo", "widget"];
     let ran = setup.ran(&args);
     assert_eq!(ran.exit, 1);
     assert_eq!(
         ran.stderr,
         "error: \"widget\" is not a git repository with a working tree\n  \
-         help:  run `mxv new fix-login --repo github.com/acme/widget --no-sweep`\n  \
+         help:  run `mxv new fix-login --repo github.com/acme/widget`\n  \
          code:  mxv::repository::not_found\n"
     );
     assert_eq!(
@@ -566,14 +511,14 @@ fn a_repo_value_that_names_a_fetched_origin_is_refused_with_its_short_form() {
             "code": "mxv::repository::not_found",
             "message": "\"widget\" is not a git repository with a working tree",
             "fields": { "path": "widget" },
-            "recovery": run("mxv new fix-login --repo github.com/acme/widget --no-sweep"),
+            "recovery": run("mxv new fix-login --repo github.com/acme/widget"),
         })
     );
     let widget = "--repo github.com/acme/widget";
     for (args, step) in [
         (
             &["new", "--repo", "widget", "fix-login"][..],
-            format!("mxv new fix-login {widget} --no-sweep"),
+            format!("mxv new fix-login {widget}"),
         ),
         (
             &["new", "fix-login", "--repo", "widget", "--dry-run"],
@@ -593,12 +538,12 @@ fn a_repo_value_that_names_a_fetched_origin_is_refused_with_its_short_form() {
                 "topic",
             ],
             format!(
-                "mxv new fix-login {widget} --as w --repo github.com/acme/gadget --branch topic --no-sweep"
+                "mxv new fix-login {widget} --as w --repo github.com/acme/gadget --branch topic"
             ),
         ),
         (
             &["new", "fix-login", "--repo", "widget", "--repo", "nothing"],
-            format!("mxv new fix-login {widget} --repo <PATH|ORIGIN> --no-sweep"),
+            format!("mxv new fix-login {widget} --repo <PATH|ORIGIN>"),
         ),
         (
             &["add", "-w", "triage", "--repo", "widget"],
@@ -701,9 +646,9 @@ fn a_word_that_is_no_workspace_or_stands_beside_the_flag_is_refused_and_archives
 }
 
 impl Setup {
-    /// Runs `mxv new` with `args` and `--no-sweep`, and returns the row.
+    /// Runs `mxv new` with `args`, and returns the row.
     fn made(&self, args: &[&str]) -> Value {
-        let document = self.document(&[&["new"], args, &["--no-sweep"]].concat());
+        let document = self.document(&[&["new"], args].concat());
         assert!(document["code"].is_null(), "{args:?}: {document}");
         document["data"].clone()
     }
@@ -729,7 +674,7 @@ fn a_word_that_names_one_repository_makes_the_workspace_and_the_result_names_its
     assert_eq!(branch, "one");
     assert!(origin.contains("acme/widget"), "{origin}");
 
-    let ran = setup.ran(&["new", "two", "widget", "gadget", "--no-sweep"]);
+    let ran = setup.ran(&["new", "two", "widget", "gadget"]);
     assert_eq!(ran.exit, 0, "{}", ran.stderr);
     for name in ["widget", "gadget"] {
         let shown = format!("{name}: github.com/acme/{name}");
@@ -764,7 +709,7 @@ fn a_directory_in_a_repository_names_the_repository_around_it() {
         &["clone", "--quiet", &origin, here.to_str().unwrap()],
     );
     fs::create_dir(here.join("docs")).unwrap();
-    let ran = setup.ran(&["new", "one", "docs", "--no-sweep"]);
+    let ran = setup.ran(&["new", "one", "docs"]);
     assert_eq!(ran.exit, 0, "{}", ran.stderr);
     let note = format!("note: the checkout \"here\" is of {origin:?}\n");
     assert!(ran.stderr.contains(&note), "{}", ran.stderr);
@@ -840,9 +785,9 @@ fn a_step_with_a_quoted_path_runs_in_a_shell() {
     let origin = origin.display().to_string();
     for (name, folder) in [("one", "my repo"), ("two", "jane's"), ("three", "$(false)")] {
         git(&setup.here(), &["clone", "--quiet", &origin, folder]);
-        let refused = setup.ran(&["new", name, folder, "--as", "app"]);
-        let followed = setup.follow(refused.helps()[0]);
-        assert_eq!(followed.exit, 0, "{folder}: {}", followed.stderr);
+        let ran = setup.ran(&["new", name, folder, "--as", "app"]);
+        assert_eq!(ran.exit, 0, "{folder}: {}", ran.stderr);
+        assert!(setup.root().join("mxv").join(name).join("app").is_dir());
     }
 }
 
@@ -903,8 +848,8 @@ fn a_value_with_a_comma_is_left_to_the_caller_because_repo_splits_it() {
         &["config", "mxv.origin", "https://github.com/a,b/thing"],
     );
     setup.first(
-        &["fix-login", "thing"],
-        "fix-login --repo <PATH|ORIGIN> --no-sweep",
+        &["fix-login", "thing", "nothing"],
+        "fix-login --repo <PATH|ORIGIN> --repo <PATH|ORIGIN>",
     );
 }
 
@@ -918,11 +863,18 @@ fn a_branch_before_a_comma_list_gets_no_step_like_one_before_several_words() {
 }
 
 #[test]
-fn the_help_of_no_sweep_is_true_for_a_dry_run() {
-    let setup = Setup::new();
-    let page = setup.ran(&["new", "-h"]).stdout;
-    let line = page.lines().find(|line| line.contains("--no-sweep"));
-    assert!(line.unwrap().contains("Without it, a real run "), "{page}");
-    let page = setup.ran(&["new", "--help"]).stdout;
-    assert!(page.contains("a dry run only names them"), "{page}");
+fn no_sweep_is_hidden_from_help_and_accepted_for_compatibility() {
+    let setup = Setup::fetched(&["acme/widget"]);
+    for flag in ["-h", "--help"] {
+        let page = setup.ran(&["new", flag]).stdout;
+        assert!(!page.contains("--no-sweep"), "{flag}: {page}");
+    }
+    let ran = setup.ran(&[
+        "new",
+        "compat",
+        "--repo",
+        "github.com/acme/widget",
+        "--no-sweep",
+    ]);
+    assert_eq!(ran.exit, 0, "{}", ran.stderr);
 }
