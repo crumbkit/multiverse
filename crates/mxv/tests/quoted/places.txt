@@ -606,9 +606,6 @@ multiverse/src/phase_plan/secrets/unlock.rs | words | 1 | plural
 multiverse/src/phase_plan/secrets/unlock.rs | words | 1 | spoken(self.wait)
 multiverse/src/phase_plan/secrets/unlock.rs | words | 1 | unit
 multiverse/src/phase_plan/services.rs | name | 1 | app
-multiverse/src/phase_plan/services.rs | words | 1 | kind
-multiverse/src/phase_plan/services.rs | name | 1 | kind.port()
-multiverse/src/phase_plan/services.rs | name | 1 | port
 multiverse/src/phase_plan/task_app.rs | value | 1 | port_suffix(port)
 multiverse/src/phase_plan/urls.rs | name | 1 | domain
 multiverse/src/phase_plan/urls.rs | name | 1 | host_label(workspace.as_str())
@@ -1526,12 +1523,10 @@ mxv/src/next.rs | words | 2 | repair
 mxv/src/next.rs | words | 1 | text
 mxv/src/next.rs | name | 1 | unit
 mxv/src/own_apps.rs | name | 1 | app
-mxv/src/own_apps.rs | system | 2 | error
+mxv/src/own_apps.rs | system | 1 | error
 mxv/src/own_apps.rs | name | 2 | failure.code
 mxv/src/own_apps.rs | words | 2 | failure.message
 mxv/src/own_apps.rs | number | 1 | line
-mxv/src/own_apps.rs | number | 1 | listener.address
-mxv/src/own_apps.rs | number | 1 | listener.kind
 mxv/src/own_apps.rs | name | 1 | process
 mxv/src/postgres.rs | words | 1 | multiverse::serve_postgres(&cluster)
 mxv/src/postgres.rs | words | 1 | what
@@ -2207,10 +2202,3 @@ phase/src/test_docker.rs | test | 1 | root.display()
 phase/src/test_docker/objects.rs | test | 1 | String::from_utf8_lossy(&output.stderr).trim()
 phase/src/test_docker/objects.rs | test | 1 | label
 phase/src/test_docker/objects.rs | test | 1 | output.status
-services/src/lib.rs | system | 2 | error
-services/src/lib.rs | words | 3 | kind
-services/src/lib.rs | words | 1 | kinds.join(", ")
-services/src/lib.rs | words | 1 | message
-services/src/lib.rs | name | 1 | port
-services/src/lib.rs | words | 1 | self.as_str()
-services/src/lib.rs | words | 1 | word

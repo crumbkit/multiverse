@@ -1086,13 +1086,16 @@ fn mxv_aws_runs_the_hosts_rustack_for_all_five_aws_kinds_on_its_ledger_port() {
     assert_eq!(input(&built, "mxv-aws", "version"), "0.12.2");
     // phase compares inputs and never a password, so the input is what
     // restarts a server that an older mxv started with fewer services.
-    assert_eq!(input(&built, "mxv-aws", "services"), "s3,sqs,kms,ses,sts");
+    assert_eq!(
+        input(&built, "mxv-aws", "services"),
+        "dynamodb,s3,sqs,kms,ses,sts"
+    );
     assert_eq!(
         resolved(&built, "mxv-aws"),
         BTreeMap::from(
             [
                 ("GATEWAY_LISTEN", "127.0.0.1:41006"),
-                ("SERVICES", "s3,sqs,kms,ses,sts"),
+                ("SERVICES", "dynamodb,s3,sqs,kms,ses,sts"),
             ]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
         )

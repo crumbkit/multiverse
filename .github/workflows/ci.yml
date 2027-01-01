@@ -158,12 +158,12 @@ jobs:
         id: rustack
         with:
           path: ${{ runner.temp }}/rustack
-          key: rustack-0.12.2-s3-sqs-kms-ses-sts-${{ runner.os }}-${{ steps.image.outputs.image }}
+          key: rustack-0.12.2-dynamodb-s3-sqs-kms-ses-sts-${{ runner.os }}-${{ steps.image.outputs.image }}
       - name: rustack
         if: steps.rustack.outputs.cache-hit != 'true'
         run: >-
           cargo install rustack-cli --locked --version 0.12.2
-          --no-default-features --features s3,sqs,kms,ses,sts
+          --no-default-features --features dynamodb,s3,sqs,kms,ses,sts
           --root "$RUNNER_TEMP/rustack"
       - run: echo "$RUNNER_TEMP/rustack/bin" >> "$GITHUB_PATH"
       # Floci 2.7.0, which mxv runs in place of Rustack when a `floci-aws` is

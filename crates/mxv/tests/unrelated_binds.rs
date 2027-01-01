@@ -15,6 +15,8 @@
 
 #[path = "support/build_dir.rs"]
 mod build_dir;
+#[path = "support/fake_rustack.rs"]
+mod fake_rustack;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -108,6 +110,7 @@ impl Setup {
         let root = dir.path().canonicalize().unwrap();
         repository(&root);
         fs::create_dir_all(root.join("config/mxv")).unwrap();
+        fake_rustack::install(&root.join("bin"));
         let ports = PortBlock::claim();
         fs::write(root.join("config/mxv/config.toml"), ports.config_line()).unwrap();
         let setup = Self { dir, _ports: ports };
@@ -137,7 +140,7 @@ impl Setup {
             .args(args)
             .current_dir(&root)
             .env_clear()
-            .env("PATH", PATH)
+            .env("PATH", format!("{}:{PATH}", root.join("bin").display()))
             .envs(GIT_ENV.iter().copied())
             .env("HOME", &root)
             .env("XDG_CONFIG_HOME", root.join("config"))
@@ -237,7 +240,7 @@ fn a_task_starts_the_service_that_it_needs_and_not_the_process_whose_bind_is_ref
 
     let first = setup.run("probe");
 
-    let starts = "mxv: starting mxv-services and mxv-provision for the task \"probe\"; the services run until `mxv down --workspace triage`.\n";
+    let starts = "mxv: starting mxv-aws and mxv-provision for the task \"probe\"; the services run until `mxv down --workspace triage`.\n";
     assert_ran(&first, "reached\n", &format!("{starts}{SERVER_LEFT_OUT}"));
     let units = setup.units();
     let running = |name: &str| {
@@ -245,7 +248,7 @@ fn a_task_starts_the_service_that_it_needs_and_not_the_process_whose_bind_is_ref
             .iter()
             .any(|(unit, state, _)| unit == name && state == "running")
     };
-    assert!(running("mxv-services") && !running("server"), "{units:?}");
+    assert!(running("mxv-aws") && !running("server"), "{units:?}");
     // The services run, so the next run starts and restarts none.
     assert_ran(&setup.run("probe"), "reached\n", SERVER_LEFT_OUT);
     assert_eq!(setup.units(), units);

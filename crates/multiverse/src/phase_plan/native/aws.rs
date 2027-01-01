@@ -1,6 +1,6 @@
 //! The host app `mxv-aws`, which runs the host's `floci-aws`, or without one
-//! its `rustack`, for every s3, sqs, kms, ses and sts service of a workspace
-//! on one port.
+//! its `rustack`, for every dynamodb, s3, sqs, kms, ses and sts service of a
+//! workspace on one port.
 //!
 //! A `floci-aws` anywhere on PATH wins over a `rustack`, and mxv admits it
 //! only when its file is one of the Floci 2.7.0 builds that mxv pins; any
@@ -27,10 +27,10 @@ mod floci_services;
 mod tests;
 
 /// The kinds that `mxv-aws` always serves, as Rustack's `SERVICES` names
-/// them. It serves all five whichever the manifest declares, so adding a
-/// kind of the five leaves its plan, and the data in its memory, unchanged.
+/// them. It serves all six whichever the manifest declares, so adding a
+/// kind of the six leaves its plan, and the data in its memory, unchanged.
 /// A Rustack built without one of them exits at once and names it.
-const RUSTACK_SERVICES: &str = "s3,sqs,kms,ses,sts";
+const RUSTACK_SERVICES: &str = "dynamodb,s3,sqs,kms,ses,sts";
 
 /// The path of Rustack's health check, which answers once every service it
 /// serves is ready.
@@ -44,11 +44,12 @@ const FLOCI_HEALTH: &str = "/_floci/health";
 const TMPDIR: &str = "TMPDIR";
 
 /// The services of [`FLOCI_SERVICES`] that mxv turns on whichever kinds the
-/// manifest declares, so adding a kind leaves the plan unchanged: S3, SQS,
-/// KMS and SES; IAM, whose setting also turns on STS, which has none of its
-/// own, and where `mxv-provision` creates the declared roles; and Route 53,
-/// where a program puts the DKIM records that verify a domain for SES.
-const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "iam", "route53"];
+/// manifest declares, so adding a kind leaves the plan unchanged: DynamoDB,
+/// S3, SQS, KMS and SES; IAM, whose setting also turns on STS, which has
+/// none of its own, and where `mxv-provision` creates the declared roles;
+/// and Route 53, where a program puts the DKIM records that verify a domain
+/// for SES.
+const FLOCI_SERVED: &[&str] = &["dynamodb", "s3", "sqs", "kms", "ses", "iam", "route53"];
 
 /// The file in Floci's directory that `DOCKER_HOST` names, which nothing
 /// creates.

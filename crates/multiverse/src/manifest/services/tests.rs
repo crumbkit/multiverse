@@ -80,13 +80,10 @@ fn a_manifest_with_services_adds_each_backend_to_the_port_ledger_and_its_apps() 
     let manifest = parse(SERVICES).unwrap();
     assert_eq!(
         manifest.backends().into_iter().collect::<Vec<_>>(),
-        [Backend::Services, Backend::Rustack]
+        [Backend::Rustack]
     );
-    assert_eq!(manifest.ledger_ports(), ["api", "mxv-dynamodb", "mxv-aws"]);
-    assert_eq!(
-        manifest.service_apps(),
-        ["mxv-services", "mxv-aws", "mxv-provision"]
-    );
+    assert_eq!(manifest.ledger_ports(), ["api", "mxv-aws"]);
+    assert_eq!(manifest.service_apps(), ["mxv-aws", "mxv-provision"]);
 }
 
 #[test]
@@ -108,10 +105,7 @@ fn a_manifest_of_services_alone_is_valid() {
 #[test]
 fn a_process_that_needs_services_receives_their_variables_and_one_that_needs_none_receives_none() {
     let manifest = parse(SERVICES).unwrap();
-    let ports = BTreeMap::from([
-        ("mxv-dynamodb".to_owned(), 41_000),
-        ("mxv-aws".to_owned(), 41_001),
-    ]);
+    let ports = BTreeMap::from([("mxv-aws".to_owned(), 41_001)]);
     let login = crate::service::Login::of("worker", None);
     let worker = manifest.service_variables(&manifest.processes["worker"], &ports, &login);
     let expected = [
@@ -119,14 +113,14 @@ fn a_process_that_needs_services_receives_their_variables_and_one_that_needs_non
         ("AWS_CONFIG_FILE", "/dev/null"),
         ("AWS_EC2_METADATA_DISABLED", "true"),
         ("AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
-        ("AWS_ENDPOINT_URL_DYNAMODB", "http://127.0.0.1:41000"),
+        ("AWS_ENDPOINT_URL_DYNAMODB", "http://127.0.0.1:41001"),
         ("AWS_ENDPOINT_URL_KMS", "http://127.0.0.1:41001"),
         ("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:41001"),
         ("AWS_ENDPOINT_URL_SQS", "http://127.0.0.1:41001"),
         ("AWS_REGION", "us-east-1"),
         ("AWS_SECRET_ACCESS_KEY", "test"),
         ("AWS_SHARED_CREDENTIALS_FILE", "/dev/null"),
-        ("INBOX_DYNAMODB_PORT", "41000"),
+        ("INBOX_DYNAMODB_PORT", "41001"),
         ("INBOX_TABLE", "inbox"),
         ("JOBS_URL", "http://127.0.0.1:41001/000000000000/jobs"),
         ("MAIL_BUCKET", "inbox-mail"),

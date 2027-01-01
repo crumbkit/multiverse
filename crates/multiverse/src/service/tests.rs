@@ -16,10 +16,7 @@ fn table(hash: &str) -> Table {
 }
 
 fn ports() -> BTreeMap<String, u16> {
-    BTreeMap::from([
-        ("mxv-dynamodb".to_owned(), 41_000),
-        ("mxv-aws".to_owned(), 41_001),
-    ])
+    BTreeMap::from([("mxv-aws".to_owned(), 41_001)])
 }
 
 #[test]
@@ -138,7 +135,7 @@ fn a_process_receives_the_common_variables_each_endpoint_it_needs_and_each_servi
                 ("AWS_CONFIG_FILE", "/dev/null"),
                 ("AWS_EC2_METADATA_DISABLED", "true"),
                 ("AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
-                ("AWS_ENDPOINT_URL_DYNAMODB", "http://127.0.0.1:41000"),
+                ("AWS_ENDPOINT_URL_DYNAMODB", "http://127.0.0.1:41001"),
                 ("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:41001"),
                 ("AWS_REGION", "us-east-1"),
                 ("AWS_SECRET_ACCESS_KEY", "test"),
@@ -152,11 +149,9 @@ fn a_process_receives_the_common_variables_each_endpoint_it_needs_and_each_servi
 }
 
 #[test]
-fn dynamodb_runs_in_mxv_services_on_its_own_port_and_the_other_aws_kinds_share_mxv_aws() {
-    assert_eq!(ServiceKind::Dynamodb.backend(), Backend::Services);
-    assert_eq!(Backend::Services.app(), "mxv-services");
-    assert_eq!(ServiceKind::Dynamodb.port(), "mxv-dynamodb");
+fn all_aws_kinds_share_mxv_aws() {
     for kind in [
+        ServiceKind::Dynamodb,
         ServiceKind::S3,
         ServiceKind::Sqs,
         ServiceKind::Kms,
@@ -223,13 +218,13 @@ fn two_services_that_bind_one_variable_clash_unless_it_renders_alike() {
     };
     let names = ["a".to_owned(), "b".to_owned()];
     let s3 = bound(ServiceKind::S3, "{endpoint}");
-    let sqs = bound(ServiceKind::Sqs, "{endpoint}");
     let dynamodb = bound(ServiceKind::Dynamodb, "{endpoint}");
+    let redis = bound(ServiceKind::Redis, "{host_port}");
     assert_eq!(
-        check_bindings([(&names[0], &s3), (&names[1], &sqs)]),
+        check_bindings([(&names[0], &s3), (&names[1], &dynamodb)]),
         Ok(())
     );
-    let clash = check_bindings([(&names[0], &s3), (&names[1], &dynamodb)]).unwrap_err();
+    let clash = check_bindings([(&names[0], &s3), (&names[1], &redis)]).unwrap_err();
     assert_eq!((clash.what, clash.name.as_str()), ("variable", "ENDPOINT"));
 }
 

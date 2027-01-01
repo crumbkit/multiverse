@@ -17,6 +17,8 @@
     reason = "the tests hold the mxv that they signal, and wait for it"
 )]
 
+#[path = "support/fake_rustack.rs"]
+mod fake_rustack;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -142,6 +144,7 @@ impl Setup {
         repository(&root);
         fs::create_dir_all(root.join("config/mxv")).unwrap();
         fs::create_dir_all(root.join("bin")).unwrap();
+        fake_rustack::install(&root.join("bin"));
         let ports = PortBlock::claim();
         fs::write(root.join("config/mxv/config.toml"), ports.config_line()).unwrap();
         let setup = Self { dir, _ports: ports };
@@ -860,7 +863,7 @@ fn up_of_services_alone_reads_no_secret_and_prints_no_line_about_one() {
             setup.approve(&[]);
         }
 
-        let up = setup.mxv(&["up", "-w", NAME, "mxv-services"]);
+        let up = setup.mxv(&["up", "-w", NAME, "mxv-aws"]);
 
         assert_eq!(up.code, 0, "{}", up.document);
         assert_eq!(setup.events(), Vec::<String>::new());

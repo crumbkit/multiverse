@@ -19,6 +19,8 @@
 mod build_dir;
 #[path = "support/fake_postgres.rs"]
 mod fake_postgres;
+#[path = "support/fake_rustack.rs"]
+mod fake_rustack;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -56,7 +58,7 @@ const CACHE: &str = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{u
 const ASK_STORE: &str = r#"curl -sSf -o /dev/null -X POST "$AWS_ENDPOINT_URL_DYNAMODB" -H 'X-Amz-Date: 20260101T000000Z' -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/dynamodb/aws4_request, SignedHeaders=host, Signature=0' -H 'X-Amz-Target: DynamoDB_20120810.DescribeTable' -H 'Content-Type: application/x-amz-json-1.0' -d "{\"TableName\":\"$STORE_TABLE\"}" && echo reached"#;
 
 /// The line of a run that starts the services of [`STORE`] for `check`.
-const STARTS_STORE: &str = "mxv: starting mxv-services and mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n";
+const STARTS_STORE: &str = "mxv: starting mxv-aws and mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n";
 
 /// The line of a run that starts the services of [`CACHE`] for `check`.
 const STARTS_CACHE: &str = "mxv: starting mxv-redis and mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n";
@@ -101,6 +103,7 @@ impl Setup {
         };
         fs::create_dir_all(setup.root().join("config/mxv")).unwrap();
         fs::create_dir_all(setup.root().join("bin")).unwrap();
+        fake_rustack::install(&setup.root().join("bin"));
         fs::write(
             setup.root().join("config/mxv/config.toml"),
             setup.ports.config_line(),
@@ -272,7 +275,7 @@ fn a_task_that_needs_a_stopped_service_starts_it_and_reaches_it() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stdout(&output), "reached\n");
     assert_eq!(stderr(&output), STARTS_STORE);
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
 }
 
 #[test]
@@ -292,7 +295,7 @@ fn a_mise_task_starts_every_service_with_no_needs_declared() {
         stderr(&output).contains("for the task \"check\"; the services run until"),
         "{output:?}"
     );
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
     assert!(setup.pid("mxv-redis").is_some());
 }
 
@@ -305,14 +308,14 @@ fn a_declared_task_without_needs_starts_nothing_and_prints_nothing() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stdout(&output), "done\n");
     assert_eq!(stderr(&output), "");
-    assert_eq!(setup.pid("mxv-services"), None);
+    assert_eq!(setup.pid("mxv-aws"), None);
 }
 
 #[test]
 fn a_second_run_starts_nothing_prints_nothing_and_keeps_the_services_pid() {
     let setup = Setup::new(&format!("{STORE}{}", check(ASK_STORE, "\"store\"")));
     setup.run();
-    let before = setup.pid("mxv-services");
+    let before = setup.pid("mxv-aws");
     assert!(before.is_some());
 
     let output = setup.run();
@@ -320,7 +323,7 @@ fn a_second_run_starts_nothing_prints_nothing_and_keeps_the_services_pid() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stdout(&output), "reached\n");
     assert_eq!(stderr(&output), "");
-    assert_eq!(setup.pid("mxv-services"), before);
+    assert_eq!(setup.pid("mxv-aws"), before);
 }
 
 #[test]
@@ -419,7 +422,7 @@ fn ctrl_c_after_the_services_start_runs_no_task_and_leaves_them_running() {
 
     assert!(!output.status.success(), "{output:?}");
     assert!(!setup.checkout("app").join("ran").exists());
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
 }
 
 #[test]
@@ -476,7 +479,7 @@ fn the_task_keeps_its_output_and_exit_code_and_a_pipe_on_stdout_closes_when_it_e
     assert_eq!(shown, "out\n");
     assert_eq!(output.status.code(), Some(7), "{output:?}");
     assert_eq!(stderr(&output), format!("{STARTS_STORE}err\n"));
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
 }
 
 #[test]
@@ -509,7 +512,7 @@ fn the_end_of_a_task_without_a_terminal_stops_no_service_and_names_none() {
             "{STARTS_STORE}mxv stopped processes that the task left running. A process that must keep running belongs in mxv.toml.\n"
         )
     );
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
 }
 
 #[test]
@@ -526,12 +529,12 @@ fn a_run_starts_services_with_no_grant_and_leaves_a_running_process_running() {
     setup.json(&["up", "-w", NAME, "worker"]);
     let worker = setup.pid("worker");
     assert!(worker.is_some());
-    assert_eq!(setup.pid("mxv-services"), None);
+    assert_eq!(setup.pid("mxv-aws"), None);
 
     let output = setup.run();
 
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
     assert_eq!(setup.pid("worker"), worker);
 }
 
@@ -546,21 +549,21 @@ fn a_task_of_one_checkout_starts_a_service_of_another() {
 
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stdout(&output), "reached\n");
-    assert!(setup.pid("mxv-services").is_some());
+    assert!(setup.pid("mxv-aws").is_some());
     assert!(setup.pid("mxv-redis").is_some());
 }
 
 #[test]
 fn exec_names_a_stopped_backend_once_starts_nothing_and_is_silent_when_it_runs() {
     let setup = Setup::new(STORE);
-    let line = "mxv: mxv-services is not running, and `mxv exec` starts no services; `mxv up --workspace triage mxv-services` starts it.\n";
+    let line = "mxv: mxv-aws is not running, and `mxv exec` starts no services; `mxv up --workspace triage mxv-aws` starts it.\n";
 
     assert_eq!(setup.exec_true(), line);
-    assert_eq!(setup.pid("mxv-services"), None);
+    assert_eq!(setup.pid("mxv-aws"), None);
 
     // The command that the line names works as printed.
     let output = setup
-        .mxv(&["up", "--workspace", NAME, "mxv-services"])
+        .mxv(&["up", "--workspace", NAME, "mxv-aws"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -578,7 +581,7 @@ fn exec_names_every_stopped_backend_in_one_line_with_one_command() {
     assert!(
         shown.contains(
             " are not running, and `mxv exec` starts no services; `mxv up --workspace triage mxv-"
-        ) && shown.contains("mxv-services")
+        ) && shown.contains("mxv-aws")
             && shown.contains("mxv-redis")
             && shown.ends_with("` starts them.\n")
             && !shown.contains("mxv-provision"),
@@ -630,23 +633,23 @@ fn no_services_starts_nothing_names_the_stopped_service_and_keeps_the_tasks_outp
     assert_eq!(stdout(&output), "mxv-test-items\n");
     assert_eq!(
         stderr(&output),
-        "mxv: mxv-services is not running, and `mxv run --no-services` starts no services; `mxv up --workspace triage mxv-services` starts it.\n"
+        "mxv: mxv-aws is not running, and `mxv run --no-services` starts no services; `mxv up --workspace triage mxv-aws` starts it.\n"
     );
-    assert_eq!(setup.pid("mxv-services"), None);
+    assert_eq!(setup.pid("mxv-aws"), None);
 }
 
 #[test]
 fn no_services_prints_nothing_when_the_services_run() {
     let setup = Setup::new(&format!("{STORE}{}", check(ASK_STORE, "\"store\"")));
     setup.run();
-    let before = setup.pid("mxv-services");
+    let before = setup.pid("mxv-aws");
 
     let output = run_without_services(&setup);
 
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(stdout(&output), "reached\n");
     assert_eq!(stderr(&output), "");
-    assert_eq!(setup.pid("mxv-services"), before);
+    assert_eq!(setup.pid("mxv-aws"), before);
 }
 
 #[test]
@@ -660,7 +663,7 @@ fn no_services_names_only_a_service_that_the_task_receives() {
         shown.starts_with("mxv: mxv-redis is not running"),
         "{shown}"
     );
-    assert!(!shown.contains("mxv-services"), "{shown}");
+    assert!(!shown.contains("mxv-aws"), "{shown}");
     assert_eq!(setup.count("served"), 0);
 }
 
@@ -802,14 +805,12 @@ fn yes_stops_the_services_that_a_run_left_running_and_archives() {
     let setup = Setup::new(&format!("{STORE}{}", check("true", "\"store\"")));
     let output = setup.run();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let pid = setup.pid("mxv-services").unwrap();
+    let pid = setup.pid("mxv-aws").unwrap();
 
     let document = setup.json(&["archive", "-w", NAME, "--yes"]);
 
     assert!(
-        document["data"]["stopped"]
-            .to_string()
-            .contains("mxv-services"),
+        document["data"]["stopped"].to_string().contains("mxv-aws"),
         "{document}"
     );
     assert!(!setup.checkout("app").exists(), "{document}");

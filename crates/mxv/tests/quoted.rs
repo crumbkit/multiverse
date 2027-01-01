@@ -1,8 +1,8 @@
 //! The check that each value that mxv did not write itself reaches a text
 //! through one of [`HELPERS`], which put it in quotation marks.
 //!
-//! The test reads the sources of `mxv`, `multiverse`, `mxv-phase` and
-//! `mxv-services` and finds each value that `format!`, `write!`, `print!` and
+//! The test reads the sources of `mxv`, `multiverse` and `mxv-phase` and
+//! finds each value that `format!`, `write!`, `print!` and
 //! their kin interpolate, and each value that `push_str` and `write_str`
 //! append. A value passes when it goes through a helper, when the function
 //! bound its name to a helper's result, when it is a constant and when it is a
@@ -531,7 +531,7 @@ fn listed() -> BTreeMap<(String, String), (String, usize)> {
 fn each_value_that_mxv_did_not_write_goes_through_a_helper_or_stands_in_the_list() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut places: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
-    for name in ["multiverse", "mxv", "phase", "services"] {
+    for name in ["multiverse", "mxv", "phase"] {
         for path in sources(&crates.join(name).join("src")) {
             let file = path
                 .strip_prefix(crates)

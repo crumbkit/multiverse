@@ -53,11 +53,8 @@ use role::create_role;
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct Spec {
-    /// The host port of the dynamodb services, which `mxv-services`
-    /// serves, or `None` when no service needs it.
-    pub dynamodb: Option<u16>,
-    /// The host port of `mxv-aws`, which serves the s3, sqs, kms, ses and
-    /// sts services, or `None` when no service needs it.
+    /// The host port of `mxv-aws`, which serves the dynamodb, s3, sqs, kms,
+    /// ses and sts services, or `None` when no service needs it.
     pub aws: Option<u16>,
     /// The tables, by name.
     #[serde(default)]
@@ -104,8 +101,8 @@ impl Spec {
         for service in manifest.services.values() {
             let port = ports.get(service.kind.port()).copied();
             match service.kind {
-                ServiceKind::Dynamodb => spec.dynamodb = port,
-                ServiceKind::S3
+                ServiceKind::Dynamodb
+                | ServiceKind::S3
                 | ServiceKind::Sqs
                 | ServiceKind::Kms
                 | ServiceKind::Ses
@@ -291,7 +288,7 @@ pub fn provision(
     };
     for (name, table) in &spec.tables {
         let resource = format!("table {name}");
-        let port = backend(spec.dynamodb, &resource)?;
+        let port = backend(spec.aws, &resource)?;
         log(&create_table(port, name, table, &resource, deadline)?);
     }
     for name in &spec.buckets {

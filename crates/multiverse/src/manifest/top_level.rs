@@ -67,7 +67,7 @@ pub(super) fn check_reserved_names(
 /// Returns the reserved prefix that `name` starts with: `unit_prefix`, the
 /// host's own, or [`RESERVED_PREFIX`], which names the apps and ledger
 /// ports that [`crate::Runs`] adds under every host, such as
-/// `mxv-services` and `mxv-aws`.
+/// `mxv-aws` and `mxv-provision`.
 pub(crate) fn reserved_prefix<'a>(name: &str, unit_prefix: &'a str) -> Option<&'a str> {
     [unit_prefix, RESERVED_PREFIX]
         .into_iter()

@@ -129,9 +129,8 @@ pub use crate::needed::NEEDS_UNREACHABLE;
 pub use crate::needs::{NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT};
 #[doc(hidden)]
 pub use crate::own_apps::{
-    KEEPER_WORDS, MYSQL_WORDS, OWN_APP_WORDS, POSTGRES_WORDS, PROVISION_WORDS, SERVICES_WORDS,
-    is_keeper, is_mysql, is_postgres, is_provisioner, is_services, keep, mysql, postgres,
-    provision, services,
+    KEEPER_WORDS, MYSQL_WORDS, OWN_APP_WORDS, POSTGRES_WORDS, PROVISION_WORDS, is_keeper, is_mysql,
+    is_postgres, is_provisioner, keep, mysql, postgres, provision,
 };
 #[doc(hidden)]
 pub use crate::proxy::{
