@@ -325,23 +325,8 @@ pub enum ArchiveRefusal {
     /// `mxv new` has not finished the workspace, so its record names
     /// checkouts that may be missing or partial.
     Creating,
-    /// An archive already holds the name, and it is not one that moves to a
-    /// dated name, as [`EarlierArchive`](crate::EarlierArchive) does.
+    /// An archive already holds the name.
     NameTaken(Box<Archive>),
-    /// The archive of the name stopped before it retired every checkout,
-    /// and its workspace was removed afterwards, so nothing says that the
-    /// archive holds the whole workspace and it is never finished.
-    /// `Workspaces::repair` moves it aside.
-    WorkspaceRemoved(Box<Archive>),
-    /// The archive of the name has not finished, its workspace is gone, and
-    /// the pin of a checkout no longer names its commit, so it cannot be
-    /// finished. `Workspaces::repair` moves it aside.
-    PinsGone(Box<Archive>),
-    /// mxv stopped while it moved the archive to its dated name, so
-    /// two records hold one archive id and the archive's files are split
-    /// between their directories. The archive holds the other record.
-    /// `Workspaces::repair` of either name finishes the move.
-    RenameUnfinished(Box<Archive>),
     /// A clone's mirror is gone, so nothing could hold its pin.
     MirrorMissing {
         /// The checkout's folder.
@@ -359,10 +344,10 @@ pub enum ArchiveRefusal {
     },
     /// The workspace holds work that the archive cannot represent.
     Unkeepable(Box<Unkeepable>),
-    /// A checkout differs from what the archive admitted. The checkout is
-    /// back in its place and the record stays.
+    /// The workspace changed after it was admitted, so `--force` would lose
+    /// more than confirmed.
     SourceChanged {
-        /// The checkout's folder.
+        /// The checkout's folder or workspace name.
         folder: String,
         /// What differs, one sentence for each difference.
         differences: Vec<String>,

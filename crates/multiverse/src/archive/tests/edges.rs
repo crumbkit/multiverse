@@ -418,44 +418,6 @@ fn a_restored_clone_that_tracked_origin_still_tracks_origin() {
 }
 
 #[test]
-fn what_an_earlier_forced_run_listed_and_the_rerun_kept_is_not_recorded_as_lost() {
-    let setup = setup();
-    setup.create();
-    write(setup.checkout().join("scratch.txt"), "doomed\n");
-    let plan = setup.plan(force());
-    stop_at("record");
-    assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
-    clear_hook();
-    fs::remove_file(setup.checkout().join("scratch.txt")).unwrap();
-    let archive = setup.archive();
-    assert!(
-        archive
-            .lost
-            .iter()
-            .all(|item| !item.contains("scratch.txt")),
-        "{:?}",
-        archive.lost
-    );
-}
-
-#[test]
-fn what_a_forced_run_lost_with_a_checkout_it_retired_stays_recorded_as_lost() {
-    let setup = setup();
-    setup.create();
-    write(setup.checkout().join("big.bin"), "x".repeat(2048));
-    let plan = setup.plan(force().with_max_file(1024));
-    stop_at("retired:app");
-    assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
-    clear_hook();
-    let archive = setup.archive_with(ArchiveOptions::default().with_max_file(1024));
-    assert!(
-        archive.lost.iter().any(|item| item.contains("big.bin")),
-        "{:?}",
-        archive.lost
-    );
-}
-
-#[test]
 fn a_run_stopped_after_the_pins_leaves_no_second_pin_when_it_runs_again() {
     let setup = setup();
     let workspace = setup.create();

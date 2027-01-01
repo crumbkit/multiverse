@@ -6,7 +6,6 @@ use multiverse::{
     WorkspaceName, printable,
 };
 
-use super::stopped::stopped_archive;
 use super::{configured, parse_name, service_dir, services_clause};
 use crate::cli::RemoveArgs;
 use crate::clock;
@@ -198,7 +197,7 @@ pub(crate) fn remove(
     match outcome {
         Removed::Done(done) => {
             let removed = done.removal;
-            let mut held = processes::held_sentences(&name, done.held);
+            let held = processes::held_sentences(&name, done.held);
             crate::proxy::sync(
                 environment,
                 &multiverse::Store::new(environment.records()?),
@@ -206,7 +205,6 @@ pub(crate) fn remove(
                 multiverse::SyncMode::IfRunning,
                 served,
             );
-            held.extend(stopped_archive(environment, &removed.workspace)?);
             Ok(Prose::new(
                 RemovalResult::new(&removed, false)
                     .with_services(done.services.as_deref())

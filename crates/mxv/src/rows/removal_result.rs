@@ -4,8 +4,6 @@ use multiverse::{BranchFate, CheckoutRemoval, Fate, HeldBy, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::archived::DeletedBranchRow;
-
 /// Whether a run of `mxv archive`, `mxv restore` or `mxv remove` changed
 /// anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -42,9 +40,6 @@ pub(crate) struct RemovalResult {
     /// What happens to the workspace's directory: `removed`, `missing` when
     /// it was already gone, or `kept` when it still holds other files.
     pub(super) directory: DirectoryFate,
-    /// The branches that `mxv remove --archived` deletes because a restore
-    /// that stopped created them, or empty for every other removal.
-    pub(super) branches_deleted: Vec<DeletedBranchRow>,
     /// What happens to each checkout and its branch.
     pub(super) checkouts: Vec<CheckoutRemovalRow>,
     /// Whether `--force` allowed discarding uncommitted changes, untracked

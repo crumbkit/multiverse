@@ -73,13 +73,6 @@ impl Setup {
         self.root().join("state/mxv/archives/triage/archive.json")
     }
 
-    pub(crate) fn delete_pin(&self) {
-        let checkout = &read_json(&self.archive_record())["checkouts"][0];
-        let holder = checkout["mirror"].as_str().or(checkout["source"].as_str());
-        let pin = checkout["pin"].as_str().unwrap();
-        git(Path::new(holder.unwrap()), &["update-ref", "-d", pin]);
-    }
-
     pub(crate) fn head(&self) -> String {
         git(&self.checkout(), &["rev-parse", "HEAD"])
             .trim()

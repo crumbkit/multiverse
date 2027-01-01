@@ -635,92 +635,23 @@ fn live(dir: &Path, name: &str) -> (Store, Workspace) {
 }
 
 #[test]
-fn an_advance_admits_live_to_retiring_and_writes_the_archive_id() {
+fn legacy_retiring_workspace_record_reads_as_live_and_advance_only_permits_creating_to_live() {
     let dir = tempfile::tempdir().unwrap();
     let (store, mut workspace) = live(dir.path(), "app");
-    let retiring = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    assert_eq!(workspace.state(), retiring);
+    let path = store.path(&workspace.name);
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    value["state"] = serde_json::json!({ "retiring": { "archive": "a".repeat(32) } });
+    fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
     let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.state(), retiring);
-    let value: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(store.path(&workspace.name)).unwrap()).unwrap();
-    assert_eq!(
-        value["state"],
-        serde_json::json!({ "retiring": { "archive": "a".repeat(32) } })
-    );
-}
+    assert_eq!(read.state(), WorkspaceState::Live);
 
-#[test]
-fn an_advance_to_retiring_mints_a_missing_stable_id_even_beside_an_older_unfinished_archive() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    written_without_id(&store, &workspace);
-    write_older_archive(dir.path(), "app", None);
-    let mut held = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(held.id, None);
-    store
-        .advance(&mut held, WorkspaceState::retiring(archive_id('a')))
-        .unwrap();
-    workspace = store.read(&workspace.name).unwrap().unwrap();
-    assert!(workspace.id.is_some());
-    assert_eq!(workspace.id, held.id);
-}
-
-#[test]
-fn an_advance_from_retiring_into_an_archive_to_the_same_archive_writes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
     let retiring = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    let before = fs::read(store.path(&workspace.name)).unwrap();
-    workspace.pinned = true;
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    assert_eq!(workspace.state(), retiring);
-    assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-}
-
-#[test]
-fn an_advance_refuses_retiring_into_one_archive_to_retiring_into_another() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    let first = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, first.clone()).unwrap();
-    let before = fs::read(store.path(&workspace.name)).unwrap();
-    let refused = store.advance(&mut workspace, WorkspaceState::retiring(archive_id('b')));
-    assert!(
-        matches!(&refused, Err(Error::TransitionRefused { from, .. }) if *from == first),
-        "{refused:?}"
-    );
-    assert_eq!(workspace.state(), first);
-    assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-}
-
-#[test]
-fn a_repoint_moves_a_retiring_workspace_to_the_archive_it_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    store
-        .advance(&mut workspace, WorkspaceState::retiring(archive_id('a')))
-        .unwrap();
-    store.repoint(&mut workspace, &archive_id('c')).unwrap();
-    let repointed = WorkspaceState::retiring(archive_id('c'));
-    assert_eq!(workspace.state(), repointed);
-    assert_eq!(
-        store.read(&workspace.name).unwrap().unwrap().state(),
-        repointed
-    );
-}
-
-#[test]
-fn a_repoint_refuses_a_live_workspace_and_writes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    let before = fs::read(store.path(&workspace.name)).unwrap();
-    let refused = store.repoint(&mut workspace, &archive_id('c'));
+    let refused = store.advance(&mut workspace, retiring);
     assert!(
         matches!(
-            &refused,
+            refused,
             Err(Error::TransitionRefused {
                 from: WorkspaceState::Live,
                 ..
@@ -729,57 +660,6 @@ fn a_repoint_refuses_a_live_workspace_and_writes_nothing() {
         "{refused:?}"
     );
     assert_eq!(workspace.state(), WorkspaceState::Live);
-    assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-}
-
-#[test]
-fn an_abandon_moves_a_retiring_workspace_back_to_live_and_keeps_its_id() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    store
-        .advance(&mut workspace, WorkspaceState::retiring(archive_id('a')))
-        .unwrap();
-    let id = workspace.id.clone();
-    store.abandon(&mut workspace).unwrap();
-    assert_eq!(workspace.state(), WorkspaceState::Live);
-    let stored = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(stored.state(), WorkspaceState::Live);
-    assert_eq!(stored.id, id);
-}
-
-#[test]
-fn an_abandon_refuses_a_live_or_creating_workspace_and_writes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut held) = live(dir.path(), "app");
-    let mut creating = workspace("web");
-    store.create(&mut creating).unwrap();
-    for (workspace, from) in [
-        (&mut held, WorkspaceState::Live),
-        (&mut creating, WorkspaceState::Creating),
-    ] {
-        let before = fs::read(store.path(&workspace.name)).unwrap();
-        let refused = store.abandon(workspace);
-        assert!(
-            matches!(&refused, Err(Error::TransitionRefused { from: at, to: WorkspaceState::Live, .. }) if *at == from),
-            "{refused:?}"
-        );
-        assert_eq!(workspace.state(), from);
-        assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-    }
-}
-
-#[test]
-fn an_update_of_a_retiring_record_keeps_its_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    let retiring = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    workspace.pinned = true;
-    workspace.ports.insert("web".to_owned(), 31_000);
-    store.update(&mut workspace).unwrap();
-    let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.state(), retiring);
-    assert!(read.pinned);
 }
 
 /// Rewrites the record of `workspace` without its stable id, at the
@@ -794,13 +674,6 @@ fn written_without_id(store: &Store, workspace: &Workspace) {
         record.insert("version".to_owned(), 2.into());
     }
     write(&path, value.to_string());
-}
-
-/// Writes, in `dir/archives`, the record of a retiring archive of `name`
-/// that an older mxv wrote, at version 2, with the workspace id
-/// `workspace_id`.
-fn write_older_archive(dir: &Path, name: &str, workspace_id: Option<&str>) {
-    write_archive(dir, name, 2, workspace_id);
 }
 
 /// Writes, in `dir/archives`, the record of a retiring archive of `name` at
@@ -827,22 +700,6 @@ fn write_archive_text(dir: &Path, name: &str, text: &str) {
     let archive = dir.join("archives").join(name);
     fs::create_dir_all(&archive).unwrap();
     write(archive.join("archive.json"), text);
-}
-
-#[test]
-fn an_update_of_a_record_without_an_id_beside_an_older_retiring_archive_without_one_mints_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, workspace) = live(dir.path(), "app");
-    written_without_id(&store, &workspace);
-    write_older_archive(dir.path(), "app", None);
-    let mut held = store.read(&workspace.name).unwrap().unwrap();
-    held.pinned = true;
-    store.update(&mut held).unwrap();
-    let read = store.read(&workspace.name).unwrap().unwrap();
-    assert!(read.pinned);
-    assert_eq!(read.id, None);
-    assert_eq!(held.id, None);
-    assert_eq!(read.version, 2);
 }
 
 #[test]
@@ -873,17 +730,6 @@ fn an_update_beside_an_older_archive_that_holds_a_workspace_id_or_a_current_one_
 }
 
 #[test]
-fn an_update_of_a_record_without_an_id_beside_an_unreadable_archive_record_mints_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, workspace) = live(dir.path(), "app");
-    written_without_id(&store, &workspace);
-    write_archive_text(dir.path(), "app", "not a record\n");
-    let mut held = store.read(&workspace.name).unwrap().unwrap();
-    store.update(&mut held).unwrap();
-    assert_eq!(store.read(&workspace.name).unwrap().unwrap().id, None);
-}
-
-#[test]
 fn an_update_of_a_record_with_an_id_beside_an_unreadable_archive_record_keeps_its_id() {
     let dir = tempfile::tempdir().unwrap();
     let (store, mut workspace) = live(dir.path(), "app");
@@ -894,31 +740,6 @@ fn an_update_of_a_record_with_an_id_beside_an_unreadable_archive_record_keeps_it
     let read = store.read(&workspace.name).unwrap().unwrap();
     assert_eq!(read.id, id);
     assert!(read.pinned);
-}
-
-#[test]
-fn an_update_that_mints_no_id_raises_two_checkouts_to_version_four_and_never_one_to_three() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path().join("workspaces"));
-    let mut workspace = with_two_checkouts("app");
-    for checkout in &mut workspace.checkouts {
-        checkout.commit = Some("1111111111111111111111111111111111111111".to_owned());
-    }
-    store.create(&mut workspace).unwrap();
-    store.advance(&mut workspace, WorkspaceState::Live).unwrap();
-    written_without_id(&store, &workspace);
-    let path = store.path(&workspace.name);
-    let text = fs::read_to_string(&path)
-        .unwrap()
-        .replace("\"version\":4", "\"version\":2");
-    write(&path, text);
-    write_older_archive(dir.path(), "app", None);
-    let mut held = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(held.version, 2);
-    store.update(&mut held).unwrap();
-    let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.id, None);
-    assert_eq!(read.version, MULTI_CHECKOUT_RECORD_VERSION);
 }
 
 /// The mirror that the checkout tests write into a record by hand.
@@ -1041,7 +862,7 @@ fn a_lock_refuses_a_symbolic_link_and_leaves_its_target_alone() {
 #[test]
 fn a_temporary_file_names_its_target_in_the_old_form_and_in_crumbkits_form() {
     fn targets(found: &str) -> Vec<&str> {
-        crate::store::temp_of(found).collect()
+        crate::store::replace::temp_of(found).collect()
     }
     assert_eq!(targets(".AGENTS.md.99999.tmp"), ["AGENTS.md"]);
     assert_eq!(

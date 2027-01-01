@@ -3,24 +3,20 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use phase::WorkspaceId;
 use phase::random::RANDOM_DEVICE;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::archive::{ARCHIVE_VERSION, RECORD_FILE};
 use crate::clock;
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::printable::in_quotes;
 use crate::record::{Checkout, WORKSPACE_CLONE_KIND, Workspace};
-use crate::workspaces::MadeSoFar;
-use read::read_record;
 
 mod archives;
-mod half;
 mod kept;
 pub(in crate::archive) mod manifest;
 mod read;
@@ -29,7 +25,6 @@ mod wip_index;
 pub use archives::{ArchiveRecords, Archives};
 pub(crate) use kept::KeptRef;
 pub use kept::{ArchivedCheckout, Kept, KeptStash, KeptWip};
-pub(super) use wip_index::of_place;
 
 /// The version of the archive record that an older multiverse wrote, which
 /// had no [`ArchiveState::Retired`]. A record of this version or lower that
@@ -105,16 +100,15 @@ impl fmt::Display for ArchiveId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArchiveState {
-    /// The record is written and the workspace is still being retired. The
-    /// same `mxv archive` finishes it, from the workspace's record. Once
-    /// that record is gone, nothing finishes it, because nothing says that
-    /// every checkout was retired.
+    /// Legacy v1–v3 state written by an earlier version of mxv while retiring
+    /// a workspace. Read-only for backward compatibility; `mxv restore`
+    /// refuses it and `mxv remove --archived` deletes it.
     Retiring,
-    /// Every checkout is retired and the run is about to delete the
-    /// workspace's record, or has deleted it. `mxv archive -w` finishes it
-    /// once the record is gone.
+    /// Legacy v3 state written by an earlier version of mxv after retiring
+    /// every checkout. Read-only for backward compatibility; `mxv restore`
+    /// refuses it and `mxv remove --archived` deletes it.
     Retired,
-    /// The workspace is gone, and `mxv restore` can rebuild it.
+    /// The workspace is durably archived, and `mxv restore` can rebuild it.
     Archived,
 }
 
@@ -122,7 +116,7 @@ pub enum ArchiveState {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct Archive {
-    /// The version of the record form, which is [`ARCHIVE_VERSION`].
+    /// The version of the record form, which is [`crate::archive::ARCHIVE_VERSION`].
     pub version: u32,
     /// The archive's own id, which names its pins.
     pub id: ArchiveId,
@@ -160,12 +154,6 @@ pub struct Archive {
     /// The permission bits of the workspace manifest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_mode: Option<u32>,
-    /// What a restore of this archive has made so far, written before each
-    /// step creates something, so a restore that died leaves the list of
-    /// what to delete. It is absent unless a restore is running or died,
-    /// and a finished restore deletes the archive with it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restoring: Option<RestoreMark>,
 }
 
 /// Serialized form of [`Archive`] that keeps `"kind": "clone"` on disk for
@@ -194,8 +182,6 @@ struct WrittenArchive<'a> {
     manifest: &'a Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     manifest_mode: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    restoring: &'a Option<RestoreMark>,
 }
 
 impl Serialize for Archive {
@@ -216,53 +202,12 @@ impl Serialize for Archive {
             lost: &self.lost,
             manifest: &self.manifest,
             manifest_mode: self.manifest_mode,
-            restoring: &self.restoring,
         }
         .serialize(serializer)
     }
 }
 
-/// What a restore wrote ahead of making it, so that
-/// [`Workspaces::undo_stopped_restore`](crate::Workspaces) deletes what a
-/// restore that died made. The mark may name something that the restore did
-/// not get to make, and deleting such a thing is a no-op.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RestoreMark(pub(crate) MadeSoFar);
-
-impl RestoreMark {
-    /// Reports whether the restore made the workspace's directory, as
-    /// opposed to being about to.
-    #[must_use]
-    pub const fn made_directory(&self) -> bool {
-        self.0.directory
-    }
-}
-
 impl Archive {
-    /// Returns this archive under the name `to`, with the workspace's
-    /// directory and each checkout's directory moved to the directory of
-    /// that name beside the old one. It writes nothing. A finished archive
-    /// stays finished. A repair renames another only when it counts as
-    /// retired, so a record that an older multiverse wrote as retiring is
-    /// renamed as retired, at this version, which keeps it retired once no
-    /// other record names it.
-    pub(crate) fn renamed(&self, to: &WorkspaceName) -> Self {
-        let mut renamed = self.clone();
-        if renamed.counts_as_retired() {
-            renamed.state = ArchiveState::Retired;
-        }
-        renamed.version = ARCHIVE_VERSION;
-        renamed.name = to.clone();
-        if let Some(parent) = self.path.parent() {
-            renamed.path = parent.join(to.as_str());
-        }
-        for checkout in &mut renamed.checkouts {
-            checkout.path = renamed.path.join(&checkout.folder);
-        }
-        renamed
-    }
-
     /// Returns the archive's checkouts as the checkouts of a workspace, each
     /// on its recorded branch, with no commit yet.
     pub(crate) fn workspace_checkouts(&self) -> Vec<Checkout> {
@@ -307,57 +252,12 @@ impl Archive {
         self.version <= OLDER_ARCHIVE_VERSION
     }
 
-    /// Reports whether the archive retired every checkout: it says
-    /// [`ArchiveState::Retired`], or an older multiverse wrote it as
-    /// [`ArchiveState::Retiring`]. A caller asks only where no workspace
-    /// of the archive's identity exists, because only there does an older
-    /// retiring record count as retired.
-    #[must_use]
-    pub fn counts_as_retired(&self) -> bool {
-        match self.state {
-            ArchiveState::Retired => true,
-            ArchiveState::Retiring => self.is_older(),
-            ArchiveState::Archived => false,
-        }
-    }
-
     /// Reports whether a checkout's commit exists on no remote.
     #[must_use]
     pub fn has_local_only_commits(&self) -> bool {
         self.checkouts
             .iter()
             .any(|checkout| !checkout.local_only.is_empty())
-    }
-}
-
-/// Why a workspace record without a stable id keeps none when it is
-/// written, as [`mint_held`] decides it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MintHeld {
-    /// An older multiverse left a retiring archive of the name without a
-    /// workspace id. The two records count as one workspace only while
-    /// neither has an id, so a minted id would split them until
-    /// `mxv archive` resumes and mints it itself.
-    OlderRetiring,
-    /// The archive record of the name cannot be read, so it may be such an
-    /// archive.
-    Unreadable,
-}
-
-/// Returns why the record of the workspace `name`, which holds no stable
-/// id, must keep none when it is written, or `None` when it may get one.
-/// `dir` is the directory of archives. Every failure to read the archive
-/// record of the name, such as a corrupt, newer or mismatched record,
-/// holds the mint too.
-pub(crate) fn mint_held(dir: &Path, name: &WorkspaceName) -> Option<MintHeld> {
-    match read_record(&dir.join(name.as_str()).join(RECORD_FILE)) {
-        Ok(None) => None,
-        Ok(Some(archive)) if archive.name != *name => Some(MintHeld::Unreadable),
-        Ok(Some(archive)) => (archive.is_older()
-            && archive.state == ArchiveState::Retiring
-            && archive.workspace_id.is_none())
-        .then_some(MintHeld::OlderRetiring),
-        Err(_) => Some(MintHeld::Unreadable),
     }
 }
 

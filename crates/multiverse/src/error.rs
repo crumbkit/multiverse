@@ -174,18 +174,6 @@ pub enum Error {
         /// The name of the workspace that the method acts on.
         acted_on: crate::name::WorkspaceName,
     },
-    /// The workspace's record holds no stable id, and the archive record of
-    /// its name is an unfinished archive of an older multiverse without
-    /// one, or cannot be read, so mxv gives the workspace no id and cannot
-    /// name its containers. It started nothing.
-    ArchiveUnfinished {
-        /// The workspace's name.
-        name: crate::name::WorkspaceName,
-        /// Whether the archive record can be read. `mxv archive` resumes
-        /// a readable one; an unreadable one needs `mxv remove` or a
-        /// person who moves the archive's directory.
-        readable: bool,
-    },
     /// A workspace record was written by a newer version of multiverse.
     NewerRecord {
         /// The path of the record.
@@ -237,27 +225,6 @@ pub enum Error {
         service: String,
         /// The Keychain's reason, which holds no value.
         reason: String,
-    },
-    /// Every dated name that a repair tries for an older archive, from
-    /// `NAME-<date>` to `NAME-<date>-<most>`, is taken by a workspace, an
-    /// archive or a directory, so the repair changed nothing.
-    DatedNamesTaken {
-        /// The archive's name.
-        name: crate::name::WorkspaceName,
-        /// The last dated name that the repair tried.
-        last: String,
-    },
-    /// A restore that stopped made the workspace's directory, and a symbolic
-    /// link is at its path now, or it holds entries that the restore's mark
-    /// does not account for, such as files that the person put there
-    /// afterwards. mxv deleted nothing, and the archive keeps its mark.
-    StoppedRestoreHoldsOtherFiles {
-        /// The archive's name.
-        name: crate::name::WorkspaceName,
-        /// The workspace's directory.
-        path: PathBuf,
-        /// What the restore did not make: the link, or each entry.
-        found: crate::archive::OtherFiles,
     },
     /// Another mxv command holds the lock of a mirror, such as a
     /// `mxv new` that still fetches it, for longer than the wait.

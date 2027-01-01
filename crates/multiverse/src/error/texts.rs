@@ -7,26 +7,6 @@ use std::time::Duration;
 
 use crate::printable::{path_in_quotes, printable};
 
-/// Writes the message of [`super::Error::ArchiveUnfinished`], apart from
-/// [`super::Error`]'s `fmt`, which would otherwise pass clippy's line limit.
-pub(super) fn archive_unfinished(
-    formatter: &mut fmt::Formatter<'_>,
-    name: &crate::name::WorkspaceName,
-    readable: bool,
-) -> fmt::Result {
-    if readable {
-        write!(
-            formatter,
-            "the workspace {name} has no stable id beside an archive of it that an older mxv did not finish, so mxv cannot name its containers and started nothing"
-        )
-    } else {
-        write!(
-            formatter,
-            "the workspace {name} has no stable id, and mxv cannot read the archive record of its name, so mxv cannot name its containers and started nothing"
-        )
-    }
-}
-
 /// Writes the text of [`super::Error::TimedOut`] for git's `operation` in `dir`,
 /// which did not finish within `deadline`.
 pub(super) fn fmt_timed_out(

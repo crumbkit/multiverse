@@ -10,20 +10,21 @@ use multiverse::{
 
 use super::failure::{Asked, Given};
 use super::restore_result::{LostPinRow, PutBackRow, RestoreResult, port_rows, restored_checkouts};
-use super::{RestoreArgs, archives, stopped};
+use super::{RestoreArgs, archives};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
+use crate::question::seen;
 use crate::rows::LifecycleState;
 use crate::verbs::{configured, parse_name};
 
 /// Returns the result of a restore of `name`, which a workspace already
 /// holds. When an earlier restore stopped before it deleted the archive
 /// `stale`, which has the workspace's stable id, the run asks and then
-/// deletes it with its pins under the workspace's lock, as `mxv repair`
-/// does, because the workspace holds every commit again. Under the lock
-/// it plans the restore again, and deletes the archive only when the plan
-/// still names the same one as stale.
+/// deletes it with its pins under the workspace's lock, because the
+/// workspace holds every commit again. Under the lock it plans the restore
+/// again, and deletes the archive only when the plan still names the same
+/// one as stale.
 fn restored_already(
     output: &mut Run,
     environment: &Environment,
@@ -74,7 +75,7 @@ fn restored_already(
                             Some(pins(&removed.archive))
                         }
                         ArchiveDeleted::Unchanged => None,
-                        ArchiveDeleted::Changed | ArchiveDeleted::HalfMoved(_) => {
+                        ArchiveDeleted::Changed => {
                             return Err(refused.restore_changed());
                         }
                     }
@@ -95,7 +96,6 @@ fn restored_already(
         state: LifecycleState::Unchanged,
         name: name.to_string(),
         path: path.display().to_string(),
-        directory_deleted: None,
         stale: stale_pins.is_some(),
         stale_pins: stale_pins.unwrap_or_default(),
         checkouts: Vec::new(),
@@ -200,7 +200,6 @@ pub(crate) fn restore(
             state: LifecycleState::Planned,
             name: name.to_string(),
             path: plan.archive.path.display().to_string(),
-            directory_deleted: stopped::deleted_directory(&plan.stopped),
             stale_pins: Vec::new(),
             stale: false,
             checkouts: restored_checkouts(&plan.archive),
@@ -214,11 +213,15 @@ pub(crate) fn restore(
             lost_pins: Vec::new(),
             ports: port_rows(ports),
             missing_mirrors: plan.missing_mirrors,
-            warnings: stopped::restore_notes(&plan.archive, &plan.stopped),
+            warnings: Vec::new(),
             planned: true,
         }));
     }
-    let question = stopped::restore_question(&plan.archive, &plan.stopped);
+    let question = format!(
+        "Restore the workspace {} at {}? Once the workspace is back, mxv deletes the archive and its pins.",
+        plan.archive.name,
+        seen(&plan.archive.path)
+    );
     crate::question::confirm(output, args.yes, &question)?;
     // The library takes the lock after the question, so a prompt holds up
     // nobody, plans again under it and holds it to the last write.
@@ -247,12 +250,8 @@ pub(crate) fn restore(
             return Err(refused.restore_changed());
         }
         Restoration::Refused(refusal) => return Err(refused.restore_refusal(refusal).into()),
-        Restoration::Unrestored { stopped, why } => {
-            return Err(stopped::unrestored(&refused, &stopped, *why));
-        }
     };
-    let failed = |failure| stopped::after_deletion(&restored.stopped, failure);
-    if let Some(workspace) = sync_after_restore(environment, &name, served).map_err(failed)? {
+    if let Some(workspace) = sync_after_restore(environment, &name, served)? {
         crate::preflight::announce(environment, &workspace);
     }
     let lost_pins = restored.lost_pins.clone();
@@ -268,7 +267,6 @@ pub(crate) fn restore(
         state: LifecycleState::Done,
         name: name.to_string(),
         path: archive.path.display().to_string(),
-        directory_deleted: stopped::deleted_directory(&restored.stopped),
         stale_pins: Vec::new(),
         stale: false,
         checkouts,

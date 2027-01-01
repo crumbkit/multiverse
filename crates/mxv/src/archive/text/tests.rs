@@ -58,53 +58,42 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
         restore: "mxv restore triage".to_owned(),
         cd: Some(NAME.to_owned()),
         would_ask: Some(true),
-        earlier_archive: Some("triage-2026-12-23".to_owned()),
         planned: true,
-        marked: false,
     };
 
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
-    assert_eq!(text.lines().count(), 19, "{text}");
+    assert_eq!(text.lines().count(), 18, "{text}");
 }
 
 #[test]
-fn an_archive_names_the_restore_as_a_persons_only_where_it_first_deletes_something() {
+fn an_archive_names_the_restore_command_safely() {
     for state in [
         LifecycleState::Unchanged,
         LifecycleState::Planned,
         LifecycleState::Done,
     ] {
-        for marked in [false, true] {
-            let result = ArchiveResult {
-                state,
-                name: "own".to_owned(),
-                path: "/w/own".to_owned(),
-                pins: Vec::new(),
-                local_only: Vec::new(),
-                kept: Vec::new(),
-                lost: Vec::new(),
-                stopped: Vec::new(),
-                disposable: Vec::new(),
-                late: Vec::new(),
-                warnings: Vec::new(),
-                restore: "mxv restore own".to_owned(),
-                cd: None,
-                would_ask: None,
-                earlier_archive: None,
-                planned: state == LifecycleState::Planned,
-                marked,
-            };
-            let text = result.to_string();
-            check_text(&text);
-            let person = marked && state == LifecycleState::Unchanged;
-            assert_eq!(
-                text.contains("let a person run `mxv restore own`"),
-                person,
-                "{text}"
-            );
-        }
+        let result = ArchiveResult {
+            state,
+            name: "own".to_owned(),
+            path: "/w/own".to_owned(),
+            pins: Vec::new(),
+            local_only: Vec::new(),
+            kept: Vec::new(),
+            lost: Vec::new(),
+            stopped: Vec::new(),
+            disposable: Vec::new(),
+            late: Vec::new(),
+            warnings: Vec::new(),
+            restore: "mxv restore own".to_owned(),
+            cd: None,
+            would_ask: None,
+            planned: state == LifecycleState::Planned,
+        };
+        let text = result.to_string();
+        check_text(&text);
+        assert!(text.contains("`mxv restore own`"), "{text}");
     }
 }
 
@@ -114,7 +103,6 @@ fn a_restore_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
         state: LifecycleState::Done,
         name: "triage".to_owned(),
         path: NAME.to_owned(),
-        directory_deleted: Some(NAME.to_owned()),
         stale_pins: Vec::new(),
         stale: false,
         checkouts: vec![RestoredCheckout {
@@ -150,7 +138,7 @@ fn a_restore_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
-    assert_eq!(text.lines().count(), 10, "{text}");
+    assert_eq!(text.lines().count(), 9, "{text}");
 }
 
 #[test]

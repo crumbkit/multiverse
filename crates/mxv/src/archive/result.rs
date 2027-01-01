@@ -157,17 +157,9 @@ pub(crate) struct ArchiveResult {
     /// it archives the workspace, which needs `--yes` where no person can
     /// answer, or null when the run is no dry run.
     pub(super) would_ask: Option<bool>,
-    /// The dated name, such as `triage-2026-12-23`, that the finished
-    /// archive of an earlier workspace of this name has now, or would have
-    /// on a dry run, or null when no such archive held the name.
-    pub(super) earlier_archive: Option<String>,
     /// Whether the result reports a dry run, which changed nothing.
     #[serde(skip)]
     pub(super) planned: bool,
-    /// Whether the archive holds the mark of a restore that stopped, so the
-    /// next restore first deletes what that one made.
-    #[serde(skip)]
-    pub(super) marked: bool,
 }
 
 impl ArchiveResult {
@@ -186,12 +178,6 @@ impl ArchiveResult {
             .filter(|row| row.uncommitted)
             .map(|row| row.folder.clone())
             .collect()
-    }
-
-    /// Returns the name that the earlier archive of this name has now, or
-    /// `None`.
-    pub(crate) fn earlier_archive(&self) -> Option<&str> {
-        self.earlier_archive.as_deref()
     }
 
     /// Returns what the run could not read or finish, one sentence for
@@ -215,8 +201,6 @@ pub(super) struct Done {
     pub(super) warnings: Vec<String>,
     /// The directory to change to.
     pub(super) cd: Option<String>,
-    /// The dated name that the earlier archive of the name took.
-    pub(super) earlier: Option<String>,
 }
 
 /// Returns what the archive keeps of each of `checkouts`, whose
@@ -251,9 +235,7 @@ pub(super) fn result_of(
         restore: calls::line(&calls::restore(archive.name.as_str())),
         cd: done.cd,
         would_ask: planned.then_some(false),
-        earlier_archive: done.earlier,
         planned,
-        marked: archive.restoring.is_some(),
     }
 }
 
@@ -289,8 +271,6 @@ pub(super) fn dry_result(
         restore: calls::line(&calls::restore(workspace.name.as_str())),
         cd,
         would_ask: Some(false),
-        earlier_archive: (plan.earlier.as_ref()).map(|earlier| earlier.to.to_string()),
         planned: true,
-        marked: false,
     }
 }

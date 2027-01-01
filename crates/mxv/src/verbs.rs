@@ -21,7 +21,6 @@ mod new;
 mod password_note;
 mod remove;
 mod services;
-mod stopped;
 #[cfg(test)]
 mod tests;
 
@@ -77,7 +76,7 @@ pub(crate) const CD: Document<Prose<String>> = Document::new(
 pub(crate) const REMOVE: Document<Prose<RemovalResult>> = Document::new(
     "mxv",
     "remove",
-    1,
+    2,
     "What the run removed, deleted and kept, or would on a dry run.",
 );
 

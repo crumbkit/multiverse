@@ -1,13 +1,12 @@
 use crumbkit::Call;
 
-use super::{archive, dry_run, left_to_person, line, remove, repair, restore, ticked};
+use super::{archive, dry_run, left_to_person, line, remove, restore, ticked};
 
 #[test]
 fn each_command_renders_against_the_command_tree() {
     for (call, expected) in [
         (archive("own"), "mxv archive --workspace own"),
         (restore("own"), "mxv restore own"),
-        (repair("own"), "mxv repair own"),
         (dry_run(remove("own")), "mxv remove own --dry-run"),
     ] {
         assert_eq!(line(&call), expected);

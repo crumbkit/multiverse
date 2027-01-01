@@ -19,8 +19,7 @@ Clean when one of these holds:
    need, and `mxv up` starts them again.
 2. For disk, run `mxv clean --all --dry-run` and read every row. Then run
    `mxv clean --all --yes`. The command runs three passes:
-   - It finishes each archive that stopped partway, and deletes the run files
-     and phase run records that no record names.
+   - It deletes the run files and phase run records that no record names.
    - It deletes the disposable directories, such as `target/` and
      `node_modules/`, of idle workspaces.
    - It archives each workspace whose branch has merged, as `mxv sweep` does.

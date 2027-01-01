@@ -18,11 +18,6 @@ pub(crate) enum CleanState {
     Cleaned,
     /// A dry run would delete the workspace's disposable directories.
     WouldClean,
-    /// The run finished an archive that an earlier run had stopped
-    /// partway, as `mxv archive -w NAME` finishes it.
-    Finished,
-    /// A dry run would finish an archive that stopped partway.
-    WouldFinish,
     /// The run archived the workspace.
     Archived,
     /// A dry run would archive the workspace.
@@ -44,11 +39,10 @@ pub(crate) struct CleanRow {
     // A person copies the name into the next command.
     #[row(column, uncut)]
     pub(crate) name: String,
-    /// `finished` when the run finished an archive that stopped partway,
     /// `cleaned` when it deleted the workspace's disposable directories,
     /// `archived` when it archived the workspace, `deleted` when it deleted an
-    /// expired archive for good, `would_finish`, `would_clean`,
-    /// `would_archive` or `would_delete` on a dry run, or `kept`.
+    /// expired archive for good, `would_clean`, `would_archive` or
+    /// `would_delete` on a dry run, or `kept`.
     #[row(column)]
     pub(crate) state: CleanState,
     /// The bytes that the run freed, measured before and after each

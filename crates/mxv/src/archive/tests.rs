@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use multiverse::phase::host::TableEntry;
 
 use super::ArchiveFailure;
-use super::failure::{Finisher, Given, Holder, Occupant, PinHolder, Repair, repair_texts};
+use super::failure::{Given, NameHolder, Occupant, PinHolder, Repair, repair_texts};
 use super::outsider::ancestors;
 use crate::failures::rendered;
 
@@ -50,12 +50,9 @@ pub(crate) fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
     let mut cases = vec![ArchiveFailure::NotFound { name: name() }];
     cases.extend(
         [
-            Holder::Older,
-            Holder::Rebuilt,
-            Holder::Partly("/work/triage/app".into()),
-            Holder::Retired(Vec::new()),
-            Holder::Retired(vec!["/mirrors/app.git".into()]),
-            Holder::Retiring,
+            NameHolder::Older,
+            NameHolder::Rebuilt,
+            NameHolder::Partly("/work/triage/app".into()),
         ]
         .map(|holder| ArchiveFailure::NameTaken {
             name: name(),
@@ -113,34 +110,8 @@ pub(crate) fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
             folder: owned("app"),
             reason: owned("an earlier `mxv add` did not finish it"),
             name: name(),
-            repairs: vec![Repair::Resume(Box::default())],
+            repairs: vec![Repair::Resume(Default::default())],
             given,
-        },
-    ]);
-    cases.extend(
-        [Finisher::Archive, Finisher::Repair, Finisher::Abandon].map(|finisher| {
-            ArchiveFailure::Unfinished {
-                name: name(),
-                finisher,
-                lost: Vec::new(),
-            }
-        }),
-    );
-    cases.extend([
-        ArchiveFailure::PinsGone {
-            name: name(),
-            lost: Vec::new(),
-            given,
-        },
-        ArchiveFailure::PinsGone {
-            name: name(),
-            lost: vec!["/mirrors/app.git".into()],
-            given,
-        },
-        ArchiveFailure::WorkspaceRemoved { name: name() },
-        ArchiveFailure::RenameUnfinished {
-            name: name(),
-            other: owned("triage-20261114"),
         },
         ArchiveFailure::RecordTooLarge {
             name: name(),
@@ -175,16 +146,8 @@ pub(crate) fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
             given,
         },
         ArchiveFailure::RestoreNotFound { name: name() },
+        ArchiveFailure::RestoreUnfinished { name: name() },
     ];
-    cases.extend(
-        [Finisher::Archive, Finisher::Repair, Finisher::Abandon].map(|finisher| {
-            ArchiveFailure::RestoreUnfinished {
-                name: name(),
-                finisher,
-                lost: Vec::new(),
-            }
-        }),
-    );
     cases.extend(
         [
             Occupant::Workspace,
@@ -199,13 +162,6 @@ pub(crate) fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
         }),
     );
     cases.extend([
-        ArchiveFailure::CommitMissing {
-            name: name(),
-            folder: owned("app"),
-            commit: owned("1111111"),
-            holder: PinHolder::Repository("/code/app".into()),
-            given,
-        },
         ArchiveFailure::CommitMissing {
             name: name(),
             folder: owned("app"),
@@ -268,15 +224,6 @@ mxv::archive::name_taken exits 1
   recovery After { repair: "put the directory \"/work/triage/app\" back when you still have it; without it, the dry run fails and names the steps that are left", then: Run(Call { target: Typed(["restore", "triage", "--dry-run"]), slot: None, root: [] }) }
   alternative After { repair: "check that the workspace holds every commit and file that you need, because the command restores nothing more and deletes the archive that the workspace was restored from, with its pins and its copies of the workspace's files", then: Terminal(Call { target: Typed(["restore", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
-mxv::archive::name_taken exits 1
-  recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-mxv::archive::name_taken exits 1
-  recovery After { repair: "put \"/mirrors/app.git\" back, because the pins of the archive's commits were there; without them, the command moves the archive aside, and no restore brings it back", then: Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
-  field name = Text("triage")
-mxv::archive::name_taken exits 1
-  recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
 mxv::archive::source_changed exits 1
   recovery After { repair: "look at what changed", then: Retry }
   field name = Text("triage")
@@ -315,30 +262,6 @@ mxv::archive::checkout_unusable exits 1
   alternative After { repair: "check that the first run had `--branch triage`, or a `--pr` of that branch", then: Run(Call { target: Command { path: ["add"], args: [Value { id: "workspace", value: "triage" }, Placeholder("repo"), Value { id: "folder", value: "app" }, Value { id: "branch", value: "triage" }] }, slot: None, root: [] }) }
   field folder = Text("app")
   field reason = Text("an earlier `mxv add` did not finish it")
-mxv::archive::unfinished exits 1
-  recovery Run(Call { target: Command { path: ["archive"], args: [Value { id: "workspace", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-mxv::archive::unfinished exits 1
-  recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-mxv::archive::unfinished exits 1
-  recovery Run(Call { target: Typed(["repair", "triage", "--dry-run"]), slot: None, root: [] })
-  alternative After { repair: "check that the workspace holds every commit and file that you need, because the command deletes the archive's record, its pins, which keep commits and uncommitted work, and its copies of ignored files, and leaves the workspace as it stands", then: Terminal(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
-  field name = Text("triage")
-mxv::archive::pins_gone exits 1
-  recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-mxv::archive::pins_gone exits 1
-  recovery After { repair: "put \"/mirrors/app.git\" back, because the pins of the archive's commits were there", then: Retry }
-  alternative After { repair: "when it is gone for good, give the archive up, because the command moves it aside and no restore brings it back", then: Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
-  field name = Text("triage")
-mxv::archive::workspace_removed exits 1
-  recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-mxv::archive::rename_unfinished exits 1
-  recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-  field other = Text("triage-20261114")
 mxv::archive::record_too_large exits 1
   recovery After { repair: "move some of the workspace's extra or ignored files, most of which are in \"app/.venv/\", out of it", then: Retry }
   field name = Text("triage")
@@ -367,14 +290,8 @@ mxv::restore::not_found exits 1
   recovery Run(Call { target: Command { path: ["list"], args: [Flag("archived"), Flag("all")] }, slot: None, root: [] })
   field name = Text("triage")
 mxv::restore::unfinished exits 1
-  recovery Run(Call { target: Command { path: ["archive"], args: [Value { id: "workspace", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-mxv::restore::unfinished exits 1
-  recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
-  field name = Text("triage")
-mxv::restore::unfinished exits 1
-  recovery Run(Call { target: Typed(["repair", "triage", "--dry-run"]), slot: None, root: [] })
-  alternative After { repair: "check that the workspace holds every commit and file that you need, because the command deletes the archive's record, its pins, which keep commits and uncommitted work, and its copies of ignored files, and leaves the workspace as it stands", then: Terminal(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
+  recovery Run(Call { target: Typed(["remove", "--archived", "triage", "--dry-run"]), slot: None, root: [] })
+  alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::restore::name_taken exits 1
   recovery Run(Call { target: Typed(["remove", "triage", "--dry-run"]), slot: None, root: [] })
@@ -393,12 +310,6 @@ mxv::restore::name_taken exits 1
   recovery After { repair: "move \"/work/triage\" out of the way", then: Retry }
   field name = Text("triage")
   field path = Text("/work/triage")
-mxv::restore::commit_missing exits 1
-  recovery After { repair: "bring the commit back from a repository that still holds it with `git -C /code/app fetch <REPOSITORY> 1111111`", then: Retry }
-  alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
-  field name = Text("triage")
-  field folder = Text("app")
-  field commit = Text("1111111")
 mxv::restore::commit_missing exits 1
   recovery After { repair: "put the mirror \"/mirrors/app.git\" back as it was, with every reference that it held", then: Retry }
   alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }

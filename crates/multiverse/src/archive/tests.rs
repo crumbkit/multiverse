@@ -22,18 +22,14 @@ use crate::record::Workspace;
 use crate::runs::Runs;
 use crate::store::Store;
 use crate::testing::{Fixture, by_person, fixture, fixture_named, git, write};
-use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces, beside};
+use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces};
 
-mod cases;
 mod edges;
 mod kept_git_directory;
-mod killed;
 mod not_restored;
-mod retiring;
 mod same_second;
 mod sparse;
 mod started;
-mod together;
 
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;
 
@@ -151,12 +147,7 @@ impl Setup {
             .archive(&self.archives, self.plan(options))
             .unwrap()
         {
-            ArchiveOutcome::Retired { mut archive, .. } => {
-                self.workspaces
-                    .finish_archive(&self.archives, &mut archive)
-                    .unwrap();
-                *archive
-            }
+            ArchiveOutcome::Retired { archive, .. } => *archive,
             ArchiveOutcome::Refused(refusal) => panic!("{refusal:?}"),
         }
     }
@@ -245,12 +236,6 @@ impl Setup {
 
     fn record(&self) -> Option<Archive> {
         self.archives.read(&name()).unwrap()
-    }
-
-    fn ignore_env(&self) {
-        write(self.checkout().join(".gitignore"), ".env\n");
-        git(&self.checkout(), &["add", ".gitignore"]);
-        git(&self.checkout(), &["commit", "--quiet", "-m", "Ignore"]);
     }
 
     fn commit_locally(&self) -> String {
@@ -632,76 +617,6 @@ fn an_archive_deletes_target_and_node_modules_and_names_each_directory_it_delete
 }
 
 #[test]
-fn a_file_written_into_target_after_the_move_is_named_as_deleted() {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    leave_build_output(&checkout);
-    let late = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
-        .unwrap()
-        .join("target/late.o");
-    set_hook(move |step| {
-        if step == "moved:app" {
-            write(&late, "late\n");
-        }
-        Ok(())
-    });
-    let plan = setup.plan(ArchiveOptions::default());
-    let outcome = setup.workspaces.archive(&setup.archives, plan).unwrap();
-    clear_hook();
-
-    let ArchiveOutcome::Retired {
-        disposable, late, ..
-    } = outcome
-    else {
-        panic!("{outcome:?}");
-    };
-    assert!(
-        disposable
-            .iter()
-            .any(|path| path.checkout == "app" && path.path == "target/"),
-        "{disposable:?}"
-    );
-    assert_eq!(late, ["app: target/late.o"], "the late file is named");
-    assert!(!setup.root.join("triage").exists());
-}
-
-#[test]
-fn a_disposable_directory_deleted_after_the_move_puts_the_checkout_back_and_refuses() {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    leave_build_output(&checkout);
-    let target = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
-        .unwrap()
-        .join("target");
-    set_hook(move |step| {
-        if step == "moved:app" {
-            fs::remove_dir_all(&target).unwrap();
-        }
-        Ok(())
-    });
-    let plan = setup.plan(ArchiveOptions::default());
-    let outcome = setup.workspaces.archive(&setup.archives, plan).unwrap();
-    clear_hook();
-
-    let ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
-        folder,
-        differences,
-    }) = outcome
-    else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(folder, "app");
-    assert!(
-        differences.iter().any(|item| item.contains("target")),
-        "{differences:?}"
-    );
-    assert!(checkout.join("node_modules/x/index.js").is_file());
-    assert_eq!(setup.record().unwrap().state, ArchiveState::Retiring);
-}
-
-#[test]
 fn an_archive_keeps_staged_unstaged_and_untracked_changes_and_restore_brings_them_back_uncommitted()
 {
     let setup = setup();
@@ -765,11 +680,6 @@ fn an_archive_never_moves_the_workspace_branch_or_its_index() {
         panic!("the archive was refused");
     };
     assert_eq!(archive.checkouts[0].commit, head);
-    let mut archive = *archive;
-    setup
-        .workspaces
-        .finish_archive(&setup.archives, &mut archive)
-        .unwrap();
     setup.restore();
     assert_eq!(setup.head(), head);
     assert_eq!(branch(&checkout), "triage");
@@ -1011,59 +921,15 @@ fn a_file_written_after_the_plan_is_kept_with_the_uncommitted_work() {
     setup.create();
     let plan = setup.plan(ArchiveOptions::default());
     write(setup.checkout().join("late.txt"), "late\n");
-    let ArchiveOutcome::Retired { mut archive, .. } =
-        setup.workspaces.archive(&setup.archives, plan).unwrap()
+    let ArchiveOutcome::Retired { .. } = setup.workspaces.archive(&setup.archives, plan).unwrap()
     else {
         panic!("the archive was refused");
     };
-    setup
-        .workspaces
-        .finish_archive(&setup.archives, &mut archive)
-        .unwrap();
     setup.restore();
     assert_eq!(
         fs::read_to_string(setup.checkout().join("late.txt")).unwrap(),
         "late\n"
     );
-}
-
-#[test]
-fn a_file_written_while_a_clone_is_moved_aside_puts_the_clone_back_and_refuses() {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    let held = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX).unwrap();
-    let late = held.join("late.txt");
-    set_hook(move |step| {
-        if step == "moved:app" {
-            write(&late, "late\n");
-        }
-        Ok(())
-    });
-    let plan = setup.plan(ArchiveOptions::default());
-    let outcome = setup.workspaces.archive(&setup.archives, plan).unwrap();
-    clear_hook();
-    let ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
-        folder,
-        differences,
-    }) = outcome
-    else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(folder, "app");
-    assert!(
-        differences.iter().any(|item| item.contains("late.txt")),
-        "{differences:?}"
-    );
-    assert!(checkout.join("late.txt").is_file());
-    assert!(!held.exists());
-    assert_eq!(branch(&checkout), "triage");
-    assert_eq!(setup.record().unwrap().state, ArchiveState::Retiring);
-    fs::remove_file(checkout.join("late.txt")).unwrap();
-    let archive = setup.archive();
-    assert_eq!(archive.state, ArchiveState::Archived);
-    setup.restore();
-    assert_eq!(branch(&checkout), "triage");
 }
 
 fn resumes_after(step: &'static str) {
@@ -1080,20 +946,33 @@ fn resumes_after(step: &'static str) {
     let stopped = setup.workspaces.archive(&setup.archives, plan);
     clear_hook();
     assert!(stopped.is_err(), "{step}: the run did not stop");
-    let mut archive = match setup.planned(ArchiveOptions::default()) {
-        ArchivePlanned::Finish(archive) | ArchivePlanned::Unchanged(archive) => *archive,
+    if matches!(step, "wip" | "pins" | "root") {
+        assert_eq!(
+            setup.record(),
+            None,
+            "{step}: crash before archive.json must not write archive record"
+        );
+        assert!(
+            setup.checkout().join(".git").is_dir(),
+            "{step}: crash before archive.json must leave live checkout intact"
+        );
+    } else {
+        assert_eq!(
+            setup.record().map(|a| a.state),
+            Some(ArchiveState::Archived),
+            "{step}: archive.json must be durable Archived before deletion"
+        );
+    }
+    match setup.planned(ArchiveOptions::default()) {
+        ArchivePlanned::Unchanged(_) => {}
         ArchivePlanned::Ready(plan) => {
             match setup.workspaces.archive(&setup.archives, *plan).unwrap() {
-                ArchiveOutcome::Retired { archive, .. } => *archive,
+                ArchiveOutcome::Retired { .. } => {}
                 ArchiveOutcome::Refused(refusal) => panic!("{step}: {refusal:?}"),
             }
         }
         ArchivePlanned::Refused(refusal) => panic!("{step}: {refusal:?}"),
-    };
-    setup
-        .workspaces
-        .finish_archive(&setup.archives, &mut archive)
-        .unwrap();
+    }
     assert!(!setup.root.join("triage").exists(), "{step}");
     setup.restore();
     assert_eq!(setup.head(), commit, "{step}");
@@ -1105,23 +984,11 @@ fn resumes_after(step: &'static str) {
     );
 }
 
-/// Every checkpoint of an archive of one checkout `app`, in order. `state`
-/// follows the workspace's `retiring` write and `retired` the archive's
-/// `retired` write.
-pub(super) const ARCHIVE_STEPS: [&str; 12] = [
-    "state",
-    "record",
-    "wip",
-    "pins",
-    "root",
-    "before-move:app",
-    "moved:app",
-    "cleared:app",
-    "retired:app",
-    "delete",
-    "retired",
-    "removed",
-];
+/// Every checkpoint of the minimal crash-safe archive that resumes directly
+/// on re-running `mxv archive`. `wip`, `pins`, and `root` run before
+/// `archive.json` is written; `delete` runs after checkouts are deleted and
+/// before the live record is removed.
+pub(super) const ARCHIVE_STEPS: [&str; 4] = ["wip", "pins", "root", "delete"];
 
 #[test]
 fn a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again() {
@@ -1131,7 +998,141 @@ fn a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again() {
 }
 
 #[test]
-fn a_rerun_after_the_wip_pins_rewrites_them_and_finishes() {
+fn a_crash_right_after_archive_json_before_deletion_protects_workspace_with_name_taken() {
+    let setup = setup();
+    setup.create();
+    stop_at("archived");
+    let plan = setup.plan(ArchiveOptions::default());
+    let stopped = setup.workspaces.archive(&setup.archives, plan);
+    clear_hook();
+    assert!(stopped.is_err());
+    assert_eq!(
+        setup.record().map(|a| a.state),
+        Some(ArchiveState::Archived)
+    );
+    assert!(setup.checkout().join(".git").is_dir());
+    // Refusing NameTaken protects against overwriting a workspace rebuilt by
+    // an interrupted restore; restore (unchanged) cleans up the stale archive.
+    assert!(matches!(
+        setup.planned(ArchiveOptions::default()),
+        ArchivePlanned::Refused(ArchiveRefusal::NameTaken(_))
+    ));
+    assert!(matches!(
+        setup.restore_planned(),
+        RestorePlanned::Unchanged { stale: Some(_) }
+    ));
+}
+
+#[test]
+fn resume_refuses_when_a_second_checkout_still_exists_or_manifest_changed() {
+    // Case 1: two-checkout workspace with a leftover Archived record where one
+    // checkout is gone and the other still exists on disk with new edits.
+    let setup = setup();
+    setup.create();
+    let web = crate::testing::fixture_named("web");
+    let added = setup
+        .workspaces
+        .add(
+            &name(),
+            &crate::workspaces::Repo::new(&web.clone),
+            Mode::Change,
+            None,
+        )
+        .unwrap();
+    assert!(
+        matches!(added, crate::workspaces::AddOutcome::Added(_)),
+        "{added:?}"
+    );
+
+    // Archive stops right after writing archive.json, leaving both checkouts
+    // intact beside the durable archive.
+    stop_at("archived");
+    let plan = setup.plan(ArchiveOptions::default());
+    assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
+    clear_hook();
+
+    // Remove the first checkout and make a new edit in the second checkout.
+    fs::remove_dir_all(setup.checkout()).unwrap();
+    let web_checkout = setup.root.join("triage/web");
+    write(web_checkout.join("new-work.txt"), "do not lose me\n");
+
+    // Re-running archive MUST refuse NameTaken rather than deleting `web`.
+    assert!(matches!(
+        setup.planned(ArchiveOptions::default()),
+        ArchivePlanned::Refused(ArchiveRefusal::NameTaken(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(web_checkout.join("new-work.txt")).unwrap(),
+        "do not lose me\n"
+    );
+
+    // Case 2: even once all checkouts are gone, an edited workspace mxv.toml
+    // prevents silent resume deletion.
+    fs::remove_dir_all(&web_checkout).unwrap();
+    let manifest = setup.root.join("triage/mxv.toml");
+    write(&manifest, "# edited after restore\n");
+    assert!(matches!(
+        setup.planned(ArchiveOptions::default()),
+        ArchivePlanned::Refused(ArchiveRefusal::NameTaken(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        "# edited after restore\n"
+    );
+
+    // Once the edited manifest is removed, resume finishes removing the record.
+    fs::remove_file(&manifest).unwrap();
+    let plan = setup.plan(ArchiveOptions::default());
+    assert!(matches!(
+        setup.workspaces.archive(&setup.archives, plan).unwrap(),
+        ArchiveOutcome::Retired { .. }
+    ));
+    assert!(setup.workspaces.store.read(&name()).unwrap().is_none());
+}
+
+#[test]
+fn non_regular_workspace_manifest_is_left_untouched_by_archive() {
+    // Symlink mxv.toml is not archived and must not be deleted.
+    {
+        let setup = setup();
+        setup.create();
+        let target = setup.root.join("outside.toml");
+        write(&target, "# outside\n");
+        let manifest = setup.root.join("triage/mxv.toml");
+        std::os::unix::fs::symlink(&target, &manifest).unwrap();
+        let plan = setup.plan(ArchiveOptions::default());
+        assert!(matches!(
+            setup.workspaces.archive(&setup.archives, plan).unwrap(),
+            ArchiveOutcome::Retired { .. }
+        ));
+        assert!(
+            manifest.is_symlink(),
+            "symlink mxv.toml must stay untouched"
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "# outside\n");
+    }
+
+    // Directory mxv.toml is not archived and must not fail archive deletion.
+    {
+        let setup = setup();
+        setup.create();
+        let manifest = setup.root.join("triage/mxv.toml");
+        fs::create_dir(&manifest).unwrap();
+        write(manifest.join("keep.txt"), "keep\n");
+        let plan = setup.plan(ArchiveOptions::default());
+        assert!(matches!(
+            setup.workspaces.archive(&setup.archives, plan).unwrap(),
+            ArchiveOutcome::Retired { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(manifest.join("keep.txt")).unwrap(),
+            "keep\n"
+        );
+    }
+}
+
+#[test]
+fn a_rerun_after_pins_failure_rewrites_wip_and_finishes() {
     let setup = setup();
     setup.create();
     let checkout = setup.checkout();
@@ -1140,16 +1141,11 @@ fn a_rerun_after_the_wip_pins_rewrites_them_and_finishes() {
     let plan = setup.plan(ArchiveOptions::default());
     assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
     clear_hook();
-    let stopped = setup.record().unwrap().checkouts[0].clone();
-    let first = stopped
-        .kept
-        .wip
-        .clone()
-        .expect("the first run kept no work");
+    assert_eq!(setup.record(), None);
+    assert!(checkout.join("draft.txt").is_file());
     write(checkout.join("draft.txt"), "second\n");
     let archive = setup.archive();
     let second = archive.checkouts[0].kept.wip.clone().unwrap();
-    assert_ne!(first, second, "the rerun writes the new work");
     let pinned = Git
         .resolve_commit(
             archive.checkouts[0].pin_holder(),
@@ -1165,18 +1161,36 @@ fn a_rerun_after_the_wip_pins_rewrites_them_and_finishes() {
 }
 
 #[test]
-fn the_same_work_gives_the_same_commits_on_a_rerun() {
+fn verify_pins_refuses_before_writing_archive_or_deleting_checkout_when_pin_is_missing() {
     let setup = setup();
     setup.create();
-    leave_uncommitted_work(&setup.checkout());
-    stop_at("wip");
+    let checkout = setup.checkout();
+    write(checkout.join("draft.txt"), "keep me\n");
     let plan = setup.plan(ArchiveOptions::default());
-    assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
+    let mirror = plan.checkouts[0].mirror.clone();
+    let pin = plan.checkouts[0].pin.clone();
+    set_hook(move |step| {
+        if step == "pins" {
+            // Simulate a lost/missing pin in the mirror right before verify_pins runs.
+            Git.delete_ref(RefHolder::Mirror(&mirror), &pin).unwrap();
+        }
+        Ok(())
+    });
+    let err = setup.workspaces.archive(&setup.archives, plan);
     clear_hook();
-    let first = setup.record().unwrap().checkouts[0].kept.wip.clone();
-    let archive = setup.archive();
-    assert!(first.is_some());
-    assert_eq!(archive.checkouts[0].kept.wip, first);
+    assert!(
+        matches!(err, Err(Error::StateUnreadable { .. })),
+        "verify_pins must reject missing pin: {err:?}"
+    );
+    assert_eq!(
+        setup.record(),
+        None,
+        "archive.json must not be written when pin verification fails"
+    );
+    assert!(
+        checkout.join("draft.txt").is_file(),
+        "live checkout must stay untouched when pin verification fails"
+    );
 }
 
 fn restore_stopped_leaves_the_archive_whole(step: &'static str) {
@@ -1267,14 +1281,10 @@ fn a_restore_stopped_after_its_record_has_nothing_to_do_but_delete_its_archive()
         panic!("{:?}", setup.restore_planned());
     };
     assert_eq!(*stale, archive);
-    let repaired = setup
+    setup
         .workspaces
-        .repair(&setup.archives, &name(), Mode::Change)
+        .remove_archive(&setup.archives, archive, Mode::Change)
         .unwrap();
-    assert!(
-        matches!(repaired, crate::health::Repaired::Deleted(_)),
-        "{repaired:?}"
-    );
     assert_eq!(setup.record(), None);
     assert!(matches!(
         setup.restore_planned(),
@@ -1299,14 +1309,6 @@ fn a_restore_stopped_after_its_record_refuses_once_a_checkout_directory_is_gone(
         setup.restore_refusal(),
         RestoreRefusal::NameTaken { record: true, .. }
     ));
-    let repaired = setup
-        .workspaces
-        .repair(&setup.archives, &name(), Mode::Change)
-        .unwrap();
-    assert!(
-        matches!(repaired, crate::health::Repaired::Unchanged { .. }),
-        "{repaired:?}"
-    );
     assert_eq!(setup.record().as_ref(), Some(&archive));
 }
 
@@ -1782,70 +1784,11 @@ fn refusal_text(planned: ArchivePlanned) -> String {
     }
 }
 
-/// Carries out `plan` and returns the text of its refusal, and fails when
-/// the archive was not refused.
-fn outcome_refusal(setup: &Setup, plan: ArchivePlan) -> String {
-    match setup.workspaces.archive(&setup.archives, plan).unwrap() {
-        ArchiveOutcome::Refused(refusal) => format!("{refusal:?}"),
-        ArchiveOutcome::Retired { archive, .. } => {
-            panic!("the archive was not refused: {archive:?}")
-        }
-    }
-}
-
-fn writes_late_file(step: &'static str) {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    let late = checkout.join("late.txt");
-    let plan = setup.plan(ArchiveOptions::default());
-    set_hook(move |at| {
-        if at == step {
-            write(&late, "late\n");
-        }
-        Ok(())
-    });
-    let refusal = outcome_refusal(&setup, plan);
-    clear_hook();
-    assert!(refusal.contains("SourceChanged"), "{step}: {refusal}");
-    assert!(refusal.contains("late.txt"), "{step}: {refusal}");
-    assert!(checkout.join("late.txt").is_file(), "{step}");
-}
-
-#[test]
-fn a_file_written_after_the_pin_of_a_clone_refuses_the_archive_and_is_kept() {
-    writes_late_file("pins");
-}
-
-#[test]
-fn a_file_written_after_the_record_of_a_clone_refuses_the_archive_and_is_kept() {
-    writes_late_file("record");
-}
-
-#[test]
-fn a_commit_made_after_the_pin_refuses_the_archive_and_stays_in_the_checkout() {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    let at = checkout.clone();
-    let plan = setup.plan(ArchiveOptions::default());
-    set_hook(move |step| {
-        if step == "pins" {
-            git(&at, &["commit", "--quiet", "--allow-empty", "-m", "Late"]);
-        }
-        Ok(())
-    });
-    let refusal = outcome_refusal(&setup, plan);
-    clear_hook();
-    assert!(refusal.contains("SourceChanged"), "{refusal}");
-    assert_eq!(git(&checkout, &["log", "-1", "--format=%s"]).trim(), "Late");
-}
-
 #[test]
 fn a_rerun_after_head_moved_pins_the_new_commit_and_finishes_the_archive() {
     let setup = setup();
     setup.create();
-    stop_at("record");
+    stop_at("wip");
     let plan = setup.plan(ArchiveOptions::default());
     assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
     clear_hook();
@@ -2088,33 +2031,6 @@ fn an_agents_file_that_mxv_wrote_is_generated_again_on_restore() {
     assert_eq!(fs::read_to_string(&agents).unwrap(), text);
 }
 
-fn edit_during_retirement(path: &str, first: &'static str, second: &'static str) {
-    let setup = setup();
-    setup.create();
-    let file = setup.root.join("triage").join(path);
-    write(&file, first);
-    let at = file.clone();
-    let plan = setup.plan(ArchiveOptions::default());
-    set_hook(move |step| {
-        if step == "retired:app" {
-            write(&at, second);
-        }
-        Ok(())
-    });
-    let refusal = outcome_refusal(&setup, plan);
-    clear_hook();
-    assert!(refusal.contains("SourceChanged"), "{refusal}");
-    assert_eq!(fs::read_to_string(&file).unwrap(), second);
-    setup.archive();
-    setup.restore();
-    assert_eq!(fs::read_to_string(&file).unwrap(), second);
-}
-
-#[test]
-fn a_manifest_edited_during_retirement_refuses_and_the_rerun_keeps_the_edit() {
-    edit_during_retirement("mxv.toml", "# v1\n", "# v2\n");
-}
-
 #[test]
 fn a_clone_without_an_origin_comes_back_from_its_mirror_without_an_origin() {
     let setup = setup();
@@ -2135,31 +2051,6 @@ fn a_clone_with_no_upstream_comes_back_with_no_upstream() {
     setup.restore();
     let config = git(&setup.checkout(), &["config", "--list", "--local"]);
     assert!(!config.contains("branch.triage.merge"), "{config}");
-}
-
-#[test]
-fn an_error_after_the_rename_puts_the_checkout_back_under_its_own_name() {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    let held = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX).unwrap();
-    let head = held.join(".git/HEAD");
-    let plan = setup.plan(ArchiveOptions::default());
-    set_hook(move |step| {
-        if step == "moved:app" {
-            write(&head, "not a head\n");
-        }
-        Ok(())
-    });
-    let result = setup.workspaces.archive(&setup.archives, plan);
-    clear_hook();
-    assert!(result.is_err(), "{result:?}");
-    assert!(checkout.join(".git").is_dir());
-    assert!(
-        !beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
-            .unwrap()
-            .exists()
-    );
 }
 
 #[test]
@@ -2221,40 +2112,6 @@ fn an_extra_root_directory_with_non_utf8_name_is_left_untouched_by_archive() {
         extra.is_dir(),
         "archiving must leave extra non-UTF-8 root directories untouched on disk"
     );
-}
-
-#[test]
-fn a_rerun_copies_a_root_file_again_after_a_second_checkout_stopped_the_first_run() {
-    let setup = setup();
-    let other = fixture_named("web");
-    let repos = [Repo::new(&setup.fixture.clone), Repo::new(&other.clone)];
-    setup
-        .workspaces
-        .create_repos(&setup.root, &name(), &repos, Mode::Change, None)
-        .unwrap();
-    let web = setup.root.join("triage/web");
-    let late = web.join("late.txt");
-    let held = beside(&web, crate::workspaces::QUARANTINE_SUFFIX)
-        .unwrap()
-        .join("late.txt");
-    let plan = setup.plan(ArchiveOptions::default());
-    set_hook(move |step| {
-        if step == "moved:web" {
-            write(&held, "late\n");
-        }
-        Ok(())
-    });
-    let refusal = outcome_refusal(&setup, plan);
-    clear_hook();
-    assert!(refusal.contains("SourceChanged"), "{refusal}");
-    assert!(!setup.checkout().exists(), "the first checkout is retired");
-    assert!(late.is_file(), "the second checkout is back in its place");
-    fs::remove_file(&late).unwrap();
-    let archive = setup.archive();
-    assert_eq!(archive.checkouts.len(), 2);
-    setup.restore();
-    assert!(setup.checkout().join(".git").exists());
-    assert!(web.join(".git").exists());
 }
 
 #[test]
@@ -2449,23 +2306,38 @@ fn a_legacy_worktree_archive_record_is_refused_safely_without_touching_disk() {
 }
 
 #[test]
-fn a_resumed_archive_record_keeps_its_state_and_an_archived_one_is_refused_as_name_taken() {
-    use crate::archive::admit::{RecordStart, record_start};
-
+fn a_crash_during_restore_leaves_archive_and_mirror_pins_intact() {
     let setup = setup();
     setup.create();
-    let mut earlier = setup.archive();
-    assert_eq!(record_start(None), Ok(RecordStart::Retiring));
-    earlier.state = ArchiveState::Retiring;
-    assert_eq!(record_start(Some(&earlier)), Ok(RecordStart::Retiring));
-    earlier.state = ArchiveState::Retired;
-    assert_eq!(record_start(Some(&earlier)), Ok(RecordStart::Retired));
-    earlier.state = ArchiveState::Archived;
-
-    let refused = record_start(Some(&earlier));
-
+    let archive = setup.archive();
+    let pin = archive.checkouts[0].pin.clone();
+    let holder = archive.checkouts[0].pin_holder();
+    stop_at("directory");
+    let err = setup
+        .workspaces
+        .restore(&setup.archives, setup.restore_plan(), &setup.runs);
+    clear_hook();
+    assert!(err.is_err());
+    assert_eq!(setup.record().as_ref(), Some(&archive));
     assert_eq!(
-        refused,
-        Err(ArchiveRefusal::NameTaken(Box::new(earlier.clone())))
+        Git.resolve_commit(holder, &pin).unwrap().as_deref(),
+        Some(archive.checkouts[0].commit.as_str())
     );
+}
+
+#[test]
+fn remove_archive_deletes_legacy_retiring_and_retired_records() {
+    for state in [ArchiveState::Retiring, ArchiveState::Retired] {
+        let setup = setup();
+        setup.create();
+        let mut archive = setup.archive();
+        archive.state = state;
+        setup.archives.write(&archive).unwrap();
+        let removed = setup
+            .workspaces
+            .remove_archive(&setup.archives, archive.clone(), Mode::Change)
+            .unwrap();
+        assert_eq!(removed.archive.id, archive.id);
+        assert_eq!(setup.record(), None);
+    }
 }

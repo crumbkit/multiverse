@@ -2,12 +2,11 @@
 
 use crumbkit::{Prose, Run};
 use multiverse::{
-    Archive, ArchiveOptions, ArchivePlanned, Archived, Archives, FinishDone, Finished, Git,
-    Lifecycle, MergeTips, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces,
+    Archive, ArchiveOptions, ArchivePlanned, Archived, Archives, Git, Lifecycle, MergeTips, Mode,
+    VolumesAsked, Workspace, WorkspaceName, Workspaces,
 };
 
 use super::asking::{must_ask, question};
-use super::earlier::warn_if_moved;
 use super::failure::{Asked, Given};
 use super::options::options;
 use super::outsider::{outside_reason, refuse_outsider};
@@ -107,9 +106,6 @@ pub(crate) fn archive_while_merged(
             return archived_already(environment, &archive, served).map(ended);
         }
         ArchivePlanned::Refused(refusal) => return Err(refused.refused(refusal)),
-        ArchivePlanned::Finish(archive) => {
-            return finish_stopped(&refused, &lifecycle, &archive, served).map(ended);
-        }
     };
     let workspace = plan.removal.workspace.clone();
     let running = processes::running(environment, &workspace)?;
@@ -138,18 +134,9 @@ pub(crate) fn archive_while_merged(
     if let Some(tips) = tips {
         asked = asked.while_merged(tips.clone());
     }
-    let earlier = plan.earlier.clone();
     let outcome = lifecycle.archive(plan, &asked);
-    if let Some(earlier) = &earlier
-        && !matches!(outcome, Ok(Archived::Done(_)))
-    {
-        warn_if_moved(&records, earlier);
-    }
     let done = match outcome.map_err(MxvFailure::from)? {
         Archived::Done(done) => *done,
-        Archived::Finished(done) => {
-            return finished(environment, &name, *done, served).map(ended);
-        }
         Archived::Unchanged(archive) => {
             return archived_already(environment, &archive, served).map(ended);
         }
@@ -197,7 +184,6 @@ pub(crate) fn archive_while_merged(
         late: done.late,
         warnings,
         cd,
-        earlier: done.earlier.map(|name| name.to_string()),
     };
     Ok(ended(Prose::new(result_of(
         &done.finished.archive,
@@ -215,40 +201,6 @@ fn changed(name: &WorkspaceName, given: Given) -> ArchiveFailure {
         given,
         name: name.to_string(),
     }
-}
-
-/// Finishes the archive `archive`, whose workspace an earlier run removed.
-fn finish_stopped(
-    asked: &Asked<'_>,
-    lifecycle: &Lifecycle<'_, Git>,
-    archive: &Archive,
-    served: &mut crate::proxy::Served,
-) -> Result<Prose<ArchiveResult>, crumbkit::Error> {
-    let environment = asked.environment();
-    match lifecycle.finish(archive).map_err(MxvFailure::from)? {
-        Finished::Done(done) => finished(environment, &archive.name, *done, served),
-        Finished::Unchanged(archive) => archived_already(environment, &archive, served),
-        Finished::Changed => Err(changed(&archive.name, asked.given()).into()),
-        Finished::Refused(refusal) => Err(asked.refused(refusal)),
-    }
-}
-
-/// Returns the result of the finish of an archive that an earlier run
-/// retired, which `done` describes.
-fn finished(
-    environment: &Environment,
-    name: &WorkspaceName,
-    done: FinishDone,
-    served: &mut crate::proxy::Served,
-) -> Result<Prose<ArchiveResult>, crumbkit::Error> {
-    let FinishDone { archive, finish } = done;
-    let result = Done {
-        cd: cd_target(environment, &archive.path),
-        warnings: processes::held_sentences(name, finish.held),
-        ..Done::default()
-    };
-    sync_after_archive(environment, &archive.workspace(), served)?;
-    Ok(Prose::new(result_of(&archive, &[], result, false)))
 }
 
 /// Returns the result of an archive that finds `archive` already
@@ -298,15 +250,6 @@ fn dry_run(
         ArchivePlanned::Ready(plan) => *plan,
         ArchivePlanned::Unchanged(archive) => return Ok(Prose::new(unchanged(&archive, true))),
         ArchivePlanned::Refused(refusal) => return Err(asked.refused(refusal)),
-        ArchivePlanned::Finish(archive) => {
-            let done = Done {
-                cd: cd_target(environment, &archive.path),
-                ..Done::default()
-            };
-            let mut result = result_of(&archive, &[], done, true);
-            result.would_ask = Some(false);
-            return Ok(Prose::new(result));
-        }
     };
     let workspace = &plan.removal.workspace;
     let running = processes::running(environment, workspace)?;

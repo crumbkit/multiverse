@@ -217,8 +217,7 @@ impl Workspace {
         self.state.clone()
     }
 
-    /// Sets the state that the record holds, for [`crate::Store::advance`]
-    /// and [`crate::Store::repoint`].
+    /// Sets the state that the record holds, for [`crate::Store::advance`].
     pub(crate) fn set_state(&mut self, state: WorkspaceState) {
         self.state = state;
     }

@@ -1,20 +1,18 @@
-//! The repair pass of `mxv clean --all`. It finishes each archive that
-//! stopped partway, as `mxv archive -w NAME` finishes it, and deletes the
-//! derived state that `mxv repair --orphans` deletes without data loss:
-//! the run files of a name that no workspace has, and phase's run record
-//! and logs of a workspace id that no record holds. It leaves what only a
-//! person can decide about, such as the service data of a removed
-//! workspace, an archive moved aside, and a broken record that `mxv list`
-//! names `mxv repair NAME` for, and the summary names their space and the
-//! command that frees it.
+//! The repair pass of `mxv clean --all`. It deletes the derived state that
+//! `mxv repair --orphans` deletes without data loss: the run files of a name
+//! that no workspace has, and phase's run record and logs of a workspace id
+//! that no record holds. It leaves what only a person can decide about, such
+//! as the service data of a removed workspace, a legacy archive moved aside,
+//! and broken records, and the summary names their space and the command that
+//! frees it.
 
 use crumbkit::Call;
 use multiverse::each_in_quotes;
-use multiverse::health::{self, Orphan, OrphanKind, Repair, Swept};
+use multiverse::health::{self, Orphan, OrphanKind, Swept};
 use multiverse::{Git, Workspaces};
 
-use super::{CleanRow, CleanState};
-use crate::archive::{self, ArchiveArgs};
+use super::CleanRow;
+use crate::archive;
 use crate::calls;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -27,23 +25,20 @@ mod tests;
 /// What the repair pass plans.
 #[derive(Default)]
 pub(crate) struct Repairs {
-    /// The names of the archives that stopped partway and that
-    /// `mxv archive -w NAME` finishes.
-    finish: Vec<String>,
     /// The leftovers that are mxv's or phase's derived state.
     derived: Vec<Orphan>,
     /// The leftovers that only a person may delete.
     person: Vec<Orphan>,
-    /// The name of each other broken record, whose next steps `mxv list` or
+    /// The name of each broken record, whose next steps `mxv list` or
     /// `mxv list --archived` gives.
     broken: Vec<String>,
 }
 
 impl Repairs {
-    /// Returns whether the pass finishes the archive of the workspace
-    /// `name`, which then leaves no workspace of that name to clean.
-    pub(super) fn finishes(&self, name: &str) -> bool {
-        self.finish.iter().any(|finish| finish == name)
+    /// Returns whether the pass finishes the archive of `name` (always false
+    /// since archives no longer have a separate finish step).
+    pub(super) const fn finishes(&self, _name: &str) -> bool {
+        false
     }
 
     /// Returns the bytes that the derived state takes, which the pass
@@ -58,12 +53,6 @@ impl Repairs {
     /// pass changes.
     pub(super) fn question_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        if !self.finish.is_empty() {
-            lines.push(format!(
-                "Finish the archives that stopped partway, as mxv archive -w finishes them: {}.",
-                self.finish.join(", ")
-            ));
-        }
         if !self.derived.is_empty() {
             lines.push(format!(
                 "Delete {} of run files and phase run records that no record names.",
@@ -78,17 +67,6 @@ impl Repairs {
     /// alone.
     pub(super) fn yes_clauses(&self) -> Vec<(String, &'static str)> {
         let mut clauses = Vec::new();
-        match self.finish.as_slice() {
-            [] => {}
-            [name] => clauses.push((
-                format!("finishes the archive of the workspace {name}"),
-                "Finish it?",
-            )),
-            names => clauses.push((
-                format!("finishes the archives of {} workspaces", names.len()),
-                "Finish them?",
-            )),
-        }
         if !self.derived.is_empty() {
             clauses.push((
                 format!(
@@ -179,18 +157,8 @@ pub(super) fn plan(
     let found = health::classify(&Git, &records, &archived);
     let mut repairs = Repairs::default();
     for broken in found.workspaces.iter().chain(&found.archives) {
-        match &broken.repair {
-            Some(Repair::Archive(name)) => {
-                let name = name.to_string();
-                if !repairs.finish.contains(&name) {
-                    repairs.finish.push(name);
-                }
-            }
-            Some(Repair::Remove(_) | Repair::Repair(_) | Repair::MoveAside(_)) | None => {
-                if !repairs.broken.contains(&broken.name) {
-                    repairs.broken.push(broken.name.clone());
-                }
-            }
+        if !repairs.broken.contains(&broken.name) {
+            repairs.broken.push(broken.name.clone());
         }
     }
     // The listing refuses while a record cannot be read, because that
@@ -222,39 +190,15 @@ type Repaired = (Vec<(String, Result<CleanRow, crumbkit::Error>)>, u64);
 /// bytes that the deletions freed. The archives of a `reclaim` keep
 /// browser-test output.
 pub(super) fn run(
-    output: &mut crumbkit::Run,
+    _output: &mut crumbkit::Run,
     environment: &Environment,
     workspaces: &Workspaces<Git>,
     repairs: &Repairs,
     planned: bool,
-    reclaim: bool,
-    served: &mut Served,
+    _reclaim: bool,
+    _served: &mut Served,
 ) -> Repaired {
     let mut rows = Vec::new();
-    for name in &repairs.finish {
-        let result = if planned {
-            Ok(CleanRow::of_archive(
-                name.clone(),
-                CleanState::WouldFinish,
-                format!(
-                    "the archive stopped before it finished; {} finishes it",
-                    calls::ticked(&calls::archive(name))
-                ),
-            ))
-        } else {
-            archive::archive(output, environment, &ArchiveArgs::idle(name, reclaim), served).map(|_| {
-                CleanRow::of_archive(
-                    name.clone(),
-                    CleanState::Finished,
-                    format!(
-                        "the archive had stopped before it finished, and mxv finished it as {} does",
-                        calls::ticked(&calls::archive(name))
-                    ),
-                )
-            })
-        };
-        rows.push((name.clone(), result));
-    }
     if planned {
         return (rows, repairs.derived_bytes());
     }

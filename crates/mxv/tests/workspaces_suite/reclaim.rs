@@ -225,7 +225,7 @@ fn a_dry_run_names_only_the_idle_workspace_and_stops_nothing() {
     let setup = active_and_idle();
     let (exit, document) = setup.json(&["reclaim", "--need", "memory=1K", "--dry-run"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["schema"], "mxv/reclaim/v1");
+    assert_eq!(document["schema"], "mxv/reclaim/v2");
     let idle = row(&document, "idle");
     assert_eq!(idle["state"], "would_stop", "{document}");
     assert!(idle["freed"].as_u64().unwrap() > 0, "{document}");

@@ -64,8 +64,8 @@ pub enum OrphanKind {
         /// The id.
         id: WorkspaceId,
     },
-    /// An archive that `mxv repair NAME` moved aside to `.<name>.<id>`,
-    /// because its pins were gone.
+    /// A legacy archive that an earlier version of `mxv repair` moved aside
+    /// to `.<name>.<id>`.
     MovedAside {
         /// Any legacy data directory of its archive id, or `None` when it has
         /// none.
@@ -114,13 +114,12 @@ impl<B: Backend> Workspaces<B> {
     /// Returns each item that no record names, in the order of the kinds
     /// of [`OrphanKind`], each kind in path order, with their sizes: the
     /// run files of each name, and phase's run record and the service data
-    /// of each id, that no record holds, each archive that a repair moved
-    /// aside and each data
-    /// directory that no archive names, and each directory of the archives
+    /// of each id, that no record holds, each legacy archive that an earlier
+    /// version of `mxv repair` moved aside, and each directory of the archives
     /// without its own record. It writes nothing and takes no lock.
     ///
-    /// The run files of a name whose archive has not finished are left
-    /// out, because `mxv archive -w` deletes them.
+    /// The run files of a name whose legacy archive has not finished are left
+    /// out until `mxv remove --archived` deletes that archive.
     ///
     /// # Errors
     ///

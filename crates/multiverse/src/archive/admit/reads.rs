@@ -3,18 +3,13 @@
 //! The reads change nothing in the checkout, in its repository or in its
 //! mirror, so those that do not need each other's answers overlap, and
 //! [`Workspaces::admit`] reads several checkouts at the same time. Each plan
-//! reads everything afresh. The reads of one plan end at different moments, so
-//! a plan alone can miss a change that is made while it reads, such as a commit
-//! on a detached `HEAD` once [`Workspaces::kept`] has ended. The snapshot of the
-//! checkout after its move therefore reads again each kind of work that a plan
-//! keeps, and the archive compares it with a snapshot that it took before the
-//! last plan began. A new kind of work that a plan keeps belongs in both.
+//! reads everything afresh.
 
 use super::{
     ArchiveOptions, ArchivePlanned, FileStatus, NotRestored, Uncommitted, Unkeepable, UnkeptKind,
     unusable,
 };
-use crate::archive::{Archive, ArchiveId, ArchivedCheckout, Archives, UnusableReason};
+use crate::archive::{ArchiveId, ArchivedCheckout, Archives, UnusableReason};
 use crate::backend::{Backend, Changes, Concealed, LargeFile};
 use crate::error::Error;
 use crate::overlap::both;
@@ -26,8 +21,6 @@ pub(super) struct Reading<'a> {
     pub(super) archives: &'a Archives,
     /// What the archive does with the workspace, settled by its options.
     pub(super) removal: &'a Removal,
-    /// The archive that an earlier run started and this one resumes.
-    pub(super) resuming: Option<&'a Archive>,
     /// The options of the archive.
     pub(super) options: ArchiveOptions,
     /// The id of the archive.
@@ -68,16 +61,7 @@ impl<B: Backend> Workspaces<B> {
         let folder = planned.checkout.name.as_str();
         let path = &planned.checkout.path;
         if planned.directory != Fate::Removed {
-            let kept = reading
-                .resuming
-                .and_then(|archive| archive.checkouts.iter().find(|kept| kept.folder == folder));
-            return Ok(match kept {
-                Some(kept) => Ok(Read {
-                    archived: kept.clone(),
-                    standing: None,
-                }),
-                None => Err(unusable(folder, UnusableReason::DirectoryGone)),
-            });
+            return Ok(Err(unusable(folder, UnusableReason::DirectoryGone)));
         }
         let head = self.backend.head(path)?;
         let Some(commit) = head.commit.clone() else {

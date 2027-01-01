@@ -4,8 +4,7 @@ use crumbkit::{Call, Recovery, Then};
 
 use super::super::add::DRY_RUN;
 use super::super::steps::Steps;
-use super::{HoldingArchive, RemoveUnfinished, StoppedArchive};
-use crate::archive::failure::Finisher;
+use super::{HoldingArchive, RemoveUnfinished};
 
 impl RemoveUnfinished {
     /// Returns `mxv repair --orphans`.
@@ -38,7 +37,7 @@ impl RemoveUnfinished {
     /// one, which deletes nothing that a person made.
     pub(super) fn steps(&self) -> Steps {
         match self.archive.as_ref().map(|(archive, _)| *archive) {
-            Some(HoldingArchive::Stopped(archive)) => self.stopped_steps(archive),
+            Some(HoldingArchive::Stopped) => self.stopped_steps(),
             Some(HoldingArchive::Finished { in_the_way }) => self.finished_steps(in_the_way),
             None => {
                 Steps::from(self.listing()).or(self.swept(check_rest("after the dry run", true)))
@@ -96,44 +95,24 @@ impl RemoveUnfinished {
         ))
     }
 
-    /// Returns the commands that delete what remains beside `archive`, in
-    /// order.
-    fn stopped_steps(&self, archive: StoppedArchive) -> Steps {
+    /// Returns the commands that delete what remains beside a legacy stopped
+    /// archive, in order.
+    fn stopped_steps(&self) -> Steps {
         let name = &self.name;
-        let first = Recovery::Run(match archive.finisher {
-            Finisher::Archive => Call::new(&["archive"]).value("workspace", name),
-            Finisher::Repair | Finisher::Abandon => Call::new(&["repair"]).value("name", name),
-        });
-        let first = Steps::from(first);
-        let sweep = |check: String| self.swept(check);
-        match archive {
-            StoppedArchive {
-                same: true,
-                finisher: Finisher::Archive,
-            } => first.or(Recovery::after(
+        let check = Call::typed(vec![
+            "remove".to_owned(),
+            "--archived".to_owned(),
+            name.clone(),
+            "--dry-run".to_owned(),
+        ]);
+        Steps::from(Recovery::Run(check))
+            .or(Recovery::after(
                 format!(
-                    "once the archive is finished, check that you need nothing that it holds, because the command deletes it and what remains, and no restore can bring {name} back"
+                    "check that you need nothing that the archive holds, because the command deletes it and what remains, and no restore can bring {name} back"
                 ),
                 self.remove_archive(),
-            )),
-            // A sweep keeps the service data of an id that an archive held
-            // when the sweep started, one that is aside included, so the
-            // sweep that deletes the archive keeps it.
-            StoppedArchive {
-                same: true,
-                finisher: Finisher::Repair | Finisher::Abandon,
-            } => first
-                .or(Recovery::after(
-                    "once the archive is aside, check that you need no archive that a repair moved aside and nothing else that no record names, because the command deletes each such archive with the only copies of its files, and all else that no record names, service data and what other removed workspaces left included",
-                    Then::Terminal(
-                        Call::new(&["repair"])
-                            .flag("orphans")
-                            .flag("delete_aside"),
-                    ),
-                ))
-                .or(sweep(check_rest("once those archives are deleted", false))),
-            StoppedArchive { same: false, .. } => first.or(sweep(check_rest("after that", true))),
-        }
+            ))
+            .or(self.swept(check_rest("once the archive is deleted", true)))
     }
 }
 

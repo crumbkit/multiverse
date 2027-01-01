@@ -76,30 +76,12 @@ fn the_port_row_keeps_only_its_name_uncut() {
 /// a problem is added, until this list holds it.
 pub(crate) fn every_problem() -> Vec<Problem> {
     let _ = |problem: &Problem| match problem {
-        Problem::Unreadable { .. }
-        | Problem::ArchiveUnfinished
-        | Problem::ArchiveNotStarted
-        | Problem::ArchiveWorkspaceRemoved
-        | Problem::ArchivePinsGone
-        | Problem::ArchiveBesideNewerWorkspace
-        | Problem::RenameUnfinished
-        | Problem::RestoreUnfinished
-        | Problem::RestoreStopped
-        | Problem::CheckoutsGone
-        | Problem::CreateUnfinished => {}
+        Problem::Unreadable { .. } | Problem::CheckoutsGone | Problem::CreateUnfinished => {}
     };
     vec![
         Problem::Unreadable {
             reason: String::new(),
         },
-        Problem::ArchiveUnfinished,
-        Problem::ArchiveNotStarted,
-        Problem::ArchiveWorkspaceRemoved,
-        Problem::ArchivePinsGone,
-        Problem::ArchiveBesideNewerWorkspace,
-        Problem::RenameUnfinished,
-        Problem::RestoreUnfinished,
-        Problem::RestoreStopped,
         Problem::CheckoutsGone,
         Problem::CreateUnfinished,
     ]
@@ -111,20 +93,8 @@ fn the_problem_and_the_repair_of_a_row_name_commands_that_the_parser_takes() {
         check_text(&text_of_problem(&problem, "own"));
     }
     let name = || "own".parse().unwrap();
-    let cells = [
-        Repair::Archive(name()),
-        Repair::Remove(name()),
-        Repair::Repair(name()),
-    ]
-    .map(|repair| repair_text(&repair));
-    assert_eq!(
-        cells,
-        [
-            "mxv archive --workspace own",
-            "mxv remove own",
-            "mxv repair own"
-        ]
-    );
+    let cells = [Repair::Remove(name())].map(|repair| repair_text(&repair));
+    assert_eq!(cells, ["mxv remove own"]);
 }
 
 #[test]
@@ -164,16 +134,9 @@ fn the_readme_problem_table_has_a_row_for_every_problem() {
                         repair_text(&Repair::MoveAside(PathBuf::from("PATH")))
                     ),
                 ),
-                problem @ (Problem::ArchiveUnfinished
-                | Problem::ArchiveNotStarted
-                | Problem::ArchiveWorkspaceRemoved
-                | Problem::ArchivePinsGone
-                | Problem::ArchiveBesideNewerWorkspace
-                | Problem::RenameUnfinished
-                | Problem::RestoreUnfinished
-                | Problem::RestoreStopped
-                | Problem::CheckoutsGone
-                | Problem::CreateUnfinished) => (0, text_of_problem(problem, "NAME")),
+                problem @ (Problem::CheckoutsGone | Problem::CreateUnfinished) => {
+                    (0, text_of_problem(problem, "NAME"))
+                }
             };
             let found = cells
                 .iter()

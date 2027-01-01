@@ -31,9 +31,7 @@ impl Runs {
     /// Returns [`Error::WrongLock`] when `lock` holds another workspace,
     /// [`Error::RecordMissing`] when the record is gone, such as when an
     /// `mxv archive` or `mxv remove` held the lock first and deleted it,
-    /// [`Error::ArchiveUnfinished`] when an archive record of the name
-    /// holds the mint, and the errors of [`Store::read`] and
-    /// [`Store::update`].
+    /// and the errors of [`Store::read`] and [`Store::update`].
     pub fn stable_id(
         &self,
         lock: &WorkspaceLock,

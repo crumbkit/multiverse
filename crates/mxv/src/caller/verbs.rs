@@ -3,8 +3,8 @@
 //! gave, and what the command deletes or allows.
 
 use super::consequences::{
-    FORWARD_ALLOWS, REPAIR_GOES, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes, expiry_goes,
-    grant_allows, orphans_goes,
+    FORWARD_ALLOWS, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes, expiry_goes, grant_allows,
+    orphans_goes,
 };
 use super::{Caller, add_age, chosen};
 use crate::archive::failure::ARCHIVE_GOES;
@@ -38,20 +38,16 @@ impl Caller {
 
     /// Returns the caller of the repair that `args` name.
     pub(super) fn repair(args: &RepairArgs) -> Self {
-        let Some(name) = &args.name else {
-            return Self::Deletes {
-                words: chosen(&[
-                    (true, "repair"),
-                    (true, "--orphans"),
-                    (args.delete_aside, "--delete-aside"),
-                ]),
-                goes: orphans_goes(args.delete_aside),
-                loses: true,
-                always: None,
-            };
-        };
-        let words = chosen(&[(true, "repair"), (true, name)]);
-        Self::asked(words, REPAIR_GOES.to_owned(), false)
+        Self::Deletes {
+            words: chosen(&[
+                (true, "repair"),
+                (true, "--orphans"),
+                (args.delete_aside, "--delete-aside"),
+            ]),
+            goes: orphans_goes(args.delete_aside),
+            loses: true,
+            always: None,
+        }
     }
 
     /// Returns the caller of the clean that `args` name.

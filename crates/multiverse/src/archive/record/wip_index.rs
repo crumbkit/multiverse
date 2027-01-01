@@ -44,11 +44,3 @@ pub(super) fn fresh(dir: &Path) -> Result<PathBuf, Error> {
     }
     Ok(dir.join(format!("{WIP_INDEX}.{}", std::process::id())))
 }
-
-/// Returns the path of the temporary index of the checkout at `place` in the
-/// record, beside `index`, for checkouts that are read at the same time. git
-/// adds `.lock` to the path of an index, so the number keeps one checkout's
-/// lock file apart from another one's index, which a folder's name would not.
-pub(in crate::archive) fn of_place(index: &Path, place: usize) -> PathBuf {
-    index.with_added_extension(place.to_string())
-}

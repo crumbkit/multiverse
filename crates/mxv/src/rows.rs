@@ -26,7 +26,6 @@ pub(crate) mod tests;
 mod text;
 mod unit;
 
-pub(crate) use archived::{deleted_branches, left_directory};
 pub(crate) use expires::Expires;
 pub(crate) use new::NewRow;
 use placed::{KindRow, ManifestRow, PlacedRow};
@@ -78,23 +77,17 @@ pub(crate) struct WorkspaceRow {
     manifest_paths: Vec<String>,
     /// The workspace's checkouts, one for each repository.
     checkouts: Vec<CheckoutRow>,
-    /// What is wrong with the workspace or its archive, or empty when
-    /// nothing is: a record that mxv cannot read, such as one that is not
-    /// JSON or that a newer mxv wrote, an archive that stopped before it
-    /// deleted any checkout, which `mxv repair` abandons, an archive that
-    /// stopped before it finished, one that stopped and whose pins are
-    /// gone, an older archive beside a newer workspace of the same name,
-    /// which only the archive listing shows, a restore that stopped before
-    /// it deleted the archive, a restore that stopped before it finished
-    /// the workspace, a workspace whose checkout directories are all gone,
-    /// a workspace that mxv new did not finish, or a size that mxv cannot
+    /// The problem with the workspace or archive, or empty when nothing is
+    /// wrong: a record that mxv cannot read, such as one that is not JSON or
+    /// that a newer mxv wrote, a workspace whose checkout directories are all
+    /// gone, a workspace that mxv new did not finish, or a size that mxv cannot
     /// measure. A row of a record that mxv cannot read names the record in
     /// `name`, a workspace record without `.json` and an archive record by
     /// its directory, and leaves the other fields empty.
     problem: String,
-    /// The command that repairs the problem, such as
-    /// `mxv archive --workspace old-api` or `mxv repair old-api`, what the person
-    /// does by hand when no command can, or empty when no repair is known.
+    /// The command that repairs the problem, such as `mxv remove old-api`,
+    /// what the person does by hand when no command can, or empty when no
+    /// repair is known.
     repair: String,
     /// The host port that the workspace holds for each named port of its
     /// manifest, which the first `mxv up` allocates.
@@ -197,32 +190,9 @@ fn problem_text(broken: &Broken) -> String {
 }
 
 /// Returns the text of `problem` in the record of `name`.
-pub(crate) fn text_of_problem(problem: &Problem, name: &str) -> String {
+pub(crate) fn text_of_problem(problem: &Problem, _name: &str) -> String {
     match problem {
         Problem::Unreadable { reason } => reason.clone(),
-        Problem::ArchiveUnfinished => "the archive stopped before it finished".to_owned(),
-        Problem::ArchiveNotStarted => format!(
-            "the archive stopped before it deleted any checkout; {} carries it on instead",
-            calls::ticked(&calls::archive(name))
-        ),
-        Problem::ArchiveWorkspaceRemoved => {
-            "the archive stopped before it finished, and its workspace was removed".to_owned()
-        }
-        Problem::ArchivePinsGone => {
-            "the archive stopped before it finished, and its pins are gone".to_owned()
-        }
-        Problem::ArchiveBesideNewerWorkspace => {
-            format!("an older archive beside a newer workspace {name}")
-        }
-        Problem::RenameUnfinished => {
-            "mxv stopped while it moved the archive to its dated name".to_owned()
-        }
-        Problem::RestoreUnfinished => {
-            "the restore stopped before it deleted the archive".to_owned()
-        }
-        Problem::RestoreStopped => {
-            "the restore stopped before it finished, and left what it made".to_owned()
-        }
         Problem::CheckoutsGone => "every checkout directory is gone".to_owned(),
         Problem::CreateUnfinished => "mxv new did not finish it".to_owned(),
     }
@@ -231,9 +201,7 @@ pub(crate) fn text_of_problem(problem: &Problem, name: &str) -> String {
 /// Returns the command of `repair`, or what the person does by hand.
 pub(crate) fn repair_text(repair: &Repair) -> String {
     match repair {
-        Repair::Archive(name) => calls::line(&calls::archive(name.as_str())),
         Repair::Remove(name) => calls::line(&calls::remove(name.as_str())),
-        Repair::Repair(name) => calls::line(&calls::repair(name.as_str())),
         Repair::MoveAside(path) => format!(
             "move {} aside by hand; mxv never deletes a record it cannot read",
             in_quotes(&path.display())

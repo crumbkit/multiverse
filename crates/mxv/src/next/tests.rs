@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use crumbkit::{Recovery, Then};
 use multiverse::health::{Problem, Repair};
 
@@ -9,9 +7,9 @@ use crate::question::results_tests::check_steps;
 use crate::rows::tests::every_problem;
 
 /// Returns the steps of `problem` of the records of `own`.
-fn steps(problem: &Problem, lost: &[PathBuf], retired: bool) -> Vec<Next> {
+fn steps(problem: &Problem) -> Vec<Next> {
     let repair = Repair::MoveAside("/s/own`.json".into());
-    of_problem("own", problem, Some(&repair), lost, retired)
+    of_problem("own", problem, Some(&repair))
 }
 
 /// Returns the command lines of `steps`, a person's after `person: `.
@@ -41,40 +39,14 @@ pub(crate) fn lines(steps: &[Next]) -> Vec<String> {
 
 #[test]
 fn an_agent_can_take_each_step_of_every_broken_record_without_losing_work() {
-    let gone = [PathBuf::from("/m/`app`.git")];
     for problem in every_problem() {
-        for lost in [&[][..], &gone] {
-            for retired in [false, true] {
-                let steps = steps(&problem, lost, retired);
-                assert!(!steps.is_empty(), "{problem:?}");
-                check_steps(&steps);
-            }
-        }
+        let steps = steps(&problem);
+        assert!(!steps.is_empty(), "{problem:?}");
+        check_steps(&steps);
     }
     check_steps(&[of_empty()]);
     check_steps(&[reclaimed("own", true)]);
     check_steps(&[reclaimed("own", false)]);
-}
-
-#[test]
-fn a_mirror_that_is_gone_goes_back_before_the_command_that_needs_its_pins() {
-    let gone = [PathBuf::from("/m/app.git")];
-    let steps_of = |problem| steps(&problem, &gone, true);
-    let pins = steps_of(Problem::ArchivePinsGone);
-    assert_eq!(
-        lines(&pins),
-        ["mxv archive --workspace own", "mxv repair own"]
-    );
-    for steps in [
-        pins,
-        steps_of(Problem::ArchiveBesideNewerWorkspace),
-        steps_of(Problem::RenameUnfinished),
-    ] {
-        let Recovery::After { repair, .. } = &steps[0].step else {
-            panic!("{steps:?}");
-        };
-        assert!(repair.starts_with("put \"/m/app.git\" back"), "{repair}");
-    }
 }
 
 #[test]

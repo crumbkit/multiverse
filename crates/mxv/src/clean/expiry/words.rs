@@ -4,13 +4,11 @@
 
 use std::time::Duration;
 
-use multiverse::health::Problem;
 use multiverse::{Held, Unexpired};
 
 use super::Due;
 use crate::archive::{and_list, counted};
 use crate::calls;
-use crate::rows::text_of_problem;
 
 /// What goes with each archive, after `with ` or `go `, for the note and for a
 /// failure's next step.
@@ -131,16 +129,9 @@ pub(super) fn unknown(failure: &str) -> String {
 }
 
 /// Returns why the archive `name` does not expire.
-pub(super) fn unexpired(name: &str, why: &Unexpired) -> String {
-    let repair = calls::ticked(&calls::repair(name));
+pub(super) fn unexpired(_name: &str, why: &Unexpired) -> String {
     match why {
-        Unexpired::Holds(held) if held.contains(&Held::StoppedRestore) => {
-            broken(&text_of_problem(&Problem::RestoreStopped, name))
-        }
         Unexpired::Holds(held) => holds(held),
-        Unexpired::HalfMoved(other) => format!(
-            "mxv stopped while it moved the archive to its dated name, so the record {other} holds it too; {repair} finishes the move"
-        ),
         Unexpired::UsedByWorkspace(other) => {
             format!("its service data belongs to the live workspace {other}")
         }
@@ -208,7 +199,6 @@ fn holds(held: &[Held]) -> String {
 /// only `held`.
 const fn one_need(held: Held) -> (&'static str, &'static str) {
     match held {
-        Held::StoppedRestore => ("exists", "what the restore made"),
         Held::Commits(1) | Held::PushedCommits(1) => ("exists", "that commit"),
         Held::Commits(_) | Held::PushedCommits(_) => ("exist", "those commits"),
         Held::UncommittedWork => ("exists", "that work"),
@@ -227,7 +217,6 @@ const fn one_need(held: Held) -> (&'static str, &'static str) {
 /// Returns `held` with its number.
 fn counted_held(held: &Held) -> String {
     match *held {
-        Held::StoppedRestore => "what a stopped restore made".to_owned(),
         Held::Commits(count) | Held::PushedCommits(count) => counted(count, "commit", "commits"),
         Held::UncommittedWork => "uncommitted work".to_owned(),
         Held::Stashes(count) => counted(count, "stash", "stashes"),
@@ -246,16 +235,12 @@ fn counted_held(held: &Held) -> String {
 /// `why`.
 pub(super) fn never(why: &Unexpired) -> String {
     match why {
-        Unexpired::Holds(held) if held.contains(&Held::StoppedRestore) => {
-            "a restore of it stopped".to_owned()
-        }
         Unexpired::Holds(held) => {
             let (pushed, here) = split_pushed(held);
             let what: Vec<String> = here
                 .iter()
                 .map(|held| {
                     match held {
-                        Held::StoppedRestore => "what a stopped restore made",
                         Held::Commits(_) => "local commits",
                         Held::PushedCommits(_) => "commits",
                         Held::UncommittedWork => "uncommitted work",
@@ -274,7 +259,6 @@ pub(super) fn never(why: &Unexpired) -> String {
                 (Some(_), false) => format!("it holds {}, and {LACKS}", and_list(&what)),
             }
         }
-        Unexpired::HalfMoved(_) => "its move to a dated name stopped".to_owned(),
         Unexpired::UsedByWorkspace(_) => "a live workspace uses its data".to_owned(),
         Unexpired::UsedByArchive(_) => "another archive uses its data".to_owned(),
         Unexpired::Unreadable { .. } => "mxv cannot read a record".to_owned(),

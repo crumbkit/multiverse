@@ -156,74 +156,12 @@ impl Archives {
         wip_index::fresh(&dir)
     }
 
-    /// Returns the directory that a repair moves the directory of an
-    /// archive whose pins are gone to, as
-    /// [`Workspaces::repair`](crate::Workspaces::repair) says: `.<name>.<id>` beside it, which no
-    /// listing shows, because a name never starts with `.`.
+    /// Returns the legacy hidden path `.<name>.<id>` used by older mxv versions
+    /// when moving an archive aside, so `mxv repair --orphans --delete-aside`
+    /// can still recognize and clean up any legacy moved-aside directories.
     #[must_use]
     pub fn aside_of(&self, archive: &Archive) -> PathBuf {
         self.dir.join(format!(".{}.{}", archive.name, archive.id))
-    }
-
-    /// Moves the directory of `archive`, with its record and saved manifest,
-    /// to [`Archives::aside_of`] in one rename, so the archive leaves every
-    /// listing and nothing in it is deleted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Unwritable`] when the rename fails, such as when the
-    /// target already exists.
-    pub(crate) fn move_aside(&self, archive: &Archive) -> Result<PathBuf, Error> {
-        let from = self.dir_of(&archive.name);
-        let to = self.aside_of(archive);
-        store::move_aside(&from, &to)?;
-        Ok(to)
-    }
-
-    /// Gives `archive` the name `to`, with the workspace's directory and
-    /// each checkout's directory moved to the directory of that name
-    /// beside the old one, and returns it. The pins and any legacy data
-    /// directory are named by the archive's id, so they stay. It writes the
-    /// renamed record first, then moves each other entry of the old directory,
-    /// such as the saved workspace manifest, into the new one with one rename
-    /// each, then deletes the old directory. A run that stops partway leaves a
-    /// record of the same id under the new name, and the next run moves the
-    /// entries that are left. It calls `checkpoint` after the record and after
-    /// the entries.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Unwritable`] when a record, a move or a deletion
-    /// fails, and [`Error::StateUnreadable`] when the old directory cannot
-    /// be read.
-    pub(crate) fn rename(
-        &self,
-        archive: &Archive,
-        to: &WorkspaceName,
-        checkpoint: fn(&str) -> Result<(), Error>,
-    ) -> Result<Archive, Error> {
-        let renamed = archive.renamed(to);
-        self.write(&renamed)?;
-        checkpoint("renamed")?;
-        let old = self.dir_of(&archive.name);
-        let new = self.dir_of(to);
-        let unreadable = |source| Error::StateUnreadable {
-            path: old.clone(),
-            source,
-        };
-        for entry in store::read_dir(&old).map_err(unreadable)? {
-            let name = entry.map_err(unreadable)?.file_name();
-            // The record was written new, and the temporary index of the
-            // uncommitted work is only read while a checkout retires.
-            if name == RECORD_FILE || wip_index::is_wip_index(&name) || new.join(&name).exists() {
-                continue;
-            }
-            store::move_aside(&old.join(&name), &new.join(&name))?;
-        }
-        checkpoint("entries moved")?;
-        delete_directory(&old)?;
-        store::sync_dir(&self.dir);
-        Ok(renamed)
     }
 
     /// Returns any legacy files on disk for `archive` that this version of mxv
@@ -260,13 +198,10 @@ impl Archives {
         Ok(())
     }
 
-    /// Returns what the directory of archives and the data directory hold
-    /// besides the records that [`Archives::list`] reads: each directory
-    /// that a repair moved aside, each data directory, and each directory
-    /// without its own record. It reads the data directory first. An
-    /// archive writes its record before its data directory, so a caller
-    /// that lists the records after this call sees the record of every data
-    /// directory that a running archive made. It writes nothing.
+    /// Returns what the directory of archives holds besides the records that
+    /// [`Archives::list`] reads: each legacy directory that an earlier version
+    /// of `mxv repair` moved aside, and each directory without its own record.
+    /// It writes nothing.
     ///
     /// A hidden directory counts as moved aside only when it holds a record
     /// whose [`Archives::aside_of`] is the directory itself. A hidden
@@ -281,11 +216,6 @@ impl Archives {
     /// root files.
     pub(crate) fn leftovers(&self) -> Result<Leftovers, Error> {
         let mut found = Leftovers::default();
-        for entry in store::entries(&self.data)? {
-            if entry.dir {
-                found.data.push((entry.name, entry.path));
-            }
-        }
         for entry in store::entries(&self.dir)? {
             if !entry.dir {
                 continue;
@@ -319,8 +249,6 @@ pub(crate) struct Leftovers {
     /// Each directory `.<name>.<id>` that a repair moved aside, with its
     /// record.
     pub(crate) aside: Vec<(PathBuf, Archive)>,
-    /// Each data directory, with the archive id that names it.
-    pub(crate) data: Vec<(String, PathBuf)>,
     /// Each directory of the archives without its own record, in path
     /// order.
     pub(crate) unrecorded: Vec<PathBuf>,

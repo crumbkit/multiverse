@@ -13,9 +13,11 @@
 //!
 //! [`Workspaces::plan_archive`] classifies the workspace, checks what an
 //! archive keeps and what it cannot represent, and refuses for the second.
-//! [`Workspaces::archive`] then writes the record, commits the uncommitted
-//! work through a temporary index, writes the pins, copies the workspace
-//! manifest, and retires each checkout.
+//! [`Workspaces::archive`] commits uncommitted work through a temporary index,
+//! pins every ref into each checkout's mirror and verifies the pins resolve,
+//! copies the workspace manifest, writes `archive.json` atomically, and only
+//! then deletes the checkouts, workspace directory (when empty), and workspace
+//! record.
 //!
 //! Restoring lives in [`restore`].
 
@@ -33,22 +35,21 @@ mod tests;
 mod unusable;
 
 pub use admit::{
-    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, EarlierArchive, FileStatus,
-    Uncommitted, Unkeepable, Unkept, UnkeptKind,
+    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, FileStatus, Uncommitted,
+    Unkeepable, Unkept, UnkeptKind,
 };
 pub(crate) use admit::{first_few, named, stops_working};
 pub use expiry::Held;
 pub(crate) use expiry::held;
 pub use origin::ArchivedOrigin;
+pub(crate) use record::KeptRef;
 pub use record::{
     Archive, ArchiveId, ArchiveRecords, ArchiveState, ArchivedCheckout, Archives, Kept, KeptStash,
-    KeptWip, OLDER_ARCHIVE_VERSION, RestoreMark,
+    KeptWip, OLDER_ARCHIVE_VERSION,
 };
-pub(crate) use record::{KeptRef, MintHeld, mint_held};
 pub use restore::{
-    ArchivedRemoval, LostPin, MirrorLoss, OtherFiles, PortChange, PutBack, RestoreOptions,
-    RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, StoppedBranch,
-    StoppedRestore, Unrestored, path_is_free,
+    ArchivedRemoval, LostPin, MirrorLoss, PortChange, PutBack, RestoreOptions, RestoreOutcome,
+    RestorePlan, RestorePlanned, RestoreRefusal, Restored, path_is_free,
 };
 pub use retire::ArchiveOutcome;
 pub use unusable::UnusableReason;
@@ -57,11 +58,8 @@ pub use unusable::UnusableReason;
 /// multiverse reads. A record with a higher version is refused (DUR-3).
 /// Version 2 adds [`ArchivedCheckout::kept`] and names the pin of `HEAD`
 /// `<dir>/head`. A record of version 1 is still read, with nothing kept.
-/// Version 3 adds [`ArchiveState::Retired`], and every record that this
-/// multiverse writes has it, so an older multiverse refuses a record that
-/// it would read as an archive to finish. A record of version 2 or lower
-/// says retiring for both of the states that version 3 tells apart, as
-/// [`Archive::counts_as_retired`] says.
+/// Version 3 is written for every new archive record in state
+/// [`ArchiveState::Archived`].
 pub const ARCHIVE_VERSION: u32 = 3;
 
 /// The message of the commits that keep a checkout's uncommitted work.

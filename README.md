@@ -30,7 +30,7 @@ mxv up -w reading-list                  # start the app's processes from its mxv
 mxv status reading-list                 # report each process as running, exited or stopped
 mxv logs -w reading-list web --follow   # print a process's log and follow it
 mxv down -w reading-list                # stop the processes
-mxv clean --all --dry-run               # list what the spring clean would finish, delete and archive
+mxv clean --all --dry-run               # list what the spring clean would clean and archive
 mxv reclaim --need memory=2GiB --dry-run # list the idle workspaces whose stop frees 2 GiB of memory
 mxv archive reading-list                # finish: put it away, and ask only when a restore cannot undo it
 ```
@@ -48,9 +48,8 @@ add` gives it several. `mxv archive` puts a workspace away and `mxv restore`
 rebuilds it at the same commits, with the uncommitted work, the stashes, the
 other local branches, the tags that origin lacks and the commits that no
 branch reaches put back as they were. `mxv list` lists broken records first,
-each with the command that repairs it, and `mxv repair NAME` repairs the
-archives that a stopped archive or restore left behind. `mxv repair
---orphans` lists what no record names. It deletes the run files and run
+each with the command that repairs it, and `mxv repair --orphans` lists what no
+record names. It deletes the run files and run
 records among it after phase stops what they name, and the service data,
 such as a PostgreSQL cluster, of a workspace that no record holds, and
 deletes the archive leftovers only with `--delete-aside`.

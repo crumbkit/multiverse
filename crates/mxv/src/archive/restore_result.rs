@@ -139,10 +139,6 @@ pub(crate) struct RestoreResult {
     pub(super) name: String,
     /// The workspace's directory.
     pub(super) path: String,
-    /// The workspace's directory when a restore that stopped had left it
-    /// and the run first deleted it with everything in it, or would on a dry
-    /// run, or null.
-    pub(super) directory_deleted: Option<String>,
     /// The pins of the archive record that an earlier restore rebuilt and
     /// stopped before it deleted, which an unchanged run deleted with the
     /// record, or would delete on a dry run. Empty otherwise.

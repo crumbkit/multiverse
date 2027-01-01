@@ -100,11 +100,6 @@ pub(crate) enum ReclaimState {
     Cleaned,
     /// A dry run would delete the workspace's disposable directories.
     WouldClean,
-    /// The run finished an archive that an earlier run had stopped
-    /// partway, as `mxv archive -w NAME` finishes it.
-    Finished,
-    /// A dry run would finish an archive that stopped partway.
-    WouldFinish,
     /// The run archived the idle workspace.
     Archived,
     /// A dry run would archive the idle workspace.
@@ -121,8 +116,8 @@ pub(crate) struct ReclaimRow {
     // A person copies the name into the next command.
     #[row(column, uncut)]
     pub(super) name: String,
-    /// `stopped`, `would_stop`, `cleaned`, `would_clean`, `finished`,
-    /// `would_finish`, `archived`, `would_archive` or `kept`.
+    /// `stopped`, `would_stop`, `cleaned`, `would_clean`, `archived`,
+    /// `would_archive` or `kept`.
     #[row(column)]
     pub(super) state: ReclaimState,
     /// The bytes that the run freed, or would free on a dry run, which is

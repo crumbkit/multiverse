@@ -213,7 +213,7 @@ impl Tally {
                 self.deleted += 1;
                 self.deleted_bytes = self.deleted_bytes.saturating_add(row.freed.0);
             }
-            CleanState::Finished | CleanState::WouldFinish | CleanState::Kept => {}
+            CleanState::Kept => {}
         }
     }
 

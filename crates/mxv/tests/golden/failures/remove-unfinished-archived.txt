@@ -1,5 +1,0 @@
-error: mxv removed the workspace reading-list's record and checkouts, then could not delete its service data: cannot write "/state/locked". Its service data at "/home/agent/.local/share/mxv/services/7f3c0123456789abcdef0123456789ab" remains. An archive of reading-list also remains, and a repair of what no record names skips what it holds. The removal of that archive and a restore of reading-list can also delete the workspace's directory "/home/agent/work/reading-list", so first move the files that you want to keep out of it
-  cause: permission denied
-  help:  keep the archive, with which the service data stays, and check that the commits that a restore needs are still there, then run `mxv restore reading-list --dry-run`
-  help:  to delete what remains in place of keeping it, check that you need nothing that the archive holds, because the command deletes the archive and the service data, and no restore can bring reading-list back, then run `mxv remove --archived reading-list` in a terminal
-  code:  mxv::remove::unfinished

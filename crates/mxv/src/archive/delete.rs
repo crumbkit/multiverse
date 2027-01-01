@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use multiverse::{Archive, Backend, Lifecycle, StoppedRestore, Workspaces};
+use multiverse::{Archive, Backend, Lifecycle};
 
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -14,8 +14,6 @@ pub(crate) struct Deletion {
     /// The directory of the service data, or `None` when there is none or a
     /// live workspace uses it.
     pub(crate) services: Option<PathBuf>,
-    /// What a restore of the archive that stopped had made.
-    pub(crate) stopped: StoppedRestore,
     /// A warning for each thing that stays.
     pub(crate) warnings: Vec<String>,
 }
@@ -25,17 +23,12 @@ impl Deletion {
     ///
     /// # Errors
     ///
-    /// Returns the refusals that the deletion itself would give, such as a
-    /// stopped restore whose directory holds the person's files.
+    /// Returns the failure to read the workspace records.
     pub(crate) fn plan<B: Backend>(
         environment: &Environment,
-        workspaces: &Workspaces<B>,
         lifecycle: &Lifecycle<'_, B>,
         archive: &Archive,
     ) -> Result<Self, crumbkit::Error> {
-        let stopped = workspaces
-            .stopped_restore(archive)
-            .map_err(MxvFailure::from)?;
         // The service data is a live workspace's while one has the archive's
         // stable id, and the deletion keeps it then.
         let services = if lifecycle
@@ -49,7 +42,6 @@ impl Deletion {
         };
         Ok(Self {
             services,
-            stopped,
             warnings: Vec::new(),
         })
     }

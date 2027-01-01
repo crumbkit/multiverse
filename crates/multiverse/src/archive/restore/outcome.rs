@@ -1,6 +1,6 @@
 //! What a restore plans, puts back and reports.
 
-use crate::archive::{Archive, LostPin, RestoreRefusal, StoppedRestore};
+use crate::archive::{Archive, LostPin, RestoreRefusal};
 use crate::record::Workspace;
 
 /// What a restore may do beyond rebuilding from local state.
@@ -40,8 +40,6 @@ pub struct RestorePlan {
     pub missing_mirrors: Vec<String>,
     /// What the restore may do beyond rebuilding from local state.
     pub options: RestoreOptions,
-    /// What the restore first deletes of an earlier restore that stopped.
-    pub stopped: StoppedRestore,
 }
 
 /// The outcome of [`Workspaces::plan_restore`](crate::Workspaces::plan_restore).
@@ -144,10 +142,6 @@ pub struct Restored {
     /// What the restore could not finish after it wrote the record, such
     /// as a pin that it could not delete.
     pub warnings: Vec<String>,
-    /// What the restore deleted of an earlier restore that stopped, before
-    /// it rebuilt the workspace. It makes each deleted branch again, at the
-    /// same commit.
-    pub stopped: StoppedRestore,
 }
 
 /// The outcome of [`Workspaces::restore`](crate::Workspaces::restore).
@@ -173,7 +167,4 @@ pub struct ArchivedRemoval {
     pub services: Option<std::path::PathBuf>,
     /// How many Keychain items of the workspace's secrets it deleted.
     pub secrets: usize,
-    /// What [`crate::Lifecycle::delete_archive`] deleted of a restore of the
-    /// archive that stopped.
-    pub stopped: StoppedRestore,
 }

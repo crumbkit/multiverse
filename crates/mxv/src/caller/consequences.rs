@@ -23,9 +23,6 @@ pub(crate) fn expiry_goes() -> String {
     )
 }
 
-/// What the repair of the records of one name can delete.
-pub(crate) const REPAIR_GOES: &str = "what its dry run names: the record, the pins and the copies of ignored files of an archive that it abandons or that a restore rebuilt, or what a stopped restore made";
-
 /// What a person allows with `mxv proxy trust`.
 pub(crate) const TRUST_ALLOWS: &str = "the command asks that person to let this machine trust the certificate authority of mxv's proxy, for every app";
 /// What a person allows with `mxv proxy forward install`.

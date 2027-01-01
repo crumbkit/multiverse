@@ -212,20 +212,24 @@ impl TryFrom<StoredWorkspace> for Workspace {
                 mirror,
             });
         }
-        // An older mxv wrote no state. Its `mxv new` of clones wrote the
-        // record before it cloned and gave each checkout its commit with
-        // the last write, so only such a record whose checkouts all lack a
-        // commit is one that `mxv new` did not finish. `retiring` is never
-        // inferred.
-        let state = stored.state.unwrap_or_else(|| {
-            let unfinished =
-                !checkouts.is_empty() && checkouts.iter().all(|checkout| checkout.commit.is_none());
-            if unfinished {
-                WorkspaceState::Creating
-            } else {
-                WorkspaceState::Live
+        // An older mxv wrote no state (or wrote `retiring` during an
+        // interrupted archive). Legacy `retiring` records read as `Live` so
+        // they are never stuck in an unreachable state. For records without a
+        // state, only a clone workspace whose checkouts all lack a commit is
+        // one that `mxv new` did not finish.
+        let state = match stored.state {
+            Some(WorkspaceState::Creating) => WorkspaceState::Creating,
+            Some(WorkspaceState::Live | WorkspaceState::Retiring { .. }) => WorkspaceState::Live,
+            None => {
+                let unfinished = !checkouts.is_empty()
+                    && checkouts.iter().all(|checkout| checkout.commit.is_none());
+                if unfinished {
+                    WorkspaceState::Creating
+                } else {
+                    WorkspaceState::Live
+                }
             }
-        });
+        };
         Ok(Self {
             version: stored.version,
             id: stored.id,

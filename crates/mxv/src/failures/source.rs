@@ -38,15 +38,12 @@ impl From<Error> for MxvFailure {
             | Error::StateChanged { .. }
             | Error::TransitionRefused { .. }
             | Error::WrongLock { .. }
-            | Error::ArchiveUnfinished { .. }
             | Error::NewerRecord { .. }
             | Error::ProcessUnstartable { .. }
             | Error::ProcessTable { .. }
             | Error::UnsupportedOs { .. }
             | Error::Busy { .. }
             | Error::GrantsBusy { .. }
-            | Error::DatedNamesTaken { .. }
-            | Error::StoppedRestoreHoldsOtherFiles { .. }
             | Error::MirrorBusy { .. }
             | Error::MirrorFetchFailed { .. }
             | Error::SshRefused { .. }
@@ -86,7 +83,6 @@ impl std::error::Error for MxvFailure {
             | Self::IgnoredFiles { .. }
             | Self::Changed { .. }
             | Self::RemoveInUse { .. }
-            | Self::RepairChanged { .. }
             | Self::RestoreChanged { .. }
             | Self::Unpushed { .. }
             | Self::Stashed { .. }

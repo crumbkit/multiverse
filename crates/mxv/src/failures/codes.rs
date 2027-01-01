@@ -163,26 +163,9 @@ pub const WORKSPACE_TRANSITION_REFUSED: Code =
 /// The code of a method that acts on one workspace and was given the lock of
 /// another, which is a defect of mxv.
 pub const WORKSPACE_WRONG_LOCK: Code = Code::from_spelling("mxv::workspace::wrong_lock");
-/// The code of a workspace without a stable id beside an archive record of
-/// its name that an older mxv did not finish, or that cannot be read, so
-/// mxv cannot name its containers.
-pub const WORKSPACE_ARCHIVE_UNFINISHED: Code =
-    Code::from_spelling("mxv::workspace::archive_unfinished");
-/// The code of an older archive for which `mxv repair` finds every dated
-/// name taken.
-pub const REPAIR_NAMES_TAKEN: Code = Code::from_spelling("mxv::repair::names_taken");
-/// The code of a repair whose records changed between the question and
-/// the repair.
-pub const REPAIR_CHANGED: Code = Code::from_spelling("mxv::repair::changed");
 /// The code of a restore whose records changed between the question that
 /// offered to delete a left-over archive and the deletion.
 pub const RESTORE_CHANGED: Code = Code::from_spelling("mxv::restore::changed");
-/// The code of a stopped restore whose workspace directory, which the
-/// restore made, holds entries that the restore's mark does not account
-/// for, so `mxv repair`, `mxv restore` and `mxv remove --archived` delete
-/// nothing.
-pub const RESTORE_STOPPED_HOLDS_OTHER_FILES: Code =
-    Code::from_spelling("mxv::restore::stopped_holds_other_files");
 /// The code of a failure that phase, which runs a workspace's apps,
 /// reports and mxv has no code of its own for. The `phase_code` field
 /// holds phase's code.
@@ -273,10 +256,6 @@ pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_STATE_CHANGED,
     WORKSPACE_TRANSITION_REFUSED,
     WORKSPACE_WRONG_LOCK,
-    WORKSPACE_ARCHIVE_UNFINISHED,
-    REPAIR_NAMES_TAKEN,
-    REPAIR_CHANGED,
     RESTORE_CHANGED,
-    RESTORE_STOPPED_HOLDS_OTHER_FILES,
     PHASE_FAILED,
 ];

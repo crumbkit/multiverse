@@ -132,7 +132,6 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
                 | Error::StateChanged { .. }
                 | Error::TransitionRefused { .. }
                 | Error::WrongLock { .. }
-                | Error::ArchiveUnfinished { .. }
                 | Error::NewerRecord { .. }
                 | Error::ProcessUnstartable { .. }
                 | Error::ProcessTable { .. }
@@ -140,8 +139,6 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
                 | Error::Busy { .. }
                 | Error::GrantsBusy { .. }
                 | Error::KeychainRefused { .. }
-                | Error::DatedNamesTaken { .. }
-                | Error::StoppedRestoreHoldsOtherFiles { .. }
                 | Error::MirrorBusy { .. }
                 | Error::MirrorFetchFailed { .. }
                 | Error::SshRefused { .. }

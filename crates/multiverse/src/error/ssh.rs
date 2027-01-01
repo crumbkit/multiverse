@@ -34,7 +34,6 @@ impl Error {
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
             | Self::WrongLock { .. }
-            | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
             | Self::ProcessUnstartable { .. }
             | Self::ProcessTable { .. }
@@ -42,8 +41,6 @@ impl Error {
             | Self::Busy { .. }
             | Self::GrantsBusy { .. }
             | Self::KeychainRefused { .. }
-            | Self::DatedNamesTaken { .. }
-            | Self::StoppedRestoreHoldsOtherFiles { .. }
             | Self::MirrorBusy { .. }
             | Self::MirrorFetchFailed { .. }
             | Self::TemplateInvalid { .. }

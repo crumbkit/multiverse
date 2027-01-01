@@ -40,11 +40,6 @@ pub(crate) fn restore(name: &str) -> Call {
     Call::new(&["restore"]).value("name", name)
 }
 
-/// Returns `mxv repair` of the records of `name`.
-pub(crate) fn repair(name: &str) -> Call {
-    Call::new(&["repair"]).value("name", name)
-}
-
 /// Returns `mxv remove` of the workspace `name`.
 pub(crate) fn remove(name: &str) -> Call {
     Call::new(&["remove"]).value("name", name)

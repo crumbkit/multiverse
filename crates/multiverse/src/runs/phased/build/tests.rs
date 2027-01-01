@@ -745,40 +745,6 @@ fn the_stable_id_of_a_record_that_cannot_be_written_is_the_stores_error_and_the_
 }
 
 #[test]
-fn the_stable_id_beside_an_older_retiring_archive_without_an_id_is_archive_unfinished_and_writes_nothing()
- {
-    let mut world = World::new();
-    let runs = world.runs();
-    let store = without_stable_id(&mut world);
-    let archive = world.dir.path().join("archives/triage");
-    fs::create_dir_all(&archive).unwrap();
-    let record = serde_json::json!({
-        "version": 2,
-        "id": "a".repeat(32),
-        "state": "retiring",
-        "time": 0,
-        "name": "triage",
-        "kind": "clone",
-        "path": "/nowhere/triage",
-        "checkouts": [],
-    });
-    write(archive.join("archive.json"), record.to_string());
-    let lock = runs.lock(&world.workspace.name).unwrap();
-    let before = fs::read(store.path(&world.workspace.name)).unwrap();
-
-    let refused = runs.stable_id(&lock, &store, &world.workspace.name);
-
-    assert!(
-        matches!(
-            refused,
-            Err(Error::ArchiveUnfinished { ref name, readable: true }) if name == &world.workspace.name
-        ),
-        "{refused:?}"
-    );
-    assert_eq!(fs::read(store.path(&world.workspace.name)).unwrap(), before);
-}
-
-#[test]
 fn the_stable_id_of_a_record_deleted_while_the_caller_waited_for_the_lock_is_record_missing() {
     let mut world = World::new();
     let runs = world.runs();

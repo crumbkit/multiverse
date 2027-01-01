@@ -7,11 +7,10 @@ use multiverse::{MirrorLoss, in_quotes};
 use super::message::item_line;
 use super::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
-    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
-    ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
-    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, ArchiveFailure,
-    RESTORE_COMMIT_MISSING, RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
-    RESTORE_NOT_FOUND, RESTORE_UNFINISHED, steps,
+    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_RECORD_TOO_LARGE,
+    ARCHIVE_SOURCE_CHANGED, ARCHIVE_UNKEEPABLE, ArchiveFailure, RESTORE_COMMIT_MISSING,
+    RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
+    RESTORE_UNFINISHED, steps,
 };
 use crate::failures::{REPOSITORY_NOT_FOUND, shown};
 
@@ -26,10 +25,6 @@ impl ArchiveFailure {
         ARCHIVE_UNKEEPABLE,
         ARCHIVE_IN_USE,
         ARCHIVE_CHECKOUT_UNUSABLE,
-        ARCHIVE_UNFINISHED,
-        ARCHIVE_PINS_GONE,
-        ARCHIVE_WORKSPACE_REMOVED,
-        ARCHIVE_RENAME_UNFINISHED,
         ARCHIVE_RECORD_TOO_LARGE,
         ARCHIVE_CHANGED,
         RESTORE_NOT_FOUND,
@@ -52,10 +47,6 @@ impl Failure for ArchiveFailure {
             Self::Unkeepable { .. } => ARCHIVE_UNKEEPABLE,
             Self::InUse { .. } => ARCHIVE_IN_USE,
             Self::Unusable { .. } => ARCHIVE_CHECKOUT_UNUSABLE,
-            Self::Unfinished { .. } => ARCHIVE_UNFINISHED,
-            Self::PinsGone { .. } => ARCHIVE_PINS_GONE,
-            Self::WorkspaceRemoved { .. } => ARCHIVE_WORKSPACE_REMOVED,
-            Self::RenameUnfinished { .. } => ARCHIVE_RENAME_UNFINISHED,
             Self::RecordTooLarge { .. } => ARCHIVE_RECORD_TOO_LARGE,
             Self::Changed { .. } | Self::ExpiryChanged { .. } | Self::WorkspaceChanged { .. } => {
                 ARCHIVE_CHANGED
@@ -83,14 +74,11 @@ impl Failure for ArchiveFailure {
         match self {
             Self::NotFound { name: of }
             | Self::NameTaken { name: of, .. }
-            | Self::Unfinished { name: of, .. }
-            | Self::PinsGone { name: of, .. }
-            | Self::WorkspaceRemoved { name: of }
             | Self::Changed { name: of, .. }
             | Self::ExpiryChanged { name: of }
             | Self::WorkspaceChanged { name: of, .. }
             | Self::RestoreNotFound { name: of }
-            | Self::RestoreUnfinished { name: of, .. } => vec![name(of)],
+            | Self::RestoreUnfinished { name: of } => vec![name(of)],
             Self::SourceChanged {
                 name: of,
                 folder,
@@ -127,9 +115,6 @@ impl Failure for ArchiveFailure {
             } => vec![name(of), Field::new("reason", reason)],
             Self::Unusable { folder, reason, .. } => {
                 vec![Field::new("folder", folder), Field::new("reason", reason)]
-            }
-            Self::RenameUnfinished { name: of, other } => {
-                vec![name(of), Field::new("other", other)]
             }
             Self::RecordTooLarge {
                 name: of,

@@ -236,12 +236,10 @@ pub(crate) fn archive_one(
     served: &mut Served,
 ) -> Result<SweepRow, crumbkit::Error> {
     let name = workspace.name.as_str();
-    let mut earlier = None;
     let mut row = match archive::archive_while_merged(output, environment, args, tips, served) {
         Ok(Ended::Kept(reason)) => return Ok(SweepRow::kept(workspace, reason)),
         Ok(Ended::Done(result)) => {
             let result = result.value();
-            earlier = (result.earlier_archive()).map(|to| archive::moved(name, to));
             if result.already_archived() {
                 return Ok(SweepRow::new(workspace, SweepState::AlreadyArchived, 0));
             }
@@ -265,7 +263,6 @@ pub(crate) fn archive_one(
         .map(|warning| format!("{name}: {warning}"))
         .collect();
     notes.extend(row.reason.clone().map(|reason| format!("{name}: {reason}")));
-    notes.extend(earlier);
     if !row.uncommitted.is_empty() {
         notes.push(format!(
             "the archive of {name} kept uncommitted work of {} as work-in-progress commits; {} puts it back",

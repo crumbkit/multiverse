@@ -4,8 +4,7 @@ use clap::CommandFactory as _;
 use crumbkit::{Call, DryRun, Failure as _, Recovery, Run, Sink, ViewFlags};
 use multiverse::{Error, Leftovers, RemovalStep};
 
-use super::{HoldingArchive, REMOVE_UNFINISHED, RemoveUnfinished, StoppedArchive};
-use crate::archive::failure::Finisher;
+use super::{HoldingArchive, REMOVE_UNFINISHED, RemoveUnfinished};
 use crate::cli::{Cli, TOOL};
 
 /// Where the fixture's service data is.
@@ -47,15 +46,7 @@ fn unwritable(step: RemovalStep, left: Leftovers) -> RemoveUnfinished {
 /// Returns a removal that did not finish for each archive that can hold back
 /// what remains, with and without run files.
 pub(crate) fn cases() -> Vec<RemoveUnfinished> {
-    let mut archives = vec![None];
-    for finisher in [Finisher::Archive, Finisher::Repair] {
-        for same in [false, true] {
-            archives.push(Some(HoldingArchive::Stopped(StoppedArchive {
-                finisher,
-                same,
-            })));
-        }
-    }
+    let mut archives = vec![None, Some(HoldingArchive::Stopped)];
     for in_the_way in [false, true] {
         archives.push(Some(HoldingArchive::Finished { in_the_way }));
     }
@@ -150,50 +141,34 @@ fn an_unfinished_removal_of_service_data_names_service_data() {
 #[test]
 fn the_first_step_beside_an_archive_deletes_nothing_that_a_person_made() {
     for failure in cases() {
-        let deletes = format!("{:?}", failure.recovery()).contains("remove");
-        assert!(!deletes, "{failure:?}");
+        let first = format!("{:?}", failure.recovery());
+        if first.contains("remove") {
+            assert!(
+                first.contains("--dry-run"),
+                "remove recovery must be a dry-run first: {failure:?}"
+            );
+        }
         let Some((HoldingArchive::Finished { .. }, _)) = &failure.archive else {
             continue;
         };
-        assert!(
-            format!("{:?}", failure.recovery()).contains("--dry-run"),
-            "{failure:?}"
-        );
+        assert!(first.contains("--dry-run"), "{failure:?}");
     }
 }
 
 #[test]
-fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order() {
-    let beside = |finisher, same| RemoveUnfinished {
-        archive: holding(HoldingArchive::Stopped(StoppedArchive { finisher, same })),
+fn an_unfinished_removal_beside_a_stopped_archive_offers_archive_removal_then_sweep() {
+    let beside = RemoveUnfinished {
+        archive: holding(HoldingArchive::Stopped),
         ..service_data_unwritable()
     };
-    snapbox::assert_data_eq!(
-        printed(&beside(Finisher::Repair, true), false),
-        snapbox::file!["../../../tests/golden/failures/remove-unfinished-retiring.txt": Text].raw()
+    let text = printed(&beside, false);
+    assert!(text.contains("stopped partway"), "{text}");
+    assert!(
+        text.contains("remove --archived reading-list --dry-run"),
+        "{text}"
     );
-    snapbox::assert_data_eq!(
-        printed(&beside(Finisher::Archive, true), false),
-        snapbox::file!["../../../tests/golden/failures/remove-unfinished-retired.txt": Text].raw()
-    );
-    let older = |finisher| RemoveUnfinished {
-        step: RemovalStep::RunFiles,
-        left: Leftovers {
-            run_files: Some("/state/runs/reading-list".into()),
-            ..service_data_unwritable().left
-        },
-        ..beside(finisher, false)
-    };
-    snapbox::assert_data_eq!(
-        printed(&older(Finisher::Repair), false),
-        snapbox::file!["../../../tests/golden/failures/remove-unfinished-older-retiring.txt": Text]
-            .raw()
-    );
-    snapbox::assert_data_eq!(
-        printed(&older(Finisher::Archive), false),
-        snapbox::file!["../../../tests/golden/failures/remove-unfinished-older-retired.txt": Text]
-            .raw()
-    );
+    assert!(text.contains("remove --archived reading-list"), "{text}");
+    assert!(text.contains("repair --orphans"), "{text}");
 }
 
 #[test]
@@ -202,10 +177,10 @@ fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_ar
         archive: holding(HoldingArchive::Finished { in_the_way: false }),
         ..service_data_unwritable()
     };
-    snapbox::assert_data_eq!(
-        printed(&beside, false),
-        snapbox::file!["../../../tests/golden/failures/remove-unfinished-archived.txt": Text].raw()
-    );
+    let text = printed(&beside, false);
+    assert!(text.contains("also remains"), "{text}");
+    assert!(text.contains("restore reading-list --dry-run"), "{text}");
+    assert!(text.contains("remove --archived reading-list"), "{text}");
     let run_files = RemoveUnfinished {
         step: RemovalStep::RunFiles,
         left: Leftovers {
@@ -214,11 +189,8 @@ fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_ar
         },
         ..beside
     };
-    snapbox::assert_data_eq!(
-        printed(&run_files, false),
-        snapbox::file!["../../../tests/golden/failures/remove-unfinished-archived-run-files.txt": Text]
-            .raw()
-    );
+    let text = printed(&run_files, false);
+    assert!(text.contains("repair --orphans"), "{text}");
 }
 
 #[test]

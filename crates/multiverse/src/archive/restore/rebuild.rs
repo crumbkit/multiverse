@@ -39,16 +39,10 @@ impl<B: Backend> Workspaces<B> {
         if let Some(parent) = archive.path.parent() {
             std::fs::create_dir_all(parent).map_err(unwritable(parent))?;
         }
-        self.mark(archives, &archive.name, Some(made))?;
         std::fs::create_dir(&archive.path).map_err(unwritable(&archive.path))?;
         made.directory = true;
-        self.mark(archives, &archive.name, Some(made))?;
         (self.checkpoint)("directory")?;
         for (checkout, archived) in workspace.checkouts.iter_mut().zip(&archive.checkouts) {
-            // The mark names the clone this checkout is about to make.
-            let mut ahead = made.clone();
-            ahead.clones += 1;
-            self.mark(archives, &archive.name, Some(&ahead))?;
             self.rebuild_clone(checkout, archived, made)?;
             (self.checkpoint)(&format!("checkout:{}", checkout.name))?;
         }
@@ -73,7 +67,6 @@ impl<B: Backend> Workspaces<B> {
         made.agents = true;
         made.manifest = archive.manifest.is_some();
         made.marker = true;
-        self.mark(archives, &archive.name, Some(made))?;
         self.write_agents(workspace)?;
         manifest::write_back(archives, archive, &workspace.manifest_file())?;
         (self.checkpoint)("root")?;

@@ -1161,7 +1161,6 @@ fn callers() -> Vec<String> {
         "mxv restore own",
         &["--force", "--from-origin", "--yes", "--dry-run"],
     );
-    flagged("mxv repair own", &["--yes", "--dry-run"]);
     flagged(
         "mxv repair --orphans",
         &["--delete-aside", "--yes", "--dry-run"],
@@ -1291,14 +1290,9 @@ fn the_check_finds_a_command_that_it_does_not_know_and_words_that_lose_work() {
     assert!(step(
         "mxv exec --workspace own api -- rm -rf data --dry-run"
     ));
-    for line in [
-        "mxv new own --repo app",
-        "mxv restore own --dry-run",
-        "mxv repair own",
-    ] {
+    for line in ["mxv new own --repo app", "mxv restore own --dry-run"] {
         assert!(!step(line), "{line}");
     }
-    assert!(unsafe_line(Place::Step, "mxv repair own", "it abandons the archive").is_some());
     for text in [
         "free the entry with `git -C /r worktree prune`",
         "run git stash drop",
@@ -1404,7 +1398,6 @@ fn a_held_lock_gives_the_callers_own_command_unless_a_flag_of_it_can_lose_work()
     for line in [
         "mxv remove own --yes",
         "mxv sweep --yes",
-        "mxv repair own --yes",
         "mxv clean own --yes",
         "mxv clean --all --idle 60s",
         "mxv new own --repo app",
@@ -1450,10 +1443,6 @@ fn a_retry_after_a_held_lock_says_to_wait_and_then_what_the_command_deletes() {
         ("mxv sweep", "each merged workspace"),
         ("mxv clean own", "each merged or idle workspace"),
         ("mxv clean --all", "each merged or idle workspace"),
-        (
-            "mxv repair own",
-            "the copies of ignored files of an archive",
-        ),
     ] {
         let text = beside_a_held_lock(line);
         let rest = text.strip_prefix("wait until the other command has finished; ");

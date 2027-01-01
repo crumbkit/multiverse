@@ -8,24 +8,61 @@ use multiverse::{MirrorLoss, RepoUrlError, Unkept};
 mod asked;
 mod codes;
 mod document;
-mod holders;
 mod message;
 pub(crate) mod remedy;
 mod steps;
 
 #[cfg(test)]
 pub(crate) use asked::tests::texts as repair_texts;
-pub(crate) use asked::{Asked, Given, lost as lost_holders};
+pub(crate) use asked::{Asked, Given};
 pub use codes::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
-    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
-    ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
-    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, RESTORE_COMMIT_MISSING,
-    RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
-    RESTORE_UNFINISHED,
+    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_RECORD_TOO_LARGE,
+    ARCHIVE_SOURCE_CHANGED, ARCHIVE_UNKEEPABLE, RESTORE_COMMIT_MISSING, RESTORE_LEGACY_FILES,
+    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_UNFINISHED,
 };
-pub(crate) use holders::{Finisher, Holder, Occupant, PinHolder, Repair};
-pub(crate) use steps::{ARCHIVE_GOES, abandoned, goes, put_back, repaired, restore_changed};
+pub(crate) use steps::{ARCHIVE_GOES, goes, restore_changed};
+
+/// What archive already holds a workspace's name.
+#[derive(Debug)]
+pub(crate) enum NameHolder {
+    /// An archive of an earlier workspace holds the name.
+    Older,
+    /// A restore rebuilt this workspace from the archive and stopped before
+    /// deleting the stale archive record.
+    Rebuilt,
+    /// A restore rebuilt this workspace from the archive, and part of the
+    /// workspace is gone since.
+    Partly(PathBuf),
+}
+
+/// What holds the name or directory of a restore.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Occupant {
+    /// A directory exists at the workspace's path, with no live record.
+    Directory,
+    /// A live workspace record holds the name.
+    Workspace,
+    /// A restore rebuilt the workspace from the archive, and the directory
+    /// at the given path is gone since.
+    Partly(PathBuf),
+}
+
+/// Where an archived checkout's commit was pinned.
+#[derive(Debug)]
+pub(crate) enum PinHolder {
+    /// A bare mirror of a clone.
+    Mirror(PathBuf),
+}
+
+/// One way to repair an unusable checkout before archiving.
+#[derive(Debug)]
+pub(crate) enum Repair {
+    /// A manual repair instruction.
+    Hand(String),
+    /// Resuming an unfinished `mxv add`.
+    Resume(crate::failures::add::Resume),
+}
 
 /// Why an archive or a restore stopped.
 #[derive(Debug)]
@@ -40,7 +77,7 @@ pub(crate) enum ArchiveFailure {
         /// The name.
         name: String,
         /// The archive that holds the name.
-        holder: Holder,
+        holder: NameHolder,
     },
     /// A checkout differs from what the archive admitted.
     SourceChanged {
@@ -111,39 +148,6 @@ pub(crate) enum ArchiveFailure {
         /// What the caller gave.
         given: Given,
     },
-    /// The archive has not finished.
-    Unfinished {
-        /// The name.
-        name: String,
-        /// The command that finishes the archive.
-        finisher: Finisher,
-        /// Each repository and mirror that held a pin and is not there.
-        lost: Vec<PathBuf>,
-    },
-    /// The archive has not finished, and the pin of no checkout names its
-    /// commit any more.
-    PinsGone {
-        /// The name.
-        name: String,
-        /// What the caller gave.
-        given: Given,
-        /// Each repository and mirror that held a pin and is not there.
-        lost: Vec<PathBuf>,
-    },
-    /// The archive stopped before it retired every checkout, and its
-    /// workspace was removed.
-    WorkspaceRemoved {
-        /// The name.
-        name: String,
-    },
-    /// mxv started to move the archive to a dated name and did not
-    /// finish, so another record holds the same archive.
-    RenameUnfinished {
-        /// The name.
-        name: String,
-        /// The name of the other record.
-        other: String,
-    },
     /// The record would be larger than a record may be.
     RecordTooLarge {
         /// The workspace's name.
@@ -184,14 +188,10 @@ pub(crate) enum ArchiveFailure {
         /// The name.
         name: String,
     },
-    /// The archive has not finished.
+    /// A legacy archive stopped partway in an earlier version of mxv.
     RestoreUnfinished {
         /// The name.
         name: String,
-        /// The command that finishes the archive.
-        finisher: Finisher,
-        /// Each repository and mirror that held a pin and is not there.
-        lost: Vec<PathBuf>,
     },
     /// Something holds the name or the directory.
     RestoreNameTaken {

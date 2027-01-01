@@ -38,34 +38,6 @@ pub(in crate::archive) fn copy_in(
     Ok(())
 }
 
-/// Reports whether the workspace's own `mxv.toml` changed after [`copy_in`].
-pub(in crate::archive) fn changed(archive: &Archive, workspace: &Workspace) -> Result<bool, Error> {
-    let manifest = workspace.manifest_file();
-    if manifest == workspace.path {
-        return Ok(false);
-    }
-    let found = match store::read_regular_nofollow(&manifest) {
-        Ok(RegularFile::File { bytes, mode }) => Some((bytes, mode)),
-        Ok(RegularFile::Missing | RegularFile::NotRegular) => None,
-        Err(source) => {
-            return Err(Error::StateUnreadable {
-                path: manifest,
-                source,
-            });
-        }
-    };
-    let Some((bytes, mode)) = found else {
-        return Ok(archive.manifest.is_some());
-    };
-    let Some(expected) = &archive.manifest else {
-        return Ok(true);
-    };
-    if archive.manifest_mode.map(|saved| saved & 0o0777) != Some(mode & 0o0777) {
-        return Ok(true);
-    }
-    Ok(store::bytes_digest(&bytes) != *expected)
-}
-
 /// Writes the saved workspace manifest back to `target`, verifying that the
 /// saved copy is a regular file matching `archive.manifest` and setting its
 /// ordinary permission bits (`0o0777`) on the temporary file before atomic
@@ -117,4 +89,30 @@ pub(in crate::archive) fn write_back(
     }
     let mode = archive.manifest_mode.map_or(0o644, |saved| saved & 0o0777);
     store::replace_file_as(target, &bytes, mode)
+}
+
+/// Reports whether the workspace's on-disk `mxv.toml` (if any) is safe to
+/// remove while resuming an interrupted archive deletion: either no manifest
+/// exists on disk, or it is a regular file whose SHA-256 digest matches
+/// `archive.manifest`.
+pub(in crate::archive) fn matches_archived(
+    archive: &Archive,
+    workspace: &Workspace,
+) -> Result<bool, Error> {
+    let manifest = workspace.manifest_file();
+    if manifest == workspace.path {
+        return Ok(true);
+    }
+    match store::read_regular_nofollow(&manifest) {
+        Ok(RegularFile::Missing) => Ok(true),
+        Ok(RegularFile::NotRegular) => Ok(archive.manifest.is_none()),
+        Ok(RegularFile::File { bytes, .. }) => Ok(archive
+            .manifest
+            .as_deref()
+            .is_some_and(|expected| store::bytes_digest(&bytes) == expected)),
+        Err(source) => Err(Error::StateUnreadable {
+            path: manifest,
+            source,
+        }),
+    }
 }

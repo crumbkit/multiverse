@@ -1,5 +1,3 @@
-use multiverse::health::Repair;
-
 use super::orphans::{OrphanRow, OrphanRowKind, OrphanState};
 use super::result::{RepairResult, RepairState};
 use crate::question::results_tests::check_text;
@@ -134,20 +132,10 @@ fn a_repair_prints_each_name_that_it_did_not_choose_escaped() {
     for state in [
         RepairState::Unchanged,
         RepairState::Swept,
-        RepairState::MovedAside,
-        RepairState::Finished,
-        RepairState::Undone,
+        RepairState::WouldSweep,
     ] {
         let result = RepairResult {
-            name: Some(NAME.to_owned()),
             state,
-            older: Some(NAME.to_owned()),
-            archive: Some(NAME.to_owned()),
-            kept: vec![NAME.to_owned(), NAME.to_owned()],
-            repair: Some(NAME.to_owned()),
-            other: None,
-            directory: Some(NAME.to_owned()),
-            pins: Vec::new(),
             orphans: orphans(),
             warnings: vec![NAME.to_owned()],
         };
@@ -158,56 +146,18 @@ fn a_repair_prints_each_name_that_it_did_not_choose_escaped() {
     }
 }
 
-/// Returns the result of a repair of `own` in `state`, which leaves `other` to
-/// another command.
-fn repaired(state: RepairState, other: Option<Repair>) -> RepairResult {
-    RepairResult {
-        other,
-        older: Some("own".to_owned()),
-        archive: Some("own-2026-11-02".to_owned()),
-        kept: vec!["/s/.own".to_owned()],
-        directory: Some("/w/own".to_owned()),
-        ..RepairResult::new(&"own".parse().unwrap(), state)
-    }
-}
-
 #[test]
 fn an_agent_can_run_each_command_that_a_repair_names_without_losing_work() {
     for state in [
         RepairState::Unchanged,
-        RepairState::MovedAside,
-        RepairState::WouldMoveAside,
-        RepairState::Finished,
-        RepairState::WouldFinish,
-        RepairState::Deleted,
-        RepairState::WouldDelete,
-        RepairState::Undone,
-        RepairState::WouldUndo,
-        RepairState::Abandoned,
-        RepairState::WouldAbandon,
+        RepairState::Swept,
+        RepairState::WouldSweep,
     ] {
-        check_text(&repaired(state, None).to_string());
+        let result = RepairResult {
+            state,
+            orphans: vec![row(OrphanRowKind::RunFiles, &["/s/runs/own"])],
+            warnings: Vec::new(),
+        };
+        check_text(&result.to_string());
     }
-    let name = || "own".parse().unwrap();
-    for other in [
-        Repair::Archive(name()),
-        Repair::Remove(name()),
-        Repair::Repair(name()),
-        Repair::MoveAside("/s/own.json".into()),
-    ] {
-        check_text(&repaired(RepairState::Unchanged, Some(other)).to_string());
-    }
-}
-
-#[test]
-fn a_dry_run_of_an_undone_restore_says_what_the_repair_would_delete() {
-    let text = repaired(RepairState::WouldUndo, None).to_string();
-    assert!(
-        text.contains("it would delete what the restore had made"),
-        "{text}"
-    );
-    assert!(
-        text.ends_with("`mxv restore own` then brings the workspace back."),
-        "{text}"
-    );
 }
