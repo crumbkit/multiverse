@@ -43,7 +43,7 @@ pub use failure::{
     RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
     RESTORE_UNFINISHED,
 };
-pub(crate) use listing::list;
+pub(crate) use listing::{list, row};
 pub(crate) use options::options;
 pub(crate) use outsider::{outside_reason, refuse_outsider};
 pub(crate) use remove::remove;

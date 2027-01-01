@@ -8,7 +8,7 @@ Arguments:
 
 Options:
       --sizes
-          Measure each workspace's size on disk and its disposable size, which reads every file of each workspace
+          Measure each workspace's size on disk and its disposable size, which reads every file of each workspace and populates disposable_paths, kept_paths and disk-usage warnings
 
       --json
           Print the result as a JSON document. The default prints text.

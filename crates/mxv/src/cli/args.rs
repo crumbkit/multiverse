@@ -257,7 +257,7 @@ pub(crate) struct ShowArgs {
     #[arg(required = true, value_name = "NAME", num_args = 1..=100)]
     pub(crate) names: Vec<String>,
 
-    /// Measure each workspace's size on disk and its disposable size, which reads every file of each workspace
+    /// Measure each workspace's size on disk and its disposable size, which reads every file of each workspace and populates disposable_paths, kept_paths and disk-usage warnings
     #[arg(long)]
     pub(crate) sizes: bool,
 }

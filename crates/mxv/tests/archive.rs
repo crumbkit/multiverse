@@ -979,14 +979,15 @@ fn an_unfinished_archive_is_a_degraded_row_that_names_the_command_that_finishes_
     let setup = Setup::new();
     setup.archive();
     setup.mark_retired();
-    let args = &["list", "--archived"][..];
-    let (exit, document) = setup.run(args);
-    assert_eq!(exit, 1, "{args:?}: {document}");
-    assert_eq!(document["total"], 1, "{args:?}: {document}");
-    let row = &document["data"][0];
-    assert_eq!(row["name"], "triage");
-    assert_eq!(row["problem"], "the archive stopped before it finished");
-    assert_eq!(row["repair"], "mxv archive --workspace triage");
+    for args in [&["list"][..], &["list", "--archived"][..]] {
+        let (exit, document) = setup.run(args);
+        assert_eq!(exit, 1, "{args:?}: {document}");
+        assert_eq!(document["total"], 1, "{args:?}: {document}");
+        let row = &document["data"][0];
+        assert_eq!(row["name"], "triage");
+        assert_eq!(row["problem"], "the archive stopped before it finished");
+        assert_eq!(row["repair"], "mxv archive --workspace triage");
+    }
     let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::restore::unfinished");
@@ -1085,16 +1086,17 @@ fn a_retiring_record_with_no_pins_is_never_marked_archived() {
     setup.archive();
     setup.mark_retired();
     setup.delete_pins();
-    let args = &["list", "--archived"][..];
-    let (exit, document) = setup.run(args);
-    assert_eq!(exit, 1, "{args:?}: {document}");
-    let row = &document["data"][0];
-    assert_eq!(row["name"], "triage", "{args:?}: {document}");
-    assert_eq!(
-        row["problem"],
-        "the archive stopped before it finished, and its pins are gone"
-    );
-    assert_eq!(row["repair"], "mxv repair triage");
+    for args in [&["list"][..], &["list", "--archived"][..]] {
+        let (exit, document) = setup.run(args);
+        assert_eq!(exit, 1, "{args:?}: {document}");
+        let row = &document["data"][0];
+        assert_eq!(row["name"], "triage", "{args:?}: {document}");
+        assert_eq!(
+            row["problem"],
+            "the archive stopped before it finished, and its pins are gone"
+        );
+        assert_eq!(row["repair"], "mxv repair triage");
+    }
     let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::pins_gone", "{document}");
@@ -1203,16 +1205,17 @@ fn a_stopped_rename_with_no_workspace_left_is_finished_by_mxv_repair_of_either_n
         setup.archive();
         setup.mark_retired();
         let dated = setup.plant_dated_copy();
-        let args = &["list", "--archived"][..];
-        let (exit, document) = setup.run(args);
-        assert_eq!(exit, 1, "{args:?}: {document}");
-        assert_eq!(document["total"], 2, "{args:?}: {document}");
-        for row in document["data"].as_array().unwrap() {
-            assert_eq!(
-                row["problem"], "mxv stopped while it moved the archive to its dated name",
-                "{document}"
-            );
-            assert_eq!(row["repair"], "mxv repair triage", "{document}");
+        for args in [&["list"][..], &["list", "--archived"][..]] {
+            let (exit, document) = setup.run(args);
+            assert_eq!(exit, 1, "{args:?}: {document}");
+            assert_eq!(document["total"], 2, "{args:?}: {document}");
+            for row in document["data"].as_array().unwrap() {
+                assert_eq!(
+                    row["problem"], "mxv stopped while it moved the archive to its dated name",
+                    "{document}"
+                );
+                assert_eq!(row["repair"], "mxv repair triage", "{document}");
+            }
         }
         for name in ["triage", dated.as_str()] {
             let (exit, document) = setup.run(&["archive", "-w", name, "--yes"]);
@@ -1355,15 +1358,16 @@ fn a_restore_that_died_is_named_by_list_and_undone_by_mxv_repair_and_the_archive
     let head = setup.head();
     setup.archive();
     let directory = setup.plant_a_stopped_restore();
-    let args = &["list", "--archived"][..];
-    let (exit, document) = setup.run(args);
-    assert_eq!(exit, 1, "{args:?}: {document}");
-    let row = &document["data"][0];
-    assert_eq!(
-        row["problem"],
-        "the restore stopped before it finished, and left what it made"
-    );
-    assert_eq!(row["repair"], "mxv repair triage");
+    for args in [&["list"][..], &["list", "--archived"][..]] {
+        let (exit, document) = setup.run(args);
+        assert_eq!(exit, 1, "{args:?}: {document}");
+        let row = &document["data"][0];
+        assert_eq!(
+            row["problem"],
+            "the restore stopped before it finished, and left what it made"
+        );
+        assert_eq!(row["repair"], "mxv repair triage");
+    }
     let (exit, document) = setup.run(&["repair", "triage", "--dry-run"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["state"], "would_undo", "{document}");

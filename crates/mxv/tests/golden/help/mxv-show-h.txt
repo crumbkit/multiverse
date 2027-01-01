@@ -6,7 +6,7 @@ Arguments:
   <NAME>...  The names of the workspaces to show, separated by spaces
 
 Options:
-      --sizes  Measure each workspace's size on disk and its disposable size, which reads every file of each workspace
+      --sizes  Measure each workspace's size on disk and its disposable size, which reads every file of each workspace and populates disposable_paths, kept_paths and disk-usage warnings
   -h, --help   Print help (see more with '--help')
 
 Examples:
