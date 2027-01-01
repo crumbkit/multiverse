@@ -9,8 +9,8 @@ use std::time::Duration;
 use crate::address::Address;
 use crate::archive::WIP_MESSAGE;
 use crate::backend::{
-    Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, LinkedWorktree, ListsCheckouts,
-    LocalNames, OriginHeads, OriginReport, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Head, KnowsOrigin, LargeFile, LinkedWorktree, ListsCheckouts, LocalNames,
+    Operation, OriginHeads, OriginReport, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::repo_url::GitRemote;
@@ -18,29 +18,31 @@ use crate::repo_url::GitRemote;
 mod archive;
 mod branches;
 mod checkouts;
-mod concealed;
+mod clone_state;
 mod contact;
 mod detached;
 mod heads;
+mod inner;
 mod mirror_file;
 mod mirror_record;
 mod mirrors;
 mod modules;
 mod origin_holds;
 mod reported;
+mod rewritten;
 mod run;
 mod settings;
 mod shared_names;
 mod ssh;
+mod status;
 mod stderr;
 #[cfg(test)]
 mod tests;
 mod unheld;
 mod unpushed;
 
-pub use concealed::InnerRepository;
+pub use inner::InnerRepository;
 pub(crate) use mirror_record::chosen_address;
-use modules::module_dirs;
 use run::{
     Finished, Place, RAW_NAMES, Reads, lines, run, run_fed, run_in_holder, run_in_mirror,
     run_keeping, run_ok, run_unswayed, run_with, trimmed,
@@ -69,6 +71,9 @@ pub const MOST_OUTPUT_BYTES: u64 = 1024 * 1024;
 /// would hide work or a branch.
 const MOST_LISTING_BYTES: u64 = 256 * 1024 * 1024;
 
+/// The most bytes of a `.git` file that mxv reads.
+const MOST_GIT_FILE: u64 = 64 * 1024;
+
 /// The program that this backend runs.
 const GIT: &str = "git";
 
@@ -82,7 +87,7 @@ pub struct Git;
 
 impl ListsCheckouts for Git {
     fn linked_worktrees(&self, checkout: &Path) -> Result<Vec<LinkedWorktree>, Error> {
-        concealed::linked_worktrees(checkout)
+        clone_state::linked_worktrees(checkout)
     }
 
     fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
@@ -131,7 +136,7 @@ impl Backend for Git {
     }
 
     fn changes(&self, checkout: &Path) -> Result<Changes, Error> {
-        concealed::changes(checkout)
+        status::changes(checkout)
     }
 
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
@@ -231,7 +236,7 @@ impl Backend for Git {
     }
 
     fn large_files(&self, checkout: &Path, most: u64) -> Result<Vec<LargeFile>, Error> {
-        concealed::large_files(checkout, most)
+        status::large_files(checkout, most)
     }
 
     fn wip_trees(
@@ -270,7 +275,7 @@ impl Backend for Git {
     }
 
     fn submodule_paths(&self, checkout: &Path) -> Result<Vec<String>, Error> {
-        concealed::submodule_paths(checkout)
+        status::submodule_paths(checkout)
     }
 
     fn delete_ref(&self, holder: RefHolder<'_>, reference: &str) -> Result<(), Error> {
@@ -285,12 +290,16 @@ impl Backend for Git {
         archive::resolve_commit(holder, revision)
     }
 
-    fn concealed(&self, checkout: &Path) -> Result<Concealed, Error> {
-        concealed::concealed(checkout)
+    fn paused_operations(&self, checkout: &Path) -> Result<Vec<Operation>, Error> {
+        status::paused_operations(checkout)
+    }
+
+    fn nested_repositories(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+        status::nested(checkout)
     }
 
     fn local_names(&self, checkout: &Path, source: Option<&Path>) -> Result<LocalNames, Error> {
-        concealed::local_names(checkout, source)
+        clone_state::local_names(checkout, source)
     }
 
     fn remove_origin(&self, checkout: &Path) -> Result<(), Error> {

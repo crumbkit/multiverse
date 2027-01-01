@@ -6,8 +6,8 @@ use std::path::Path;
 
 use sha2::{Digest as _, Sha256};
 
-use super::git_dir;
 use super::rewritten::attribute_rules;
+use super::status::git_dir;
 use crate::address::holds_sign_in;
 use crate::backend::{Backend as _, LinkedWorktree, LocalNames};
 use crate::error::Error;

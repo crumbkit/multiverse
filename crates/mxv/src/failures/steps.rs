@@ -98,7 +98,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         )
         .into(),
         MxvFailure::Dirty { .. }
-        | MxvFailure::IgnoredFiles { .. }
         | MxvFailure::Unpushed { .. }
         | MxvFailure::Stashed { .. } => work_steps(failure),
         MxvFailure::Changed { .. } => retry_after("look at the workspace as it now stands").into(),
@@ -239,32 +238,17 @@ fn or_person(name: &str, flags: RemoveFlags) -> Recovery {
 }
 
 /// Returns the steps of `failure`, a removal that work stops: uncommitted
-/// changes, ignored files, unpushed commits or stash entries.
+/// changes, unpushed commits or stash entries.
 fn work_steps(failure: &MxvFailure) -> Steps {
     if let MxvFailure::Dirty {
         name,
-        uncounted_submodule,
         flags,
         archives,
         ..
     } = failure
     {
-        if *uncounted_submodule {
-            let first = "move each submodule that this error says mxv cannot read out of the workspace first, and run no git command in the checkout before that";
-            return or_archive(*archives, &[first], name, flags.forced());
-        }
-        let commit = "commit each change, or move it out of the workspace, and discard nothing without asking a person; do the same inside a submodule, whose changes `git status --ignore-submodules=none` shows, apply a stash entry of a submodule there first, clear a file's skip-worktree or assume-unchanged mark so that git can commit it, and finish a paused operation; move a checkout that has no .git or that git cannot read out of the workspace whole";
+        let commit = "commit each change, or move it out of the workspace, and discard nothing without asking a person; move a checkout that has no .git or that git cannot read out of the workspace whole";
         return or_archive(*archives, &[commit], name, flags.forced());
-    }
-    if let MxvFailure::IgnoredFiles {
-        name,
-        flags,
-        archives,
-        ..
-    } = failure
-    {
-        let away = "move each ignored file that this error lists out of the workspace, to a directory that you keep";
-        return or_archive(*archives, &[away], name, flags.forced());
     }
     if let MxvFailure::Unpushed {
         name,
@@ -276,7 +260,7 @@ fn work_steps(failure: &MxvFailure) -> Steps {
     {
         let repairs = unpushed::repairs(path, work);
         let repairs: Vec<&str> = repairs.iter().map(String::as_str).collect();
-        return or_archive(*archives, &repairs, name, flags.unmerged());
+        return or_archive(*archives, &repairs, name, flags.forced());
     }
     let MxvFailure::Stashed {
         name,

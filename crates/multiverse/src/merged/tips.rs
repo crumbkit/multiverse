@@ -14,14 +14,11 @@ use crate::workspaces::Workspaces;
 /// Returns why `changes`, those of the checkout in `folder`, keep its workspace,
 /// or `None` when they do not.
 pub(super) fn unmerged(folder: &str, changes: &Changes) -> Option<String> {
-    let folder = in_quotes(&folder);
     if !changes.changed.is_empty() {
+        let folder = in_quotes(&folder);
         return Some(format!("the checkout {folder} has uncommitted changes"));
     }
-    let unread = changes.unread.first()?;
-    Some(format!(
-        "the checkout {folder} has {unread}, so mxv cannot tell whether it has uncommitted changes"
-    ))
+    None
 }
 
 /// What each checkout of a workspace had checked out when the check whether

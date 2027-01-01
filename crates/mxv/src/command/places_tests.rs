@@ -21,42 +21,18 @@ use crate::run::SharedTask;
 use crate::run_failures::tests::call;
 
 #[test]
-fn a_file_whose_mark_stops_an_archive_is_one_word_of_the_git_command() {
+fn a_checkout_with_a_paused_merge_is_one_word_of_each_git_command() {
     for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let dir = format!("/w/{value}");
-        let text = remedy::hidden(Path::new(&dir), value, "--no-skip-worktree");
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "git", value), "{text}");
-            continue;
-        }
-        check_read_back(
-            &text,
-            &[words(&[
-                "git",
-                "-C",
-                &dir,
-                "update-index",
-                "--no-skip-worktree",
-                "--",
-                value,
-            ])],
-        );
-    }
-}
-
-#[test]
-fn a_submodule_with_a_paused_merge_is_one_word_of_each_git_command() {
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let text = remedy::paused(Path::new("/w/app"), value, Operation::Merge);
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "git", value), "{text}");
-            continue;
-        }
         let dir = if value.is_empty() {
             "/w/app".to_owned()
         } else {
             format!("/w/app/{value}")
         };
+        let text = remedy::paused(Path::new(&dir), Operation::Merge);
+        if UNPRINTABLE.contains(&value) {
+            assert!(leaves_out(&text, "git", value), "{text}");
+            continue;
+        }
         check_read_back(
             &text,
             &[
@@ -454,21 +430,9 @@ const PUNCTUATED: [&str; 2] = ["a;echo two", "a\\';echo two;#"];
 fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
     for value in PUNCTUATED {
         let dir = format!("/w/{value}");
-        check_read_back(
-            &remedy::hidden(Path::new(&dir), value, "--no-skip-worktree"),
-            &[words(&[
-                "git",
-                "-C",
-                &dir,
-                "update-index",
-                "--no-skip-worktree",
-                "--",
-                value,
-            ])],
-        );
         let at = format!("/w/app/{value}");
         check_read_back(
-            &remedy::paused(Path::new("/w/app"), value, Operation::Merge),
+            &remedy::paused(Path::new(&at), Operation::Merge),
             &[
                 words(&["git", "-C", &at, "commit"]),
                 words(&["git", "-C", &at, "merge", "--abort"]),
@@ -519,9 +483,9 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
 }
 
 #[test]
-fn a_submodule_path_with_a_backtick_prints_the_backtick_as_an_escape() {
+fn a_checkout_path_with_a_backtick_prints_the_backtick_as_an_escape() {
     let value = "x` echo two;echo '";
-    let text = remedy::paused(Path::new("/w/app"), value, Operation::Merge);
+    let text = remedy::paused(Path::new(&format!("/w/app/{value}")), Operation::Merge);
     assert_eq!(
         text,
         "Finish it in \"/w/app/x\\u{60} echo two;echo '\". Only a person decides to abort it, which drops the conflict resolutions and every other change made since it paused."

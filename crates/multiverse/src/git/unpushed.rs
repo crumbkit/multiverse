@@ -3,13 +3,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::concealed::MOST_GIT_FILE;
+use super::MOST_GIT_FILE;
 use super::modules::git_dirs;
 use super::origin_holds::OriginHolds;
 use super::{
     LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, Reads, detached, lines, run, run_ok, trimmed,
 };
-use crate::backend::{Files, HeldBy, HeldCommit, HeldCommits, SubmoduleWork};
+use crate::backend::{Files, HeldBy, HeldCommit, HeldCommits};
 use crate::error::Error;
 use crate::overlap::each_inside;
 use crate::store;
@@ -33,8 +33,6 @@ pub(super) fn unpushed_commits(checkout: &Path) -> Result<Vec<String>, Error> {
 pub(super) enum Upstream<'a> {
     /// What `origin` holds.
     Origin(&'a OriginHolds),
-    /// The branches of each of these remotes.
-    Remotes(&'a [String]),
 }
 
 impl Upstream<'_> {
@@ -44,35 +42,22 @@ impl Upstream<'_> {
     /// a list without the commits of the mirror, and nothing for a list of them.
     /// git fails for an id that the repository cannot find.
     pub(super) fn name_in(self, args: &mut Vec<String>, sign: &str) -> Option<Vec<u8>> {
-        match self {
-            Self::Origin(origin) => {
-                args.extend(origin.references());
-                let ids = origin.ids(sign)?;
-                args.push("--stdin".to_owned());
-                Some(ids)
-            }
-            Self::Remotes(names) => {
-                args.extend(names.iter().map(|name| format!("--remotes={name}")));
-                None
-            }
-        }
+        let Self::Origin(origin) = self;
+        args.extend(origin.references());
+        let ids = origin.ids(sign)?;
+        args.push("--stdin".to_owned());
+        Some(ids)
     }
 
     /// Returns the start of the name of each reference that copies what a remote
     /// holds, so it adds no commit of its own: git's copies of remote branches
     /// in `refs/prefetch`, a pull request that was fetched under its own name,
-    /// and for `origin` a remote branch and an earlier mxv's copies. A repository
-    /// that git does not track can keep the branches of a remote that is gone,
-    /// and those are its own.
+    /// and for `origin` a remote branch and an earlier mxv's copies.
     fn copies(self) -> Vec<String> {
-        let mut copies = Vec::new();
-        match self {
-            Self::Origin(origin) => {
-                copies.extend(["refs/remotes/", origin.namespace()].map(str::to_owned));
-            }
-            Self::Remotes([]) => return copies,
-            Self::Remotes(_) => {}
-        }
+        let Self::Origin(origin) = self;
+        let mut copies: Vec<String> = ["refs/remotes/", origin.namespace()]
+            .map(str::to_owned)
+            .to_vec();
         let fetched = ["refs/prefetch/", "refs/pull/", "refs/merge-requests/"];
         copies.extend(fetched.map(str::to_owned));
         copies
@@ -212,54 +197,38 @@ pub(super) fn answers_in(files: Files, folder: Option<PathBuf>, dir: &Path) -> P
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
-/// Returns the commits of the clone at `clone`, when given, of each submodule
-/// whose git directory it keeps, and of each of `apart`, without those that
-/// hold none.
-pub(super) fn held_commits(
-    clone: Option<&Path>,
-    apart: &[SubmoduleWork],
-) -> Result<Vec<HeldCommits>, Error> {
+/// Returns the commits of the clone at `clone` and of each submodule whose git
+/// directory it keeps, without those that hold none.
+pub(super) fn held_commits(clone: &Path) -> Result<Vec<HeldCommits>, Error> {
     let mut held = Vec::new();
     let alone = OriginHolds::without_mirror();
-    if let Some(clone) = clone {
-        let origin = OriginHolds::of(clone)?;
-        let modules = clone.join(".git").join("modules");
-        for dir in git_dirs(clone)? {
-            let commits = held_in(&dir, if dir == clone { &origin } else { &alone })?;
-            if commits.is_empty() {
-                continue;
-            }
-            let remote = origin_of(&dir)?;
-            let Ok(name) = dir.strip_prefix(&modules) else {
-                held.push(HeldCommits {
-                    by: HeldBy::Checkout,
-                    path: String::new(),
-                    files: Files::Present,
-                    dir,
-                    commits,
-                    remote,
-                });
-                continue;
-            };
-            let (files, folder) = folder_of(clone, &dir)?;
+    let origin = OriginHolds::of(clone)?;
+    let modules = clone.join(".git").join("modules");
+    for dir in git_dirs(clone)? {
+        let commits = held_in(&dir, if dir == clone { &origin } else { &alone })?;
+        if commits.is_empty() {
+            continue;
+        }
+        let remote = origin_of(&dir)?;
+        let Ok(name) = dir.strip_prefix(&modules) else {
             held.push(HeldCommits {
-                by: HeldBy::Submodule,
-                path: folder.as_deref().unwrap_or(name).display().to_string(),
-                files,
-                dir: answers_in(files, folder.map(|folder| clone.join(folder)), &dir),
+                by: HeldBy::Checkout,
+                path: String::new(),
+                files: Files::Present,
+                dir,
                 commits,
                 remote,
             });
-        }
-    }
-    for work in apart {
+            continue;
+        };
+        let (files, folder) = folder_of(clone, &dir)?;
         held.push(HeldCommits {
             by: HeldBy::Submodule,
-            path: work.path.clone(),
-            files: work.files,
-            dir: work.dir.clone(),
-            commits: held_in(&work.dir, &alone)?,
-            remote: origin_of(&work.dir)?,
+            path: folder.as_deref().unwrap_or(name).display().to_string(),
+            files,
+            dir: answers_in(files, folder.map(|folder| clone.join(folder)), &dir),
+            commits,
+            remote,
         });
     }
     Ok(held)

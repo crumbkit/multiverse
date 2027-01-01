@@ -47,7 +47,7 @@ mod tests;
 
 pub(crate) use digest::{bytes_digest, hex_digest};
 pub(crate) use kept::Kept;
-pub(crate) use listing::{entries_if_present, relative_entry};
+pub(crate) use listing::entries_if_present;
 pub use read_records::{MOST_RECORD_BYTES, Records};
 pub use records::{Created, Store};
 pub(crate) use replace::{copy_index, replace_file, replace_file_as, write_file_with};

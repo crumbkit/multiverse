@@ -1,23 +1,46 @@
 //! The submodules and the linked worktrees of a checkout, each read through the git
 //! directory that the repository of the checkout keeps for it.
 
+use std::collections::BTreeSet;
+use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use super::addresses::Place as Folder;
-use super::changes::{changes, own_changes, own_git_dir};
-use super::index::index;
-use super::known::initialised;
-use super::repositories::folder_of_worktree;
-use super::{canonical, git_dir};
+use super::status::{canonical, changes, git_dir, own_changes, own_git_dir, submodule_paths};
+use super::{Git, LOCAL_DEADLINE, MOST_GIT_FILE, Place, run, run_ok, trimmed};
 use crate::backend::{Changes, Head};
 use crate::error::Error;
 use crate::git::branches::{base, branch_tip};
 use crate::git::checkouts::{exclude_file, head};
 use crate::git::mirrors::origin_url;
-use crate::git::{Git, LOCAL_DEADLINE, Place, run_ok, trimmed};
+use crate::overlap::each_inside;
 use crate::repo_url::GitRemote;
 use crate::store;
+
+/// A directory, by its device and inode, which are the same however a path
+/// spells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Folder(u64, u64);
+
+impl Folder {
+    /// Returns the directory at `path`.
+    fn of(path: &Path) -> Result<Self, Error> {
+        let metadata = fs::metadata(path).map_err(|source| Error::Inaccessible {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Ok(Self(metadata.dev(), metadata.ino()))
+    }
+
+    /// Reports whether `path`, which holds no symbolic link, is the directory
+    /// or lies in it.
+    fn holds(&self, path: &Path) -> bool {
+        path.ancestors()
+            .filter_map(|ancestor| fs::metadata(ancestor).ok())
+            .any(|metadata| metadata.dev() == self.0 && metadata.ino() == self.1)
+    }
+}
 
 /// A submodule or a linked worktree in a checkout, with the git directory that the
 /// repository of the checkout keeps for it. Each reading names that git directory,
@@ -147,18 +170,76 @@ fn kept(at: Place<'_>, folder: &Path) -> Result<Option<InnerRepository>, Error> 
         let found = Folder::of(&tree)?;
         return enter(InnerRepository { tree, dir, found });
     }
-    let entries = index(at)?;
-    for submodule in initialised(at, &own_git_dir(at)?, &entries, "")?.known {
-        let found = Folder::of(&submodule.folder)?;
+    let dir = own_git_dir(at)?;
+    for (tree, sub_dir) in kept_submodules(at, &dir)? {
+        let found = Folder::of(&tree)?;
         if found.holds(folder) {
             return enter(InnerRepository {
-                tree: submodule.folder,
-                dir: submodule.dir,
+                tree,
+                dir: sub_dir,
                 found,
             });
         }
     }
     Ok(None)
+}
+
+/// Reports whether a part of `path`, below `checkout`, is a symbolic link.
+fn through_link(checkout: &Path, path: &str) -> bool {
+    let mut at = checkout.to_path_buf();
+    Path::new(path).components().any(|part| {
+        at.push(part);
+        at.is_symlink()
+    })
+}
+
+/// Reports whether the git directory `dir` names `folder` as its work tree (or
+/// names none).
+fn is_tree_of(dir: &Path, folder: &Path) -> Result<bool, Error> {
+    let args = ["config", "--get", "core.worktree"];
+    let named = run(Place::submodule(dir, dir), args, "config", LOCAL_DEADLINE)?;
+    match named.status.code() {
+        Some(1) => return Ok(true),
+        Some(0) => {}
+        _ => return Err(named.failure("config", dir)),
+    }
+    let tree = dir.join(trimmed(&named.stdout)).canonicalize();
+    Ok(matches!((tree, folder.canonicalize()), (Ok(tree), Ok(folder)) if tree == folder))
+}
+
+/// Returns each initialised submodule of `at` whose git directory lies inside
+/// `dir` (the git directory kept by the checkout) and names the submodule
+/// folder as its work tree.
+fn kept_submodules(at: Place<'_>, dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, Error> {
+    let checkout = at.dir();
+    let paths: BTreeSet<String> = submodule_paths(at)?
+        .into_iter()
+        .filter(|path| fs::symlink_metadata(checkout.join(path).join(".git")).is_ok())
+        .filter(|path| !through_link(checkout, path))
+        .collect();
+    let paths: Vec<String> = paths.into_iter().collect();
+    let found = each_inside(
+        &paths,
+        &|path: &String| -> Result<Option<(PathBuf, PathBuf)>, Error> {
+            let folder = checkout.join(path);
+            let own = git_dir(folder.as_path())?;
+            if own != dir && own.starts_with(dir) && is_tree_of(&own, &folder)? {
+                Ok(Some((folder, own)))
+            } else {
+                Ok(None)
+            }
+        },
+    )?;
+    Ok(found.into_iter().flatten().collect())
+}
+
+/// Returns the folder, without symbolic links, of the linked worktree whose git
+/// directory is `dir`, or `None` when it is gone.
+fn folder_of_worktree(dir: &Path) -> Option<PathBuf> {
+    let bytes = store::read_regular(&dir.join("gitdir"), MOST_GIT_FILE)?;
+    let text = String::from_utf8(bytes).ok()?;
+    let file = dir.join(text.trim_end_matches(['\n', '\r']));
+    file.parent()?.canonicalize().ok()
 }
 
 /// Returns the linked worktree of the repository of `at` that lies below the

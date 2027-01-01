@@ -1,9 +1,6 @@
 //! What a backend reports about repositories, checkouts and references.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-use super::{Files, Unread};
 
 /// A repository that a workspace can check out: its top-level directory
 /// and the name that its checkout directory takes.
@@ -14,38 +11,6 @@ pub struct Repository {
     /// The last component of `root`, such as `app`, which names the
     /// repository's checkout inside a workspace.
     pub name: String,
-}
-
-/// The work of one initialised submodule of a checkout.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SubmoduleWork {
-    /// The submodule's path, relative to the checkout.
-    pub path: String,
-    /// Its uncommitted changes, untracked paths and ignored paths.
-    pub changes: Changes,
-    /// The commit of each of its stash entries.
-    pub stashes: Vec<String>,
-    /// Each of its commits that no remote branch holds.
-    pub commits: Vec<String>,
-    /// Whether [`Backend::unpushed_commits`](super::Backend::unpushed_commits)
-    /// of the checkout leaves out those commits, because the submodule's git
-    /// directory does not lie below `.git/modules`.
-    pub apart: bool,
-    /// A directory in which git answers for the submodule: its folder, or its
-    /// git directory when `files` is not [`Files::Present`].
-    pub dir: PathBuf,
-    /// What its folder holds.
-    pub files: Files,
-}
-
-impl SubmoduleWork {
-    /// Reports whether it holds commits that
-    /// [`Backend::unpushed_commits`](super::Backend::unpushed_commits) leaves
-    /// out.
-    pub(crate) fn holds_apart(&self) -> bool {
-        self.apart && !self.commits.is_empty()
-    }
 }
 
 /// A worktree made from a clone, which needs the clone's git directory.
@@ -75,70 +40,6 @@ pub enum Operation {
     Sequence,
     /// `git bisect`.
     Bisect,
-}
-
-/// A git operation that stands paused in a checkout or in one of its
-/// submodules.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Paused {
-    /// The directory that the operation stands paused in, relative to the
-    /// checkout: empty for the checkout itself, or a submodule's path with
-    /// `/` after it.
-    pub at: String,
-    /// The operation.
-    pub operation: Operation,
-}
-
-/// A file or a submodule that the index hides from `git status` and that
-/// differs from the index.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Hidden {
-    /// The directory whose index marks the file, relative to the checkout:
-    /// empty for the checkout itself, or a submodule's path with `/` after it.
-    pub at: String,
-    /// The file, relative to `at`.
-    pub path: String,
-    /// Whether the file is marked skip-worktree. Otherwise it is marked
-    /// assume-unchanged.
-    pub skip_worktree: bool,
-    /// Whether the path is a submodule, which has another commit checked out
-    /// than the index names.
-    pub submodule: bool,
-}
-
-/// What `git status` does not show about a checkout.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Concealed {
-    /// Each repository inside the checkout that git does not track, which
-    /// `git add` would store as a commit id without its files.
-    pub nested: Vec<String>,
-    /// Each file of the checkout or of an initialised submodule that is marked
-    /// skip-worktree or assume-unchanged and differs from the index.
-    pub hidden: Vec<Hidden>,
-    /// Each initialised submodule, parents before the submodules inside
-    /// them.
-    pub submodules: Vec<SubmoduleWork>,
-    /// Each file below the checkout that no listing of git accounts for,
-    /// such as a file in a submodule directory that is not initialised.
-    pub unlisted: Vec<String>,
-    /// Each git operation that stands paused.
-    pub paused: Vec<Paused>,
-    /// The stashes and commits of each git directory of a submodule that no
-    /// folder leads to: the submodule's files are gone, as after `git submodule
-    /// deinit`, with its name as its path, or its folder holds another
-    /// repository.
-    pub orphaned: Vec<SubmoduleWork>,
-    /// Each submodule that mxv cannot read.
-    pub unread: Vec<Unread>,
-    /// Each folder that can hold a repository which `git status` does not
-    /// show: one with a `.git` whose files the checkout or a submodule tracks,
-    /// and the folder of a submodule that is not initialised.
-    pub folders: Vec<String>,
-    /// The git directory of the checkout and of each submodule.
-    pub git_dirs: BTreeSet<PathBuf>,
 }
 
 /// A stash entry of a clone.
@@ -249,9 +150,6 @@ pub struct Changes {
     /// Each path that the repository's ignore rules ignore, such as
     /// `target/` or `.env`. An ignored directory is one path.
     pub ignored: Vec<String>,
-    /// Each submodule, at any depth, whose git directory the checkout does not
-    /// keep. mxv does not read its changes, so `changed` leaves them out.
-    pub unread: Vec<Unread>,
 }
 
 /// What a checkout has checked out.

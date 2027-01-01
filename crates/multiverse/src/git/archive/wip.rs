@@ -10,8 +10,8 @@ use super::{DURABLE, left_out};
 use crate::backend::{WipCommits, WipTrees};
 use crate::error::Error;
 use crate::git::{
-    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, MOST_OUTPUT_BYTES, concealed, run_ok,
-    run_with, trimmed,
+    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, MOST_OUTPUT_BYTES, run_ok, run_with,
+    status, trimmed,
 };
 
 /// Returns the path of the index file of `checkout`.
@@ -224,7 +224,7 @@ pub(in crate::git) fn wip_trees(
     // with `--force` loses it, so the commit of the working files leaves it
     // out. A pathspec on `add` itself would make git refuse a checkout with
     // skip-worktree entries, so the commit ids are taken out afterwards.
-    let nested = concealed::nested(checkout)?;
+    let nested = status::nested(checkout)?;
     let mut unstage = vec![
         "--literal-pathspecs",
         "rm",
@@ -336,7 +336,7 @@ pub(in crate::git) fn write_wip(
         "rev-parse",
         LOCAL_DEADLINE,
     )?);
-    let identity = concealed::identity(checkout)?;
+    let identity = status::identity(checkout)?;
     let staged = commit_tree(checkout, &identity, &trees.index, &[&head], message, time)?;
     let worktree = commit_tree(
         checkout,

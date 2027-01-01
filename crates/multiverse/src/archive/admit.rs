@@ -18,13 +18,12 @@ mod not_restored;
 mod plan;
 mod reads;
 mod refusal;
-mod submodules;
 
-pub(crate) use not_restored::{NotRestored, first_few, named, stops_working};
+use not_restored::NotRestored;
+pub(crate) use not_restored::stops_working;
 pub use plan::{ArchiveOptions, ArchivePlan, ArchivePlanned, Uncommitted};
 use reads::{Read, Reading};
 pub use refusal::{ArchiveRefusal, FileStatus, Unkeepable, Unkept, UnkeptKind};
-pub(super) use submodules::submodule_items;
 
 /// What the records say about an archive of one name.
 enum Subject {
@@ -307,7 +306,6 @@ impl<B: Backend> Workspaces<B> {
                 UnusableReason::of_unowned(checkout.clone()),
             )),
             other @ (RemovalPlan::Dirty { .. }
-            | RemovalPlan::IgnoredFiles { .. }
             | RemovalPlan::Unpushed { .. }
             | RemovalPlan::Stashed { .. }) => Err(unusable(
                 name.as_str(),

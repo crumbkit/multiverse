@@ -130,9 +130,6 @@ impl fmt::Display for RemovalResult {
                 formatter,
                 "mxv {deletes} any secrets that it saved for the workspace in the login Keychain."
             )?;
-            if self.force {
-                writeln!(formatter, "{}", crate::failures::removal::forced_clause())?;
-            }
         }
         let path = in_quotes(&self.path);
         match self.directory {
@@ -165,15 +162,14 @@ fn log(checkout: &CheckoutRemovalRow) -> String {
 impl RemovalResult {
     /// Returns the sentences that leave the deletion of the branch of
     /// `checkout`, which the removal keeps because it holds unmerged commits,
-    /// to a person. Before the removal, the command is the same removal with
-    /// `--delete-unmerged`. After it, the record is gone, so it is the git
-    /// command that deletes the branch, after the one that shows its
-    /// commits.
+    /// to a person. Before the removal, the command is `mxv remove <NAME> --force`.
+    /// After it, the record is gone, so it is the git command that deletes the
+    /// branch, after the one that shows its commits.
     fn deletion(&self, checkout: &CheckoutRemovalRow) -> String {
         if self.planned {
             let flags = RemoveFlags {
                 allow: Allow {
-                    discard_changes: self.force,
+                    discard_changes: true,
                     delete_unmerged: true,
                 },
                 dry_run: false,

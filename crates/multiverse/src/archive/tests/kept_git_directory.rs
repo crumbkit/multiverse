@@ -37,31 +37,6 @@ fn none_ran(ran: &Path) {
 }
 
 #[test]
-fn a_clone_with_another_repository_in_the_folder_of_a_submodule_is_not_archived() {
-    let (setup, ran) = with_other_repository(true);
-    let planned = setup.planned(ArchiveOptions::default());
-    none_ran(&ran);
-    let text = refusal_text(planned);
-    assert!(text.contains("SubmoduleReplaced"), "{text}");
-    assert!(setup.record().is_none());
-}
-
-#[test]
-fn force_records_a_submodule_whose_folder_holds_another_repository_as_lost() {
-    let (setup, ran) = with_other_repository(true);
-    write(setup.checkout().join("draft.txt"), "draft\n");
-    let archive = setup.archive_with(force());
-    none_ran(&ran);
-    let lost = format!("{archive:?}");
-    assert!(
-        lost.contains("holds another repository than the checkout expects"),
-        "{lost}"
-    );
-    setup.restore_with(true);
-    assert!(setup.checkout().join("draft.txt").is_file());
-}
-
-#[test]
 fn the_tree_of_the_working_files_names_a_submodule_by_its_commit_alone() {
     let (setup, ran) = with_other_repository(false);
     let (checkout, index) = (setup.checkout(), setup.base.join("index"));
@@ -207,56 +182,4 @@ fn comes_back_during_the_staging(sparse: bool) {
     assert_eq!(listed.contains(commit), sparse, "{listed}");
     fs::rename(&aside, &sub).unwrap();
     filter_runs(&sub, &ran);
-}
-
-#[test]
-fn a_submodule_whose_git_entry_is_no_repository_is_named_and_force_archives_beside_it() {
-    let head = |entry: &Path| {
-        fs::create_dir(entry).unwrap();
-        write(entry.join("HEAD"), "ref: refs/heads/main\n");
-    };
-    let entries: [&dyn Fn(&Path); 4] = [
-        &|entry| fs::create_dir(entry).unwrap(),
-        &|entry| std::os::unix::fs::symlink("gone", entry).unwrap(),
-        &head,
-        &|entry| {
-            head(entry);
-            fs::create_dir(entry.join("refs")).unwrap();
-        },
-    ];
-    for make in entries {
-        let setup = setup();
-        setup.create();
-        add_submodule(&setup);
-        let sub = setup.checkout().join("sub");
-        write(sub.join("work.txt"), "mine\n");
-        fs::remove_file(sub.join(".git")).unwrap();
-        make(&sub.join(".git"));
-        write(setup.checkout().join("draft.txt"), "draft\n");
-        let text = refusal_text(setup.planned(ArchiveOptions::default()));
-        assert_eq!(text.matches("SubmoduleDamaged(\"sub\")").count(), 1);
-        assert!(!text.contains("Repository(\"sub\")"), "{text}");
-        assert!(text.contains("sub/work.txt"), "{text}");
-        assert!(!text.contains("sub/.git"), "{text}");
-        // The list of what the forced archive loses.
-        let archive = format!("{:?}", setup.archive_with(force()));
-        for lost in ["the .git of \\\"sub\\\" is no repository", "sub/work.txt"] {
-            assert!(archive.contains(lost), "{lost}: {archive}");
-        }
-        setup.restore_with(true);
-        assert!(setup.checkout().join("draft.txt").is_file());
-    }
-}
-
-#[test]
-fn force_records_the_stash_entries_of_a_submodule_with_another_repository_as_lost() {
-    let (setup, ran) = with_other_repository(false);
-    let sub = setup.checkout().join("sub");
-    git(&sub, &["stash", "push", "--quiet"]);
-    let stash = git(&sub, &["rev-parse", "refs/stash"]);
-    write(sub.join("book.txt"), "committee\n");
-    fs::remove_file(&ran).unwrap();
-    let archive = format!("{:?}", setup.archive_with(force()));
-    none_ran(&ran);
-    assert!(archive.contains(&stash.trim()[..12]), "{archive}");
 }

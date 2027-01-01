@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crumbkit::{Call, Failure as _, Recovery, Then};
-use multiverse::{Allow, Files, HeldBy, HeldCommit, HeldCommits, SshRefusal, Unread};
+use multiverse::{Allow, Files, HeldBy, HeldCommit, HeldCommits, SshRefusal};
 
 use super::{
     MxvFailure, RESTORE_CHANGED, RemoveFlags, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
@@ -340,18 +340,14 @@ fn a_removal_of_a_workspace_in_use_stops_the_process_first_and_leaves_force_to_a
         )
     );
     let [forced] = failure.alternatives().try_into().unwrap();
-    assert_eq!(
-        person_line(&forced),
-        "`mxv remove triage --force --delete-unmerged`"
-    );
+    assert_eq!(person_line(&forced), "`mxv remove triage --force`");
     let text = crate::command::testing::advice(&forced);
     for goes in [
-        "each uncommitted change, stash and ignored file",
+        "each uncommitted change, untracked file and stash",
         "each commit that only the workspace holds",
         "service data",
         "login Keychain",
         "which a person may have written",
-        "skip-worktree",
     ] {
         assert!(text.contains(goes), "{goes}: {text}");
     }
@@ -489,22 +485,10 @@ fn repairable_refusals(
             MxvFailure::Dirty {
                 name: name(),
                 changes: vec!["notes.md".to_owned()],
-                uncounted_submodule: false,
                 flags,
                 archives: false,
             },
             "commit each change, or move it out",
-            Some("--force"),
-        ),
-        (
-            MxvFailure::IgnoredFiles {
-                name: name(),
-                paths: vec![".env".to_owned()],
-                warnings: Vec::new(),
-                flags,
-                archives: false,
-            },
-            "move each ignored file",
             Some("--force"),
         ),
         (
@@ -519,7 +503,7 @@ fn repairable_refusals(
                 archives: false,
             },
             "with `git -C /w/app push origin HEAD`",
-            Some("--delete-unmerged"),
+            Some("--force"),
         ),
         (
             MxvFailure::Stashed {
@@ -541,7 +525,6 @@ fn a_refused_removal_offers_the_archive_first_only_when_it_would_run() {
         let failure = MxvFailure::Dirty {
             name: "triage".to_owned(),
             changes: vec!["app: M notes.md".to_owned()],
-            uncounted_submodule: false,
             flags: flags(false, false),
             archives,
         };
@@ -601,109 +584,39 @@ fn changes(count: usize) -> Vec<String> {
 }
 
 #[test]
-fn a_refusal_for_changes_or_ignored_files_names_the_first_ten_and_counts_the_others() {
+fn a_refusal_for_changes_names_the_first_ten_and_counts_the_others() {
     let named = |items: Vec<String>| {
-        let dirty = MxvFailure::Dirty {
+        MxvFailure::Dirty {
             name: "triage".to_owned(),
-            changes: items.clone(),
-            uncounted_submodule: false,
+            changes: items,
             flags: flags(false, false),
             archives: false,
-        };
-        let ignored = MxvFailure::IgnoredFiles {
-            name: "triage".to_owned(),
-            paths: items,
-            warnings: Vec::new(),
-            flags: flags(false, false),
-            archives: false,
-        };
-        [dirty.to_string(), ignored.to_string()]
+        }
+        .to_string()
     };
-    for text in named(changes(2)) {
-        assert!(text.ends_with(r#": "app: ?? 1", "app: ?? 2""#), "{text}");
-    }
-    for text in named(changes(12)) {
-        assert!(text.contains(" 12 "), "{text}");
-        assert!(text.ends_with(r#""app: ?? 10" and 2 more"#), "{text}");
-    }
+    let two = named(changes(2));
+    assert!(two.ends_with(r#": "app: ?? 1", "app: ?? 2""#), "{two}");
+    let twelve = named(changes(12));
+    assert!(twelve.contains(" 12 "), "{twelve}");
+    assert!(twelve.ends_with(r#""app: ?? 10" and 2 more"#), "{twelve}");
 }
 
 #[test]
-fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodule() {
-    let refused = |commits, worktrees, unread| MxvFailure::Unpushed {
+fn a_refusal_for_unpushed_commits_names_a_linked_worktree() {
+    let failure = MxvFailure::Unpushed {
         name: "triage".to_owned(),
         path: "/w/app".into(),
         work: Box::new(Unpushed {
-            commits,
-            worktrees,
-            unread,
+            commits: 1,
+            worktrees: vec!["/w/linked".to_owned()],
             ..Unpushed::default()
         }),
         flags: flags(true, false),
         archives: false,
     };
-    let linked = refused(1, vec!["/w/linked".to_owned()], Vec::new()).to_string();
+    let linked = failure.to_string();
     assert!(linked.contains("holds 1 commit"), "{linked}");
     assert!(linked.contains(r#""/w/linked""#), "{linked}");
-    let unread = refused(0, Vec::new(), vec![Unread::Submodule]).to_string();
-    assert!(!unread.contains("0 commits"), "{unread}");
-    assert!(
-        unread.contains("a submodule that git cannot read"),
-        "{unread}"
-    );
-    let both = refused(2, Vec::new(), vec![Unread::Submodule]).to_string();
-    assert!(both.contains("holds 2 commits"), "{both}");
-    assert!(both.contains("a submodule that git cannot read"), "{both}");
-    // The step speaks of such a submodule only when there is one.
-    for unread in [Vec::new(), vec![Unread::Submodule]] {
-        let has = !unread.is_empty();
-        let steps = refused(1, Vec::new(), unread).alternatives();
-        let says = format!("{steps:?}").contains("git cannot read");
-        assert_eq!(says, has, "{steps:?}");
-    }
-}
-
-#[test]
-fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
-    let told = |unread: Unread| {
-        let failure = MxvFailure::Unpushed {
-            name: "fix".to_owned(),
-            path: "/work/fix/app".into(),
-            work: Box::new(Unpushed {
-                unread: vec![unread],
-                ..Unpushed::default()
-            }),
-            flags: flags(true, false),
-            archives: false,
-        };
-        (failure.to_string(), repair(&failure))
-    };
-    let says = r#"has a submodule that mxv cannot read, because "lib" keeps its git directory in its own folder, so mxv cannot tell which changes it holds"#;
-    let (text, step) = told(Unread::SubmoduleOwnGitDir("lib".to_owned()));
-    assert!(text.ends_with(says), "{text}");
-    let first = r#"move the submodule "/work/fix/app/lib" out of the workspace, run no git command in it before a person has looked at its config and hooks, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout"#;
-    assert!(step.starts_with(first), "{step}");
-
-    let (text, step) = told(Unread::SubmoduleElsewhere("lib".to_owned()));
-    let says = r#"because the git directory of "lib" is outside the checkout's, so"#;
-    assert!(text.contains(says), "{text}");
-    let out = r#"move the submodule "/work/fix/app/lib" out of the workspace"#;
-    assert!(step.starts_with(out), "{step}");
-
-    let (text, step) = told(Unread::SubmoduleDamaged("lib".to_owned()));
-    let says = r#"because the .git of "lib" is no repository, so mxv cannot tell which changes and commits it holds"#;
-    assert!(text.ends_with(says), "{text}");
-    let files = r#"move the submodule "/work/fix/app/lib" out of the workspace, keep what you need of its files, and put the submodule back with `git submodule update --init` in the checkout"#;
-    assert!(step.starts_with(files), "{step}");
-
-    let (text, step) = told(Unread::SubmoduleReplaced {
-        path: "lib".to_owned(),
-        kept: "/work/fix/app/.git/modules/lib".into(),
-    });
-    let says = r#"because the folder "lib" holds another repository than the checkout expects, so"#;
-    assert!(text.contains(says), "{text}");
-    let compare = r#"run no git command in the folder "/work/fix/app/lib"; compare its files with what the git directory that the checkout keeps for the submodule holds, "/work/fix/app/.git/modules/lib", and move the folder out of the workspace"#;
-    assert!(step.starts_with(compare), "{step}");
 }
 
 #[test]
@@ -780,7 +693,7 @@ fn on(holder: &str) -> HeldCommit {
 fn a_repair_of_unpushed_commits_names_the_folder_and_what_holds_them() {
     let library = |holders: &[&str]| {
         let commits = holders.iter().map(|holder| on(holder)).collect();
-        held(HeldBy::Repository, "library", commits)
+        held(HeldBy::Submodule, "library", commits)
     };
     for (holders, command) in [
         (&["refs/heads/fix"][..], "push origin fix"),
@@ -808,12 +721,12 @@ fn a_repair_of_unpushed_commits_names_the_folder_and_what_holds_them() {
 #[test]
 fn unpushed_commits_get_a_repair_for_each_kind_of_repository() {
     let branch = || vec![on("refs/heads/fix")];
-    let mut stranded = held(HeldBy::Repository, "sketch", branch());
+    let mut stranded = held(HeldBy::Submodule, "sketch", branch());
     stranded.remote = None;
     let repairs = repairs_of(vec![
         held(HeldBy::Checkout, "", branch()),
         held(HeldBy::Submodule, "shelf", branch()),
-        held(HeldBy::Repository, "library", branch()),
+        held(HeldBy::Submodule, "library", branch()),
         stranded,
     ]);
     let [own, inner, moved] = &repairs[..] else {
@@ -857,55 +770,4 @@ fn a_repair_for_a_submodule_with_another_repository_runs_in_the_git_directory_of
         let says = r#"<FOLDER> is never that folder but the git directory that the checkout keeps: "/w/app/.git/modules/lib""#;
         assert!(repair.contains(says), "{repair}");
     }
-}
-
-#[test]
-fn no_repair_runs_git_in_a_submodule_that_mxv_does_not_read_or_in_a_repository_inside_it() {
-    let held = ["lib", "lib/inner", "library"].map(|path| {
-        let mut one = held(HeldBy::Repository, path, vec![on("refs/heads/fix")]);
-        one.remote = one.remote.filter(|_| path != "lib/inner");
-        one
-    });
-    let failure = MxvFailure::Unpushed {
-        name: "fix".to_owned(),
-        path: "/w/app".into(),
-        work: Box::new(Unpushed {
-            commits: 3,
-            held: held.into(),
-            unread: vec![
-                Unread::SubmoduleElsewhere("lib".to_owned()),
-                Unread::Repository("lib/other".to_owned()),
-            ],
-            ..Unpushed::default()
-        }),
-        flags: flags(true, false),
-        archives: false,
-    };
-    let steps = format!("{:?} {:?}", failure.recovery(), failure.alternatives());
-    assert!(
-        steps.contains("git -C /w/app/library push origin fix"),
-        "{steps}"
-    );
-    assert!(!steps.contains("git -C /w/app/lib "), "{steps}");
-    assert!(!steps.contains("lib/inner"), "{steps}");
-    assert!(!steps.contains("lib/other"), "{steps}");
-}
-
-#[test]
-fn a_refusal_for_changes_moves_out_a_submodule_that_mxv_does_not_read_before_any_git_command() {
-    let step = |uncounted_submodule| {
-        repair(&MxvFailure::Dirty {
-            name: "fix".to_owned(),
-            changes: vec!["app: notes.md".to_owned()],
-            uncounted_submodule,
-            flags: flags(false, false),
-            archives: false,
-        })
-    };
-    assert!(step(false).contains("git status --ignore-submodules=none"));
-    let first = step(true);
-    assert!(first.starts_with("move each submodule"), "{first}");
-    assert!(first.contains("run no git command"), "{first}");
-    assert!(!first.contains("because"), "{first}");
-    assert!(!first.contains("git status"), "{first}");
 }

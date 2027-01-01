@@ -14,9 +14,6 @@ pub const WORKSPACE_BAD_NAME: Code = Code::from_spelling("mxv::workspace::bad_na
 /// The code of a removal that a checkout's uncommitted or untracked changes
 /// stop.
 pub const WORKSPACE_DIRTY: Code = Code::from_spelling("mxv::workspace::dirty");
-/// The code of a removal that ignored files outside the disposable set,
-/// such as `.env`, stop.
-pub const WORKSPACE_IGNORED_FILES: Code = Code::from_spelling("mxv::workspace::ignored_files");
 /// The code of a removal that stopped without removing anything, because
 /// the workspace changed while mxv waited for the confirmation, so the
 /// removal would lose more than mxv showed.
@@ -193,7 +190,6 @@ pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_EXISTS,
     WORKSPACE_BAD_NAME,
     WORKSPACE_DIRTY,
-    WORKSPACE_IGNORED_FILES,
     WORKSPACE_CHANGED,
     REMOVE_IN_USE,
     unfinished::REMOVE_UNFINISHED,

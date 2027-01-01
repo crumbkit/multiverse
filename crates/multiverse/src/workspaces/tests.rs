@@ -427,7 +427,7 @@ fn ignore(setup: &Setup) {
 }
 
 #[test]
-fn an_ignored_file_outside_the_disposable_set_stops_the_removal_unless_forced() {
+fn an_ignored_file_outside_the_disposable_set_does_not_stop_the_removal() {
     let setup = setup();
     ignore(&setup);
     let workspace = created(&setup, "reading-list");
@@ -435,17 +435,8 @@ fn an_ignored_file_outside_the_disposable_set_stops_the_removal_unless_forced() 
     write(checkout.join(".env"), "TOKEN=x");
     fs::create_dir_all(checkout.join("target/debug")).unwrap();
     write(checkout.join("target/debug/mxv"), "binary");
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap();
-    let RemovalPlan::IgnoredFiles { paths, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(paths, ["app: .env"]);
-    assert!(checkout.join(".env").exists());
-
-    let removal = ready(&setup, "reading-list", FORCE);
+    let removal = ready(&setup, "reading-list", NOTHING);
+    assert_eq!(removal.ignored, ["app: .env"]);
     assert_eq!(removal.discarded, ["app: .env"]);
     assert_eq!(removal.disposable, ["app: target/"]);
     done(setup.workspaces.remove(removal).unwrap());
@@ -608,14 +599,12 @@ fn an_ignored_file_inside_a_tracked_build_directory_is_not_disposable() {
     git(checkout, &["push", "--quiet", "origin", "HEAD"]);
     write(checkout.join("tools/dist/prod.secret"), "secret");
     write(checkout.join("build"), "an ignored file named build");
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap();
-    let RemovalPlan::IgnoredFiles { paths, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(paths, ["app: build", "app: tools/dist/prod.secret"]);
+    let removal = ready(&setup, "reading-list", NOTHING);
+    assert!(removal.disposable.is_empty(), "{removal:?}");
+    assert_eq!(
+        removal.ignored,
+        ["app: build", "app: tools/dist/prod.secret"]
+    );
 }
 
 #[test]
@@ -688,23 +677,8 @@ impl crate::backend::FindsRewritten for Scripted {
         Git.rewritten(checkout, left_out, scratch)
     }
 
-    fn apart_commits(&self, checkout: &Path) -> Result<crate::backend::Concealed, Error> {
-        Git.apart_commits(checkout)
-    }
-
-    fn held_commits(
-        &self,
-        clone: Option<&Path>,
-        apart: &[crate::backend::SubmoduleWork],
-    ) -> Result<Vec<crate::backend::HeldCommits>, Error> {
-        Git.held_commits(clone, apart)
-    }
-
-    fn untracked_repositories(
-        &self,
-        search: crate::backend::RepositorySearch<'_>,
-    ) -> Result<crate::backend::Repositories, Error> {
-        Git.untracked_repositories(search)
+    fn held_commits(&self, clone: &Path) -> Result<Vec<crate::backend::HeldCommits>, Error> {
+        Git.held_commits(clone)
     }
 }
 
@@ -924,11 +898,17 @@ impl Backend for Scripted {
         }
         Git.resolve_commit(holder, revision)
     }
-    fn concealed(&self, checkout: &Path) -> Result<crate::backend::Concealed, Error> {
-        if let Some(error) = (self.before_read)("concealed", checkout) {
+    fn paused_operations(&self, checkout: &Path) -> Result<Vec<crate::backend::Operation>, Error> {
+        if let Some(error) = (self.before_read)("paused_operations", checkout) {
             return Err(error);
         }
-        Git.concealed(checkout)
+        Git.paused_operations(checkout)
+    }
+    fn nested_repositories(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+        if let Some(error) = (self.before_read)("nested_repositories", checkout) {
+            return Err(error);
+        }
+        Git.nested_repositories(checkout)
     }
     fn local_names(
         &self,
@@ -1056,16 +1036,9 @@ fn an_ignored_directory_that_the_manifest_declares_disposable_does_not_stop_the_
     );
     fs::create_dir_all(checkout.join("web/test-results")).unwrap();
     write(checkout.join("web/test-results/report.html"), "<p>ok</p>");
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap();
-    let RemovalPlan::IgnoredFiles { paths, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    // The manifest itself is an ignored file here, and still stops the
-    // removal, which shows that only the glob's paths became disposable.
-    assert_eq!(paths, ["app: mxv.toml"]);
+    let removal = ready(&setup, "reading-list", NOTHING);
+    assert_eq!(removal.disposable, ["app: web/test-results/"]);
+    assert_eq!(removal.ignored, ["app: mxv.toml"]);
 }
 
 #[test]
@@ -1100,31 +1073,21 @@ fn a_declared_glob_never_makes_a_directory_with_a_tracked_file_disposable() {
     setup.workspaces = setup
         .workspaces
         .with_disposable(vec![PathGlob::parse("docs/").unwrap()]);
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap();
-    let RemovalPlan::IgnoredFiles { paths, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(paths, ["app: docs/build.log"]);
+    let removal = ready(&setup, "reading-list", NOTHING);
+    assert!(removal.disposable.is_empty(), "{removal:?}");
+    assert_eq!(removal.ignored, ["app: docs/build.log"]);
 }
 
 #[test]
-fn a_disposable_directory_that_holds_a_git_entry_stops_the_removal_unless_forced() {
+fn a_disposable_directory_that_holds_a_git_entry_is_not_classified_as_disposable() {
     let setup = setup();
     ignore(&setup);
     let workspace = created(&setup, "reading-list");
     let checkout = &workspace.checkouts[0].path;
     fs::create_dir_all(checkout.join("node_modules/fork/.git")).unwrap();
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap();
-    let RemovalPlan::IgnoredFiles { paths, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(paths, ["app: node_modules/"]);
+    let removal = ready(&setup, "reading-list", NOTHING);
+    assert!(removal.disposable.is_empty(), "{removal:?}");
+    assert_eq!(removal.ignored, ["app: node_modules/"]);
 }
 
 #[test]

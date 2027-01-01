@@ -22,7 +22,7 @@ use std::thread::LocalKey;
 
 use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
-use multiverse::{FileStatus, Files, Operation, UnkeptKind, Unread};
+use multiverse::{FileStatus, Operation, UnkeptKind};
 
 use super::steps_tests::{code_of, every, split};
 use crate::archive::ArchiveFailure;
@@ -1041,66 +1041,16 @@ fn kinds() -> Vec<UnkeptKind> {
     ];
     let mut kinds: Vec<UnkeptKind> = operations
         .into_iter()
-        .map(|operation| UnkeptKind::Paused {
-            at: String::new(),
-            operation,
-        })
+        .map(|operation| UnkeptKind::Paused { operation })
         .collect();
     kinds.extend([
-        UnkeptKind::Nested {
-            path: path(),
-            held: Vec::new(),
-        },
-        UnkeptKind::Nested {
-            path: path(),
-            held: vec!["1a2b3c4d5e6f in refs/heads/fix".to_owned()],
-        },
-        UnkeptKind::Unread(Unread::Submodule),
-        UnkeptKind::Unread(Unread::Folder(path())),
-        UnkeptKind::Unread(Unread::SubmoduleOwnGitDir(path())),
-        UnkeptKind::Unread(Unread::SubmoduleReplaced {
-            path: path(),
-            kept: path().into(),
-        }),
-        UnkeptKind::Unread(Unread::SubmoduleElsewhere(path())),
-        UnkeptKind::Unread(Unread::SubmoduleDamaged(path())),
-        UnkeptKind::Submodule {
-            path: path(),
-            work: path(),
-            files: Files::Present,
-            dir: path().into(),
-        },
-        UnkeptKind::Submodule {
-            path: path(),
-            work: path(),
-            files: Files::Gone,
-            dir: path().into(),
-        },
-        UnkeptKind::Submodule {
-            path: path(),
-            work: path(),
-            files: Files::Replaced,
-            dir: path().into(),
-        },
+        UnkeptKind::Nested { path: path() },
         UnkeptKind::TooLarge {
             path: path(),
             bytes: 2,
             most: 1,
             status: FileStatus::Untracked,
         },
-        UnkeptKind::Hidden {
-            at: String::new(),
-            path: path(),
-            skip_worktree: true,
-            submodule: true,
-        },
-        UnkeptKind::Hidden {
-            at: String::new(),
-            path: path(),
-            skip_worktree: false,
-            submodule: false,
-        },
-        UnkeptKind::Unlisted { path: path() },
     ]);
     kinds
 }
@@ -1269,7 +1219,6 @@ fn an_agent_can_run_only_the_commands_that_lose_nothing() {
         let faults = faults(&line).into_iter();
         found.extend(faults.map(|fault| format!("the line of {kind:?}: {fault}")));
     }
-    found.extend(faults(remedy::PART_OF_UNREAD));
     found.sort();
     found.dedup();
     assert!(found.is_empty(), "{found:#?}");

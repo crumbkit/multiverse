@@ -19,9 +19,7 @@ use std::path::Path;
 use crumbkit::{Failure, Recovery};
 use multiverse::phase::StartedBy;
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
-use multiverse::{
-    Files, HeldBy, HeldCommit, HeldCommits, RepoUrlError, Unread, UnrunnableKind, Waited,
-};
+use multiverse::{Files, HeldBy, HeldCommit, HeldCommits, RepoUrlError, UnrunnableKind, Waited};
 
 use super::steps_tests::every;
 use crate::archive::failure::{ArchiveFailure, NameHolder, Occupant, PinHolder};
@@ -109,10 +107,10 @@ fn made(by: &'static str) -> String {
     by.to_owned()
 }
 
-/// Returns the commits that a clone, a submodule and a repository hold, with
+/// Returns the commits that a clone and a submodule hold, with
 /// [`UNUSUAL`] as each text of a repository.
 fn held() -> Vec<HeldCommits> {
-    let by = [HeldBy::Checkout, HeldBy::Submodule, HeldBy::Repository];
+    let by = [HeldBy::Checkout, HeldBy::Submodule];
     let of = |by| HeldCommits {
         by,
         path: unusual(),
@@ -178,10 +176,9 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Exists { name: WorkspaceName }
             RestoreChanged { name: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
-            Dirty { name: WorkspaceName, changes = vec![unusual()], uncounted_submodule = false, flags = none(), archives = true }
-            IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![told()], flags = none(), archives = false }
+            Dirty { name: WorkspaceName, changes = vec![unusual()], flags = none(), archives = true }
             RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
-            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { commits: 1, held: held(), worktrees: vec![unusual()], unread: vec![Unread::Submodule, Unread::Repository(unusual()), Unread::SubmoduleOwnGitDir(unusual()), Unread::SubmoduleElsewhere(unusual()), Unread::SubmoduleReplaced { path: unusual(), kept: unusual::<String>().into() }], fetched_ago: None }), flags = none(), archives = true }
+            Unpushed { name: WorkspaceName, path, work = Box::new(Unpushed { commits: 1, held: held(), worktrees: vec![unusual()], fetched_ago: None }), flags = none(), archives = true }
             Stashed { name: WorkspaceName, path, stashes = 1, flags = none(), archives = true }
             DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }

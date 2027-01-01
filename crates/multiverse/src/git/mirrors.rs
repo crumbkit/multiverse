@@ -12,7 +12,7 @@ use super::contact::{Failed, contact};
 use super::heads::origin_names;
 use super::shared_names::{Held, delete_each, gone_beside_another, listed, share_a_file};
 use super::{
-    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, RAW_NAMES, concealed,
+    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, RAW_NAMES, clone_state,
     mirror_record, reported, run, run_in_mirror, run_keeping, run_ok, trimmed,
 };
 use crate::address::{Address, ChosenBy};
@@ -247,7 +247,7 @@ pub(super) fn mirror_default(mirror: &Path) -> Result<Option<String>, Error> {
 
 pub(super) fn clone_mirror(mirror: &Path, checkout: &Path, url: &GitRemote) -> Result<(), Error> {
     let parent = checkout.parent().unwrap_or(checkout);
-    let options = concealed::CLONE_OPTIONS.map(OsStr::new);
+    let options = clone_state::CLONE_OPTIONS.map(OsStr::new);
     let paths = [OsStr::new("--"), mirror.as_os_str(), checkout.as_os_str()];
     run_ok(
         parent,

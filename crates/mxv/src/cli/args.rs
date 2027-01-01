@@ -147,12 +147,12 @@ pub(crate) struct RemoveArgs {
     #[arg(long, conflicts_with_all = ["force", "delete_unmerged"])]
     pub(crate) archived: bool,
 
-    /// Discard uncommitted changes, untracked files, ignored files such as .env and a clone's stashes, also inside its submodules, and stop running units; a checkout's unmerged branch is still kept
+    /// Discard uncommitted changes, untracked files, a clone's stashes, and unpushed or unmerged commits, and stop running units or outside processes
     #[arg(long)]
     pub(crate) force: bool,
 
-    /// Delete branches with unmerged commits, commits on a detached HEAD, and commits of a clone, a submodule or an untracked repository that no remote holds
-    #[arg(long)]
+    /// Compatibility alias: allow deleting unmerged or unpushed commits (covered by --force)
+    #[arg(long, hide = true)]
     pub(crate) delete_unmerged: bool,
 
     /// Print what the command would remove, and remove nothing.

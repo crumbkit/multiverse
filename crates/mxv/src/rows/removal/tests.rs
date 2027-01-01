@@ -68,14 +68,9 @@ fn a_removal_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
             let text = removal(fate, planned).to_string();
 
             assert!(!raw(&text), "{text}");
-            assert_eq!(
-                text.lines().count(),
-                if planned { 13 } else { 12 },
-                "{text}"
-            );
+            assert_eq!(text.lines().count(), 12, "{text}");
             assert!(text.contains("login Keychain"), "{text}");
             assert!(text.contains(" 1 commit of the checkout \""), "{text}");
-            assert_eq!(text.contains("skip-worktree"), planned, "{text}");
         }
     }
 }
@@ -134,12 +129,8 @@ fn a_removal_names_a_deletion_of_a_branch_as_a_persons_with_the_flags_that_the_c
             result.checkouts[0].repository = "/r/app".to_owned();
             let text = result.to_string();
             check_text(&text);
-            let given = |given: bool, flag| if given { flag } else { "" };
             let command = if planned {
-                format!(
-                    "mxv remove triage{} --delete-unmerged",
-                    given(force, " --force"),
-                )
+                "mxv remove triage --force".to_owned()
             } else {
                 "git -C /r/app branch -D own".to_owned()
             };

@@ -284,53 +284,6 @@ fn uncommitted_changes_keep_a_merged_workspace() {
 }
 
 #[test]
-fn an_edit_in_a_submodule_that_git_is_told_to_hide_keeps_a_merged_workspace() {
-    let setup = setup();
-    let workspace = created(&setup);
-    let checkout = &workspace.checkouts[0].path;
-    let origin = setup.fixture.origin.to_str().unwrap();
-    let allow = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
-    git(
-        checkout,
-        &[&allow[..], &["add", origin, "library"]].concat(),
-    );
-    commit(checkout, "notes.md", "draft");
-    merge_by_fast_forward(checkout);
-    git(checkout, &["config", "diff.ignoreSubmodules", "all"]);
-    write(checkout.join("library/new.md"), "more");
-    assert_eq!(git(checkout, &["status", "--porcelain"]), "");
-    let refused = verdict(&setup, &workspace, true);
-    assert!(kept(&refused).contains("uncommitted changes"));
-}
-
-#[test]
-fn a_submodule_whose_folder_holds_another_repository_keeps_a_merged_workspace() {
-    let setup = setup();
-    let workspace = created(&setup);
-    let checkout = &workspace.checkouts[0].path;
-    let origin = setup.fixture.origin.to_str().unwrap();
-    git(checkout, &["clone", "--quiet", origin, "library"]);
-    let library = checkout.join("library");
-    commit(&library, "book.txt", "committed\n");
-    let to = ["push", "--quiet", "origin", "HEAD:refs/heads/library"];
-    git(&library, &to);
-    git(checkout, &["add", "library"]);
-    commit(checkout, "notes.md", "draft");
-    merge_by_fast_forward(checkout);
-    let ran = setup.root.join("ran");
-    crate::testing::name_programs(&library.join(".git"), &ran);
-    // A new time of the file makes git read it.
-    write(library.join("book.txt"), "committed\n");
-    let refused = verdict(&setup, &workspace, true);
-    assert!(!ran.exists(), "git read the submodule's folder");
-    assert_eq!(
-        kept(&refused),
-        r#"the checkout "app" has a submodule that mxv cannot read, because "library" keeps its git directory in its own folder, so mxv cannot tell whether it has uncommitted changes"#
-    );
-    crate::testing::filter_runs(&library, &ran);
-}
-
-#[test]
 fn a_stash_keeps_a_merged_workspace() {
     let setup = setup();
     let workspace = created(&setup);

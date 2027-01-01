@@ -10,7 +10,7 @@ use super::{
     unusable,
 };
 use crate::archive::{ArchiveId, ArchivedCheckout, Archives, UnusableReason};
-use crate::backend::{Backend, Changes, Concealed, LargeFile};
+use crate::backend::{Backend, LargeFile, Operation};
 use crate::error::Error;
 use crate::overlap::both;
 use crate::workspaces::{CheckoutRemoval, Fate, Removal, Workspaces};
@@ -96,13 +96,21 @@ impl<B: Backend> Workspaces<B> {
                 reading.id,
             )
         };
-        let (concealed, ((large, not_restored), archived)) =
-            both(|| self.backend.concealed(path), || both(files, history));
-        let concealed = concealed?;
+        let ((paused, nested), ((large, not_restored), archived)) = both(
+            || {
+                both(
+                    || self.backend.paused_operations(path),
+                    || self.backend.nested_repositories(path),
+                )
+            },
+            || both(files, history),
+        );
+        let (paused, nested) = (paused?, nested?);
         let mut standing = self.scan_checkout(
             reading.removal,
             planned,
-            &concealed,
+            &paused,
+            &nested,
             reading.options.max_file,
             large,
         )?;
@@ -120,33 +128,32 @@ impl<B: Backend> Workspaces<B> {
         &self,
         removal: &Removal,
         planned: &CheckoutRemoval,
-        concealed: &Concealed,
+        paused: &[Operation],
+        nested_repos: &[String],
         max_file: u64,
         large: Result<Vec<LargeFile>, Error>,
     ) -> Result<Standing, Error> {
         let folder = planned.checkout.name.as_str();
         let path = &planned.checkout.path;
         let mut unkeepable = Unkeepable::default();
-        unkeepable.add_concealed(folder, path, concealed);
-        let status = Changes {
-            changed: of_folder(&removal.discarded, folder)
-                .map(str::to_owned)
-                .collect(),
-            ignored: of_folder(&removal.ignored, folder)
-                .chain(of_folder(&removal.disposable, folder))
-                .map(str::to_owned)
-                .collect(),
-            ..Changes::default()
-        };
-        let (set, _) = self.disposable_set(&removal.workspace, &planned.checkout);
-        let repositories = self.untracked_repositories(
-            &removal.workspace,
-            &planned.checkout,
-            &status,
-            &set,
-            concealed,
-        )?;
-        unkeepable.add_repositories(folder, path, &repositories);
+        for nested in nested_repos {
+            unkeepable.push(
+                folder,
+                path,
+                UnkeptKind::Nested {
+                    path: nested.clone(),
+                },
+            );
+        }
+        for operation in paused {
+            unkeepable.push(
+                folder,
+                path,
+                UnkeptKind::Paused {
+                    operation: *operation,
+                },
+            );
+        }
         let mut left_out = Vec::new();
         for file in large? {
             let status = if file.untracked {
@@ -167,8 +174,7 @@ impl<B: Backend> Workspaces<B> {
             );
         }
         let ignored_items: Vec<&str> = of_folder(&removal.ignored, folder).collect();
-        let nested: Vec<String> = concealed
-            .nested
+        let nested: Vec<String> = nested_repos
             .iter()
             .map(|item| format!("?? {item}"))
             .collect();

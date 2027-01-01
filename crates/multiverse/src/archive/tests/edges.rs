@@ -19,34 +19,6 @@ fn deinitialised_submodule(setup: &Setup) {
 }
 
 #[test]
-fn a_file_in_a_clones_uninitialised_submodule_directory_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    deinitialised_submodule(&setup);
-    write(setup.checkout().join("sub/notes.txt"), "mine\n");
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("sub/notes.txt"), "{text}");
-    assert!(setup.checkout().join("sub/notes.txt").is_file());
-}
-
-#[test]
-fn force_lists_a_file_in_a_clones_uninitialised_submodule_directory_as_lost() {
-    let setup = setup();
-    setup.create();
-    deinitialised_submodule(&setup);
-    write(setup.checkout().join("sub/notes.txt"), "mine\n");
-    let archive = setup.archive_with(force());
-    assert!(
-        archive
-            .lost
-            .iter()
-            .any(|item| item.contains("sub/notes.txt")),
-        "{:?}",
-        archive.lost
-    );
-}
-
-#[test]
 fn an_empty_uninitialised_submodule_directory_does_not_refuse_the_archive() {
     let setup = setup();
     setup.create();
@@ -56,20 +28,6 @@ fn an_empty_uninitialised_submodule_directory_does_not_refuse_the_archive() {
         setup.planned(ArchiveOptions::default()),
         ArchivePlanned::Ready(_)
     ));
-}
-
-#[test]
-fn a_git_directory_inside_a_tracked_directory_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    fs::create_dir_all(checkout.join("tracked")).unwrap();
-    write(checkout.join("tracked/file.txt"), "tracked\n");
-    git(&checkout, &["add", "tracked/file.txt"]);
-    git(&checkout, &["commit", "--quiet", "-m", "Tracked"]);
-    git(&checkout.join("tracked"), &["init", "--quiet"]);
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("tracked/.git/HEAD"), "{text}");
 }
 
 #[test]
@@ -184,42 +142,6 @@ fn another_reference_that_names_a_commit_origin_holds_does_not_refuse_the_archiv
         setup.planned(ArchiveOptions::default()),
         ArchivePlanned::Ready(_)
     ));
-}
-
-#[test]
-fn a_stash_in_a_deinitialised_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    add_submodule(&setup);
-    let checkout = setup.checkout();
-    let sub = checkout.join("sub");
-    write(sub.join("stashed.txt"), "stashed\n");
-    git(&sub, &["add", "stashed.txt"]);
-    git(&sub, &["stash", "--quiet"]);
-    let stash = git(&sub, &["rev-parse", "refs/stash"]).trim().to_owned();
-    git(
-        &checkout,
-        &["submodule", "--quiet", "deinit", "--force", "sub"],
-    );
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains(&stash), "{text}");
-}
-
-#[test]
-fn a_nested_repository_in_a_submodules_disposable_directory_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    add_submodule(&setup);
-    let checkout = setup.checkout();
-    write(
-        checkout.join(".git/modules/sub/info/exclude"),
-        "node_modules/\n",
-    );
-    let nested = checkout.join("sub/node_modules/kept");
-    fs::create_dir_all(&nested).unwrap();
-    git(&nested, &["init", "--quiet"]);
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("node_modules"), "{text}");
 }
 
 #[test]
@@ -473,25 +395,6 @@ fn a_plain_clone_has_no_warning_about_hooks_or_local_config() {
 }
 
 #[test]
-fn an_edit_that_the_index_of_a_submodule_hides_refuses_the_archive_and_is_named() {
-    for flag in ["skip-worktree", "assume-unchanged"] {
-        let setup = setup();
-        setup.create();
-        add_submodule(&setup);
-        let sub = setup.checkout().join("sub");
-        write(sub.join("book.txt"), "committed\n");
-        git(&sub, &["add", "book.txt"]);
-        git(&sub, &["commit", "--quiet", "-m", "Book"]);
-        git(&sub, &["push", "--quiet", "origin", "HEAD:refs/heads/book"]);
-        git(&sub, &["update-index", &format!("--{flag}"), "book.txt"]);
-        write(sub.join("book.txt"), "edited\n");
-        let text = refusal_text(setup.planned(ArchiveOptions::default()));
-        let names = format!("the file sub/book.txt is marked {flag}");
-        assert!(text.contains(&names), "{text}");
-    }
-}
-
-#[test]
 fn a_moved_submodule_that_git_is_told_to_ignore_is_in_the_tree_of_the_working_files() {
     let setup = setup();
     setup.create();
@@ -527,29 +430,6 @@ fn a_moved_submodule_that_git_is_told_to_ignore_is_in_the_tree_of_the_working_fi
     assert_eq!(named(&trees.index), staged);
     assert_eq!(named(&trees.worktree), moved);
     assert_eq!(git(&checkout, &["rev-parse", ":sub"]).trim(), staged);
-}
-
-#[test]
-fn a_moved_submodule_that_the_index_marks_refuses_the_archive_and_is_named() {
-    for flag in ["skip-worktree", "assume-unchanged"] {
-        let setup = setup();
-        setup.create();
-        add_submodule(&setup);
-        let checkout = setup.checkout();
-        let sub = checkout.join("sub");
-        git(&checkout, &["update-index", &format!("--{flag}"), "sub"]);
-        setup.plan(ArchiveOptions::default());
-        git(
-            &sub,
-            &["commit", "--quiet", "--allow-empty", "-m", "Second"],
-        );
-        git(
-            &sub,
-            &["push", "--quiet", "origin", "HEAD:refs/heads/second"],
-        );
-        let text = refusal_text(setup.planned(ArchiveOptions::default()));
-        assert!(text.contains(&format!("sub is marked {flag}")), "{text}");
-    }
 }
 
 #[test]

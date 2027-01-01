@@ -1004,7 +1004,7 @@ fn delete_unmerged_deletes_a_branch_with_unmerged_commits_and_counts_them() {
 }
 
 #[test]
-fn remove_refuses_an_ignored_env_file_but_deletes_an_ignored_target_directory() {
+fn remove_deletes_an_ignored_env_file_and_an_ignored_target_directory() {
     let setup = Setup::new();
     write_text(&setup.clone.join(".git/info/exclude"), ".env\ntarget/\n");
     let workspace = created(&setup, "reading-list");
@@ -1012,13 +1012,6 @@ fn remove_refuses_an_ignored_env_file_but_deletes_an_ignored_target_directory() 
     write(&checkout.join(".env"));
     fs::create_dir_all(checkout.join("target")).unwrap();
     write(&checkout.join("target").join("mxv"));
-    let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::workspace::ignored_files");
-    assert_eq!(document["fields"]["paths"][0], "app: .env");
-    assert!(checkout.join(".env").exists());
-
-    fs::remove_file(checkout.join(".env")).unwrap();
     let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["disposable"][0], "app: target/");
@@ -1419,7 +1412,7 @@ fn remove_refuses_a_clone_with_unpushed_commits_and_leaves_their_deletion_to_a_p
     assert!(workspace.exists());
     assert_eq!(
         document["alternatives"][1]["then"],
-        serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list --delete-unmerged"}),
+        serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list --force"}),
         "{document}"
     );
 }

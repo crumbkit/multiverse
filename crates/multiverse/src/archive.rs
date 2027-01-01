@@ -34,11 +34,11 @@ mod retire;
 mod tests;
 mod unusable;
 
+pub(crate) use admit::stops_working;
 pub use admit::{
     ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, FileStatus, Uncommitted,
     Unkeepable, Unkept, UnkeptKind,
 };
-pub(crate) use admit::{first_few, named, stops_working};
 pub use expiry::Held;
 pub(crate) use expiry::held;
 pub use origin::ArchivedOrigin;

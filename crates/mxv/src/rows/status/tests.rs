@@ -1,4 +1,3 @@
-use super::checkout::UncountedSubmodule;
 use super::*;
 
 /// Returns the state of the checkout `app` on `branch` with `changes`.
@@ -10,7 +9,6 @@ fn checkout(branch: Option<&str>, changes: usize) -> CheckoutStateRow {
         commit: Some("098d40958fc4098d40958fc4098d40958fc4098d".to_owned()),
         changes: Some(changes),
         problem: None,
-        uncounted_submodules: Vec::new(),
     }
 }
 
@@ -65,22 +63,6 @@ fn the_short_summary_keeps_every_line_that_reports_a_problem_or_a_mark() {
     assert!(manifest.starts_with("The manifest is the repository's"));
     assert_eq!(summary.brief(), others);
     assert_eq!(others.lines().count(), 5, "{others}");
-}
-
-#[test]
-fn a_summary_says_which_changes_the_count_leaves_out() {
-    let mut app = checkout(Some("triage"), 1);
-    app.uncounted_submodules = vec![UncountedSubmodule {
-        path: "lib".to_owned(),
-        reason: r#""lib" keeps its git directory in its own folder"#.to_owned(),
-    }];
-    let says = r#" The changes of the submodule "lib" are not counted, because "lib" keeps its git directory in its own folder."#;
-    let summary = summary(vec![app]);
-    for text in [summary.brief(), summary.to_string()] {
-        assert!(text.contains(says), "{text}");
-    }
-    let whole = serde_json::to_string(&checkout(None, 0)).unwrap();
-    assert!(!whole.contains("uncounted_submodules"), "{whole}");
 }
 
 #[test]

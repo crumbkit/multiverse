@@ -252,13 +252,7 @@ pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
                 size(*most)
             )
         }
-        UnkeptKind::Paused { .. }
-        | UnkeptKind::Nested { .. }
-        | UnkeptKind::Unread(_)
-        | UnkeptKind::Submodule { .. }
-        | UnkeptKind::Hidden { .. }
-        | UnkeptKind::Unlisted { .. }
-        | _ => format!("{item}. {remedy}"),
+        UnkeptKind::Paused { .. } | UnkeptKind::Nested { .. } | _ => format!("{item}. {remedy}"),
     }
 }
 
@@ -266,26 +260,8 @@ pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
 /// shows it, for the message and for the lines of the `items` field.
 fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
     match &mut kind {
-        UnkeptKind::Paused { at: path, .. } if path.is_empty() => {}
-        UnkeptKind::Submodule { path, work, .. } => {
-            *path = in_quotes(path);
-            *work = in_quotes(work);
-        }
-        UnkeptKind::Nested { path, held } => {
-            *path = in_quotes(path);
-            for commit in held {
-                *commit = in_quotes(commit);
-            }
-        }
-        // The sentence prints the two as one path.
-        UnkeptKind::Hidden { at, path, .. } => {
-            *path = in_quotes(&format!("{at}{path}"));
-            at.clear();
-        }
-        UnkeptKind::Paused { at: path, .. }
-        | UnkeptKind::TooLarge { path, .. }
-        | UnkeptKind::Unlisted { path } => *path = in_quotes(path),
-        UnkeptKind::Unread(_) | _ => {}
+        UnkeptKind::Nested { path } | UnkeptKind::TooLarge { path, .. } => *path = in_quotes(path),
+        UnkeptKind::Paused { .. } | _ => {}
     }
     kind
 }

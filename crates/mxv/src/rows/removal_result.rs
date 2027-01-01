@@ -1,6 +1,6 @@
 //! The result of `mxv remove`.
 
-use multiverse::{BranchFate, CheckoutRemoval, Fate, HeldBy, in_quotes};
+use multiverse::{BranchFate, CheckoutRemoval, Fate, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -199,41 +199,22 @@ impl From<&CheckoutRemoval> for CheckoutRemovalRow {
     }
 }
 
-/// Returns the commits that `removal` loses, in one text for the checkout and one
-/// for each submodule or repository inside it that is counted apart, such as
+/// Returns the commits that `removal` loses, such as
 /// `2 commits of the checkout "/w/app" that are not on origin`.
 pub(crate) fn lost_commits(removal: &CheckoutRemoval) -> Vec<String> {
     let checkout = format!(
         "the checkout {}",
         in_quotes(&removal.checkout.path.display())
     );
-    let not_on_origin = |count: u32| {
-        let are = if count == 1 { "is" } else { "are" };
-        format!("that {are} not on origin")
-    };
-    let apart: u32 = removal.apart.iter().map(|one| one.commits).sum();
-    let own = removal.lost_commits().saturating_sub(apart);
-    let mut lost = Vec::new();
-    if own > 0 {
-        lost.push(format!(
-            "{} of {checkout} {}",
-            commits(own),
-            not_on_origin(own)
-        ));
+    let own = removal.lost_commits();
+    if own == 0 {
+        return Vec::new();
     }
-    for one in &removal.apart {
-        let (count, path) = (commits(one.commits), in_quotes(&one.path));
-        lost.push(match one.by {
-            HeldBy::Checkout | HeldBy::Submodule => format!(
-                "{count} of the submodule {path} in {checkout} {}",
-                not_on_origin(one.commits)
-            ),
-            HeldBy::Repository => format!(
-                "{count} of the repository {path} in {checkout}, which no remote of it holds"
-            ),
-        });
-    }
-    lost
+    let are = if own == 1 { "is" } else { "are" };
+    vec![format!(
+        "{} of {checkout} that {are} not on origin",
+        commits(own)
+    )]
 }
 
 /// Returns `count` stash entries in words, such as `1 stash entry`.

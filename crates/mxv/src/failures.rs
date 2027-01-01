@@ -44,12 +44,12 @@ pub use codes::{
     REPOSITORY_ORIGIN_REFUSED, RESTORE_CHANGED, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
     SSH_HOST_KEY_UNVERIFIED, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID, WORKSPACE_BAD_NAME,
     WORKSPACE_BUSY, WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS,
-    WORKSPACE_IGNORED_FILES, WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
-    WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
+    WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED,
+    WORKSPACE_WRONG_LOCK,
 };
 pub(crate) use recovery::GIT;
 pub(crate) use removal::RemoveFlags;
-pub(crate) use unpushed::{NO_FILES, Unpushed, readable};
+pub(crate) use unpushed::Unpushed;
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line
@@ -117,22 +117,6 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Each change, with its checkout's name in front.
         changes: Vec<String>,
-        /// Whether one of them is a submodule whose changes mxv does not read.
-        uncounted_submodule: bool,
-        /// What the caller gave.
-        flags: RemoveFlags,
-        /// Whether `mxv archive` is offered as a recovery step.
-        archives: bool,
-    },
-    /// A checkout holds ignored files outside the disposable set.
-    IgnoredFiles {
-        /// The workspace's name.
-        name: String,
-        /// Each ignored path, with its checkout's name in front.
-        paths: Vec<String>,
-        /// Why a checkout's disposable set holds fewer globs than its
-        /// `mxv.toml` declares, such as an invalid manifest.
-        warnings: Vec<String>,
         /// What the caller gave.
         flags: RemoveFlags,
         /// Whether `mxv archive` is offered as a recovery step.

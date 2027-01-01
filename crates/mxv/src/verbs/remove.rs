@@ -169,7 +169,6 @@ pub(crate) fn remove(
             RemovalPlan::Ready(removal) => removal,
             RemovalPlan::NotFound => return gone(),
             refused @ (RemovalPlan::Dirty { .. }
-            | RemovalPlan::IgnoredFiles { .. }
             | RemovalPlan::Unpushed { .. }
             | RemovalPlan::Stashed { .. }
             | RemovalPlan::Unowned { .. }) => {
@@ -184,7 +183,7 @@ pub(crate) fn remove(
         let from_manifest = !args.force && !removal.manifest.is_empty();
         let mut question = removal_question(&name, &removal, from_manifest);
         question.push_str(&services_clause(services.as_deref()));
-        question.push_str(&crate::failures::removal::unlisted_clause(args.force));
+        question.push_str(&crate::failures::removal::unlisted_clause());
         question.push_str(&outside_clause(outside.as_deref().map(printable)));
         question.push_str(&last_line(&name, &removal));
         crate::question::confirm(output, args.yes, &question)?;
@@ -255,24 +254,10 @@ fn refusal(
     match plan {
         RemovalPlan::Ready(_) => MxvFailure::Changed { name },
         RemovalPlan::NotFound => MxvFailure::NotFound { name },
-        RemovalPlan::Dirty {
-            changes,
-            uncounted_submodule,
-            ..
-        } => MxvFailure::Dirty {
+        RemovalPlan::Dirty { changes, .. } => MxvFailure::Dirty {
             archives: archives(),
             name,
             changes,
-            uncounted_submodule,
-            flags,
-        },
-        RemovalPlan::IgnoredFiles {
-            paths, warnings, ..
-        } => MxvFailure::IgnoredFiles {
-            archives: false,
-            name,
-            paths,
-            warnings,
             flags,
         },
         RemovalPlan::Unpushed {
@@ -280,7 +265,6 @@ fn refusal(
             commits,
             held,
             worktrees,
-            unread,
             fetched,
             ..
         } => MxvFailure::Unpushed {
@@ -291,7 +275,6 @@ fn refusal(
                 commits,
                 held,
                 worktrees,
-                unread,
                 fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
             }),
             flags,

@@ -14,35 +14,20 @@ use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope, Z
 
 use super::unpushed::Upstream;
 use super::{
-    Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, Reads, concealed, lines, unpushed,
+    Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, Reads, lines, rewritten, unpushed,
 };
-use crate::backend::{
-    Concealed, FindsRewritten, HeldCommits, Repositories, RepositorySearch, Rewritten,
-    SubmoduleWork,
-};
+use crate::backend::{FindsRewritten, HeldCommits, Rewritten};
 use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::process::ran_to_its_end;
 
 impl FindsRewritten for Git {
     fn rewritten(&self, dir: &Path, skip: &[String], scratch: &Path) -> Result<Rewritten, Error> {
-        concealed::rewritten(dir, skip, scratch)
+        rewritten::rewritten(dir, skip, scratch)
     }
 
-    fn apart_commits(&self, dir: &Path) -> Result<Concealed, Error> {
-        concealed::apart_commits(dir)
-    }
-
-    fn held_commits(
-        &self,
-        clone: Option<&Path>,
-        apart: &[SubmoduleWork],
-    ) -> Result<Vec<HeldCommits>, Error> {
-        unpushed::held_commits(clone, apart)
-    }
-
-    fn untracked_repositories(&self, search: RepositorySearch<'_>) -> Result<Repositories, Error> {
-        concealed::untracked_repositories(search)
+    fn held_commits(&self, clone: &Path) -> Result<Vec<HeldCommits>, Error> {
+        unpushed::held_commits(clone)
     }
 }
 

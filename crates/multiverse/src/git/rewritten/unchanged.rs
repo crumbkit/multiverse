@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::listed_paths;
-use super::rewritten::{CONVERTING, FILTER, attributes, is_file};
+use super::{CONVERTING, FILTER, attributes, is_file};
 use crate::error::Error;
+use crate::git::status::listed_paths;
 use crate::git::{LOCAL_DEADLINE, run, trimmed};
 
 /// What the configuration that a checkout reads says about line endings.

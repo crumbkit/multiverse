@@ -135,11 +135,9 @@ fn every_git_command_carries_the_settings_that_stop_ssh_asking() {
 #[test]
 fn a_read_that_decides_what_is_deleted_contacts_no_remote_and_reads_a_commits_own_parents() {
     let dir = Path::new("/srv/app");
-    let entry = Path::new("/srv/app/library/.git");
     for (reads, named) in [
         (Reads::found_from(dir), None),
         (Reads::git_dir(dir), Some("--git-dir=.")),
-        (Reads::entry(entry), Some("--git-dir=/srv/app/library/.git")),
     ] {
         let command = reads.command();
         let envs: Vec<(&OsStr, Option<&OsStr>)> = command.get_envs().collect();

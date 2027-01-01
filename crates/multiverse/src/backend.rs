@@ -13,13 +13,13 @@ mod reported;
 mod rewritten;
 mod state;
 
-pub use held::{Files, HeldBy, HeldCommit, HeldCommits, Repositories, RepositorySearch, Unread};
+pub use held::{Files, HeldBy, HeldCommit, HeldCommits};
 pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
 pub use reported::{OriginReport, ReportedBranch};
-pub use rewritten::{FindsRewritten, OwnSubmodules, Rewritten};
+pub use rewritten::{FindsRewritten, Rewritten};
 pub use state::{
-    Changes, Concealed, Head, Hidden, LargeFile, LinkedWorktree, LocalNames, Operation,
-    OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
+    Changes, Head, LargeFile, LinkedWorktree, LocalNames, Operation, OriginHeads, RefHolder,
+    Repository, StashEntry, WipCommits, WipTrees,
 };
 
 /// The operations that a workspace needs from a version-control system.
@@ -406,12 +406,20 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
         revision: &str,
     ) -> Result<Option<String>, Error>;
 
-    /// Returns what `git status` does not show about `checkout`.
+    /// Returns the git operations that stand paused in `checkout`, each once.
     ///
     /// # Errors
     ///
-    /// Returns the failure of a listing.
-    fn concealed(&self, checkout: &Path) -> Result<Concealed, Error>;
+    /// Returns the failure of reading the checkout's git directory.
+    fn paused_operations(&self, checkout: &Path) -> Result<Vec<Operation>, Error>;
+
+    /// Returns each repository inside `checkout` that git does not track, with
+    /// a trailing `/`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the listing.
+    fn nested_repositories(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
     /// Returns what the clone at `checkout` holds that neither an archive
     /// keeps nor a clone rebuilt from its mirror and the person's

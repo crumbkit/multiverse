@@ -110,7 +110,7 @@ impl Setup {
     /// Returns what each reader of origin's commits answers, by its name.
     fn readers(&self) -> [(&'static str, Result<Vec<String>, Error>); 4] {
         let clone = self.clone();
-        let held = held_commits(Some(&clone), &[]).map(|held| {
+        let held = held_commits(&clone).map(|held| {
             let commits = held.into_iter().flat_map(|held| held.commits);
             commits.map(|held| held.commit).collect()
         });
