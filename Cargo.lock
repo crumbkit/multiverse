@@ -1694,6 +1694,7 @@ dependencies = [
  "crumbkit-durable 0.11.0",
  "crumbkit-process 0.11.0",
  "hmac",
+ "icu_normalizer",
  "jsonschema 0.66.1",
  "libc",
  "mxv-phase",

@@ -940,7 +940,7 @@ impl Backend for Scripted {
     fn repository(&self, path: &Path) -> Result<Repository, Error> {
         Git.repository(path)
     }
-    fn fetch(&self, repository: &Path) -> Result<(), Error> {
+    fn fetch(&self, repository: &Path) -> Result<crate::backend::OriginReport, Error> {
         (self.before_fetch)(repository);
         Git.fetch(repository)
     }

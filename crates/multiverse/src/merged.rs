@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, ReportedBranch};
 use crate::error::Error;
 use crate::host_binary::{absolute_path, find_program};
 use crate::printable::in_quotes;
@@ -23,6 +23,8 @@ use crate::process::{Ran, run_command, run_on_path};
 use crate::record::{BoardMount, Workspace, WorkspaceState};
 use crate::workspaces::{Workspaces, default_branch};
 
+#[cfg(test)]
+mod reported_tests;
 #[cfg(test)]
 mod tests;
 mod tips;
@@ -244,24 +246,49 @@ impl<B: Backend> Workspaces<B> {
                 // No commit of its own, so there is no change to merge.
                 continue;
             }
-            if let Err(error) = self.backend.fetch(&checkout.path) {
-                return Ok(Verdict::Unchecked(format!(
-                    "mxv could not fetch origin in {folder}: {error}",
-                    folder = in_quotes(&folder)
-                )));
-            }
-            let unmerged =
-                self.backend
-                    .unmerged_commits(&checkout.path, &commit, &checkout.base)?;
+            let report = match self.backend.fetch(&checkout.path) {
+                Ok(report) => report,
+                Err(error) => {
+                    return Ok(Verdict::Unchecked(format!(
+                        "mxv could not fetch origin in {folder}: {error}",
+                        folder = in_quotes(&folder)
+                    )));
+                }
+            };
+            let base = match report.branch(&checkout.base) {
+                ReportedBranch::At(commit) => commit,
+                ReportedBranch::Unreported => &checkout.base,
+                ReportedBranch::Absent | ReportedBranch::OnlyAlike => {
+                    return Ok(Verdict::Kept(format!(
+                        "a fetch of origin did not name the branch {base}, from which {branch} of {folder} started",
+                        base = in_quotes(&default_branch(&checkout.base)),
+                        branch = in_quotes(&branch),
+                        folder = in_quotes(&folder)
+                    )));
+                }
+            };
+            let unmerged = self
+                .backend
+                .unmerged_commits(&checkout.path, &commit, base)?;
             // A branch that origin's base holds counts as merged only when
             // origin also held the branch under its own name, so a branch
             // that nobody published and that only moved along its base,
             // such as after `git pull`, is not taken for finished work.
-            let published = self.backend.unmerged_commits(
-                &checkout.path,
-                &commit,
-                &format!("refs/remotes/origin/{branch}"),
-            )? == Some(0);
+            // The clone keeps its copy of a branch that origin has deleted.
+            let copy = format!("refs/remotes/origin/{branch}");
+            let held = match report.branch(&copy) {
+                ReportedBranch::At(commit) => Some(commit),
+                ReportedBranch::Absent | ReportedBranch::Unreported => Some(copy.as_str()),
+                ReportedBranch::OnlyAlike => None,
+            };
+            let published = match held {
+                Some(held) => {
+                    self.backend
+                        .unmerged_commits(&checkout.path, &commit, held)?
+                        == Some(0)
+                }
+                None => false,
+            };
             if !(unmerged == Some(0) && published) {
                 match pulls.merged(
                     &checkout.path,

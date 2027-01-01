@@ -94,9 +94,21 @@ impl<'a> Reads<'a> {
         operation: &'static str,
         kept: u64,
     ) -> Result<Finished, Error> {
+        self.run_fed(args, None, operation, kept)
+    }
+
+    /// Runs `args` with `input`, when given, on standard input, keeps the first
+    /// `kept` bytes of what git prints, and returns that and how git exited.
+    pub(in crate::git) fn run_fed<S: AsRef<str>>(
+        self,
+        args: &[S],
+        input: Option<Vec<u8>>,
+        operation: &'static str,
+        kept: u64,
+    ) -> Result<Finished, Error> {
         let mut command = self.command();
         command.args(args.iter().map(AsRef::as_ref));
-        finish(command, self.dir, None, operation, LOCAL_DEADLINE, kept)
+        finish(command, self.dir, input, operation, LOCAL_DEADLINE, kept)
     }
 
     /// Runs `args` and returns what git printed and how it exited.
@@ -114,7 +126,19 @@ impl<'a> Reads<'a> {
         args: &[S],
         operation: &'static str,
     ) -> Result<String, Error> {
-        self.run(args, operation)?.ok(operation, self.dir)
+        self.run_fed_ok(args, None, operation)
+    }
+
+    /// Runs `args` with `input`, when given, on standard input, and returns what
+    /// git printed, or its failure.
+    pub(in crate::git) fn run_fed_ok<S: AsRef<str>>(
+        self,
+        args: &[S],
+        input: Option<Vec<u8>>,
+        operation: &'static str,
+    ) -> Result<String, Error> {
+        self.run_fed(args, input, operation, MOST_OUTPUT_BYTES)?
+            .ok(operation, self.dir)
     }
 }
 

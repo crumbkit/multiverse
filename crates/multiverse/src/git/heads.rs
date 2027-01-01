@@ -122,7 +122,7 @@ fn ask(args: Vec<&str>, within: Duration, most: u64) -> Result<Result<String, Fa
 }
 
 /// Reports whether `listed`, of which `most` bytes were kept, can lack a line.
-fn is_cut(listed: &str, most: u64) -> bool {
+pub(super) fn is_cut(listed: &str, most: u64) -> bool {
     u64::try_from(listed.len()).unwrap_or(u64::MAX) >= most
 }
 

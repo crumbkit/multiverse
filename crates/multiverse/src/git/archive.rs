@@ -6,9 +6,10 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
+use super::origin_holds::OriginHolds;
 use super::unpushed::{Upstream, stash_tip};
 use super::{
-    CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, Reads, detached, lines, origin_refs, run,
+    CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, RAW_NAMES, Reads, detached, lines, run,
     run_in_holder, run_in_mirror, run_ok, run_unswayed, trimmed,
 };
 use crate::backend::{RefHolder, StashEntry};
@@ -96,14 +97,23 @@ pub(super) fn fetch_into_mirror(
 }
 
 /// Returns each reference below `prefix` in the repository that `holder`
-/// names, without the prefix, with the object that it names.
+/// names, without the prefix, with the object that it names. A mirror gives the
+/// names of its branches and tags as the origin wrote them.
 pub(super) fn refs_under(
     holder: RefHolder<'_>,
     prefix: &str,
 ) -> Result<Vec<(String, String)>, Error> {
+    let of_origin = ["refs/heads/", "refs/tags/"]
+        .iter()
+        .any(|kind| prefix.starts_with(kind));
+    let raw: &[&str] = match holder {
+        RefHolder::Mirror(_) if of_origin => &RAW_NAMES,
+        RefHolder::Mirror(_) | RefHolder::Repository(_) => &[],
+    };
+    let list = ["for-each-ref", "--format=%(objectname) %(refname)", prefix];
     let listed = run_in_holder(
         holder,
-        ["for-each-ref", "--format=%(objectname) %(refname)", prefix],
+        raw.iter().chain(&list),
         "for-each-ref",
         LOCAL_DEADLINE,
     )?
@@ -170,6 +180,8 @@ pub(super) fn orphans(
     held.extend(kept.iter().cloned());
     let mut found = Vec::new();
     let reads = Reads::found_from(checkout);
+    let origin = OriginHolds::of(checkout, host)?;
+    let upstream = Upstream::Origin(&origin);
     if !shared {
         // Every reference counts except the copies of other repositories'
         // branches. A stash, a branch, a tag and a per-worktree reference
@@ -182,17 +194,14 @@ pub(super) fn orphans(
         ]
         .map(str::to_owned)
         .to_vec();
-        args.push(format!("--exclude={}*", host.origin_namespace()));
+        args.push(format!("--exclude={}*", origin.namespace()));
         args.push("--all".to_owned());
         args.extend(held.iter().cloned());
-        args.extend([
-            "--remotes=origin".to_owned(),
-            origin_refs(host),
-            "--".to_owned(),
-        ]);
-        found.extend(lines(&reads.run_ok(&args, "rev-list")?));
+        let input = upstream.name_in(&mut args, "^");
+        args.push("--".to_owned());
+        found.extend(lines(&reads.run_fed_ok(&args, input, "rev-list")?));
     }
-    let detached = detached::detached_commits(reads, Upstream::Origin(host))?;
+    let detached = detached::detached_commits(reads, upstream)?;
     if !detached.is_empty() {
         let mut args: Vec<String> = vec!["rev-list".to_owned(), "--ignore-missing".to_owned()];
         args.extend(detached.iter().cloned());
@@ -315,16 +324,11 @@ pub(super) fn local_only_commits(
     revision: &str,
     host: &Host,
 ) -> Result<Vec<String>, Error> {
-    let origin = origin_refs(host);
-    let args = [
-        "rev-list",
-        revision,
-        "--not",
-        "--remotes=origin",
-        &origin,
-        "--",
-    ];
-    let listed = Reads::found_from(dir).run_ok(&args, "rev-list")?;
+    let origin = OriginHolds::of(dir, host)?;
+    let mut args = ["rev-list", revision, "--not"].map(str::to_owned).to_vec();
+    let input = Upstream::Origin(&origin).name_in(&mut args, "^");
+    args.push("--".to_owned());
+    let listed = Reads::found_from(dir).run_fed_ok(&args, input, "rev-list")?;
     Ok(lines(&listed))
 }
 

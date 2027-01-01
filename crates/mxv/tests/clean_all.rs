@@ -68,6 +68,9 @@ fn wait(wait: Duration) {
     std::thread::sleep(wait);
 }
 
+/// The fetch of the merged check.
+const MERGED_CHECK_FETCH: &str = "fetch --porcelain --verbose --no-recurse-submodules origin";
+
 /// A temporary directory with the repository `app`, its bare `origin`, a
 /// workspace root, the XDG directories and a `bin` directory first on the
 /// `PATH`.
@@ -397,11 +400,46 @@ fn clean_all_archives_a_merged_workspace_as_sweep_does() {
     let log = fs::read_to_string(setup.root().join("board.log")).unwrap();
     assert!(log.contains("mount update /repos/app"), "{log}");
     assert!(
-        setup
-            .git_calls()
-            .contains("fetch --quiet --no-recurse-submodules origin"),
+        setup.git_calls().contains(MERGED_CHECK_FETCH),
         "the merged check fetches origin"
     );
+}
+
+#[test]
+fn a_git_that_reports_no_commits_makes_the_same_mirrors_and_archives() {
+    let setup = Setup::new();
+    let calls = setup.root().join("git.log");
+    program(
+        &setup.root().join("bin"),
+        "git",
+        &format!(
+            r#"#!/bin/sh
+echo "$@" >> {}
+case " $* " in
+*' --porcelain --'*) echo "error: unknown option \`porcelain'" >&2; exit 129 ;;
+esac
+PATH={PATH}
+exec git "$@"
+"#,
+            calls.display()
+        ),
+    );
+    setup.merged("fix-login", &[]);
+    setup.merged("fix-logout", &[]);
+    setup.created("open", &[]);
+    let before = setup.git_calls().lines().count();
+
+    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(setup.live(), ["open"], "{document}");
+    let calls = setup.git_calls();
+    let count = |words: &str| {
+        let calls = calls.lines().skip(before);
+        calls.filter(|call| call.contains(words)).count()
+    };
+    assert_eq!(count("fetch --quiet --no-recurse-submodules origin"), 2);
+    assert_eq!(count("--porcelain --"), 1, "mxv asks git once: {calls}");
 }
 
 #[test]
@@ -571,13 +609,10 @@ fn reclaim_need_disk_stops_after_the_pass_that_meets_the_need_and_runs_no_fetch(
         .skip(before)
         .map(str::to_owned)
         .collect();
-    // The merged check runs `git fetch --quiet --no-recurse-submodules
-    // origin`. The archive's own fetches copy commits between this
-    // machine's mirrors and checkouts.
+    // The archive's own fetches copy commits between this machine's mirrors
+    // and checkouts.
     assert!(
-        calls
-            .iter()
-            .all(|call| !call.contains("fetch --quiet --no-recurse-submodules origin")),
+        calls.iter().all(|call| !call.contains(MERGED_CHECK_FETCH)),
         "{calls:?}"
     );
 }

@@ -250,8 +250,7 @@ impl<B: Backend> Workspaces<B> {
             let (head, changes) = both(|| self.backend.head(dir), || self.backend.changes(dir));
             Ok((head?, changes?, self.backend.concealed(dir, &self.host)?))
         };
-        // The count of the unpushed commits updates the clone's copies of the
-        // mirror's references, so the list of references always follows it.
+        // The count of the unpushed commits writes no reference.
         let references = || -> Result<_, Error> {
             let own = RefHolder::Repository(dir);
             Ok(if kind == WorkspaceKind::Clone {

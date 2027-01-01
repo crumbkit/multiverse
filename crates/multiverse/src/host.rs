@@ -215,8 +215,9 @@ impl Host {
         format!("refs/{}/kept/", self.name)
     }
 
-    /// Returns the namespace of a clone's copies of its mirror's heads and
-    /// tags, such as `refs/mxv/origin/`.
+    /// Returns the namespace in which an earlier mxv kept a clone's copies of
+    /// what its mirror held, such as `refs/mxv/origin/`. mxv writes none there
+    /// now.
     #[must_use]
     pub fn origin_namespace(&self) -> String {
         format!("refs/{}/origin/", self.name)

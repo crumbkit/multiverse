@@ -567,7 +567,7 @@ fn with_two_names_in_one_file() -> Setup {
 #[test]
 fn remove_works_beside_two_names_that_differ_only_in_letter_case_and_protects_a_commit() {
     let setup = with_two_names_in_one_file();
-    // Each count of the unpushed commits copies the mirror's names again.
+    // A count of the unpushed commits changes nothing for the next one.
     for _ in 0..2 {
         setup.done(&["remove", "one", "--dry-run"]);
     }

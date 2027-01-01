@@ -60,7 +60,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::time::Duration;
 
-use super::{Finished, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, contact, run_with, trimmed};
+use super::{Finished, LOCAL_DEADLINE, MOST_LISTING_BYTES, contact, run_with, trimmed};
 use crate::error::Error;
 use crate::repo_url::RepoUrl;
 
@@ -130,7 +130,7 @@ impl Proxy {
             .iter()
             .cloned()
             .chain(args.into_iter().map(|arg| arg.as_ref().to_os_string()));
-        run_with(dir, args, &env, operation, deadline, MOST_OUTPUT_BYTES)
+        run_with(dir, args, &env, operation, deadline, MOST_LISTING_BYTES)
     }
 
     /// Returns the proxy that a fetch of `url` in `repository` with these

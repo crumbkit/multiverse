@@ -11,8 +11,8 @@ use super::known::Initialised;
 use crate::backend::Hidden;
 use crate::error::Error;
 use crate::git::{
-    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run, run_fed, run_keeping,
-    run_ok, trimmed,
+    CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, RAW_NAMES, run, run_fed,
+    run_keeping, run_ok, trimmed,
 };
 use crate::overlap::both;
 use crate::store;
@@ -248,9 +248,8 @@ fn match_index_together<'a>(
 /// name as the disk holds it. Each name is folded with
 /// [`listing_key`].
 pub(super) fn accounted(at: Place<'_>, entries: &[IndexEntry]) -> Result<HashSet<String>, Error> {
-    const RAW_NAMES: &str = "core.precomposeunicode=false";
     let listing = |args: &[&str], operation, deadline| {
-        let raw = ["-c", RAW_NAMES].iter().chain(args);
+        let raw = RAW_NAMES.iter().chain(args);
         run_keeping(at, raw, operation, deadline, MOST_LISTING_BYTES)?.ok(operation, at.dir())
     };
     let (untracked, status) = both(

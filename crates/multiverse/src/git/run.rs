@@ -169,6 +169,10 @@ where
     run(at, args, operation, deadline)?.ok(operation, at.dir())
 }
 
+/// The options that make git take and print each name as it is stored. On macOS,
+/// git otherwise changes a name in decomposed Unicode to the composed form.
+pub(super) const RAW_NAMES: [&str; 2] = ["-c", "core.precomposeunicode=false"];
+
 /// Runs `git -C <mirror> --git-dir=. <args>` as [`run`] does. A bare mirror
 /// has no working tree to discover it from, and git refuses that discovery
 /// when its `safe.bareRepository` setting is `explicit`, so the command names
@@ -241,30 +245,6 @@ where
     S: AsRef<OsStr>,
 {
     run_fed(at, args, env, None, operation, deadline, kept)
-}
-
-/// Runs `git -C <dir> <args>` as [`run`] does, with `input` on its
-/// standard input.
-pub(super) fn run_with_input<I, S>(
-    dir: &Path,
-    args: I,
-    input: Vec<u8>,
-    operation: &'static str,
-    deadline: Duration,
-) -> Result<Finished, Error>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    run_fed(
-        dir,
-        args,
-        &[],
-        Some(input),
-        operation,
-        deadline,
-        MOST_OUTPUT_BYTES,
-    )
 }
 
 /// Runs `git -C <dir> <args>` as [`run_with`] does, with `input`, when

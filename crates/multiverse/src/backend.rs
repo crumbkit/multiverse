@@ -14,11 +14,13 @@ use crate::repo_url::GitRemote;
 
 mod held;
 mod listing;
+mod reported;
 mod rewritten;
 mod state;
 
 pub use held::{Files, HeldBy, HeldCommit, HeldCommits, Repositories, RepositorySearch, Unread};
 pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
+pub use reported::{OriginReport, ReportedBranch};
 pub use rewritten::{FindsRewritten, OwnSubmodules, Rewritten};
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, LinkedWorktree, Listed, LocalNames,
@@ -43,13 +45,12 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// repository has no remote named `origin`.
     fn repository(&self, path: &Path) -> Result<Repository, Error>;
 
-    /// Updates the repository's copy of `origin`.
+    /// Updates the repository's copy of `origin`, and returns what `origin` said.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::SshRefused`] when ssh refuses to connect to an SSH
-    /// origin, and otherwise the failure of the fetch.
-    fn fetch(&self, repository: &Path) -> Result<(), Error>;
+    /// Returns [`Error::SshRefused`] when ssh refuses, or the fetch's failure.
+    fn fetch(&self, repository: &Path) -> Result<OriginReport, Error>;
 
     /// Returns the remote branch that new work starts from, as a full
     /// reference such as `refs/remotes/origin/main`.
@@ -228,9 +229,8 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     ) -> Result<OriginHeads, Error>;
 
     /// Returns the URL that the person last chose for the bare `mirror`, as
-    /// [`Backend::fetch_mirror`] records it in the mirror's config: an SSH
-    /// URL keeps its user name and loses only a password, and every other URL
-    /// loses both. Returns `None` for a mirror that is not there or has no URL.
+    /// [`Backend::fetch_mirror`] records it: an SSH URL loses only a password, and
+    /// every other URL its user name too. Returns `None` for a mirror without one.
     ///
     /// # Errors
     ///

@@ -217,19 +217,14 @@ fn a_workspace_created_archived_and_restored_under_a_second_profile_holds_no_mxv
         fs::read_to_string(example.checkout().join("edited.txt")).unwrap(),
         "two, edited\n"
     );
-    // A removal check counts unpushed commits, which copies the mirror's
-    // heads into the clone's origin namespace.
+    // A removal check counts unpushed commits, which writes no reference.
+    let restored = refs(&example.checkout());
     example
         .workspaces
         .plan_removal(&name(), crate::workspaces::Allow::default())
         .unwrap();
     let cloned = refs(&example.checkout());
-    assert!(
-        cloned
-            .iter()
-            .any(|name| name.starts_with("refs/example/origin/")),
-        "{cloned:?}"
-    );
+    assert_eq!(cloned, restored);
     let restored: Vec<String> = names_below(&base.join("example"))
         .into_iter()
         .chain(cloned)

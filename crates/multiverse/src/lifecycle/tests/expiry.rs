@@ -2,6 +2,7 @@
 //! everything again.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use super::*;
@@ -132,6 +133,26 @@ impl Setup {
                 checkout.pin_dir(),
             ],
         )
+    }
+
+    /// Makes `held` the branches and tags of the mirror of `archive`, each with
+    /// its object, and returns the mirror. They stand in one file, where names
+    /// that differ only in letter case stay apart on every file system.
+    fn mirror_holds(&self, archive: &Archive, held: &[(&str, &str)]) -> PathBuf {
+        let mirror = archive.checkouts[0].mirror.clone().unwrap();
+        let dir = format!("--git-dir={}", mirror.display());
+        let listed = "--format=%(objectname) %(refname)";
+        let mut packed = git(&self.base, &[&dir, "for-each-ref", listed, "refs/mxv"]);
+        for (name, object) in held {
+            packed.push_str(&format!("{object} refs/{name}\n"));
+        }
+        for kind in ["heads", "tags"] {
+            let names = mirror.join("refs").join(kind);
+            fs::remove_dir_all(&names).unwrap();
+            fs::create_dir(&names).unwrap();
+        }
+        write(mirror.join("packed-refs"), packed);
+        mirror
     }
 
     /// Writes `archive`'s record again after `change`.
@@ -512,6 +533,87 @@ fn a_mirror_without_any_branch_holds_nothing_for_origin() {
         matches!(&held, Some(Unexpired::Holds(held)) if matches!(held[..], [Held::PushedCommits(2), Held::Branches(1)])),
         "{held:?}"
     );
+}
+
+/// A name of the mirror that shares a file with another one holds no commit for
+/// the expiry, as for the count of a removal.
+#[test]
+fn a_commit_that_only_names_that_share_a_file_hold_keeps_the_archive() {
+    let setup = clones();
+    let checkout = setup.merged();
+    let base = git(&checkout, &["rev-parse", "HEAD^"]).trim().to_owned();
+    let archive = setup.put_away();
+    let commit = archive.checkouts[0].commit.clone();
+    let main = ("heads/main", base.as_str());
+    for names in [["Fix", "fix"], ["Fix", "fix/a"], ["Feat/a", "feat/b"]] {
+        let [first, second] = names.map(|name| format!("heads/{name}"));
+        setup.mirror_holds(&archive, &[main, (&second, &commit)]);
+        assert_eq!(setup.unexpired(&archive), None, "{names:?}");
+
+        setup.mirror_holds(&archive, &[main, (&first, &base), (&second, &commit)]);
+
+        setup.assert_held(&archive, &[Held::PushedCommits(1)]);
+    }
+    let twins = [("heads/Fix", base.as_str()), ("heads/fix", &base)];
+    setup.mirror_holds(&archive, &[("heads/main", &commit), twins[0], twins[1]]);
+
+    setup.assert_expires(&archive);
+}
+
+#[test]
+fn an_annotated_tag_is_held_by_a_tag_of_origin_that_shares_no_file() {
+    let setup = clones();
+    let checkout = setup.merged();
+    git(&checkout, &["tag", "-a", "noted", "-m", "What I learned"]);
+    let tag = git(&checkout, &["rev-parse", "refs/tags/noted"]);
+    let tag = tag.trim();
+    let archive = setup.put_away();
+    let commit = archive.checkouts[0].commit.clone();
+    let main = ("heads/main", commit.as_str());
+    for held in [
+        &[main][..],
+        &[main, ("heads/noted", tag)],
+        &[main, ("tags/V1", &commit), ("tags/v1", tag)],
+    ] {
+        setup.mirror_holds(&archive, held);
+        setup.assert_held(&archive, &[Held::Tags(1)]);
+    }
+    setup.mirror_holds(&archive, &[main, ("tags/v1", tag)]);
+
+    setup.assert_expires(&archive);
+}
+
+/// The mirror also holds the branch in its one file of packed names, so git
+/// lists it with that commit.
+#[test]
+fn an_archive_stays_while_a_folder_of_the_mirrors_names_cannot_be_read() {
+    let setup = clones();
+    let checkout = setup.merged();
+    let base = git(&checkout, &["rev-parse", "HEAD^"]).trim().to_owned();
+    let archive = setup.put_away();
+    let commit = archive.checkouts[0].commit.clone();
+    let held = [("heads/main", base.as_str()), ("heads/feat/x", &commit)];
+    let mirror = setup.mirror_holds(&archive, &held);
+    let dir = format!("--git-dir={}", mirror.display());
+    let branch = "refs/heads/feat/x";
+    git(&setup.base, &[&dir, "update-ref", branch, &base]);
+    for unread in ["refs/heads", "refs/heads/feat", "refs/tags"] {
+        let folder = mirror.join(unread);
+        let before = fs::metadata(&folder).unwrap().permissions();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o0)).unwrap();
+
+        let ended = setup
+            .lifecycle()
+            .expire_archive(&archive, &VolumesAsked::default());
+
+        fs::set_permissions(&folder, before).unwrap();
+        assert!(ended.is_err(), "{unread}: {ended:?}");
+        assert_eq!(setup.archive_record().as_ref(), Some(&archive), "{unread}");
+    }
+    setup.assert_held(&archive, &[Held::PushedCommits(1)]);
+    git(&setup.base, &[&dir, "update-ref", branch, &commit]);
+
+    setup.assert_expires(&archive);
 }
 
 /// Leaves the archive of a worktree whose commit origin held on the day of

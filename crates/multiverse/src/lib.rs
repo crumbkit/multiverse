@@ -31,6 +31,7 @@ mod disk;
 mod disposable;
 mod error;
 mod file_schema;
+mod folded;
 pub mod forward;
 mod git;
 pub mod health;
@@ -81,9 +82,9 @@ pub use crate::archive::{
 pub use crate::backend::{
     Backend, Changes, Concealed, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits,
     Hidden, INITIALIZING, KnowsOrigin, LargeFile, LinkedWorktree, Listed, ListsCheckouts,
-    LocalNames, Operation, OriginHeads, OwnSubmodules, Paused, RefHolder, Repositories, Repository,
-    RepositorySearch, Rewritten, SkipsSubmodules, StashEntry, SubmoduleWork, Unread, WipCommits,
-    WipTrees,
+    LocalNames, Operation, OriginHeads, OriginReport, OwnSubmodules, Paused, RefHolder,
+    ReportedBranch, Repositories, Repository, RepositorySearch, Rewritten, SkipsSubmodules,
+    StashEntry, SubmoduleWork, Unread, WipCommits, WipTrees,
 };
 pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
 pub use crate::clone::{Cloned, UNSUPPORTED};

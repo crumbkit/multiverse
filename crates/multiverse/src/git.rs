@@ -9,8 +9,8 @@ use std::time::Duration;
 use crate::address::Address;
 use crate::backend::{
     Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, LinkedWorktree, Listed,
-    ListsCheckouts, LocalNames, OriginHeads, RefHolder, Repository, StashEntry, WipCommits,
-    WipTrees,
+    ListsCheckouts, LocalNames, OriginHeads, OriginReport, RefHolder, Repository, StashEntry,
+    WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::host::Host;
@@ -28,7 +28,8 @@ mod mirror_file;
 mod mirror_record;
 mod mirrors;
 mod modules;
-mod origin_copies;
+mod origin_holds;
+mod reported;
 mod run;
 mod settings;
 mod shared_names;
@@ -44,14 +45,13 @@ pub(crate) use ignored::{ignores_folders, tracks_in_any_case};
 pub(crate) use mirror_record::chosen_address;
 use modules::module_dirs;
 use run::{
-    Finished, Place, Reads, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok,
-    run_sealed, run_unswayed, run_with, run_with_input, trimmed,
+    Finished, Place, RAW_NAMES, Reads, lines, run, run_fed, run_in_holder, run_in_mirror,
+    run_keeping, run_ok, run_sealed, run_unswayed, run_with, trimmed,
 };
 #[cfg(test)]
 pub(crate) use ssh::{env_of_this_thread, take_env, with_env, without_config_of_the_person};
 pub(crate) use stderr::explanation;
 use stderr::signal;
-use unpushed::origin_refs;
 
 /// The deadline of `git fetch`, which talks to the network.
 pub const FETCH_DEADLINE: Duration = Duration::from_secs(120);
@@ -116,7 +116,7 @@ impl Backend for Git {
         checkouts::repository(path)
     }
 
-    fn fetch(&self, repository: &Path) -> Result<(), Error> {
+    fn fetch(&self, repository: &Path) -> Result<OriginReport, Error> {
         branches::fetch(repository)
     }
 

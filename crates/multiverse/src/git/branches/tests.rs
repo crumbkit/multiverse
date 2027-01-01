@@ -9,7 +9,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
-use crate::backend::Backend as _;
+use crate::backend::{Backend as _, OriginReport};
 use crate::error::Error;
 use crate::git::Git;
 use crate::git::ssh::with_env;
@@ -24,7 +24,7 @@ use crate::testing::{Fixture, advance_origin, fixture, git, write};
 /// moved it yet, so the other fetch moves it first. After each of the first
 /// `pushes` such fetches the origin gets one more commit, so the next fetch
 /// has something to move too.
-fn fetch_beside_another(fixture: &Fixture, pushes: usize) -> (Result<(), Error>, usize) {
+fn fetch_beside_another(fixture: &Fixture, pushes: usize) -> (Result<OriginReport, Error>, usize) {
     let root = fixture.dir.path().canonicalize().unwrap();
     let (hook, log) = (root.join("hook"), root.join("log"));
     write(

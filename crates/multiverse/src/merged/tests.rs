@@ -16,14 +16,14 @@ use crate::store::Store;
 use crate::testing::{Fixture, fixture, git, write};
 use crate::workspaces::{Mode, NewOutcome, Workspaces};
 
-struct Setup {
-    fixture: Fixture,
+pub(super) struct Setup {
+    pub(super) fixture: Fixture,
     root: PathBuf,
     _state: TempDir,
     workspaces: Workspaces<Git>,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let fixture = fixture();
     let state = tempfile::tempdir().unwrap();
     let base = state.path().canonicalize().unwrap();
@@ -37,7 +37,7 @@ fn setup() -> Setup {
     }
 }
 
-fn created(setup: &Setup) -> Workspace {
+pub(super) fn created(setup: &Setup) -> Workspace {
     let name: WorkspaceName = "reading-list".parse().unwrap();
     let outcome = setup
         .workspaces
@@ -49,7 +49,7 @@ fn created(setup: &Setup) -> Workspace {
     workspace
 }
 
-fn commit(checkout: &Path, file: &str, text: &str) {
+pub(super) fn commit(checkout: &Path, file: &str, text: &str) {
     write(checkout.join(file), text);
     git(checkout, &["add", file]);
     git(checkout, &["commit", "--quiet", "-m", "Change"]);
@@ -68,7 +68,7 @@ fn tips(setup: &Setup, workspace: &Workspace) -> MergeTips {
     setup.workspaces.merge_tips(workspace).unwrap()
 }
 
-fn verdict(setup: &Setup, workspace: &Workspace, pulls: bool) -> Verdict {
+pub(super) fn verdict(setup: &Setup, workspace: &Workspace, pulls: bool) -> Verdict {
     let answer = if pulls {
         PullRequestAnswer::Merged
     } else {
@@ -80,7 +80,7 @@ fn verdict(setup: &Setup, workspace: &Workspace, pulls: bool) -> Verdict {
         .unwrap()
 }
 
-fn kept(verdict: &Verdict) -> &str {
+pub(super) fn kept(verdict: &Verdict) -> &str {
     match verdict {
         Verdict::Kept(reason) => reason,
         other @ (Verdict::Merged | Verdict::Unchecked(_)) => panic!("{other:?}"),
@@ -96,7 +96,7 @@ fn unchecked(verdict: &Verdict) -> &str {
 
 /// Pushes the branch to origin under its own name, and to the main branch
 /// of origin, as a fast-forward merge of a published branch does.
-fn merge_by_fast_forward(checkout: &Path) {
+pub(super) fn merge_by_fast_forward(checkout: &Path) {
     git(
         checkout,
         &[

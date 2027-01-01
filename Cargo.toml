@@ -31,6 +31,12 @@ starmap = { version = "0.5.0", default-features = false }
 # No type of those crates passes between them.
 starmap-resolve = { version = "0.5.0", default-features = false }
 
+# icu_normalizer decomposes the names of branches and tags, so two Unicode
+# forms of one name compare equal. It already stands in the build through
+# starmap's url. `compiled_data` holds the tables of Unicode, which url turns
+# on too.
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+
 # secrecy holds the secrets that multiverse and phase pass to a process or a
 # container (BASE-24): a `SecretString` or `SecretBox` prints a placeholder
 # as `Debug` and overwrites its value with zeros when it drops, and only
