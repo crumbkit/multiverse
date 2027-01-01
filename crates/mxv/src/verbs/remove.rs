@@ -3,7 +3,7 @@
 use crumbkit::{Prose, Run};
 use multiverse::{
     CheckoutRemoval, Lifecycle, Removal, RemovalPlan, RemoveAsked, Removed, Workspace,
-    WorkspaceKind, WorkspaceName, printable,
+    WorkspaceName, printable,
 };
 
 use super::stopped::stopped_archive;
@@ -172,10 +172,8 @@ pub(crate) fn remove(
         RemovalPlan::NotFound => return gone(),
         refused @ (RemovalPlan::Dirty { .. }
         | RemovalPlan::IgnoredFiles { .. }
-        | RemovalPlan::StrayCommits { .. }
         | RemovalPlan::Unpushed { .. }
         | RemovalPlan::Stashed { .. }
-        | RemovalPlan::Locked { .. }
         | RemovalPlan::Unowned { .. }) => {
             return Err(refusal(environment, &name, flags, refused).into());
         }
@@ -301,29 +299,19 @@ fn refusal(
             warnings,
             flags,
         },
-        RemovalPlan::StrayCommits {
-            checkout, commits, ..
-        } => MxvFailure::StrayCommits {
-            name,
-            gone: !checkout.is_dir(),
-            path: checkout,
-            commits,
-            flags,
-        },
         RemovalPlan::Unpushed {
-            workspace,
             checkout,
             commits,
             held,
             worktrees,
             unread,
             fetched,
+            ..
         } => MxvFailure::Unpushed {
             archives: archives(),
             name,
             path: checkout,
             work: Box::new(Unpushed {
-                in_worktree: workspace.kind == WorkspaceKind::Worktree,
                 commits,
                 held,
                 worktrees,
@@ -340,21 +328,6 @@ fn refusal(
             path: checkout,
             stashes,
             flags,
-        },
-        RemovalPlan::Locked {
-            workspace,
-            checkout,
-            reason,
-        } => MxvFailure::Locked {
-            name,
-            repository: workspace
-                .checkouts
-                .iter()
-                .find(|listed| listed.path == checkout)
-                .map_or_else(|| checkout.clone(), |listed| listed.source.clone()),
-            gone: !checkout.is_dir(),
-            path: checkout,
-            reason,
         },
         RemovalPlan::Unowned { checkout, .. } => MxvFailure::Unowned {
             name,

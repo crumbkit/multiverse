@@ -180,11 +180,10 @@ pub(crate) fn silent_monitor(checkout: &Path, dir: &Path) {
     git(checkout, &["status", "--porcelain"]);
 }
 
-/// Returns how a checkout of a workspace of clones is made, for a test
-/// record whose checkouts no test clones: a clone of a mirror that does
-/// not exist.
-pub(crate) fn unmade_clone() -> crate::record::Made {
-    crate::record::Made::clone_of(PathBuf::from("/nowhere/mirrors/app.git"))
+/// Returns a placeholder mirror path for a test record whose checkouts no
+/// test clones: a mirror that does not exist.
+pub(crate) fn unmade_clone() -> PathBuf {
+    PathBuf::from("/nowhere/mirrors/app.git")
 }
 
 /// The SSH URL that the tests give an origin. `.invalid` is a name that no

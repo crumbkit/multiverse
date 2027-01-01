@@ -26,7 +26,7 @@ fn upstream(setup: &Setup) -> Option<String> {
 
 #[test]
 fn an_archive_and_a_restore_keep_the_branch_its_upstream_and_an_unpushed_commit() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     created_on_login(&setup);
     git(
         &setup.checkout(),
@@ -42,7 +42,7 @@ fn an_archive_and_a_restore_keep_the_branch_its_upstream_and_an_unpushed_commit(
     let restored = setup.workspaces.find(&name()).unwrap().unwrap();
     assert_eq!(restored.checkouts[0].branch, "login");
     assert_eq!(restored.checkouts[0].base, "refs/remotes/origin/main");
-    let mirror = restored.checkouts[0].mirror().unwrap();
+    let mirror = restored.checkouts[0].mirror();
     let head = git(mirror, &["--git-dir=.", "symbolic-ref", "HEAD"]);
     assert_eq!(head.trim(), "refs/heads/main");
     git(&setup.checkout(), &["push", "--quiet"]);
@@ -52,7 +52,7 @@ fn an_archive_and_a_restore_keep_the_branch_its_upstream_and_an_unpushed_commit(
 
 #[test]
 fn the_agents_file_of_a_workspace_on_the_origins_branch_is_not_carried() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     created_on_login(&setup);
     let agents = setup.root.join("triage/AGENTS.md");
     let text = fs::read_to_string(&agents).unwrap();
@@ -84,7 +84,7 @@ fn takes_the_text_of_an_earlier_release(setup: &Setup, earlier: impl Fn(&str) ->
 /// Returns `text` as mxv 0.18.0 wrote it for a clone: with one start for the
 /// branch `login`, and with `mxv remove` as the only way to finish.
 fn as_0_18_0(text: &str) -> String {
-    with_remove_alone(text, Kind::Clone).replace(
+    with_remove_alone(text).replace(
         "`login`. Its base is `refs/remotes/origin/main`.",
         "`login`, which started from `refs/remotes/origin/main`.",
     )
@@ -100,24 +100,24 @@ fn with_the_first_cd(text: &str) -> String {
 
 #[test]
 fn an_agents_file_that_0_18_0_restored_on_another_branch_is_mxvs_own() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     created_on_login(&setup);
     takes_the_text_of_an_earlier_release(&setup, as_0_18_0);
 }
 
 #[test]
 fn an_agents_file_that_0_17_0_wrote_is_mxvs_own_on_either_branch() {
-    let on_login = setup(Kind::Clone);
+    let on_login = setup();
     created_on_login(&on_login);
     takes_the_text_of_an_earlier_release(&on_login, |text| with_the_first_cd(&as_0_18_0(text)));
-    let on_name = setup(Kind::Clone);
+    let on_name = setup();
     on_name.create();
     takes_the_text_of_an_earlier_release(&on_name, |text| with_the_first_cd(&as_0_18_0(text)));
 }
 
 #[test]
 fn an_edit_of_the_text_of_an_earlier_release_is_the_persons() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     created_on_login(&setup);
     let agents = setup.root.join("triage/AGENTS.md");
     let mut text = as_0_18_0(&fs::read_to_string(&agents).unwrap());
@@ -132,7 +132,7 @@ fn an_edit_of_the_text_of_an_earlier_release_is_the_persons() {
 #[test]
 fn an_archive_after_an_add_keeps_the_lines_of_a_person_and_a_restore_brings_them_back() {
     for mine in [true, false] {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         let agents = setup.root.join("triage/AGENTS.md");
         if mine {

@@ -11,8 +11,7 @@ use crate::archive::ArchiveId;
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::record::{
-    Checkout, ID_RECORD_VERSION, MULTI_CHECKOUT_RECORD_VERSION, Made, Workspace, WorkspaceKind,
-    WorkspaceState,
+    Checkout, ID_RECORD_VERSION, MULTI_CHECKOUT_RECORD_VERSION, Workspace, WorkspaceState,
 };
 use crate::store::{Created, Store, lock};
 use crate::testing::{unmade_clone, write};
@@ -29,15 +28,6 @@ fn workspace(name: &str) -> Workspace {
         unmade_clone(),
     );
     Workspace::new(name, path, vec![checkout])
-}
-
-/// Returns `workspace` as a workspace of worktrees, whose checkouts name
-/// no mirror.
-fn of_worktrees(mut workspace: Workspace) -> Workspace {
-    for checkout in &mut workspace.checkouts {
-        checkout.made = Made::Worktree;
-    }
-    workspace.of_worktrees()
 }
 
 #[test]
@@ -141,38 +131,43 @@ const WORKTREE_RECORD: &str = r#"{
 }"#;
 
 #[test]
-fn a_record_without_a_kind_reads_as_a_workspace_of_worktrees() {
+fn a_legacy_worktree_record_without_kind_is_refused_with_recovery_and_touches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().to_path_buf());
-    write(dir.path().join("inbox-ingest.json"), WORKTREE_RECORD);
-    let found = store
-        .read(&"inbox-ingest".parse().unwrap())
-        .unwrap()
-        .unwrap();
-    assert_eq!(found.kind, WorkspaceKind::Worktree);
-    assert_eq!(found.version, 1);
-    assert_eq!(found.checkouts[0].made, Made::Worktree);
-    assert_eq!(found.ports.get("web"), Some(&41000));
+    let path = dir.path().join("inbox-ingest.json");
+    write(&path, WORKTREE_RECORD);
+    let before = fs::read(&path).unwrap();
+    let error = store.read(&"inbox-ingest".parse().unwrap()).unwrap_err();
+    let Error::CorruptRecord { source, .. } = &error else {
+        panic!("expected CorruptRecord, got {error:?}");
+    };
+    let text = source.to_string();
+    assert!(text.contains("legacy git worktree"), "{text}");
+    assert!(text.contains("/home/agent/mxv/inbox-ingest/app"), "{text}");
+    assert!(text.contains("git worktree remove"), "{text}");
+    assert!(text.contains("move this record file aside"), "{text}");
+    assert_eq!(fs::read(&path).unwrap(), before);
 }
 
 #[test]
-fn a_record_of_worktrees_written_again_gains_a_stable_id_and_version_three_and_keeps_no_kind() {
+fn a_legacy_worktree_record_with_explicit_kind_is_refused_with_recovery_and_touches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().to_path_buf());
-    write(dir.path().join("inbox-ingest.json"), WORKTREE_RECORD);
-    let mut found = store
-        .read(&"inbox-ingest".parse().unwrap())
-        .unwrap()
-        .unwrap();
-    found.ports.insert("api".to_owned(), 41001);
-    store.update(&mut found).unwrap();
-    let text = fs::read_to_string(dir.path().join("inbox-ingest.json")).unwrap();
-    // An older mxv refuses a record of version 3, so it never rewrites the
-    // record without the id.
-    assert!(text.contains("\"version\": 3"), "{text}");
-    assert!(text.contains("\"id\": "), "{text}");
-    assert!(!text.contains("kind"), "{text}");
-    assert!(!text.contains("mirror"), "{text}");
+    let path = dir.path().join("inbox-ingest.json");
+    let explicit = WORKTREE_RECORD.replace(
+        "\"version\": 1,",
+        "\"version\": 3,\n  \"kind\": \"worktree\",",
+    );
+    write(&path, &explicit);
+    let before = fs::read(&path).unwrap();
+    let error = store.read(&"inbox-ingest".parse().unwrap()).unwrap_err();
+    let Error::CorruptRecord { source, .. } = &error else {
+        panic!("expected CorruptRecord, got {error:?}");
+    };
+    let text = source.to_string();
+    assert!(text.contains("legacy git worktree"), "{text}");
+    assert!(text.contains("/home/agent/mxv/inbox-ingest/app"), "{text}");
+    assert_eq!(fs::read(&path).unwrap(), before);
 }
 
 #[test]
@@ -209,7 +204,6 @@ fn a_record_of_clones_of_version_two_without_a_stable_id_still_reads() {
     write(dir.path().join("app.json"), &record);
     let found = store.read(&"app".parse().unwrap()).unwrap().unwrap();
     assert_eq!(found.version, 2);
-    assert_eq!(found.kind, WorkspaceKind::Clone);
     assert_eq!(found.id, None);
 }
 
@@ -308,7 +302,13 @@ fn a_record_without_a_stable_id_reads_with_none_and_its_first_write_gives_it_one
  {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().to_path_buf());
-    write(dir.path().join("inbox-ingest.json"), WORKTREE_RECORD);
+    let clone_v2 = WORKTREE_RECORD
+        .replace("\"version\": 1,", "\"version\": 2,\n  \"kind\": \"clone\",")
+        .replace(
+            "\"commit\": \"0123456789abcdef0123456789abcdef01234567\"",
+            "\"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n      \"mirror\": \"/home/agent/mirrors/app.git\"",
+        );
+    write(dir.path().join("inbox-ingest.json"), clone_v2);
     let name = "inbox-ingest".parse().unwrap();
     let mut found = store.read(&name).unwrap().unwrap();
     assert_eq!(found.id, None);
@@ -601,20 +601,10 @@ fn a_clone_record_without_a_state_that_one_checkout_without_a_commit_leaves_read
 }
 
 #[test]
-fn a_worktree_record_without_a_state_reads_as_live() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path().to_path_buf());
-    let mut workspace = of_worktrees(workspace("app"));
-    written_without_state(&store, &mut workspace);
-    let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.state(), WorkspaceState::Live);
-}
-
-#[test]
 fn a_written_record_reads_back_the_same_at_the_same_version() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().to_path_buf());
-    for mut workspace in [workspace("app"), made("web"), of_worktrees(made("api"))] {
+    for mut workspace in [workspace("app"), made("web")] {
         store.create(&mut workspace).unwrap();
         let read = store.read(&workspace.name).unwrap().unwrap();
         assert_eq!(read, workspace);
@@ -970,171 +960,9 @@ fn a_clone_record_whose_checkout_names_its_mirror_reads_and_writes_back_the_same
     let mut workspace = made("app");
     let text = written_with_mirror(&store, &mut workspace, Some(MIRROR));
     let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.checkouts[0].mirror(), Some(Path::new(MIRROR)));
+    assert_eq!(read.checkouts[0].mirror(), Path::new(MIRROR));
     let again = format!("{}\n", serde_json::to_string_pretty(&read).unwrap());
     assert_eq!(again, text);
-}
-
-#[test]
-fn a_worktree_record_whose_checkout_names_a_mirror_is_corrupt() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path().to_path_buf());
-    let mut workspace = of_worktrees(made("app"));
-    written_with_mirror(&store, &mut workspace, Some(MIRROR));
-    let error = store.read(&workspace.name).unwrap_err();
-    assert!(matches!(error, Error::CorruptRecord { .. }), "{error:?}");
-}
-
-#[test]
-fn a_worktree_record_whose_checkout_names_no_mirror_reads_and_writes_back_the_same_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path().to_path_buf());
-    let mut workspace = of_worktrees(made("app"));
-    let text = written_with_mirror(&store, &mut workspace, None);
-    let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.checkouts[0].mirror(), None);
-    let again = format!("{}\n", serde_json::to_string_pretty(&read).unwrap());
-    assert_eq!(again, text);
-}
-
-/// Returns the records of `name` whose checkout matches their kind: a
-/// workspace of clones whose checkout names its mirror, and a workspace of
-/// worktrees whose checkout names none.
-fn matching_kinds(name: &str) -> [Workspace; 2] {
-    [made(name), of_worktrees(made(name))]
-}
-
-/// Gives the checkout of `workspace` the other way of being made, so it no
-/// longer matches the workspace's kind: a checkout of a workspace of
-/// clones loses its mirror, and a checkout of a workspace of worktrees
-/// gains one.
-fn mismatch(workspace: &mut Workspace) {
-    for checkout in &mut workspace.checkouts {
-        checkout.made = match workspace.kind {
-            WorkspaceKind::Clone => Made::Worktree,
-            WorkspaceKind::Worktree => unmade_clone(),
-        };
-    }
-}
-
-/// Asserts that `refused` is the refusal of the checkout `app` of the
-/// workspace `app`.
-fn assert_mismatched<T: std::fmt::Debug>(refused: &Result<T, Error>) {
-    assert!(
-        matches!(
-            refused,
-            Err(Error::MismatchedCheckout { name, folder })
-                if name.as_str() == "app" && folder == "app"
-        ),
-        "{refused:?}"
-    );
-}
-
-#[test]
-fn a_store_refuses_to_create_a_record_whose_checkout_does_not_match_its_kind() {
-    for mut workspace in matching_kinds("app") {
-        mismatch(&mut workspace);
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("workspaces"));
-        let mut held = workspace.clone();
-        let refused = store.create(&mut held);
-        assert_mismatched(&refused);
-        assert_eq!(held, workspace);
-        assert_eq!(held.id, None);
-        assert!(!store.dir().exists(), "{:?}", store.dir());
-    }
-}
-
-#[test]
-fn a_store_creates_a_record_whose_checkout_matches_its_kind() {
-    for workspace in matching_kinds("app") {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("workspaces"));
-        let mut held = workspace.clone();
-        assert_eq!(store.create(&mut held).unwrap(), Created::Written);
-        assert!(held.id.is_some());
-        assert_eq!(store.read(&held.name).unwrap(), Some(held));
-    }
-}
-
-#[test]
-fn a_store_refuses_to_update_a_record_whose_checkout_does_not_match_its_kind() {
-    for mut workspace in matching_kinds("app") {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().to_path_buf());
-        store.create(&mut workspace).unwrap();
-        let before = fs::read(store.path(&workspace.name)).unwrap();
-        let mut held = workspace.clone();
-        mismatch(&mut held);
-        held.id = None;
-        held.pinned = true;
-        let unchanged = held.clone();
-        let refused = store.update(&mut held);
-        assert_mismatched(&refused);
-        assert_eq!(held, unchanged);
-        assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-    }
-}
-
-#[test]
-fn a_store_updates_a_record_whose_checkout_matches_its_kind() {
-    for mut workspace in matching_kinds("app") {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().to_path_buf());
-        store.create(&mut workspace).unwrap();
-        workspace.pinned = true;
-        store.update(&mut workspace).unwrap();
-        assert_eq!(store.read(&workspace.name).unwrap(), Some(workspace));
-    }
-}
-
-#[test]
-fn a_store_refuses_to_advance_a_record_whose_checkout_does_not_match_its_kind() {
-    for mut workspace in matching_kinds("app") {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().to_path_buf());
-        store.create(&mut workspace).unwrap();
-        let before = fs::read(store.path(&workspace.name)).unwrap();
-        mismatch(&mut workspace);
-        let unchanged = workspace.clone();
-        let refused = store.advance(&mut workspace, WorkspaceState::Live);
-        assert_mismatched(&refused);
-        assert_eq!(workspace, unchanged);
-        assert_eq!(workspace.state(), WorkspaceState::Creating);
-        assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-    }
-}
-
-#[test]
-fn a_store_advances_a_record_whose_checkout_matches_its_kind() {
-    for mut workspace in matching_kinds("app") {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().to_path_buf());
-        store.create(&mut workspace).unwrap();
-        store.advance(&mut workspace, WorkspaceState::Live).unwrap();
-        assert_eq!(store.read(&workspace.name).unwrap(), Some(workspace));
-    }
-}
-
-#[test]
-fn a_store_refuses_to_repoint_a_record_whose_checkout_does_not_match_its_kind() {
-    for workspace in matching_kinds("app") {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("workspaces"));
-        let mut held = workspace;
-        store.create(&mut held).unwrap();
-        store.advance(&mut held, WorkspaceState::Live).unwrap();
-        let retiring = WorkspaceState::retiring(archive_id('a'));
-        store.advance(&mut held, retiring.clone()).unwrap();
-        let before = fs::read(store.path(&held.name)).unwrap();
-        mismatch(&mut held);
-        let unchanged = held.clone();
-        let refused = store.repoint(&mut held, &archive_id('c'));
-        assert_mismatched(&refused);
-        assert_eq!(held, unchanged);
-        assert_eq!(held.state(), retiring);
-        assert_eq!(fs::read(store.path(&held.name)).unwrap(), before);
-    }
 }
 
 #[test]

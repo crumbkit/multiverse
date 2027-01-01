@@ -19,10 +19,8 @@ use super::hidden_work_tests::{
 use crate::backend::{Backend as _, Unread};
 use crate::disposable::PathGlob;
 use crate::git::{Git, with_env};
-use crate::record::WorkspaceKind;
-use crate::store::Store;
 use crate::testing::{git, named_pipe, open_pull_request, push_branch, silent_monitor, write};
-use crate::workspaces::{Allow, Mode, RemovalPlan, Workspaces};
+use crate::workspaces::{Allow, Mode, RemovalPlan};
 
 /// Commits on the branch `draft` of the repository at `dir`, and checks out
 /// again what was checked out before.
@@ -532,35 +530,6 @@ fn a_pull_request_that_a_submodule_fetched_under_its_own_name_adds_no_commit() {
             removed_plan_is_ready(&setup);
         }
     }
-}
-
-#[test]
-fn a_commit_in_a_submodule_of_a_worktree_needs_leave_of_its_own() {
-    let mut setup = with_library().0;
-    // Without mirrors, a new workspace is a worktree.
-    let state = setup.fixture.dir.path().canonicalize().unwrap();
-    setup.workspaces = Workspaces::new(Store::new(state.join("records")), Git);
-    let name = "in-a-worktree";
-    let workspace = created(&setup, name);
-    assert_eq!(workspace.kind, WorkspaceKind::Worktree);
-    let checkout = workspace.checkouts[0].path.clone();
-    let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
-    let update = ["update", "--init", "--recursive"];
-    git(&checkout, &[&local[..], &update].concat());
-    assert!(matches!(plan(&setup, name, NOTHING), RemovalPlan::Ready(_)));
-    commit_on_draft(&checkout.join("library"));
-    for allow in [NOTHING, FORCE] {
-        let refused = plan(&setup, name, allow);
-        let RemovalPlan::Unpushed { commits, held, .. } = refused else {
-            panic!("{refused:?}");
-        };
-        assert_eq!(commits, 1);
-        let holder = " in refs/heads/draft of the submodule library";
-        assert!(texts(&held)[0].ends_with(holder), "{held:?}");
-    }
-    let removal = removed(&setup, name, EVERYTHING);
-    assert_eq!(removal.checkouts[0].lost_commits(), 1);
-    assert!(!checkout.exists());
 }
 
 #[test]

@@ -4,7 +4,6 @@
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use super::make::Making;
 use super::repo::{Found, Placed, folder_name, folder_taken};
 use super::together::together;
 use super::undo::MadeSoFar;
@@ -13,7 +12,7 @@ use crate::backend::Backend;
 use crate::error::Error;
 use crate::manifest::{MANIFEST_FILE, ManifestCopy};
 use crate::name::WorkspaceName;
-use crate::record::{self, Checkout, Workspace};
+use crate::record::Workspace;
 use crate::store::Created;
 
 impl<B: Backend> Workspaces<B> {
@@ -21,16 +20,13 @@ impl<B: Backend> Workspaces<B> {
     /// one checkout of the repository at `repository`, on a new branch
     /// `name` from the freshly fetched default branch of `origin`.
     ///
-    /// With [`Workspaces::with_mirrors`], the checkout is a clone. `create`
-    /// takes the lock of the origin's mirror, makes the mirror when it does
-    /// not exist, fetches it from the origin, and clones it with
-    /// `--shared`, all under the lock, and then sets the clone's `origin`
-    /// to the origin itself and checks out the branch. The default branch
-    /// is the one that the person's repository names as `origin/HEAD`, and
-    /// the person's repository is only read. Without mirrors, the checkout
-    /// is a git worktree of the person's repository, as mxv made them
-    /// before clones. [`Workspaces::create_repos`] says how several
-    /// repositories are fetched.
+    /// Each checkout is a clone. `create` takes the lock of the origin's
+    /// mirror, makes the mirror when it does not exist, fetches it from the
+    /// origin, and clones it with `--shared`, all under the lock, and then
+    /// sets the clone's `origin` to the origin itself and checks out the
+    /// branch. The default branch is the one that the person's repository
+    /// names as `origin/HEAD`, and the person's repository is only read.
+    /// [`Workspaces::create_repos`] says how several repositories are fetched.
     ///
     /// It writes the record before it makes the checkout, so a run that
     /// stops partway leaves a record that [`Workspaces::remove`] can clean
@@ -166,52 +162,7 @@ impl<B: Backend> Workspaces<B> {
                 });
             }
         }
-        if let Some(mirrors) = &self.mirrors {
-            return self.create_clone(root, name, &placed, mirrors, mode, manifest);
-        }
-        if let Some(refused) = self.start_without_mirrors(&placed)? {
-            return Ok(NewOutcome::StartRefused(refused));
-        }
-        let mut checkouts = Vec::new();
-        for Placed { found, folder, .. } in &placed {
-            // An origin is refused before this, because `found` reads one
-            // only with mirrors.
-            let Found::Repository(repository) = found else {
-                return Err(Error::RepositoryNotFound {
-                    path: found.shown(),
-                });
-            };
-            if mode == Mode::Change {
-                self.backend.fetch(&repository.root)?;
-            }
-            let base = self.source_base(&repository.root)?;
-            checkouts.push(Checkout::new(
-                folder.clone(),
-                &repository.root,
-                path.join(folder),
-                name.to_string(),
-                base,
-                record::Made::Worktree,
-            ));
-        }
-        let mut workspace = Workspace::new(name.clone(), path, checkouts).of_worktrees();
-        workspace.raise_version();
-        let mut workspace = match self.claim(workspace, mode)? {
-            ControlFlow::Continue(workspace) => workspace,
-            ControlFlow::Break(outcome) => return Ok(outcome),
-        };
-        let mut made = MadeSoFar::default();
-        match self.make(root, &mut workspace, manifest, &mut made) {
-            Ok(Making::Done) => Ok(NewOutcome::Created(workspace)),
-            Ok(Making::BranchTaken { repository, branch }) => {
-                self.undo(&workspace, &made);
-                Ok(NewOutcome::BranchTaken { repository, branch })
-            }
-            Err(error) => {
-                self.undo(&workspace, &made);
-                Err(error)
-            }
-        }
+        self.create_clone(root, name, &placed, &self.mirrors, mode, manifest)
     }
 
     /// Creates the workspace `name` of [`Workspaces::create_repos`] with a

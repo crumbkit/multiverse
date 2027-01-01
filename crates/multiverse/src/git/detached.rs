@@ -12,13 +12,12 @@ use std::time::Duration;
 
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope, Zeroizing};
 
-use super::origin_holds::OriginHolds;
 use super::unpushed::Upstream;
 use super::{
     Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, Reads, concealed, lines, unpushed,
 };
 use crate::backend::{
-    Concealed, FindsRewritten, HeldCommits, LocalNames, Repositories, RepositorySearch, Rewritten,
+    Concealed, FindsRewritten, HeldCommits, Repositories, RepositorySearch, Rewritten,
     SubmoduleWork,
 };
 use crate::clock::deadline_in;
@@ -28,19 +27,6 @@ use crate::process::ran_to_its_end;
 impl FindsRewritten for Git {
     fn rewritten(&self, dir: &Path, skip: &[String], scratch: &Path) -> Result<Rewritten, Error> {
         concealed::rewritten(dir, skip, scratch)
-    }
-
-    fn worktree_names(&self, dir: &Path) -> Result<LocalNames, Error> {
-        concealed::worktree_names(dir)
-    }
-
-    fn detached_commits(&self, dir: &Path) -> Result<Vec<String>, Error> {
-        let origin = OriginHolds::of(dir)?;
-        detached_commits(Reads::found_from(dir), Upstream::Origin(&origin))
-    }
-
-    fn head_reflog(&self, dir: &Path) -> Result<Vec<String>, Error> {
-        reflog(Reads::found_from(dir), &["HEAD".to_owned()])
     }
 
     fn apart_commits(&self, dir: &Path) -> Result<Concealed, Error> {

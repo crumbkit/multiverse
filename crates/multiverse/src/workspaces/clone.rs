@@ -71,9 +71,7 @@ impl<B: Backend> Workspaces<B> {
         fetch: bool,
         clones: &mut usize,
     ) -> Result<(), Error> {
-        let Some(mirror) = checkout.mirror().map(Path::to_path_buf) else {
-            return Ok(());
-        };
+        let mirror = checkout.mirror.clone();
         let default = default_branch(&checkout.base);
         {
             let _lock = if fetch {
@@ -213,7 +211,6 @@ impl<B: Backend> Workspaces<B> {
             | Error::RecordMissing { .. }
             | Error::StateChanged { .. }
             | Error::TransitionRefused { .. }
-            | Error::MismatchedCheckout { .. }
             | Error::WrongLock { .. }
             | Error::ArchiveUnfinished { .. }
             | Error::NewerRecord { .. }

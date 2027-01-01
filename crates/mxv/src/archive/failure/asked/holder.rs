@@ -60,9 +60,8 @@ impl Asked<'_> {
             .iter()
             .flat_map(|archive| &archive.checkouts)
             .find(|checkout| checkout.folder == folder);
-        match checkout.map(|checkout| (&checkout.mirror, &checkout.source)) {
-            Some((Some(mirror), _)) => PinHolder::Mirror(mirror.clone()),
-            Some((None, source)) => PinHolder::Repository(source.clone()),
+        match checkout {
+            Some(checkout) => PinHolder::Mirror(checkout.mirror.clone()),
             None => PinHolder::Repository(PathBuf::new()),
         }
     }

@@ -66,29 +66,12 @@ pub(in crate::git) fn untracked_repositories(
 }
 
 /// Returns the git directory of the checkout of `search`, when the search counts
-/// the submodules that it keeps, or `None` otherwise, also when the repository
-/// of a worktree knows it no more and so keeps none for it.
+/// the submodules that it keeps, or `None` otherwise.
 fn own_git_dir(search: RepositorySearch<'_>) -> Result<Option<PathBuf>, Error> {
-    let repository = match search.submodules {
-        OwnSubmodules::Counted => return Ok(None),
-        OwnSubmodules::OfClone => return canonical(&search.checkout.join(".git")).map(Some),
-        OwnSubmodules::OfWorktreeOf(repository) => repository,
-    };
-    let checkout = canonical(search.checkout)?;
-    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    let common = Reads::found_from(repository).run_ok(&args, "rev-parse")?;
-    let worktrees = printed_path(&common).join("worktrees");
-    let unreadable = |source| Error::Inaccessible {
-        path: worktrees.clone(),
-        source,
-    };
-    for entry in store::read_dir(&worktrees).map_err(unreadable)? {
-        let dir = entry.map_err(unreadable)?.path();
-        if folder_of_worktree(&dir).is_some_and(|folder| folder == checkout) {
-            return Ok(Some(dir));
-        }
+    match search.submodules {
+        OwnSubmodules::Counted => Ok(None),
+        OwnSubmodules::OfClone => canonical(&search.checkout.join(".git")).map(Some),
     }
-    Ok(None)
 }
 
 /// Returns the folder, without symbolic links, of the linked worktree whose git

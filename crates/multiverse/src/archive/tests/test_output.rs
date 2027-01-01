@@ -96,21 +96,10 @@ fn kept(archive: &Archive) -> Vec<String> {
 
 #[test]
 fn an_archive_of_a_clone_that_deletes_test_output_deletes_each_name() {
-    each_name_is_deleted(Kind::Clone);
-}
-
-#[test]
-fn an_archive_of_a_worktree_that_deletes_test_output_deletes_each_name() {
-    each_name_is_deleted(Kind::Worktree);
-}
-
-/// Checks that an archive of a workspace of the kind `made` deletes each name
-/// of test output, declared or not, and that a restore leaves it out.
-fn each_name_is_deleted(made: Kind) {
     for name in TEST_OUTPUT {
         for declared in [false, true] {
-            let what = format!("{made:?} {name}, declared: {declared}");
-            let setup = setup(made);
+            let what = format!("{name}, declared: {declared}");
+            let setup = setup();
             setup.create();
             let glob = format!("{name}/");
             let globs: &[&str] = if declared { &[&glob] } else { &[] };
@@ -131,7 +120,7 @@ fn each_name_is_deleted(made: Kind) {
 
 #[test]
 fn the_default_options_keep_undeclared_test_output_and_delete_what_is_declared() {
-    let undeclared = setup(Kind::Clone);
+    let undeclared = setup();
     undeclared.create();
     undeclared.ignoring("test-results/\n", &[]);
     undeclared.put("test-results/trace.zip", "token");
@@ -144,7 +133,7 @@ fn the_default_options_keep_undeclared_test_output_and_delete_what_is_declared()
         Some("token")
     );
 
-    let declared = setup(Kind::Clone);
+    let declared = setup();
     declared.create();
     declared.ignoring("test-results/\ndata/\n", &["test-results/", "data/"]);
     declared.put("test-results/trace.zip", "token");
@@ -163,7 +152,7 @@ fn the_default_options_keep_undeclared_test_output_and_delete_what_is_declared()
 
 #[test]
 fn a_test_folder_that_git_does_not_ignore_comes_back_as_untracked_work() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.put("test-results/trace.zip", "mine");
     assert!(setup.deleted_with(yes()).is_empty());
@@ -176,7 +165,7 @@ fn a_test_folder_that_git_does_not_ignore_comes_back_as_untracked_work() {
 
 #[test]
 fn a_test_folder_that_holds_a_tracked_file_keeps_its_ignored_files() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.put("test-results/baseline.txt", "tracked");
     git(&setup.checkout(), &["add", "test-results/baseline.txt"]);
@@ -202,7 +191,7 @@ fn a_test_folder_that_holds_a_tracked_file_keeps_its_ignored_files() {
 
 #[test]
 fn a_test_folder_whose_files_alone_are_ignored_is_kept() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignoring("*.zip\n", &[]);
     setup.put("test-results/trace.zip", "mine");
@@ -221,7 +210,7 @@ fn a_test_folder_whose_files_alone_are_ignored_is_kept() {
 #[test]
 fn a_test_folder_that_holds_a_repository_refuses_and_stays() {
     for bare in [false, true] {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         setup.ignoring("test-results/\n", &["test-results/"]);
         let nested = setup.checkout().join("test-results/deep/repo");
@@ -252,7 +241,7 @@ fn a_link_named_like_a_test_folder_comes_back_and_its_target_stays_whole() {
     // The rule without `/` ignores the link, and the one with `/` matches
     // only a directory, so git reports the link as untracked.
     for rule in ["test-results\n", "test-results/\n"] {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         setup.ignoring(rule, &["test-results/"]);
         let target = setup.base.join("elsewhere");
@@ -277,7 +266,7 @@ fn a_link_named_like_a_test_folder_comes_back_and_its_target_stays_whole() {
 
 #[test]
 fn a_link_inside_a_deleted_test_folder_goes_and_its_target_stays_whole() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignoring("test-results/\n", &[]);
     let target = setup.base.join("elsewhere");
@@ -291,36 +280,34 @@ fn a_link_inside_a_deleted_test_folder_goes_and_its_target_stays_whole() {
 
 #[test]
 fn an_option_to_keep_declared_paths_keeps_them_and_restore_writes_them_back() {
-    for made in [Kind::Clone, Kind::Worktree] {
-        let setup = setup(made);
-        setup.create();
-        write(setup.checkout().join(".gitignore"), "data/\ntarget/\n");
-        write(
-            setup.checkout().join("mxv.toml"),
-            "disposable = [\"data/\"]\n",
-        );
-        git(&setup.checkout(), &["add", ".gitignore", "mxv.toml"]);
-        git(&setup.checkout(), &["commit", "--quiet", "-m", "Manifest"]);
-        setup.put("data/pg.db", "rows");
-        setup.put("data/deep/wal", "log");
-        setup.put("target/debug/app", "built");
-        let plan = setup.plan(yes());
-        assert!(plan.removal.manifest.is_empty());
-        assert!(plan.uncommitted[0].changes.is_empty(), "{made:?}");
-        assert_eq!(setup.deleted_with(yes()), ["target/"], "{made:?}");
-        assert_eq!(
-            kept(&setup.record().unwrap()),
-            ["app/data/deep/wal", "app/data/pg.db"]
-        );
-        setup.restore();
-        assert_eq!(setup.text("data/pg.db").as_deref(), Some("rows"));
-        assert_eq!(setup.text("data/deep/wal").as_deref(), Some("log"));
-    }
+    let setup = setup();
+    setup.create();
+    write(setup.checkout().join(".gitignore"), "data/\ntarget/\n");
+    write(
+        setup.checkout().join("mxv.toml"),
+        "disposable = [\"data/\"]\n",
+    );
+    git(&setup.checkout(), &["add", ".gitignore", "mxv.toml"]);
+    git(&setup.checkout(), &["commit", "--quiet", "-m", "Manifest"]);
+    setup.put("data/pg.db", "rows");
+    setup.put("data/deep/wal", "log");
+    setup.put("target/debug/app", "built");
+    let plan = setup.plan(yes());
+    assert!(plan.removal.manifest.is_empty());
+    assert!(plan.uncommitted[0].changes.is_empty());
+    assert_eq!(setup.deleted_with(yes()), ["target/"]);
+    assert_eq!(
+        kept(&setup.record().unwrap()),
+        ["app/data/deep/wal", "app/data/pg.db"]
+    );
+    setup.restore();
+    assert_eq!(setup.text("data/pg.db").as_deref(), Some("rows"));
+    assert_eq!(setup.text("data/deep/wal").as_deref(), Some("log"));
 }
 
 #[test]
 fn a_kept_declared_path_meets_the_limits_of_every_ignored_file() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignoring("data/\ntest-results/\n", &["data/", "test-results/"]);
     setup.put("test-results/video.webm", "far over the limit");
@@ -349,7 +336,7 @@ fn a_kept_declared_path_meets_the_limits_of_every_ignored_file() {
 #[test]
 fn a_deleted_test_folder_is_neither_uncommitted_work_nor_lost() {
     for (declared, force) in [(false, false), (false, true), (true, false), (true, true)] {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         let globs: &[&str] = if declared { &["test-results/"] } else { &[] };
         setup.ignoring("test-results/\n", globs);
@@ -373,7 +360,7 @@ fn a_deleted_test_folder_is_neither_uncommitted_work_nor_lost() {
 
 #[test]
 fn a_test_folder_made_while_the_question_waits_is_kept() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignoring("test-results/\n", &[]);
     let confirmed = setup.plan(ArchiveOptions::default());
@@ -396,7 +383,7 @@ fn a_test_folder_made_while_the_question_waits_is_kept() {
 
 #[test]
 fn a_folder_that_a_manifest_declares_while_the_question_waits_is_not_deleted() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignoring("data/\n", &[]);
     setup.put("data/pg.db", "rows");
@@ -413,7 +400,7 @@ fn a_folder_that_a_manifest_declares_while_the_question_waits_is_not_deleted() {
 #[test]
 fn a_file_written_into_a_kept_path_during_the_archive_refuses_and_loses_nothing() {
     for step in ["state", "ignored", "before-move:app"] {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         setup.ignoring("data/\n", &["data/"]);
         setup.put("data/pg.db", "rows");
@@ -438,7 +425,7 @@ fn a_file_written_into_a_kept_path_during_the_archive_refuses_and_loses_nothing(
 
 #[test]
 fn a_file_written_into_a_deleted_test_folder_during_the_archive_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignoring("test-results/\n", &[]);
     setup.put("test-results/trace.zip", "token");
@@ -472,7 +459,7 @@ fn an_archive_with_a_kept_path_and_test_output_killed_after_the_move_finishes_on
 /// each of `steps`, and checks that the same archive then finishes.
 fn killed_archives_finish_on_a_rerun(steps: &[&'static str]) {
     for &step in steps {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         setup.create();
         setup.ignoring("data/\ntest-results/\n", &["data/", "test-results/"]);
         setup.put("data/pg.db", "rows");
@@ -519,7 +506,7 @@ fn killed_archives_finish_on_a_rerun(steps: &[&'static str]) {
 
 #[test]
 fn a_record_over_the_limit_names_the_directory_with_the_most_files() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignoring("deps/\n.env\n", &[]);
     setup.put(".env", "KEY=1\n");
@@ -537,7 +524,7 @@ fn a_record_over_the_limit_names_the_directory_with_the_most_files() {
 
 #[test]
 fn a_record_over_the_limit_from_the_workspaces_own_directory_names_the_directory_there() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     fs::create_dir_all(setup.root.join("triage/many/deep")).unwrap();
     for index in 0..12_000 {
@@ -557,17 +544,10 @@ fn a_record_over_the_limit_from_the_workspaces_own_directory_names_the_directory
 
 /// Returns `text`, the `AGENTS.md` that this release writes for `triage`, as
 /// releases up to 0.18.0 wrote it: `mxv remove` was its only way to finish.
-pub(super) fn with_remove_alone(text: &str, kind: Kind) -> String {
+pub(super) fn with_remove_alone(text: &str) -> String {
     let start = text.find("- `mxv archive -w triage --yes`").unwrap();
     let end = text.find("- Run a build or test suite").unwrap();
-    let refuses = match kind {
-        Kind::Worktree => {
-            "It refuses while a checkout has uncommitted\n  changes, untracked files, ignored files such as `.env`, or commits\n  that no branch holds. `--force` discards the files and keeps unmerged\n  branches; `--delete-unmerged` deletes unmerged commits."
-        }
-        Kind::Clone => {
-            "It refuses while a checkout has uncommitted\n  changes, untracked files, ignored files such as `.env`, stashes, or\n  commits that `origin` does not hold. `--force` discards the files and\n  stashes; `--delete-unmerged` deletes unpushed commits."
-        }
-    };
+    let refuses = "It refuses while a checkout has uncommitted\n  changes, untracked files, ignored files such as `.env`, stashes, or\n  commits that `origin` does not hold. `--force` discards the files and\n  stashes; `--delete-unmerged` deletes unpushed commits.";
     format!(
         "{}- `mxv remove triage` removes the checkouts, their branches when they are\n  merged, and the record. {refuses}\n{}",
         &text[..start],
@@ -577,39 +557,37 @@ pub(super) fn with_remove_alone(text: &str, kind: Kind) -> String {
 
 #[test]
 fn an_agents_file_that_named_remove_alone_is_mxvs_own() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        // Releases up to 0.17.0 also wrote another `mxv cd` command, which
-        // 0.18.0 replaced.
-        for first_cd in [false, true] {
-            let setup = setup(kind);
-            setup.create();
-            let agents = setup.root.join("triage/AGENTS.md");
-            let now = fs::read_to_string(&agents).unwrap();
-            assert!(now.contains("`mxv archive -w triage --yes`"), "{now}");
-            let mut old = with_remove_alone(&now, kind);
-            if first_cd {
-                old = old.replace(
-                    "`mxv cd triage && cd \"$(mxv cd triage)\"`",
-                    "`cd \"$(mxv cd triage)\"`",
-                );
-            }
-            assert_ne!(old, now);
-            write(&agents, &old);
-            let archive = setup.archive();
-            assert!(archive.root.is_empty(), "{:?}", archive.root);
-            setup.restore();
-            assert_eq!(fs::read_to_string(&agents).unwrap(), now);
+    // Releases up to 0.17.0 also wrote another `mxv cd` command, which
+    // 0.18.0 replaced.
+    for first_cd in [false, true] {
+        let setup = setup();
+        setup.create();
+        let agents = setup.root.join("triage/AGENTS.md");
+        let now = fs::read_to_string(&agents).unwrap();
+        assert!(now.contains("`mxv archive -w triage --yes`"), "{now}");
+        let mut old = with_remove_alone(&now);
+        if first_cd {
+            old = old.replace(
+                "`mxv cd triage && cd \"$(mxv cd triage)\"`",
+                "`cd \"$(mxv cd triage)\"`",
+            );
         }
+        assert_ne!(old, now);
+        write(&agents, &old);
+        let archive = setup.archive();
+        assert!(archive.root.is_empty(), "{:?}", archive.root);
+        setup.restore();
+        assert_eq!(fs::read_to_string(&agents).unwrap(), now);
     }
 }
 
 #[test]
 fn an_edit_of_an_agents_file_that_named_remove_alone_is_the_persons() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let agents = setup.root.join("triage/AGENTS.md");
     let now = fs::read_to_string(&agents).unwrap();
-    let text = with_remove_alone(&now, Kind::Clone) + "\nMY NOTES\n";
+    let text = with_remove_alone(&now) + "\nMY NOTES\n";
     write(&agents, &text);
     let archive = setup.archive();
     assert!(archive.root.iter().any(|entry| entry.path == "AGENTS.md"));

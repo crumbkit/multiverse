@@ -25,7 +25,7 @@ mod terminal;
 
 use std::fs;
 
-use crate::driver::{Kind, Setup, for_a_person, line, lines, repair, run_git, write};
+use crate::driver::{Setup, for_a_person, line, lines, repair, run_git, write};
 use crate::support::git;
 
 const REMOVE: &[&str] = &["remove", "triage", "--yes"];
@@ -109,92 +109,6 @@ fn a_stash_is_applied_with_the_command_that_the_step_names() {
     let notes = setup.moved(&setup.checkout().join("notes.md"));
     setup.follow(&steps[1], REMOVE);
     assert_eq!(fs::read_to_string(notes).unwrap(), "mine\n");
-}
-
-#[test]
-fn commits_on_a_detached_head_get_a_branch_while_the_checkout_is_there() {
-    let setup = Setup::of(Kind::Worktree);
-    git(&setup.checkout(), &["switch", "--quiet", "--detach"]);
-    let commit = setup.commit();
-
-    let steps = setup.refused(REMOVE, "mxv::checkout::unreachable_commits");
-
-    loses(&steps[1], "mxv remove triage --delete-unmerged", COMMITS);
-    run_git(&steps[0], "kept");
-    setup.follow(&steps[0], REMOVE);
-    let kept = git(&setup.source(), &["rev-parse", "kept"]);
-    assert_eq!(kept.trim(), commit);
-}
-
-#[test]
-fn commits_on_a_detached_head_of_a_checkout_that_is_gone_wait_for_its_directory() {
-    let setup = Setup::of(Kind::Worktree);
-    git(&setup.checkout(), &["switch", "--quiet", "--detach"]);
-    let commit = setup.commit();
-    let moved = setup.moved(&setup.checkout());
-
-    let steps = setup.refused(REMOVE, "mxv::checkout::unreachable_commits");
-
-    assert!(!repair(&steps[0]).contains('`'), "{steps:?}");
-    fs::rename(moved, setup.checkout()).unwrap();
-    let (_, next) = setup.take(&steps[0], REMOVE, &[]);
-    let steps = crate::driver::steps(&next);
-    run_git(&steps[0], "kept");
-    setup.follow(&steps[0], REMOVE);
-    let kept = git(&setup.source(), &["rev-parse", "kept"]);
-    assert_eq!(kept.trim(), commit);
-}
-
-#[test]
-fn a_locked_checkout_is_unlocked_only_while_its_directory_is_there() {
-    let setup = Setup::of(Kind::Worktree);
-    let checkout = setup.checkout();
-    git(
-        &setup.source(),
-        &["worktree", "lock", checkout.to_str().unwrap()],
-    );
-    let moved = setup.moved(&checkout);
-
-    let away = setup.refused(REMOVE, "mxv::checkout::locked");
-
-    assert_eq!(lines(&away), ["retry"]);
-    assert!(!repair(&away[0]).contains('`'), "{away:?}");
-    fs::rename(moved, &checkout).unwrap();
-    let steps = setup.refused(REMOVE, "mxv::checkout::locked");
-    assert_eq!(lines(&steps), ["retry"]);
-    run_git(&steps[0], "");
-    setup.follow(&steps[0], REMOVE);
-}
-
-#[test]
-fn a_caller_with_a_flag_that_loses_work_gets_a_dry_run_and_leaves_the_removal_to_a_person() {
-    let setup = Setup::of(Kind::Worktree);
-    git(&setup.checkout(), &["switch", "--quiet", "--detach"]);
-    setup.commit();
-    let forced = &["remove", "triage", "--force", "--yes"];
-
-    let steps = setup.refused(forced, "mxv::checkout::unreachable_commits");
-
-    assert_eq!(
-        lines(&steps),
-        [
-            "mxv remove triage --force --dry-run",
-            "mxv remove triage --force",
-            "mxv remove triage --force --delete-unmerged",
-        ]
-    );
-    loses(&steps[1], "mxv remove triage --force", FILES);
-    loses(
-        &steps[2],
-        "mxv remove triage --force --delete-unmerged",
-        COMMITS,
-    );
-    run_git(&steps[0], "kept");
-    let (exit, document) = setup.take(&steps[0], forced, &[]);
-    assert_eq!(exit, 0, "{document}");
-    assert!(setup.workspace().exists());
-    setup.follow(&steps[1], forced);
-    assert!(!setup.workspace().exists());
 }
 
 /// Commits a `.gitignore` that ignores `.env`, pushes it and writes `.env`.
@@ -296,19 +210,6 @@ fn a_removal_names_the_declared_browser_test_output_that_the_offered_archive_del
     let notes = fs::read_to_string(checkout.join("notes.md")).unwrap();
     assert_eq!(notes, "mine\n");
     assert!(!checkout.join("test-results").exists());
-}
-
-#[test]
-fn the_archive_step_keeps_the_work_of_a_worktree() {
-    let setup = Setup::of(Kind::Worktree);
-    write(&setup.checkout().join("notes.md"), "mine\n");
-    let before = held(&setup);
-    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
-    assert_eq!(line(&steps[0]), ARCHIVE);
-    let (exit, document) = setup.run(&["archive", "--workspace", "triage"]);
-    assert_eq!(exit, 0, "{document}");
-    setup.done(&["restore", "triage", "--yes"]);
-    assert_eq!(held(&setup), before);
 }
 
 #[test]
@@ -507,23 +408,6 @@ fn an_archive_that_named_no_workspace_gives_a_person_the_name_of_the_one_it_was_
     let (exit, document) = setup.take(&steps[1], caller, &[]);
     assert_eq!(exit, 0, "{document}");
     assert!(!setup.workspace().exists());
-}
-
-#[test]
-fn a_restore_of_a_worktree_waits_for_its_repository_and_names_no_flag_that_it_lacks() {
-    let setup = Setup::of(Kind::Worktree);
-    setup.done(&["archive", "-w", "triage", "--yes"]);
-    let restore = &["restore", "triage", "--yes"];
-    let moved = setup.moved(&setup.source());
-
-    let steps = setup.refused(restore, "mxv::repository::not_found");
-
-    assert_eq!(lines(&steps), ["retry"]);
-    assert!(repair(&steps[0]).contains(setup.source().to_str().unwrap()));
-    assert!(!repair(&steps[0]).contains("--repo"), "{steps:?}");
-    fs::rename(moved, setup.source()).unwrap();
-    setup.follow(&steps[0], restore);
-    assert!(setup.checkout().is_dir());
 }
 
 #[test]

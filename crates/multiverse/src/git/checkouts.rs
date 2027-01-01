@@ -1,7 +1,6 @@
 //! The git commands that make, read and remove a checkout, and that find the
 //! repository whose files a directory holds.
 
-use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +9,7 @@ use super::{
     CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run, run_fed,
     run_ok, trimmed,
 };
-use crate::backend::{Changes, Head, Listed, Repository, SkipsSubmodules};
+use crate::backend::{Changes, Head, Repository, SkipsSubmodules};
 use crate::error::Error;
 use crate::mirror::redacted;
 
@@ -67,71 +66,6 @@ pub(super) fn repository(path: &Path) -> Result<Repository, Error> {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "repository".to_owned());
     Ok(Repository { root, name })
-}
-
-pub(super) fn add_checkout(
-    repository: &Path,
-    checkout: &Path,
-    branch: &str,
-) -> Result<String, Error> {
-    run_ok(
-        repository,
-        [
-            OsStr::new("worktree"),
-            OsStr::new("add"),
-            OsStr::new("--quiet"),
-            checkout.as_os_str(),
-            OsStr::new(branch),
-        ],
-        "worktree add",
-        CHECKOUT_DEADLINE,
-    )?;
-    let commit = run_ok(checkout, ["rev-parse", "HEAD"], "rev-parse", LOCAL_DEADLINE)?;
-    Ok(trimmed(&commit))
-}
-
-pub(super) fn listed_checkout(repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
-    let listed = run_ok(
-        repository,
-        ["worktree", "list", "--porcelain"],
-        "worktree list",
-        LOCAL_DEADLINE,
-    )?;
-    Ok(find_listed(&listed, checkout))
-}
-
-pub(super) fn checkouts_on(repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
-    let listed = run_ok(
-        repository,
-        ["worktree", "list", "--porcelain"],
-        "worktree list",
-        LOCAL_DEADLINE,
-    )?;
-    let on = format!("branch refs/heads/{branch}");
-    let holds = |block: &&str| {
-        block.lines().any(|line| line == on)
-            && !block.lines().any(|line| line.starts_with("prunable"))
-    };
-    Ok(listed
-        .split("\n\n")
-        .filter(holds)
-        .filter_map(|block| block.lines().next()?.strip_prefix("worktree "))
-        .map(PathBuf::from)
-        .collect())
-}
-
-pub(super) fn unlock_checkout(repository: &Path, checkout: &Path) -> Result<(), Error> {
-    run_ok(
-        repository,
-        [
-            OsStr::new("worktree"),
-            OsStr::new("unlock"),
-            checkout.as_os_str(),
-        ],
-        "worktree unlock",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
 }
 
 pub(super) fn head<'a>(at: impl Into<Place<'a>>) -> Result<Head, Error> {
@@ -215,29 +149,6 @@ pub(super) fn ignores(checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error>
     }
 }
 
-pub(super) fn remove_checkout(
-    repository: &Path,
-    checkout: &Path,
-    force: bool,
-) -> Result<(), Error> {
-    let mut args = vec![OsStr::new("worktree"), OsStr::new("remove")];
-    if force {
-        args.push(OsStr::new("--force"));
-    }
-    args.push(checkout.as_os_str());
-    run_ok(repository, args, "worktree remove", LOCAL_DEADLINE).map(drop)
-}
-
-pub(super) fn prune_checkouts(repository: &Path) -> Result<(), Error> {
-    run_ok(
-        repository,
-        ["worktree", "prune"],
-        "worktree prune",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
-}
-
 pub(super) fn superproject(repository: &Path) -> Result<Option<PathBuf>, Error> {
     let shown = run_ok(
         repository,
@@ -271,45 +182,4 @@ pub(super) fn switch_branch(checkout: &Path, branch: &str) -> Result<String, Err
     )?;
     let commit = run_ok(checkout, ["rev-parse", "HEAD"], "rev-parse", LOCAL_DEADLINE)?;
     Ok(trimmed(&commit))
-}
-
-/// Returns the entry for `checkout` in `listed`, the output of
-/// `git worktree list --porcelain`, which holds one block of lines for each
-/// checkout, separated by empty lines.
-fn find_listed(listed: &str, checkout: &Path) -> Option<Listed> {
-    let wanted = same_path(checkout);
-    listed.split("\n\n").find_map(|block| {
-        let mut lines = block.lines();
-        let path = lines.next()?.strip_prefix("worktree ")?;
-        if same_path(Path::new(path)) != wanted {
-            return None;
-        }
-        let mut entry = Listed::default();
-        for line in lines {
-            if let Some(head) = line.strip_prefix("HEAD ") {
-                entry.head = Some(head.to_owned());
-            } else if line == "detached" {
-                entry.detached = true;
-            } else if line == "locked" {
-                entry.locked = Some(String::new());
-            } else if let Some(reason) = line.strip_prefix("locked ") {
-                entry.locked = Some(reason.to_owned());
-            }
-        }
-        Some(entry)
-    })
-}
-
-/// Returns `path` with the symbolic links of its parent directories
-/// resolved, so a path that git prints and the path that a record holds
-/// compare equal on macOS, where `/var` leads to `/private/var`. The last
-/// component stays as it is, so a symbolic link in place of a checkout
-/// never compares equal to the checkout it leads to.
-fn same_path(path: &Path) -> PathBuf {
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => parent
-            .canonicalize()
-            .map_or_else(|_| path.to_path_buf(), |parent| parent.join(name)),
-        _ => path.to_path_buf(),
-    }
 }

@@ -68,50 +68,38 @@ fn named(state: &WorkspaceState) -> ArchiveId {
 
 #[test]
 fn an_archive_stopped_after_the_retiring_state_reuses_its_archive_id_when_it_runs_again() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        stopped_at(&setup, "state");
-        assert!(setup.record().is_none(), "{kind:?}");
-        let id = named(&workspace(&setup).state());
-        let plan = setup.plan(ArchiveOptions::default());
-        assert_eq!(plan.id, id, "{kind:?}");
-        let archive = resumed(&setup);
-        assert_eq!(archive.id, id, "{kind:?}");
-        assert_eq!(archive.state, ArchiveState::Retired, "{kind:?}");
-    }
+    let setup = setup();
+    setup.create();
+    stopped_at(&setup, "state");
+    assert!(setup.record().is_none());
+    let id = named(&workspace(&setup).state());
+    let plan = setup.plan(ArchiveOptions::default());
+    assert_eq!(plan.id, id);
+    let archive = resumed(&setup);
+    assert_eq!(archive.id, id);
+    assert_eq!(archive.state, ArchiveState::Retired);
 }
 
 #[test]
 fn an_archive_writes_the_retiring_state_before_its_record_and_retired_before_the_deletion() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        stopped_at(&setup, "record");
-        let archive = setup.record().unwrap();
-        assert_eq!(archive.state, ArchiveState::Retiring, "{kind:?}");
-        assert_eq!(archive.version, ARCHIVE_VERSION, "{kind:?}");
-        assert_eq!(
-            workspace(&setup).state(),
-            WorkspaceState::retiring(archive.id.clone()),
-            "{kind:?}"
-        );
-        let setup = setup_stopped(kind, "retired");
-        assert_eq!(
-            setup.record().unwrap().state,
-            ArchiveState::Retired,
-            "{kind:?}"
-        );
-        assert!(
-            setup.workspaces.store.read(&name()).unwrap().is_some(),
-            "{kind:?}"
-        );
-    }
+    let setup = setup();
+    setup.create();
+    stopped_at(&setup, "record");
+    let archive = setup.record().unwrap();
+    assert_eq!(archive.state, ArchiveState::Retiring);
+    assert_eq!(archive.version, ARCHIVE_VERSION);
+    assert_eq!(
+        workspace(&setup).state(),
+        WorkspaceState::retiring(archive.id.clone()),
+    );
+    let setup = setup_stopped("retired");
+    assert_eq!(setup.record().unwrap().state, ArchiveState::Retired);
+    assert!(setup.workspaces.store.read(&name()).unwrap().is_some());
 }
 
 /// Returns a setup whose archive stopped at `step`.
-fn setup_stopped(kind: Kind, step: &'static str) -> Setup {
-    let setup = setup(kind);
+fn setup_stopped(step: &'static str) -> Setup {
+    let setup = setup();
     setup.create();
     stopped_at(&setup, step);
     setup
@@ -119,28 +107,26 @@ fn setup_stopped(kind: Kind, step: &'static str) -> Setup {
 
 #[test]
 fn a_resumed_retired_archive_is_never_written_retiring() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup_stopped(kind, "retired");
-        let archives = setup.archives.clone();
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let found = Rc::clone(&seen);
-        set_hook(move |step| {
-            if let Some(archive) = archives.read(&name()).unwrap() {
-                found.borrow_mut().push((step.to_owned(), archive.state));
-            }
-            Ok(())
-        });
-        let archive = resumed(&setup);
-        clear_hook();
-        assert_eq!(archive.state, ArchiveState::Retired, "{kind:?}");
-        let seen = seen.borrow();
-        assert!(!seen.is_empty(), "{kind:?}");
-        assert!(
-            seen.iter()
-                .all(|(_, state)| *state == ArchiveState::Retired),
-            "{kind:?}: {seen:?}"
-        );
-    }
+    let setup = setup_stopped("retired");
+    let archives = setup.archives.clone();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let found = Rc::clone(&seen);
+    set_hook(move |step| {
+        if let Some(archive) = archives.read(&name()).unwrap() {
+            found.borrow_mut().push((step.to_owned(), archive.state));
+        }
+        Ok(())
+    });
+    let archive = resumed(&setup);
+    clear_hook();
+    assert_eq!(archive.state, ArchiveState::Retired);
+    let seen = seen.borrow();
+    assert!(!seen.is_empty());
+    assert!(
+        seen.iter()
+            .all(|(_, state)| *state == ArchiveState::Retired),
+        "{seen:?}"
+    );
 }
 
 /// Removes the setup's workspace as `mxv remove --force` does.
@@ -159,54 +145,44 @@ fn remove_workspace(setup: &Setup) {
 
 #[test]
 fn an_archive_stopped_half_way_whose_workspace_is_removed_is_refused_and_moved_aside() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup_stopped(kind, "pins");
-        remove_workspace(&setup);
-        let refusal = setup.refusal(ArchiveOptions::default());
-        assert!(
-            matches!(refusal, ArchiveRefusal::WorkspaceRemoved(_)),
-            "{kind:?}: {refusal:?}"
-        );
-        let health = health::classify(
-            &setup.workspaces.backend,
-            &setup.workspaces.store.list().unwrap(),
-            &setup.archives.list().unwrap(),
-        );
-        assert_eq!(
-            health.archives[0].problem,
-            Problem::ArchiveWorkspaceRemoved,
-            "{kind:?}"
-        );
-        let repaired = setup
-            .workspaces
-            .repair(&setup.archives, &name(), Mode::Change)
-            .unwrap();
-        assert!(
-            matches!(repaired, Repaired::MovedAside { .. }),
-            "{kind:?}: {repaired:?}"
-        );
-        assert!(setup.record().is_none(), "{kind:?}");
-    }
+    let setup = setup_stopped("pins");
+    remove_workspace(&setup);
+    let refusal = setup.refusal(ArchiveOptions::default());
+    assert!(
+        matches!(refusal, ArchiveRefusal::WorkspaceRemoved(_)),
+        "{refusal:?}"
+    );
+    let health = health::classify(
+        &setup.workspaces.backend,
+        &setup.workspaces.store.list().unwrap(),
+        &setup.archives.list().unwrap(),
+    );
+    assert_eq!(health.archives[0].problem, Problem::ArchiveWorkspaceRemoved);
+    let repaired = setup
+        .workspaces
+        .repair(&setup.archives, &name(), Mode::Change)
+        .unwrap();
+    assert!(
+        matches!(repaired, Repaired::MovedAside { .. }),
+        "{repaired:?}"
+    );
+    assert!(setup.record().is_none());
 }
 
 #[test]
 fn a_retired_archive_whose_workspace_record_is_gone_is_finished() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup_stopped(kind, "removed");
-        let planned = setup.planned(ArchiveOptions::default());
-        assert!(
-            matches!(&planned, ArchivePlanned::Finish(archive) if archive.state == ArchiveState::Retired),
-            "{kind:?}: {planned:?}"
-        );
-    }
+    let setup = setup_stopped("removed");
+    let planned = setup.planned(ArchiveOptions::default());
+    assert!(
+        matches!(&planned, ArchivePlanned::Finish(archive) if archive.state == ArchiveState::Retired),
+        "{planned:?}"
+    );
 }
 
 /// Archives a workspace of the fixture and a second repository `web`, and
 /// stops once the workspace's record is gone, so the archive is retired.
-/// The fixture of `web` comes back too, because a worktree's pin lies in
-/// its repository.
-fn retired_with_two_checkouts(kind: Kind) -> (Setup, Fixture) {
-    let setup = setup(kind);
+fn retired_with_two_checkouts() -> (Setup, Fixture) {
+    let setup = setup();
     let other = fixture_named("web");
     let repos = [Repo::new(&setup.fixture.clone), Repo::new(&other.clone)];
     setup
@@ -219,86 +195,70 @@ fn retired_with_two_checkouts(kind: Kind) -> (Setup, Fixture) {
 
 #[test]
 fn a_retired_archive_with_one_of_two_head_pins_deleted_is_refused_as_pins_gone() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let (setup, _web) = retired_with_two_checkouts(kind);
-        let archive = setup.record().unwrap();
-        let web = &archive.checkouts[1];
-        git(web.pin_repository(), &["update-ref", "-d", &web.pin]);
-        let refusal = setup.refusal(ArchiveOptions::default());
-        assert!(
-            matches!(refusal, ArchiveRefusal::PinsGone(_)),
-            "{kind:?}: {refusal:?}"
-        );
-    }
+    let (setup, _web) = retired_with_two_checkouts();
+    let archive = setup.record().unwrap();
+    let web = &archive.checkouts[1];
+    git(web.pin_repository(), &["update-ref", "-d", &web.pin]);
+    let refusal = setup.refusal(ArchiveOptions::default());
+    assert!(
+        matches!(refusal, ArchiveRefusal::PinsGone(_)),
+        "{refusal:?}"
+    );
 }
 
 #[test]
 fn a_retired_archive_with_both_head_pins_is_finished() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let (setup, _web) = retired_with_two_checkouts(kind);
-        let planned = setup.planned(ArchiveOptions::default());
-        assert!(
-            matches!(planned, ArchivePlanned::Finish(_)),
-            "{kind:?}: {planned:?}"
-        );
-    }
+    let (setup, _web) = retired_with_two_checkouts();
+    let planned = setup.planned(ArchiveOptions::default());
+    assert!(matches!(planned, ArchivePlanned::Finish(_)), "{planned:?}");
 }
 
 #[test]
 fn a_retiring_record_without_its_state_key_beside_its_archive_resumes() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup_stopped(kind, "record");
-        let id = setup.record().unwrap().id;
-        edit_workspace(&setup, |record| {
-            record.remove("state");
-        });
-        assert_eq!(workspace(&setup).state(), WorkspaceState::Live, "{kind:?}");
-        let health = health::classify(
-            &setup.workspaces.backend,
-            &setup.workspaces.store.list().unwrap(),
-            &setup.archives.list().unwrap(),
-        );
-        assert_eq!(
-            health.workspaces[0].problem,
-            Problem::ArchiveNotStarted,
-            "{kind:?}"
-        );
-        let archive = resumed(&setup);
-        assert_eq!(archive.id, id, "{kind:?}");
-    }
+    let setup = setup_stopped("record");
+    let id = setup.record().unwrap().id;
+    edit_workspace(&setup, |record| {
+        record.remove("state");
+    });
+    assert_eq!(workspace(&setup).state(), WorkspaceState::Live);
+    let health = health::classify(
+        &setup.workspaces.backend,
+        &setup.workspaces.store.list().unwrap(),
+        &setup.archives.list().unwrap(),
+    );
+    assert_eq!(health.workspaces[0].problem, Problem::ArchiveNotStarted);
+    let archive = resumed(&setup);
+    assert_eq!(archive.id, id);
 }
 
 #[test]
 fn a_state_that_names_another_archive_than_the_record_is_repointed_and_the_archive_resumes() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup_stopped(kind, "record");
-        let id = setup.record().unwrap().id;
-        edit_workspace(&setup, |record| {
-            record.insert(
-                "state".to_owned(),
-                serde_json::json!({ "retiring": { "archive": "b".repeat(32) } }),
-            );
-        });
-        stop_at("record");
-        let plan = setup.plan(ArchiveOptions::default());
-        assert_eq!(plan.id, id, "{kind:?}");
-        let stopped = setup.workspaces.archive(&setup.archives, plan);
-        clear_hook();
-        assert!(stopped.is_err(), "{kind:?}");
-        assert_eq!(
-            workspace(&setup).state(),
-            WorkspaceState::retiring(id.clone()),
-            "{kind:?}"
+    let setup = setup_stopped("record");
+    let id = setup.record().unwrap().id;
+    edit_workspace(&setup, |record| {
+        record.insert(
+            "state".to_owned(),
+            serde_json::json!({ "retiring": { "archive": "b".repeat(32) } }),
         );
-        assert_eq!(resumed(&setup).id, id, "{kind:?}");
-    }
+    });
+    stop_at("record");
+    let plan = setup.plan(ArchiveOptions::default());
+    assert_eq!(plan.id, id);
+    let stopped = setup.workspaces.archive(&setup.archives, plan);
+    clear_hook();
+    assert!(stopped.is_err());
+    assert_eq!(
+        workspace(&setup).state(),
+        WorkspaceState::retiring(id.clone()),
+    );
+    assert_eq!(resumed(&setup).id, id);
 }
 
 /// Leaves the pair that an older mxv left when its archive stopped after
 /// the record: a retiring archive of version 2 and a workspace record
 /// without a state. Without `ids`, neither record holds a stable id.
-fn older_pair(kind: Kind, ids: bool) -> Setup {
-    let setup = setup_stopped(kind, "record");
+fn older_pair(ids: bool) -> Setup {
+    let setup = setup_stopped("record");
     edit_archive(&setup, |archive| {
         archive.version = OLDER_ARCHIVE_VERSION;
         if !ids {
@@ -317,48 +277,44 @@ fn older_pair(kind: Kind, ids: bool) -> Setup {
 
 #[test]
 fn an_older_retiring_archive_beside_a_record_without_a_state_resumes_as_version_three() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        for ids in [true, false] {
-            let setup = older_pair(kind, ids);
-            let id = setup.record().unwrap().id;
-            // A run that stops between the advance and the archive's write
-            // leaves a record that names the archive, beside the older one.
-            stopped_at(&setup, "state");
-            let held = workspace(&setup);
-            assert!(held.id.is_some(), "{kind:?}, ids {ids}");
-            assert_eq!(held.state(), WorkspaceState::retiring(id.clone()));
-            assert_eq!(setup.record().unwrap().version, OLDER_ARCHIVE_VERSION);
-            stopped_at(&setup, "record");
-            let archive = setup.record().unwrap();
-            assert_eq!(archive.version, ARCHIVE_VERSION, "{kind:?}, ids {ids}");
-            assert_eq!(archive.workspace_id, held.id, "{kind:?}, ids {ids}");
-            assert_eq!(archive.id, id, "{kind:?}, ids {ids}");
-            assert_eq!(resumed(&setup).id, id, "{kind:?}, ids {ids}");
-        }
+    for ids in [true, false] {
+        let setup = older_pair(ids);
+        let id = setup.record().unwrap().id;
+        // A run that stops between the advance and the archive's write
+        // leaves a record that names the archive, beside the older one.
+        stopped_at(&setup, "state");
+        let held = workspace(&setup);
+        assert!(held.id.is_some(), "ids {ids}");
+        assert_eq!(held.state(), WorkspaceState::retiring(id.clone()));
+        assert_eq!(setup.record().unwrap().version, OLDER_ARCHIVE_VERSION);
+        stopped_at(&setup, "record");
+        let archive = setup.record().unwrap();
+        assert_eq!(archive.version, ARCHIVE_VERSION, "ids {ids}");
+        assert_eq!(archive.workspace_id, held.id, "ids {ids}");
+        assert_eq!(archive.id, id, "ids {ids}");
+        assert_eq!(resumed(&setup).id, id, "ids {ids}");
     }
 }
 
 #[test]
 fn a_record_and_an_archive_of_this_version_that_both_lack_ids_are_two_workspaces() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup_stopped(kind, "record");
-        edit_archive(&setup, |archive| archive.workspace_id = None);
-        edit_workspace(&setup, |record| {
-            record.remove("state");
-            record.remove("id");
-            record.insert("version".to_owned(), 2.into());
-        });
-        let refusal = setup.refusal(ArchiveOptions::default());
-        assert!(
-            matches!(refusal, ArchiveRefusal::NameTaken(_)),
-            "{kind:?}: {refusal:?}"
-        );
-    }
+    let setup = setup_stopped("record");
+    edit_archive(&setup, |archive| archive.workspace_id = None);
+    edit_workspace(&setup, |record| {
+        record.remove("state");
+        record.remove("id");
+        record.insert("version".to_owned(), 2.into());
+    });
+    let refusal = setup.refusal(ArchiveOptions::default());
+    assert!(
+        matches!(refusal, ArchiveRefusal::NameTaken(_)),
+        "{refusal:?}"
+    );
 }
 
 #[test]
 fn a_write_of_a_record_without_an_id_beside_an_older_pair_without_ids_mints_none() {
-    let setup = older_pair(Kind::Clone, false);
+    let setup = older_pair(false);
     let mut held = workspace(&setup);
     held.pinned = true;
     setup.workspaces.store.update(&mut held).unwrap();
@@ -369,29 +325,25 @@ fn a_write_of_a_record_without_an_id_beside_an_older_pair_without_ids_mints_none
 
 #[test]
 fn a_restore_writes_the_workspace_record_as_live() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        setup.archive();
-        setup.restore();
-        assert_eq!(workspace(&setup).state(), WorkspaceState::Live, "{kind:?}");
-        let text = fs::read_to_string(setup.workspaces.store.path(&name())).unwrap();
-        assert!(text.contains("\"state\": \"live\""), "{kind:?}: {text}");
-    }
+    let setup = setup();
+    setup.create();
+    setup.archive();
+    setup.restore();
+    assert_eq!(workspace(&setup).state(), WorkspaceState::Live);
+    let text = fs::read_to_string(setup.workspaces.store.path(&name())).unwrap();
+    assert!(text.contains("\"state\": \"live\""), "{text}");
 }
 
 #[test]
 fn an_archive_of_a_workspace_without_a_stable_id_carries_the_id_that_it_mints() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        edit_workspace(&setup, |record| {
-            record.remove("id");
-        });
-        assert_eq!(workspace(&setup).id, None);
-        stopped_at(&setup, "record");
-        let minted = workspace(&setup).id;
-        assert!(minted.is_some(), "{kind:?}");
-        assert_eq!(setup.record().unwrap().workspace_id, minted, "{kind:?}");
-    }
+    let setup = setup();
+    setup.create();
+    edit_workspace(&setup, |record| {
+        record.remove("id");
+    });
+    assert_eq!(workspace(&setup).id, None);
+    stopped_at(&setup, "record");
+    let minted = workspace(&setup).id;
+    assert!(minted.is_some());
+    assert_eq!(setup.record().unwrap().workspace_id, minted);
 }

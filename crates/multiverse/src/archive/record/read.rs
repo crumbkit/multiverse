@@ -5,20 +5,26 @@ use std::path::{Component, Path};
 
 use serde::Deserialize;
 
-use super::foreign::strange_start;
 use super::{Archive, KeptRef};
 use crate::archive::{ARCHIVE_VERSION, PIN_NAMESPACE};
 use crate::error::Error;
-use crate::printable::in_quotes;
-use crate::record::WorkspaceKind;
+use crate::printable::{in_quotes, path_in_quotes};
+use crate::record::WORKSPACE_CLONE_KIND;
 use crate::store::{self, MOST_RECORD_BYTES};
 
 /// The part of a record that is read first, so a record of a newer version
-/// is refused before its other fields are read.
+/// or a legacy worktree archive is refused before its other fields are read.
 #[derive(Deserialize)]
-struct Versioned {
+struct Header {
     /// The record's version.
     version: u32,
+    /// The archive's kind (`"clone"`, or `"worktree"` / absent for a legacy
+    /// worktree archive).
+    #[serde(default)]
+    kind: Option<String>,
+    /// The workspace path named by the archive.
+    #[serde(default)]
+    path: Option<std::path::PathBuf>,
 }
 
 /// Returns the archive record at `path`, or `None` when no file is there.
@@ -40,12 +46,27 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
         path: path.to_path_buf(),
         source,
     };
-    let versioned: Versioned = crate::printable::read_json(&bytes).map_err(corrupt)?;
-    if versioned.version > ARCHIVE_VERSION {
+    let header: Header = crate::printable::read_json(&bytes).map_err(corrupt)?;
+    if header.version > ARCHIVE_VERSION {
         return Err(Error::NewerRecord {
             path: path.to_path_buf(),
-            version: versioned.version,
+            version: header.version,
         });
+    }
+    if header.kind.as_deref() != Some(WORKSPACE_CLONE_KIND) {
+        if header.kind.is_none() || header.kind.as_deref() == Some("worktree") {
+            let place = header
+                .path
+                .as_deref()
+                .map_or_else(|| path_in_quotes(path), path_in_quotes);
+            return Err(corrupt(serde::de::Error::custom(format!(
+                "legacy git worktree archives are no longer supported; no files were touched — inspect any pins or files for {place} and move this archive record aside"
+            ))));
+        }
+        return Err(corrupt(serde::de::Error::custom(format!(
+            "unknown archive kind {}",
+            in_quotes(header.kind.as_deref().unwrap_or_default())
+        ))));
     }
     // `ArchiveId` refuses an id that is not 32 lowercase hex digits.
     let archive: Archive = crate::printable::read_json(&bytes).map_err(corrupt)?;
@@ -63,28 +84,6 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
         return Err(corrupt(serde::de::Error::custom(format!(
             "the ignored entry {} leaves the workspace's directory",
             in_quotes(&entry.path)
-        ))));
-    }
-    let stranger = archive
-        .restoring
-        .as_ref()
-        .and_then(|mark| strange_start(&archive, mark));
-    if let Some(start) = stranger {
-        return Err(corrupt(serde::de::Error::custom(format!(
-            "the restore mark says a branch started at {start}, which is not its checkout's archived commit"
-        ))));
-    }
-    if let Some(mark) = &archive.restoring
-        && let Some((repository, _)) = mark.0.refs.iter().find(|(repository, _)| {
-            !archive
-                .checkouts
-                .iter()
-                .any(|checkout| checkout.source == *repository)
-        })
-    {
-        return Err(corrupt(serde::de::Error::custom(format!(
-            "the restore mark names the repository {}, which is no checkout's source",
-            in_quotes(&repository.display())
         ))));
     }
     for checkout in &archive.checkouts {
@@ -122,25 +121,6 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
                 in_quotes(&checkout.folder),
                 name = in_quotes(&name)
             ))));
-        }
-        // `mxv restore` rebuilds a checkout with a mirror as a clone and
-        // one without as a worktree, so a checkout that does not match the
-        // archive's kind would give a workspace record that the store
-        // reads as corrupt.
-        match (archive.kind, &checkout.mirror) {
-            (WorkspaceKind::Clone, None) => {
-                return Err(corrupt(serde::de::Error::custom(format!(
-                    "the checkout {} of an archive of clones names no mirror",
-                    in_quotes(&checkout.folder)
-                ))));
-            }
-            (WorkspaceKind::Worktree, Some(_)) => {
-                return Err(corrupt(serde::de::Error::custom(format!(
-                    "the checkout {} of an archive of worktrees names a mirror",
-                    in_quotes(&checkout.folder)
-                ))));
-            }
-            (WorkspaceKind::Clone, Some(_)) | (WorkspaceKind::Worktree, None) => {}
         }
     }
     Ok(Some(archive))

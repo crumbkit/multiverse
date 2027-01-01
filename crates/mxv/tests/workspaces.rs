@@ -1282,45 +1282,6 @@ fn remove_refuses_a_workspace_with_an_uncommitted_change() {
 }
 
 #[test]
-fn remove_keeps_a_branch_with_unmerged_commits_unless_forced() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    git(
-        &workspace.join("app"),
-        &["commit", "--quiet", "--allow-empty", "-m", "Work"],
-    );
-    let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(
-        document["data"]["checkouts"][0]["branch_fate"],
-        "kept_unmerged"
-    );
-    assert_eq!(document["data"]["checkouts"][0]["unmerged_commits"], 1);
-    assert!(!git(&setup.clone, &["branch", "--list", "reading-list"]).is_empty());
-}
-
-#[test]
-fn force_discards_changes_but_keeps_an_unmerged_branch() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    let checkout = workspace.join("app");
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "Work"],
-    );
-    write(&checkout.join("notes.md"));
-    let (exit, document) = setup.json(&["remove", "reading-list", "--yes", "--force"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(
-        document["data"]["checkouts"][0]["branch_fate"],
-        "kept_unmerged"
-    );
-    assert_eq!(document["data"]["discarded"][0], "app: ?? notes.md");
-    assert!(!workspace.exists());
-    assert!(!git(&setup.clone, &["branch", "--list", "reading-list"]).is_empty());
-}
-
-#[test]
 fn delete_unmerged_deletes_a_branch_with_unmerged_commits_and_counts_them() {
     let setup = Setup::new();
     let workspace = created(&setup, "reading-list");
@@ -1360,25 +1321,6 @@ fn remove_refuses_an_ignored_env_file_but_deletes_an_ignored_target_directory() 
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["disposable"][0], "app: target/");
     assert!(!workspace.exists());
-}
-
-#[test]
-fn remove_refuses_commits_on_a_detached_head_unless_unmerged_commits_may_be_deleted() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    let checkout = workspace.join("app");
-    git(&checkout, &["switch", "--quiet", "--detach"]);
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "Lost"],
-    );
-    let (exit, document) = setup.json(&["remove", "reading-list", "--yes", "--force"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::checkout::unreachable_commits");
-    assert_eq!(document["fields"]["commits"], 1);
-    let (exit, document) = setup.json(&["remove", "reading-list", "--yes", "--delete-unmerged"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["checkouts"][0]["stray_commits"], 1);
 }
 
 #[test]
@@ -1716,112 +1658,6 @@ fn empty_repository(root: &Path) -> PathBuf {
     root.join("fresh")
 }
 
-#[test]
-fn remove_refuses_a_checkout_locked_for_another_reason_and_names_git_worktree_unlock() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    let checkout = workspace.join("app");
-    git(
-        &setup.clone,
-        &[
-            "worktree",
-            "lock",
-            "--reason",
-            "in use",
-            checkout.to_str().unwrap(),
-        ],
-    );
-    let (exit, document) = setup.json(&["remove", "reading-list", "--yes", "--force"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::checkout::locked");
-    assert_eq!(document["fields"]["reason"], "in use");
-    let repair = document["recovery"]["repair"].as_str().unwrap();
-    assert!(repair.contains("worktree unlock"), "{document}");
-    assert!(checkout.exists());
-}
-
-#[test]
-fn remove_keeps_a_branch_whose_base_is_gone_and_reports_an_unknown_count() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    git(
-        &setup.clone,
-        &["update-ref", "-d", "refs/remotes/origin/main"],
-    );
-    let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(
-        document["data"]["checkouts"][0]["branch_fate"],
-        "kept_unmerged"
-    );
-    assert!(document["data"]["checkouts"][0]["unmerged_commits"].is_null());
-    assert!(!workspace.exists());
-    assert!(!git(&setup.clone, &["branch", "--list", "reading-list"]).is_empty());
-}
-
-/// Returns the words after `mxv` of `line`, a command line that mxv
-/// printed, such as `mxv remove notes --force --yes`, and fails the test
-/// when the line does not start with `mxv`.
-fn words(line: &str) -> Vec<&str> {
-    let mut words = line.split_whitespace();
-    assert_eq!(words.next(), Some("mxv"), "{line}");
-    words.collect()
-}
-
-/// Returns the text between the first pair of backticks in `text` that
-/// starts with `start`.
-fn quoted<'a>(text: &'a str, start: &str) -> &'a str {
-    text.split('`')
-        .skip(1)
-        .step_by(2)
-        .find(|quoted| quoted.starts_with(start))
-        .unwrap_or_else(|| panic!("no `{start}...` in {text}"))
-}
-
-#[test]
-fn a_dry_run_leaves_the_removal_that_deletes_an_unmerged_branch_to_a_person_and_it_runs() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    git(
-        &workspace.join("app"),
-        &["commit", "--quiet", "--allow-empty", "-m", "Work"],
-    );
-    let (exit, text) = setup.text(&["remove", "reading-list", "--dry-run"]);
-    assert_eq!(exit, 0, "{text}");
-    let line = quoted(&text, "mxv");
-    assert_eq!(line, "mxv remove reading-list --delete-unmerged");
-    assert!(text.contains("let a person run"), "{text}");
-    // A person answers the question at a terminal, and the test with `--yes`.
-    let (exit, result) = setup.json(&[&words(line)[..], &["--yes"]].concat());
-    assert_eq!(exit, 0, "{result}");
-    assert_eq!(
-        result["data"]["checkouts"][0]["branch_fate"],
-        "deleted_unmerged"
-    );
-    assert!(git(&setup.clone, &["branch", "--list", "reading-list"]).is_empty());
-}
-
-#[test]
-fn a_removal_that_keeps_an_unmerged_branch_names_the_git_command_that_deletes_it() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    git(
-        &workspace.join("app"),
-        &["commit", "--quiet", "--allow-empty", "-m", "Work"],
-    );
-    let (exit, text) = setup.text(&["remove", "reading-list", "--yes"]);
-    assert_eq!(exit, 0, "{text}");
-    let start = format!("git -C {} branch", setup.clone.display());
-    let line = quoted(&text, &start);
-    assert_eq!(
-        line,
-        format!("git -C {} branch -D reading-list", setup.clone.display())
-    );
-    let words: Vec<&str> = line.split_whitespace().skip(1).collect();
-    git(&setup.root(), &words);
-    assert!(git(&setup.clone, &["branch", "--list", "reading-list"]).is_empty());
-}
-
 /// Returns every reference and worktree of the clone `app`, which a
 /// workspace of clones never changes.
 fn repository_state(setup: &Setup) -> String {
@@ -2104,35 +1940,48 @@ fn a_failed_fetch_never_prints_the_credentials_of_the_origin_url() {
 }
 
 #[test]
-fn list_and_show_read_a_workspace_of_worktrees_beside_a_clone() {
+fn legacy_worktree_record_is_refused_safely_without_touching_files() {
     let setup = Setup::new();
-    worktrees(&setup, "inbox-ingest");
+    let workspace = worktrees(&setup, "inbox-ingest");
     created(&setup, "reading-list");
+    for args in [
+        &["show", "inbox-ingest"][..],
+        &["remove", "inbox-ingest", "--yes"],
+    ] {
+        let (exit, document) = setup.json(args);
+        assert_eq!(exit, 1, "{args:?}: {document}");
+        let failure = if document["failures"].is_array() {
+            &document["failures"][0]
+        } else {
+            &document
+        };
+        assert_eq!(failure["code"], "mxv::record::corrupt", "{document}");
+        let cause = failure["cause"].as_str().unwrap_or("");
+        assert!(
+            cause.contains("legacy git worktree workspaces are no longer supported"),
+            "{document}"
+        );
+        assert!(
+            cause.contains(&workspace.join("app").display().to_string()),
+            "{document}"
+        );
+        assert!(workspace.join("app").exists(), "{args:?}");
+    }
     let (exit, listed) = setup.json(&["list", "--long"]);
-    assert_eq!(exit, 0, "{listed}");
-    let kinds: Vec<&Value> = listed["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| &row["kind"])
-        .collect();
-    assert_eq!(kinds, ["worktree", "clone"], "{listed}");
-    let (exit, shown) = setup.json(&["show", "inbox-ingest", "--full"]);
-    assert_eq!(exit, 0, "{shown}");
-    assert_eq!(shown["data"][0]["kind"], "worktree", "{shown}");
-    assert!(shown["data"][0]["checkouts"][0]["mirror"].is_null());
-}
-
-#[test]
-fn remove_of_a_workspace_of_worktrees_removes_the_worktree_and_its_merged_branch() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "auth-tenants-users");
-    let (exit, document) = setup.json(&["remove", "auth-tenants-users", "--yes"]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["checkouts"][0]["branch_fate"], "deleted");
-    assert!(!workspace.exists());
-    assert!(git(&setup.clone, &["branch", "--list", "auth-tenants-users"]).is_empty());
-    assert!(!git(&setup.clone, &["worktree", "list"]).contains("auth-tenants-users"));
+    assert_eq!(exit, 1, "{listed}");
+    let rows = listed["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{listed}");
+    assert_eq!(rows[0]["name"], "inbox-ingest");
+    assert!(
+        rows[0]["problem"]
+            .as_str()
+            .unwrap_or("")
+            .contains("is corrupt"),
+        "{listed}"
+    );
+    assert_eq!(rows[0]["kind"], Value::Null);
+    assert_eq!(rows[1]["name"], "reading-list");
+    assert_eq!(rows[1]["kind"], "clone");
 }
 
 /// Writes `text` as the template `name` in `$XDG_CONFIG_HOME/mxv/templates`.
@@ -2502,41 +2351,6 @@ fn remove_and_a_forced_remove_remove_a_clone_workspace_that_mxv_new_did_not_fini
         let (exit, document) = setup.json(&args);
         assert_eq!(exit, 0, "{force}: {document}");
         assert!(!workspace.exists(), "{force}: {document}");
-        let (_, listed) = setup.json(&["list"]);
-        assert_eq!(listed["data"].as_array().unwrap().len(), 0, "{listed}");
-    }
-}
-
-#[test]
-fn remove_and_a_forced_remove_remove_a_worktree_workspace_that_mxv_new_did_not_finish() {
-    for force in [false, true] {
-        let setup = Setup::new();
-        let workspace = worktrees(&setup, "reading-list");
-        let checkout = workspace.join("app");
-        // `mxv new` locks a worktree as initializing while it adds it, so a
-        // run that stopped there leaves the lock and the new branch.
-        git(
-            &setup.clone,
-            &[
-                "worktree",
-                "lock",
-                "--reason",
-                "initializing",
-                checkout.to_str().unwrap(),
-            ],
-        );
-        set_state(&setup, "reading-list", "creating");
-        let mut args = vec!["remove", "reading-list", "--yes"];
-        if force {
-            args.push("--force");
-        }
-        let (exit, document) = setup.json(&args);
-        assert_eq!(exit, 0, "{force}: {document}");
-        assert!(!workspace.exists(), "{force}: {document}");
-        assert!(
-            git(&setup.clone, &["branch", "--list", "reading-list"]).is_empty(),
-            "{force}: {document}"
-        );
         let (_, listed) = setup.json(&["list"]);
         assert_eq!(listed["data"].as_array().unwrap().len(), 0, "{listed}");
     }

@@ -30,8 +30,7 @@ fn setup() -> Setup {
     let base = dir.path().canonicalize().unwrap();
     Setup {
         fixture: fixture(),
-        workspaces: Workspaces::new(Store::new(base.join("state")), Git)
-            .with_mirrors(base.join("mirrors")),
+        workspaces: Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors")),
         base,
         _dir: dir,
     }

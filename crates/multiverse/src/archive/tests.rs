@@ -78,12 +78,6 @@ fn stop_at(wanted: &'static str) {
     });
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Worktree,
-    Clone,
-}
-
 struct Setup {
     fixture: Fixture,
     root: PathBuf,
@@ -94,13 +88,10 @@ struct Setup {
     runs: Runs,
 }
 
-fn setup(kind: Kind) -> Setup {
+fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
-    let mut workspaces = Workspaces::new(Store::new(base.join("state")), Git);
-    if kind == Kind::Clone {
-        workspaces = workspaces.with_mirrors(base.join("mirrors"));
-    }
+    let mut workspaces = Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
     workspaces.checkpoint = at_checkpoint;
     Setup {
         fixture: fixture(),
@@ -335,8 +326,9 @@ fn leave_detached_commit(checkout: &Path) -> String {
     commit
 }
 
-fn archives_and_restores_at_the_same_commit_and_branch(kind: Kind) {
-    let setup = setup(kind);
+#[test]
+fn a_clone_workspace_comes_back_at_its_commit_and_branch_with_a_commit_no_remote_holds() {
+    let setup = setup();
     let created = setup.create();
     let commit = setup.commit_locally();
     let archive = setup.archive();
@@ -350,7 +342,6 @@ fn archives_and_restores_at_the_same_commit_and_branch(kind: Kind) {
     assert_eq!(branch(&setup.checkout()), "triage");
     assert_eq!(restored.workspace.id, created.id);
     assert!(created.id.is_some());
-    assert_eq!(restored.workspace.kind, created.kind);
     assert_eq!(
         fs::read_to_string(setup.checkout().join("local.txt")).unwrap(),
         "only here\n"
@@ -364,52 +355,40 @@ fn archives_and_restores_at_the_same_commit_and_branch(kind: Kind) {
 }
 
 #[test]
-fn a_worktree_workspace_comes_back_at_its_commit_and_branch_with_a_commit_no_remote_holds() {
-    archives_and_restores_at_the_same_commit_and_branch(Kind::Worktree);
-}
-
-#[test]
-fn a_clone_workspace_comes_back_at_its_commit_and_branch_with_a_commit_no_remote_holds() {
-    archives_and_restores_at_the_same_commit_and_branch(Kind::Clone);
-}
-
-#[test]
 fn a_workspace_of_two_repositories_comes_back_with_both_checkouts_and_its_record_version() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        let other = fixture_named("web");
-        let repos = [Repo::new(&setup.fixture.clone), Repo::new(&other.clone)];
-        let outcome = setup
-            .workspaces
-            .create_repos(&setup.root, &name(), &repos, Mode::Change, None)
-            .unwrap();
-        let NewOutcome::Created(created) = outcome else {
-            panic!("{outcome:?}");
-        };
-        let web = setup.root.join("triage/web");
-        git(&web, &["commit", "--quiet", "--allow-empty", "-m", "Local"]);
-        let commit = git(&web, &["rev-parse", "HEAD"]);
-        let record = setup.base.join("state/triage.json");
-        let before = fs::read_to_string(&record).unwrap();
-        setup.archive();
-        assert!(!record.exists());
-        setup.restore();
-        assert_eq!(git(&web, &["rev-parse", "HEAD"]), commit);
-        assert_eq!(branch(&setup.checkout()), "triage");
-        let found = setup.workspaces.store.read(&name()).unwrap().unwrap();
-        assert_eq!(found.id, created.id);
-        assert_eq!(found.checkouts.len(), 2);
-        let version = |text: &str| text.lines().nth(1).unwrap().to_owned();
-        assert_eq!(
-            version(&fs::read_to_string(&record).unwrap()),
-            version(&before)
-        );
-    }
+    let setup = setup();
+    let other = fixture_named("web");
+    let repos = [Repo::new(&setup.fixture.clone), Repo::new(&other.clone)];
+    let outcome = setup
+        .workspaces
+        .create_repos(&setup.root, &name(), &repos, Mode::Change, None)
+        .unwrap();
+    let NewOutcome::Created(created) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let web = setup.root.join("triage/web");
+    git(&web, &["commit", "--quiet", "--allow-empty", "-m", "Local"]);
+    let commit = git(&web, &["rev-parse", "HEAD"]);
+    let record = setup.base.join("state/triage.json");
+    let before = fs::read_to_string(&record).unwrap();
+    setup.archive();
+    assert!(!record.exists());
+    setup.restore();
+    assert_eq!(git(&web, &["rev-parse", "HEAD"]), commit);
+    assert_eq!(branch(&setup.checkout()), "triage");
+    let found = setup.workspaces.store.read(&name()).unwrap().unwrap();
+    assert_eq!(found.id, created.id);
+    assert_eq!(found.checkouts.len(), 2);
+    let version = |text: &str| text.lines().nth(1).unwrap().to_owned();
+    assert_eq!(
+        version(&fs::read_to_string(&record).unwrap()),
+        version(&before)
+    );
 }
 
 #[test]
 fn the_workspace_manifest_comes_back_from_the_archive_with_its_bytes() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let manifest = setup.root.join("triage/mxv.toml");
     let text = "[processes.web]\nargv = [\"sleep\", \"600\"]\n";
@@ -424,7 +403,7 @@ fn the_workspace_manifest_comes_back_from_the_archive_with_its_bytes() {
 
 #[test]
 fn a_restored_clone_tracks_the_branch_that_it_tracked_when_it_was_archived() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     git(
         &setup.checkout(),
@@ -448,22 +427,20 @@ fn a_restored_clone_tracks_the_branch_that_it_tracked_when_it_was_archived() {
 
 #[test]
 fn a_detached_checkout_comes_back_detached_at_its_commit() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        let commit = setup.commit_locally();
-        git(&setup.checkout(), &["switch", "--quiet", "--detach"]);
-        let archive = setup.archive();
-        assert!(archive.checkouts[0].detached);
-        setup.restore();
-        assert_eq!(setup.head(), commit);
-        assert_eq!(branch(&setup.checkout()), "");
-    }
+    let setup = setup();
+    setup.create();
+    let commit = setup.commit_locally();
+    git(&setup.checkout(), &["switch", "--quiet", "--detach"]);
+    let archive = setup.archive();
+    assert!(archive.checkouts[0].detached);
+    setup.restore();
+    assert_eq!(setup.head(), commit);
+    assert_eq!(branch(&setup.checkout()), "");
 }
 
 #[test]
 fn a_socket_in_the_workspace_root_refuses_the_archive_and_names_itself() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     let checkout = setup.checkout();
@@ -504,7 +481,7 @@ fn write_with_mode(path: &Path, text: &str, mode: u32) {
 
 #[test]
 fn an_archive_keeps_a_dot_env_in_a_private_tarball_and_restore_writes_it_back_with_its_mode() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     let checkout = setup.checkout();
@@ -555,7 +532,7 @@ fn an_archive_keeps_a_dot_env_in_a_private_tarball_and_restore_writes_it_back_wi
 
 #[test]
 fn a_damaged_tarball_refuses_restore_and_names_the_entries() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     let checkout = setup.checkout();
@@ -600,7 +577,7 @@ fn a_damaged_tarball_refuses_restore_and_names_the_entries() {
 
 #[test]
 fn restore_refuses_to_overwrite_an_ignored_path_the_checkout_already_holds() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     let checkout = setup.checkout();
@@ -640,7 +617,7 @@ fn refused(outcome: RestoreOutcome) -> RestoreRefusal {
 
 #[test]
 fn the_ignored_tarball_and_its_directory_are_readable_only_by_the_user() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     write(setup.checkout().join(".env"), "SECRET=1\n");
@@ -653,7 +630,7 @@ fn the_ignored_tarball_and_its_directory_are_readable_only_by_the_user() {
 
 #[test]
 fn an_ignored_file_over_archive_max_file_is_refused_and_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     let checkout = setup.checkout();
@@ -698,7 +675,7 @@ fn an_ignored_file_over_archive_max_file_is_refused_and_named() {
 
 #[test]
 fn a_rerun_after_a_partial_tar_writes_it_again_and_finishes() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     write(setup.checkout().join(".env"), "SECRET=1\n");
@@ -736,7 +713,7 @@ fn a_rerun_after_a_partial_tar_writes_it_again_and_finishes() {
 
 #[test]
 fn an_ignored_symbolic_link_is_kept_as_a_link() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join(".gitignore"), "link\n");
@@ -802,7 +779,7 @@ fn named(found: &[DisposablePath]) -> Vec<(&str, &str)> {
 
 #[test]
 fn an_archive_deletes_target_and_node_modules_and_names_each_directory_it_deleted() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     leave_build_output(&setup.checkout());
 
@@ -843,7 +820,7 @@ fn an_archive_deletes_target_and_node_modules_and_names_each_directory_it_delete
 
 #[test]
 fn a_file_written_into_target_after_the_move_is_named_as_deleted() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     leave_build_output(&checkout);
@@ -878,7 +855,7 @@ fn a_file_written_into_target_after_the_move_is_named_as_deleted() {
 
 #[test]
 fn a_disposable_directory_deleted_after_the_move_puts_the_checkout_back_and_refuses() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     leave_build_output(&checkout);
@@ -913,7 +890,7 @@ fn a_disposable_directory_deleted_after_the_move_puts_the_checkout_back_and_refu
 
 #[test]
 fn an_ignored_file_edited_after_the_tar_puts_the_checkout_back_and_refuses() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     let checkout = setup.checkout();
@@ -965,8 +942,10 @@ fn refusal_of(outcome: ArchiveOutcome) -> ArchiveRefusal {
     }
 }
 
-fn keeps_uncommitted_work(kind: Kind) {
-    let setup = setup(kind);
+#[test]
+fn an_archive_keeps_staged_unstaged_and_untracked_changes_and_restore_brings_them_back_uncommitted()
+{
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     leave_uncommitted_work(&checkout);
@@ -1013,50 +992,34 @@ fn keeps_uncommitted_work(kind: Kind) {
 }
 
 #[test]
-fn an_archive_keeps_staged_unstaged_and_untracked_changes_and_restore_brings_them_back_uncommitted()
-{
-    keeps_uncommitted_work(Kind::Worktree);
-    keeps_uncommitted_work(Kind::Clone);
-}
-
-#[test]
 fn an_archive_never_moves_the_workspace_branch_or_its_index() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        let checkout = setup.checkout();
-        leave_uncommitted_work(&checkout);
-        let head = setup.head();
-        let index = staged(&checkout);
-        let plan = setup.plan(ArchiveOptions::default());
-        let ArchiveOutcome::Retired { archive, .. } =
-            setup.workspaces.archive(&setup.archives, plan).unwrap()
-        else {
-            panic!("the archive was refused");
-        };
-        assert_eq!(archive.checkouts[0].commit, head);
-        if kind == Kind::Worktree {
-            let tip = Git
-                .branch_tip(&setup.fixture.clone, "triage")
-                .unwrap()
-                .unwrap();
-            assert_eq!(tip, head, "the branch stays at HEAD");
-        }
-        let mut archive = *archive;
-        setup
-            .workspaces
-            .finish_archive(&setup.archives, &mut archive)
-            .unwrap();
-        setup.restore();
-        assert_eq!(setup.head(), head);
-        assert_eq!(branch(&checkout), "triage");
-        assert_eq!(staged(&checkout), index);
-    }
+    let setup = setup();
+    setup.create();
+    let checkout = setup.checkout();
+    leave_uncommitted_work(&checkout);
+    let head = setup.head();
+    let index = staged(&checkout);
+    let plan = setup.plan(ArchiveOptions::default());
+    let ArchiveOutcome::Retired { archive, .. } =
+        setup.workspaces.archive(&setup.archives, plan).unwrap()
+    else {
+        panic!("the archive was refused");
+    };
+    assert_eq!(archive.checkouts[0].commit, head);
+    let mut archive = *archive;
+    setup
+        .workspaces
+        .finish_archive(&setup.archives, &mut archive)
+        .unwrap();
+    setup.restore();
+    assert_eq!(setup.head(), head);
+    assert_eq!(branch(&checkout), "triage");
+    assert_eq!(staged(&checkout), index);
 }
 
 #[test]
 fn an_archive_keeps_each_stash_and_restore_gives_back_the_same_stash_list() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     for (file, message) in [("first.txt", "first stash"), ("second.txt", "second stash")] {
@@ -1075,7 +1038,7 @@ fn an_archive_keeps_each_stash_and_restore_gives_back_the_same_stash_list() {
 
 #[test]
 fn an_archive_keeps_other_local_branches_and_tags_that_origin_lacks() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     git(&checkout, &["switch", "--quiet", "-c", "spike-cache"]);
@@ -1110,7 +1073,7 @@ fn an_archive_keeps_other_local_branches_and_tags_that_origin_lacks() {
 /// An mxv before 0.33.0 kept copies of the mirror's tags in the clone.
 #[test]
 fn an_archive_keeps_a_tag_that_only_an_earlier_copy_shows_as_origins() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let head = setup.head();
@@ -1124,57 +1087,43 @@ fn an_archive_keeps_a_tag_that_only_an_earlier_copy_shows_as_origins() {
 
 #[test]
 fn an_archive_keeps_a_per_worktree_reference() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        let checkout = setup.checkout();
-        let head = setup.head();
-        git(
-            &checkout,
-            &["update-ref", "refs/worktree/bisect-good", &head],
-        );
-        let archive = setup.archive();
-        assert_eq!(
-            archive.checkouts[0].kept.worktree.get("bisect-good"),
-            Some(&head),
-            "{kind:?}"
-        );
-        setup.restore();
-        assert_eq!(
-            git(&checkout, &["rev-parse", "refs/worktree/bisect-good"]).trim(),
-            head,
-            "{kind:?}"
-        );
-    }
+    let setup = setup();
+    setup.create();
+    let checkout = setup.checkout();
+    let head = setup.head();
+    git(
+        &checkout,
+        &["update-ref", "refs/worktree/bisect-good", &head],
+    );
+    let archive = setup.archive();
+    assert_eq!(
+        archive.checkouts[0].kept.worktree.get("bisect-good"),
+        Some(&head),
+    );
+    setup.restore();
+    assert_eq!(
+        git(&checkout, &["rev-parse", "refs/worktree/bisect-good"]).trim(),
+        head,
+    );
 }
 
 #[test]
 fn an_archive_keeps_a_reflog_commit_that_no_ref_reaches_as_a_kept_reference() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        let checkout = setup.checkout();
-        let detached = leave_detached_commit(&checkout);
-        let archive = setup.archive();
-        assert_eq!(
-            archive.checkouts[0].kept.orphans,
-            vec![detached.clone()],
-            "{kind:?}"
-        );
-        let restored = setup.restore();
-        let reference = format!("{KEPT_NAMESPACE}{detached}");
-        assert_eq!(
-            git(&checkout, &["rev-parse", &reference]).trim(),
-            detached,
-            "{kind:?}"
-        );
-        assert_eq!(restored.put_back[0].kept, vec![reference], "{kind:?}");
-    }
+    let setup = setup();
+    setup.create();
+    let checkout = setup.checkout();
+    let detached = leave_detached_commit(&checkout);
+    let archive = setup.archive();
+    assert_eq!(archive.checkouts[0].kept.orphans, vec![detached.clone()]);
+    let restored = setup.restore();
+    let reference = format!("{KEPT_NAMESPACE}{detached}");
+    assert_eq!(git(&checkout, &["rev-parse", &reference]).trim(), detached,);
+    assert_eq!(restored.put_back[0].kept, vec![reference]);
 }
 
 #[test]
 fn a_paused_merge_is_refused_and_the_refusal_names_merge_abort() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let head = setup.head();
@@ -1195,7 +1144,7 @@ fn a_paused_merge_is_refused_and_the_refusal_names_merge_abort() {
 
 #[test]
 fn a_file_over_archive_max_file_is_refused_and_named() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("dump.sql"), vec![b'x'; 2048]);
@@ -1236,7 +1185,7 @@ fn a_file_over_archive_max_file_is_refused_and_named() {
 
 #[test]
 fn force_on_a_merge_that_stopped_on_a_conflict_keeps_the_conflicted_file_and_loses_the_merge() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("shared.txt"), "base\n");
@@ -1282,7 +1231,7 @@ fn force_on_a_merge_that_stopped_on_a_conflict_keeps_the_conflicted_file_and_los
 
 #[test]
 fn force_loses_what_the_archive_cannot_keep_and_lists_it_in_the_record() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     write(setup.checkout().join(".env"), "SECRET=1\n");
@@ -1303,7 +1252,7 @@ fn force_loses_what_the_archive_cannot_keep_and_lists_it_in_the_record() {
 
 #[test]
 fn a_file_written_after_the_plan_is_kept_with_the_uncommitted_work() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let plan = setup.plan(ArchiveOptions::default());
     write(setup.checkout().join("late.txt"), "late\n");
@@ -1323,8 +1272,9 @@ fn a_file_written_after_the_plan_is_kept_with_the_uncommitted_work() {
     );
 }
 
-fn a_file_written_during_retirement_comes_back_in_place(kind: Kind) {
-    let setup = setup(kind);
+#[test]
+fn a_file_written_while_a_clone_is_moved_aside_puts_the_clone_back_and_refuses() {
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let held = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX).unwrap();
@@ -1361,18 +1311,8 @@ fn a_file_written_during_retirement_comes_back_in_place(kind: Kind) {
     assert_eq!(branch(&checkout), "triage");
 }
 
-#[test]
-fn a_file_written_while_a_worktree_is_moved_aside_puts_the_worktree_back_and_refuses() {
-    a_file_written_during_retirement_comes_back_in_place(Kind::Worktree);
-}
-
-#[test]
-fn a_file_written_while_a_clone_is_moved_aside_puts_the_clone_back_and_refuses() {
-    a_file_written_during_retirement_comes_back_in_place(Kind::Clone);
-}
-
-fn resumes_after(kind: Kind, step: &'static str) {
-    let setup = setup(kind);
+fn resumes_after(step: &'static str) {
+    let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
     setup.ignore_env();
@@ -1439,59 +1379,49 @@ pub(super) const ARCHIVE_STEPS: [&str; 13] = [
 ];
 
 #[test]
-fn a_worktree_archive_stopped_after_each_step_finishes_when_it_runs_again() {
-    for step in ARCHIVE_STEPS {
-        resumes_after(Kind::Worktree, step);
-    }
-}
-
-#[test]
 fn a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again() {
     for step in ARCHIVE_STEPS {
-        resumes_after(Kind::Clone, step);
+        resumes_after(step);
     }
 }
 
 #[test]
 fn a_rerun_after_the_wip_pins_rewrites_them_and_finishes() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        let checkout = setup.checkout();
-        write(checkout.join("draft.txt"), "first\n");
-        stop_at("pins");
-        let plan = setup.plan(ArchiveOptions::default());
-        assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
-        clear_hook();
-        let stopped = setup.record().unwrap().checkouts[0].clone();
-        let first = stopped
-            .kept
-            .wip
-            .clone()
-            .expect("the first run kept no work");
-        write(checkout.join("draft.txt"), "second\n");
-        let archive = setup.archive();
-        let second = archive.checkouts[0].kept.wip.clone().unwrap();
-        assert_ne!(first, second, "{kind:?}: the rerun writes the new work");
-        let pinned = Git
-            .resolve_commit(
-                archive.checkouts[0].pin_holder(),
-                &format!("{}/wip", archive.checkouts[0].pin_dir()),
-            )
-            .unwrap();
-        assert_eq!(pinned.as_ref(), Some(&second.worktree), "{kind:?}");
-        setup.restore();
-        assert_eq!(
-            fs::read_to_string(checkout.join("draft.txt")).unwrap(),
-            "second\n",
-            "{kind:?}"
-        );
-    }
+    let setup = setup();
+    setup.create();
+    let checkout = setup.checkout();
+    write(checkout.join("draft.txt"), "first\n");
+    stop_at("pins");
+    let plan = setup.plan(ArchiveOptions::default());
+    assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
+    clear_hook();
+    let stopped = setup.record().unwrap().checkouts[0].clone();
+    let first = stopped
+        .kept
+        .wip
+        .clone()
+        .expect("the first run kept no work");
+    write(checkout.join("draft.txt"), "second\n");
+    let archive = setup.archive();
+    let second = archive.checkouts[0].kept.wip.clone().unwrap();
+    assert_ne!(first, second, "the rerun writes the new work");
+    let pinned = Git
+        .resolve_commit(
+            archive.checkouts[0].pin_holder(),
+            &format!("{}/wip", archive.checkouts[0].pin_dir()),
+        )
+        .unwrap();
+    assert_eq!(pinned.as_ref(), Some(&second.worktree));
+    setup.restore();
+    assert_eq!(
+        fs::read_to_string(checkout.join("draft.txt")).unwrap(),
+        "second\n",
+    );
 }
 
 #[test]
 fn the_same_work_gives_the_same_commits_on_a_rerun() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     leave_uncommitted_work(&setup.checkout());
     stop_at("wip");
@@ -1504,8 +1434,8 @@ fn the_same_work_gives_the_same_commits_on_a_rerun() {
     assert_eq!(archive.checkouts[0].kept.wip, first);
 }
 
-fn restore_stopped_leaves_the_archive_whole(kind: Kind, step: &'static str) {
-    let setup = setup(kind);
+fn restore_stopped_leaves_the_archive_whole(step: &'static str) {
+    let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
     setup.ignore_env();
@@ -1569,26 +1499,24 @@ const RESTORE_STEPS: [&str; 8] = [
 
 #[test]
 fn archive_does_not_count_the_marker_as_an_extra_entry_and_restore_writes_it_again() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        let marker = setup.root.join("triage").join(crate::marker::MARKER_FILE);
-        assert!(marker.is_file(), "{kind:?}: new wrote no marker");
+    let setup = setup();
+    setup.create();
+    let marker = setup.root.join("triage").join(crate::marker::MARKER_FILE);
+    assert!(marker.is_file(), "new wrote no marker");
 
-        let archive = setup.archive();
+    let archive = setup.archive();
 
-        assert_eq!(archive.root, [], "{kind:?}");
-        assert!(!setup.root.join("triage").exists(), "{kind:?}");
-        setup.restore();
-        let metadata = fs::symlink_metadata(&marker).unwrap();
-        assert!(metadata.is_file(), "{kind:?}");
-        assert_eq!(metadata.len(), 0, "{kind:?}");
-    }
+    assert_eq!(archive.root, []);
+    assert!(!setup.root.join("triage").exists());
+    setup.restore();
+    let metadata = fs::symlink_metadata(&marker).unwrap();
+    assert!(metadata.is_file());
+    assert_eq!(metadata.len(), 0);
 }
 
 #[test]
 fn a_marker_that_holds_bytes_is_archived_as_the_persons_file_and_comes_back() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let marker = setup.root.join("triage").join(crate::marker::MARKER_FILE);
     write(&marker, "a person's note\n");
@@ -1601,22 +1529,15 @@ fn a_marker_that_holds_bytes_is_archived_as_the_persons_file_and_comes_back() {
 }
 
 #[test]
-fn a_worktree_restore_stopped_after_each_step_leaves_the_archive_whole() {
-    for step in RESTORE_STEPS {
-        restore_stopped_leaves_the_archive_whole(Kind::Worktree, step);
-    }
-}
-
-#[test]
 fn a_clone_restore_stopped_after_each_step_leaves_the_archive_whole() {
     for step in RESTORE_STEPS {
-        restore_stopped_leaves_the_archive_whole(Kind::Clone, step);
+        restore_stopped_leaves_the_archive_whole(step);
     }
 }
 
 #[test]
 fn a_restore_stopped_after_its_record_has_nothing_to_do_but_delete_its_archive() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
     stop_at("record");
@@ -1647,7 +1568,7 @@ fn a_restore_stopped_after_its_record_has_nothing_to_do_but_delete_its_archive()
 
 #[test]
 fn a_restore_stopped_after_its_record_refuses_once_a_checkout_directory_is_gone() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
     stop_at("record");
@@ -1675,7 +1596,7 @@ fn a_restore_stopped_after_its_record_refuses_once_a_checkout_directory_is_gone(
 
 #[test]
 fn archiving_a_name_whose_archive_has_finished_has_nothing_to_do() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
     let planned = setup
@@ -1695,11 +1616,11 @@ fn archiving_a_name_whose_archive_has_finished_has_nothing_to_do() {
 
 #[test]
 fn a_pin_keeps_a_commit_through_a_mirror_fetch_with_prune() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
     let archive = setup.archive();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     let origin = crate::RepoUrl::from_remote(&setup.fixture.origin.to_string_lossy()).unwrap();
     Git.fetch_mirror(&mirror, &by_person(&origin), "main")
         .unwrap();
@@ -1716,32 +1637,8 @@ fn a_pin_keeps_a_commit_through_a_mirror_fetch_with_prune() {
 }
 
 #[test]
-fn a_pin_keeps_a_worktree_commit_after_its_branch_is_deleted() {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    let commit = setup.commit_locally();
-    let archive = setup.archive();
-    let source = &setup.fixture.clone;
-    assert_eq!(
-        git(source, &["rev-parse", "triage"]).trim(),
-        commit,
-        "the branch stays in the repository"
-    );
-    git(source, &["branch", "--quiet", "-D", "triage"]);
-    git(source, &["reflog", "expire", "--expire=now", "--all"]);
-    git(source, &["gc", "--quiet", "--prune=now"]);
-    assert_eq!(
-        git(source, &["rev-parse", &archive.checkouts[0].pin]).trim(),
-        commit
-    );
-    setup.restore();
-    assert_eq!(setup.head(), commit);
-    assert_eq!(branch(&setup.checkout()), "triage");
-}
-
-#[test]
 fn the_files_of_the_workspace_root_come_back_with_their_modes_and_links() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let root = setup.root.join("triage");
     fs::create_dir_all(root.join("deep/er")).unwrap();
@@ -1772,7 +1669,7 @@ fn the_files_of_the_workspace_root_come_back_with_their_modes_and_links() {
 
 #[test]
 fn an_archive_is_private_to_the_person() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     setup.archive();
     let dir = setup.archives.dir_of(&name());
@@ -1783,7 +1680,7 @@ fn an_archive_is_private_to_the_person() {
 
 #[test]
 fn a_root_file_that_differs_from_its_digest_refuses_the_restore() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     write(setup.root.join("triage/notes.md"), "keep me\n");
     setup.archive();
@@ -1801,7 +1698,7 @@ fn a_root_file_that_differs_from_its_digest_refuses_the_restore() {
 
 #[test]
 fn a_restore_refuses_a_name_that_a_workspace_holds() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.archive();
     setup.create();
@@ -1813,7 +1710,7 @@ fn a_restore_refuses_a_name_that_a_workspace_holds() {
 
 #[test]
 fn a_restore_refuses_a_path_that_something_else_holds() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     setup.archive();
     fs::create_dir_all(setup.root.join("triage")).unwrap();
@@ -1824,50 +1721,8 @@ fn a_restore_refuses_a_path_that_something_else_holds() {
 }
 
 #[test]
-fn a_restore_refuses_a_branch_that_moved_and_leaves_it_alone() {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    let commit = setup.commit_locally();
-    setup.archive();
-    let source = &setup.fixture.clone;
-    git(source, &["branch", "--quiet", "--force", "triage", "main"]);
-    let main = git(source, &["rev-parse", "main"]).trim().to_owned();
-    assert_eq!(
-        setup.restore_refusal(),
-        RestoreRefusal::BranchMoved {
-            folder: "app".to_owned(),
-            branch: "triage".to_owned(),
-            pinned: commit,
-            tip: main.clone(),
-        }
-    );
-    assert_eq!(git(source, &["rev-parse", "triage"]).trim(), main);
-}
-
-#[test]
-fn a_restore_refuses_a_commit_that_is_gone_and_builds_nothing() {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    let commit = setup.commit_locally();
-    let archive = setup.archive();
-    let source = &setup.fixture.clone;
-    git(source, &["branch", "--quiet", "-D", "triage"]);
-    git(source, &["update-ref", "-d", &archive.checkouts[0].pin]);
-    git(source, &["reflog", "expire", "--expire=now", "--all"]);
-    git(source, &["gc", "--quiet", "--prune=now"]);
-    assert_eq!(
-        setup.restore_refusal(),
-        RestoreRefusal::CommitMissing {
-            folder: "app".to_owned(),
-            commit,
-        }
-    );
-    assert!(!setup.root.join("triage").exists());
-}
-
-#[test]
 fn a_record_from_a_newer_version_is_refused_with_its_version() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let mut archive = setup.archive();
     archive.version = ARCHIVE_VERSION + 1;
@@ -1883,7 +1738,7 @@ fn a_record_from_a_newer_version_is_refused_with_its_version() {
 
 #[test]
 fn a_restore_keeps_a_free_port_and_replaces_a_taken_one() {
-    let mut setup = setup(Kind::Worktree);
+    let mut setup = setup();
     let held = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let taken = held.local_addr().unwrap().port();
     let free = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1929,12 +1784,12 @@ fn leave_work_that_only_the_mirror_will_hold(checkout: &Path) {
 
 #[test]
 fn restore_fetches_nothing_and_refuses_when_the_mirror_is_gone_listing_what_would_be_lost() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     leave_work_that_only_the_mirror_will_hold(&setup.checkout());
     setup.commit_locally();
     let archive = setup.archive();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     fs::remove_dir_all(&mirror).unwrap();
     // An unreachable origin proves that the refusal does not fetch.
     setup.hide_origin();
@@ -1959,11 +1814,11 @@ fn restore_fetches_nothing_and_refuses_when_the_mirror_is_gone_listing_what_woul
 
 #[test]
 fn a_mirror_that_is_gone_with_no_origin_to_ask_refuses_for_the_missing_commit() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     git(&setup.checkout(), &["remote", "remove", "origin"]);
     let archive = setup.archive();
-    fs::remove_dir_all(archive.checkouts[0].mirror.as_ref().unwrap()).unwrap();
+    fs::remove_dir_all(&archive.checkouts[0].mirror).unwrap();
     assert!(matches!(
         setup.restore_refusal(),
         RestoreRefusal::CommitMissing { .. }
@@ -1972,7 +1827,7 @@ fn a_mirror_that_is_gone_with_no_origin_to_ask_refuses_for_the_missing_commit() 
 
 #[test]
 fn a_restore_plan_holds_the_options_it_was_planned_with() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.archive();
     for options in [
@@ -1993,10 +1848,10 @@ fn a_restore_plan_holds_the_options_it_was_planned_with() {
 
 #[test]
 fn restore_without_from_origin_does_not_fetch_a_mirror_that_is_there() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     git(
         &setup.fixture.clone,
         &["push", "--quiet", "origin", "HEAD:refs/heads/later"],
@@ -2011,10 +1866,10 @@ fn restore_without_from_origin_does_not_fetch_a_mirror_that_is_there() {
 
 #[test]
 fn a_mirror_that_lost_its_pins_refuses_a_plain_restore_like_a_mirror_that_is_gone() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     let pins = git(
         &mirror,
         &["for-each-ref", "--format=%(refname)", "refs/mxv/archives"],
@@ -2031,7 +1886,7 @@ fn a_mirror_that_lost_its_pins_refuses_a_plain_restore_like_a_mirror_that_is_gon
 
 #[test]
 fn restore_from_origin_keeps_a_pin_whose_object_origin_holds() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     git(&setup.checkout(), &["switch", "--quiet", "-c", "spike"]);
     git(
@@ -2046,7 +1901,7 @@ fn restore_from_origin_keeps_a_pin_whose_object_origin_holds() {
     );
     git(&setup.checkout(), &["switch", "--quiet", "triage"]);
     let archive = setup.archive();
-    fs::remove_dir_all(archive.checkouts[0].mirror.as_ref().unwrap()).unwrap();
+    fs::remove_dir_all(&archive.checkouts[0].mirror).unwrap();
     let restored = setup.restore_from_origin();
     assert!(
         restored
@@ -2070,13 +1925,13 @@ fn restore_from_origin_keeps_a_pin_whose_object_origin_holds() {
 
 #[test]
 fn restore_from_origin_rebuilds_at_the_archived_commit_and_lists_each_lost_pin() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
     git(&setup.checkout(), &["push", "--quiet", "origin", "triage"]);
     leave_work_that_only_the_mirror_will_hold(&setup.checkout());
     let archive = setup.archive();
-    fs::remove_dir_all(archive.checkouts[0].mirror.as_ref().unwrap()).unwrap();
+    fs::remove_dir_all(&archive.checkouts[0].mirror).unwrap();
     let restored = setup.restore_from_origin();
     assert_eq!(setup.head(), commit);
     assert_eq!(branch(&setup.checkout()), "triage");
@@ -2091,19 +1946,12 @@ fn restore_from_origin_rebuilds_at_the_archived_commit_and_lists_each_lost_pin()
     assert!(lost.contains("spike"), "{lost}");
     assert_eq!(git(&setup.checkout(), &["stash", "list"]).trim(), "");
     assert!(setup.record().is_none());
-    assert!(
-        archive.checkouts[0]
-            .mirror
-            .as_ref()
-            .unwrap()
-            .join("HEAD")
-            .is_file()
-    );
+    assert!(archive.checkouts[0].mirror.join("HEAD").is_file());
 }
 
 #[test]
 fn restore_from_origin_leaves_the_address_that_the_mirror_records() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let person = setup.fixture.origin.display().to_string();
     let archived = format!("file://{person}");
@@ -2111,7 +1959,7 @@ fn restore_from_origin_leaves_the_address_that_the_mirror_records() {
         &setup.checkout(),
         &["remote", "set-url", "origin", &archived],
     );
-    let mirror = setup.archive().checkouts[0].mirror.clone().unwrap();
+    let mirror = setup.archive().checkouts[0].mirror.clone();
     setup.restore_from_origin();
     assert_eq!(Git.mirror_origin(&mirror).unwrap(), Some(person));
 
@@ -2127,13 +1975,13 @@ fn restore_from_origin_leaves_the_address_that_the_mirror_records() {
 
 #[test]
 fn restore_from_origin_falls_back_to_the_branch_tip_then_the_default_branch_and_names_the_loss() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     git(&setup.checkout(), &["push", "--quiet", "origin", "triage"]);
     let pushed = setup.head();
     let local = setup.commit_locally();
     let archive = setup.archive();
-    fs::remove_dir_all(archive.checkouts[0].mirror.as_ref().unwrap()).unwrap();
+    fs::remove_dir_all(&archive.checkouts[0].mirror).unwrap();
     let restored = setup.restore_from_origin();
     assert_eq!(setup.head(), pushed, "the branch tip on origin");
     assert_eq!(branch(&setup.checkout()), "triage");
@@ -2147,11 +1995,11 @@ fn restore_from_origin_falls_back_to_the_branch_tip_then_the_default_branch_and_
     );
 
     // Now a branch that origin does not hold: the default branch.
-    let setup = self::setup(Kind::Clone);
+    let setup = self::setup();
     setup.create();
     let local = setup.commit_locally();
     let archive = setup.archive();
-    fs::remove_dir_all(archive.checkouts[0].mirror.as_ref().unwrap()).unwrap();
+    fs::remove_dir_all(&archive.checkouts[0].mirror).unwrap();
     let main = git(&setup.fixture.origin, &["rev-parse", "main"])
         .trim()
         .to_owned();
@@ -2170,12 +2018,12 @@ fn restore_from_origin_falls_back_to_the_branch_tip_then_the_default_branch_and_
 
 #[test]
 fn a_failed_from_origin_fetch_leaves_no_mirror_and_the_archive_whole() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
     git(&setup.checkout(), &["push", "--quiet", "origin", "triage"]);
     let archive = setup.archive();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     fs::remove_dir_all(&mirror).unwrap();
     let (origin, hidden) = setup.hide_origin();
     let planned = setup
@@ -2205,7 +2053,7 @@ fn a_failed_from_origin_fetch_leaves_no_mirror_and_the_archive_whole() {
 
 #[test]
 fn removing_an_archive_deletes_its_record_and_pins() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("stashed.txt"), "stash\n");
@@ -2216,7 +2064,7 @@ fn removing_an_archive_deletes_its_record_and_pins() {
     let archive = setup.archive();
     let pin = archive.checkouts[0].pin.clone();
     let dir = pin.strip_suffix("head").unwrap().to_owned();
-    let mirror = archive.checkouts[0].mirror.clone().unwrap();
+    let mirror = archive.checkouts[0].mirror.clone();
     let pins = git(&mirror, &["for-each-ref", "--format=%(refname)", &dir]);
     for kind in ["/head", "/wip", "/wip-index", "/stash/", "/orphans/"] {
         assert!(pins.contains(kind), "no {kind} pin in {pins}");
@@ -2231,7 +2079,7 @@ fn removing_an_archive_deletes_its_record_and_pins() {
 
 #[test]
 fn the_listing_reports_a_bad_record_beside_the_good_ones() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     setup.archive();
     fs::create_dir_all(setup.base.join("archives/broken")).unwrap();
@@ -2279,8 +2127,8 @@ fn outcome_refusal(setup: &Setup, plan: ArchivePlan) -> String {
     }
 }
 
-fn writes_late_file(kind: Kind, step: &'static str) {
-    let setup = setup(kind);
+fn writes_late_file(step: &'static str) {
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let late = checkout.join("late.txt");
@@ -2300,22 +2148,17 @@ fn writes_late_file(kind: Kind, step: &'static str) {
 
 #[test]
 fn a_file_written_after_the_pin_of_a_clone_refuses_the_archive_and_is_kept() {
-    writes_late_file(Kind::Clone, "pins");
-}
-
-#[test]
-fn a_file_written_after_the_pin_of_a_worktree_refuses_the_archive_and_is_kept() {
-    writes_late_file(Kind::Worktree, "pins");
+    writes_late_file("pins");
 }
 
 #[test]
 fn a_file_written_after_the_record_of_a_clone_refuses_the_archive_and_is_kept() {
-    writes_late_file(Kind::Clone, "record");
+    writes_late_file("record");
 }
 
 #[test]
 fn a_commit_made_after_the_pin_refuses_the_archive_and_stays_in_the_checkout() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let at = checkout.clone();
@@ -2334,7 +2177,7 @@ fn a_commit_made_after_the_pin_refuses_the_archive_and_stays_in_the_checkout() {
 
 #[test]
 fn a_rerun_after_head_moved_pins_the_new_commit_and_finishes_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     stop_at("record");
     let plan = setup.plan(ArchiveOptions::default());
@@ -2358,7 +2201,7 @@ fn add_nested_repository(setup: &Setup) {
 
 #[test]
 fn an_untracked_nested_repository_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_nested_repository(&setup);
     let head = setup.head();
@@ -2370,7 +2213,7 @@ fn an_untracked_nested_repository_refuses_the_archive_and_is_named() {
 
 #[test]
 fn force_records_an_untracked_nested_repository_as_lost() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     add_nested_repository(&setup);
     let archive = setup.archive_with(force());
@@ -2384,41 +2227,39 @@ fn force_records_an_untracked_nested_repository_as_lost() {
 #[test]
 fn the_commits_of_a_repository_that_git_does_not_track_are_named_by_the_archive() {
     for folder in ["nested", "vendor/nested"] {
-        for kind in [Kind::Clone, Kind::Worktree] {
-            let setup = setup(kind);
-            setup.create();
-            let exclude = git(
-                &setup.checkout(),
-                &["rev-parse", "--git-path", "info/exclude"],
-            );
-            write(setup.checkout().join(exclude.trim()), "vendor/\n");
-            let nested = setup.checkout().join(folder);
-            fs::create_dir_all(&nested).unwrap();
-            git(&nested, &["init", "--quiet", "--initial-branch=main"]);
-            write(nested.join("work.txt"), "important\n");
-            git(&nested, &["add", "work.txt"]);
-            git(&nested, &["commit", "--quiet", "-m", "Nested"]);
-            let commit = git(&nested, &["rev-parse", "HEAD"]);
-            let named = [
-                format!(
-                    "the repository {folder}/, which git does not track, holds 1 commit that no remote of it holds"
-                ),
-                format!("{} in refs/heads/main", &commit[..12]),
-            ];
-            let text = refusal_text(setup.planned(ArchiveOptions::default()));
-            let archive = setup.archive_with(force());
-            let lost = archive.lost.join("\n");
-            for part in named {
-                assert!(text.contains(&part), "{kind:?}: {text}");
-                assert!(lost.contains(&part), "{kind:?}: {lost}");
-            }
+        let setup = setup();
+        setup.create();
+        let exclude = git(
+            &setup.checkout(),
+            &["rev-parse", "--git-path", "info/exclude"],
+        );
+        write(setup.checkout().join(exclude.trim()), "vendor/\n");
+        let nested = setup.checkout().join(folder);
+        fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "--quiet", "--initial-branch=main"]);
+        write(nested.join("work.txt"), "important\n");
+        git(&nested, &["add", "work.txt"]);
+        git(&nested, &["commit", "--quiet", "-m", "Nested"]);
+        let commit = git(&nested, &["rev-parse", "HEAD"]);
+        let named = [
+            format!(
+                "the repository {folder}/, which git does not track, holds 1 commit that no remote of it holds"
+            ),
+            format!("{} in refs/heads/main", &commit[..12]),
+        ];
+        let text = refusal_text(setup.planned(ArchiveOptions::default()));
+        let archive = setup.archive_with(force());
+        let lost = archive.lost.join("\n");
+        for part in named {
+            assert!(text.contains(&part), "{text}");
+            assert!(lost.contains(&part), "{lost}");
         }
     }
 }
 
 #[test]
 fn a_repository_that_git_cannot_read_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_nested_repository(&setup);
     let git_dir = setup.checkout().join("nested/.git");
@@ -2455,7 +2296,7 @@ fn add_submodule(setup: &Setup) {
 
 #[test]
 fn an_ignored_file_in_a_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let checkout = setup.checkout();
@@ -2467,7 +2308,7 @@ fn an_ignored_file_in_a_submodule_refuses_the_archive_and_is_named() {
 
 #[test]
 fn a_stash_in_a_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let sub = setup.checkout().join("sub");
@@ -2481,7 +2322,7 @@ fn a_stash_in_a_submodule_refuses_the_archive_and_is_named() {
 
 #[test]
 fn a_change_in_a_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     write(setup.checkout().join("sub/draft.txt"), "draft\n");
@@ -2492,7 +2333,7 @@ fn a_change_in_a_submodule_refuses_the_archive_and_is_named() {
 
 #[test]
 fn a_clone_that_removed_a_submodule_with_git_rm_is_archived() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let checkout = setup.checkout();
@@ -2506,7 +2347,7 @@ fn a_clone_that_removed_a_submodule_with_git_rm_is_archived() {
 
 #[test]
 fn a_restored_clone_names_each_submodule_that_comes_back_uninitialised() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     setup.archive();
@@ -2516,7 +2357,7 @@ fn a_restored_clone_names_each_submodule_that_comes_back_uninitialised() {
 
 #[test]
 fn a_clean_submodule_in_a_clone_archives_and_restores() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     add_submodule(&setup);
     let commit = setup.head();
@@ -2525,19 +2366,8 @@ fn a_clean_submodule_in_a_clone_archives_and_restores() {
     assert_eq!(setup.head(), commit);
 }
 
-#[test]
-fn a_worktree_with_an_initialised_submodule_refuses_before_anything_changes() {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    add_submodule(&setup);
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("Unusable") && text.contains("sub"), "{text}");
-    assert!(setup.record().is_none());
-    assert!(setup.checkout().join("sub/.git").exists());
-}
-
 fn hides_local_edit(flag: &str) {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("config.txt"), "shared\n");
@@ -2568,7 +2398,7 @@ fn an_assume_unchanged_file_with_local_edits_refuses_the_archive_and_is_named() 
 
 #[test]
 fn a_skip_worktree_file_without_local_edits_does_not_refuse_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     write(checkout.join("config.txt"), "shared\n");
@@ -2583,7 +2413,7 @@ fn a_skip_worktree_file_without_local_edits_does_not_refuse_the_archive() {
 
 #[test]
 fn an_edited_agents_file_comes_back_from_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let agents = setup.root.join("triage/AGENTS.md");
     let mut text = fs::read_to_string(&agents).unwrap();
@@ -2597,7 +2427,7 @@ fn an_edited_agents_file_comes_back_from_the_archive() {
 
 #[test]
 fn an_agents_file_that_mxv_wrote_is_generated_again_and_not_carried() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let agents = setup.root.join("triage/AGENTS.md");
     let text = fs::read_to_string(&agents).unwrap();
@@ -2608,7 +2438,7 @@ fn an_agents_file_that_mxv_wrote_is_generated_again_and_not_carried() {
 }
 
 fn edit_during_retirement(path: &str, first: &'static str, second: &'static str) {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let file = setup.root.join("triage").join(path);
     write(&file, first);
@@ -2641,7 +2471,7 @@ fn a_manifest_edited_during_retirement_refuses_and_the_rerun_keeps_the_edit() {
 
 #[test]
 fn a_root_file_that_appears_during_retirement_refuses_and_the_rerun_keeps_it() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let file = setup.root.join("triage/late.md");
     let at = file.clone();
@@ -2662,7 +2492,7 @@ fn a_root_file_that_appears_during_retirement_refuses_and_the_rerun_keeps_it() {
 
 #[test]
 fn a_record_over_the_size_limit_refuses_before_anything_changes() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let dir = setup.root.join("triage/many");
     fs::create_dir_all(&dir).unwrap();
@@ -2677,7 +2507,7 @@ fn a_record_over_the_size_limit_refuses_before_anything_changes() {
 
 #[test]
 fn a_clone_without_an_origin_comes_back_from_its_mirror_without_an_origin() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
     git(&setup.checkout(), &["remote", "remove", "origin"]);
@@ -2689,7 +2519,7 @@ fn a_clone_without_an_origin_comes_back_from_its_mirror_without_an_origin() {
 
 #[test]
 fn a_clone_with_no_upstream_comes_back_with_no_upstream() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     setup.archive();
     setup.restore();
@@ -2699,7 +2529,7 @@ fn a_clone_with_no_upstream_comes_back_with_no_upstream() {
 
 #[test]
 fn an_error_after_the_rename_puts_the_checkout_back_under_its_own_name() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     let held = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX).unwrap();
@@ -2749,7 +2579,7 @@ fn a_password_leaves_an_ssh_origin_and_its_user_name_stays() {
 
 #[test]
 fn a_root_directory_that_mxv_cannot_empty_refuses_before_anything_changes() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let dir = setup.root.join("triage/ro");
     fs::create_dir_all(&dir).unwrap();
@@ -2763,7 +2593,7 @@ fn a_root_directory_that_mxv_cannot_empty_refuses_before_anything_changes() {
 
 #[test]
 fn a_root_file_that_mxv_cannot_read_refuses_before_anything_changes() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let file = setup.root.join("triage/secret.txt");
     write(&file, "a\n");
@@ -2776,7 +2606,7 @@ fn a_root_file_that_mxv_cannot_read_refuses_before_anything_changes() {
 
 #[test]
 fn a_workspace_manifest_that_mxv_cannot_read_refuses_before_anything_changes() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let manifest = setup.root.join("triage/mxv.toml");
     write(&manifest, "# private\n");
@@ -2795,7 +2625,7 @@ fn a_workspace_manifest_that_mxv_cannot_read_refuses_before_anything_changes() {
 
 #[test]
 fn a_root_directory_whose_name_is_not_utf8_refuses_before_anything_changes() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let name_bytes = std::ffi::OsStr::from_bytes(b"odd-\xFF");
     // APFS refuses such a name, so only a Linux file system reaches the rest.
@@ -2809,7 +2639,7 @@ fn a_root_directory_whose_name_is_not_utf8_refuses_before_anything_changes() {
 
 #[test]
 fn a_rerun_copies_a_root_file_again_after_a_second_checkout_stopped_the_first_run() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     let other = fixture_named("web");
     let repos = [Repo::new(&setup.fixture.clone), Repo::new(&other.clone)];
     setup
@@ -2843,7 +2673,7 @@ fn a_rerun_copies_a_root_file_again_after_a_second_checkout_stopped_the_first_ru
 
 #[test]
 fn a_restored_manifest_keeps_its_permission_bits() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let manifest = setup.root.join("triage/mxv.toml");
     write(&manifest, "# private\n");
@@ -2858,7 +2688,7 @@ fn a_restored_manifest_keeps_its_permission_bits() {
 
 #[test]
 fn a_manifest_with_a_second_hard_link_refuses_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let manifest = setup.root.join("triage/mxv.toml");
     write(&manifest, "# shared\n");
@@ -2869,7 +2699,7 @@ fn a_manifest_with_a_second_hard_link_refuses_the_archive() {
 
 #[test]
 fn force_deletes_a_socket_in_the_root_so_the_restore_finds_the_path_free() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let _socket = UnixListener::bind(setup.root.join("triage/s")).unwrap();
     let archive = setup.archive_with(force());
@@ -2880,7 +2710,7 @@ fn force_deletes_a_socket_in_the_root_so_the_restore_finds_the_path_free() {
 
 #[test]
 fn a_record_whose_root_path_leaves_the_workspace_is_refused_as_corrupt() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     write(setup.root.join("triage/notes.md"), "keep\n");
     setup.archive();
@@ -2895,7 +2725,7 @@ fn a_record_whose_root_path_leaves_the_workspace_is_refused_as_corrupt() {
 
 #[test]
 fn a_clone_remote_that_the_archive_drops_is_named_in_a_warning_and_a_branch_is_kept() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     git(&checkout, &["branch", "side"]);
@@ -2912,7 +2742,7 @@ fn a_clone_remote_that_the_archive_drops_is_named_in_a_warning_and_a_branch_is_k
 
 #[test]
 fn a_worktree_made_from_a_clone_is_named_in_a_warning() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let linked = setup.base.join("linked");
     git(
@@ -2936,7 +2766,7 @@ fn a_worktree_made_from_a_clone_is_named_in_a_warning() {
 
 #[test]
 fn a_version_one_archive_still_restores() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
     let archive = setup.archive();
@@ -2966,7 +2796,7 @@ fn a_version_one_archive_still_restores() {
 
 #[test]
 fn an_unborn_head_refuses_as_a_checkout_that_cannot_be_read() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     setup.create();
     git(
         &setup.checkout(),
@@ -2978,25 +2808,12 @@ fn an_unborn_head_refuses_as_a_checkout_that_cannot_be_read() {
 
 #[test]
 fn a_mirror_that_is_gone_refuses_the_archive() {
-    let setup = setup(Kind::Clone);
+    let setup = setup();
     let workspace = setup.create();
-    let mirror = workspace.checkouts[0].mirror().unwrap().to_path_buf();
+    let mirror = workspace.checkouts[0].mirror().to_path_buf();
     fs::remove_dir_all(&mirror).unwrap();
     let text = refusal_text(setup.planned(ArchiveOptions::default()));
     assert!(text.contains("MirrorMissing"), "{text}");
-}
-
-#[test]
-fn a_locked_worktree_refuses_as_a_checkout_that_cannot_be_read() {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    let path = setup.checkout().to_string_lossy().into_owned();
-    git(
-        &setup.fixture.clone,
-        &["worktree", "lock", "--reason", "mine", &path],
-    );
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("Unusable"), "{text}");
 }
 
 /// Writes the record of the workspace with the state `state`, as a
@@ -3010,35 +2827,72 @@ fn set_state(setup: &Setup, state: &str) {
 }
 
 #[test]
-fn an_archive_refuses_a_workspace_that_mxv_new_did_not_finish_of_either_kind() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        set_state(&setup, "creating");
-        assert_eq!(
-            setup.refusal(ArchiveOptions::default()),
-            ArchiveRefusal::Creating,
-            "{kind:?}"
-        );
-        assert!(setup.checkout().exists(), "{kind:?}");
-    }
+fn an_archive_refuses_a_workspace_that_mxv_new_did_not_finish() {
+    let setup = setup();
+    setup.create();
+    set_state(&setup, "creating");
+    assert_eq!(
+        setup.refusal(ArchiveOptions::default()),
+        ArchiveRefusal::Creating,
+    );
+    assert!(setup.checkout().exists());
 }
 
 #[test]
-fn an_archive_admits_a_live_workspace_of_either_kind() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let setup = setup(kind);
-        setup.create();
-        set_state(&setup, "live");
-        setup.plan(ArchiveOptions::default());
+fn an_archive_admits_a_live_workspace() {
+    let setup = setup();
+    setup.create();
+    set_state(&setup, "live");
+    setup.plan(ArchiveOptions::default());
+}
+
+#[test]
+fn a_legacy_worktree_archive_record_is_refused_safely_without_touching_disk() {
+    let setup = setup();
+    let dir = setup.archives.dir_of(&name());
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(RECORD_FILE);
+    let raw = r#"{
+  "version": 3,
+  "id": "0123456789abcdef0123456789abcdef",
+  "name": "triage",
+  "path": "/tmp/mxv/triage",
+  "kind": "worktree",
+  "state": "archived",
+  "time": 1700000000,
+  "checkouts": [
+    {
+      "folder": "app",
+      "source": "/tmp/repos/app",
+      "path": "/tmp/mxv/triage/app",
+      "branch": "triage",
+      "base": "main",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "pin": "refs/mxv/archives/0123456789abcdef0123456789abcdef/app/head"
     }
+  ]
+}
+"#;
+    write(&path, raw);
+    let err = setup.archives.read(&name()).unwrap_err();
+    let Error::CorruptRecord { source, .. } = &err else {
+        panic!("expected CorruptRecord, got {err:?}");
+    };
+    let reason = source.to_string();
+    assert!(reason.contains("legacy git worktree archive"), "{reason}");
+    assert!(reason.contains("/tmp/mxv/triage"), "{reason}");
+    assert!(
+        reason.contains("move this archive record aside"),
+        "{reason}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw);
 }
 
 #[test]
 fn a_resumed_archive_record_keeps_its_state_and_an_archived_one_is_refused_as_name_taken() {
     use crate::archive::admit::{RecordStart, record_start};
 
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let mut earlier = setup.archive();
     assert_eq!(record_start(None), Ok(RecordStart::Retiring));

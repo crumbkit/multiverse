@@ -58,7 +58,8 @@ impl<B: Backend> Workspaces<B> {
     /// mirror, as after the person gave the clone another origin too.
     #[must_use]
     pub fn repo_of_mirror(&self, checkout: &Checkout) -> Option<PathBuf> {
-        let (mirror, mirrors) = (checkout.mirror()?, self.mirrors.as_deref()?);
+        let mirror = checkout.mirror();
+        let mirrors = self.mirrors.as_path();
         let has_mirror = |repository: &Path| {
             self.backend
                 .origin_url(repository)

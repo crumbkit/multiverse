@@ -6,22 +6,20 @@ use std::fmt;
 use std::path::PathBuf;
 
 use phase::WorkspaceId;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::{BoardMount, Checkout, Reclaimed, Workspace, WorkspaceKind, WorkspaceState};
+use super::{BackendKind, BoardMount, Checkout, Reclaimed, Workspace, WorkspaceState};
 use crate::name::WorkspaceName;
-use crate::printable::in_quotes;
+use crate::printable::{in_quotes, path_in_quotes};
 
 /// The highest version of the record form that this version of multiverse
-/// reads. A record with a higher version is refused (DUR-3). Version 1 is
-/// a workspace of git worktrees, which records without a `kind` are, and
-/// its record keeps version 1 so that an older mxv still reads it.
-/// Version 2 adds `kind`, so an older mxv refuses a workspace of clones
-/// rather than treating its checkouts as worktrees. Version 3 adds the
-/// stable `id`, and every record that holds one has at least version 3,
-/// whatever its kind, so an older mxv refuses the record rather than
-/// dropping the id when it rewrites it. Version 4 is a workspace with more
-/// than one checkout, whose workspace manifest's paths are relative to the
+/// reads. A record with a higher version is refused (DUR-3). Version 1 was
+/// a legacy workspace of git worktrees, which this version refuses with
+/// recovery instructions. Version 2 is a workspace of clones (`"kind": "clone"`).
+/// Version 3 adds the stable `id`, and every record that holds one has at
+/// least version 3, so an older mxv refuses the record rather than dropping
+/// the id when it rewrites it. Version 4 is a workspace with more than one
+/// checkout, whose workspace manifest's paths are relative to the
 /// workspace's directory, so an older mxv refuses it rather than reading
 /// those paths relative to each checkout.
 pub const RECORD_VERSION: u32 = MULTI_CHECKOUT_RECORD_VERSION;
@@ -38,8 +36,31 @@ pub const ID_RECORD_VERSION: u32 = 3;
 /// stable id.
 pub const CLONE_RECORD_VERSION: u32 = 2;
 
-/// The version of the record form of a workspace of git worktrees.
-pub const WORKTREE_RECORD_VERSION: u32 = 1;
+/// The serialized `kind` value written to workspace and archive records for
+/// compatibility with earlier versions.
+pub(crate) const CLONE_KIND: &str = "clone";
+
+/// A stored checkout before validation.
+#[derive(Deserialize)]
+struct StoredCheckout {
+    /// [`Checkout::name`].
+    name: String,
+    /// [`Checkout::backend`].
+    backend: BackendKind,
+    /// [`Checkout::source`].
+    source: PathBuf,
+    /// [`Checkout::path`].
+    path: PathBuf,
+    /// [`Checkout::branch`].
+    branch: String,
+    /// [`Checkout::base`].
+    base: String,
+    /// [`Checkout::commit`].
+    commit: Option<String>,
+    /// [`Checkout::mirror`], absent in legacy worktree records.
+    #[serde(default)]
+    mirror: Option<PathBuf>,
+}
 
 /// A workspace record as the store reads it, whose state an older mxv may
 /// have left out. [`Workspace`] reads through it.
@@ -47,9 +68,10 @@ pub const WORKTREE_RECORD_VERSION: u32 = 1;
 pub(super) struct StoredWorkspace {
     /// [`Workspace::version`].
     version: u32,
-    /// [`Workspace::kind`].
+    /// The record's `kind` (`"clone"`, or absent / `"worktree"` in a legacy
+    /// worktree record).
     #[serde(default)]
-    kind: WorkspaceKind,
+    kind: Option<String>,
     /// [`Workspace::id`].
     #[serde(default)]
     id: Option<WorkspaceId>,
@@ -61,7 +83,7 @@ pub(super) struct StoredWorkspace {
     /// [`Workspace::path`].
     path: PathBuf,
     /// [`Workspace::checkouts`].
-    checkouts: Vec<Checkout>,
+    checkouts: Vec<StoredCheckout>,
     /// [`Workspace::ports`].
     #[serde(default)]
     ports: BTreeMap<String, u16>,
@@ -76,51 +98,118 @@ pub(super) struct StoredWorkspace {
     board_mounts: Vec<BoardMount>,
 }
 
-/// The checkout of a workspace record that is not made the way the
-/// record's kind says: a clone without a mirror, or a worktree with one.
-/// The store reads such a record as corrupt.
-#[derive(Debug)]
-pub(super) struct MismatchedCheckout {
-    /// The checkout's folder.
-    folder: String,
-    /// The kind that the record names.
-    kind: WorkspaceKind,
+/// The serialized form of a [`Workspace`], keeping `"kind": "clone"` on disk
+/// so earlier versions of mxv continue to read records written by this one.
+#[derive(Serialize)]
+pub(super) struct WrittenWorkspace<'a> {
+    /// [`Workspace::version`].
+    pub(super) version: u32,
+    /// Always `"clone"`.
+    pub(super) kind: &'static str,
+    /// [`Workspace::id`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) id: &'a Option<WorkspaceId>,
+    /// [`Workspace::state`].
+    pub(super) state: &'a WorkspaceState,
+    /// [`Workspace::name`].
+    pub(super) name: &'a WorkspaceName,
+    /// [`Workspace::path`].
+    pub(super) path: &'a PathBuf,
+    /// [`Workspace::checkouts`].
+    pub(super) checkouts: &'a [Checkout],
+    /// [`Workspace::ports`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) ports: &'a BTreeMap<String, u16>,
+    /// [`Workspace::pinned`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) pinned: bool,
+    /// [`Workspace::reclaimed`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reclaimed: &'a Option<Reclaimed>,
+    /// [`Workspace::board_mounts`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) board_mounts: &'a Vec<BoardMount>,
 }
 
-impl fmt::Display for MismatchedCheckout {
+/// Why a stored workspace record could not be loaded as a clone workspace.
+#[derive(Debug)]
+pub(super) enum InvalidStoredWorkspace {
+    /// A legacy version-1 or `kind: "worktree"` record, which this version
+    /// refuses without touching any files on disk.
+    LegacyWorktree {
+        /// The checkout paths named in the record (or the workspace path when
+        /// the record lists none).
+        paths: Vec<PathBuf>,
+    },
+    /// A record with an unrecognized `kind` value.
+    UnknownKind(String),
+    /// A clone record whose checkout names no mirror.
+    MissingMirror(String),
+}
+
+impl fmt::Display for InvalidStoredWorkspace {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.kind {
-            WorkspaceKind::Clone => write!(
+        match self {
+            Self::LegacyWorktree { paths } => {
+                let places = paths
+                    .iter()
+                    .map(|path| path_in_quotes(path))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(
+                    formatter,
+                    "legacy git worktree workspaces are no longer supported; no files were touched — inspect {places} for uncommitted work, remove the git worktree with `git worktree remove`, and move this record file aside"
+                )
+            }
+            Self::UnknownKind(kind) => {
+                write!(formatter, "unknown workspace kind {}", in_quotes(kind))
+            }
+            Self::MissingMirror(folder) => write!(
                 formatter,
                 "the checkout {} of a workspace of clones names no mirror",
-                in_quotes(&self.folder)
-            ),
-            WorkspaceKind::Worktree => write!(
-                formatter,
-                "the checkout {} of a workspace of worktrees names a mirror",
-                in_quotes(&self.folder)
+                in_quotes(folder)
             ),
         }
     }
 }
 
-/// Returns the first of `checkouts` that is not made the way `kind` says,
-/// or `None` when every one is. Reading a record and writing one both run
-/// this check, so a record that the store wrote always reads back.
-pub(super) fn mismatched(kind: WorkspaceKind, checkouts: &[Checkout]) -> Option<&Checkout> {
-    checkouts
-        .iter()
-        .find(|checkout| checkout.made.kind() != kind)
-}
-
 impl TryFrom<StoredWorkspace> for Workspace {
-    type Error = MismatchedCheckout;
+    type Error = InvalidStoredWorkspace;
 
     fn try_from(stored: StoredWorkspace) -> Result<Self, Self::Error> {
-        if let Some(checkout) = mismatched(stored.kind, &stored.checkouts) {
-            return Err(MismatchedCheckout {
-                folder: checkout.name.clone(),
-                kind: stored.kind,
+        let legacy_worktree = stored.version == 1
+            || stored.kind.is_none()
+            || stored.kind.as_deref() == Some("worktree");
+        if legacy_worktree {
+            let mut paths: Vec<PathBuf> = stored
+                .checkouts
+                .iter()
+                .map(|checkout| checkout.path.clone())
+                .collect();
+            if paths.is_empty() {
+                paths.push(stored.path);
+            }
+            return Err(InvalidStoredWorkspace::LegacyWorktree { paths });
+        }
+        if let Some(kind) = stored.kind.as_deref()
+            && kind != CLONE_KIND
+        {
+            return Err(InvalidStoredWorkspace::UnknownKind(kind.to_owned()));
+        }
+        let mut checkouts = Vec::with_capacity(stored.checkouts.len());
+        for checkout in stored.checkouts {
+            let Some(mirror) = checkout.mirror else {
+                return Err(InvalidStoredWorkspace::MissingMirror(checkout.name));
+            };
+            checkouts.push(Checkout {
+                name: checkout.name,
+                backend: checkout.backend,
+                source: checkout.source,
+                path: checkout.path,
+                branch: checkout.branch,
+                base: checkout.base,
+                commit: checkout.commit,
+                mirror,
             });
         }
         // An older mxv wrote no state. Its `mxv new` of clones wrote the
@@ -129,12 +218,8 @@ impl TryFrom<StoredWorkspace> for Workspace {
         // commit is one that `mxv new` did not finish. `retiring` is never
         // inferred.
         let state = stored.state.unwrap_or_else(|| {
-            let unfinished = stored.kind == WorkspaceKind::Clone
-                && !stored.checkouts.is_empty()
-                && stored
-                    .checkouts
-                    .iter()
-                    .all(|checkout| checkout.commit.is_none());
+            let unfinished =
+                !checkouts.is_empty() && checkouts.iter().all(|checkout| checkout.commit.is_none());
             if unfinished {
                 WorkspaceState::Creating
             } else {
@@ -143,12 +228,11 @@ impl TryFrom<StoredWorkspace> for Workspace {
         });
         Ok(Self {
             version: stored.version,
-            kind: stored.kind,
             id: stored.id,
             state,
             name: stored.name,
             path: stored.path,
-            checkouts: stored.checkouts,
+            checkouts,
             ports: stored.ports,
             pinned: stored.pinned,
             reclaimed: stored.reclaimed,

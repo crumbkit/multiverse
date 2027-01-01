@@ -1,5 +1,5 @@
 use clap::CommandFactory as _;
-use multiverse::{Workspace, WorkspaceKind};
+use multiverse::Workspace;
 
 use super::row::{MOST_STEPS, Summary, SweepRow, SweepState, planned_before_new, steps};
 use crate::caller::SWEPT_FIRST;
@@ -144,9 +144,7 @@ pub(crate) fn live(name: &str) -> Workspace {
     let new = Workspace::new(name.parse().unwrap(), format!("/w/{name}").into(), vec![]);
     let mut record = serde_json::to_value(new).unwrap();
     record["state"] = "live".into();
-    let mut workspace: Workspace = serde_json::from_value(record).unwrap();
-    workspace.kind = WorkspaceKind::Clone;
-    workspace
+    serde_json::from_value(record).unwrap()
 }
 
 #[test]

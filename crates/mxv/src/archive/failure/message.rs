@@ -211,18 +211,6 @@ impl fmt::Display for ArchiveFailure {
                 occupant,
                 ..
             } => fmt_restore_name_taken(formatter, name, path, occupant),
-            Self::BranchMoved {
-                folder,
-                branch,
-                pinned,
-                tip,
-                ..
-            } => write!(
-                formatter,
-                "the branch {} of {} points at {tip}, and the archive pinned {pinned}",
-                in_quotes(branch),
-                in_quotes(folder)
-            ),
             Self::CommitMissing { folder, commit, .. } => write!(
                 formatter,
                 "the commit {commit} of {} is gone from every repository that mxv can read, so mxv cannot rebuild this checkout",

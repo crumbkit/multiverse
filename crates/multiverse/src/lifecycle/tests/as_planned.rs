@@ -12,7 +12,7 @@ use super::*;
 fn declared() -> (Setup, PathBuf) {
     crate::git::without_config_of_the_person();
     let mut setup = fresh();
-    setup.workspaces = setup.workspaces.with_mirrors(setup.base.join("mirrors"));
+    setup.workspaces.mirrors = setup.base.join("mirrors");
     let checkout = setup.create().checkouts[0].path.clone();
     write(checkout.join(".gitignore"), "data/\n");
     write(checkout.join("mxv.toml"), "disposable = [\"data/\"]\n");

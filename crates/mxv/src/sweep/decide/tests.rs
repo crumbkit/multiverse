@@ -1,11 +1,10 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
-use multiverse::{MergeTips, Workspace, WorkspaceKind};
+use multiverse::{MergeTips, Workspace};
 
-use super::{Decision, MOST_AT_ONCE, Verdicts, decide, judged};
+use super::{Decision, MOST_AT_ONCE, Verdicts, decide};
 use crate::sweep::tests::live;
 use crate::together::tests::Open;
 
@@ -111,40 +110,4 @@ fn a_decision_that_panics_gives_no_verdict_of_any_workspace() {
         )
     }));
     assert!(result.is_err());
-}
-
-#[test]
-fn workspaces_of_worktrees_are_judged_one_after_another_beside_the_clones() {
-    let worktree = |name: &str| {
-        let mut workspace = live(name);
-        workspace.kind = WorkspaceKind::Worktree;
-        workspace
-    };
-    let workspaces = vec![
-        live("a"),
-        worktree("b"),
-        live("c"),
-        worktree("d"),
-        worktree("e"),
-    ];
-    let every = Open::default();
-    let worktrees = Open::default();
-
-    let found = judged(
-        workspaces,
-        |workspace| workspace,
-        |workspace| {
-            // The two clones and one worktree are open together.
-            every.wait_for(3);
-            if workspace.kind == WorkspaceKind::Worktree {
-                worktrees.wait_for_company(Duration::from_millis(50));
-            }
-            workspace.name.to_string()
-        },
-    );
-
-    assert_eq!(every.most(), 3);
-    assert_eq!(worktrees.most(), 1);
-    let answers: Vec<String> = found.into_iter().map(|(_, answer)| answer).collect();
-    assert_eq!(answers, ["a", "b", "c", "d", "e"]);
 }

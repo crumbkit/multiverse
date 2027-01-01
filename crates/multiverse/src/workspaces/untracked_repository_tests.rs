@@ -12,22 +12,13 @@ use std::path::{Path, PathBuf};
 
 use super::clone_tests::{FORCE, NOTHING, Setup, created, plan, removed, setup};
 use super::hidden_work_tests::{EVERYTHING, WORKSPACE, texts, with_library};
-use crate::git::Git;
-use crate::record::WorkspaceKind;
-use crate::store::Store;
 use crate::testing::{git, write};
-use crate::workspaces::{Allow, RemovalPlan, Workspaces};
+use crate::workspaces::{Allow, RemovalPlan};
 
-/// Returns a setup and the checkout of its workspace [`WORKSPACE`], of `kind`.
-fn with_checkout(kind: WorkspaceKind) -> (Setup, PathBuf) {
-    let mut setup = setup();
-    if kind == WorkspaceKind::Worktree {
-        // Without mirrors, a new workspace is a worktree.
-        let state = setup.fixture.dir.path().canonicalize().unwrap();
-        setup.workspaces = Workspaces::new(Store::new(state.join("records")), Git);
-    }
+/// Returns a setup and the checkout of its workspace [`WORKSPACE`].
+fn with_checkout() -> (Setup, PathBuf) {
+    let setup = setup();
     let workspace = created(&setup, WORKSPACE);
-    assert_eq!(workspace.kind, kind);
     let checkout = workspace.checkouts[0].path.clone();
     (setup, checkout)
 }
@@ -101,48 +92,32 @@ fn refused_as_unread(setup: &Setup, reason: &str) {
 
 #[test]
 fn a_commit_in_an_untracked_repository_needs_leave_of_its_own() {
-    for kind in [WorkspaceKind::Clone, WorkspaceKind::Worktree] {
-        for folder in ["library", "tools/lint"] {
-            let (setup, checkout) = with_checkout(kind);
-            commit(&cloned(&setup, &checkout.join(folder)));
-            let holder = format!("refs/heads/main of {folder}");
-            refused_until_commits_may_go(&setup, &checkout, &holder);
-        }
+    for folder in ["library", "tools/lint"] {
+        let (setup, checkout) = with_checkout();
+        commit(&cloned(&setup, &checkout.join(folder)));
+        let holder = format!("refs/heads/main of {folder}");
+        refused_until_commits_may_go(&setup, &checkout, &holder);
     }
 }
 
 #[test]
 fn an_untracked_repository_without_commits_of_its_own_needs_no_leave_to_delete_commits() {
-    for kind in [WorkspaceKind::Clone, WorkspaceKind::Worktree] {
-        let (setup, checkout) = with_checkout(kind);
-        write(
-            cloned(&setup, &checkout.join("library")).join("new.txt"),
-            "mine\n",
-        );
-        // This one has no commit at all.
-        git(&checkout, &["init", "--quiet", "sketch"]);
-        write(checkout.join("sketch/new.txt"), "mine\n");
-        let refused = plan(&setup, WORKSPACE, NOTHING);
-        assert!(matches!(refused, RemovalPlan::Dirty { .. }), "{refused:?}");
-        removed_with_force(&setup, &checkout);
-    }
-}
-
-#[test]
-fn a_worktree_that_lost_its_git_file_needs_leave_for_a_commit_in_an_untracked_repository() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Worktree);
-    commit(&cloned(&setup, &checkout.join("library")));
-    fs::remove_file(checkout.join(".git")).unwrap();
-    let holder = "refs/heads/main of library";
-    assert_eq!(refused(&setup, FORCE), (1, vec![holder.to_owned()]));
-    let removal = removed(&setup, WORKSPACE, EVERYTHING);
-    assert_eq!(removal.checkouts[0].lost_commits(), 1);
-    assert!(!checkout.exists());
+    let (setup, checkout) = with_checkout();
+    write(
+        cloned(&setup, &checkout.join("library")).join("new.txt"),
+        "mine\n",
+    );
+    // This one has no commit at all.
+    git(&checkout, &["init", "--quiet", "sketch"]);
+    write(checkout.join("sketch/new.txt"), "mine\n");
+    let refused = plan(&setup, WORKSPACE, NOTHING);
+    assert!(matches!(refused, RemovalPlan::Dirty { .. }), "{refused:?}");
+    removed_with_force(&setup, &checkout);
 }
 
 #[test]
 fn a_submodule_that_a_change_of_branch_leaves_behind_counts() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     git(&checkout, &["switch", "--quiet", "-c", "with-library"]);
     let library = cloned(&setup, &checkout.join("library"));
     git(&checkout, &["add", "library"]);
@@ -175,7 +150,7 @@ fn a_submodule_left_behind_whose_git_directory_the_clone_keeps_counts_once() {
 
 #[test]
 fn every_commit_of_an_untracked_repository_without_a_remote_counts() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = checkout.join("library");
     git(
         &checkout,
@@ -192,7 +167,7 @@ fn every_commit_of_an_untracked_repository_without_a_remote_counts() {
 
 #[test]
 fn a_commit_that_any_remote_of_an_untracked_repository_holds_does_not_count() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = cloned(&setup, &checkout.join("library"));
     let backup = setup.fixture.dir.path().join("backup.git");
     let backup = backup.to_str().unwrap();
@@ -224,7 +199,7 @@ fn a_remote_inside_the_workspace_does_not_hold_a_commit() {
     };
     let addresses: [Address<'_>; 5] = [&absolute, &file, &host, &relative, &linked];
     for address in addresses {
-        let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+        let (setup, checkout) = with_checkout();
         let store = checkout.parent().unwrap().join("store.git");
         git(
             &checkout,
@@ -241,7 +216,7 @@ fn a_remote_inside_the_workspace_does_not_hold_a_commit() {
 
 #[test]
 fn a_bare_repository_in_the_checkout_counts() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     git(&checkout, &["init", "--quiet", "--bare", "store.git"]);
     let library = cloned(&setup, &setup.fixture.dir.path().join("elsewhere"));
     let store = checkout.join("store.git").display().to_string();
@@ -255,7 +230,7 @@ fn a_repository_inside_a_submodule_or_another_repository_counts() {
     commit(&cloned(&setup, &checkout.join("library/inner")));
     refused_until_commits_may_go(&setup, &checkout, "refs/heads/main of library/inner");
 
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let outer = cloned(&setup, &checkout.join("outer"));
     commit(&outer);
     commit(&cloned(&setup, &outer.join("inner")));
@@ -275,7 +250,7 @@ fn a_repository_inside_a_submodule_or_another_repository_counts() {
 
 #[test]
 fn a_submodule_of_an_untracked_repository_whose_files_are_gone_counts() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = cloned(&setup, &checkout.join("library"));
     write(library.join("new.txt"), "mine\n");
     let shelf = cloned(&setup, &library.join("shelf"));
@@ -292,7 +267,7 @@ fn a_submodule_of_an_untracked_repository_whose_files_are_gone_counts() {
 #[test]
 fn an_ignored_repository_counts_except_in_a_disposable_folder() {
     for (folder, counts) in [("vendor", true), ("node_modules", false)] {
-        let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+        let (setup, checkout) = with_checkout();
         let exclude = checkout.join(".git/info/exclude");
         write(exclude, "vendor/\nnode_modules/\n");
         commit(&cloned(&setup, &checkout.join(folder).join("library")));
@@ -312,7 +287,7 @@ fn an_ignored_repository_counts_except_in_a_disposable_folder() {
 
 #[test]
 fn a_repository_in_a_folder_whose_files_the_checkout_tracks_counts() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let tools = checkout.join("tools");
     fs::create_dir(&tools).unwrap();
     write(tools.join("lint.txt"), "ours\n");
@@ -328,7 +303,7 @@ fn a_repository_in_a_folder_whose_files_the_checkout_tracks_counts() {
 
 #[test]
 fn a_worktree_of_a_repository_that_stays_needs_no_leave() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let elsewhere = checkout.join("elsewhere");
     let add = ["worktree", "add", "--quiet", "-b", "elsewhere"];
     let add = [&add[..], &[elsewhere.to_str().unwrap()]].concat();
@@ -339,7 +314,7 @@ fn a_worktree_of_a_repository_that_stays_needs_no_leave() {
 
 #[test]
 fn a_worktree_of_the_clone_inside_the_checkout_counts_once() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     git(
         &checkout,
         &["worktree", "add", "--quiet", "-b", "inner", "inner"],
@@ -353,7 +328,7 @@ fn a_worktree_of_the_clone_inside_the_checkout_counts_once() {
 
 #[test]
 fn a_folder_that_mxv_cannot_search_needs_every_leave() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let closed = checkout.join("drafts/closed");
     fs::create_dir_all(&closed).unwrap();
     write(checkout.join("drafts/new.txt"), "mine\n");
@@ -361,7 +336,7 @@ fn a_folder_that_mxv_cannot_search_needs_every_leave() {
     refused_as_unread(&setup, "drafts/closed");
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let deep = checkout.join("drafts").join(["d"; 105].join("/"));
     fs::create_dir_all(&deep).unwrap();
     write(deep.join("new.txt"), "mine\n");
@@ -370,13 +345,11 @@ fn a_folder_that_mxv_cannot_search_needs_every_leave() {
 
 #[test]
 fn an_untracked_repository_that_git_cannot_read_needs_every_leave() {
-    for kind in [WorkspaceKind::Clone, WorkspaceKind::Worktree] {
-        let (setup, checkout) = with_checkout(kind);
-        let library = cloned(&setup, &checkout.join("library"));
-        commit(&library);
-        fs::rename(library.join(".git/HEAD"), library.join(".git/HEAD.aside")).unwrap();
-        refused_as_unread(&setup, "library");
-    }
+    let (setup, checkout) = with_checkout();
+    let library = cloned(&setup, &checkout.join("library"));
+    commit(&library);
+    fs::rename(library.join(".git/HEAD"), library.join(".git/HEAD.aside")).unwrap();
+    refused_as_unread(&setup, "library");
 }
 
 /// Makes a repository at `dir`, whose one commit a branch of the bare
@@ -416,7 +389,7 @@ const NAMES_D: &str = "[submodule \"d\"]\n\tpath = d\n\turl = ./d\n";
 
 #[test]
 fn a_submodule_deeper_than_mxv_reads_needs_every_leave() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let store = store(&setup);
     let deepest = checkout.join(["d"; 10].join("/"));
     fs::create_dir_all(&deepest).unwrap();
@@ -456,7 +429,7 @@ fn a_submodule_whose_path_is_not_utf_8_needs_every_leave() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
 
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let store = store(&setup);
     let plain = checkout.join("caf");
     fs::create_dir(&plain).unwrap();
@@ -471,7 +444,7 @@ fn a_submodule_whose_path_is_not_utf_8_needs_every_leave() {
 
 #[test]
 fn a_submodule_is_named_by_its_folder_or_by_its_name_once_its_files_are_gone() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let origin = setup.fixture.origin.to_str().unwrap();
     let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
     let add = ["add", "--name", "shelf-of-books", origin, "library/shelf"];
@@ -511,19 +484,17 @@ fn made_partial(dir: &Path, lacking: &str) -> PathBuf {
 
 #[test]
 fn a_partial_clone_inside_a_checkout_is_read_without_contacting_its_remote() {
-    for kind in [WorkspaceKind::Clone, WorkspaceKind::Worktree] {
-        let (setup, checkout) = with_checkout(kind);
-        let library = cloned(&setup, &checkout.join("library"));
-        commit(&library);
-        let marker = made_partial(&library, "HEAD");
-        refused_as_unread(&setup, "library");
-        assert!(!marker.exists(), "git contacted the remote");
-    }
+    let (setup, checkout) = with_checkout();
+    let library = cloned(&setup, &checkout.join("library"));
+    commit(&library);
+    let marker = made_partial(&library, "HEAD");
+    refused_as_unread(&setup, "library");
+    assert!(!marker.exists(), "git contacted the remote");
 }
 
 #[test]
 fn a_commit_whose_contents_a_partial_clone_lacks_counts_without_contacting_its_remote() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = cloned(&setup, &checkout.join("library"));
     git(&library, &["switch", "--quiet", "--detach"]);
     commit(&library);
@@ -537,7 +508,7 @@ fn a_commit_whose_contents_a_partial_clone_lacks_counts_without_contacting_its_r
 
 #[test]
 fn a_bare_repository_counts_beside_the_repository_inside_it() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     git(&checkout, &["init", "--quiet", "--bare", "store.git"]);
     let library = cloned(&setup, &setup.fixture.dir.path().join("elsewhere"));
     let store = checkout.join("store.git");
@@ -550,7 +521,7 @@ fn a_bare_repository_counts_beside_the_repository_inside_it() {
 
 #[test]
 fn a_bare_repository_whose_head_is_a_link_counts() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     git(&checkout, &["init", "--quiet", "--bare", "store.git"]);
     let library = cloned(&setup, &setup.fixture.dir.path().join("elsewhere"));
     let store = checkout.join("store.git");
@@ -574,7 +545,7 @@ fn with_other_history(dir: &Path) -> [String; 2] {
 fn a_commit_counts_when_a_graft_or_a_replacement_joins_it_to_a_pushed_one() {
     for inside in [true, false] {
         for file in [true, false] {
-            let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+            let (setup, checkout) = with_checkout();
             let (dir, of) = if inside {
                 (cloned(&setup, &checkout.join("library")), " of library")
             } else {
@@ -595,7 +566,7 @@ fn a_commit_counts_when_a_graft_or_a_replacement_joins_it_to_a_pushed_one() {
 
 #[test]
 fn a_push_address_that_is_a_path_to_nothing_leaves_the_remote_outside_the_workspace() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = cloned(&setup, &checkout.join("library"));
     git(
         &library,
@@ -606,35 +577,8 @@ fn a_push_address_that_is_a_path_to_nothing_leaves_the_remote_outside_the_worksp
 }
 
 #[test]
-fn a_worktree_that_lost_its_git_file_needs_leave_for_a_commit_in_its_submodule() {
-    for gone in [false, true] {
-        let (setup, checkout) = with_checkout(WorkspaceKind::Worktree);
-        let origin = setup.fixture.origin.to_str().unwrap();
-        let local = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
-        let add = ["add", "--name", "shelf-of-books", origin, "library/shelf"];
-        git(&checkout, &[&local[..], &add].concat());
-        all_pushed(&checkout);
-        commit(&checkout.join("library/shelf"));
-        fs::remove_file(checkout.join(".git")).unwrap();
-        let of = if gone {
-            fs::remove_dir_all(checkout.join("library/shelf")).unwrap();
-            "shelf-of-books, whose files are gone"
-        } else {
-            "library/shelf"
-        };
-        let holder = format!("refs/heads/main of the submodule {of}");
-        assert_eq!(refused(&setup, FORCE), (1, vec![holder.clone()]));
-        let removal = removed(&setup, WORKSPACE, EVERYTHING);
-        assert_eq!(removal.checkouts[0].lost_commits(), 1);
-        let named = |warning: &String| warning.contains(&holder);
-        assert!(removal.warnings.iter().any(named), "{removal:?}");
-        assert!(!checkout.exists());
-    }
-}
-
-#[test]
 fn the_patches_of_a_repository_inside_a_checkout_name_a_submodule_by_its_commit_alone() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = cloned(&setup, &checkout.join("library"));
     let shelf = library.join(".git/shelf");
     git(&library, &["init", "--quiet", ".git/shelf"]);
@@ -666,7 +610,7 @@ fn the_patches_of_a_repository_inside_a_checkout_name_a_submodule_by_its_commit_
 #[test]
 fn a_push_address_with_a_slash_that_names_nothing_holds_no_commit() {
     for gone in [false, true] {
-        let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+        let (setup, checkout) = with_checkout();
         let library = cloned(&setup, &checkout.join("library"));
         write(library.join("new.txt"), "mine\n");
         let shelf = cloned(&setup, &library.join("shelf"));
@@ -703,7 +647,7 @@ fn with_program(dir: &Path, then: &str) -> (PathBuf, String) {
 
 #[test]
 fn a_signed_commit_of_a_repository_inside_a_checkout_counts_without_a_check_of_its_signature() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = cloned(&setup, &checkout.join("library"));
     // It reads the whole commit, because git fails when it cannot write it all.
     let signs = "cat > /dev/null\n\
@@ -732,7 +676,7 @@ fn a_signed_commit_of_a_repository_inside_a_checkout_counts_without_a_check_of_i
 
 #[test]
 fn the_patches_of_a_repository_inside_a_checkout_hold_its_files_as_they_are() {
-    let (setup, checkout) = with_checkout(WorkspaceKind::Clone);
+    let (setup, checkout) = with_checkout();
     let library = cloned(&setup, &checkout.join("library"));
     let (marker, program) = with_program(&library, "cat \"$1\"\n");
     git(&library, &["config", "diff.book.textconv", &program]);

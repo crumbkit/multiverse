@@ -42,9 +42,8 @@ pub struct ArchivedCheckout {
     pub upstream_remote: Option<String>,
     /// The commit that the checkout's `HEAD` named.
     pub commit: String,
-    /// The bare mirror that holds a clone's pin, or `None` for a worktree.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mirror: Option<PathBuf>,
+    /// The bare mirror that holds the clone's pin.
+    pub mirror: PathBuf,
     /// The reference that keeps the commit.
     pub pin: String,
     /// The commits of `HEAD` that no remote branch of `origin` held when the
@@ -210,20 +209,16 @@ impl ArchivedCheckout {
         pins
     }
 
-    /// Returns the repository that holds the checkout's pin: its mirror, or
-    /// its source for a worktree.
+    /// Returns the mirror that holds the checkout's pin.
     #[must_use]
     pub fn pin_repository(&self) -> &Path {
-        self.pin_holder().path()
+        &self.mirror
     }
 
-    /// Returns the repository that holds the checkout's pin, and says
-    /// whether it is a mirror.
+    /// Returns the mirror that holds the checkout's pin.
     #[must_use]
     pub fn pin_holder(&self) -> RefHolder<'_> {
-        self.mirror
-            .as_deref()
-            .map_or(RefHolder::Repository(&self.source), RefHolder::Mirror)
+        RefHolder::Mirror(&self.mirror)
     }
 }
 

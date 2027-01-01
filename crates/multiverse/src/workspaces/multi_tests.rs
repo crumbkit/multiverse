@@ -17,7 +17,7 @@ use crate::error::Error;
 use crate::git::Git;
 use crate::name::WorkspaceName;
 use crate::needs::follow::Holder;
-use crate::record::{MULTI_CHECKOUT_RECORD_VERSION, Made, Workspace, WorkspaceState};
+use crate::record::{MULTI_CHECKOUT_RECORD_VERSION, Workspace, WorkspaceState};
 use crate::store::Store;
 use crate::testing::{Fixture, fixture_named, git, push_branch, write};
 use crate::workspaces::tests::Scripted;
@@ -39,8 +39,7 @@ pub(super) struct Setup {
 pub(super) fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
-    let workspaces =
-        Workspaces::new(Store::new(base.join("state")), Git).with_mirrors(base.join("mirrors"));
+    let workspaces = Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
     Setup {
         api: fixture_named("api"),
         web: fixture_named("web"),
@@ -202,7 +201,7 @@ fn before_each_fetch(setup: &Setup, before: fn(&Path) -> Option<Error>) -> Works
     let mut backend = Scripted::plain();
     backend.before_mirror_fetch = before;
     let mirrors = setup.state.with_file_name("mirrors");
-    Workspaces::new(Store::new(setup.state.clone()), backend).with_mirrors(mirrors)
+    Workspaces::new(Store::new(setup.state.clone()), backend, mirrors)
 }
 
 /// Returns the repository of `fixture` by the URL of its origin.
@@ -320,7 +319,7 @@ fn two_checkouts_of_one_origin_each_keep_their_own_default_branch_beside_a_third
     let mirrors: Vec<&Path> = workspace
         .checkouts
         .iter()
-        .map(|checkout| checkout.mirror().unwrap())
+        .map(|checkout| checkout.mirror())
         .collect();
     assert_eq!(mirrors[0], mirrors[1]);
     assert_ne!(mirrors[0], mirrors[2]);
@@ -736,7 +735,7 @@ fn stopped_add(setup: &Setup) -> PathBuf {
     let url = crate::RepoUrl::from_remote(&setup.web.origin.display().to_string()).unwrap();
     let origin = crate::mirror::Origin::of(url, &setup.web.clone).unwrap();
     let mirrors = setup.state.parent().unwrap().join("mirrors");
-    planned.made = Made::clone_of(mirrors.join(origin.key));
+    planned.mirror = mirrors.join(origin.key);
     workspace.checkouts.push(planned);
     setup.workspaces.store.update(&mut workspace).unwrap();
     setup.root.join("triage/web")

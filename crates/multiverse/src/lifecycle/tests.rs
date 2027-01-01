@@ -74,7 +74,7 @@ struct Setup {
 fn fresh() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
-    let mut workspaces = Workspaces::new(Store::new(base.join("state")), Git);
+    let mut workspaces = Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
     workspaces.checkpoint = at_checkpoint;
     HOOK.with(|hook| *hook.borrow_mut() = None);
     Setup {
@@ -190,7 +190,7 @@ impl Setup {
         let pin = &archive.checkouts[0].pin;
         let dir = pin.strip_suffix("head").unwrap();
         git(
-            &self.fixture.clone,
+            archive.checkouts[0].pin_repository(),
             &["for-each-ref", "--format=%(refname)", dir],
         )
     }
@@ -1058,7 +1058,8 @@ fn a_second_archive_that_plans_during_the_first_archives_retire_fails_busy_and_m
         if step.starts_with("moved:") {
             // A second archive plans while the first holds a checkout in
             // quarantine, with its own handles on the same records.
-            let workspaces = Workspaces::new(Store::new(base.join("state")), Git);
+            let workspaces =
+                Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
             let archives = Archives::new(base.join("archives"), base.join("data/archives"));
             let runs = Runs::new(&base.join("runs")).with_lock_wait(Duration::ZERO);
             let second = Lifecycle::new(&workspaces, &archives, &runs)
@@ -1416,9 +1417,6 @@ impl Setup {
         self.create();
         let plan = self.archive_plan();
         let archive = self.stopped_archive(plan, "removed");
-        // A worktree archive keeps its branch in the repository, which the
-        // newer workspace of the name needs.
-        git(&self.fixture.clone, &["branch", "-D", "triage"]);
         self.create();
         archive
     }

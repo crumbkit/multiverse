@@ -11,7 +11,6 @@ use crate::backend::{Backend, Changes, Concealed, Head, RefHolder, WipTrees};
 use crate::error::Error;
 use crate::overlap::{both, each};
 use crate::printable::in_quotes;
-use crate::record::WorkspaceKind;
 use crate::store;
 use crate::workspaces::{CheckoutRemoval, Fate, Workspaces};
 
@@ -24,13 +23,8 @@ pub(super) enum Order {
     Together,
     /// The state, the references and then the uncommitted work are read one
     /// after another, each once the part before it has ended. This is for the
-    /// snapshot after the move, which the deletion follows. It takes the
-    /// result of [`Workspaces::detached`], which can need seconds, because an
-    /// edit made during such a read would be in no later one. After the
-    /// uncommitted work only two short reads follow, and they overlap: the
-    /// paths, and the reflog of a worktree's `HEAD`, which shows a commit made
-    /// since the detached commits were read.
-    InTurn(Vec<String>),
+    /// snapshot after the move, which the deletion follows.
+    InTurn,
 }
 
 /// A checkout's git state and path list at one moment.
@@ -46,16 +40,9 @@ pub(super) struct Snapshot {
     stashes: Vec<String>,
     /// The commits that only this checkout holds.
     unpushed: Vec<String>,
-    /// The commits of a worktree that only the reflog of its `HEAD` holds,
-    /// which deleting the worktree deletes. For a clone, `unpushed` has them.
-    detached: Vec<String>,
-    /// Each commit that the reflog of a worktree's `HEAD` names. It is empty
-    /// for a clone.
-    reflog: BTreeSet<String>,
     /// What `git status` does not show, one item for each.
     concealed: Vec<String>,
-    /// Each reference that the archive reads, with the object it names: a
-    /// clone's every reference, and a worktree's per-worktree references.
+    /// Each reference that the archive reads, with the object it names.
     refs: Vec<String>,
     /// The trees of the index and of the working files, which the commits
     /// of the uncommitted work hold.
@@ -102,7 +89,6 @@ impl Snapshot {
             ("ignored path", &self.ignored, &later.ignored),
             ("stash", &self.stashes, &later.stashes),
             ("commit", &self.unpushed, &later.unpushed),
-            ("detached commit", &self.detached, &later.detached),
             ("hidden work", &self.concealed, &later.concealed),
             ("reference", &self.refs, &later.refs),
         ];
@@ -120,13 +106,6 @@ impl Snapshot {
                     .map(|item| format!("{what} is gone: {}", in_quotes(item))),
             );
         }
-        // An entry that expired is no loss, so only new ones count.
-        found.extend(
-            later
-                .reflog
-                .difference(&self.reflog)
-                .map(|commit| format!("new commit in the reflog of HEAD: {}", in_quotes(commit))),
-        );
         found.extend(
             later
                 .paths
@@ -203,14 +182,12 @@ impl<B: Backend> Workspaces<B> {
         confirmed: &ArchivePlan,
         index: &Path,
     ) -> Result<BTreeMap<String, Snapshot>, Error> {
-        let kind = confirmed.removal.workspace.kind;
         let read = |place: usize, planned: &CheckoutRemoval| -> Result<_, Error> {
             if planned.directory != Fate::Removed {
                 return Ok(None);
             }
             let folder = &planned.checkout.name;
             let snapshot = self.snapshot(
-                kind,
                 &planned.checkout.path,
                 planned,
                 confirmed.left_out(folder),
@@ -223,23 +200,11 @@ impl<B: Backend> Workspaces<B> {
         Ok(found.into_iter().flatten().collect())
     }
 
-    /// Returns the commits of the worktree at `dir` that only the reflog of
-    /// its `HEAD` holds. A worktree's branches stay in its repository, but that
-    /// reflog goes with it. For a clone it returns nothing, because the count
-    /// of its unpushed commits has them.
-    pub(super) fn detached(&self, kind: WorkspaceKind, dir: &Path) -> Result<Vec<String>, Error> {
-        match kind {
-            WorkspaceKind::Clone => Ok(Vec::new()),
-            WorkspaceKind::Worktree => self.backend.detached_commits(dir),
-        }
-    }
-
     /// Reads the git state and the path list of a checkout at `dir`, which
     /// `planned` describes, reading the uncommitted work without
     /// `left_out` through `index`, in `order`.
     pub(super) fn snapshot(
         &self,
-        kind: WorkspaceKind,
         dir: &Path,
         planned: &CheckoutRemoval,
         left_out: &[String],
@@ -253,28 +218,19 @@ impl<B: Backend> Workspaces<B> {
         // The count of the unpushed commits writes no reference.
         let references = || -> Result<_, Error> {
             let own = RefHolder::Repository(dir);
-            Ok(if kind == WorkspaceKind::Clone {
-                (
-                    self.backend.stashes(dir)?,
-                    self.backend.unpushed_commits(dir)?,
-                    self.backend.refs_under(own, "refs/")?,
-                )
-            } else {
-                (
-                    Vec::new(),
-                    Vec::new(),
-                    self.backend.refs_under(own, "refs/worktree/")?,
-                )
-            })
+            Ok((
+                self.backend.stashes(dir)?,
+                self.backend.unpushed_commits(dir)?,
+                self.backend.refs_under(own, "refs/")?,
+            ))
         };
         let work = || self.backend.wip_trees(dir, index, left_out);
-        let (state, references, wip, detached) = match order {
+        let (state, references, wip) = match order {
             Order::Together => {
-                let history = || both(references, || self.detached(kind, dir));
-                let (state, ((references, detached), wip)) = both(state, || both(history, work));
-                (state?, references?, wip?, detached?)
+                let (state, (references, wip)) = both(state, || both(references, work));
+                (state?, references?, wip?)
             }
-            Order::InTurn(detached) => (state()?, references()?, work()?, detached),
+            Order::InTurn => (state()?, references()?, work()?),
         };
         let (mut head, changes, concealed) = state;
         let (stashes, unpushed, refs) = references;
@@ -310,23 +266,13 @@ impl<B: Backend> Workspaces<B> {
         // The walk is last in either order, so it sees each path that appears
         // while git reads, and no file that git writes for a moment inside a
         // submodule.
-        // git reads the reflog meanwhile and writes nothing.
-        let (walked, reflog) = both(
-            || collect_paths(dir, dir, &skip, &mut paths, &mut disposable),
-            || match kind {
-                WorkspaceKind::Clone => Ok(Vec::new()),
-                WorkspaceKind::Worktree => self.backend.head_reflog(dir),
-            },
-        );
-        walked?;
+        collect_paths(dir, dir, &skip, &mut paths, &mut disposable)?;
         Ok(Snapshot {
             head,
             changed: changes.changed,
             ignored: changes.ignored,
             stashes,
             unpushed,
-            detached,
-            reflog: reflog?.into_iter().collect(),
             concealed: hidden,
             refs: refs
                 .into_iter()

@@ -6,13 +6,13 @@ use std::path::PathBuf;
 
 use phase::WorkspaceId;
 use phase::random::RANDOM_DEVICE;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::error::Error;
 use crate::manifest::MANIFEST_FILE;
 use crate::name::WorkspaceName;
 
-use stored::{StoredWorkspace, mismatched};
+use stored::{CLONE_KIND, StoredWorkspace, WrittenWorkspace};
 
 mod agents;
 mod checkout;
@@ -21,25 +21,20 @@ mod stored;
 
 pub(crate) use agents::written_agents_texts;
 pub use agents::{AGENTS_FILE, agents_text};
-pub use checkout::{BackendKind, Checkout, Made};
-pub use state::{WorkspaceKind, WorkspaceState};
+pub use checkout::{BackendKind, Checkout};
+pub use state::WorkspaceState;
+pub(crate) use stored::CLONE_KIND as WORKSPACE_CLONE_KIND;
 pub use stored::{
     CLONE_RECORD_VERSION, ID_RECORD_VERSION, MULTI_CHECKOUT_RECORD_VERSION, RECORD_VERSION,
-    WORKTREE_RECORD_VERSION,
 };
 
 /// The record of one workspace.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "StoredWorkspace")]
 #[non_exhaustive]
 pub struct Workspace {
     /// The version of the record form, which is [`RECORD_VERSION`].
     pub version: u32,
-    /// How the workspace's checkouts are made. A record without a `kind`
-    /// reads as [`WorkspaceKind::Worktree`], and a worktree record leaves it
-    /// out.
-    #[serde(default, skip_serializing_if = "WorkspaceKind::is_worktree")]
-    pub kind: WorkspaceKind,
     /// The workspace's stable id: 32 lowercase hex digits, which mxv mints
     /// when it creates the workspace and never changes, even when the
     /// workspace moves. It labels the workspace's docker objects and names
@@ -138,19 +133,34 @@ impl Reclaimed {
     }
 }
 
+impl Serialize for Workspace {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        WrittenWorkspace {
+            version: self.version,
+            kind: CLONE_KIND,
+            id: &self.id,
+            state: &self.state,
+            name: &self.name,
+            path: &self.path,
+            checkouts: &self.checkouts,
+            ports: &self.ports,
+            pinned: self.pinned,
+            reclaimed: &self.reclaimed,
+            board_mounts: &self.board_mounts,
+        }
+        .serialize(serializer)
+    }
+}
+
 impl Workspace {
     /// Returns the record of a workspace of clones named `name` in the
     /// directory `path` with `checkouts`, in the state
     /// [`WorkspaceState::Creating`], which `mxv new` writes before it makes
-    /// the checkouts. Each checkout is a [`Made::Clone`]. A workspace of
-    /// worktrees passes [`Made::Worktree`] checkouts and calls
-    /// [`Workspace::of_worktrees`]. The store reads a record whose
-    /// checkouts do not match its kind as corrupt.
+    /// the checkouts.
     #[must_use]
     pub const fn new(name: WorkspaceName, path: PathBuf, checkouts: Vec<Checkout>) -> Self {
         Self {
             version: CLONE_RECORD_VERSION,
-            kind: WorkspaceKind::Clone,
             id: None,
             state: WorkspaceState::Creating,
             name,
@@ -161,20 +171,6 @@ impl Workspace {
             reclaimed: None,
             board_mounts: Vec::new(),
         }
-    }
-
-    /// Returns the record as one of a workspace of git worktrees, with the
-    /// version that such a record has: [`WORKTREE_RECORD_VERSION`], or
-    /// [`ID_RECORD_VERSION`] once it holds a stable id.
-    #[must_use]
-    pub const fn of_worktrees(mut self) -> Self {
-        self.version = if self.id.is_some() {
-            ID_RECORD_VERSION
-        } else {
-            WORKTREE_RECORD_VERSION
-        };
-        self.kind = WorkspaceKind::Worktree;
-        self
     }
 
     /// Gives the workspace a new stable id when its record has none, and
@@ -212,24 +208,6 @@ impl Workspace {
         }
         if self.checkouts.len() > 1 {
             self.version = self.version.max(MULTI_CHECKOUT_RECORD_VERSION);
-        }
-    }
-
-    /// Checks that every checkout is made the way the workspace's kind
-    /// says, as reading the record does, so the store writes no record
-    /// that it would then read as corrupt.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::MismatchedCheckout`] with the first checkout that
-    /// does not match.
-    pub(crate) fn check_checkouts(&self) -> Result<(), Error> {
-        match mismatched(self.kind, &self.checkouts) {
-            Some(checkout) => Err(Error::MismatchedCheckout {
-                name: self.name.clone(),
-                folder: checkout.name.clone(),
-            }),
-            None => Ok(()),
         }
     }
 
@@ -275,8 +253,8 @@ impl Workspace {
     /// Reports whether `checkout`, one of the workspace's, is unfinished,
     /// as [`Workspace::unfinished_checkout`] describes.
     #[must_use]
-    pub fn is_unfinished(&self, checkout: &Checkout) -> bool {
-        self.kind == WorkspaceKind::Clone && checkout.commit.is_none()
+    pub const fn is_unfinished(&self, checkout: &Checkout) -> bool {
+        checkout.commit.is_none()
     }
 
     /// Reports whether a checkout's directory is the workspace manifest's

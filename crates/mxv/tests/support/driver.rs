@@ -8,7 +8,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
@@ -34,65 +34,15 @@ pub(crate) struct Setup {
     pub(crate) path: String,
 }
 
-/// How a workspace's checkout is made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    /// A clone, as `mxv new` makes it.
-    Clone,
-    /// A worktree of the repository, as an older mxv made it.
-    Worktree,
-}
-
 impl Setup {
     pub(crate) fn new() -> Self {
-        Self::of(Kind::Clone)
-    }
-
-    pub(crate) fn of(kind: Kind) -> Self {
         let setup = Self {
             dir: tempfile::tempdir().unwrap(),
             path: PATH.to_owned(),
         };
-        let source = repository(&setup.root());
-        match kind {
-            Kind::Clone => setup.done(&["new", "triage", "--repo", "app"]),
-            Kind::Worktree => setup.worktree(&source),
-        }
+        repository(&setup.root());
+        setup.done(&["new", "triage", "--repo", "app"]);
         setup
-    }
-
-    pub(crate) fn worktree(&self, source: &Path) {
-        let checkout = self.checkout();
-        fs::create_dir_all(self.workspace()).unwrap();
-        let at = checkout.to_str().unwrap();
-        git(
-            source,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "--no-track",
-                "-b",
-                "triage",
-                at,
-                "origin/main",
-            ],
-        );
-        let record = json!({
-            "version": 1,
-            "name": "triage",
-            "path": self.workspace(),
-            "checkouts": [{
-                "name": "app",
-                "backend": "git",
-                "source": source,
-                "path": checkout,
-                "branch": "triage",
-                "base": "refs/remotes/origin/main",
-                "commit": self.head(),
-            }],
-        });
-        write(&self.record(), &record.to_string());
     }
 
     pub(crate) fn root(&self) -> PathBuf {

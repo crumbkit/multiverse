@@ -11,7 +11,7 @@ use crate::error::Error;
 use crate::lookup::{checkout_prefix, prefixed};
 use crate::manifest::{Manifest, ManifestCopy, ManifestError};
 use crate::name::WorkspaceName;
-use crate::record::{Workspace, WorkspaceKind, WorkspaceState};
+use crate::record::{Workspace, WorkspaceState};
 use crate::store::Kept;
 
 /// What the new checkout is made from: what an earlier run left in its folder,
@@ -72,13 +72,6 @@ impl<B: Backend> Workspaces<B> {
         if workspace.state() == WorkspaceState::Creating {
             return Ok(AddOutcome::Creating(workspace));
         }
-        let Some(mirrors) = self
-            .mirrors
-            .as_ref()
-            .filter(|_| workspace.kind == WorkspaceKind::Clone)
-        else {
-            return Ok(AddOutcome::Worktrees(workspace));
-        };
         let repository = self.found(repo)?;
         let folder = Self::folder_of(repo, &repository);
         if let Err(reason) = folder_name(&folder) {
@@ -159,7 +152,8 @@ impl<B: Backend> Workspaces<B> {
             folder,
             start: repo.start.clone(),
         };
-        let planned = self.planned_clone((name, &workspace.path), (0, &placed), mirrors, mode)?;
+        let planned =
+            self.planned_clone((name, &workspace.path), (0, &placed), &self.mirrors, mode)?;
         let (checkout, fetch) = match planned {
             Ok(planned) => planned,
             Err(refused) => return Ok(AddOutcome::StartRefused(refused)),

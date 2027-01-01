@@ -125,7 +125,6 @@ const HINTS: &[Hint] = &[
     hint(
         &[
             "mxv::workspace::transition_refused",
-            "mxv::workspace::mismatched_checkout",
             "mxv::workspace::wrong_lock",
         ],
         "this is a defect of mxv",
@@ -337,10 +336,6 @@ fn machine() -> Vec<Error> {
             name: name(),
             from: state(),
             to: state(),
-        },
-        Error::MismatchedCheckout {
-            name: name(),
-            folder: text(),
         },
         Error::WrongLock {
             locked: name(),

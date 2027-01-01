@@ -12,7 +12,6 @@ use lost::lost_items;
 use mirror::missing_commit;
 
 mod delete;
-mod kept_refs;
 mod lost;
 mod mirror;
 mod outcome;
@@ -91,61 +90,34 @@ impl<B: Backend> Workspaces<B> {
         let mut missing_mirrors = Vec::new();
         let mut gone = Vec::new();
         for checkout in &archive.checkouts {
-            if let Some(mirror) = &checkout.mirror {
-                // Only a clone connects to its origin, and an origin that an
-                // older archive recorded with a query is refused before the
-                // restore makes anything.
-                if let Some(Err(refusal)) = checkout.origin.as_ref().map(ArchivedOrigin::url) {
-                    return refused(RestoreRefusal::OriginRefused {
+            let mirror = &checkout.mirror;
+            // An origin that an older archive recorded with a query is
+            // refused before the restore makes anything.
+            if let Some(Err(refusal)) = checkout.origin.as_ref().map(ArchivedOrigin::url) {
+                return refused(RestoreRefusal::OriginRefused {
+                    folder: checkout.folder.clone(),
+                    refusal,
+                });
+            }
+            let exists = mirror.join("HEAD").is_file();
+            let lost = !exists || self.pins_gone(checkout)?;
+            if lost && checkout.origin.is_none() {
+                return refused(missing_commit(checkout));
+            }
+            if lost {
+                if options.from_origin {
+                    missing_mirrors.push(checkout.folder.clone());
+                } else {
+                    gone.push(MirrorLoss {
                         folder: checkout.folder.clone(),
-                        refusal,
+                        mirror: mirror.clone(),
+                        items: lost_items(checkout),
                     });
                 }
-                let exists = mirror.join("HEAD").is_file();
-                let lost = !exists || self.pins_gone(checkout)?;
-                if lost && checkout.origin.is_none() {
-                    return refused(missing_commit(checkout));
-                }
-                if lost {
-                    if options.from_origin {
-                        missing_mirrors.push(checkout.folder.clone());
-                    } else {
-                        gone.push(MirrorLoss {
-                            folder: checkout.folder.clone(),
-                            mirror: mirror.clone(),
-                            items: lost_items(checkout),
-                        });
-                    }
-                    continue;
-                }
-                if let Some(refusal) = self.missing(checkout)? {
-                    return refused(refusal);
-                }
                 continue;
-            }
-            if !checkout.source.is_dir() {
-                return Err(Error::RepositoryNotFound {
-                    path: checkout.source.clone(),
-                });
             }
             if let Some(refusal) = self.missing(checkout)? {
                 return refused(refusal);
-            }
-            if checkout.detached {
-                continue;
-            }
-            let tip = self
-                .backend
-                .branch_tip(&checkout.source, &checkout.branch)?;
-            if let Some(tip) = tip
-                && tip != checkout.commit
-            {
-                return refused(RestoreRefusal::BranchMoved {
-                    folder: checkout.folder.clone(),
-                    branch: checkout.branch.clone(),
-                    pinned: checkout.commit.clone(),
-                    tip,
-                });
             }
         }
         if !gone.is_empty() {
@@ -212,9 +184,7 @@ impl<B: Backend> Workspaces<B> {
         let mut fresh = Vec::new();
         if plan.options.from_origin {
             for (checkout, kept) in archive.checkouts.iter_mut().zip(&original.checkouts) {
-                let Some(mirror) = kept.mirror.as_deref() else {
-                    continue;
-                };
+                let mirror = kept.mirror.as_path();
                 if self.ensure_mirror(kept, mirror, &mut warnings)? {
                     if let Some(refusal) = self.salvage(checkout, &mut lost_pins)? {
                         return Ok(RestoreOutcome::Refused(refusal));
@@ -288,21 +258,15 @@ impl<B: Backend> Workspaces<B> {
     }
 
     /// Deletes what a failed restore made, and clears the mark when every
-    /// step succeeded. A reference that another workspace or archive can
-    /// count on stays, as [`Workspaces::refs_to_delete`] says. When mxv
-    /// cannot tell, every reference stays, and so does the mark, so the next
-    /// restore or repair decides again.
+    /// step succeeded.
     fn undo_failed(
         &self,
         archives: &Archives,
         archive: &Archive,
         workspace: &Workspace,
-        mut made: MadeSoFar,
+        made: MadeSoFar,
     ) {
-        let refs = self.refs_to_delete(archives, archive, &made);
-        let decided = refs.is_ok();
-        made.refs = refs.unwrap_or_default();
-        if self.unmake(archive, workspace, &made) && decided {
+        if self.unmake(archive, workspace, &made) {
             self.clear_mark(archives, &archive.name);
         }
     }

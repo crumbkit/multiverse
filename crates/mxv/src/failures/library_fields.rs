@@ -78,10 +78,6 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
             Field::new("from", from.to_string()),
             Field::new("to", to.to_string()),
         ],
-        Error::MismatchedCheckout { name, folder } => vec![
-            Field::new("name", name.as_str()),
-            Field::new("folder", folder),
-        ],
         Error::WrongLock { locked, acted_on } => vec![
             Field::new("locked", locked.as_str()),
             Field::new("acted_on", acted_on.as_str()),

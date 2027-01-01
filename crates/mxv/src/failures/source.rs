@@ -37,7 +37,6 @@ impl From<Error> for MxvFailure {
             | Error::MismatchedRecord { .. }
             | Error::StateChanged { .. }
             | Error::TransitionRefused { .. }
-            | Error::MismatchedCheckout { .. }
             | Error::WrongLock { .. }
             | Error::ArchiveUnfinished { .. }
             | Error::NewerRecord { .. }
@@ -86,7 +85,6 @@ impl std::error::Error for MxvFailure {
             | Self::BadFolder { .. }
             | Self::OriginRefused { .. }
             | Self::CheckoutNotFound { .. }
-            | Self::Worktrees { .. }
             | Self::ManifestNeeded { .. }
             | Self::Incomplete { .. }
             | Self::ExistingFolderInvalid { .. }
@@ -97,10 +95,8 @@ impl std::error::Error for MxvFailure {
             | Self::RemoveInUse { .. }
             | Self::RepairChanged { .. }
             | Self::RestoreChanged { .. }
-            | Self::StrayCommits { .. }
             | Self::Unpushed { .. }
             | Self::Stashed { .. }
-            | Self::Locked { .. }
             | Self::NoHome
             | Self::RelativeRoot { .. }
             | Self::NoLimit { .. }

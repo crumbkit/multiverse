@@ -166,18 +166,6 @@ pub enum Error {
         /// The state that the caller asked for.
         to: crate::record::WorkspaceState,
     },
-    /// [`crate::Store::create`], [`crate::Store::update`],
-    /// [`crate::Store::advance`] or [`crate::Store::repoint`] was given a
-    /// workspace whose checkout is not made the way its kind says: a clone
-    /// without a mirror, or a worktree with one. It wrote nothing, because
-    /// the store reads such a record as corrupt. No command builds one, so
-    /// this is a defect of mxv.
-    MismatchedCheckout {
-        /// The workspace's name.
-        name: crate::name::WorkspaceName,
-        /// The folder of the first checkout that does not match.
-        folder: String,
-    },
     /// A method that acts on the workspace `acted_on` was given the lock of
     /// the workspace `locked`. It did nothing. No command passes such a
     /// lock, so this is a defect of mxv.

@@ -62,27 +62,6 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
                 .or(remove_workspace(name))
                 .or(delete_archive(name)),
         },
-        // Another name keeps the branch's commits, and the restore then makes
-        // the branch at the archived commit.
-        ArchiveFailure::BranchMoved {
-            name,
-            branch,
-            repository,
-            given,
-            ..
-        } => {
-            let rename = git_in(
-                repository,
-                &[&"branch", &"-m", &branch.as_str()],
-                "<BRANCH>",
-                "branch -m",
-            );
-            again(
-                format!("give the branch another name with {rename}, which keeps its commits"),
-                *given,
-                &restore(name),
-            )
-        }
         ArchiveFailure::CommitMissing {
             name,
             commit,

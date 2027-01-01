@@ -3,7 +3,7 @@
 use std::fs;
 
 use crate::address::{Address, ChosenBy};
-use crate::backend::{Backend as _, Changes, ListsCheckouts as _};
+use crate::backend::{Backend as _, Changes};
 use crate::error::Error;
 use crate::git::ssh::with_env;
 use crate::git::stderr::message;
@@ -170,33 +170,6 @@ fn the_base_is_the_default_branch_of_origin() {
 }
 
 #[test]
-fn a_checkout_starts_at_the_fetched_base_on_a_branch_that_tracks_nothing() {
-    let fixture = fixture();
-    let latest = advance_origin(&fixture);
-    Git.fetch(&fixture.clone).unwrap();
-    let checkout = fixture.dir.path().join("work");
-    let created = Git
-        .create_branch(&fixture.clone, "reading-list", "refs/remotes/origin/main")
-        .unwrap();
-    assert_eq!(created.as_deref(), Some(latest.as_str()));
-    let commit = Git
-        .add_checkout(&fixture.clone, &checkout, "reading-list")
-        .unwrap();
-    assert_eq!(commit, latest);
-    let listed = Git.listed_checkout(&fixture.clone, &checkout).unwrap();
-    assert_eq!(listed.and_then(|listed| listed.head), Some(latest));
-    let upstream = git(
-        &checkout,
-        &[
-            "for-each-ref",
-            "--format=%(upstream)",
-            "refs/heads/reading-list",
-        ],
-    );
-    assert_eq!(upstream.trim(), "");
-}
-
-#[test]
 fn the_head_names_the_current_branch_and_commit_and_no_branch_when_detached() {
     let fixture = fixture();
     let commit = git(&fixture.clone, &["rev-parse", "HEAD"])
@@ -265,8 +238,8 @@ fn a_renamed_file_is_one_change() {
 fn a_branch_counts_the_commits_that_its_base_does_not_hold() {
     let fixture = fixture();
     let base = "refs/remotes/origin/main";
-    let checkout = fixture.dir.path().join("work");
-    work(&fixture, &checkout, "topic");
+    Git.create_branch(&fixture.clone, "topic", base).unwrap();
+    git(&fixture.clone, &["checkout", "--quiet", "topic"]);
     let unmerged = || {
         Git.unmerged_commits(&fixture.clone, "refs/heads/topic", base)
             .unwrap()
@@ -274,21 +247,13 @@ fn a_branch_counts_the_commits_that_its_base_does_not_hold() {
     assert_eq!(unmerged(), Some(0));
     for _ in 0..2 {
         git(
-            &checkout,
+            &fixture.clone,
             &["commit", "--quiet", "--allow-empty", "-m", "Work"],
         );
     }
     assert_eq!(unmerged(), Some(2));
     git(&fixture.clone, &["update-ref", "-d", base]);
     assert_eq!(unmerged(), None);
-}
-
-/// Creates the branch `branch` from `origin/main` and checks it out at
-/// `checkout`.
-fn work(fixture: &crate::testing::Fixture, checkout: &std::path::Path, branch: &str) {
-    Git.create_branch(&fixture.clone, branch, "refs/remotes/origin/main")
-        .unwrap();
-    Git.add_checkout(&fixture.clone, checkout, branch).unwrap();
 }
 
 #[test]
@@ -308,80 +273,12 @@ fn creating_a_branch_that_exists_leaves_it_where_it_was() {
 }
 
 #[test]
-fn a_branch_is_deleted_at_a_commit_only_while_it_still_points_there() {
-    let fixture = fixture();
-    let start = Git
-        .create_branch(&fixture.clone, "topic", "refs/remotes/origin/main")
-        .unwrap()
-        .unwrap();
-    git(
-        &fixture.clone,
-        &["commit", "--quiet", "--allow-empty", "-m", "Moved"],
-    );
-    git(&fixture.clone, &["branch", "--force", "topic", "HEAD"]);
-    assert!(
-        Git.delete_branch_at(&fixture.clone, "topic", &start)
-            .is_err()
-    );
-    let moved = git(&fixture.clone, &["rev-parse", "HEAD"]);
-    assert_eq!(
-        Git.branch_tip(&fixture.clone, "topic").unwrap(),
-        Some(moved.trim().to_owned())
-    );
-}
-
-#[test]
 fn a_branch_that_does_not_exist_has_no_tip() {
     let fixture = fixture();
     assert_eq!(
         Git.branch_tip(&fixture.clone, "no-such-branch").unwrap(),
         None
     );
-}
-
-#[test]
-fn a_listed_checkout_reports_its_lock_and_a_detached_head() {
-    let fixture = fixture();
-    let checkout = fixture.dir.path().join("work");
-    work(&fixture, &checkout, "topic");
-    let path = checkout.to_str().unwrap();
-    git(
-        &fixture.clone,
-        &["worktree", "lock", "--reason", "initializing", path],
-    );
-    git(&checkout, &["switch", "--quiet", "--detach"]);
-    let listed = Git
-        .listed_checkout(&fixture.clone, &checkout)
-        .unwrap()
-        .unwrap();
-    assert_eq!(listed.locked.as_deref(), Some(crate::backend::INITIALIZING));
-    assert!(listed.detached);
-    Git.unlock_checkout(&fixture.clone, &checkout).unwrap();
-    let listed = Git
-        .listed_checkout(&fixture.clone, &checkout)
-        .unwrap()
-        .unwrap();
-    assert_eq!(listed.locked, None);
-}
-
-#[test]
-fn commits_on_a_detached_head_count_as_stray_and_commits_on_any_branch_do_not() {
-    let fixture = fixture();
-    let checkout = fixture.dir.path().join("work");
-    work(&fixture, &checkout, "topic");
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "Work"],
-    );
-    assert_eq!(Git.stray_commits(&checkout, "HEAD").unwrap(), 0);
-    git(&checkout, &["switch", "--quiet", "--detach"]);
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "Lost"],
-    );
-    assert_eq!(Git.stray_commits(&checkout, "HEAD").unwrap(), 1);
-    let head = git(&checkout, &["rev-parse", "HEAD"]);
-    assert_eq!(Git.stray_commits(&fixture.clone, head.trim()).unwrap(), 1);
 }
 
 #[test]
@@ -414,41 +311,10 @@ fn a_failure_message_without_a_fatal_line_quotes_the_last_lines_that_are_not_hin
 }
 
 #[test]
-fn a_symbolic_link_in_place_of_a_checkout_is_not_the_checkout() {
-    let fixture = fixture();
-    let checkout = fixture.dir.path().join("work");
-    work(&fixture, &checkout, "topic");
-    let moved = fixture.dir.path().join("moved");
-    git(
-        &fixture.clone,
-        &[
-            "worktree",
-            "move",
-            checkout.to_str().unwrap(),
-            moved.to_str().unwrap(),
-        ],
-    );
-    std::os::unix::fs::symlink(&moved, &checkout).unwrap();
-    assert_eq!(
-        Git.listed_checkout(&fixture.clone, &checkout).unwrap(),
-        None
-    );
-    assert!(
-        Git.listed_checkout(&fixture.clone, &moved)
-            .unwrap()
-            .is_some()
-    );
-}
-
-#[test]
 fn a_failed_command_names_its_operation_and_the_last_line_of_its_error() {
     let fixture = fixture();
     let error = Git
-        .delete_branch_at(
-            &fixture.clone,
-            "no-such-branch",
-            "0123456789012345678901234567890123456789",
-        )
+        .switch_branch(&fixture.clone, "no-such-branch")
         .unwrap_err();
     let Error::CommandFailed {
         operation, message, ..
@@ -456,7 +322,7 @@ fn a_failed_command_names_its_operation_and_the_last_line_of_its_error() {
     else {
         panic!("{error:?}");
     };
-    assert_eq!(operation, "update-ref -d");
+    assert_eq!(operation, "checkout");
     assert!(message.contains("no-such-branch"), "{message}");
 }
 

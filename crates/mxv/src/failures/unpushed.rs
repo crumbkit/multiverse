@@ -20,9 +20,6 @@ const MOST_BRANCHES: usize = 3;
 /// cannot read.
 #[derive(Debug, Default)]
 pub(crate) struct Unpushed {
-    /// Whether the checkout is a worktree, so only its submodules and the
-    /// repositories inside it hold the commits.
-    pub(crate) in_worktree: bool,
     /// The number of commits that deleting the checkout would lose.
     pub(crate) commits: u32,
     /// Those commits, by the repository that holds them.
@@ -67,7 +64,6 @@ impl Unpushed {
             return None;
         }
         let when = match &self.fetched_ago {
-            None if self.in_worktree => " in its submodules".to_owned(),
             Some(age) => format!(" when its mirror last fetched origin {age} ago"),
             None => " and its mirror has never fetched origin".to_owned(),
         };
@@ -113,14 +109,9 @@ pub(super) fn text(
     path: &Path,
     work: &Unpushed,
 ) -> fmt::Result {
-    let kind = if work.in_worktree {
-        "checkout"
-    } else {
-        "clone"
-    };
     write!(
         formatter,
-        "the {kind} {} of the workspace {name}",
+        "the clone {} of the workspace {name}",
         seen(path)
     )?;
     let unread = work.unread.iter().map(|unread| {

@@ -1,6 +1,6 @@
 //! The result of `mxv remove`.
 
-use multiverse::{BranchFate, CheckoutRemoval, Fate, HeldBy, RemovalKind, in_quotes};
+use multiverse::{BranchFate, CheckoutRemoval, Fate, HeldBy, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -220,11 +220,11 @@ pub(crate) fn lost_commits(removal: &CheckoutRemoval) -> Vec<String> {
     let own = removal.lost_commits().saturating_sub(apart);
     let mut lost = Vec::new();
     if own > 0 {
-        let why = match &removal.kind {
-            RemovalKind::Worktree { .. } => "that no branch holds".to_owned(),
-            RemovalKind::Clone { .. } => not_on_origin(own),
-        };
-        lost.push(format!("{} of {checkout} {why}", commits(own)));
+        lost.push(format!(
+            "{} of {checkout} {}",
+            commits(own),
+            not_on_origin(own)
+        ));
     }
     for one in &removal.apart {
         let (count, path) = (commits(one.commits), in_quotes(&one.path));

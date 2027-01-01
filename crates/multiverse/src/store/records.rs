@@ -63,11 +63,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::MismatchedCheckout`] when a checkout does not match
-    /// the workspace's kind, [`Error::Unwritable`] when the directory or the
-    /// record cannot be written, and the errors of [`Workspace::ensure_id`].
+    /// Returns [`Error::Unwritable`] when the directory or the record cannot
+    /// be written, and the errors of [`Workspace::ensure_id`].
     pub fn create(&self, workspace: &mut Workspace) -> Result<Created, Error> {
-        workspace.check_checkouts()?;
         workspace.ensure_id()?;
         let target = self.path(&workspace.name);
         let bytes = record_bytes(workspace, &target)?;
@@ -116,14 +114,12 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::MismatchedCheckout`] when a checkout does not match
-    /// the workspace's kind, [`Error::RecordMissing`] when no record of the
-    /// name exists, [`Error::StateChanged`] when the record on disk holds
-    /// another state, the errors of [`Store::read`] when the record on disk
-    /// cannot be read, [`Error::Unwritable`] when the record cannot be
-    /// written, and the errors of [`Workspace::ensure_id`].
+    /// Returns [`Error::RecordMissing`] when no record of the name exists,
+    /// [`Error::StateChanged`] when the record on disk holds another state,
+    /// the errors of [`Store::read`] when the record on disk cannot be read,
+    /// [`Error::Unwritable`] when the record cannot be written, and the
+    /// errors of [`Workspace::ensure_id`].
     pub fn update(&self, workspace: &mut Workspace) -> Result<(), Error> {
-        workspace.check_checkouts()?;
         self.check_stored(workspace)?;
         if workspace.id.is_none() && self.mint_held(&workspace.name).is_some() {
             workspace.raise_version();
@@ -226,7 +222,6 @@ impl Store {
     /// checkouts match its kind and the record on disk holds the state that
     /// `workspace` holds.
     fn move_to(&self, workspace: &mut Workspace, to: WorkspaceState) -> Result<(), Error> {
-        workspace.check_checkouts()?;
         self.check_stored(workspace)?;
         let from = workspace.state();
         workspace.set_state(to);

@@ -57,8 +57,6 @@ fn dated(archive: &Archive) -> WorkspaceName {
 struct Row {
     /// What the records hold.
     case: &'static str,
-    /// The kind of the workspace that the row archives.
-    kind: Kind,
     /// Whether the readers can read the archive's pins.
     pins: Pins,
     /// Builds the records, and returns the name that the readers read.
@@ -493,7 +491,6 @@ fn repaired_text(repaired: Result<Repaired, Error>, old: &str) -> String {
 const fn resumed(case: &'static str, build: fn(&Setup) -> WorkspaceName) -> Row {
     Row {
         case,
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build,
         archives: "unfinished, archive the name",
@@ -548,7 +545,6 @@ const ROWS: &[Row] = &[
     // version 2.
     Row {
         case: "retiring at this version beside a record without a state, neither with a stable id",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: retiring_beside_a_record_without_state_or_ids,
         archives: "beside a newer workspace, repair the name",
@@ -558,17 +554,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retired with no workspace and its pins there",
-        kind: Kind::Clone,
-        pins: Pins::Readable,
-        build: retired_with_pins,
-        archives: "unfinished, archive the name",
-        workspaces: "unfinished, archive the name",
-        subject: "finish",
-        repair: "unchanged, archive the name",
-    },
-    Row {
-        case: "retired with no workspace and its pins there, in the worktree's repository",
-        kind: Kind::Worktree,
         pins: Pins::Readable,
         build: retired_with_pins,
         archives: "unfinished, archive the name",
@@ -581,7 +566,6 @@ const ROWS: &[Row] = &[
     // repair count the pin as there and name `mxv archive -w`.
     Row {
         case: "retired with no workspace and pins that cannot be read",
-        kind: Kind::Clone,
         pins: Pins::Unreadable,
         build: retired_with_pins,
         archives: "unfinished, archive the name",
@@ -591,17 +575,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retired with no workspace and its pins gone",
-        kind: Kind::Clone,
-        pins: Pins::Readable,
-        build: retired_without_pins,
-        archives: "pins gone, repair the name",
-        workspaces: "pins gone, repair the name",
-        subject: "refuse: pins gone",
-        repair: "move aside",
-    },
-    Row {
-        case: "retired with no workspace and its pins gone from the worktree's repository",
-        kind: Kind::Worktree,
         pins: Pins::Readable,
         build: retired_without_pins,
         archives: "pins gone, repair the name",
@@ -611,17 +584,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retiring at this version with no workspace, which mxv remove removed",
-        kind: Kind::Clone,
-        pins: Pins::Readable,
-        build: retiring_whose_workspace_was_removed,
-        archives: "workspace removed, repair the name",
-        workspaces: "workspace removed, repair the name",
-        subject: "refuse: workspace removed",
-        repair: "move aside",
-    },
-    Row {
-        case: "retiring at this version with no worktree workspace, which mxv remove removed",
-        kind: Kind::Worktree,
         pins: Pins::Readable,
         build: retiring_whose_workspace_was_removed,
         archives: "workspace removed, repair the name",
@@ -632,7 +594,6 @@ const ROWS: &[Row] = &[
     // No reader reads the pins of an archive that is never finished.
     Row {
         case: "retiring at this version with no workspace, and pins that cannot be read",
-        kind: Kind::Clone,
         pins: Pins::Unreadable,
         build: retiring_whose_workspace_was_removed,
         archives: "workspace removed, repair the name",
@@ -642,7 +603,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retiring at version 2 with no workspace and its pins there",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: older_with_pins,
         archives: "unfinished, archive the name",
@@ -652,7 +612,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retiring at version 2 with no workspace and its pins gone",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: older_without_pins,
         archives: "pins gone, repair the name",
@@ -662,7 +621,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retired beside a newer workspace, its pins there",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: retired_beside_a_newer_workspace,
         archives: "beside a newer workspace, repair the name",
@@ -672,7 +630,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retired beside a newer workspace, its pins gone",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: retired_without_pins_beside_a_newer_workspace,
         archives: "beside a newer workspace, repair the name",
@@ -684,7 +641,6 @@ const ROWS: &[Row] = &[
     // fails when it cannot, while the listing names `mxv repair`.
     Row {
         case: "retired beside a newer workspace, and pins that cannot be read",
-        kind: Kind::Clone,
         pins: Pins::Unreadable,
         build: retired_beside_a_newer_workspace,
         archives: "beside a newer workspace, repair the name",
@@ -694,7 +650,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retiring at version 2 beside a newer workspace, its pins there",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: older_beside_a_newer_workspace,
         archives: "beside a newer workspace, repair the name",
@@ -704,7 +659,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retiring at this version, removed, beside a newer workspace",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: retiring_whose_workspace_was_removed_beside_a_newer_workspace,
         archives: "beside a newer workspace, repair the name",
@@ -714,7 +668,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "retiring at this version, removed, beside a newer workspace, pins that cannot be read",
-        kind: Kind::Clone,
         pins: Pins::Unreadable,
         build: retiring_whose_workspace_was_removed_beside_a_newer_workspace,
         archives: "beside a newer workspace, repair the name",
@@ -724,7 +677,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "archived with no workspace",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: archived_alone,
         archives: "healthy",
@@ -734,7 +686,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "archived with the mark of a restore that died",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: archived_with_a_restore_mark,
         archives: "restore stopped, repair the name",
@@ -744,7 +695,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "archived beside a newer workspace",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: archived_beside_a_newer_workspace,
         archives: "healthy",
@@ -754,7 +704,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "archived without a stable id beside a newer workspace",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: archived_without_an_id_beside_a_newer_workspace,
         archives: "healthy",
@@ -764,7 +713,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "archived beside the whole workspace a restore rebuilt",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: archived_beside_its_restore,
         archives: "restore unfinished, repair the name",
@@ -774,7 +722,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "archived beside its rebuilt workspace whose checkouts are gone",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: archived_beside_its_restore_without_checkouts,
         archives: "healthy",
@@ -784,7 +731,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a stopped rename read by its old name",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: stopped_rename_read_by_its_old_name,
         archives: "rename unfinished, repair the name",
@@ -794,7 +740,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a stopped rename read by its dated name",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: stopped_rename_read_by_its_dated_name,
         archives: "rename unfinished, repair another name",
@@ -804,7 +749,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a stopped rename whose old name a newer workspace holds",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: stopped_rename_beside_a_newer_workspace,
         archives: "rename unfinished, repair the name",
@@ -814,7 +758,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a stopped move of a finished archive read by its old name, with a newer workspace",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: stopped_move_beside_a_newer_workspace,
         archives: "rename unfinished, repair the name",
@@ -824,7 +767,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a stopped move of a finished archive read by its old name, with no workspace",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: stopped_move_read_by_its_old_name,
         archives: "rename unfinished, repair the name",
@@ -834,7 +776,6 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a stopped move of a finished archive read by its dated name",
-        kind: Kind::Clone,
         pins: Pins::Readable,
         build: stopped_move_read_by_its_dated_name,
         archives: "rename unfinished, repair another name",
@@ -848,15 +789,16 @@ const ROWS: &[Row] = &[
 fn the_listings_the_archive_command_and_the_repair_read_every_pair_of_records_as_the_table_says() {
     let mut wrong = Vec::new();
     for row in ROWS {
-        let setup = setup(row.kind);
+        let setup = setup();
         let read = (row.build)(&setup);
         let old = read.as_str().to_owned();
         // The readers share the setup's records and mirrors, and read
         // through the row's backend.
-        let mut readers = Workspaces::new(Store::new(setup.base.join("state")), backend(row.pins));
-        if row.kind == Kind::Clone {
-            readers = readers.with_mirrors(setup.base.join("mirrors"));
-        }
+        let readers = Workspaces::new(
+            Store::new(setup.base.join("state")),
+            backend(row.pins),
+            setup.base.join("mirrors"),
+        );
         let health = health::classify(
             &readers.backend,
             &readers.store.list().unwrap(),

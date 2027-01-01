@@ -10,10 +10,8 @@ use crate::backend::{Backend as _, HeldCommits, Unread};
 use crate::disposable::PathGlob;
 use crate::error::Error;
 use crate::git::{Git, with_env};
-use crate::record::WorkspaceKind;
-use crate::store::Store;
 use crate::testing::{git, write};
-use crate::workspaces::{Allow, RemovalOutcome, RemovalPlan, Workspaces};
+use crate::workspaces::{Allow, RemovalOutcome, RemovalPlan};
 
 pub(super) const WORKSPACE: &str = "reading-list";
 
@@ -85,10 +83,8 @@ pub(super) fn refusal(setup: &Setup) -> Vec<String> {
         RemovalPlan::Dirty { changes, .. } => changes,
         RemovalPlan::IgnoredFiles { paths, .. } => paths,
         other @ (RemovalPlan::NotFound
-        | RemovalPlan::StrayCommits { .. }
         | RemovalPlan::Unpushed { .. }
         | RemovalPlan::Stashed { .. }
-        | RemovalPlan::Locked { .. }
         | RemovalPlan::Unowned { .. }
         | RemovalPlan::Ready(_)) => panic!("{other:?}"),
     }
@@ -474,29 +470,6 @@ fn work_that_git_hides_after_the_plan_stops_the_removal() {
         "{outcome:?}"
     );
     assert!(checkout.exists());
-}
-
-#[test]
-fn an_edit_that_the_index_hides_in_a_worktree_refuses_the_removal() {
-    let mut setup = setup();
-    let person = &setup.fixture.clone;
-    write(person.join("local.txt"), "committed\n");
-    git(person, &["add", "local.txt"]);
-    git(person, &["commit", "--quiet", "-m", "Local"]);
-    git(person, &["push", "--quiet", "origin", "main"]);
-    // Without mirrors, a new workspace is a worktree.
-    let state = setup.fixture.dir.path().canonicalize().unwrap();
-    setup.workspaces = Workspaces::new(Store::new(state.join("records")), Git);
-    let workspace = created(&setup, WORKSPACE);
-    assert_eq!(workspace.kind, WorkspaceKind::Worktree);
-    let checkout = workspace.checkouts[0].path.clone();
-    git(&checkout, &["update-index", "--skip-worktree", "local.txt"]);
-    write(checkout.join("local.txt"), "edited\n");
-    assert_eq!(
-        refusal_of_hidden(&setup, &checkout),
-        ["app: the file local.txt is marked skip-worktree and has local edits"]
-    );
-    removed_with_force(&setup, &checkout);
 }
 
 #[test]

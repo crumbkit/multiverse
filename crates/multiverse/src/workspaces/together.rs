@@ -137,7 +137,7 @@ impl<B: Backend> Workspaces<B> {
     ) -> Vec<Option<Result<(), Error>>> {
         let mirrors = checkouts
             .iter()
-            .map(|checkout| checkout.mirror().map(Path::to_path_buf));
+            .map(|checkout| Some(checkout.mirror.clone()));
         let mut groups = grouped(mirrors);
         groups.retain(|group| match group.as_slice() {
             [index] => fetches.get(*index).is_some_and(|fetch| !fetch.done),
@@ -161,9 +161,7 @@ impl<B: Backend> Workspaces<B> {
     /// from the address of `fetch`, under the mirror's lock. It leaves a
     /// checkout without a mirror as it is, as the clone does.
     fn fetch_mirror_of(&self, checkout: &Checkout, fetch: &Fetch) -> Result<(), Error> {
-        let Some(mirror) = checkout.mirror() else {
-            return Ok(());
-        };
+        let mirror = checkout.mirror();
         let default = default_branch(&checkout.base);
         self.lock_fetched(mirror, &fetch.address, &default)
             .map(drop)

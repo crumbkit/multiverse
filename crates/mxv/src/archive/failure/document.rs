@@ -10,9 +10,9 @@ use super::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
-    ArchiveFailure, RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED,
-    RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
-    RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED, steps,
+    ArchiveFailure, RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
+    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
+    RESTORE_UNFINISHED, steps,
 };
 use crate::failures::{REPOSITORY_NOT_FOUND, shown};
 
@@ -37,7 +37,6 @@ impl ArchiveFailure {
         RESTORE_NOT_FOUND,
         RESTORE_UNFINISHED,
         RESTORE_NAME_TAKEN,
-        RESTORE_BRANCH_MOVED,
         RESTORE_COMMIT_MISSING,
         RESTORE_ROOT_FILE_CHANGED,
         RESTORE_IGNORED_DAMAGED,
@@ -69,7 +68,6 @@ impl Failure for ArchiveFailure {
             Self::RestoreNotFound { .. } => RESTORE_NOT_FOUND,
             Self::RestoreUnfinished { .. } => RESTORE_UNFINISHED,
             Self::RestoreNameTaken { .. } => RESTORE_NAME_TAKEN,
-            Self::BranchMoved { .. } => RESTORE_BRANCH_MOVED,
             Self::CommitMissing { .. } => RESTORE_COMMIT_MISSING,
             Self::RootFileChanged { .. } => RESTORE_ROOT_FILE_CHANGED,
             Self::IgnoredDamaged { .. } => RESTORE_IGNORED_DAMAGED,
@@ -175,20 +173,6 @@ impl Failure for ArchiveFailure {
             | Self::RootFileChanged { name: of, path, .. } => {
                 vec![name(of), Field::new("path", path)]
             }
-            Self::BranchMoved {
-                name: of,
-                folder,
-                branch,
-                pinned,
-                tip,
-                ..
-            } => vec![
-                name(of),
-                Field::new("folder", folder),
-                Field::new("branch", branch),
-                Field::new("pinned", pinned),
-                Field::new("tip", tip),
-            ],
             Self::CommitMissing {
                 name: of,
                 folder,

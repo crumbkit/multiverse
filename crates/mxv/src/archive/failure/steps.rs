@@ -156,7 +156,6 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
         ),
         ArchiveFailure::RestoreMirrorMissing { .. }
         | ArchiveFailure::RestoreNameTaken { .. }
-        | ArchiveFailure::BranchMoved { .. }
         | ArchiveFailure::CommitMissing { .. }
         | ArchiveFailure::RootFileChanged { .. }
         | ArchiveFailure::IgnoredDamaged { .. }

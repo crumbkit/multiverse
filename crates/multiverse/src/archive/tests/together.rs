@@ -20,7 +20,7 @@ struct Two {
 
 impl Two {
     fn new() -> Self {
-        let setup = setup(Kind::Clone);
+        let setup = setup();
         let web = fixture_named("web");
         let repos = [Repo::new(&setup.fixture.clone), Repo::new(&web.clone)];
         setup
@@ -38,8 +38,11 @@ impl Two {
     fn scripted(&self, before_read: fn(&str, &Path) -> Option<Error>) -> Workspaces<Scripted> {
         let mut backend = Scripted::plain();
         backend.before_read = before_read;
-        Workspaces::new(Store::new(self.setup.base.join("state")), backend)
-            .with_mirrors(self.setup.base.join("mirrors"))
+        Workspaces::new(
+            Store::new(self.setup.base.join("state")),
+            backend,
+            self.setup.base.join("mirrors"),
+        )
     }
 
     /// Returns what the directory of the archive holds whose name starts as
@@ -285,165 +288,9 @@ fn a_commit_between_the_two_snapshots_of_the_second_checkout_refuses() {
     );
 }
 
-/// Archives the worktree `app`, which `prepare` changes first, with
-/// `before_read` before each read and the hook of the test at each step, and returns the refusal that this expects.
-/// The worktree is in its place again.
-fn worktree_refusal(
-    prepare: fn(&Path),
-    before_read: fn(&str, &Path) -> Option<Error>,
-) -> (Setup, String) {
-    let setup = setup(Kind::Worktree);
-    setup.create();
-    prepare(&setup.checkout());
-    let mut backend = Scripted::plain();
-    backend.before_read = before_read;
-    let mut workspaces = Workspaces::new(Store::new(setup.base.join("state")), backend);
-    workspaces.checkpoint = at_checkpoint;
-    let plan = setup.plan(ArchiveOptions::default());
-    let outcome = workspaces.archive(&setup.archives, plan).unwrap();
-    clear_hook();
-    let ArchiveOutcome::Refused(refusal) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(setup.checkout().is_dir(), "the worktree is in its place");
-    (setup, format!("{refusal:?}"))
-}
-
-/// Expects a refusal that names, after `said`, the commit in `late`, which
-/// `before_read` or the hook of the test makes. A rerun then keeps the commit,
-/// which only the reflog of the worktree's `HEAD` holds.
-fn late_commit_refuses(
-    late: &Mutex<Option<String>>,
-    said: &str,
-    before_read: fn(&str, &Path) -> Option<Error>,
-) {
-    let (setup, refusal) = worktree_refusal(|_| {}, before_read);
-    let commit = late.lock().unwrap().clone().expect("the commit was made");
-    let new = format!("{said}: \\\"{commit}");
-    assert!(refusal.contains(&new), "{refusal}");
-    git(&setup.checkout(), &["switch", "--quiet", "triage"]);
-    let archive = setup.archive();
-    assert_eq!(archive.checkouts[0].kept.orphans, [commit]);
-}
-
-#[test]
-fn a_detached_commit_made_once_the_last_plan_has_read_the_reflog_refuses() {
-    static LATE: Mutex<Option<String>> = Mutex::new(None);
-    static CONCEALED: Mutex<usize> = Mutex::new(0);
-    static ENDED: Mutex<bool> = Mutex::new(false);
-    static AGAIN: Condvar = Condvar::new();
-    late_commit_refuses(&LATE, "new detached commit", |read, checkout| {
-        if read == "orphans ended" {
-            *ENDED.lock().unwrap() = true;
-            AGAIN.notify_all();
-        }
-        if read == "concealed" {
-            let mut reads = CONCEALED.lock().unwrap();
-            *reads += 1;
-            // The first snapshot reads this first, and then the last plan.
-            if *reads == 2 {
-                let (_ended, waited) = AGAIN
-                    .wait_timeout_while(ENDED.lock().unwrap(), Duration::from_secs(10), |ended| {
-                        !*ended
-                    })
-                    .unwrap();
-                assert!(!waited.timed_out(), "the reflog was not read meanwhile");
-                *LATE.lock().unwrap() = Some(leave_detached_commit(checkout));
-            }
-        }
-        None
-    });
-}
-
-#[test]
-fn a_detached_commit_made_before_a_worktree_moves_refuses() {
-    static LATE: Mutex<Option<String>> = Mutex::new(None);
-    static CHECKOUT: Mutex<Option<PathBuf>> = Mutex::new(None);
-    set_hook(|step| {
-        if step == "before-move:app" {
-            let checkout = CHECKOUT.lock().unwrap().clone().unwrap();
-            *LATE.lock().unwrap() = Some(leave_detached_commit(&checkout));
-        }
-        Ok(())
-    });
-    late_commit_refuses(&LATE, "new detached commit", |_, checkout| {
-        CHECKOUT
-            .lock()
-            .unwrap()
-            .get_or_insert_with(|| checkout.to_path_buf());
-        None
-    });
-}
-
-#[test]
-fn a_commit_on_a_head_that_stays_detached_refuses() {
-    static LATE: Mutex<Option<String>> = Mutex::new(None);
-    static READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    late_commit_refuses(&LATE, "new detached commit", |read, checkout| {
-        if is_held(checkout) {
-            READS.lock().unwrap().push(read.to_owned());
-            if read == "detached_commits" {
-                let commit = leave_detached_commit(checkout);
-                git(checkout, &["switch", "--quiet", "--detach", &commit]);
-                *LATE.lock().unwrap() = Some(commit);
-            }
-        }
-        None
-    });
-    let mut reads = READS.lock().unwrap().clone();
-    // These two overlap.
-    reads[1..3].sort();
-    // Only short reads follow the one of the uncommitted work.
-    assert_eq!(
-        reads,
-        [
-            "detached_commits",
-            "changes",
-            "head",
-            "concealed",
-            "refs_under",
-            "wip_trees",
-            "head_reflog"
-        ]
-    );
-}
-
-#[test]
-fn a_commit_made_once_the_uncommitted_work_is_read_refuses() {
-    static LATE: Mutex<Option<String>> = Mutex::new(None);
-    late_commit_refuses(
-        &LATE,
-        "new commit in the reflog of HEAD",
-        |read, checkout| {
-            if is_held(checkout) && read == "head_reflog" {
-                *LATE.lock().unwrap() = Some(leave_detached_commit(checkout));
-            }
-            None
-        },
-    );
-}
-
-#[test]
-fn an_edit_made_while_the_detached_commits_are_read_refuses() {
-    let (setup, refusal) = worktree_refusal(leave_uncommitted_work, |read, checkout| {
-        if is_held(checkout) && read == "detached_commits" {
-            write(checkout.join("edited.txt"), "edited again\n");
-        }
-        None
-    });
-    assert!(
-        refusal.contains("the uncommitted work changed"),
-        "{refusal}"
-    );
-    let edited = setup.checkout().join("edited.txt");
-    setup.archive();
-    setup.restore();
-    assert_eq!(fs::read_to_string(edited).unwrap(), "edited again\n");
-}
-
 #[test]
 fn an_archive_runs_no_signature_program_for_the_log_settings_of_the_person() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let checkout = setup.checkout();
     // A program that signs and verifies for git, and leaves a mark. It reads
@@ -474,7 +321,18 @@ fn an_archive_runs_no_signature_program_for_the_log_settings_of_the_person() {
     );
     assert!(!mark.exists(), "git ran the signature program");
     // The commit has a signature that the setting makes git verify.
-    git(&setup.fixture.clone, &["log", "-1", &signed]);
+    git(
+        &archive.checkouts[0].mirror,
+        &[
+            "-c",
+            &format!("gpg.program={}", program.display()),
+            "-c",
+            "log.showSignature=true",
+            "log",
+            "-1",
+            &signed,
+        ],
+    );
     assert!(mark.exists());
 }
 

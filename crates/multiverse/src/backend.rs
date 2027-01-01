@@ -1,9 +1,5 @@
 //! The seam between workspace operations and the version-control system
 //! that makes each checkout. [`Git`](crate::Git) is the one backend.
-//!
-//! A workspace made before clones holds git worktrees of the person's
-//! repository, which the worktree methods make and remove. A newer one holds
-//! clones of a bare mirror, which the mirror and clone methods make.
 
 use std::path::{Path, PathBuf};
 
@@ -22,9 +18,8 @@ pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
 pub use reported::{OriginReport, ReportedBranch};
 pub use rewritten::{FindsRewritten, OwnSubmodules, Rewritten};
 pub use state::{
-    Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, LinkedWorktree, Listed, LocalNames,
-    Operation, OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits,
-    WipTrees,
+    Changes, Concealed, Head, Hidden, LargeFile, LinkedWorktree, LocalNames, Operation,
+    OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
 };
 
 /// The operations that a workspace needs from a version-control system.
@@ -84,26 +79,6 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
         base: &str,
     ) -> Result<Option<String>, Error>;
 
-    /// Creates a checkout of the repository at `checkout` on the existing
-    /// branch `branch`, and returns the commit that it starts at.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the command that creates the checkout.
-    fn add_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        branch: &str,
-    ) -> Result<String, Error>;
-
-    /// Unlocks the checkout at `checkout`, so it can be removed or pruned.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the unlock.
-    fn unlock_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error>;
-
     /// Returns the changed, untracked and ignored paths in `checkout`.
     ///
     /// # Errors
@@ -135,23 +110,6 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// Returns the failure of the check.
     fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error>;
 
-    /// Removes the checkout at `checkout` from the repository and deletes
-    /// its directory. With `force`, it also deletes uncommitted and
-    /// untracked changes.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the removal.
-    fn remove_checkout(&self, repository: &Path, checkout: &Path, force: bool)
-    -> Result<(), Error>;
-
-    /// Forgets the repository's checkouts whose directories are gone.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the prune.
-    fn prune_checkouts(&self, repository: &Path) -> Result<(), Error>;
-
     /// Returns the number of commits that `revision`, such as
     /// `refs/heads/reading-list`, holds and `base` does not, or `None` when
     /// `base` names no commit any more, such as a remote branch that was
@@ -166,17 +124,6 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
         revision: &str,
         base: &str,
     ) -> Result<Option<u32>, Error>;
-
-    /// Returns the number of commits that `revision` holds and no branch,
-    /// tag or remote branch of the repository at `dir` holds, such as
-    /// commits made on a detached `HEAD`. `dir` is a checkout with
-    /// `revision` `HEAD`, or the repository with the commit that a
-    /// checkout's `HEAD` names. Removing the checkout loses them.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the count.
-    fn stray_commits(&self, dir: &Path, revision: &str) -> Result<u32, Error>;
 
     /// Returns the URL of the repository's remote named `origin`, as its
     /// config holds it, read by [`RepoUrl::from_remote`](crate::RepoUrl::from_remote).
@@ -294,14 +241,6 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// Returns the failure of the listing.
     fn stashes(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
-    /// Deletes the local branch `branch` only while it still points at
-    /// `commit`, so a branch that moved since is kept.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the deletion, such as when the branch moved.
-    fn delete_branch_at(&self, repository: &Path, branch: &str, commit: &str) -> Result<(), Error>;
-
     /// Writes the reference `reference` at `commit` in the repository at
     /// `repository`, replacing what it held. The reference keeps the commit
     /// from garbage collection.
@@ -349,15 +288,13 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
 
     /// Returns the commits of the checkout at `checkout` that `origin` does not
     /// hold and that neither `HEAD` nor any of `kept` reaches, each one that no
-    /// other of them reaches: those of a clone's references and of the reflog of
-    /// a detached `HEAD`. With `shared`, the checkout is a worktree, whose
-    /// references stay in its repository, so only the reflog counts.
+    /// other of them reaches: those of the clone's references and of the reflog
+    /// of a detached `HEAD`.
     ///
     /// # Errors
     ///
     /// Returns the failure of a listing.
-    fn orphans(&self, checkout: &Path, kept: &[String], shared: bool)
-    -> Result<Vec<String>, Error>;
+    fn orphans(&self, checkout: &Path, kept: &[String]) -> Result<Vec<String>, Error>;
 
     /// Returns each file of the uncommitted work of the checkout at
     /// `checkout`, changed, staged or untracked and not ignored, that is
@@ -532,27 +469,6 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
         remote: &str,
         merge: &str,
     ) -> Result<(), Error>;
-
-    /// Points the repository's entry of the worktree at `checkout` at that
-    /// directory again, after the directory moved away and back.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the repair.
-    fn repair_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error>;
-
-    /// Creates a worktree of the repository at `checkout` on a detached
-    /// `HEAD` at `commit`, and returns the commit.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of the command that creates the worktree.
-    fn add_detached_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        commit: &str,
-    ) -> Result<String, Error>;
 
     /// Checks out `commit` on a detached `HEAD` in the clone at `checkout`,
     /// writing its files, and returns the commit.

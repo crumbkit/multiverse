@@ -10,7 +10,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
-use crate::archive::{KeptRef, OtherFiles, RestoreMark};
+use crate::archive::{OtherFiles, RestoreMark};
 use crate::health::{self, Repaired};
 
 mod stopped;
@@ -39,8 +39,8 @@ struct Archived {
     kept: String,
 }
 
-fn archived(kind: Kind) -> Archived {
-    let setup = setup(kind);
+fn archived() -> Archived {
+    let setup = setup();
     setup.create();
     setup.ignore_env();
     write(setup.checkout().join(".env"), "SECRET=1\n");
@@ -106,140 +106,82 @@ impl Archived {
     }
 }
 
-fn a_killed_restore_is_undone_by_the_next_restore(kind: Kind) {
+#[test]
+fn a_clone_restore_killed_at_each_step_is_undone_and_finished_by_the_next_restore() {
     for step in KILL_STEPS {
-        let made = archived(kind);
+        let made = archived();
         let commit = made.archive.checkouts[0].commit.clone();
         made.kill_at(step);
         let stopped = made.marked();
-        assert_eq!(
-            stopped.restoring.is_some(),
-            step != "mirrors",
-            "{kind:?} {step}"
-        );
+        assert_eq!(stopped.restoring.is_some(), step != "mirrors", "{step}");
         let restored = made.setup.restore();
-        assert_eq!(made.setup.head(), commit, "{kind:?} {step}");
-        assert_eq!(
-            status(&made.setup.checkout()),
-            made.before,
-            "{kind:?} {step}"
-        );
-        assert_eq!(
-            restored.put_back[0].ignored,
-            ["app/.env"],
-            "{kind:?} {step}"
-        );
+        assert_eq!(made.setup.head(), commit, "{step}");
+        assert_eq!(status(&made.setup.checkout()), made.before, "{step}");
+        assert_eq!(restored.put_back[0].ignored, ["app/.env"], "{step}");
         assert_eq!(
             fs::read_to_string(made.setup.root.join("triage/notes.md")).unwrap(),
             "keep me\n",
-            "{kind:?} {step}"
+            "{step}"
         );
-        assert!(made.setup.record().is_none(), "{kind:?} {step}");
-        let expected_worktrees = if kind == Kind::Worktree { 2 } else { 1 };
-        assert_eq!(made.worktrees(), expected_worktrees, "{kind:?} {step}");
-        assert_eq!(
-            made.kept_in_source().is_some(),
-            kind == Kind::Worktree,
-            "{kind:?} {step}: the kept reference"
+        assert!(made.setup.record().is_none(), "{step}");
+        assert_eq!(made.worktrees(), 1, "{step}");
+        assert!(
+            made.kept_in_source().is_none(),
+            "{step}: the kept reference"
         );
     }
 }
 
 #[test]
-fn a_worktree_restore_killed_at_each_step_is_undone_and_finished_by_the_next_restore() {
-    a_killed_restore_is_undone_by_the_next_restore(Kind::Worktree);
-}
-
-#[test]
-fn a_clone_restore_killed_at_each_step_is_undone_and_finished_by_the_next_restore() {
-    a_killed_restore_is_undone_by_the_next_restore(Kind::Clone);
-}
-
-fn a_killed_restore_is_undone_by_a_repair(kind: Kind) {
+fn a_clone_restore_killed_at_each_step_is_undone_by_a_repair() {
     for step in &KILL_STEPS[1..] {
-        let made = archived(kind);
+        let made = archived();
         made.kill_at(step);
         let stopped = made.marked();
         let planned = made.repair(Mode::DryRun);
         assert!(
             matches!(&planned, Repaired::Undone { archive, .. } if archive.id == stopped.id),
-            "{kind:?} {step}: {planned:?}"
+            "{step}: {planned:?}"
         );
-        assert_eq!(made.marked(), stopped, "{kind:?} {step}: a dry run wrote");
-        assert!(made.setup.root.join("triage").exists(), "{kind:?} {step}");
+        assert_eq!(made.marked(), stopped, "{step}: a dry run wrote");
+        assert!(made.setup.root.join("triage").exists(), "{step}");
         let done = made.repair(Mode::Change);
-        assert!(matches!(done, Repaired::Undone { .. }), "{kind:?} {step}");
-        assert_eq!(made.marked(), made.archive, "{kind:?} {step}: the archive");
-        assert!(!made.setup.root.join("triage").exists(), "{kind:?} {step}");
-        assert_eq!(made.kept_in_source(), None, "{kind:?} {step}");
-        assert_eq!(made.worktrees(), 1, "{kind:?} {step}");
+        assert!(matches!(done, Repaired::Undone { .. }), "{step}");
+        assert_eq!(made.marked(), made.archive, "{step}: the archive");
+        assert!(!made.setup.root.join("triage").exists(), "{step}");
+        assert_eq!(made.kept_in_source(), None, "{step}");
+        assert_eq!(made.worktrees(), 1, "{step}");
         assert!(
             made.setup.ignored_tar(&made.archive).is_file(),
-            "{kind:?} {step}: the tar"
+            "{step}: the tar"
         );
         let again = made.repair(Mode::Change);
         assert!(
             matches!(again, Repaired::Unchanged { repair: None }),
-            "{kind:?} {step}: {again:?}"
+            "{step}: {again:?}"
         );
         made.setup.restore();
     }
 }
 
 #[test]
-fn a_worktree_restore_killed_at_each_step_is_undone_by_a_repair() {
-    a_killed_restore_is_undone_by_a_repair(Kind::Worktree);
-}
-
-#[test]
-fn a_clone_restore_killed_at_each_step_is_undone_by_a_repair() {
-    a_killed_restore_is_undone_by_a_repair(Kind::Clone);
-}
-
-#[test]
 fn a_repair_that_stopped_after_it_deleted_the_work_runs_again() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let made = archived(kind);
-        made.kill_at("root");
-        let stopped = made.marked();
-        made.repair(Mode::Change);
-        // A kill between the undo and the write that clears the mark leaves
-        // the mark over what is already gone.
-        made.setup.archives.write(&stopped).unwrap();
-        assert!(matches!(made.repair(Mode::Change), Repaired::Undone { .. }));
-        assert_eq!(made.marked(), made.archive, "{kind:?}");
-        assert_eq!(made.worktrees(), 1, "{kind:?}");
-        made.setup.restore();
-    }
-}
-
-#[test]
-fn a_mark_names_the_kept_reference_before_the_run_makes_it() {
-    let made = archived(Kind::Worktree);
-    made.kill_at("kept");
-    let RestoreMark(mark) = made.marked().restoring.unwrap();
-    assert!(
-        mark.refs
-            .iter()
-            .any(|(_, reference)| reference.as_str() == made.kept),
-        "{mark:?}"
-    );
-}
-
-#[test]
-fn a_kept_reference_that_the_repository_held_before_survives_an_undone_restore() {
-    let made = archived(Kind::Worktree);
-    let source = made.setup.fixture.clone.clone();
-    let commit = made.kept.trim_start_matches(KEPT_NAMESPACE).to_owned();
-    git(&source, &["update-ref", &made.kept, &commit]);
-    made.kill_at("kept");
+    let made = archived();
+    made.kill_at("root");
+    let stopped = made.marked();
     made.repair(Mode::Change);
-    assert_eq!(made.kept_in_source(), Some(commit));
+    // A kill between the undo and the write that clears the mark leaves
+    // the mark over what is already gone.
+    made.setup.archives.write(&stopped).unwrap();
+    assert!(matches!(made.repair(Mode::Change), Repaired::Undone { .. }));
+    assert_eq!(made.marked(), made.archive);
+    assert_eq!(made.worktrees(), 1);
+    made.setup.restore();
 }
 
 #[test]
 fn a_directory_that_the_person_made_is_not_touched_by_a_restore() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let archive = setup.archive();
     let theirs = setup.root.join("triage");
@@ -266,7 +208,7 @@ fn a_directory_that_the_person_made_is_not_touched_by_a_restore() {
 
 #[test]
 fn an_empty_directory_left_before_the_mark_said_so_is_removed_and_the_restore_finishes() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let mut archive = setup.archive();
     archive.restoring = Some(RestoreMark::default());
@@ -279,7 +221,7 @@ fn an_empty_directory_left_before_the_mark_said_so_is_removed_and_the_restore_fi
 
 #[test]
 fn a_directory_that_the_mark_says_the_run_made_is_deleted_with_the_half_written_files() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let mut archive = setup.archive();
     let mut mark = RestoreMark::default();
@@ -298,7 +240,7 @@ fn a_directory_that_the_mark_says_the_run_made_is_deleted_with_the_half_written_
 
 #[test]
 fn a_half_written_file_with_crumbkits_temporary_name_is_deleted_with_the_directory_the_run_made() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let mut archive = setup.archive();
     let mut mark = RestoreMark::default();
@@ -328,8 +270,8 @@ fn refused_paths<T: std::fmt::Debug>(result: Result<T, Error>) -> Vec<String> {
 
 /// Kills a restore after it wrote the root files and puts a file of the
 /// person's into the directory that the restore made.
-fn killed_beside_a_file_of_the_persons(kind: Kind) -> (Archived, Archive, PathBuf) {
-    let made = archived(kind);
+fn killed_beside_a_file_of_the_persons() -> (Archived, Archive, PathBuf) {
+    let made = archived();
     made.kill_at("root");
     let stopped = made.marked();
     let theirs = made.setup.root.join("triage/mine.txt");
@@ -339,72 +281,66 @@ fn killed_beside_a_file_of_the_persons(kind: Kind) -> (Archived, Archive, PathBu
 
 #[test]
 fn a_repair_refuses_a_made_directory_that_holds_a_file_the_restore_did_not_make() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let (made, stopped, theirs) = killed_beside_a_file_of_the_persons(kind);
-        for mode in [Mode::DryRun, Mode::Change] {
-            let result = made
-                .setup
-                .workspaces
-                .repair(&made.setup.archives, &name(), mode);
-            assert_eq!(refused_paths(result), ["mine.txt"], "{kind:?} {mode:?}");
-        }
-        assert_eq!(fs::read_to_string(&theirs).unwrap(), "mine\n", "{kind:?}");
-        assert_eq!(made.marked(), stopped, "{kind:?}: the mark");
-        assert!(made.setup.checkout().is_dir(), "{kind:?}: the checkout");
-        // Once the person moves the file away, the repair undoes the run.
-        fs::remove_file(&theirs).unwrap();
-        assert!(matches!(made.repair(Mode::Change), Repaired::Undone { .. }));
-        assert!(!made.setup.root.join("triage").exists(), "{kind:?}");
-        made.setup.restore();
+    let (made, stopped, theirs) = killed_beside_a_file_of_the_persons();
+    for mode in [Mode::DryRun, Mode::Change] {
+        let result = made
+            .setup
+            .workspaces
+            .repair(&made.setup.archives, &name(), mode);
+        assert_eq!(refused_paths(result), ["mine.txt"], "{mode:?}");
     }
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "mine\n");
+    assert_eq!(made.marked(), stopped);
+    assert!(made.setup.checkout().is_dir());
+    // Once the person moves the file away, the repair undoes the run.
+    fs::remove_file(&theirs).unwrap();
+    assert!(matches!(made.repair(Mode::Change), Repaired::Undone { .. }));
+    assert!(!made.setup.root.join("triage").exists());
+    made.setup.restore();
 }
 
 #[test]
 fn a_restore_refuses_a_made_directory_that_holds_a_file_the_stopped_restore_did_not_make() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let made = archived(kind);
-        made.kill_at("root");
-        let stopped = made.marked();
-        // The plan comes first, so the restore's own second plan refuses.
-        let plan = made.setup.restore_plan();
-        let theirs = made.setup.root.join("triage/mine.txt");
-        write(&theirs, "mine\n");
-        let planned = made.setup.workspaces.plan_restore(
-            &made.setup.archives,
-            &name(),
-            RestoreOptions::default(),
-        );
-        assert_eq!(refused_paths(planned), ["mine.txt"], "{kind:?}");
-        let restored = made
-            .setup
-            .workspaces
-            .restore(&made.setup.archives, plan, &made.setup.runs);
-        assert_eq!(refused_paths(restored), ["mine.txt"], "{kind:?}");
-        assert_eq!(fs::read_to_string(&theirs).unwrap(), "mine\n", "{kind:?}");
-        assert_eq!(made.marked(), stopped, "{kind:?}: the mark");
-    }
+    let made = archived();
+    made.kill_at("root");
+    let stopped = made.marked();
+    // The plan comes first, so the restore's own second plan refuses.
+    let plan = made.setup.restore_plan();
+    let theirs = made.setup.root.join("triage/mine.txt");
+    write(&theirs, "mine\n");
+    let planned = made.setup.workspaces.plan_restore(
+        &made.setup.archives,
+        &name(),
+        RestoreOptions::default(),
+    );
+    assert_eq!(refused_paths(planned), ["mine.txt"]);
+    let restored = made
+        .setup
+        .workspaces
+        .restore(&made.setup.archives, plan, &made.setup.runs);
+    assert_eq!(refused_paths(restored), ["mine.txt"]);
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "mine\n");
+    assert_eq!(made.marked(), stopped);
 }
 
 #[test]
 fn removing_an_archive_refuses_a_made_directory_that_holds_a_file_the_restore_did_not_make() {
     use crate::lifecycle::{Lifecycle, VolumesAsked};
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let (made, stopped, theirs) = killed_beside_a_file_of_the_persons(kind);
-        let result = Lifecycle::new(
-            &made.setup.workspaces,
-            &made.setup.archives,
-            &made.setup.runs,
-        )
-        .delete_archive(&stopped, &VolumesAsked::default());
-        assert_eq!(refused_paths(result), ["mine.txt"], "{kind:?}");
-        assert_eq!(fs::read_to_string(&theirs).unwrap(), "mine\n", "{kind:?}");
-        assert_eq!(made.marked(), stopped, "{kind:?}: the archive and its mark");
-    }
+    let (made, stopped, theirs) = killed_beside_a_file_of_the_persons();
+    let result = Lifecycle::new(
+        &made.setup.workspaces,
+        &made.setup.archives,
+        &made.setup.runs,
+    )
+    .delete_archive(&stopped, &VolumesAsked::default());
+    assert_eq!(refused_paths(result), ["mine.txt"]);
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "mine\n");
+    assert_eq!(made.marked(), stopped);
 }
 
 #[test]
 fn the_refusal_names_each_path_the_mark_does_not_account_for_and_the_directory() {
-    let made = archived(Kind::Worktree);
+    let made = archived();
     made.kill_at("root");
     let dir = made.setup.root.join("triage");
     write(dir.join("mine.txt"), "mine\n");
@@ -438,7 +374,7 @@ fn the_refusal_names_each_path_the_mark_does_not_account_for_and_the_directory()
 
 #[test]
 fn a_regular_file_where_the_mark_names_a_checkout_or_a_root_directory_is_the_persons() {
-    let made = archived(Kind::Worktree);
+    let made = archived();
     made.kill_at("root");
     let dir = made.setup.root.join("triage");
     // The archive gains a root directory, and the person replaces it with a
@@ -451,15 +387,7 @@ fn a_regular_file_where_the_mark_names_a_checkout_or_a_root_directory_is_the_per
     made.setup.archives.write(&stopped).unwrap();
     write(dir.join("docs"), "mine\n");
     // A checkout's folder that the person replaced with a file.
-    git(
-        &made.setup.fixture.clone,
-        &[
-            "worktree",
-            "remove",
-            "--force",
-            made.setup.checkout().to_str().unwrap(),
-        ],
-    );
+    fs::remove_dir_all(made.setup.checkout()).unwrap();
     write(made.setup.checkout(), "mine\n");
     let paths = refused_paths(made.setup.workspaces.repair(
         &made.setup.archives,
@@ -473,18 +401,16 @@ fn a_regular_file_where_the_mark_names_a_checkout_or_a_root_directory_is_the_per
 
 #[test]
 fn a_file_the_person_puts_inside_a_made_checkout_goes_with_the_undone_restore() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let made = archived(kind);
-        made.kill_at("root");
-        write(made.setup.checkout().join("scratch.txt"), "scratch\n");
-        assert!(matches!(made.repair(Mode::Change), Repaired::Undone { .. }));
-        assert!(!made.setup.root.join("triage").exists(), "{kind:?}");
-    }
+    let made = archived();
+    made.kill_at("root");
+    write(made.setup.checkout().join("scratch.txt"), "scratch\n");
+    assert!(matches!(made.repair(Mode::Change), Repaired::Undone { .. }));
+    assert!(!made.setup.root.join("triage").exists());
 }
 
 #[test]
 fn a_root_file_that_the_mark_has_not_reached_is_the_persons() {
-    let made = archived(Kind::Worktree);
+    let made = archived();
     // The run made the checkout but had not yet written the root files, so
     // a notes.md there is not the run's.
     made.kill_at("apply");
@@ -500,7 +426,7 @@ fn a_root_file_that_the_mark_has_not_reached_is_the_persons() {
 
 #[test]
 fn a_record_without_a_mark_has_no_restoring_key_and_a_mark_round_trips() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     setup.create();
     let mut archive = setup.archive();
     let file = setup
@@ -510,10 +436,7 @@ fn a_record_without_a_mark_has_no_restoring_key_and_a_mark_round_trips() {
     assert!(!fs::read_to_string(&file).unwrap().contains("restoring"));
     let mut mark = RestoreMark::default();
     mark.0.directory = true;
-    mark.0.refs.push((
-        archive.checkouts[0].source.clone(),
-        KeptRef::of_commit("abc").unwrap(),
-    ));
+    mark.0.clones = 1;
     archive.restoring = Some(mark);
     setup.archives.write(&archive).unwrap();
     assert_eq!(setup.record(), Some(archive));
@@ -522,74 +445,29 @@ fn a_record_without_a_mark_has_no_restoring_key_and_a_mark_round_trips() {
 #[test]
 fn a_removed_archive_that_holds_a_mark_has_what_the_dead_restore_made_deleted() {
     use crate::lifecycle::{ArchiveDeleted, Lifecycle, VolumesAsked};
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let made = archived(kind);
-        made.kill_at("kept");
-        assert!(made.marked().restoring.is_some());
-        let stopped = made
-            .setup
-            .workspaces
-            .stopped_restore(&made.marked())
-            .unwrap();
-        let outcome = Lifecycle::new(
-            &made.setup.workspaces,
-            &made.setup.archives,
-            &made.setup.runs,
-        )
-        .delete_archive(
-            &made.marked(),
-            &VolumesAsked::default().with_stopped(stopped),
-        )
+    let made = archived();
+    made.kill_at("kept");
+    assert!(made.marked().restoring.is_some());
+    let stopped = made
+        .setup
+        .workspaces
+        .stopped_restore(&made.marked())
         .unwrap();
-        assert!(matches!(outcome, ArchiveDeleted::Done(_)), "{kind:?}");
-        assert!(made.setup.record().is_none(), "{kind:?}");
-        assert!(!made.setup.root.join("triage").exists(), "{kind:?}");
-        assert_eq!(made.kept_in_source(), None, "{kind:?}");
-        assert_eq!(made.worktrees(), 1, "{kind:?}");
-    }
-}
-
-#[test]
-fn a_killed_restore_deletes_the_branch_it_created_while_it_is_at_the_archived_commit() {
-    let made = archived(Kind::Worktree);
-    let source = made.setup.fixture.clone.clone();
-    git(&source, &["branch", "-D", "triage"]);
-    made.kill_at("apply");
-    let RestoreMark(mark) = made.marked().restoring.unwrap();
-    assert_eq!(mark.branches.len(), 1, "{mark:?}");
-    assert!(
-        Git.branch_tip(&source, "triage").unwrap().is_some(),
-        "the killed restore made the branch"
-    );
-    made.repair(Mode::Change);
-    assert_eq!(Git.branch_tip(&source, "triage").unwrap(), None);
+    let outcome = Lifecycle::new(
+        &made.setup.workspaces,
+        &made.setup.archives,
+        &made.setup.runs,
+    )
+    .delete_archive(
+        &made.marked(),
+        &VolumesAsked::default().with_stopped(stopped),
+    )
+    .unwrap();
+    assert!(matches!(outcome, ArchiveDeleted::Done(_)));
+    assert!(made.setup.record().is_none());
+    assert!(!made.setup.root.join("triage").exists());
+    assert_eq!(made.kept_in_source(), None);
     assert_eq!(made.worktrees(), 1);
-    made.setup.restore();
-    assert_eq!(branch(&made.setup.checkout()), "triage");
-}
-
-#[test]
-fn a_killed_restore_keeps_a_branch_that_has_moved_since_it_was_created() {
-    let made = archived(Kind::Worktree);
-    let source = made.setup.fixture.clone.clone();
-    git(&source, &["branch", "-D", "triage"]);
-    made.kill_at("apply");
-    git(
-        &made.setup.checkout(),
-        &[
-            "-c",
-            "user.name=a",
-            "-c",
-            "user.email=a@b.c",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "later",
-        ],
-    );
-    let moved = Git.branch_tip(&source, "triage").unwrap();
-    made.repair(Mode::Change);
-    assert_eq!(Git.branch_tip(&source, "triage").unwrap(), moved);
 }
 
 /// The checkpoints of an archive after which a kill leaves every checkout
@@ -615,8 +493,8 @@ struct Stopped {
 }
 
 impl Stopped {
-    fn new(kind: Kind, step: &'static str) -> Self {
-        let setup = setup(kind);
+    fn new(step: &'static str) -> Self {
+        let setup = setup();
         setup.create();
         setup.ignore_env();
         write(setup.checkout().join(".env"), "SECRET=1\n");
@@ -652,15 +530,12 @@ impl Stopped {
             .state()
     }
 
-    /// Returns every pin of every archive in the repository that holds
-    /// the pins of this kind of workspace.
+    /// Returns every pin of every archive in the mirror.
     fn pins(&self) -> String {
         let workspace = self.setup.workspaces.store.read(&name()).unwrap().unwrap();
-        let holder = workspace.checkouts[0]
-            .mirror()
-            .map_or_else(|| self.setup.fixture.clone.clone(), Path::to_path_buf);
+        let holder = workspace.checkouts[0].mirror();
         git(
-            &holder,
+            holder,
             &["for-each-ref", "--format=%(refname)", "refs/mxv/archives/"],
         )
     }
@@ -707,12 +582,12 @@ fn kill(step: &'static str, run: impl FnOnce()) {
     assert!(result.is_err(), "{step}: the run was not killed");
 }
 
-fn a_killed_archive_that_deleted_no_checkout_is_abandoned_by_a_repair(kind: Kind) {
+#[test]
+fn a_clone_archive_killed_before_it_deleted_a_checkout_is_abandoned_by_a_repair() {
     for step in UNTOUCHED_STEPS {
-        let what = format!("{kind:?} {step}");
-        let stopped = Stopped::new(kind, step);
+        let stopped = Stopped::new(step);
         let record = stopped.setup.record();
-        assert_eq!(record.is_some(), step != "state", "{what}");
+        assert_eq!(record.is_some(), step != "state", "{step}");
         if let Some(archive) = &record {
             let health = health::classify(
                 &stopped.setup.workspaces.backend,
@@ -722,108 +597,93 @@ fn a_killed_archive_that_deleted_no_checkout_is_abandoned_by_a_repair(kind: Kind
             assert_eq!(
                 health.workspaces[0].problem,
                 health::Problem::ArchiveNotStarted,
-                "{what}"
+                "{step}"
             );
             let planned = stopped.repair(Mode::DryRun);
             assert!(
                 matches!(&planned, Repaired::Abandoned { id, removal: Some(_) } if *id == archive.id),
-                "{what}: {planned:?}"
+                "{step}: {planned:?}"
             );
-            assert_eq!(stopped.setup.record().as_ref(), Some(archive), "{what}");
+            assert_eq!(stopped.setup.record().as_ref(), Some(archive), "{step}");
         }
         let done = stopped.repair(Mode::Change);
         assert!(
             matches!(done, Repaired::Abandoned { .. }),
-            "{what}: {done:?}"
+            "{step}: {done:?}"
         );
-        stopped.assert_abandoned(&what);
+        stopped.assert_abandoned(step);
         let again = stopped.repair(Mode::Change);
         assert!(
             matches!(again, Repaired::Unchanged { repair: None }),
-            "{what}: {again:?}"
+            "{step}: {again:?}"
         );
         stopped.setup.archive();
         stopped.setup.restore();
-        assert_eq!(stopped.setup.head(), stopped.head, "{what}");
+        assert_eq!(stopped.setup.head(), stopped.head, "{step}");
     }
 }
 
 #[test]
-fn a_worktree_archive_killed_before_it_deleted_a_checkout_is_abandoned_by_a_repair() {
-    a_killed_archive_that_deleted_no_checkout_is_abandoned_by_a_repair(Kind::Worktree);
-}
-
-#[test]
-fn a_clone_archive_killed_before_it_deleted_a_checkout_is_abandoned_by_a_repair() {
-    a_killed_archive_that_deleted_no_checkout_is_abandoned_by_a_repair(Kind::Clone);
-}
-
-#[test]
 fn an_abandon_killed_after_each_step_is_finished_by_a_second_repair() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        for step in ["unpinned", "unrecorded", "abandoned"] {
-            let what = format!("{kind:?} {step}");
-            let stopped = Stopped::new(kind, "root");
-            kill(step, || {
-                drop(stopped.repair(Mode::Change));
-            });
-            let left = stopped.setup.record().is_some();
-            assert_eq!(left, step == "unpinned", "{what}: the record");
-            let retiring = stopped.state() != crate::record::WorkspaceState::Live;
-            assert_eq!(retiring, step != "abandoned", "{what}: the state");
-            let again = stopped.repair(Mode::Change);
-            let expected = match step {
-                "unpinned" => matches!(
-                    again,
-                    Repaired::Abandoned {
-                        removal: Some(_),
-                        ..
-                    }
-                ),
-                "unrecorded" => matches!(again, Repaired::Abandoned { removal: None, .. }),
-                _ => matches!(again, Repaired::Unchanged { repair: None }),
-            };
-            assert!(expected, "{what}: {again:?}");
-            stopped.assert_abandoned(&what);
-        }
+    for step in ["unpinned", "unrecorded", "abandoned"] {
+        let stopped = Stopped::new("root");
+        kill(step, || {
+            drop(stopped.repair(Mode::Change));
+        });
+        let left = stopped.setup.record().is_some();
+        assert_eq!(left, step == "unpinned", "{step}: the record");
+        let retiring = stopped.state() != crate::record::WorkspaceState::Live;
+        assert_eq!(retiring, step != "abandoned", "{step}: the state");
+        let again = stopped.repair(Mode::Change);
+        let expected = match step {
+            "unpinned" => matches!(
+                again,
+                Repaired::Abandoned {
+                    removal: Some(_),
+                    ..
+                }
+            ),
+            "unrecorded" => matches!(again, Repaired::Abandoned { removal: None, .. }),
+            _ => matches!(again, Repaired::Unchanged { repair: None }),
+        };
+        assert!(expected, "{step}: {again:?}");
+        stopped.assert_abandoned(step);
     }
 }
 
 #[test]
 fn a_repair_keeps_an_archive_that_quarantined_a_checkout_for_mxv_archive() {
-    for kind in [Kind::Worktree, Kind::Clone] {
-        let stopped = Stopped::new(kind, "moved:app");
-        let archive = stopped.setup.record().unwrap();
-        let planned = stopped.repair(Mode::Change);
-        assert!(
-            matches!(
-                planned,
-                Repaired::Unchanged {
-                    repair: Some(health::Repair::Archive(_))
-                }
-            ),
-            "{kind:?}: {planned:?}"
-        );
-        assert_eq!(stopped.setup.record(), Some(archive), "{kind:?}");
-        assert!(
-            stopped
-                .setup
-                .workspaces
-                .abandon_archive(
-                    &stopped.setup.archives,
-                    stopped.setup.record().unwrap(),
-                    Mode::Change
-                )
-                .unwrap()
-                .is_none()
-        );
-        assert!(stopped.setup.record().is_some(), "{kind:?}");
-    }
+    let stopped = Stopped::new("moved:app");
+    let archive = stopped.setup.record().unwrap();
+    let planned = stopped.repair(Mode::Change);
+    assert!(
+        matches!(
+            planned,
+            Repaired::Unchanged {
+                repair: Some(health::Repair::Archive(_))
+            }
+        ),
+        "{planned:?}"
+    );
+    assert_eq!(stopped.setup.record(), Some(archive));
+    assert!(
+        stopped
+            .setup
+            .workspaces
+            .abandon_archive(
+                &stopped.setup.archives,
+                stopped.setup.record().unwrap(),
+                Mode::Change
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(stopped.setup.record().is_some());
 }
 
 #[test]
 fn a_repair_keeps_the_archive_of_a_workspace_without_checkouts_that_deleted_its_root_files() {
-    let setup = setup(Kind::Worktree);
+    let setup = setup();
     let created = setup
         .workspaces
         .create_repos(&setup.root, &name(), &[], Mode::Change, None)
@@ -852,84 +712,5 @@ fn a_repair_keeps_the_archive_of_a_workspace_without_checkouts_that_deleted_its_
     assert_eq!(
         fs::read_to_string(setup.root.join("triage/notes.md")).unwrap(),
         "keep me\n"
-    );
-}
-
-/// Rewrites the first entry of the stopped restore's mark in the record on
-/// disk, which `edit` changes as JSON.
-fn edit_mark(made: &Archived, edit: impl FnOnce(&mut serde_json::Value)) {
-    edit_record(made, |mark| edit(&mut mark["refs"][0]));
-}
-
-/// Rewrites the stopped restore's mark as a whole.
-fn edit_record(made: &Archived, edit: impl FnOnce(&mut serde_json::Value)) {
-    let path = made.setup.archives.dir_of(&name()).join("archive.json");
-    let mut record: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    edit(&mut record["restoring"]);
-    write(&path, serde_json::to_string(&record).unwrap());
-}
-
-#[test]
-fn a_mark_that_names_a_branch_is_refused_as_corrupt_and_the_branch_stays() {
-    let made = archived(Kind::Worktree);
-    let source = made.setup.fixture.clone.clone();
-    git(&source, &["branch", "precious"]);
-    made.kill_at("kept");
-    edit_mark(&made, |entry| entry[1] = "refs/heads/precious".into());
-    let repaired = made
-        .setup
-        .workspaces
-        .repair(&made.setup.archives, &name(), Mode::Change);
-    assert!(
-        matches!(repaired, Err(Error::CorruptRecord { .. })),
-        "{repaired:?}"
-    );
-    assert!(git(&source, &["branch", "--list", "precious"]).contains("precious"));
-}
-
-#[test]
-fn a_mark_that_climbs_out_of_the_kept_namespace_is_refused_as_corrupt() {
-    let made = archived(Kind::Worktree);
-    made.kill_at("kept");
-    edit_mark(&made, |entry| {
-        entry[1] = "refs/mxv/kept/../../heads/main".into();
-    });
-    assert!(matches!(
-        made.setup.archives.read(&name()),
-        Err(Error::CorruptRecord { .. })
-    ));
-}
-
-#[test]
-fn a_mark_that_names_a_repository_that_is_no_checkouts_source_is_refused_as_corrupt() {
-    let made = archived(Kind::Worktree);
-    made.kill_at("kept");
-    edit_mark(&made, |entry| entry[0] = "/somewhere/else".into());
-    assert!(matches!(
-        made.setup.archives.read(&name()),
-        Err(Error::CorruptRecord { .. })
-    ));
-}
-
-#[test]
-fn a_mark_that_names_another_start_for_the_branch_is_refused_and_the_branch_stays() {
-    let made = archived(Kind::Worktree);
-    let source = made.setup.fixture.clone.clone();
-    made.kill_at("kept");
-    let branch = made.marked().checkouts[0].branch.clone();
-    let other = "1".repeat(40);
-    edit_record(&made, |mark| mark["branches"] = serde_json::json!([other]));
-    let repaired = made
-        .setup
-        .workspaces
-        .repair(&made.setup.archives, &name(), Mode::Change);
-    assert!(
-        matches!(repaired, Err(Error::CorruptRecord { .. })),
-        "{repaired:?}"
-    );
-    assert!(
-        !git(&source, &["branch", "--list", &branch]).is_empty(),
-        "the branch {branch} is gone"
     );
 }

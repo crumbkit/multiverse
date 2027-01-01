@@ -6,15 +6,12 @@
 //! command is built on this library.
 //!
 //! [`Workspaces`] holds the operations. It makes checkouts through a
-//! [`Backend`], and [`Git`] is the one backend. With
-//! [`Workspaces::with_mirrors`], each checkout is a `git clone --shared` of
-//! a bare mirror of the repository's origin, with a `.git` of its own, so
-//! nothing in a workspace can change the person's repository or another
-//! workspace. A workspace that an earlier version made holds git worktrees
-//! of the person's repository, and its record's [`WorkspaceKind`] says so.
-//! A workspace named `reading-list` with a checkout of the repository
-//! `app` lives at `<root>/reading-list/app`, with its `AGENTS.md` at
-//! `<root>/reading-list/AGENTS.md`, outside the checkout.
+//! [`Backend`], and [`Git`] is the one backend. Each checkout is a
+//! `git clone --shared` of a bare mirror of the repository's origin, with a
+//! `.git` of its own, so nothing in a workspace can change the person's
+//! repository or another workspace. A workspace named `reading-list` with a
+//! checkout of the repository `app` lives at `<root>/reading-list/app`, with
+//! its `AGENTS.md` at `<root>/reading-list/AGENTS.md`, outside the checkout.
 //!
 //! The library reads no environment variable. Its caller passes the root
 //! directory of the workspaces and the directory of the store.
@@ -78,10 +75,10 @@ pub use crate::archive::{
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits,
-    Hidden, INITIALIZING, KnowsOrigin, LargeFile, LinkedWorktree, Listed, ListsCheckouts,
-    LocalNames, Operation, OriginHeads, OriginReport, OwnSubmodules, Paused, RefHolder,
-    ReportedBranch, Repositories, Repository, RepositorySearch, Rewritten, SkipsSubmodules,
-    StashEntry, SubmoduleWork, Unread, WipCommits, WipTrees,
+    Hidden, KnowsOrigin, LargeFile, LinkedWorktree, ListsCheckouts, LocalNames, Operation,
+    OriginHeads, OriginReport, OwnSubmodules, Paused, RefHolder, ReportedBranch, Repositories,
+    Repository, RepositorySearch, Rewritten, SkipsSubmodules, StashEntry, SubmoduleWork, Unread,
+    WipCommits, WipTrees,
 };
 pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
 pub use crate::clone::{Cloned, UNSUPPORTED};
@@ -145,8 +142,8 @@ pub use crate::proxy::{
 };
 pub use crate::record::{
     AGENTS_FILE, BackendKind, BoardMount, CLONE_RECORD_VERSION, Checkout, ID_RECORD_VERSION,
-    MULTI_CHECKOUT_RECORD_VERSION, Made, RECORD_VERSION, Reclaimed, WORKTREE_RECORD_VERSION,
-    Workspace, WorkspaceKind, WorkspaceState, agents_text,
+    MULTI_CHECKOUT_RECORD_VERSION, RECORD_VERSION, Reclaimed, Workspace, WorkspaceState,
+    agents_text,
 };
 pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
@@ -182,8 +179,8 @@ pub use crate::template::{
 };
 pub use crate::workspaces::{
     AddOutcome, Allow, ApartCommits, BranchFate, CheckoutRemoval, CommittedFile, CommittedRepos,
-    DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome,
-    RemovalPlan, Repo, RepoSource, Start, StartRefusal, StartRefused, Workspaces, folder_name,
+    DISPOSABLE, Fate, MIRROR_WAIT, Mode, NewOutcome, Removal, RemovalOutcome, RemovalPlan, Repo,
+    RepoSource, Start, StartRefusal, StartRefused, Workspaces, folder_name,
 };
 pub use phase;
 #[cfg(test)]

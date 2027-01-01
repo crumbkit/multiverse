@@ -43,8 +43,11 @@ fn setup() -> Setup {
 impl Setup {
     /// Returns the workspaces, which run git through `backend`.
     fn workspaces(&self, backend: Scripted) -> Workspaces<Scripted> {
-        Workspaces::new(Store::new(self.base.join("state")), backend)
-            .with_mirrors(self.base.join("mirrors"))
+        Workspaces::new(
+            Store::new(self.base.join("state")),
+            backend,
+            self.base.join("mirrors"),
+        )
     }
 
     /// Returns the repository by the URL of its origin.
@@ -124,7 +127,7 @@ fn timed_out(mirror: &Path) -> Error {
 }
 
 fn mirror_of(workspace: &Workspace) -> PathBuf {
-    workspace.checkouts[0].mirror().unwrap().to_path_buf()
+    workspace.checkouts[0].mirror.clone()
 }
 
 #[test]

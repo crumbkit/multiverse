@@ -55,7 +55,7 @@ fn setup() -> Setup {
     );
     let state = tempfile::tempdir().unwrap();
     let base = state.path().canonicalize().unwrap();
-    let workspaces = Workspaces::new(Store::new(base.join("state")), Git);
+    let workspaces = Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
     let name: WorkspaceName = "reading-list".parse().unwrap();
     let NewOutcome::Created(workspace) = workspaces
         .create(&base.join("mxv"), &name, &fixture.clone, Mode::Change)
@@ -445,7 +445,7 @@ fn the_disk_usage_marks_a_path_that_only_the_manifest_makes_disposable() {
     let setup = setup();
     let checkout = setup.checkout();
     write(
-        setup.fixture.clone.join(".git/info/exclude"),
+        checkout.join(".git/info/exclude"),
         ".env\ntarget/\nnode_modules/\ndata/\n",
     );
     write(checkout.join("mxv.toml"), "disposable = [\"data/\"]\n");

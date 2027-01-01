@@ -131,7 +131,7 @@ impl<B: Backend> Workspaces<B> {
         &self,
         workspace: &Workspace,
         checkout: &Checkout,
-        submodules: OwnSubmodules<'_>,
+        submodules: OwnSubmodules,
     ) -> Result<Repositories, Error> {
         let mut folders = BTreeSet::new();
         let unreadable = |source| Error::Inaccessible {
@@ -153,30 +153,6 @@ impl<B: Backend> Workspaces<B> {
             known: &BTreeSet::new(),
             submodules,
         })
-    }
-
-    /// Returns what the worktree `checkout` of `workspace`, which has
-    /// lost its `.git` file, holds beside its files: the commits of its
-    /// submodules, whose git directories its repository keeps for it until a
-    /// prune, and of repositories that git does not track. It adds a warning to
-    /// `sorted` when `allow` permits deleting them.
-    pub(super) fn inside_partial(
-        &self,
-        workspace: &Workspace,
-        checkout: &Checkout,
-        allow: Allow,
-        sorted: &mut Sorted,
-    ) -> Result<Inside, Error> {
-        let submodules = OwnSubmodules::OfWorktreeOf(&checkout.source);
-        let Repositories { held, unread } =
-            self.repositories_anywhere(workspace, checkout, submodules)?;
-        let inside = Inside {
-            repositories: held,
-            unread,
-            ..Inside::default()
-        };
-        self.warn_of_commits(checkout, allow, &inside, sorted)?;
-        Ok(inside)
     }
 
     /// Returns the commits of the submodules and the repositories of `inside`.

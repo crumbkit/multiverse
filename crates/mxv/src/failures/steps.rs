@@ -14,7 +14,7 @@ use multiverse::in_quotes;
 use super::MxvFailure;
 use super::add::Resume;
 use super::origin::origin_recovery;
-use super::recovery::{library_steps, locked, move_away, stashed, stray};
+use super::recovery::{library_steps, move_away, stashed};
 use super::removal::{RemoveFlags, manifest_disposable};
 use super::unpushed;
 use crate::command::git_in;
@@ -108,19 +108,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             name,
             flags.forced(),
         ),
-        MxvFailure::StrayCommits {
-            name,
-            path,
-            gone,
-            flags,
-            ..
-        } => or_removal(&stray(path, *gone), name, flags.unmerged()),
-        MxvFailure::Locked {
-            repository,
-            path,
-            gone,
-            ..
-        } => retry_after(locked(repository, path, *gone)).into(),
         MxvFailure::Unowned { path, .. } => retry_after(format!(
             "move {} out of the way, because git does not list it as a checkout",
             seen(path)
@@ -152,9 +139,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             "give the checkout a folder with `--as <FOLDER>` right after its `--repo`, of 1 to 64 lowercase letters, digits, '-', '_' and '.', starting with a letter or a digit, other than mxv.toml",
         )
         .into(),
-        MxvFailure::Worktrees { .. } => {
-            Recovery::Run(Call::new(&["new"]).arg("name").arg("repo").flag("no_sweep")).into()
-        }
         MxvFailure::ManifestNeeded {
             manifest,
             folder,

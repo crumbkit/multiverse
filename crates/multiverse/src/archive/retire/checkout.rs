@@ -10,11 +10,9 @@ use crate::archive::{ArchivedCheckout, Archives, IgnoredEntry, IgnoredSource, ig
 use crate::backend::{Backend, RefHolder};
 use crate::error::Error;
 use crate::printable::in_quotes;
-use crate::record::{Checkout, Workspace, WorkspaceKind};
+use crate::record::{Checkout, Workspace};
 use crate::store;
-use crate::workspaces::{
-    CheckoutRemoval, Entry, Removal, RemovalKind, Workspaces, beside, delete_directory,
-};
+use crate::workspaces::{CheckoutRemoval, Entry, Removal, Workspaces, beside, delete_directory};
 
 /// What the plan and the record say about one checkout that an archive
 /// retires, which the compare after the move reads.
@@ -60,25 +58,8 @@ impl<B: Backend> Workspaces<B> {
                 continue;
             };
             if Entry::at(&held)? == Entry::Present && Entry::at(&checkout.path)? == Entry::Absent {
-                self.move_back(workspace, checkout, &held)?;
+                store::move_aside(&held, &checkout.path)?;
             }
-        }
-        Ok(())
-    }
-
-    /// Renames `held` to the place of `checkout`, and repairs a worktree's
-    /// entry in its repository, which git may have pointed at `held` when
-    /// it read the checkout there.
-    fn move_back(
-        &self,
-        workspace: &Workspace,
-        checkout: &Checkout,
-        held: &Path,
-    ) -> Result<(), Error> {
-        store::move_aside(held, &checkout.path)?;
-        if workspace.kind == WorkspaceKind::Worktree && checkout.source.is_dir() {
-            self.backend
-                .repair_checkout(&checkout.source, &checkout.path)?;
         }
         Ok(())
     }
@@ -94,11 +75,9 @@ impl<B: Backend> Workspaces<B> {
         archived: &ArchivedCheckout,
     ) -> Result<(), Error> {
         let pins = archived.pins();
-        let holder = archived.pin_holder();
-        let _lock = match &archived.mirror {
-            Some(mirror) => Some(self.lock_mirror(mirror)?),
-            None => None,
-        };
+        let mirror = &archived.mirror;
+        let holder = RefHolder::Mirror(mirror);
+        let _lock = self.lock_mirror(mirror)?;
         // git matches the directory as a whole component, so this lists the
         // pins below it and a pin of version 1 at the directory itself,
         // which an earlier run of an older multiverse wrote and which would
@@ -110,18 +89,8 @@ impl<B: Backend> Workspaces<B> {
                 self.backend.delete_ref(holder, &reference)?;
             }
         }
-        match holder {
-            RefHolder::Mirror(mirror) => {
-                self.backend
-                    .fetch_into_mirror(mirror, &planned.checkout.path, &pins)
-            }
-            RefHolder::Repository(source) => {
-                for (reference, object) in &pins {
-                    self.backend.write_ref(source, reference, object)?;
-                }
-                Ok(())
-            }
-        }
+        self.backend
+            .fetch_into_mirror(mirror, &planned.checkout.path, &pins)
     }
 
     /// Moves the checkout that `planned` describes aside, compares it with
@@ -135,7 +104,7 @@ impl<B: Backend> Workspaces<B> {
     /// `index`.
     pub(super) fn retire(
         &self,
-        removal: &Removal,
+        _removal: &Removal,
         planned: &CheckoutRemoval,
         archived: &ArchivedCheckout,
         admitted: &Snapshot,
@@ -151,34 +120,14 @@ impl<B: Backend> Workspaces<B> {
             beside(&checkout.path, crate::workspaces::QUARANTINE_SUFFIX).ok_or_else(invalid)?;
         let doomed = beside(&checkout.path, crate::workspaces::ASIDE_SUFFIX).ok_or_else(invalid)?;
         delete_directory(&doomed)?;
-        if matches!(planned.kind, RemovalKind::Worktree { unlock: true, .. }) {
-            self.backend
-                .unlock_checkout(&checkout.source, &checkout.path)?;
-        }
         (self.checkpoint)(&format!("before-move:{}", checkout.name))?;
         store::move_aside(&checkout.path, &held)?;
         (self.checkpoint)(&format!("moved:{}", checkout.name))?;
-        // The detached commits are read first, because this can need seconds
-        // and an edit made meanwhile must be in every later read. What a
-        // restore would not bring back is next, because the snapshot of the
-        // contents then shows a change made meanwhile.
-        let kind = removal.workspace.kind;
         let compared = self
-            .detached(kind, &held)
-            .and_then(|detached| {
-                let now =
-                    self.not_restored(retiring.archives, planned, &held, retiring.left_out)?;
-                Ok((detached, now))
-            })
-            .and_then(|(detached, now)| {
-                let moved = self.snapshot(
-                    kind,
-                    &held,
-                    planned,
-                    retiring.left_out,
-                    index,
-                    Order::InTurn(detached),
-                )?;
+            .not_restored(retiring.archives, planned, &held, retiring.left_out)
+            .and_then(|now| {
+                let moved =
+                    self.snapshot(&held, planned, retiring.left_out, index, Order::InTurn)?;
                 let mut differences = admitted.differences(&moved);
                 differences.extend(self.kept_work_differences(&held, archived, &moved)?);
                 differences.extend(retiring.ignored_differences(&held)?);
@@ -189,12 +138,12 @@ impl<B: Backend> Workspaces<B> {
         let (differences, late) = match compared {
             Ok(found) => found,
             Err(error) => {
-                self.move_back(&removal.workspace, checkout, &held)?;
+                move_back(checkout, &held)?;
                 return Err(error);
             }
         };
         if !differences.is_empty() {
-            self.move_back(&removal.workspace, checkout, &held)?;
+            move_back(checkout, &held)?;
             return Ok(Err(ArchiveRefusal::SourceChanged {
                 folder: checkout.name.clone(),
                 differences,
@@ -203,13 +152,15 @@ impl<B: Backend> Workspaces<B> {
         store::move_aside(&held, &doomed)?;
         (self.checkpoint)(&format!("cleared:{}", checkout.name))?;
         delete_directory(&doomed)?;
-        if removal.workspace.kind == WorkspaceKind::Worktree && checkout.source.is_dir() {
-            self.backend.prune_checkouts(&checkout.source)?;
-        }
         (self.checkpoint)(&format!("retired:{}", checkout.name))?;
         Ok(Ok(late
             .into_iter()
             .map(|path| format!("{}: {path}", checkout.name))
             .collect()))
     }
+}
+
+/// Renames `held` back to the place of `checkout`.
+fn move_back(checkout: &Checkout, held: &Path) -> Result<(), Error> {
+    store::move_aside(held, &checkout.path)
 }

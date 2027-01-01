@@ -39,7 +39,6 @@ impl Error {
             | Self::RecordMissing { .. }
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
-            | Self::MismatchedCheckout { .. }
             | Self::WrongLock { .. }
             | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
@@ -110,7 +109,6 @@ impl Error {
             | Self::RecordMissing { .. }
             | Self::StateChanged { .. }
             | Self::TransitionRefused { .. }
-            | Self::MismatchedCheckout { .. }
             | Self::WrongLock { .. }
             | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }

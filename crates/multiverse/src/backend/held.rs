@@ -337,7 +337,7 @@ pub struct RepositorySearch<'a> {
     /// Each git directory whose commits the caller counts by itself.
     pub known: &'a BTreeSet<PathBuf>,
     /// Whether it counts the submodules of the checkout too.
-    pub submodules: OwnSubmodules<'a>,
+    pub submodules: OwnSubmodules,
 }
 
 /// The repositories inside a checkout that git does not track.

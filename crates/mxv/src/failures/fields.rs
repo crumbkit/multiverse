@@ -5,25 +5,23 @@ use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
 use multiverse::{Error, SshRefusal, Unread};
 
 use super::codes::{
-    BRANCH_EXISTS, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_LOCKED,
-    CHECKOUT_NAME_TAKEN, CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES,
-    CHECKOUT_UNOWNED, CHECKOUT_UNPUSHED_COMMITS, CHECKOUT_UNREACHABLE_COMMITS, CONFIG_INVALID,
-    CONFIG_NO_LIMIT, CONFIG_UNREADABLE, DIRECTORY_TAKEN, DOCKER_ADDRESS_POOLS_EXHAUSTED,
-    DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT, DOCKER_NOT_FOUND,
-    DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT, FILE_UNWRITABLE,
-    GIT_FAILED, GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_NEEDED,
-    MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, ORIGIN_NO_DEFAULT_BRANCH,
-    ORIGIN_REFUSED, PATH_INACCESSIBLE, PHASE_FAILED, PORT_EXHAUSTED, PROCESS_TABLE_UNREADABLE,
-    PROCESS_UNSTARTABLE, PROCESS_UNSUPPORTED_OS, RECORD_CORRUPT, RECORD_MISMATCHED, RECORD_NEWER,
-    RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN,
-    REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND,
-    REPOSITORY_ORIGIN_REFUSED, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES,
-    SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, TEMPLATE_AMBIGUOUS,
-    TEMPLATE_INVALID, WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY,
-    WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS,
-    WORKSPACE_IGNORED_FILES, WORKSPACE_MISMATCHED_CHECKOUT, WORKSPACE_NOT_FOUND,
-    WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WORKTREE_KIND,
-    WORKSPACE_WRONG_LOCK,
+    BRANCH_EXISTS, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_NAME_TAKEN,
+    CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES, CHECKOUT_UNOWNED,
+    CHECKOUT_UNPUSHED_COMMITS, CONFIG_INVALID, CONFIG_NO_LIMIT, CONFIG_UNREADABLE, DIRECTORY_TAKEN,
+    DOCKER_ADDRESS_POOLS_EXHAUSTED, DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT,
+    DOCKER_NOT_FOUND, DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT,
+    FILE_UNWRITABLE, GIT_FAILED, GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED,
+    MANIFEST_NEEDED, MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED,
+    ORIGIN_NO_DEFAULT_BRANCH, ORIGIN_REFUSED, PATH_INACCESSIBLE, PHASE_FAILED, PORT_EXHAUSTED,
+    PROCESS_TABLE_UNREADABLE, PROCESS_UNSTARTABLE, PROCESS_UNSUPPORTED_OS, RECORD_CORRUPT,
+    RECORD_MISMATCHED, RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED,
+    REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN, REPOSITORY_NO_DEFAULT_BRANCH,
+    REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND, REPOSITORY_ORIGIN_REFUSED, RESTORE_CHANGED,
+    RESTORE_STOPPED_HOLDS_OTHER_FILES, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
+    SSH_HOST_KEY_UNVERIFIED, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID, WORKSPACE_ARCHIVE_UNFINISHED,
+    WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY,
+    WORKSPACE_EXISTS, WORKSPACE_IGNORED_FILES, WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
+    WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
 };
 use super::library_fields::library_fields;
 use super::steps::steps;
@@ -43,10 +41,8 @@ impl Failure for MxvFailure {
             Self::RemoveInUse { .. } => REMOVE_IN_USE,
             Self::RepairChanged { .. } => REPAIR_CHANGED,
             Self::RestoreChanged { .. } => RESTORE_CHANGED,
-            Self::StrayCommits { .. } => CHECKOUT_UNREACHABLE_COMMITS,
             Self::Unpushed { .. } => CHECKOUT_UNPUSHED_COMMITS,
             Self::Stashed { .. } => CHECKOUT_STASHES,
-            Self::Locked { .. } => CHECKOUT_LOCKED,
             Self::DirectoryTaken { .. } => DIRECTORY_TAKEN,
             Self::Unowned { .. } => CHECKOUT_UNOWNED,
             Self::BranchExists { .. } => BRANCH_EXISTS,
@@ -54,7 +50,6 @@ impl Failure for MxvFailure {
             Self::BadFolder { .. } | Self::ExistingFolderInvalid { .. } => CHECKOUT_INVALID_NAME,
             Self::OriginRefused { .. } => ORIGIN_REFUSED,
             Self::CheckoutNotFound { .. } => CHECKOUT_NOT_FOUND,
-            Self::Worktrees { .. } => WORKSPACE_WORKTREE_KIND,
             Self::ManifestNeeded { .. } => MANIFEST_NEEDED,
             Self::Incomplete { .. } => CHECKOUT_INCOMPLETE,
             Self::ResumeBlocked { .. } => CHECKOUT_RESUME_BLOCKED,
@@ -88,7 +83,6 @@ impl Failure for MxvFailure {
                 Error::KeychainRefused { .. } => KEYCHAIN_REFUSED,
                 Error::StateChanged { .. } => WORKSPACE_STATE_CHANGED,
                 Error::TransitionRefused { .. } => WORKSPACE_TRANSITION_REFUSED,
-                Error::MismatchedCheckout { .. } => WORKSPACE_MISMATCHED_CHECKOUT,
                 Error::WrongLock { .. } => WORKSPACE_WRONG_LOCK,
                 Error::ArchiveUnfinished { .. } => WORKSPACE_ARCHIVE_UNFINISHED,
                 Error::DatedNamesTaken { .. } => REPAIR_NAMES_TAKEN,
@@ -166,28 +160,6 @@ impl Failure for MxvFailure {
                 }
                 fields
             }
-            Self::Locked {
-                name,
-                repository,
-                path,
-                reason,
-                ..
-            } => vec![
-                Field::new("name", name),
-                Field::new("repository", shown(repository)),
-                Field::new("path", shown(path)),
-                Field::new("reason", reason),
-            ],
-            Self::StrayCommits {
-                name,
-                path,
-                commits,
-                ..
-            } => vec![
-                Field::new("name", name),
-                Field::new("path", shown(path)),
-                Field::new("commits", *commits),
-            ],
             Self::Unpushed {
                 name, path, work, ..
             } => {
@@ -246,7 +218,6 @@ impl Failure for MxvFailure {
                 Field::new("checkout", checkout),
                 Field::new("checkouts", FieldValue::list(checkouts.iter())),
             ],
-            Self::Worktrees { name } => vec![Field::new("name", name)],
             Self::ManifestNeeded { .. }
             | Self::Incomplete { .. }
             | Self::ExistingFolderInvalid { .. }
@@ -332,10 +303,8 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
         | MxvFailure::RemoveInUse { .. }
         | MxvFailure::RepairChanged { .. }
         | MxvFailure::RestoreChanged { .. }
-        | MxvFailure::StrayCommits { .. }
         | MxvFailure::Unpushed { .. }
         | MxvFailure::Stashed { .. }
-        | MxvFailure::Locked { .. }
         | MxvFailure::DirectoryTaken { .. }
         | MxvFailure::Unowned { .. }
         | MxvFailure::BranchExists { .. }
@@ -343,7 +312,6 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
         | MxvFailure::BadFolder { .. }
         | MxvFailure::OriginRefused { .. }
         | MxvFailure::CheckoutNotFound { .. }
-        | MxvFailure::Worktrees { .. }
         | MxvFailure::NoHome
         | MxvFailure::RelativeRoot { .. }
         | MxvFailure::BadConfig { .. }

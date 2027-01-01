@@ -128,19 +128,13 @@ impl Place {
     }
 
     /// Returns the folder of the checkout of `origin`: the checkout whose
-    /// mirror's whole key below the mirror directory is the origin's key,
-    /// or, for a worktree checkout, which has no mirror, the one whose
-    /// folder is the origin's last name. The worktree is the only checkout
-    /// whose folder satisfies a need, because it records no origin. A
+    /// mirror's whole key below the mirror directory is the origin's key. A
     /// mirror whose key is not known matches no need.
     pub(super) fn checkout_of(&self, origin: &RepoOrigin) -> Option<&str> {
         self.origins
             .iter()
             .find(|checkout| match &checkout.mirror {
                 CheckoutMirror::Key(key) => key == origin.key(),
-                CheckoutMirror::Worktree => {
-                    origin.folder().as_deref() == Some(checkout.folder.as_str())
-                }
                 CheckoutMirror::Elsewhere => false,
             })
             .map(|checkout| checkout.folder.as_str())

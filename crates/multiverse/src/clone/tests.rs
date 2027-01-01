@@ -43,7 +43,7 @@ fn setup() -> Setup {
     let state = tempfile::tempdir().unwrap();
     let base = state.path().canonicalize().unwrap();
     Setup {
-        workspaces: Workspaces::new(Store::new(base.join("state")), Git),
+        workspaces: Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors")),
         root: base.join("mxv"),
         _state: state,
         fixture,

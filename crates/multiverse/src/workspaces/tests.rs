@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::backend::{
-    Backend, Changes, Head, Listed, ListsCheckouts, RefHolder, Repository, SkipsSubmodules,
+    Backend, Changes, Head, ListsCheckouts, RefHolder, Repository, SkipsSubmodules,
 };
 use crate::disposable::PathGlob;
 use crate::error::Error;
@@ -54,7 +54,7 @@ fn setup() -> Setup {
     let fixture = fixture();
     let state = tempfile::tempdir().unwrap();
     let base = state.path().canonicalize().unwrap();
-    let workspaces = Workspaces::new(Store::new(base.join("state")), Git);
+    let workspaces = Workspaces::new(Store::new(base.join("state")), Git, base.join("mirrors"));
     Setup {
         fixture,
         root: base.join("mxv"),
@@ -117,7 +117,7 @@ fn a_new_workspace_checks_out_the_latest_origin_main_below_the_workspace_directo
 /// `claim` plans it.
 fn planned(setup: &Setup, text: &str) -> Workspace {
     let path = setup.root.join(text);
-    Workspace::new(name(text), path, Vec::new()).of_worktrees()
+    Workspace::new(name(text), path, Vec::new())
 }
 
 #[test]
@@ -393,26 +393,6 @@ fn branch_exists(setup: &Setup) -> bool {
 }
 
 #[test]
-fn force_discards_changes_but_keeps_an_unmerged_branch_and_counts_its_commits() {
-    let setup = setup();
-    let workspace = created(&setup, "reading-list");
-    commit(&workspace.checkouts[0].path, 2);
-    write(workspace.checkouts[0].path.join("notes.md"), "notes");
-    let removal = done(
-        setup
-            .workspaces
-            .remove(ready(&setup, "reading-list", FORCE))
-            .unwrap(),
-    );
-    assert_eq!(
-        removal.checkouts[0].branch,
-        BranchFate::KeptUnmerged { commits: Some(2) }
-    );
-    assert!(!workspace.path.exists());
-    assert!(branch_exists(&setup));
-}
-
-#[test]
 fn delete_unmerged_drops_an_unmerged_branch_and_counts_its_commits() {
     let setup = setup();
     let workspace = created(&setup, "reading-list");
@@ -492,41 +472,16 @@ fn ignored_build_directories_are_disposable_and_do_not_stop_the_removal() {
 }
 
 #[test]
-fn commits_on_a_detached_head_stop_the_removal_unless_unmerged_commits_may_be_deleted() {
-    let setup = setup();
-    let workspace = created(&setup, "reading-list");
-    let checkout = &workspace.checkouts[0].path;
-    git(checkout, &["switch", "--quiet", "--detach"]);
-    commit(checkout, 1);
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), FORCE)
-        .unwrap();
-    let RemovalPlan::StrayCommits { commits, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(commits, 1);
-    let removal = ready(&setup, "reading-list", UNMERGED);
-    assert_eq!(removal.checkouts[0].lost_commits(), 1);
-    done(setup.workspaces.remove(removal).unwrap());
-    assert!(!workspace.path.exists());
-}
-
-#[test]
 fn a_symbolic_link_in_place_of_a_checkout_is_not_removed() {
     let setup = setup();
     let workspace = created(&setup, "reading-list");
     let checkout = workspace.checkouts[0].path.clone();
     let moved = workspace.path.join("moved");
-    git(
-        &setup.fixture.clone,
-        &[
-            "worktree",
-            "move",
-            checkout.to_str().unwrap(),
-            moved.to_str().unwrap(),
-        ],
-    );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test moves a checkout directory as a person would"
+    )]
+    fs::rename(&checkout, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &checkout).unwrap();
     let plan = setup
         .workspaces
@@ -555,39 +510,7 @@ fn a_symbolic_link_in_place_of_a_workspace_directory_is_not_removed() {
 }
 
 #[test]
-fn a_checkout_that_fails_partway_leaves_no_checkout_branch_directory_or_record() {
-    let setup = setup();
-    let hooks = setup.fixture.dir.path().join("hooks");
-    fs::create_dir(&hooks).unwrap();
-    let hook = hooks.join("post-checkout");
-    write(
-        &hook,
-        "#!/bin/sh\necho 'fatal: the hook refused' >&2\nexit 1\n",
-    );
-    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    git(
-        &setup.fixture.clone,
-        &["config", "core.hooksPath", hooks.to_str().unwrap()],
-    );
-    let result = setup.workspaces.create(
-        &setup.root,
-        &name("reading-list"),
-        &setup.fixture.clone,
-        Mode::Change,
-    );
-    assert!(
-        matches!(result, Err(Error::CommandFailed { .. })),
-        "{result:?}"
-    );
-    assert!(!branch_exists(&setup));
-    let listed = git(&setup.fixture.clone, &["worktree", "list", "--porcelain"]);
-    assert!(!listed.contains("reading-list"), "{listed}");
-    assert!(!setup.root.join("reading-list").exists());
-    assert!(setup.workspaces.list().unwrap().workspaces.is_empty());
-}
-
-#[test]
-fn a_workspace_whose_checkout_is_gone_is_removed_and_the_repository_forgets_the_checkout() {
+fn a_workspace_whose_checkout_is_gone_is_removed() {
     let setup = setup();
     let workspace = created(&setup, "reading-list");
     fs::remove_dir_all(&workspace.path).unwrap();
@@ -599,20 +522,15 @@ fn a_workspace_whose_checkout_is_gone_is_removed_and_the_repository_forgets_the_
     );
     assert_eq!(removal.checkouts[0].directory, Fate::Missing);
     assert_eq!(removal.directory, Fate::Missing);
-    let listed = git(&setup.fixture.clone, &["worktree", "list", "--porcelain"]);
-    assert!(!listed.contains("reading-list"), "{listed}");
     assert_eq!(setup.workspaces.find(&name("reading-list")).unwrap(), None);
 }
 
 #[test]
-fn a_checkout_directory_that_its_repository_does_not_list_is_not_removed() {
+fn a_checkout_directory_without_a_git_dir_is_not_removed() {
     let setup = setup();
     let workspace = created(&setup, "reading-list");
     let checkout = workspace.checkouts[0].path.clone();
-    git(
-        &setup.fixture.clone,
-        &["worktree", "remove", checkout.to_str().unwrap()],
-    );
+    fs::remove_dir_all(&checkout).unwrap();
     fs::create_dir_all(&checkout).unwrap();
     let plan = setup
         .workspaces
@@ -680,16 +598,14 @@ fn a_new_workspace_of_a_repository_whose_origin_has_no_commits_fails_and_leaves_
 #[test]
 fn an_ignored_file_inside_a_tracked_build_directory_is_not_disposable() {
     let setup = setup();
-    write(
-        setup.fixture.clone.join(".git/info/exclude"),
-        "*.secret\nbuild\n",
-    );
     let workspace = created(&setup, "reading-list");
     let checkout = &workspace.checkouts[0].path;
+    write(checkout.join(".git/info/exclude"), "*.secret\nbuild\n");
     fs::create_dir_all(checkout.join("tools/dist")).unwrap();
     write(checkout.join("tools/dist/README"), "tracked");
     git(checkout, &["add", "tools/dist/README"]);
     commit(checkout, 1);
+    git(checkout, &["push", "--quiet", "origin", "HEAD"]);
     write(checkout.join("tools/dist/prod.secret"), "secret");
     write(checkout.join("build"), "an ignored file named build");
     let plan = setup
@@ -703,28 +619,6 @@ fn an_ignored_file_inside_a_tracked_build_directory_is_not_disposable() {
 }
 
 #[test]
-fn a_branch_whose_base_is_gone_counts_as_unmerged_with_an_unknown_count() {
-    let setup = setup();
-    created(&setup, "reading-list");
-    git(
-        &setup.fixture.clone,
-        &["update-ref", "-d", "refs/remotes/origin/main"],
-    );
-    let removal = ready(&setup, "reading-list", NOTHING);
-    assert_eq!(
-        removal.checkouts[0].branch,
-        BranchFate::KeptUnmerged { commits: None }
-    );
-    let removal = ready(&setup, "reading-list", UNMERGED);
-    assert_eq!(
-        removal.checkouts[0].branch,
-        BranchFate::DeletedUnmerged { commits: None }
-    );
-    done(setup.workspaces.remove(removal).unwrap());
-    assert!(!branch_exists(&setup));
-}
-
-#[test]
 fn a_workspace_path_that_cannot_be_inspected_stops_the_removal() {
     use std::os::unix::fs::PermissionsExt as _;
     let setup = setup();
@@ -733,67 +627,6 @@ fn a_workspace_path_that_cannot_be_inspected_stops_the_removal() {
     let plan = setup.workspaces.plan_removal(&name("reading-list"), FORCE);
     fs::set_permissions(&setup.root, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(matches!(plan, Err(Error::Inaccessible { .. })), "{plan:?}");
-}
-
-#[test]
-fn commits_on_a_detached_head_of_a_checkout_whose_directory_is_gone_stop_the_removal() {
-    let setup = setup();
-    let workspace = created(&setup, "reading-list");
-    let checkout = &workspace.checkouts[0].path;
-    git(checkout, &["switch", "--quiet", "--detach"]);
-    commit(checkout, 2);
-    fs::remove_dir_all(checkout).unwrap();
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), FORCE)
-        .unwrap();
-    let RemovalPlan::StrayCommits { commits, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(commits, 2);
-    let removal = ready(&setup, "reading-list", UNMERGED);
-    assert_eq!(removal.checkouts[0].directory, Fate::Missing);
-    assert_eq!(removal.checkouts[0].lost_commits(), 2);
-    done(setup.workspaces.remove(removal).unwrap());
-}
-
-#[test]
-fn a_checkout_locked_while_initializing_is_unlocked_and_removed() {
-    let setup = setup();
-    let workspace = created(&setup, "reading-list");
-    let checkout = workspace.checkouts[0].path.to_str().unwrap().to_owned();
-    git(
-        &setup.fixture.clone,
-        &["worktree", "lock", "--reason", "initializing", &checkout],
-    );
-    done(
-        setup
-            .workspaces
-            .remove(ready(&setup, "reading-list", NOTHING))
-            .unwrap(),
-    );
-    assert!(!workspace.path.exists());
-    let listed = git(&setup.fixture.clone, &["worktree", "list", "--porcelain"]);
-    assert!(!listed.contains("reading-list"), "{listed}");
-}
-
-#[test]
-fn a_checkout_locked_for_another_reason_stops_the_removal() {
-    let setup = setup();
-    let workspace = created(&setup, "reading-list");
-    let checkout = workspace.checkouts[0].path.to_str().unwrap().to_owned();
-    git(
-        &setup.fixture.clone,
-        &["worktree", "lock", "--reason", "on a USB disk", &checkout],
-    );
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), FORCE)
-        .unwrap();
-    let RemovalPlan::Locked { reason, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(reason, "on a USB disk");
 }
 
 /// A backend that runs git, and lets a test act at nine points, as another
@@ -813,15 +646,6 @@ pub(crate) struct Scripted {
     /// its references, and returns the error that the listing then fails with,
     /// if any.
     pub(crate) after_listing: fn(&Path, std::time::Duration) -> Option<Error>,
-    /// Runs in the repository after the checkout is added, and returns the
-    /// error that the checkout then fails with, if any.
-    pub(crate) after_add: fn(&Path, &Path) -> Option<Error>,
-    /// Runs in the repository before a branch is deleted.
-    pub(crate) before_delete: fn(&Path),
-    /// Runs with the checkout before `git worktree remove`, and returns the
-    /// error that the removal then fails with, if any, in place of running
-    /// it, as a `git worktree remove` that missed its deadline does.
-    pub(crate) before_remove: fn(&Path) -> Option<Error>,
     /// Runs with the repository that holds a pin before the pin is read,
     /// and returns the error that the read then fails with, if any, in
     /// place of running git, as a `git rev-parse` that cannot start does.
@@ -842,9 +666,6 @@ impl Scripted {
             before_mirror_fetch: |_| None,
             before_listing: |_| {},
             after_listing: |_, _| None,
-            after_add: |_, _| None,
-            before_delete: |_| {},
-            before_remove: |_| None,
             before_resolve: |_| None,
             before_read: |_, _| None,
         }
@@ -865,22 +686,6 @@ impl crate::backend::FindsRewritten for Scripted {
         scratch: &Path,
     ) -> Result<crate::backend::Rewritten, Error> {
         Git.rewritten(checkout, left_out, scratch)
-    }
-    fn worktree_names(&self, checkout: &Path) -> Result<crate::backend::LocalNames, Error> {
-        Git.worktree_names(checkout)
-    }
-    fn detached_commits(&self, checkout: &Path) -> Result<Vec<String>, Error> {
-        if let Some(error) = (self.before_read)("detached_commits", checkout) {
-            return Err(error);
-        }
-        Git.detached_commits(checkout)
-    }
-
-    fn head_reflog(&self, checkout: &Path) -> Result<Vec<String>, Error> {
-        if let Some(error) = (self.before_read)("head_reflog", checkout) {
-            return Err(error);
-        }
-        Git.head_reflog(checkout)
     }
 
     fn apart_commits(&self, checkout: &Path) -> Result<crate::backend::Concealed, Error> {
@@ -910,14 +715,6 @@ impl SkipsSubmodules for Scripted {
 }
 
 impl ListsCheckouts for Scripted {
-    fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
-        Git.listed_checkout(repository, checkout)
-    }
-
-    fn checkouts_on(&self, repository: &Path, branch: &str) -> Result<Vec<PathBuf>, Error> {
-        Git.checkouts_on(repository, branch)
-    }
-
     fn linked_worktrees(
         &self,
         checkout: &Path,
@@ -952,21 +749,6 @@ impl Backend for Scripted {
     ) -> Result<Option<String>, Error> {
         Git.create_branch(repository, branch, base)
     }
-    fn add_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        branch: &str,
-    ) -> Result<String, Error> {
-        let commit = Git.add_checkout(repository, checkout, branch)?;
-        match (self.after_add)(repository, checkout) {
-            Some(error) => Err(error),
-            None => Ok(commit),
-        }
-    }
-    fn unlock_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error> {
-        Git.unlock_checkout(repository, checkout)
-    }
     fn changes(&self, checkout: &Path) -> Result<Changes, Error> {
         if let Some(error) = (self.before_read)("changes", checkout) {
             return Err(error);
@@ -985,20 +767,6 @@ impl Backend for Scripted {
     fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error> {
         Git.ignores(checkout, paths)
     }
-    fn remove_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        force: bool,
-    ) -> Result<(), Error> {
-        if let Some(error) = (self.before_remove)(checkout) {
-            return Err(error);
-        }
-        Git.remove_checkout(repository, checkout, force)
-    }
-    fn prune_checkouts(&self, repository: &Path) -> Result<(), Error> {
-        Git.prune_checkouts(repository)
-    }
     fn unmerged_commits(
         &self,
         repository: &Path,
@@ -1006,9 +774,6 @@ impl Backend for Scripted {
         base: &str,
     ) -> Result<Option<u32>, Error> {
         Git.unmerged_commits(repository, revision, base)
-    }
-    fn stray_commits(&self, dir: &Path, revision: &str) -> Result<u32, Error> {
-        Git.stray_commits(dir, revision)
     }
     fn origin_url(&self, repository: &Path) -> Result<crate::GitRemote, Error> {
         Git.origin_url(repository)
@@ -1073,10 +838,6 @@ impl Backend for Scripted {
         }
         Git.stashes(checkout)
     }
-    fn delete_branch_at(&self, repository: &Path, branch: &str, commit: &str) -> Result<(), Error> {
-        (self.before_delete)(repository);
-        Git.delete_branch_at(repository, branch, commit)
-    }
     fn write_ref(&self, repository: &Path, reference: &str, commit: &str) -> Result<(), Error> {
         Git.write_ref(repository, reference, commit)
     }
@@ -1101,13 +862,8 @@ impl Backend for Scripted {
     fn stash_entries(&self, checkout: &Path) -> Result<Vec<crate::backend::StashEntry>, Error> {
         Git.stash_entries(checkout)
     }
-    fn orphans(
-        &self,
-        checkout: &Path,
-        kept: &[String],
-        shared: bool,
-    ) -> Result<Vec<String>, Error> {
-        let found = Git.orphans(checkout, kept, shared);
+    fn orphans(&self, checkout: &Path, kept: &[String]) -> Result<Vec<String>, Error> {
+        let found = Git.orphans(checkout, kept);
         if let Some(error) = (self.before_read)("orphans ended", checkout) {
             return Err(error);
         }
@@ -1202,175 +958,9 @@ impl Backend for Scripted {
     ) -> Result<(), Error> {
         Git.set_upstream(checkout, branch, remote, merge)
     }
-    fn repair_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error> {
-        Git.repair_checkout(repository, checkout)
-    }
-    fn add_detached_checkout(
-        &self,
-        repository: &Path,
-        checkout: &Path,
-        commit: &str,
-    ) -> Result<String, Error> {
-        Git.add_detached_checkout(repository, checkout, commit)
-    }
     fn detach_head(&self, checkout: &Path, commit: &str) -> Result<String, Error> {
         Git.detach_head(checkout, commit)
     }
-}
-
-/// Returns workspaces whose backend is `backend`, with the root and store
-/// of `setup`.
-fn scripted(setup: &Setup, backend: Scripted) -> Workspaces<Scripted> {
-    Workspaces::new(Store::new(setup.root.with_file_name("state")), backend)
-}
-
-#[test]
-fn a_branch_that_another_process_creates_during_the_fetch_is_left_alone() {
-    let setup = setup();
-    git(
-        &setup.fixture.clone,
-        &["commit", "--quiet", "--allow-empty", "-m", "Theirs"],
-    );
-    let theirs = git(&setup.fixture.clone, &["rev-parse", "HEAD"]);
-    let workspaces = scripted(
-        &setup,
-        Scripted {
-            before_fetch: |repository| {
-                git(repository, &["branch", "reading-list", "HEAD"]);
-            },
-            before_mirror_fetch: |_| None,
-            before_listing: |_| {},
-            after_listing: |_, _| None,
-            after_add: |_, _| None,
-            before_delete: |_| {},
-            before_remove: |_| None,
-            before_resolve: |_| None,
-            before_read: |_, _| None,
-        },
-    );
-    let outcome = workspaces
-        .create(
-            &setup.root,
-            &name("reading-list"),
-            &setup.fixture.clone,
-            Mode::Change,
-        )
-        .unwrap();
-    assert!(
-        matches!(outcome, NewOutcome::BranchTaken { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        git(&setup.fixture.clone, &["rev-parse", "reading-list"]),
-        theirs
-    );
-    assert!(!setup.root.join("reading-list").exists());
-    assert!(workspaces.list().unwrap().workspaces.is_empty());
-}
-
-#[test]
-fn a_checkout_left_locked_while_initializing_by_a_failed_add_is_unlocked_and_removed() {
-    let setup = setup();
-    let workspaces = scripted(
-        &setup,
-        Scripted {
-            before_fetch: |_| {},
-            before_mirror_fetch: |_| None,
-            before_listing: |_| {},
-            after_listing: |_, _| None,
-            after_add: |repository, checkout| {
-                git(
-                    repository,
-                    &[
-                        "worktree",
-                        "lock",
-                        "--reason",
-                        "initializing",
-                        checkout.to_str().unwrap(),
-                    ],
-                );
-                Some(Error::TimedOut {
-                    operation: "worktree add",
-                    dir: repository.to_path_buf(),
-                    deadline: std::time::Duration::from_secs(600),
-                })
-            },
-            before_delete: |_| {},
-            before_remove: |_| None,
-            before_resolve: |_| None,
-            before_read: |_, _| None,
-        },
-    );
-    let result = workspaces.create(
-        &setup.root,
-        &name("reading-list"),
-        &setup.fixture.clone,
-        Mode::Change,
-    );
-    assert!(matches!(result, Err(Error::TimedOut { .. })), "{result:?}");
-    let listed = git(&setup.fixture.clone, &["worktree", "list", "--porcelain"]);
-    assert!(!listed.contains("reading-list"), "{listed}");
-    assert!(!branch_exists(&setup));
-    assert!(!setup.root.join("reading-list").exists());
-    assert!(workspaces.list().unwrap().workspaces.is_empty());
-}
-
-#[test]
-fn a_branch_that_gains_a_commit_after_the_plan_is_kept_at_that_commit() {
-    let setup = setup();
-    let workspace = created(&setup, "reading-list");
-    let plan = ready(&setup, "reading-list", UNMERGED);
-    assert_eq!(plan.checkouts[0].branch, BranchFate::Deleted);
-    commit(&workspace.checkouts[0].path, 1);
-    let moved = git(&setup.fixture.clone, &["rev-parse", "reading-list"]);
-    let removal = done(setup.workspaces.remove(plan).unwrap());
-    assert_eq!(removal.checkouts[0].branch, BranchFate::KeptMoved);
-    assert!(!workspace.path.exists());
-    assert_eq!(
-        git(&setup.fixture.clone, &["rev-parse", "reading-list"]),
-        moved
-    );
-}
-
-#[test]
-fn a_branch_that_moves_while_the_removal_runs_is_kept_at_its_new_commit() {
-    let setup = setup();
-    created(&setup, "reading-list");
-    let workspaces = scripted(
-        &setup,
-        Scripted {
-            before_fetch: |_| {},
-            before_mirror_fetch: |_| None,
-            before_listing: |_| {},
-            after_listing: |_, _| None,
-            after_add: |_, _| None,
-            before_delete: |repository| {
-                git(
-                    repository,
-                    &["commit", "--quiet", "--allow-empty", "-m", "Theirs"],
-                );
-                git(repository, &["branch", "--force", "reading-list", "HEAD"]);
-            },
-            before_remove: |_| None,
-            before_resolve: |_| None,
-            before_read: |_, _| None,
-        },
-    );
-    let RemovalPlan::Ready(plan) = workspaces
-        .plan_removal(&name("reading-list"), UNMERGED)
-        .unwrap()
-    else {
-        panic!("the plan is not ready");
-    };
-    let RemovalOutcome::Done(removal) = workspaces.remove(plan).unwrap() else {
-        panic!("the removal did not run");
-    };
-    assert_eq!(removal.checkouts[0].branch, BranchFate::KeptMoved);
-    assert_eq!(
-        git(&setup.fixture.clone, &["rev-parse", "reading-list"]),
-        git(&setup.fixture.clone, &["rev-parse", "HEAD"])
-    );
-    assert_eq!(workspaces.find(&name("reading-list")).unwrap(), None);
 }
 
 #[test]
@@ -1385,12 +975,11 @@ fn commits_on_a_detached_head_made_after_the_plan_stop_the_removal() {
     assert!(
         matches!(
             outcome,
-            RemovalOutcome::Changed(RemovalPlan::StrayCommits { commits: 1, .. })
+            RemovalOutcome::Changed(RemovalPlan::Unpushed { commits: 1, .. })
         ),
         "{outcome:?}"
     );
     assert!(checkout.exists());
-    assert!(branch_exists(&setup));
     assert!(
         setup
             .workspaces
@@ -1499,13 +1088,14 @@ fn an_ignored_directory_that_the_person_declares_disposable_does_not_stop_the_re
 #[test]
 fn a_declared_glob_never_makes_a_directory_with_a_tracked_file_disposable() {
     let mut setup = setup();
-    write(setup.fixture.clone.join(".git/info/exclude"), "*.log\n");
     let workspace = created(&setup, "reading-list");
     let checkout = &workspace.checkouts[0].path;
+    write(checkout.join(".git/info/exclude"), "*.log\n");
     fs::create_dir_all(checkout.join("docs")).unwrap();
     write(checkout.join("docs/README"), "tracked");
     git(checkout, &["add", "docs/README"]);
     commit(checkout, 1);
+    git(checkout, &["push", "--quiet", "origin", "HEAD"]);
     write(checkout.join("docs/build.log"), "log");
     setup.workspaces = setup
         .workspaces
@@ -1546,6 +1136,7 @@ fn an_invalid_manifest_warns_in_the_removal_plan() {
     write(checkout.join("mxv.toml"), "disposable = [\"*\"]\n");
     git(checkout, &["add", "mxv.toml"]);
     git(checkout, &["commit", "--quiet", "-m", "Add a manifest"]);
+    git(checkout, &["push", "--quiet", "origin", "HEAD"]);
     let removal = ready(&setup, "reading-list", NOTHING);
     assert_eq!(removal.warnings.len(), 1, "{removal:?}");
 }
@@ -1572,157 +1163,6 @@ fn the_removal_plan_marks_a_path_that_only_the_manifest_makes_disposable() {
         .with_disposable(vec![PathGlob::parse("coverage/").unwrap()]);
     let removal = ready(&setup, "reading-list", FORCE);
     assert_eq!(removal.manifest, ["app: data/"]);
-}
-
-/// Returns the failure of a `git worktree remove` in `checkout` that
-/// missed its deadline.
-fn timed_out(checkout: &Path) -> Error {
-    Error::TimedOut {
-        operation: "worktree remove",
-        dir: checkout.to_path_buf(),
-        deadline: std::time::Duration::from_millis(1),
-    }
-}
-
-/// Returns a backend that runs git and runs `before_remove` before each
-/// `git worktree remove`.
-fn removing(before_remove: fn(&Path) -> Option<Error>) -> Scripted {
-    Scripted {
-        before_fetch: |_| {},
-        before_mirror_fetch: |_| None,
-        before_listing: |_| {},
-        after_listing: |_, _| None,
-        after_add: |_, _| None,
-        before_delete: |_| {},
-        before_remove,
-        before_resolve: |_| None,
-        before_read: |_, _| None,
-    }
-}
-
-/// Reports whether the fixture's clone still holds the branch `branch`.
-fn has_branch(setup: &Setup, branch: &str) -> bool {
-    !git(&setup.fixture.clone, &["branch", "--list", branch]).is_empty()
-}
-
-#[test]
-fn the_disposable_directories_of_a_worktree_are_deleted_before_git_removes_it() {
-    let setup = setup();
-    ignore(&setup);
-    let workspace = created(&setup, "reading-list");
-    let checkout = &workspace.checkouts[0].path;
-    fs::create_dir_all(checkout.join("target/debug")).unwrap();
-    write(checkout.join("target/debug/mxv"), "binary");
-    let workspaces = scripted(
-        &setup,
-        removing(|checkout| {
-            assert!(
-                !checkout.join("target").exists(),
-                "git received the checkout with its target/"
-            );
-            None
-        }),
-    );
-    let RemovalPlan::Ready(removal) = workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap()
-    else {
-        panic!("the removal is refused");
-    };
-    assert_eq!(removal.checkouts[0].disposable, ["target/"]);
-    done(workspaces.remove(removal).unwrap());
-    assert!(!workspace.path.exists());
-}
-
-#[test]
-fn a_removal_whose_git_times_out_keeps_the_record_and_the_branch_and_runs_again() {
-    let setup = setup();
-    ignore(&setup);
-    let workspace = created(&setup, "reading-list");
-    let checkout = &workspace.checkouts[0].path;
-    fs::create_dir_all(checkout.join("target/debug")).unwrap();
-    write(checkout.join("target/debug/mxv"), "binary");
-    let workspaces = scripted(&setup, removing(|checkout| Some(timed_out(checkout))));
-    let RemovalPlan::Ready(removal) = workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap()
-    else {
-        panic!("the removal is refused");
-    };
-    let error = workspaces.remove(removal).unwrap_err();
-    assert!(matches!(error, Error::TimedOut { .. }), "{error:?}");
-    assert!(
-        setup
-            .workspaces
-            .find(&name("reading-list"))
-            .unwrap()
-            .is_some()
-    );
-    assert!(has_branch(&setup, "reading-list"));
-    assert!(!checkout.join("target").exists());
-    done(
-        setup
-            .workspaces
-            .remove(ready(&setup, "reading-list", NOTHING))
-            .unwrap(),
-    );
-    assert!(!workspace.path.exists());
-    assert!(
-        setup
-            .workspaces
-            .find(&name("reading-list"))
-            .unwrap()
-            .is_none()
-    );
-    assert!(!has_branch(&setup, "reading-list"));
-}
-
-#[test]
-fn a_worktree_that_an_interrupted_removal_left_without_its_git_file_is_finished_when_forced() {
-    let setup = setup();
-    let workspace = created(&setup, "reading-list");
-    let checkout = workspace.checkouts[0].path.clone();
-    // A `git worktree remove` that stopped partway deleted the checkout's
-    // `.git` file and left other files behind.
-    let workspaces = scripted(
-        &setup,
-        removing(|checkout| {
-            fs::remove_file(checkout.join(".git")).unwrap();
-            Some(timed_out(checkout))
-        }),
-    );
-    write(checkout.join("notes.md"), "left behind");
-    let RemovalPlan::Ready(removal) = workspaces
-        .plan_removal(&name("reading-list"), FORCE)
-        .unwrap()
-    else {
-        panic!("the removal is refused");
-    };
-    assert!(workspaces.remove(removal).is_err());
-    assert!(
-        setup
-            .workspaces
-            .find(&name("reading-list"))
-            .unwrap()
-            .is_some()
-    );
-    assert!(has_branch(&setup, "reading-list"));
-    let plan = setup
-        .workspaces
-        .plan_removal(&name("reading-list"), NOTHING)
-        .unwrap();
-    let RemovalPlan::Dirty { changes, .. } = plan else {
-        panic!("{plan:?}");
-    };
-    assert!(changes[0].contains("no .git"), "{changes:?}");
-    assert!(checkout.join("notes.md").exists());
-    let removal = ready(&setup, "reading-list", FORCE);
-    assert!(removal.checkouts[0].partial_worktree());
-    done(setup.workspaces.remove(removal).unwrap());
-    assert!(!workspace.path.exists());
-    let listed = git(&setup.fixture.clone, &["worktree", "list", "--porcelain"]);
-    assert!(!listed.contains("reading-list"), "{listed}");
-    assert!(!has_branch(&setup, "reading-list"));
 }
 
 /// Stops the run at the step named `marker`, as a process killed there

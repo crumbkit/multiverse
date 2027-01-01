@@ -81,9 +81,7 @@ impl<B: Backend> Workspaces<B> {
         checkout: &mut ArchivedCheckout,
         lost: &mut Vec<LostPin>,
     ) -> Result<Option<RestoreRefusal>, Error> {
-        let Some(mirror) = checkout.mirror.clone() else {
-            return Ok(None);
-        };
+        let mirror = checkout.mirror.clone();
         let holder = RefHolder::Mirror(&mirror);
         let holds = |object: &str| -> Result<bool, Error> {
             Ok(self.backend.resolve_commit(holder, object)?.is_some())

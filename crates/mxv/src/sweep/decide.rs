@@ -6,7 +6,7 @@
 //! what is archived, so each workspace stays beside its own answer from the
 //! start of the decision, and no answer is matched to a workspace afterwards.
 
-use multiverse::{MergeTips, Workspace, WorkspaceKind, WorkspaceState};
+use multiverse::{MergeTips, Workspace, WorkspaceState};
 
 use crate::together::together;
 
@@ -85,37 +85,13 @@ pub(super) fn decide(
 
 /// Returns each of `items` with what `judge` says of its workspace, which
 /// `workspace_of` returns, in the order of `items`.
-///
-/// The workspaces of git worktrees are judged one after another. Two of them
-/// can share the person's repository, where two fetches at the same time
-/// would compete for the same references and one would fail.
 pub(crate) fn judged<T: Send, R: Send>(
     items: Vec<T>,
     workspace_of: impl Fn(&T) -> &Workspace + Sync,
     judge: impl Fn(&Workspace) -> R + Sync,
 ) -> Vec<(T, R)> {
-    let mut groups: Vec<Vec<(usize, T)>> = Vec::new();
-    let mut worktrees = None;
-    for (place, item) in items.into_iter().enumerate() {
-        let shares = workspace_of(&item).kind == WorkspaceKind::Worktree;
-        match worktrees.and_then(|at: usize| groups.get_mut(at)) {
-            Some(group) if shares => group.push((place, item)),
-            _ => {
-                if shares {
-                    worktrees = Some(groups.len());
-                }
-                groups.push(vec![(place, item)]);
-            }
-        }
-    }
-    let answers = together(groups, MOST_AT_ONCE, |group| {
-        let judge = |(place, item)| {
-            let answer = judge(workspace_of(&item));
-            (place, (item, answer))
-        };
-        group.into_iter().map(judge).collect::<Vec<_>>()
-    });
-    let mut answers: Vec<(usize, (T, R))> = answers.into_iter().flatten().collect();
-    answers.sort_by_key(|(place, _)| *place);
-    answers.into_iter().map(|(_, answer)| answer).collect()
+    together(items, MOST_AT_ONCE, |item| {
+        let answer = judge(workspace_of(&item));
+        (item, answer)
+    })
 }

@@ -64,16 +64,15 @@ use mxv::{
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
     BRANCH_EXISTS, BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
     BUILD_FAILED, BUILD_TIMED_OUT, BUILD_UNSTARTABLE, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME,
-    CHECKOUT_LOCKED, CHECKOUT_NAME_TAKEN, CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED,
-    CHECKOUT_STASHES, CHECKOUT_UNOWNED, CHECKOUT_UNPUSHED_COMMITS, CHECKOUT_UNREACHABLE_COMMITS,
-    CODES, CONFIG_INVALID, CONFIG_NO_LIMIT, CONFIG_UNREADABLE, Cli, DEFINITION_CODES,
-    DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT,
-    DEFINITION_UNKNOWN_UNIT, DIRECTORY_TAKEN, DOCKER_ADDRESS_POOLS_EXHAUSTED,
-    DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT, DOCKER_NOT_FOUND,
-    DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT, EXEC_CODES,
-    EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, FILE_UNWRITABLE, GIT_FAILED, GIT_NOT_FOUND,
-    GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_INVALID, MANIFEST_NAME_CLASH,
-    MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND,
+    CHECKOUT_NAME_TAKEN, CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES,
+    CHECKOUT_UNOWNED, CHECKOUT_UNPUSHED_COMMITS, CODES, CONFIG_INVALID, CONFIG_NO_LIMIT,
+    CONFIG_UNREADABLE, Cli, DEFINITION_CODES, DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN,
+    DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT, DIRECTORY_TAKEN,
+    DOCKER_ADDRESS_POOLS_EXHAUSTED, DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT,
+    DOCKER_NOT_FOUND, DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT,
+    EXEC_CODES, EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, FILE_UNWRITABLE, GIT_FAILED,
+    GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_INVALID,
+    MANIFEST_NAME_CLASH, MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND,
     MANIFEST_PROVIDED_UNKNOWN, MANIFEST_RESERVED, MANIFEST_STARMAP_FILE, MANIFEST_STARMAP_INVALID,
     MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE,
     MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, MYSQL_DATA_UNREADABLE,
@@ -92,9 +91,9 @@ use mxv::{
     RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN,
     REPOSITORY_EMPTY_ORIGIN, REPOSITORY_INSIDE_CHECKOUT, REPOSITORY_INSIDE_STATE,
     REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND,
-    REPOSITORY_ORIGIN_REFUSED, REPOSITORY_OUTER_UNKNOWN, REPOSITORY_REPLACED, RESTORE_BRANCH_MOVED,
-    RESTORE_CHANGED, RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
-    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
+    REPOSITORY_ORIGIN_REFUSED, REPOSITORY_OUTER_UNKNOWN, REPOSITORY_REPLACED, RESTORE_CHANGED,
+    RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING,
+    RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
     RESTORE_STOPPED_HOLDS_OTHER_FILES, RESTORE_UNFINISHED, RUN_CODES, SECRET_NOT_GRANTED,
     SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
     SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, SERVICE_SANDBOX_UNAVAILABLE,
@@ -102,9 +101,8 @@ use mxv::{
     TASK_AMBIGUOUS, TASK_UNKNOWN, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID, TOOL, VOLUME_RENAMED,
     WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED,
     WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS, WORKSPACE_IGNORED_FILES,
-    WORKSPACE_MISMATCHED_CHECKOUT, WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND, WORKSPACE_RUNNING,
-    WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_VOLUMES,
-    WORKSPACE_WORKTREE_KIND, WORKSPACE_WRONG_LOCK,
+    WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND, WORKSPACE_RUNNING, WORKSPACE_STATE_CHANGED,
+    WORKSPACE_TRANSITION_REFUSED, WORKSPACE_VOLUMES, WORKSPACE_WRONG_LOCK,
 };
 use tempfile::TempDir;
 
@@ -305,10 +303,6 @@ const ALLOW: &[Allow] = &[
     Allow::untwinned(
         MISMATCHED_RECORD,
         "The record that holds another name causes the failure, and every word of the command line that names it reads the same record.",
-    ),
-    Allow::untwinned(
-        ADD_TO_WORKTREES,
-        "The kind of the workspace's record causes the failure, and the fixture holds no workspace of clones to name instead.",
     ),
     Allow::untwinned(
         BAD_CONFIG,
@@ -550,15 +544,6 @@ const NEW_RESERVED_FOLDER: Failing<'static> = Failing::new(
 const CD_MISSING_CHECKOUT: Failing<'static> =
     Failing::new(CHECKOUT_NOT_FOUND, &["cd", "reading-list", "missing"]);
 
-/// `add` to the fixture's workspace, whose record of version 1 holds a git
-/// worktree. The name that its recovery asks for is one that no workspace
-/// has, because the failure's own `name` is taken.
-const ADD_TO_WORKTREES: Failing<'static> = Failing::new(
-    WORKSPACE_WORKTREE_KIND,
-    &["add", "-w", "reading-list", "--repo", "app", "--dry-run"],
-)
-.values(&[("NAME", "triage")]);
-
 /// `needs` of a path that does not exist.
 const NEEDS_MISSING: Failing<'static> =
     Failing::new(NEEDS_NOT_A_CHECKOUT, &["needs", "--repo", "nowhere"]);
@@ -622,7 +607,6 @@ const STARTS: &[Failing<'static>] = &[
     DEFINITION_PLAIN,
     DEFINITION_MISSING_UNIT,
     CD_MISSING_CHECKOUT,
-    ADD_TO_WORKTREES,
 ];
 
 /// The declared codes that no command line in this test provokes, because
@@ -698,7 +682,6 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_STATE),
     Unprovoked::new(ARCHIVE_VOLUMES_IN_USE, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_NAME_TAKEN, ARCHIVE_STATE),
-    Unprovoked::new(RESTORE_BRANCH_MOVED, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_COMMIT_MISSING, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_MIRROR_MISSING, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_UNFINISHED, ARCHIVE_STATE),
@@ -989,10 +972,6 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
         "No command asks the store for a move that no workspace makes; the library's store tests provoke it.",
     ),
     Unprovoked::new(
-        WORKSPACE_MISMATCHED_CHECKOUT,
-        "No command builds a record whose checkout does not match its kind; the library's store tests provoke it.",
-    ),
-    Unprovoked::new(
         WORKSPACE_WRONG_LOCK,
         "No command passes the lock of one workspace to an operation on another; the library's runs and lifecycle tests provoke it.",
     ),
@@ -1016,12 +995,10 @@ struct Live {
 }
 
 /// Returns real workspaces, each in the state that one refusal of
-/// `remove` needs. The clones are `changed`, with an untracked file,
-/// `secret`, with an ignored `.env`, `unpushed`, with a commit that origin
-/// does not hold, `stashed`, with a stash entry, and `clean`, with nothing
-/// that stops a removal. The workspaces of git worktrees, which mxv made
-/// before clones, are `detached`, with a commit on a detached `HEAD`, and
-/// `locked`, with a checkout that git lists as locked.
+/// `remove` needs: `changed`, with an untracked file, `secret`, with an
+/// ignored `.env`, `unpushed`, with a commit that origin does not hold,
+/// `stashed`, with a stash entry, and `clean`, with nothing that stops a
+/// removal.
 fn live_workspaces() -> Live {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -1054,9 +1031,6 @@ fn live_workspaces() -> Live {
         );
     }
     let checkout = |name: &str| root.join("workspaces").join(name).join("app");
-    for name in ["detached", "locked"] {
-        worktree_workspace(&app, &root.join("workspaces"), &xdg, name);
-    }
     two_checkouts_with_one_task(&root, &app, &xdg);
     write_text(&checkout("changed").join("notes.md"), "notes");
     write_text(&checkout("secret").join(".env"), "TOKEN=1");
@@ -1068,21 +1042,6 @@ fn live_workspaces() -> Live {
     git(
         &checkout("stashed"),
         &["stash", "push", "--quiet", "--include-untracked"],
-    );
-    git(&checkout("detached"), &["switch", "--quiet", "--detach"]);
-    git(
-        &checkout("detached"),
-        &["commit", "--quiet", "--allow-empty", "-m", "Lost"],
-    );
-    git(
-        &app,
-        &[
-            "worktree",
-            "lock",
-            "--reason",
-            "in use",
-            checkout("locked").to_str().unwrap(),
-        ],
     );
     Live { _dir: dir, xdg }
 }
@@ -1130,49 +1089,6 @@ fn two_checkouts_with_one_task(
     }
 }
 
-/// Makes the workspace `name` below `workspaces` as mxv made workspaces
-/// before clones: a git worktree of `app` on a new branch `name`, and a
-/// record of version 1 without a `kind` in the state directory of `xdg`.
-fn worktree_workspace(
-    app: &std::path::Path,
-    workspaces: &std::path::Path,
-    xdg: &std::path::Path,
-    name: &str,
-) {
-    let workspace = workspaces.join(name);
-    let checkout = workspace.join("app");
-    std::fs::create_dir_all(&workspace).unwrap();
-    git(app, &["branch", "--no-track", name, "origin/main"]);
-    git(
-        app,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            checkout.to_str().unwrap(),
-            name,
-        ],
-    );
-    let commit = git(&checkout, &["rev-parse", "HEAD"]);
-    let record = serde_json::json!({
-        "version": 1,
-        "name": name,
-        "path": workspace,
-        "checkouts": [{
-            "name": "app",
-            "backend": "git",
-            "source": app,
-            "path": checkout,
-            "branch": name,
-            "base": "refs/remotes/origin/main",
-            "commit": commit.trim(),
-        }],
-    });
-    let records = xdg.join("state").join("mxv").join("workspaces");
-    std::fs::create_dir_all(&records).unwrap();
-    write_text(&records.join(format!("{name}.json")), &record.to_string());
-}
-
 /// Writes `text` to the file at `path`, as a person editing a file by hand
 /// would.
 fn write_text(path: &std::path::Path, text: &str) {
@@ -1195,8 +1111,6 @@ impl Live {
         vec![
             self.line(WORKSPACE_DIRTY, "changed"),
             self.line(WORKSPACE_IGNORED_FILES, "secret"),
-            self.line(CHECKOUT_UNREACHABLE_COMMITS, "detached"),
-            self.line(CHECKOUT_LOCKED, "locked"),
             self.line(CHECKOUT_UNPUSHED_COMMITS, "unpushed"),
             self.line(CHECKOUT_STASHES, "stashed"),
         ]
