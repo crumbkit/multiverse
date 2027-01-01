@@ -757,6 +757,7 @@ fn a_patch_id_run_past_its_deadline_leaves_neither_git_running() {
     let error = super::detached::patch_ids_within(
         &fixture.clone,
         commands,
+        None,
         std::time::Duration::from_millis(500),
     )
     .unwrap_err();

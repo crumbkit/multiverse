@@ -355,12 +355,6 @@ impl Failed {
     }
 }
 
-/// Reports whether `finished`, a git command that moves references and
-/// contacts no origin, failed as [`Failed::found_a_moved_reference`] says.
-pub(super) fn moved_a_reference(finished: &Finished) -> bool {
-    !finished.status.success() && Failed::of(finished).found_a_moved_reference()
-}
-
 /// Reports whether `stderr` holds curl's words for a failure to reach a
 /// proxy.
 fn proxied(stderr: &str) -> bool {

@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
+use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope, Zeroizing};
 
+use super::origin_holds::OriginHolds;
 use super::unpushed::Upstream;
 use super::{
     Finished, GIT, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, Reads, concealed, lines, unpushed,
@@ -35,7 +36,8 @@ impl FindsRewritten for Git {
     }
 
     fn detached_commits(&self, dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
-        detached_commits(Reads::found_from(dir), Upstream::Origin(host))
+        let origin = OriginHolds::of(dir, host)?;
+        detached_commits(Reads::found_from(dir), Upstream::Origin(&origin))
     }
 
     fn head_reflog(&self, dir: &Path) -> Result<Vec<String>, Error> {
@@ -83,7 +85,7 @@ fn reflog(reads: Reads<'_>, refs: &[String]) -> Result<Vec<String>, Error> {
 ///
 /// A commit counts when only the reflog of `HEAD` holds it: the reflog of
 /// no local branch holds it or a descendant of it, and no branch, tag,
-/// note or copy of `upstream` holds it. A commit that was rewritten on a
+/// note or commit of `upstream` holds it. A commit that was rewritten on a
 /// branch, by `git rebase`, `git commit --amend` or `git reset`, is in the
 /// branch's reflog and was given up on purpose, so it does not count. A
 /// commit whose patch matches a commit that `upstream` or a local branch
@@ -113,10 +115,10 @@ pub(super) fn detached_commits(
     let mut args: Vec<String> = ["rev-list", "--ignore-missing"].map(str::to_owned).to_vec();
     args.extend(only_head);
     args.extend(["--not", "--branches", "--tags", "--glob=refs/notes/*"].map(str::to_owned));
-    args.extend(upstream.branches());
+    let input = upstream.name_in(&mut args, "^");
     args.extend(on_branches);
     args.push("--".to_owned());
-    let candidates = lines(&reads.run_ok(&args, "rev-list")?);
+    let candidates = lines(&reads.run_fed_ok(&args, input, "rev-list")?);
     if candidates.is_empty() {
         return Ok(candidates);
     }
@@ -133,13 +135,13 @@ pub(super) fn detached_commits(
         .unwrap_or(0);
     let mut args: Vec<String> = vec!["--no-walk".to_owned()];
     args.extend(candidates.iter().cloned());
-    let patches = patch_ids(reads, &args)?;
+    let patches = patch_ids(reads, &args, None)?;
     let mut args = vec![
         format!("--max-age={}", oldest.saturating_sub(COPY_MARGIN).max(0)),
         "--branches".to_owned(),
     ];
-    args.extend(upstream.branches());
-    let known = patch_ids(reads, &args)?;
+    let input = upstream.name_in(&mut args, "");
+    let known = patch_ids(reads, &args, input)?;
     let known: Vec<&String> = known.values().collect();
     Ok(candidates
         .into_iter()
@@ -152,21 +154,28 @@ pub(super) fn detached_commits(
 }
 
 /// Returns the stable patch ID of each commit that `git log` lists with
-/// `revisions` in the repository of `reads`, by commit. A merge and a commit
+/// `revisions` and `input`, when given, on its standard input in the repository
+/// of `reads`, by commit. A merge and a commit
 /// that changes nothing have no patch ID and are left out, and a log that fails
 /// gives none, so each commit then counts as one of its own. mxv copies the
 /// output of `git log -p` into the input of `git patch-id` through a pipe,
 /// as it reads it, and keeps none of it.
-fn patch_ids(reads: Reads<'_>, revisions: &[String]) -> Result<HashMap<String, String>, Error> {
+fn patch_ids(
+    reads: Reads<'_>,
+    revisions: &[String],
+    input: Option<Vec<u8>>,
+) -> Result<HashMap<String, String>, Error> {
     patch_ids_within(
         reads.dir(),
         patch_id_commands(reads, revisions),
+        input,
         LOCAL_DEADLINE,
     )
 }
 
 /// Runs `commands`, the log and the patch-id command of [`patch_ids`], in
-/// `dir` until `deadline`, and returns the patch ID of each commit.
+/// `dir` until `deadline`, with `input`, when given, for the log, and returns the
+/// patch ID of each commit.
 ///
 /// crumbkit-process runs each command in a process group of its own, the
 /// patch-id command on a thread of its own, and kills each group at the
@@ -180,6 +189,7 @@ fn patch_ids(reads: Reads<'_>, revisions: &[String]) -> Result<HashMap<String, S
 pub(super) fn patch_ids_within(
     dir: &Path,
     commands: [Command; 2],
+    input: Option<Vec<u8>>,
     deadline: Duration,
 ) -> Result<HashMap<String, String>, Error> {
     let [log, patch_id] = commands;
@@ -217,6 +227,7 @@ pub(super) fn patch_ids_within(
         })
         .map_err(unstartable)?;
     let producer = RunOptions::new()
+        .stdin(input.map_or(Input::Null, |input| Input::Bytes(Zeroizing::new(input))))
         .stdout(Capture::tail(0))
         .stdout_copy(move |piece| {
             // A patch-id command that has ended reads no more, and the

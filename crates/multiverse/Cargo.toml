@@ -56,6 +56,8 @@ tar = { workspace = true }
 # the workspace.
 starmap = { workspace = true }
 starmap-resolve = { workspace = true, features = ["one-password", "keychain", "agent"] }
+# icu_normalizer decomposes the names that `folded` compares.
+icu_normalizer = { workspace = true }
 # secrecy holds the value of an `env` variable that mxv passes to a process
 # or a container, in `Redacted` (BASE-24).
 secrecy = { workspace = true }

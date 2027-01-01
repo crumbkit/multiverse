@@ -63,9 +63,10 @@ pub trait SkipsSubmodules {
 /// The operations of a backend that compare objects with what a repository
 /// last read of its `origin`. They contact no remote and change nothing.
 ///
-/// A mirror knows `origin`'s branches and tags as of its last fetch. Another
-/// repository knows only `origin`'s branches, because its tags can be the
-/// person's own.
+/// A mirror knows `origin`'s branches and tags as of its last fetch. Names that
+/// differ only in letter case or in their Unicode form, up to a `/` or to their
+/// ends, hold nothing. Another repository knows only `origin`'s branches, because
+/// its tags can be the person's own.
 pub trait KnowsOrigin {
     /// Returns each of `objects`, in their order, that no branch or tag of
     /// `origin` reaches, as the repository that `holder` names last fetched

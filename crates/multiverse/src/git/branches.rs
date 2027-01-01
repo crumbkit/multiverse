@@ -4,14 +4,18 @@
 use std::path::Path;
 
 use super::contact::contact;
-use super::{LOCAL_DEADLINE, Place, Reads, run, run_ok, settings, trimmed};
+use super::shared_names::Held;
+use super::{
+    LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, Reads, reported, run, run_ok, settings, trimmed,
+};
+use crate::backend::{OriginReport, RefHolder};
 use crate::error::Error;
 use crate::repo_url::{GitRemote, RepoUrl};
 
 #[cfg(test)]
 mod tests;
 
-pub(super) fn fetch(repository: &Path) -> Result<(), Error> {
+pub(super) fn fetch(repository: &Path) -> Result<OriginReport, Error> {
     let operation = "fetch origin";
     // The merged check needs only origin's refs, and a submodule's
     // origin is another host than the one an error names. A proxy that
@@ -19,13 +23,17 @@ pub(super) fn fetch(repository: &Path) -> Result<(), Error> {
     // `settings` describes.
     let proxy =
         settings::proxy(repository).map_err(|unknown| unknown.error(operation, repository))?;
+    let options = reported::options(RefHolder::Repository(repository))?;
+    let mut args = vec!["fetch"];
+    args.extend(options);
+    args.extend(["--no-recurse-submodules", "origin"]);
     let fetch = || {
         contact(
-            |dir: &Path, args: [&str; 4], operation, deadline| {
+            |dir: &Path, args: &[&str], operation, deadline| {
                 proxy.run(dir, args, operation, deadline)
             },
             repository,
-            ["fetch", "--quiet", "--no-recurse-submodules", "origin"],
+            args.as_slice(),
             operation,
         )
     };
@@ -37,8 +45,23 @@ pub(super) fn fetch(repository: &Path) -> Result<(), Error> {
     if matches!(&fetched, Err(failed) if failed.found_a_moved_reference()) {
         fetched = fetch()?;
     }
-    let Err(failed) = fetched else {
-        return Ok(());
+    let failed = match fetched {
+        Ok(printed) => {
+            let named = |held: Vec<Held>| held.into_iter().map(|held| (held.name, held.object));
+            let reported =
+                reported::read(options, &printed, MOST_LISTING_BYTES).map_err(|message| {
+                    Error::CommandFailed {
+                        operation,
+                        dir: repository.to_path_buf(),
+                        code: None,
+                        message,
+                    }
+                })?;
+            return Ok(OriginReport::new(
+                reported.map(|held| named(held).collect()),
+            ));
+        }
+        Err(failed) => failed,
     };
     // The URL is read only after a failure, so a fetch that succeeds
     // costs no second command. An error about a URL that cannot be read

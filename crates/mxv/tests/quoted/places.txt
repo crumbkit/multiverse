@@ -217,8 +217,8 @@ multiverse/src/forward/relay/socket_dir.rs | number | 1 | mode
 multiverse/src/forward/relay/socket_dir.rs | name | 1 | self.uid
 multiverse/src/forward/relay/socket_dir.rs | number | 1 | stat.st_uid
 multiverse/src/git/archive.rs | value | 3 | commit
-multiverse/src/git/archive.rs | value | 1 | host.origin_namespace()
 multiverse/src/git/archive.rs | value | 1 | object
+multiverse/src/git/archive.rs | value | 1 | origin.namespace()
 multiverse/src/git/archive.rs | value | 1 | reference
 multiverse/src/git/archive.rs | value | 1 | revision
 multiverse/src/git/archive/left_out.rs | value | 1 | item
@@ -261,10 +261,11 @@ multiverse/src/git/mirror_file.rs | value | 1 | branch
 multiverse/src/git/mirror_file.rs | value | 1 | commit
 multiverse/src/git/mirror_file.rs | value | 2 | path
 multiverse/src/git/mirrors.rs | value | 1 | default
-multiverse/src/git/origin_copies.rs | value | 2 | copy.name
-multiverse/src/git/origin_copies.rs | value | 3 | name
-multiverse/src/git/origin_copies.rs | name | 3 | object
-multiverse/src/git/origin_copies.rs | value | 4 | origin
+multiverse/src/git/origin_holds.rs | value | 1 | id
+multiverse/src/git/origin_holds.rs | value | 1 | notes
+multiverse/src/git/origin_holds.rs | value | 1 | self.namespace
+multiverse/src/git/origin_holds.rs | value | 1 | sign
+multiverse/src/git/reported.rs | number | 1 | most
 multiverse/src/git/settings/config.rs | name | 1 | host
 multiverse/src/git/settings/config.rs | value | 2 | index
 multiverse/src/git/settings/config.rs | name | 1 | name
@@ -276,7 +277,6 @@ multiverse/src/git/ssh.rs | name | 1 | user
 multiverse/src/git/stderr.rs | words | 1 | explained
 multiverse/src/git/stderr.rs | number | 2 | signal
 multiverse/src/git/unpushed.rs | value | 1 | copies
-multiverse/src/git/unpushed.rs | value | 1 | host.origin_namespace()
 multiverse/src/git/unpushed.rs | value | 1 | name
 multiverse/src/health/orphans/sweep.rs | number | 1 | phase::CREATION_WAIT.as_secs() / 60
 multiverse/src/health/orphans/sweep.rs | name | 1 | unit

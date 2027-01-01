@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::concealed::MOST_GIT_FILE;
 use super::modules::git_dirs;
-use super::origin_copies::copy_mirror_refs;
+use super::origin_holds::OriginHolds;
 use super::{
     LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, Reads, detached, lines, run, run_ok, trimmed,
 };
@@ -15,21 +15,16 @@ use crate::host::Host;
 use crate::overlap::each_inside;
 use crate::store;
 
-/// Returns the pattern of the copies of the heads and tags of a clone's
-/// mirror below `host`'s origin namespace, such as
-/// `--glob=refs/mxv/origin/*`, as the mirror held them when the clone was
-/// last counted, as [`copy_mirror_refs`] writes them. Earlier versions of mxv also kept copies of origin's tags
-/// and notes there.
-pub(super) fn origin_refs(host: &Host) -> String {
-    format!("--glob={}*", host.origin_namespace())
-}
-
 pub(super) fn unpushed_commits(checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
-    copy_mirror_refs(checkout, host)?;
+    let clone = OriginHolds::of(checkout, host)?;
     // Each git directory is a repository of its own, and its reads write
     // nothing.
     let unpushed = each_inside(&git_dirs(checkout)?, &|dir: &PathBuf| {
-        unpushed_in(dir, host)
+        if dir == checkout {
+            unpushed_from(Reads::found_from(dir), &clone)
+        } else {
+            unpushed_in(dir, host)
+        }
     })?;
     Ok(unpushed.into_iter().flatten().collect())
 }
@@ -37,36 +32,44 @@ pub(super) fn unpushed_commits(checkout: &Path, host: &Host) -> Result<Vec<Strin
 /// What of a repository copies commits that a remote holds.
 #[derive(Clone, Copy)]
 pub(super) enum Upstream<'a> {
-    /// The branches of `origin`, and the host's copies of the mirror's heads
-    /// and tags.
-    Origin(&'a Host),
+    /// What `origin` holds.
+    Origin(&'a OriginHolds),
     /// The branches of each of these remotes.
     Remotes(&'a [String]),
 }
 
 impl Upstream<'_> {
-    /// Returns the arguments that name each reference to what the remote holds.
-    pub(super) fn branches(self) -> Vec<String> {
+    /// Adds to `args`, those of a git command that lists commits, the arguments
+    /// that name what the remote holds, and returns the standard input of the
+    /// command. The input names each object of the mirror after `sign`: `^` for
+    /// a list without the commits of the mirror, and nothing for a list of them.
+    /// git fails for an id that the repository cannot find.
+    pub(super) fn name_in(self, args: &mut Vec<String>, sign: &str) -> Option<Vec<u8>> {
         match self {
-            Self::Origin(host) => vec!["--remotes=origin".to_owned(), origin_refs(host)],
-            Self::Remotes(names) => names
-                .iter()
-                .map(|name| format!("--remotes={name}"))
-                .collect(),
+            Self::Origin(origin) => {
+                args.extend(origin.references());
+                let ids = origin.ids(sign)?;
+                args.push("--stdin".to_owned());
+                Some(ids)
+            }
+            Self::Remotes(names) => {
+                args.extend(names.iter().map(|name| format!("--remotes={name}")));
+                None
+            }
         }
     }
 
     /// Returns the start of the name of each reference that copies what a remote
     /// holds, so it adds no commit of its own: git's copies of remote branches
     /// in `refs/prefetch`, a pull request that was fetched under its own name,
-    /// and for `origin` a remote branch and the host's copies. A repository
+    /// and for `origin` a remote branch and an earlier mxv's copies. A repository
     /// that git does not track can keep the branches of a remote that is gone,
     /// and those are its own.
     fn copies(self) -> Vec<String> {
         let mut copies = Vec::new();
         match self {
-            Self::Origin(host) => {
-                copies.extend(["refs/remotes/".to_owned(), host.origin_namespace()]);
+            Self::Origin(origin) => {
+                copies.extend(["refs/remotes/", origin.namespace()].map(str::to_owned));
             }
             Self::Remotes([]) => return copies,
             Self::Remotes(_) => {}
@@ -77,32 +80,35 @@ impl Upstream<'_> {
     }
 }
 
-/// Returns the arguments of a git command that lists commits which make it list
-/// those that any reference, `HEAD` or the `HEAD` of a linked worktree reaches,
-/// and that no reference to what `upstream` holds does. A reference that copies
-/// what a remote holds adds none, and a stash has its own report.
-fn only_here(upstream: Upstream<'_>) -> Vec<String> {
+/// Adds to `args`, those of a git command that lists commits, the ones that make
+/// it list those that any reference, `HEAD` or the `HEAD` of a linked worktree reaches,
+/// and that nothing of what `upstream` holds does, and returns the standard
+/// input of the command. A reference that copies what a remote holds adds none,
+/// and a stash has its own report.
+fn only_here(upstream: Upstream<'_>, args: &mut Vec<String>) -> Option<Vec<u8>> {
     let copies = upstream.copies();
-    let mut args: Vec<String> = copies
-        .iter()
-        .map(|copies| format!("--exclude={copies}*"))
-        .collect();
+    args.extend(copies.iter().map(|copies| format!("--exclude={copies}*")));
     args.extend(["--exclude=refs/stash", "--all", "--not"].map(str::to_owned));
-    args.extend(upstream.branches());
+    let input = upstream.name_in(args, "^");
     args.push("--".to_owned());
-    args
+    input
 }
 
-/// Returns the commits that only the repository of `at` holds: those of
-/// [`only_here`], and those that only the reflog of a detached `HEAD` holds.
-/// It writes nothing.
+/// Returns the commits that only the repository of `at` holds, which shares no
+/// mirror, as [`unpushed_from`] does.
 pub(super) fn unpushed_in<'a>(at: impl Into<Place<'a>>, host: &Host) -> Result<Vec<String>, Error> {
-    let upstream = Upstream::Origin(host);
-    let reads = Reads::at(at);
+    unpushed_from(Reads::at(at), &OriginHolds::without_mirror(host))
+}
+
+/// Returns the commits that the repository of `reads` holds and `origin` does
+/// not: those of [`only_here`], and those that only the reflog of a detached
+/// `HEAD` holds. It writes nothing.
+fn unpushed_from(reads: Reads<'_>, origin: &OriginHolds) -> Result<Vec<String>, Error> {
+    let upstream = Upstream::Origin(origin);
     // `HEAD` is named, so that git fails when it cannot read it.
     let mut args = ["rev-list", "HEAD"].map(str::to_owned).to_vec();
-    args.extend(only_here(upstream));
-    let held = lines(&reads.run_ok(&args, "rev-list")?);
+    let input = only_here(upstream, &mut args);
+    let held = lines(&reads.run_fed_ok(&args, input, "rev-list")?);
     let mut unpushed = detached::detached_commits(reads, upstream)?;
     unpushed.retain(|commit| !held.contains(commit));
     unpushed.extend(held);
@@ -118,8 +124,8 @@ pub(super) fn held_by_references(
     let mut args = ["log", "--no-show-signature", "--format=%H %S"]
         .map(str::to_owned)
         .to_vec();
-    args.extend(only_here(upstream));
-    let listed = reads.run_keeping(&args, "log", MOST_LISTING_BYTES)?;
+    let input = only_here(upstream, &mut args);
+    let listed = reads.run_fed(&args, input, "log", MOST_LISTING_BYTES)?;
     let listed = listed.ok("log", reads.dir())?;
     let commits = listed.lines().filter_map(|line| line.split_once(' '));
     Ok(commits
@@ -130,15 +136,16 @@ pub(super) fn held_by_references(
         .collect())
 }
 
-/// Returns each commit of [`unpushed_in`] for the repository at `dir`, with the
-/// first reference that reaches it.
-fn held_in(dir: &Path, host: &Host) -> Result<Vec<HeldCommit>, Error> {
-    let listed = held_by_references(Reads::found_from(dir), Upstream::Origin(host))?;
+/// Returns each commit of [`unpushed_from`] for the repository at `dir`, with
+/// the first reference that reaches it.
+fn held_in(dir: &Path, origin: &OriginHolds) -> Result<Vec<HeldCommit>, Error> {
+    let reads = Reads::found_from(dir);
+    let listed = held_by_references(reads, Upstream::Origin(origin))?;
     let holders: HashMap<String, Option<String>> = listed
         .into_iter()
         .map(|held| (held.commit, held.holder))
         .collect();
-    let unpushed = unpushed_in(dir, host)?.into_iter();
+    let unpushed = unpushed_from(reads, origin)?.into_iter();
     Ok(unpushed
         .map(|commit| HeldCommit {
             holder: holders.get(&commit).cloned().flatten(),
@@ -215,10 +222,12 @@ pub(super) fn held_commits(
     host: &Host,
 ) -> Result<Vec<HeldCommits>, Error> {
     let mut held = Vec::new();
+    let alone = OriginHolds::without_mirror(host);
     if let Some(clone) = clone {
+        let origin = OriginHolds::of(clone, host)?;
         let modules = clone.join(".git").join("modules");
         for dir in git_dirs(clone)? {
-            let commits = held_in(&dir, host)?;
+            let commits = held_in(&dir, if dir == clone { &origin } else { &alone })?;
             if commits.is_empty() {
                 continue;
             }
@@ -251,7 +260,7 @@ pub(super) fn held_commits(
             path: work.path.clone(),
             files: work.files,
             dir: work.dir.clone(),
-            commits: held_in(&work.dir, host)?,
+            commits: held_in(&work.dir, &alone)?,
             remote: origin_of(&work.dir)?,
         });
     }

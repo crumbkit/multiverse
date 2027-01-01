@@ -48,14 +48,16 @@ impl<B: Backend> Workspaces<B> {
             // with, comes back with a rebuilt clone, so only the others are
             // kept.
             let mut held_heads = self.backend.refs_under(own, "refs/remotes/origin/")?;
-            let mut held: Vec<(String, String)> = self
-                .backend
-                .refs_under(own, &format!("{}tags/", self.host.origin_namespace()))?;
-            if let Some(mirror) = planned.checkout.mirror().filter(|dir| dir.is_dir()) {
+            // Only without a mirror does a copy that an earlier mxv made of a tag
+            // of origin show what origin holds.
+            let held = if let Some(mirror) = planned.checkout.mirror().filter(|dir| dir.is_dir()) {
                 let mirror = RefHolder::Mirror(mirror);
                 held_heads.extend(self.backend.refs_under(mirror, "refs/heads/")?);
-                held.extend(self.backend.refs_under(mirror, "refs/tags/")?);
-            }
+                self.backend.refs_under(mirror, "refs/tags/")?
+            } else {
+                let copies = format!("{}tags/", self.host.origin_namespace());
+                self.backend.refs_under(own, &copies)?
+            };
             kept.branches = self
                 .backend
                 .refs_under(own, "refs/heads/")?

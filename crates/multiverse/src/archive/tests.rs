@@ -1110,6 +1110,21 @@ fn an_archive_keeps_other_local_branches_and_tags_that_origin_lacks() {
     assert_eq!(restored.put_back[0].tags, vec!["v0.3.0-rc1".to_owned()]);
 }
 
+/// An mxv before 0.33.0 kept copies of the mirror's tags in the clone.
+#[test]
+fn an_archive_keeps_a_tag_that_only_an_earlier_copy_shows_as_origins() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    let checkout = setup.checkout();
+    let head = setup.head();
+    git(&checkout, &["tag", "v0.3.0-rc1"]);
+    let copy = "refs/mxv/origin/tags/v0.3.0-rc1";
+    git(&checkout, &["update-ref", copy, &head]);
+    let archive = setup.archive();
+    let kept = &archive.checkouts[0].kept;
+    assert_eq!(kept.tags.get("v0.3.0-rc1"), Some(&head));
+}
+
 #[test]
 fn an_archive_keeps_a_per_worktree_reference() {
     for kind in [Kind::Worktree, Kind::Clone] {

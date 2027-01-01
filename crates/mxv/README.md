@@ -214,7 +214,12 @@ and with `.git` added, so `/srv/app` and `/srv/app.git` have mirrors of
 their own. `mxv new` takes the mirror's
 lock, makes the mirror when it does not exist, fetches every branch and tag
 of the origin into it, deletes the mirror's branches that the origin no
-longer has, and clones it, all under the lock. With several repositories, it
+longer has, and clones it, all under the lock. With git 2.41 or later, it compares
+the mirror's branches and tags with those that the origin reported during the
+fetch. When they differ, it fetches once more, and it fails when they still
+differ. An earlier git makes no such report. mxv then fetches a second time each
+time that two names of the mirror differ only in letter case or in their Unicode
+form. With several repositories, it
 fetches up to four different mirrors at the same time, each under its own lock,
 and then takes each lock again to clone, one repository after another. When
 several fetches fail, it reports the first of them in the order that you gave.
@@ -4123,13 +4128,17 @@ is never followed. It refuses, and changes nothing, in these cases:
   the clone's remote branches, which the clone last fetched, or the mirror's
   heads and tags hold it, and a
   refusal names the age of the mirror's last fetch, so a person can tell
-  how old that view of `origin` is. The count includes the commits of the clone's `HEAD`,
+  how old that view of `origin` is. When mxv cannot read the mirror, the command
+  fails and deletes nothing. Heads and tags of the mirror whose names, or the
+  folders in them, differ only in letter case or in their Unicode form, such as
+  `Fix` and `fix` or `Feat/a` and `feat/b`, do not count as holding a commit. A commit that only they hold
+  therefore counts as unpushed. The count includes the commits of the clone's `HEAD`,
   its branches, tags, notes and every other reference, such as `refs/backup/x`,
   the `HEAD` of each linked worktree that was made from the clone, and the
   commits made on a detached `HEAD` that nothing else holds, such as a commit made there before switching back to
   the branch, which git warns about when `HEAD` leaves it. The references that
-  copy what a remote holds add nothing to the count: remote branches, mxv's
-  copies of the mirror's heads and tags in `refs/mxv/origin`, `refs/prefetch`,
+  copy what a remote holds add nothing to the count: remote branches, the
+  copies that mxv 0.32.0 and earlier left in `refs/mxv/origin`, `refs/prefetch`,
   and a pull request that was fetched into `refs/pull` or `refs/merge-requests`.
   A commit that `mxv restore` keeps in `refs/mxv/kept` counts. The refusal names
   the first ten commits, each with a reference that holds it, and each linked
@@ -4826,7 +4835,9 @@ A workspace counts as merged when all of these hold:
 - Each checkout that holds a commit of its own has a merged branch. A branch
   is merged after `git fetch` of origin when its commits are all in the branch
   that the checkout started from and origin's branch of the same name holds
-  the checkout's `HEAD`. A branch is also merged when `gh pr list --state
+  the checkout's `HEAD`. mxv compares with the commits that origin reports
+  during that fetch. A git before 2.41 makes no such report, and mxv then compares
+  with the checkout's remote-tracking branches. A branch is also merged when `gh pr list --state
   merged --base <base>` shows a pull request of that branch, merged into the
   branch that the checkout started from, whose head is the checkout's `HEAD`,
   which is how a squash merge appears. mxv runs that `gh` in the checkout,
@@ -4836,7 +4847,8 @@ A workspace counts as merged when all of these hold:
   and that only moved along its base, such as after `git pull`, is not
   merged.
 
-A failed fetch or a `gh` that is not signed in keeps the workspace. Every
+A failed fetch or a `gh` that is not signed in keeps the workspace, and so does a
+fetch of origin that does not bring the branch that a checkout started from. Every
 workspace that the sweep keeps has a row with the reason. The sweep refuses what
 `mxv archive` refuses, such as a workspace that a shell or editor works in.
 The sweep deletes browser-test output, as `mxv archive --yes` does. The
@@ -5153,7 +5165,10 @@ is mxv's own copy of origin and holds origin's branches and tags as of its last
 fetch; `mxv new` fetches it, and `mxv sweep` does not. An archive of a branch
 that merged therefore stays until the mirror has fetched the merge. Its row says
 that mxv's own copy of origin does not hold the commits, so the archive can hold
-the last copy. The row says the same when origin has lost the commits. Some
+the last copy. The row says the same when origin has lost the commits, and when
+the mirror shows them only under heads or tags whose names, or the folders in
+them, differ only in letter case or in their Unicode form, such as `Fix` and
+`fix`, because such names hold nothing for the expiry. Some
 pushed work keeps the words `exists only on this machine`: a tag, a branch that
 was not checked out, the work of an archive of worktrees, and a commit that the
 clone did not know to be pushed. A branch that was squashed into another commit
