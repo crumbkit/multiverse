@@ -354,12 +354,13 @@ mod tests {
         // outside .git/modules, even when core.worktree points back to `sub`.
         let fake_wt = checkout.join(".git/worktrees/fake");
         fs::create_dir_all(&fake_wt).unwrap();
-        write(fake_wt.join("HEAD"), "ref: refs/heads/main\n");
-        write(fake_wt.join("commondir"), "../..\n");
-        write(
-            fake_wt.join("config"),
-            format!("[core]\n\tworktree = {}\n", sub.display()),
+        git(&fake_wt, &["init", "--bare", "--quiet"]);
+        git(&fake_wt, &["config", "--local", "core.bare", "false"]);
+        git(
+            &fake_wt,
+            &["config", "--local", "core.worktree", sub.to_str().unwrap()],
         );
+        assert!(is_tree_of(&fake_wt, &sub).unwrap());
         write(sub.join(".git"), format!("gitdir: {}\n", fake_wt.display()));
         assert!(Git.kept(&checkout, &sub).unwrap().is_none());
     }
