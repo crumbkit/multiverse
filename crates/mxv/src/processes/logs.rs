@@ -1,11 +1,12 @@
 //! The verb `logs`, which prints the log of one unit of a workspace, also
 //! while the workspace's manifest does not load.
 
-use std::io::{self, Write as _};
+use std::fmt;
+use std::io;
 use std::ops::ControlFlow;
 use std::process::ExitCode;
 
-use crumbkit::Run;
+use crumbkit::{Code, Failure, Recovery, Run};
 use multiverse::phase::{Cancel, LogNote};
 
 use super::manifest::manifest_or_error;
@@ -57,12 +58,17 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
     }
     let room = LOG_BUDGET / if args.follow { 2 } else { 1 };
     let mut written: u64 = 0;
+    let mut write_error: Option<io::Error> = None;
     let mut pass = |line: String| match write_stdout_line(&LogLine::new(line), json) {
         Ok(bytes) => {
             written = written.saturating_add(bytes);
             ControlFlow::Continue(())
         }
-        Err(_) => ControlFlow::Break(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ControlFlow::Break(()),
+        Err(error) => {
+            write_error = Some(error);
+            ControlFlow::Break(())
+        }
     };
     // phase gives each note at most once for a read, and says in it why
     // the log passed no lines, or fewer than asked for.
@@ -94,6 +100,9 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
     // A signal that stopped the read ends mxv here, before anything more is
     // printed.
     reading.end();
+    if let Some(error) = write_error {
+        return crumbkit::finish(output, LOGS, Err(LogWriteError(error)));
+    }
     match found {
         Ok(true) => crumbkit::events::ended(0, Some(written)),
         // The manifest that does not load may declare the unit, so its
@@ -139,17 +148,48 @@ fn format_line(item: &LogLine, json: bool) -> String {
     }
 }
 
+/// Writes one log line to `writer` and flushes it.
+fn write_line_to(writer: &mut impl io::Write, item: &LogLine, json: bool) -> io::Result<u64> {
+    let line = format_line(item, json);
+    writer.write_all(line.as_bytes())?;
+    writer.flush()?;
+    Ok(u64::try_from(line.len()).unwrap_or(u64::MAX))
+}
+
 /// Writes one log line directly to standard output and flushes it.
 #[expect(
     clippy::disallowed_methods,
     reason = "mxv logs streams lines directly to stdout as they arrive"
 )]
 fn write_stdout_line(item: &LogLine, json: bool) -> io::Result<u64> {
-    let line = format_line(item, json);
     let mut stdout = io::stdout().lock();
-    stdout.write_all(line.as_bytes())?;
-    stdout.flush()?;
-    Ok(u64::try_from(line.len()).unwrap_or(u64::MAX))
+    write_line_to(&mut stdout, item, json)
+}
+
+/// Standard output failed while streaming log lines (other than a closed pipe).
+#[derive(Debug)]
+struct LogWriteError(io::Error);
+
+impl fmt::Display for LogWriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "failed to write log output: {}", self.0)
+    }
+}
+
+impl std::error::Error for LogWriteError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+impl Failure for LogWriteError {
+    fn code(&self) -> Code<'_> {
+        Code::from_spelling("mxv::logs::write")
+    }
+
+    fn recovery(&self) -> Recovery {
+        Recovery::Hint("check standard output destination and free disk space, then retry".into())
+    }
 }
 
 /// Returns how many bytes a line's JSON document takes besides what stands

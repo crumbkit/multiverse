@@ -1,4 +1,6 @@
-use super::{LOG_BUDGET, document_bytes, format_line, printed_bytes};
+use std::io;
+
+use super::{LOG_BUDGET, document_bytes, format_line, printed_bytes, write_line_to};
 use crate::rows::LogLine;
 
 /// Texts that hold each kind of character that printing makes longer.
@@ -32,4 +34,28 @@ fn twenty_thousand_short_lines_fit_in_the_output_as_json() {
     let cost = 20_000 * printed_bytes("ok", Some(document_bytes()));
     assert_eq!(cost, 920_000);
     assert!(cost < LOG_BUDGET);
+}
+
+struct FailingWriter(io::ErrorKind);
+
+impl io::Write for FailingWriter {
+    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from(self.0))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn write_line_to_preserves_error_kinds_for_broken_pipe_and_other_io_failures() {
+    let item = LogLine::new("hello".to_owned());
+    let broken =
+        write_line_to(&mut FailingWriter(io::ErrorKind::BrokenPipe), &item, false).unwrap_err();
+    assert_eq!(broken.kind(), io::ErrorKind::BrokenPipe);
+
+    let full =
+        write_line_to(&mut FailingWriter(io::ErrorKind::WriteZero), &item, true).unwrap_err();
+    assert_eq!(full.kind(), io::ErrorKind::WriteZero);
 }
