@@ -75,9 +75,9 @@ pub(super) fn backend_app(inputs: &Inputs<'_>, backend: Backend) -> Result<Plann
 
 /// Returns the plan of the apps of the manifest's services alone, and the
 /// values of their variables, which an `up` that selects the services and
-/// no process or container runs, and the backends that the plan leaves out:
+/// no process runs, and the backends that the plan leaves out:
 /// those that this machine cannot start and that are not in `needed`. It
-/// plans no process or container, so no process's needs are checked and no
+/// plans no process, so no process's needs are checked and no
 /// other checkout is read.
 ///
 /// # Errors

@@ -1,17 +1,15 @@
-//! Plans the app of a host process: its command, ports, readiness probe and
-//! permissions, and the values of its variables.
+//! Plans the app of a host process: its command, ports, readiness probe,
+//! compared values, and the values of its variables.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use phase::{AppName, AppPlan, Probe, ProbeCheck, ProcessKind, ProcessPlan, RunnerKind, Source};
 
-use super::compared::compared;
 use super::environment::name_variables;
-use super::names::{port_name, texts};
 use super::services::{service_depends, service_inputs};
 use super::{
-    Inputs, PHASE_SETS, Unrunnable, UnrunnableKind, app_ports, main_process, placed, provided,
-    secrets,
+    Inputs, PHASE_SETS, Unrunnable, UnrunnableKind, app_ports, main_process, placed, port_name,
+    provided, secrets,
 };
 use crate::manifest::{Process, ReadyCheck};
 use crate::needs;
@@ -74,10 +72,16 @@ pub(super) fn host_app(
     for (variable, value) in proxied {
         vars.insert(variable, Redacted::new(value));
     }
+    // Read the process's starmap file once (if present) for both provided
+    // variables and declared secrets.
+    let spec_file = provided::spec_of(inputs, name, process)?;
     // The provided variables of the process's starmap file replace the
     // passed-through and proxy variables, and the manifest's own variables
     // below replace them.
-    let provision = provided::values(inputs, name, process)?;
+    let provision = match &spec_file {
+        Some((spec, file)) => provided::values_of_spec(inputs, name, process, spec, file)?,
+        None => provided::Provided::default(),
+    };
     let provided = &provision.values;
     if let Some(variable) = provided
         .keys()
@@ -101,7 +105,10 @@ pub(super) fn host_app(
     // them, and the source that adds them hands them to phase when it
     // starts the process. They replace a passed-through or proxy variable
     // of the same name, and the manifest's own variables replace them.
-    let planned = secrets::planned(inputs, name, process)?;
+    let planned = match spec_file {
+        Some((spec, file)) => secrets::planned_of_spec(inputs, name, process, spec, file)?,
+        None => secrets::PlannedSecrets::default(),
+    };
     let secret_names = planned.names.clone();
     for variable in &secret_names {
         vars.remove(variable);
@@ -126,12 +133,7 @@ pub(super) fn host_app(
     for (variable, value) in &serviced {
         vars.insert(variable.clone(), Redacted::new(value.clone()));
     }
-    let mut used: BTreeSet<&str> = process.ports.values().map(String::as_str).collect();
-    used.extend(process.env.values().flat_map(|value| value.ports()));
-    used.extend(process.listen.as_deref());
-    if let Some(ReadyCheck::Port(port)) = process.ready.as_ref().map(|ready| &ready.check) {
-        used.insert(port);
-    }
+    let used = provided::unit_ports(process);
     for (variable, port) in &process.ports {
         if let Some(number) = inputs.ports.get(port) {
             vars.insert(variable.clone(), Redacted::new(number.to_string()));
@@ -184,9 +186,46 @@ pub(super) fn host_app(
             provided: provision.met,
             secrets: planned.received,
             declared_secrets: planned.declared,
-            after: texts(&process.depends_on),
+            after: process.depends_on.iter().map(ToString::to_string).collect(),
         },
     })
+}
+
+/// Returns the values that phase compares to notice that one changed since it
+/// started a host process: those that mxv itself sets for the process
+/// (manifest `env`, port variables, service variables without passwords, and
+/// non-secret provided variables), leaving out caller pass-throughs, proxy
+/// `MXV_` variables, and secret/generated variables.
+fn compared(
+    inputs: &Inputs<'_>,
+    process: &Process,
+    provided: &provided::Provided,
+    login: &Login,
+    secrets: &[String],
+) -> BTreeMap<String, Redacted> {
+    let mut values: BTreeMap<String, Redacted> = provided
+        .values
+        .iter()
+        .filter(|(variable, _)| !provided.secret.contains(*variable))
+        .map(|(variable, value)| (variable.clone(), Redacted::new(value.clone())))
+        .collect();
+    for (variable, value) in &process.env {
+        values.insert(variable.clone(), value.render(inputs.ports));
+    }
+    let serviced =
+        inputs
+            .manifest
+            .service_variables(process, inputs.ports, &login.without_password());
+    for (variable, value) in serviced {
+        values.insert(variable, Redacted::new(value));
+    }
+    for (variable, port) in &process.ports {
+        if let Some(number) = inputs.ports.get(port) {
+            values.insert(variable.clone(), Redacted::new(number.to_string()));
+        }
+    }
+    values.retain(|variable, _| !secrets.contains(variable));
+    values
 }
 
 /// Returns each value of `provision` that starmap holds as a secret.

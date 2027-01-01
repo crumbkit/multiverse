@@ -2,13 +2,10 @@
 //! workspace's manifest, its record's stable id and its ports in the port
 //! ledger, and the environment source that gives each process its values.
 //!
-//! A unit is one entry of the manifest's `[processes.*]` or
-//! `[containers.*]` tables, and that is the word mxv shows its users.
-//! Each unit is one phase app, named after the unit, and each app has one
-//! phase process, named [`MAIN`]. A unit's `depends_on` becomes its app's
-//! `depends`. phase names a container app's compose project
-//! `phase-<hash>-<unit>`, where `<hash>` is 16 hex digits of a hash of the
-//! workspace's stable id, and its container `phase-<hash>-<unit>.main`.
+//! A unit is one entry of the manifest's `[processes.*]` table, and that is
+//! the word mxv shows its users. Each unit is one phase app, named after the
+//! unit, and each app has one phase process, named [`MAIN`]. A unit's
+//! `depends_on` becomes its app's `depends`.
 //!
 //! phase starts a host process with only `PATH` and `HOME` of the caller's
 //! environment, so the plan declares by name every other variable that a
@@ -19,14 +16,13 @@
 //! The plan also names the secret and generated variables of its starmap
 //! file, which the `secrets` module reads, and gives them no value: `up`
 //! reads their values before phase starts the process, and the source that
-//! adds them hands them to phase. A container receives only its manifest
-//! `env`. The plan declares every
+//! adds them hands them to phase. The plan declares every
 //! variable of [`PASSED_THROUGH`] for each host process, and marks each one
 //! that the manifest does not set as optional, so phase starts the process
 //! without the ones that the caller's environment lacks. The plan, and its
 //! digest, are therefore the same whichever shell runs `mxv up`.
 //!
-//! A manifest with services adds a container app for each backend, named
+//! A manifest with services adds a host app for each native backend, named
 //! and published as [`crate::service::Backend::app`], and the host oneshot
 //! `mxv-provision`, which depends on the backends. A process that needs a
 //! service depends on the service's backend and on `mxv-provision`, and
@@ -53,52 +49,81 @@ use crate::manifest::{Manifest, Process};
 use crate::name::WorkspaceName;
 use crate::needs;
 use crate::paths::lexical;
+use crate::printable::in_quotes;
 use crate::record::Workspace;
 use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
-pub(crate) use names::app_name;
-use names::port_name;
 
 mod caller;
-mod compared;
-mod digest;
 mod environment;
-mod finish;
 mod host_app;
 mod left_out;
-mod names;
 mod native;
-mod origins;
 pub(crate) mod provided;
-mod refused;
 pub(crate) mod secrets;
 mod services;
-mod source_program;
 mod task_app;
 #[cfg(test)]
 mod tests;
 mod unrunnable;
-mod urls;
 
 pub use caller::{CallerEnvironment, PASSED_THROUGH, PHASE_SETS};
+pub(crate) use environment::{ManifestEnvironment, ProxyUrls};
 #[cfg(test)]
-use digest::keyed_digest;
-pub(crate) use environment::ManifestEnvironment;
-#[cfg(test)]
-use environment::name_variables;
-use finish::finish;
+use environment::{keyed_digest, name_variables};
 use host_app::host_app;
 pub(crate) use left_out::LeftOut;
-use left_out::processes;
 pub(crate) use native::{LookedUp, Native, mysql_client, psql};
-pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
-pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
 pub(crate) use services::service_app_names;
 use services::service_apps;
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT, build_services};
 pub(crate) use task_app::{BuiltTask, TaskEntry, build_with_task};
-pub use unrunnable::{ProvidedBind, Unrunnable, UnrunnableKind};
-pub(crate) use urls::ProxyUrls;
+pub use unrunnable::{
+    BindTarget, MissingRepo, NeedTarget, ProvidedBind, RefusedBind, RefusedBinds, Unrunnable,
+    UnrunnableKind,
+};
+
+/// A checkout of a workspace as a plan sees it: its folder and the key of
+/// the bare mirror of its origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CheckoutOrigin {
+    /// The checkout's folder in the workspace.
+    pub(crate) folder: String,
+    /// The mirror that the clone borrows from.
+    pub(crate) mirror: CheckoutMirror,
+}
+
+/// The mirror of a checkout, as a need's repository is matched against it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CheckoutMirror {
+    /// The clone borrows from the mirror whose path below the mirror
+    /// directory is this key, such as `github.com/acme/app.git`.
+    Key(PathBuf),
+    /// The clone borrows from a mirror outside the mirror directory, or
+    /// the plan does not know the mirror directory, so its key is not
+    /// known.
+    Elsewhere,
+}
+
+/// Returns each checkout of `workspace` with the key of its mirror below
+/// `mirrors`, the mirror directory, from the workspace's record.
+pub(crate) fn origins(workspace: &Workspace, mirrors: Option<&Path>) -> Vec<CheckoutOrigin> {
+    workspace
+        .checkouts
+        .iter()
+        .map(|checkout| CheckoutOrigin {
+            folder: checkout.path.file_name().map_or_else(
+                || checkout.name.clone(),
+                |folder| folder.to_string_lossy().into_owned(),
+            ),
+            mirror: mirrors
+                .and_then(|mirrors| checkout.mirror().strip_prefix(mirrors).ok())
+                .map_or(CheckoutMirror::Elsewhere, |key| {
+                    CheckoutMirror::Key(key.to_path_buf())
+                }),
+        })
+        .collect()
+}
 
 /// The name of the one process of each unit's app.
 pub const MAIN: &str = "main";
@@ -144,9 +169,9 @@ pub(crate) struct Inputs<'a> {
     /// `cwd` becomes the rest of the path.
     pub(crate) roots: Vec<PathBuf>,
     /// The workspace's own directory, which holds its checkouts, its
-    /// manifest and its `AGENTS.md`, with the host's manifest file name,
-    /// or `None` when the plan is built without a workspace on disk.
-    pub(crate) workspace_dir: Option<(&'a Path, &'a str)>,
+    /// manifest and its `AGENTS.md`, or `None` when the plan is built without
+    /// a workspace on disk.
+    pub(crate) workspace_dir: Option<&'a Path>,
     /// The workspace's host ports, by port name.
     pub(crate) ports: &'a BTreeMap<String, u16>,
     /// How long a process gets after its stop signal.
@@ -236,14 +261,13 @@ pub(crate) fn placed(
         })
 }
 
-/// Returns the plan of every process and container of `inputs.manifest`,
+/// Returns the plan of every process of `inputs.manifest`,
 /// and the values of their variables.
 ///
 /// # Errors
 ///
-/// Returns [`Unrunnable`] when a unit's name is not an app name, an image
-/// is not one that phase pins, or the apps break one of phase's plan
-/// rules.
+/// Returns [`Unrunnable`] when a unit's name is not an app name or the apps
+/// break one of phase's plan rules.
 pub(crate) fn build(inputs: &Inputs<'_>) -> Result<Built, Unrunnable> {
     assemble(inputs, None)
 }
@@ -277,7 +301,7 @@ fn assemble(
         };
         let host = match host_app(inputs, &app, process) {
             Err(why) if extra.is_some() && why.kind.is_of_a_starmap_file() => {
-                notes.insert(name, vec![processes::note(&app)]);
+                notes.insert(name, vec![left_out::process_note(&app)]);
                 left.push(app);
                 continue;
             }
@@ -302,7 +326,7 @@ fn assemble(
     if let Some(error) = provided::refusal(refused_binds) {
         return Err(error);
     }
-    processes::forget(&left, &mut apps, &mut dependencies);
+    left_out::forget_processes(&left, &mut apps, &mut dependencies);
     // The checks run before phase or any build sees the plan, so a plan
     // that fails one builds and starts nothing.
     needs::check(&dependencies).map_err(|failures| Unrunnable {
@@ -320,6 +344,61 @@ fn assemble(
         hidden,
     };
     finish(inputs, apps, environment, notes, dependencies)
+}
+
+/// Returns the plan of `apps`, whose variables' values `environment` holds,
+/// with the notes `notes`, the dependency plan `dependencies` and the
+/// warnings about the extensions of the host's PostgreSQL.
+fn finish(
+    inputs: &Inputs<'_>,
+    apps: Vec<AppPlan>,
+    environment: ManifestEnvironment,
+    notes: BTreeMap<String, Vec<ProcessNote>>,
+    dependencies: needs::Plan,
+) -> Result<Built, Unrunnable> {
+    let plan = Plan::new(inputs.workspace.clone(), inputs.id.clone(), apps).map_err(|error| {
+        Unrunnable {
+            kind: UnrunnableKind::Plan,
+            unit: None,
+            message: format!("phase cannot run the manifest: {error}"),
+        }
+    })?;
+    Ok(Built {
+        plan,
+        environment,
+        notes,
+        extension_notes: inputs.native.extension_notes(),
+        needs: Box::new(dependencies),
+    })
+}
+
+/// Returns the app name of the unit `name`.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] when `name` is not an app name, such as one with
+/// an uppercase letter.
+pub(crate) fn app_name(name: &str) -> Result<AppName, Unrunnable> {
+    AppName::try_from(name.to_owned()).map_err(|error| Unrunnable {
+        kind: UnrunnableKind::Plan,
+        unit: Some(name.to_owned()),
+        message: format!(
+            "{name_q} is not a name phase can run, which holds 1 to 64 lowercase letters, digits, '-' and '_' and starts with a letter or a digit: {error}",
+            name_q = in_quotes(name)
+        ),
+    })
+}
+
+/// Returns the phase port name of the port `port` of `unit`.
+fn port_name(unit: &str, port: &str) -> Result<PortName, Unrunnable> {
+    PortName::try_from(port.to_owned()).map_err(|error| Unrunnable {
+        kind: UnrunnableKind::Plan,
+        unit: Some(unit.to_owned()),
+        message: format!(
+            "the port {} of `{unit}` is not a port name phase accepts: {error}",
+            in_quotes(port)
+        ),
+    })
 }
 
 /// Returns the process name [`MAIN`].

@@ -63,11 +63,10 @@ impl Place {
         let checkouts: Vec<String> = roots.iter().filter_map(|root| folder(root)).collect();
         let own_root = roots.iter().find(|root| lexical(root) == lexical(&source));
         let own = own_root.and_then(|root| folder(root));
-        let file_name = inputs.workspace_dir.map_or(MANIFEST_FILE, |(_, file)| file);
-        let workspace_file = inputs.workspace_dir.map_or_else(
-            || inputs.checkout.join(file_name),
-            |(dir, file)| dir.join(file),
-        );
+        let workspace_file = inputs
+            .workspace_dir
+            .unwrap_or(inputs.checkout)
+            .join(MANIFEST_FILE);
         // A checkout's own file holds its needs under its folder, and the
         // workspace manifest's under the workspace. A workspace of one
         // checkout reads one of the two files, so a process of its
@@ -75,7 +74,7 @@ impl Place {
         let own_needs = own
             .as_ref()
             .and_then(|own| inputs.manifest.needs.get(&Holder::Checkout(own.clone())))
-            .zip(own_root.map(|root| root.join(file_name)));
+            .zip(own_root.map(|root| root.join(MANIFEST_FILE)));
         let workspace_needs = || {
             (own.is_none() || checkouts.len() <= 1)
                 .then(|| inputs.manifest.needs.get(&Holder::Workspace))
@@ -87,7 +86,7 @@ impl Place {
             Some((declared, file)) => (declared.needs.clone(), file),
             None => (
                 Vec::new(),
-                own_root.map_or_else(|| workspace_file.clone(), |root| root.join(file_name)),
+                own_root.map_or_else(|| workspace_file.clone(), |root| root.join(MANIFEST_FILE)),
             ),
         };
         let mut place = Self {

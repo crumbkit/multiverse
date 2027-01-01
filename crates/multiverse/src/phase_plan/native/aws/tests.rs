@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::super::tests::{
+use super::tests::{
     APP, CACHE_AND_MAIL, Host, OBJECTS, SHOP, app, main_of, plan_of, resolved, resolved_process,
 };
 use crate::host_binary::HostServer;

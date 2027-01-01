@@ -1,21 +1,25 @@
-//! Which backends a plan leaves out: those that this machine cannot start,
-//! such as one whose program is not on `PATH`, when the command needs none
-//! of their services. The [`processes`] module says which host processes the
-//! plan of a task leaves out.
+//! Which backends and host processes a plan leaves out: backends that this
+//! machine cannot start when the command needs none of their services, and
+//! (for a task plan) host processes whose starmap file or binds are refused.
 //!
-//! The backends are left out of the plan's apps alone. The ports and the
-//! variables of a task still come from the whole manifest, so a service that
-//! is left out keeps its port and its URL.
+//! Left-out backends and processes are omitted from the plan's apps alone;
+//! workspace ports and task variables still come from the whole manifest.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use phase::{AppName, AppPlan};
+
 use super::services::backend_app;
 use super::{Inputs, Unrunnable, UnrunnableKind};
 use crate::manifest::Manifest;
+use crate::needs;
+use crate::runs::ProcessNote;
 use crate::service::Backend;
 
-pub(super) mod processes;
+#[cfg(test)]
+#[path = "left_out/processes/tests.rs"]
+mod processes_tests;
 #[cfg(test)]
 mod tests;
 
@@ -61,6 +65,42 @@ impl UnrunnableKind {
             | Self::TaskSecret { .. }
             | Self::Check(_) => false,
         }
+    }
+    /// Reports whether the problem is a host process's starmap file or a
+    /// provided variable's bind in it. A command that neither starts nor
+    /// enters the process still works.
+    pub(super) const fn is_of_a_starmap_file(&self) -> bool {
+        matches!(
+            self,
+            Self::ProvidedUnknown(_) | Self::ProvidedUnassigned(_) | Self::StarmapInvalid { .. }
+        )
+    }
+}
+
+/// Returns the note about the process `app` that a task plan leaves out. It
+/// names the command that prints the refusal, and holds nothing of the refusal.
+pub(super) fn process_note(app: &AppName) -> ProcessNote {
+    ProcessNote::ProcessLeftOut {
+        message: format!(
+            "left out of this command, because its variables cannot be resolved; `mxv up {app}` says why"
+        ),
+    }
+}
+
+/// Removes from `apps` and `dependencies` each dependency on a process of
+/// `left`, so the units that start after one stay in the plan, and every other
+/// check of them still runs.
+pub(super) fn forget_processes(
+    left: &[AppName],
+    apps: &mut [AppPlan],
+    dependencies: &mut needs::Plan,
+) {
+    let is_left = |name: &str| left.iter().any(|gone| gone.as_str() == name);
+    for app in apps {
+        app.depends.retain(|depends| !left.contains(depends));
+    }
+    for unit in dependencies.units.values_mut() {
+        unit.after.retain(|after| !is_left(after));
     }
 }
 

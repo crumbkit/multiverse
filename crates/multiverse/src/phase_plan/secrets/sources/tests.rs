@@ -369,7 +369,7 @@ impl Workspace {
             checkout: &root,
             roots: vec![root.join("web"), root.join("api"), root.clone()],
             ports: &ports,
-            workspace_dir: Some((&root, "mxv.toml")),
+            workspace_dir: Some(&root),
             grace: Duration::from_secs(5),
             caller: &caller,
             own_command: None,
