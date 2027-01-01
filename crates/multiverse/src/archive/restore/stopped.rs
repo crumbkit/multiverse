@@ -12,7 +12,7 @@ mod other_files;
 
 pub use other_files::OtherFiles;
 pub(super) use other_files::refuse_other_files;
-use other_files::remove_accounted_temps;
+use other_files::{refuse_other_files_and_temps, remove_temps};
 
 /// The directory and the branches that undoing a stopped restore deletes,
 /// or deleted. [`Workspaces::stopped_restore`] decides it, the question of
@@ -166,7 +166,7 @@ impl<B: Backend> Workspaces<B> {
         let Some(RestoreMark(mut made)) = archive.restoring.clone() else {
             return Ok(());
         };
-        refuse_other_files(archive)?;
+        let temps = refuse_other_files_and_temps(archive)?;
         let kept = |why: &str| Error::Unwritable {
             path: archive.path.clone(),
             source: std::io::Error::other(format!(
@@ -182,10 +182,11 @@ impl<B: Backend> Workspaces<B> {
         let workspace = archive.workspace().finished();
         let mut clean = self.unmake(archive, &workspace, &made);
         if made.directory {
-            // Remove only temporary files that the mark accounts for, then
-            // `remove_dir` so any entry created after `refuse_other_files`
-            // causes `DirectoryNotEmpty` instead of being silently deleted.
-            remove_accounted_temps(archive, &made)?;
+            // Remove only the exact temporary files observed by
+            // `refuse_other_files_and_temps` (never re-scanning), then
+            // `remove_dir` so any new entry created afterwards causes
+            // `DirectoryNotEmpty` instead of being silently deleted.
+            remove_temps(&temps)?;
             match std::fs::remove_dir(&archive.path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

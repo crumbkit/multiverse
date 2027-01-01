@@ -58,6 +58,35 @@ impl fmt::Display for OtherFiles {
 /// Refuses with [`Error::StoppedRestoreHoldsOtherFiles`] when the mark of
 /// `archive` says that its stopped restore made the workspace's directory,
 /// and a symbolic link is at its path now or the directory holds an entry
+/// that the mark does not account for, returning the exact accounted
+/// temporary files observed during the scan so cleanup deletes only those
+/// entries rather than re-scanning.
+pub(super) fn refuse_other_files_and_temps(archive: &Archive) -> Result<Vec<PathBuf>, Error> {
+    let Some(RestoreMark(made)) = &archive.restoring else {
+        return Ok(Vec::new());
+    };
+    if !made.directory {
+        return Ok(Vec::new());
+    }
+    let found = if Entry::at(&archive.path)? == Entry::Link {
+        OtherFiles::Link
+    } else {
+        let (paths, temps) = other_files_and_temps(archive, made)?;
+        if paths.is_empty() {
+            return Ok(temps);
+        }
+        OtherFiles::Entries(paths)
+    };
+    Err(Error::StoppedRestoreHoldsOtherFiles {
+        name: archive.name.clone(),
+        path: archive.path.clone(),
+        found,
+    })
+}
+
+/// Refuses with [`Error::StoppedRestoreHoldsOtherFiles`] when the mark of
+/// `archive` says that its stopped restore made the workspace's directory,
+/// and a symbolic link is at its path now or the directory holds an entry
 /// that the mark does not account for. A directory that the restore made
 /// holds only what the run wrote, so a link or any other entry is the
 /// person's, and deleting the directory would lose it or what it points to.
@@ -68,26 +97,7 @@ impl fmt::Display for OtherFiles {
 /// at the path, and [`Error::StateUnreadable`] when a directory cannot be
 /// read.
 pub(in crate::archive::restore) fn refuse_other_files(archive: &Archive) -> Result<(), Error> {
-    let Some(RestoreMark(made)) = &archive.restoring else {
-        return Ok(());
-    };
-    if !made.directory {
-        return Ok(());
-    }
-    let found = if Entry::at(&archive.path)? == Entry::Link {
-        OtherFiles::Link
-    } else {
-        let paths = other_files(archive, made)?;
-        if paths.is_empty() {
-            return Ok(());
-        }
-        OtherFiles::Entries(paths)
-    };
-    Err(Error::StoppedRestoreHoldsOtherFiles {
-        name: archive.name.clone(),
-        path: archive.path.clone(),
-        found,
-    })
+    refuse_other_files_and_temps(archive).map(|_| ())
 }
 
 /// What the mark of a stopped restore accounts for in the workspace's
@@ -103,39 +113,37 @@ struct Accounted {
 }
 
 /// Returns each entry of the directory of `archive` that `made` does not
-/// account for, relative to the directory and sorted. The mark accounts
+/// account for, relative to the directory and sorted, together with the exact
+/// accounted temporary files observed during the scan. The mark accounts
 /// for each checkout that the run started, `AGENTS.md` and the manifest
 /// once the run marked them as written, the marker once it did, and the
 /// temporary file `.<name>.<pid>.<n>.tmp` or `.<name>.<pid>.tmp` that a
 /// write of one of those files leaves when it stops.
-fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error> {
+fn other_files_and_temps(
+    archive: &Archive,
+    made: &MadeSoFar,
+) -> Result<(Vec<String>, Vec<PathBuf>), Error> {
     let accounted = accounted_entries(archive, made);
     let mut found = Vec::new();
-    find_other_files(&archive.path, "", &accounted, &mut found)?;
+    let mut temps = Vec::new();
+    find_other_files(&archive.path, "", &accounted, &mut found, &mut temps)?;
     found.sort();
-    Ok(found)
+    Ok((found, temps))
 }
 
-/// Removes only the temporary files in `archive.path` that `made` accounts for
-/// (such as half-written `.AGENTS.md.<pid>.tmp` files), leaving any entry that
-/// appeared after [`refuse_other_files`] untouched so `fs::remove_dir` refuses
-/// rather than deleting it.
-pub(super) fn remove_accounted_temps(archive: &Archive, made: &MadeSoFar) -> Result<(), Error> {
-    let accounted = accounted_entries(archive, made);
-    let unreadable = |source| Error::StateUnreadable {
-        path: archive.path.clone(),
-        source,
-    };
-    for entry in store::entries_if_present(&archive.path).map_err(unreadable)? {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let half_written = store::temp_of(&name)
-            .any(|target| accounted.files.contains(&archive.path.join(target)));
-        if half_written {
-            let path = entry.path();
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(source) => return Err(Error::Unwritable { path, source }),
+/// Removes only the exact temporary file paths captured by
+/// [`refuse_other_files_and_temps`] before `unmake`, without re-scanning the
+/// directory.
+pub(super) fn remove_temps(temps: &[PathBuf]) -> Result<(), Error> {
+    for path in temps {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(Error::Unwritable {
+                    path: path.clone(),
+                    source,
+                });
             }
         }
     }
@@ -175,6 +183,7 @@ fn find_other_files(
     prefix: &str,
     accounted: &Accounted,
     found: &mut Vec<String>,
+    temps: &mut Vec<PathBuf>,
 ) -> Result<(), Error> {
     let unreadable = |source| Error::StateUnreadable {
         path: dir.to_path_buf(),
@@ -202,7 +211,9 @@ fn find_other_files(
         }
         let half_written =
             store::temp_of(&name).any(|target| accounted.files.contains(&dir.join(target)));
-        if !half_written {
+        if half_written {
+            temps.push(path);
+        } else {
             found.push(shown);
         }
     }

@@ -506,7 +506,7 @@ names. `mxv remove` also takes a `live` workspace to removed, and
 - `retiring`: `mxv archive` has started. The record names the archive.
 - `Retiring`: the archive is written and is retiring the checkouts. While
   it has deleted no checkout, it can be abandoned: a refused `mxv archive`,
-  or `mxv repair NAME`, deletes the archive's record, pins and tar and moves
+  or `mxv repair NAME`, deletes the archive's record and pins and moves
   the workspace back to `live`.
 - `Retired`: every checkout is retired, and `mxv archive -w NAME` finishes
   the archive.
@@ -3783,12 +3783,12 @@ the git commands that mxv runs for its own work. The settings of `git -c`,
 `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, do. Those commands ask no file
 system monitor (`core.fsmonitor`) which files changed, and read them all.
 
-When uncommitted changes, ignored files, commits that no remote holds or stash
+When uncommitted changes, commits that no remote holds or stash
 entries stop a removal, and `mxv archive` would keep all of them without a
 question, the first step is `mxv archive --workspace NAME`, and the message says
-so. When that archive would delete browser-test output that `mxv.toml` declares
-disposable, the message names each such directory. The refusal leaves the step
-out when the archive would refuse or ask.
+so. The refusal leaves the step out when the archive would refuse or ask (or
+when ignored files stopped the removal, since archiving discards gitignored
+files).
 
 Each refusal's next step, or its first when it offers no archive, says how to
 keep what stopped the removal, and then runs the same command again. When a flag of that command can lose work or
@@ -3878,7 +3878,8 @@ Beside any of these archives, the failure also gives the path of the
 workspace's directory and says to move the files that you want to keep out of
 it first. A restore that was killed can leave its `restoring` mark in the
 archive, and `mxv remove --archived NAME` and `mxv restore NAME` then delete
-that directory, with the root files that you edited since.
+that directory when the mark accounts for every entry in it (and refuse with
+`mxv::restore::stopped_holds_other_files` if unaccounted entries remain).
 
 ## Archiving a workspace
 
@@ -3889,8 +3890,9 @@ same branches, with the same stable id. It is how to finish with a workspace;
 
 An archive keeps each checkout's commits, uncommitted work (staged, unstaged,
 and untracked files), stashes, local branches/tags, and the workspace's own
-`mxv.toml`. Gitignored files and extra files in the workspace root are not
-archived and are discarded when the workspace is removed. Disposable
+`mxv.toml`. Gitignored files inside checkouts are not archived and are discarded
+with the checkouts; extra files in the workspace root outside any checkout are
+not archived and are left untouched on disk (matching `mxv remove`). Disposable
 directories, such as `target/`, are deleted and named with their sizes.
 
 `mxv archive` asks a question only when it does something that `mxv restore`
@@ -3960,13 +3962,6 @@ When a question is due and no person can answer it, the command
 fails with `mxv::confirmation::needs_yes` and changes nothing. A dry run says
 whether the command would ask, and `would_ask` says it in the JSON.
 
-The tar keeps files and symbolic links only, so it has two known limits. An
-empty directory below an ignored directory is not kept, and restore does not
-make it again. The mode of an ignored directory is not kept either: restore
-makes a directory such as a 0700 `secrets/` with the default mode, usually
-0755, though each file inside it gets its own kept mode back. Set the
-directory's mode again after a restore if it matters.
-
 You can use the name of an archived workspace again. When `mxv archive` then
 archives the newer workspace, the earlier archive takes the name
 `NAME-YYYY-MM-DD`, from the day it was archived, in UTC, or that name with `-2`
@@ -4032,8 +4027,8 @@ triage and deletes 14 paths that only a
 mxv.toml declares disposable. Archive it?". That line counts everything under
 "Deletes for good", because a long list can move the group off the screen.
 The questions of `mxv remove NAME` and `mxv clean` end in the same way. That of
-`mxv clean` gives the number of workspaces when there are several, and does
-not count a path that the archive of a workspace keeps.
+`mxv clean` gives the number of workspaces when there are several, and counts
+declared disposable paths deleted by both the disposable and archive passes.
 
 `mxv archive` holds the workspace's lock only while it plans. It releases the
 lock before it asks, then takes it again, plans again and compares what it
@@ -4048,9 +4043,9 @@ would finish is another one, it changes nothing and fails with
 workspace as it now stands. An archive that stopped before it finished is
 finished by running `mxv archive -w NAME` again, and a finished archive
 reports `unchanged`. An archive that stopped before it deleted any checkout
-can be abandoned instead: `mxv repair NAME` deletes its record, pins and tar
-and moves the workspace back to `live`. An archive that refuses abandons
-itself in the same way, as [Lifecycle](#lifecycle) shows.
+can be abandoned instead: `mxv repair NAME` deletes its record, pins, and any
+legacy data directory, and moves the workspace back to `live`. An archive that
+refuses abandons itself in the same way, as [Lifecycle](#lifecycle) shows.
 
 An archive stays until you delete it. `mxv clean --all` finishes an archive that
 stopped partway, as `mxv archive -w NAME` does, and never deletes one. Only
@@ -4058,7 +4053,7 @@ stopped partway, as `mxv archive -w NAME` does, and never deletes one. Only
 [The expiry of archives](#the-expiry-of-archives) describes. `mxv list
 --archived` lists them with each one's age, the date from which it expires and
 the number of commits that exist only on this machine. `mxv remove --archived
-NAME` deletes an archive, its ignored-files tar, its service data, its saved
+NAME` deletes an archive, any legacy data directory, its service data, its saved
 secrets and its references.
 The command holds the workspace's lock when it deletes, and it reads the
 archive again then. When another archive holds the name by then, such as one
@@ -4082,12 +4077,10 @@ loses an item, such as an abort, is a person's choice, and the line says so.
 Everything else in the workspace is kept, and `--force` archives it and loses
 only the listed items. These refuse:
 
-- A file of the uncommitted work, or an ignored file, is larger than
+- A file of the uncommitted work (staged, unstaged, or untracked) is larger than
   `archive_max_file` in the config file, which is 100 MiB unless you set it.
   Move the file out of the workspace, or delete it.
-- An ignored path holds a git repository, or is a socket.
-- The workspace's directory holds a file that mxv cannot copy, such as a
-  socket.
+- An untracked path holds a git repository, or is a socket.
 - A checkout holds a git repository that it does not track. A commit would
   store that repository as a commit id without its files. The failure names each
   commit of the repository that no remote of it holds, and `mxv archive --force`
@@ -4138,11 +4131,9 @@ says what goes, and a person runs it in a terminal: it has no `--yes`, also
 when the refused command had one.
 
 An archive record holds at most 1 MiB. A workspace whose record would be
-larger refuses with `mxv::archive::record_too_large` before anything changes,
-so move some of its extra or ignored files out of it. The error names the
-directory that holds the most of them. An `AGENTS.md` that you edited is
-kept and restored as you left it. mxv writes a new one only in place of a file
-that still holds what this version of mxv or an older one wrote there.
+larger refuses with `mxv::archive::record_too_large` before anything changes.
+The error names the directory that holds the most entries. An `AGENTS.md` that
+you edited is not archived; `mxv restore` writes a fresh one.
 
 A clone's remotes other than `origin` do not come back. Neither do its hooks,
 the keys of its local git configuration that a new clone does not write, and
@@ -4297,10 +4288,8 @@ A failed fetch or a `gh` that is not signed in keeps the workspace, and so does 
 fetch of origin that does not bring the branch that a checkout started from. Every
 workspace that the sweep keeps has a row with the reason. The sweep refuses what
 `mxv archive` refuses, such as a workspace that a shell or editor works in.
-The sweep deletes browser-test output, as `mxv archive --yes` does. The
-`freed` column is the size of the workspace directory before the archive
-deleted it. The archive keeps the ignored files in a tar outside the directory,
-so the disk frees a little less.
+The `freed` column is the size of the workspace directory before the archive
+deleted it.
 
 `mxv new --board-mount BOARD:PATH` records that the workspace belongs to the
 board mount PATH in the board at the directory BOARD, and repeating the flag or
@@ -4326,10 +4315,9 @@ archive did:
 - A workspace that changed since its decision began stays, and the row's reason
   says what changed. When a unit changed it while the archive
   stopped the units, they stay stopped, and the reason names them. A new branch
-  that is not checked out, a new tag and an ignored file outside the disposable
-  directories do not keep the workspace. The archive holds them, and
-  `mxv restore NAME` brings them back, except browser-test output that an
-  `mxv.toml` declares, which the sweep deletes.
+  that is not checked out and a new tag do not keep the workspace; the archive
+  holds them and `mxv restore NAME` brings them back. Gitignored files inside
+  checkouts are discarded when the checkouts are removed.
 - A change made while the archive already deletes the checkouts goes into the
   archive's work-in-progress commits, or ends the archive. The row's
   `uncommitted` lists the checkouts that hold such work, the sweep prints a
@@ -4409,10 +4397,6 @@ repository at any depth, an entry named `.git` in any case or a directory
 that holds `HEAD`, `objects/` and `refs/`, is never disposable, because it
 may hold commits that exist nowhere else.
 
-Browser-test output is not in the disposable set, so `clean`, `reclaim` and
-`remove` do not delete it for its name. Only an archive does, as
-[Archiving a workspace](#archiving-a-workspace) describes.
-
 mxv also keeps a directory that it cannot check in full. A disposable
 directory that is itself the mount point of another file system, or that
 holds one, such as a disk image mounted at or below `target/`, is kept, and
@@ -4486,8 +4470,7 @@ why in `warnings`.
    it, updating its board mounts. Then it
    archives each workspace that has been idle for longer than the config
    file's `archive_idle`, which is 14 days by default, as `mxv archive`
-   archives it by default. It deletes browser-test
-   output as `mxv archive --yes` does. `archive_idle = "0"`
+   archives it by default. `archive_idle = "0"`
    turns the idle half off. A pinned workspace is never archived. An idle
    workspace is checked again just before its archive, and the archive
    checks under the workspace's lock that no process outside phase works in
@@ -4783,9 +4766,7 @@ it deletes the disposable paths of idle workspaces as
 `mxv clean --over-limit --yes` does, the workspace unchanged longest first,
 until the bytes it frees cover the need, and then it archives the
 workspaces idle for longer than `archive_idle`, unchanged longest first.
-Its archives keep browser-test output, because no
-person confirms the run, but for what a glob of your config file or of a trusted
-workspace manifest declares. It skips the merged check, which fetches
+It skips the merged check, which fetches
 origin and asks `gh`, so a load manager gets its answer without waiting on
 the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,
