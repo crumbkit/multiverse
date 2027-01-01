@@ -32,9 +32,7 @@ pub(super) const OWN_KEYS: &[&str] = &[
 
 /// The top-level tables of phase, which reads the same `mxv.toml`. mxv
 /// never warns about them, except `process`, which phase uses for what
-/// mxv calls `processes`. phase's top-level `permissions` is not among
-/// them: mxv refuses it, because mxv sandboxes each process by its own
-/// `[processes.<name>.permissions]`. `[needs.*]` is mxv's own, which
+/// mxv calls `processes`. `[needs.*]` is mxv's own, which
 /// [`crate::needs`] reads.
 pub(super) const PHASE_TABLES: &[&str] = &["app", "release", "build", "process"];
 
@@ -137,7 +135,7 @@ pub(super) fn check_top_level(
         if name == "permissions" {
             return Err(errors.invalid(
                 &key.span(),
-                "the top-level table `[permissions]` sandboxes nothing, because mxv sandboxes each process on its own; move its keys to `[processes.<name>.permissions]` of each process that should run sandboxed".to_owned(),
+                "the top-level table `[permissions]` is not supported; mxv no longer sandboxes host processes".to_owned(),
             ));
         }
         if let Some(message) = ignored::message(name) {

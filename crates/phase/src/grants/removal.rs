@@ -36,8 +36,24 @@ fn remove_locked(target: &Path, lock_path: &Path, wait: Duration) -> Result<bool
     let Some(dir) = target.parent() else {
         return Ok(false);
     };
-    if !dir.is_dir() {
-        return Ok(false);
+    match std::fs::metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(PhaseError::StateUnwritable {
+                path: dir.to_path_buf(),
+                source: io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "grants path is not a directory",
+                ),
+            });
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => {
+            return Err(PhaseError::StateUnwritable {
+                path: dir.to_path_buf(),
+                source,
+            });
+        }
     }
     let Some(_lock) = take_lock(lock_path, wait, &|| false)? else {
         return Err(PhaseError::GrantsBusy {

@@ -8,10 +8,10 @@ use crate::service::Extension;
 #[non_exhaustive]
 pub enum ProcessNote {
     /// `up` restarted a running host process because its part of the plan
-    /// changed since phase started it, such as its `permissions` table,
-    /// because the value of a variable that mxv sets for it changed, such as
-    /// one of the manifest's `env`, or because its run record does not say
-    /// which part of the plan or which values it started with.
+    /// changed since phase started it, because the value of a variable that
+    /// mxv sets for it changed, such as one of the manifest's `env`, or
+    /// because its run record does not say which part of the plan or which
+    /// values it started with.
     PlanChanged {
         /// phase's sentence, which names the app, the process and why, such
         /// as `restarted api/main because its part of the plan changed`.
@@ -36,27 +36,6 @@ pub enum ProcessNote {
         variable: String,
         /// mxv's sentence, which names the variable, the store or the
         /// reference, and why, and holds no value.
-        message: String,
-    },
-    /// `up` or `restart` started a sandboxed process whose starmap file
-    /// binds a provider that the workspace manifest marks as deployed,
-    /// and the sandbox lets it reach no host off the machine, so its calls
-    /// to the provider fail until phase's allowlist proxy exists.
-    DeployedUnreachable {
-        /// The host of the deployed provider's URL, such as
-        /// `auth.staging.acme.example`.
-        host: String,
-        /// mxv's sentence, which names the unit and the host.
-        message: String,
-    },
-    /// `up` or `restart` started a sandboxed process whose starmap file
-    /// binds a unit of another checkout that its `permissions.connect`
-    /// omits, and the sandbox lets it connect only to the units that
-    /// `connect` names, so its calls to that unit fail.
-    Unconnected {
-        /// The unit, as the bind names it, such as `auth/api`.
-        unit: String,
-        /// mxv's sentence, which names the process and the unit.
         message: String,
     },
     /// `up` or `restart` did not start the unit, because a unit it
@@ -115,8 +94,7 @@ pub enum ProcessNote {
 
 impl ProcessNote {
     /// Returns the note's sentence, which phase writes for each note but
-    /// [`ProcessNote::ProvidedSkipped`], [`ProcessNote::DeployedUnreachable`],
-    /// [`ProcessNote::Unconnected`], [`ProcessNote::ServiceLeftOut`],
+    /// [`ProcessNote::ProvidedSkipped`], [`ProcessNote::ServiceLeftOut`],
     /// [`ProcessNote::ProcessLeftOut`] and [`ProcessNote::ExtensionOutdated`],
     /// whose sentences mxv writes.
     #[must_use]
@@ -125,8 +103,6 @@ impl ProcessNote {
             Self::PlanChanged { message }
             | Self::ProvidedSkipped { message, .. }
             | Self::SecretDefaulted { message, .. }
-            | Self::DeployedUnreachable { message, .. }
-            | Self::Unconnected { message, .. }
             | Self::NotStarted { message, .. }
             | Self::NotStopped { message, .. }
             | Self::CredentialsKept { message, .. }
@@ -143,8 +119,6 @@ impl ProcessNote {
         matches!(
             self,
             Self::SecretDefaulted { .. }
-                | Self::DeployedUnreachable { .. }
-                | Self::Unconnected { .. }
                 | Self::NotStarted { .. }
                 | Self::NotStopped { .. }
                 | Self::CredentialsKept { .. }

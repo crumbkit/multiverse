@@ -103,11 +103,6 @@ pub(super) fn resolve(manifest: &mut Manifest, others: &Others<'_>) {
             let Some(merged) = merged(&other) else {
                 continue;
             };
-            if other.connect
-                && let Some(permissions) = &mut process.permissions
-            {
-                permissions.connect.insert(merged.clone());
-            }
             if !process.depends_on.contains(&merged) {
                 process.depends_on.push(merged);
             }

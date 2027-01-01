@@ -24,8 +24,7 @@ use std::path::Path;
 use phase::AppName;
 use toml::Spanned;
 
-use super::deployed::{consumer_shown, is_folder};
-use super::permissions::Granted;
+use super::deployed::is_folder;
 use super::raw::RawProcess;
 use super::{Errors, ManifestError};
 use crate::name::{is_unit_name, quoted, quoted_path};
@@ -43,8 +42,6 @@ pub struct OtherUnit {
     /// The unit, by the name that the checkout's own manifest gives it,
     /// such as `api`.
     pub unit: String,
-    /// Whether the process's `permissions.connect` names the unit too.
-    pub connect: bool,
     /// The line of the manifest that names it, counted from 1, when it is
     /// known.
     pub line: Option<usize>,
@@ -123,7 +120,6 @@ pub(super) fn check_dependencies(
             found.other.push(OtherUnit {
                 checkout,
                 unit: name,
-                connect: false,
                 line: Some(errors.line(&dependency.span())),
             });
             continue;
@@ -141,63 +137,6 @@ pub(super) fn check_dependencies(
         found.own.push(dependency.get_ref().clone());
     }
     Ok(found)
-}
-
-/// Checks the connection `unit` of the permissions of `process` against
-/// `granted`, and returns the unit's app name, as [`app`] does, when it
-/// is a unit of the manifest or of the manifests it joins, or `None` when
-/// it is `<checkout>/<unit>`, which [`mark_connected`] records.
-pub(super) fn check_connect(
-    errors: &Errors<'_>,
-    process: &str,
-    unit: &Spanned<String>,
-    granted: &Granted<'_>,
-) -> Result<Option<AppName>, ManifestError> {
-    let name = unit.get_ref();
-    let process_q = quoted(process);
-    let name_q = consumer_shown(name);
-    let depends = match other_unit(errors, process, unit)? {
-        Some((checkout, other)) => granted
-            .other_units
-            .iter()
-            .any(|known| known.checkout == checkout && known.unit == other),
-        None => {
-            if !granted.names.contains(name.as_str()) {
-                return Err(errors.invalid(
-                    &unit.span(),
-                    format!(
-                        "the permissions of {process_q} let it connect to {name_q}, which the manifest does not declare as a unit; a sandboxed process cannot reach an external host until phase's allowlist proxy is built",
-                    ),
-                ));
-            }
-            granted.depends_on.contains(name)
-        }
-    };
-    if !depends {
-        return Err(errors.invalid(
-            &unit.span(),
-            format!(
-                "the permissions of {process_q} let it connect to {name_q}, which it does not depend on; add {name_q} to its `depends_on`, because a sandboxed process may connect only to units it depends on",
-            ),
-        ));
-    }
-    Ok(app(name).filter(|_| !name.contains('/')))
-}
-
-/// Marks each of `other` that the checked permissions of `raw` connect to.
-pub(super) fn mark_connected(other: &mut [OtherUnit], raw: &RawProcess) {
-    let Some(permissions) = &raw.permissions else {
-        return;
-    };
-    for unit in &permissions.get_ref().connect {
-        if let Some((checkout, name)) = unit.get_ref().split_once('/') {
-            for known in other.iter_mut() {
-                if known.checkout == checkout && known.unit == name {
-                    known.connect = true;
-                }
-            }
-        }
-    }
 }
 
 /// Returns whether the process `process` is a oneshot, or an error when
@@ -237,7 +176,7 @@ pub(super) fn fmt_no_checkout(
         formatter,
         "{place}: {} depends on {}, and the workspace has no checkout {} and marks it deployed in no `[deployed.*]` table",
         quoted(unit),
-        consumer_shown(&format!("{checkout}/{name}")),
+        quoted_path(Path::new(&format!("{checkout}/{name}"))),
         quoted(checkout)
     )
 }

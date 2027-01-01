@@ -4,13 +4,25 @@
   "description": "One row for each thing the proxy needs: the Caddy program, its two addresses, the certificate authority, a running Caddy and each extra host name, and whether it is set up.",
   "type": "object",
   "properties": {
-    "schema": {
-      "description": "The id of this document.",
-      "const": "mxv/proxy-check/v1"
-    },
-    "dry_run": {
-      "description": "Present, and true, when the run was a dry run that changed nothing.",
-      "const": true
+    "cut": {
+      "description": "Present when the output budget cut the result short, so data holds only its first rows.",
+      "type": "object",
+      "properties": {
+        "budget": {
+          "description": "The most bytes that the run printed on standard output.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "code": {
+          "description": "The over-budget code.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "budget"
+      ]
     },
     "data": {
       "description": "The rows of the page, up to the limit.",
@@ -19,14 +31,9 @@
         "$ref": "#/$defs/CheckLine"
       }
     },
-    "total": {
-      "description": "The number of rows that matched, of which data holds one page. It is absent when the tool did not count the rows.",
-      "type": "integer",
-      "minimum": 0
-    },
-    "truncated": {
-      "description": "True when the document leaves out rows that matched, because of the limit or the output budget, and false when data holds every row.",
-      "type": "boolean"
+    "dry_run": {
+      "description": "Present, and true, when the run was a dry run that changed nothing.",
+      "const": true
     },
     "next": {
       "description": "The next steps, in the order the text prints them. It is absent when there are none.",
@@ -34,10 +41,6 @@
       "items": {
         "type": "object",
         "properties": {
-          "text": {
-            "description": "The sentence or phrase that the text prints for the step.",
-            "type": "string"
-          },
           "commands": {
             "description": "The commands that carry out the step, in order.",
             "type": "array",
@@ -51,10 +54,10 @@
                       "type": "string"
                     }
                   },
+                  "additionalProperties": false,
                   "required": [
                     "call"
-                  ],
-                  "additionalProperties": false
+                  ]
                 },
                 {
                   "type": "object",
@@ -64,41 +67,38 @@
                       "type": "string"
                     }
                   },
+                  "additionalProperties": false,
                   "required": [
                     "run"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               ]
             }
+          },
+          "text": {
+            "description": "The sentence or phrase that the text prints for the step.",
+            "type": "string"
           }
         },
+        "additionalProperties": false,
         "required": [
           "text",
           "commands"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
-    "cut": {
-      "description": "Present when the output budget cut the result short, so data holds only its first rows.",
-      "type": "object",
-      "properties": {
-        "code": {
-          "description": "The over-budget code.",
-          "type": "string"
-        },
-        "budget": {
-          "description": "The most bytes that the run printed on standard output.",
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "code",
-        "budget"
-      ],
-      "additionalProperties": false
+    "schema": {
+      "description": "The id of this document.",
+      "const": "mxv/proxy-check/v1"
+    },
+    "total": {
+      "description": "The number of rows that matched, of which data holds one page. It is absent when the tool did not count the rows.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "truncated": {
+      "description": "True when the document leaves out rows that matched, because of the limit or the output budget, and false when data holds every row.",
+      "type": "boolean"
     }
   },
   "required": [
@@ -115,10 +115,6 @@
           "description": "What the row checks.",
           "type": "string"
         },
-        "state": {
-          "description": "`ok`, `missing` for something that `mxv proxy install` or the person\nsets up, `failed` for something that is wrong, or `unknown` when mxv\ncannot tell.",
-          "$ref": "#/$defs/CheckOutcome"
-        },
         "detail": {
           "description": "What mxv found.",
           "type": "string"
@@ -129,6 +125,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "state": {
+          "description": "`ok`, `missing` for something that `mxv proxy install` or the person\nsets up, `failed` for something that is wrong, or `unknown` when mxv\ncannot tell.",
+          "$ref": "#/$defs/CheckOutcome"
         }
       },
       "required": [

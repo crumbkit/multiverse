@@ -19,8 +19,6 @@
 mod build_dir;
 #[path = "support/fake_rustack.rs"]
 mod fake_rustack;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/ports.rs"]
@@ -178,7 +176,6 @@ impl Setup {
     /// run of mxv.
     fn start(&self, program: &str, args: &[&str]) -> Output {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         Command::new(program)
             .args(args)
             .current_dir(&root)

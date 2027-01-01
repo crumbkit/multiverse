@@ -17,11 +17,10 @@ fn invalid(text: &str) -> (Option<usize>, String) {
     (error.line, message)
 }
 
-fn other(checkout: &str, unit: &str, connect: bool, line: usize) -> OtherUnit {
+fn other(checkout: &str, unit: &str, line: usize) -> OtherUnit {
     OtherUnit {
         checkout: checkout.to_owned(),
         unit: unit.to_owned(),
-        connect,
         line: Some(line),
     }
 }
@@ -34,36 +33,8 @@ fn a_unit_of_another_checkout_in_depends_on_is_kept_apart_from_the_files_own_uni
     .unwrap();
     let web = &manifest.processes["web"];
     assert_eq!(texts(&web.depends_on), ["db"]);
-    assert_eq!(web.other_units, [other("auth", "api", false, 6)]);
+    assert_eq!(web.other_units, [other("auth", "api", 6)]);
     assert_eq!(web.other_units[0].reference(), "auth/api");
-}
-
-#[test]
-fn a_connection_to_a_unit_of_another_checkout_that_it_depends_on_is_marked() {
-    let manifest = parse(
-        "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"auth/api\", \"auth/worker\"]\npermissions = { connect = [\"auth/api\"] }\n",
-    )
-    .unwrap();
-    let web = &manifest.processes["web"];
-    assert_eq!(
-        web.other_units,
-        [
-            other("auth", "api", true, 3),
-            other("auth", "worker", false, 3)
-        ]
-    );
-    assert!(web.permissions.as_ref().unwrap().connect.is_empty());
-}
-
-#[test]
-fn a_connection_to_a_unit_of_another_checkout_without_depends_on_is_refused() {
-    let (line, message) =
-        invalid("[processes.web]\nargv = [\"true\"]\npermissions = { connect = [\"auth/api\"] }\n");
-    assert_eq!(line, Some(3));
-    assert_eq!(
-        message,
-        "the permissions of `web` let it connect to `auth/api`, which it does not depend on; add `auth/api` to its `depends_on`, because a sandboxed process may connect only to units it depends on"
-    );
 }
 
 #[test]
@@ -86,13 +57,6 @@ fn a_name_with_a_slash_that_is_not_two_valid_names_is_refused_at_parse() {
             "{value}: {message}"
         );
     }
-    let (_, message) = invalid(
-        "[processes.web]\nargv = [\"true\"]\npermissions = { connect = [\"auth/api/v2\"] }\n",
-    );
-    assert_eq!(
-        message,
-        "`web` names `auth/api/v2`, which is not `<checkout>/<unit>` with two valid names"
-    );
 }
 
 #[test]
@@ -140,6 +104,6 @@ fn renaming_a_manifest_keeps_the_units_of_other_checkouts_and_the_oneshot_key() 
     let renamed = merged(&manifest, "web");
     let seed = &renamed.processes["web-seed"];
     assert!(seed.oneshot);
-    assert_eq!(seed.other_units, [other("auth", "api", false, 4)]);
+    assert_eq!(seed.other_units, [other("auth", "api", 4)]);
     assert!(seed.depends_on.is_empty());
 }

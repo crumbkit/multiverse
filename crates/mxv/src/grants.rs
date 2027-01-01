@@ -31,8 +31,6 @@ mod agreement_tests;
 mod details;
 mod entries;
 mod list;
-#[cfg(test)]
-mod mark_tests;
 mod questions;
 mod revoke;
 #[cfg(test)]
@@ -52,7 +50,7 @@ mod waits;
 #[cfg(test)]
 mod word_tests;
 
-use list::{GrantList, RoutineAs};
+use list::GrantList;
 /// The form in which mxv shows a repository's name and paths, which come
 /// from its folder, which nothing checks.
 pub(crate) use multiverse::{in_quotes, printable};
@@ -61,7 +59,7 @@ pub(crate) use questions::question;
 pub(crate) use revoke::{REVOKE, RevokeArgs, finish_revoke};
 use waiting::waiting;
 use waits::Stopped;
-pub(crate) use waits::{Asked, Waits, grant as grant_all};
+pub(crate) use waits::{Waits, grant as grant_all};
 
 /// Returns the word for `count` workspaces.
 const fn workspaces_noun(count: usize) -> &'static str {
@@ -124,7 +122,7 @@ pub(crate) const GRANT: Document<Prose<GrantList>> = Document::new(
     "mxv",
     "grant-list",
     1,
-    "Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, the routine access that needs no grant, each workspace left out and why, and whether the run granted them.",
+    "Each repository that waits for a person's grant of its units' and tasks' secrets, with its workspaces, each workspace left out and why, and whether the run granted them.",
 );
 
 /// The arguments of `mxv grant`.
@@ -148,7 +146,7 @@ pub(crate) struct GrantArgs {
     #[arg(long)]
     pub(crate) list: bool,
 
-    /// With --list, print every detail of each repository, with its routine access too
+    /// With --list, print every detail of each repository
     #[arg(long, requires = "list", conflicts_with = "all")]
     pub(crate) verbose: bool,
 }
@@ -229,12 +227,7 @@ pub(crate) fn grant(
     if args.list {
         let waiting = waiting(&runs, &store, &selected, false)?;
         let list = GrantList::new(waiting, false, &selected);
-        let routine_as = if args.verbose {
-            RoutineAs::Details
-        } else {
-            RoutineAs::Count
-        };
-        return Ok(Prose::new(list.showing(routine_as)));
+        return Ok(Prose::new(list.verbose(args.verbose)));
     }
     let can_answer = !output.no_input() && crate::person_can_answer();
     grant_with(
@@ -290,14 +283,13 @@ fn grant_with(
 ) -> Result<Prose<GrantList>, crumbkit::Error> {
     // Without a person, no id is saved and nothing is asked or written.
     let waiting = waiting(runs, store, selected, can_answer)?;
-    let Some(asked) = Asked::of(&waiting.repositories) else {
+    if waiting.repositories.is_empty() {
         let list = GrantList::new(waiting, false, selected);
-        return Ok(Prose::new(list.showing(RoutineAs::Nothing)));
-    };
+        return Ok(Prose::new(list));
+    }
     if !can_answer {
         return Err(GrantFailure::NeedsPerson {
             repositories: waiting.names(),
-            asked,
             call: selected.call(),
         }
         .into());
@@ -306,7 +298,6 @@ fn grant_with(
         let _ = prompt.write_all(b"Granted nothing.\n");
         return Err(GrantFailure::Declined {
             repositories: waiting.names(),
-            asked,
             call: selected.call(),
         }
         .into());
@@ -316,12 +307,10 @@ fn grant_with(
             Stopped {
                 granted,
                 left,
-                first,
                 error: Error::GrantsBusy { path },
             } => GrantFailure::Busy {
                 granted,
                 left,
-                first,
                 path,
                 call: selected.call(),
             }

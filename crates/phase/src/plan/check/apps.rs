@@ -1,13 +1,11 @@
 //! The rules for a plan's apps: their names, their order, their sources and
-//! overrides, and the paths that two of them write. [`check_apps`] checks
-//! every rule of a plan, and calls those in `processes` and `permissions`.
+//! overrides. [`check_apps`] checks every rule of a plan, and calls those in
+//! `processes`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
-use super::permissions::check_permissions;
 use super::processes::{check_process, names_file_inside};
-use super::{PermissionProblem, PlanError, STATE, SourceProblem};
+use super::{PlanError, SourceProblem};
 use crate::name::is_variable_name;
 use crate::plan::AppPlan;
 use crate::source::Source;
@@ -43,64 +41,8 @@ pub(in crate::plan) fn check_apps(apps: &[AppPlan]) -> Result<(), PlanError> {
     }
     for app in apps {
         check_app(app)?;
-        check_permissions(app, |name| by_name.contains_key(name)).map_err(|problem| {
-            PlanError::BadPermissions {
-                app: app.name.clone(),
-                problem,
-            }
-        })?;
-    }
-    check_shared_writes(apps)
-}
-
-/// Checks that no host app may write a path strictly inside a path that
-/// another host app may write, so one sandboxed app cannot replace a name
-/// in the other's directory with a symbolic link. Two apps may write the
-/// same path, because the sandbox refuses a write path that a link leads
-/// elsewhere, and a link that either app makes inside the path resolves
-/// outside the other's grant.
-fn check_shared_writes(apps: &[AppPlan]) -> Result<(), PlanError> {
-    let writes: Vec<(&AppPlan, Vec<(&String, PathBuf)>)> =
-        apps.iter().map(|app| (app, write_paths(app))).collect();
-    for (index, (app, paths)) in writes.iter().enumerate() {
-        for (other, other_paths) in writes.iter().skip(index + 1) {
-            for (entry, path) in paths {
-                if other_paths.iter().any(|(_, other_path)| {
-                    path != other_path
-                        && (path.starts_with(other_path) || other_path.starts_with(path))
-                }) {
-                    return Err(PlanError::BadPermissions {
-                        app: app.name.clone(),
-                        problem: PermissionProblem::SharedWrite {
-                            path: (*entry).clone(),
-                            other: other.name.clone(),
-                        },
-                    });
-                }
-            }
-        }
     }
     Ok(())
-}
-
-/// Returns each entry of the `write` of `app` apart from `$STATE`, with
-/// the path it names: a relative entry joined to the app's checkout, with
-/// its symbolic links resolved, so two names of one directory compare
-/// equal.
-pub(crate) fn write_paths(app: &AppPlan) -> Vec<(&String, PathBuf)> {
-    let checkout = match &app.source {
-        Source::Checkout { dir, .. } => dir.clone(),
-        Source::Release { .. } => PathBuf::new(),
-    };
-    app.permissions
-        .iter()
-        .flat_map(|permissions| &permissions.write)
-        .filter(|entry| entry.as_str() != STATE)
-        .map(|entry| {
-            let path: PathBuf = checkout.join(entry).components().collect();
-            (entry, crate::sandbox::canonical(&path))
-        })
-        .collect()
 }
 
 /// Returns the first cycle in `graph`, which maps each name to the names it
@@ -153,25 +95,8 @@ fn check_app(app: &AppPlan) -> Result<(), PlanError> {
         app: app.name.clone(),
         problem,
     })?;
-    if let Some(port) = app
-        .permissions
-        .iter()
-        .flat_map(|permissions| permissions.listen.iter())
-        .find(|port| !app.ports.contains_key(*port))
-    {
-        return Err(PlanError::UnknownPort {
-            app: app.name.clone(),
-            port: port.clone(),
-        });
-    }
     if let Some(name) = app.overrides.iter().find(|name| !is_variable_name(name)) {
         return Err(PlanError::BadOverride {
-            app: app.name.clone(),
-            name: name.clone(),
-        });
-    }
-    if let Some(name) = app.overrides.iter().find(|name| app.is_secret(name)) {
-        return Err(PlanError::SecretOverride {
             app: app.name.clone(),
             name: name.clone(),
         });

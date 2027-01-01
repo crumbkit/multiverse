@@ -95,7 +95,7 @@ impl Runs {
     /// them. A repository whose secret grant file cannot be read stands apart
     /// with its failure and keeps no other one from its ask. `id` is the workspace's stable id. It writes
     /// nothing and reads no secret. A manifest whose unit names are unknown
-    /// asks nothing here, because [`Runs::granting`] names the unknown one.
+    /// asks nothing here, because `Runs::build` names the unknown one.
     ///
     /// # Errors
     ///

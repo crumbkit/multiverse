@@ -12,7 +12,6 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
-use crate::grants;
 use crate::support::{GIT_ENV, PATH, git, repository};
 use crate::terminal::{document, script_args};
 
@@ -116,7 +115,6 @@ impl Setup {
     }
 
     pub(crate) fn run_with(&self, args: &[&str], path: &str) -> (i32, Value) {
-        grants::before(&self.root().join("state/mxv"), args);
         let command = Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .arg("--json");
@@ -147,7 +145,6 @@ impl Setup {
     /// Runs `mxv` with `args` as [`Setup::output`] does, with the grants, and
     /// returns the exit code and standard error.
     pub(crate) fn run_text(&self, args: &[&str]) -> (i32, String) {
-        grants::before(&self.root().join("state/mxv"), args);
         let output = self.output(args);
         let text = String::from_utf8(output.stderr).unwrap();
         (output.status.code().unwrap(), text)

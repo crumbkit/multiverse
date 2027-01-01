@@ -107,7 +107,6 @@ impl TaskSecrets {
             depends_on: Vec::new(),
             other_units: Vec::new(),
             oneshot: false,
-            permissions: None,
             needs: Vec::new(),
             build: None,
             gate: true,

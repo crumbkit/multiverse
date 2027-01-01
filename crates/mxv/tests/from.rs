@@ -632,12 +632,17 @@ fn a_path_that_only_a_listed_repository_declares_disposable_stays_after_remove_y
 }
 
 #[test]
-fn a_unit_of_a_listed_repository_outside_the_sandbox_waits_for_a_persons_grant() {
+fn a_unit_of_a_listed_repository_reading_a_secret_waits_for_a_persons_grant() {
     let setup = Setup::listing(&["github.com/acme/auth"]);
-    let unit = "[processes.api]\nargv = [\"sleep\", \"60\"]\n";
-    setup.origin("acme/auth", &[("mxv.toml", unit)]);
+    let unit = "[processes.api]\nargv = [\"sleep\", \"60\"]\nstarmap = \"secret.toml\"\n";
+    let secret = "[variables.API_SECRET]\npurpose = \"Secret.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://acme/api/secret\" }\n";
+    setup.origin("acme/auth", &[("mxv.toml", unit), ("secret.toml", secret)]);
     setup.done(&NEW);
     let ran = setup.json(&["up", "-w", "triage"]);
     assert_eq!(ran.exit, 1, "{}", ran.document);
-    assert_eq!(ran.document["code"], "mxv::permissions::not_granted");
+    assert_eq!(
+        ran.document["failures"][0]["code"], "mxv::secret::not_granted",
+        "{}",
+        ran.document
+    );
 }

@@ -8,8 +8,7 @@ use phase::{AppName, AppPlan, Probe, ProbeCheck, ProcessKind, ProcessPlan, Runne
 use super::compared::compared;
 use super::environment::name_variables;
 use super::names::{port_name, texts};
-use super::permissions::app_permissions;
-use super::services::{service_connects, service_depends, service_inputs};
+use super::services::{service_depends, service_inputs};
 use super::{
     Inputs, PHASE_SETS, Unrunnable, UnrunnableKind, app_ports, main_process, placed, provided,
     secrets,
@@ -170,29 +169,11 @@ pub(super) fn host_app(
     }
     main.stop.grace = inputs.grace;
     plan.processes = vec![main];
-    plan.permissions = process
-        .permissions
-        .as_ref()
-        .map(|permissions| app_permissions(name, permissions, &source))
-        .transpose()?;
-    if let Some(granted) = &mut plan.permissions {
-        granted
-            .connect
-            .extend(service_connects(inputs.manifest, process));
-        granted.secrets.extend(secret_names);
-    }
-    let mut notes: Vec<ProcessNote> = provision
+    let notes: Vec<ProcessNote> = provision
         .skipped
         .iter()
         .map(provided::Skipped::note)
         .collect();
-    if let Some(permissions) = &process.permissions {
-        notes.extend(provided::unreachable(
-            name,
-            &provision.met,
-            &permissions.connect,
-        ));
-    }
     Ok(HostApp {
         plan,
         vars: vars.into_iter().collect(),

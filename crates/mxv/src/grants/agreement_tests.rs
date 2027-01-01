@@ -3,12 +3,10 @@
 
 use std::fs;
 
-use super::list::RoutineAs;
-use super::secret_tests::{SANDBOXED, URL, spec, two_combinations};
-use super::tests::{Place, UNSANDBOXED};
+use super::secret_tests::{URL, two_combinations};
+use super::tests::{API, Place};
 use super::{Selected, batch_question, grant_with};
 use crate::question::ending::Screen;
-use crate::testing::write;
 
 #[test]
 fn a_secret_of_one_repository_in_two_combinations_has_one_line_and_is_required_when_either_needs_it()
@@ -22,82 +20,28 @@ fn a_secret_of_one_repository_in_two_combinations_has_one_line_and_is_required_w
     let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
 
     for text in [&list, &prompt] {
-        assert_eq!(text.matches(URL).count(), 1, "{text}");
+        assert_eq!(text.matches("DATABASE_URL").count(), 1, "{text}");
     }
-    let details = place.listed().showing(RoutineAs::Details).to_string();
+    let details = place.listed().verbose(true).to_string();
     let says: Vec<&str> = details
         .lines()
-        .filter(|line| line.contains(" says"))
+        .filter(|line| line.contains("starmap.toml\" says"))
         .collect();
-    assert_eq!(says.len(), 1, "{details}");
-    assert!(says[0].ends_with("\" says"), "{details}");
-}
-
-#[test]
-fn each_secret_of_a_unit_outside_the_sandbox_says_so_when_the_last_lines_leave_the_unit_out() {
-    let place = Place::new();
-    let units: Vec<String> = (0..11).map(|index| format!("unit-{index}")).collect();
-    let mut manifest = SANDBOXED.to_owned();
-    for unit in &units {
-        manifest.push_str(&format!(
-            "[processes.{unit}]\nargv = [\"true\"]\nstarmap = \"{unit}.toml\"\n"
-        ));
-    }
-    place.workspace("cart", "shop", &manifest);
-    place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
-    for unit in &units {
-        write(place.file("cart", "shop", &format!("{unit}.toml")), "");
-    }
-    place.grant_permissions();
-    for unit in &units {
-        let reference = format!("op://acme-staging/shop/{unit}");
-        write(
-            place.file("cart", "shop", &format!("{unit}.toml")),
-            spec(&[("KEY", &reference, true)]),
-        );
-    }
-
-    let prompt = batch_question(Screen::TESTED, &place.waiting()).text;
-    let list = place.listed();
-
-    // The question is longer than the screen, so the details stand above its end.
-    let (above, end) = prompt.split_once(". In short:\n").unwrap();
-    let end = end.replace("\n  ", " ");
+    // billing, search, and shop (once, required)
+    assert_eq!(says.len(), 3, "{details}");
     assert!(
-        end.starts_with("  11 of 12 units run outside the sandbox: unit-"),
-        "{end}"
+        says.iter().all(|line| line.ends_with("\" says")),
+        "{details}"
     );
-    assert!(
-        end.contains(" and 6 more, which the list above names a yes lets mxv read 12 secrets\n"),
-        "{end}"
-    );
-    let text = list.to_string();
-    for unit in &units {
-        let line = format!("    {unit}, outside the sandbox, reads KEY from ");
-        assert!(text.contains(&line), "{line}: {text}");
-        let heading = format!(
-            "\n  {unit}, outside the sandbox, more than it was granted:\n    read KEY from "
-        );
-        assert!(above.contains(&heading), "{heading}: {above}");
-    }
-    assert!(text.contains("    api reads DATABASE_URL from "), "{text}");
-    assert!(
-        above.contains("\n  api, more than it was granted:\n    read DATABASE_URL from "),
-        "{above}"
-    );
-    let rows = serde_json::to_value(&list).unwrap();
-    for row in rows["repositories"][0]["secrets"].as_array().unwrap() {
-        assert_eq!(row["outside_sandbox"], row["unit"] != "api", "{row}");
-    }
 }
 
 #[test]
 fn a_grant_file_that_cannot_be_written_names_what_was_granted_before_it() {
     let place = Place::new();
-    place.workspace("mail", "mail", UNSANDBOXED);
-    place.workspace("cart", "shop", SANDBOXED);
+    place.secret_workspace("mail", "mail");
+    place.workspace("cart", "shop", API);
     place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
-    place.workspace("zoo", "zoo", UNSANDBOXED);
+    place.secret_workspace("zoo", "zoo");
     place.block_secret_lock("cart");
 
     let refused = grant_with(
@@ -115,10 +59,10 @@ fn a_grant_file_that_cannot_be_written_names_what_was_granted_before_it() {
     let message = failure.to_string();
     assert!(message.contains(".secrets.json.lock\""), "{message}");
     assert!(
-        message.ends_with("; mxv granted \"mail\", the permissions of \"shop\" and did not finish granting the secrets of \"shop\", \"zoo\""),
+        message.ends_with("; mxv granted \"mail\" and did not finish granting \"shop\", \"zoo\""),
         "{message}"
     );
-    assert!(place.covered("mail") && place.covered("cart") && !place.covered("zoo"));
+    assert!(place.covered("mail") && !place.covered("cart") && !place.covered("zoo"));
 }
 
 impl Place {

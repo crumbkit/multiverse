@@ -8,10 +8,11 @@
 //! record, so that [`Phase::sweep`] can stop it after a crash, and reports
 //! state as JSON documents such as [`Status`].
 //!
-//! [`Phase::granted`] and [`Phase::grant`] keep what a person granted the
-//! host apps of a repository, and [`Grants::growth`] says what a plan asks
-//! for beyond it. The host program asks the person and calls the check
-//! before [`Phase::up`]; `up` itself compares no grant.
+//! [`Phase::secrets_granted`] and [`Phase::grant_secrets`] keep which
+//! external secrets a person let the host read for a repository's apps, and
+//! [`SecretGrants::missing`] says what a plan asks for beyond them. The host
+//! program asks the person and calls the check before [`Phase::up`]; `up`
+//! itself compares no grant.
 //!
 //! The library reads no environment variable and writes to no standard
 //! stream. The `mxv` command links it.
@@ -34,7 +35,6 @@ mod printable;
 pub mod random;
 mod record;
 mod report;
-mod sandbox;
 mod select;
 mod source;
 mod status;
@@ -52,10 +52,7 @@ pub use crate::env::{
 };
 pub use crate::error::{NotRunnable, Operation, PhaseError};
 pub use crate::exit::exit_status;
-pub use crate::grants::{
-    Asked, Grant, GrantPlace, GrantRequest, GrantScope, Grants, Growth, Revoked, SecretGrants,
-    SecretRead, SecretRequest,
-};
+pub use crate::grants::{GrantPlace, GrantScope, Revoked, SecretGrants, SecretRead, SecretRequest};
 pub use crate::logs::{LineSink, LogLine, LogNote, LogRequest, LogStream, MOST_TAIL_BYTES, tail};
 pub use crate::name::{
     AppName, BadName, MOST_NAME_BYTES, PortName, ProcessName, VariableName, WorkspaceId,
@@ -74,14 +71,12 @@ pub use crate::plan::restart::{
     LimitsWithoutRestart, Resolve, Restart, RestartLimits, Stop, StopSignal,
 };
 pub use crate::plan::{
-    AppPlan, DEFAULT_READY_TIMEOUT, MOST_READY_TIMEOUT, MOST_STOP_GRACE, OnceWithoutOneshot,
-    OwnServer, PermissionProblem, Permissions, Plan, PlanError, ProcessKind, ProcessPlan,
-    ProcessProblem, RunnerKind, SourceProblem,
+    AppPlan, DEFAULT_READY_TIMEOUT, MOST_READY_TIMEOUT, MOST_STOP_GRACE, OnceWithoutOneshot, Plan,
+    PlanError, ProcessKind, ProcessPlan, ProcessProblem, RunnerKind, SourceProblem,
 };
 pub use crate::printable::{each_in_quotes, in_quotes, printable};
 pub use crate::record::{Handle, Role, SweepOutcome, Swept, SweptItem};
 pub use crate::report::{AppOutcome, AppReport, Note, Report, StartProblem, StartedBy};
-pub use crate::sandbox::{LANDLOCK_UNSANDBOXED, SEATBELT_PARTIAL, Sandboxing, sandbox_unavailable};
 pub use crate::select::{BadTarget, Selection, Target};
 pub use crate::source::{
     AssetName, BadSourceText, BuildSpec, GithubRepository, MOST_REPOSITORY_BYTES,

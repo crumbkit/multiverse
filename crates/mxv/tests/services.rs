@@ -19,8 +19,6 @@
 mod aws_workspace;
 #[path = "support/build_dir.rs"]
 mod build_dir;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/ports.rs"]
@@ -796,53 +794,6 @@ fn up_serves_dynamodb_from_mxv_aws_and_down_stops_it() {
         std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
         "port {port} still answers after down"
     );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_sandboxed_process_that_needs_a_service_reaches_its_backend() {
-    let Some(server) =
-        aws_directory("a_sandboxed_process_that_needs_a_service_reaches_its_backend")
-    else {
-        return;
-    };
-    let name = "mxvtest-services-sandboxed";
-    let script = "set -e; curl -sSf -o /dev/null -w '%{http_code}' -I \
-        \"$AWS_ENDPOINT_URL_S3/mxv-test-sandboxed\" > out/s3.txt; echo checked; exec sleep 600";
-    let setup = Setup::new(
-        name,
-        &format!(
-            r#"[service.files]
-kind = "s3"
-buckets = ["mxv-test-sandboxed"]
-
-[processes.check]
-argv = ["/bin/sh", "-c", {script}]
-needs = ["files"]
-ready = {{ log = "^checked$", timeout_seconds = 120 }}
-permissions = {{ write = ["out"] }}
-"#,
-            script = toml_string(script)
-        ),
-        Some(&server),
-    );
-    fs::create_dir_all(setup.checkout().join("out")).unwrap();
-
-    let (exit, document) = setup.json(&["up", "-w", name]);
-    assert_eq!(exit, 0, "{document}");
-    let (_, status) = setup.json(&["status", "-w", name, "--long"]);
-    let sandbox = &row(&status, "check")["sandbox"];
-    assert!(
-        sandbox
-            .as_str()
-            .is_some_and(|sandbox| sandbox.starts_with("seatbelt")),
-        "{status}"
-    );
-    let checked = fs::read_to_string(setup.checkout().join("out/s3.txt")).unwrap();
-    assert_eq!(checked, "200");
-
-    let (exit, document) = setup.json(&["down", "-w", name]);
-    assert_eq!(exit, 0, "{document}");
 }
 
 #[test]

@@ -1,6 +1,5 @@
-//! The failures of `mxv grant`, which grants many repositories at one yes, and
-//! the failure of `mxv revoke`. [`lacking`](super::lacking) holds the refusal of
-//! `mxv up` and `mxv restart`.
+//! The failures of `mxv grant`, which grants secret approvals for many
+//! repositories at one yes, and the failure of `mxv revoke`.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -8,11 +7,10 @@ use std::path::PathBuf;
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 use multiverse::in_quotes;
 
-use super::unfinished::{Partly, list_left, parts};
-use super::{PERMISSIONS_NOT_GRANTED, SECRET_NOT_GRANTED};
+use super::SECRET_NOT_GRANTED;
+use super::unfinished::{list_left, parts};
 use crate::caller::grant_allows;
 use crate::failures::{GRANTS_BUSY, MxvFailure, shown};
-use crate::grants::Asked;
 use crate::question::seen;
 
 /// The workspaces that a run of `mxv grant` named, which its recovery runs
@@ -47,8 +45,6 @@ pub(crate) enum GrantFailure {
     NeedsPerson {
         /// The repositories that wait, by name.
         repositories: Vec<String>,
-        /// What they wait for.
-        asked: Asked,
         /// The command that a person runs.
         call: GrantCall,
     },
@@ -56,22 +52,17 @@ pub(crate) enum GrantFailure {
     Declined {
         /// The repositories that the question listed, by name.
         repositories: Vec<String>,
-        /// What the question asked for.
-        asked: Asked,
         /// The command that a person runs.
         call: GrantCall,
     },
-    /// Another grant held the lock of one repository's permission grant or
-    /// secret grant for the whole lock wait, so mxv wrote the grants before it
-    /// and none from it on.
+    /// Another grant held the lock of one repository's secret grant for the
+    /// whole lock wait, so mxv wrote the grants before it and none from it on.
     Busy {
         /// The repositories whose grants mxv wrote.
         granted: Vec<String>,
         /// The repositories that mxv did not grant all that they wait for, the
         /// busy one first.
         left: Vec<String>,
-        /// What was granted of the busy one.
-        first: Partly,
         /// The lock file that another grant held.
         path: PathBuf,
         /// The command that a person runs.
@@ -101,14 +92,9 @@ fn waits(count: usize) -> String {
 impl fmt::Display for GrantFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NeedsPerson {
-                repositories,
-                asked,
-                ..
-            } => write!(
+            Self::NeedsPerson { repositories, .. } => write!(
                 formatter,
-                "only a person at a terminal can grant {}, and {}: {}",
-                asked.words(),
+                "only a person at a terminal can grant secrets, and {}: {}",
                 waits(repositories.len()),
                 joined(repositories)
             ),
@@ -120,11 +106,10 @@ impl fmt::Display for GrantFailure {
             Self::Busy {
                 granted,
                 left,
-                first,
                 path,
                 ..
             } => {
-                let (done, not) = parts(granted, left, *first);
+                let (done, not) = parts(granted, left);
                 write!(
                     formatter,
                     "another grant held the lock {} for the whole wait, so mxv granted {done} and not {not}",
@@ -140,10 +125,7 @@ impl std::error::Error for GrantFailure {}
 impl Failure for GrantFailure {
     fn code(&self) -> Code<'_> {
         match self {
-            Self::NeedsPerson { asked, .. } | Self::Declined { asked, .. } => match asked {
-                Asked::Secrets => SECRET_NOT_GRANTED,
-                Asked::Permissions | Asked::Both => PERMISSIONS_NOT_GRANTED,
-            },
+            Self::NeedsPerson { .. } | Self::Declined { .. } => SECRET_NOT_GRANTED,
             Self::Busy { .. } => GRANTS_BUSY,
         }
     }

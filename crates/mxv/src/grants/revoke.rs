@@ -26,7 +26,7 @@ pub(crate) const REVOKE: Document<Prose<RevokeList>> = Document::new(
     "mxv",
     "revoke",
     1,
-    "Each repository whose grants the run removed, with its workspaces and whether it held a permission grant and a secret grant.",
+    "Each repository whose secret grant the run removed, with its workspaces and whether it held one.",
 );
 
 /// The arguments of `mxv revoke`.
@@ -100,7 +100,7 @@ struct Target {
 impl Target {
     /// Reports whether the repository held a grant.
     const fn holds(&self) -> bool {
-        self.held.permissions || self.held.secrets
+        self.held.secrets
     }
 
     /// Returns what a failure names.
@@ -176,7 +176,6 @@ pub(super) fn revoke_with(
     while let Some(mut target) = rest.next() {
         match runs.revoke(&target.repository) {
             Ok(revoked) => {
-                target.held.permissions |= revoked.permissions;
                 target.held.secrets |= revoked.secrets;
                 finished.push(target.revokee());
                 repositories.push(RevokedRow::of(target));
@@ -234,7 +233,8 @@ fn names_of(targets: &[Target]) -> (Vec<String>, Vec<String>) {
 /// Returns the question that asks a person to revoke the grants of
 /// `targets`, without the `[y/N]` that `confirm` adds.
 fn revoke_question(targets: &[Target]) -> String {
-    let after = "Units that run keep running; the next `mxv up` or `mxv restart` asks again, except for routine access, which needs no yes.";
+    let after =
+        "Units that run keep running; the next `mxv up`, `mxv restart` or `mxv run` asks again.";
     if let [target] = targets {
         let name = in_quotes(target.repository.repository());
         let (of, covers) = if target.repository.is_workspace() {
@@ -307,7 +307,7 @@ struct RevokedRow {
     paths: Vec<String>,
     /// The named workspaces of the repository.
     workspaces: Vec<String>,
-    /// Whether the run removed a permission grant.
+    /// Always false; retained for `mxv/revoke/v1` schema compatibility.
     permissions: bool,
     /// Whether the run removed a secret grant.
     secrets: bool,
@@ -323,7 +323,7 @@ impl RevokedRow {
         Self {
             repository: target.repository.repository().to_owned(),
             paths: paths.map(|path| shown(path)).collect(),
-            permissions: target.held.permissions,
+            permissions: false,
             secrets: target.held.secrets,
             name: called(&target.repository, &|name| in_quotes(name)),
             workspaces: target.workspaces,
@@ -340,17 +340,10 @@ impl fmt::Display for RevokeList {
         let mut lines = Vec::new();
         for row in &self.repositories {
             let name = &row.name;
-            lines.push(match (row.permissions, row.secrets) {
-                (true, true) => {
-                    format!("Revoked the permission grant and the secret grant of {name}.")
-                }
-                (true, false) => {
-                    format!("Revoked the permission grant of {name}, which held no secret grant.")
-                }
-                (false, true) => {
-                    format!("Revoked the secret grant of {name}, which held no permission grant.")
-                }
-                (false, false) => format!("{name} held no grant, so nothing was revoked."),
+            lines.push(if row.secrets {
+                format!("Revoked the secret grant of {name}.")
+            } else {
+                format!("{name} held no grant, so nothing was revoked.")
             });
         }
         write!(formatter, "{}", lines.join("\n"))

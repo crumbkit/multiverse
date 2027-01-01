@@ -23,9 +23,9 @@ use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
 use crate::record::{Checkout, Workspace};
-use crate::runs::{Granting, Runs};
+use crate::runs::Runs;
 use crate::store::{Created, Store};
-use crate::testing::{git, unmade_clone, write};
+use crate::testing::{unmade_clone, write};
 
 /// What a [`Recording`] admission saw.
 #[derive(Default)]
@@ -138,9 +138,6 @@ struct World {
     dir: tempfile::TempDir,
     /// The workspace.
     workspace: Workspace,
-    /// Whether [`World::build`] leaves the units' permissions ungranted,
-    /// as when no person answered.
-    ungranted: bool,
 }
 
 impl World {
@@ -160,11 +157,7 @@ impl World {
         let mut workspace = Workspace::new(name, path, vec![checkout]);
         let store = Store::new(dir.path().join("workspaces"));
         assert_eq!(store.create(&mut workspace).unwrap(), Created::Written);
-        Self {
-            dir,
-            workspace,
-            ungranted: false,
-        }
+        Self { dir, workspace }
     }
 
     fn runs(&self) -> Runs {
@@ -180,16 +173,7 @@ impl World {
     fn build(&mut self, runs: &Runs, manifest: &str, admission: &mut Recording) -> BuildEnded {
         let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
         let store = Store::new(self.dir.path().join("workspaces"));
-        // A person at a terminal grants the units' permissions, as `mxv up`
-        // asks before it takes the lock.
         let lock = runs.lock(&self.workspace.name).unwrap();
-        let id = runs.stable_id(&lock, &store, &self.workspace.name).unwrap();
-        if !self.ungranted
-            && let Granting::Asks(asks) =
-                runs.granting(&id, &self.workspace, &manifest, &[]).unwrap()
-        {
-            runs.grant(&asks[0]).unwrap();
-        }
         let end = runs
             .build(
                 &lock,
@@ -211,7 +195,6 @@ impl World {
             BuildEnd::UnknownProcess(_) | BuildEnd::Unrunnable(_) | BuildEnd::Refused { .. } => {
                 BuildEnded::Refused
             }
-            BuildEnd::NotGranted { .. } => BuildEnded::NotGranted,
         }
     }
 }
@@ -225,7 +208,6 @@ enum BuildEnded {
     TimedOut(String),
     Interrupted(String),
     Refused,
-    NotGranted,
 }
 
 fn process(name: &str, script: &str, more: &str) -> String {
@@ -310,61 +292,6 @@ fn one_build_that_needs_a_place_puts_every_build_of_the_command_under_it() {
         "api=7\nweb=7\n"
     );
     assert_eq!(admission.log.borrow().needs_place, [true]);
-}
-
-#[test]
-fn a_unit_whose_permissions_no_person_granted_runs_no_build_and_asks_for_no_place() {
-    let mut world = World::new();
-    world.ungranted = true;
-    let mut admission = Recording::default();
-    let runs = world.runs();
-    let manifest = process("api", "touch built", "");
-
-    let ended = world.build(&runs, &manifest, &mut admission);
-
-    assert_eq!(ended, BuildEnded::NotGranted);
-    assert!(!world.checkout().join("built").exists());
-    assert!(admission.log.borrow().admitted.is_empty());
-}
-
-#[test]
-fn a_selection_without_build_steps_is_still_checked_against_the_grant() {
-    let mut world = World::new();
-    world.ungranted = true;
-    let mut admission = Recording::default();
-    let runs = world.runs();
-
-    let ended = world.build(
-        &runs,
-        "[processes.api]\nargv = [\"true\"]\n",
-        &mut admission,
-    );
-
-    assert_eq!(ended, BuildEnded::NotGranted);
-}
-
-#[test]
-fn routine_access_is_judged_again_under_the_lock() {
-    let mut world = World::new();
-    world.ungranted = true;
-    let runs = world.runs();
-    let checkout = world.checkout();
-    fs::create_dir_all(&checkout).unwrap();
-    git(&checkout, &["init", "--quiet"]);
-    write(checkout.join(".gitignore"), "target/\n");
-    let manifest = "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"target\"] }\n";
-
-    let first = world.build(&runs, manifest, &mut Recording::default());
-    let grants = world.dir.path().join("phase/grants");
-    let written = grants.exists();
-    // The question before the lock found nothing to ask, and the checkout
-    // changes before the next command holds the lock.
-    write(checkout.join(".gitignore"), "\n");
-    let second = world.build(&runs, manifest, &mut Recording::default());
-
-    assert_eq!(first, BuildEnded::Passed);
-    assert!(!written);
-    assert_eq!(second, BuildEnded::NotGranted);
 }
 
 #[test]
@@ -675,16 +602,20 @@ fn without_stable_id(world: &mut World) -> Store {
 }
 
 #[test]
-fn granting_leaves_the_record_of_a_workspace_without_a_stable_id_unchanged() {
+fn secret_granting_leaves_the_record_of_a_workspace_without_a_stable_id_unchanged() {
     let mut world = World::new();
     let runs = world.runs();
+    write(
+        world.checkout().join("starmap.toml"),
+        "[variables.TOKEN]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://library/shelf/token\" }\n",
+    );
     let manifest = Manifest::parse(UNSANDBOXED, Path::new("mxv.toml")).unwrap();
     let store = without_stable_id(&mut world);
     let record = store.path(&world.workspace.name);
     let before = fs::read(&record).unwrap();
 
-    let granting = runs
-        .granting(
+    let found = runs
+        .secret_granting(
             &WorkspaceId::mint().unwrap(),
             &world.workspace,
             &manifest,
@@ -692,7 +623,7 @@ fn granting_leaves_the_record_of_a_workspace_without_a_stable_id_unchanged() {
         )
         .unwrap();
 
-    assert!(matches!(granting, Granting::Asks(_)));
+    assert_eq!(found.asks.len(), 1);
     assert_eq!(fs::read(&record).unwrap(), before);
     assert_eq!(store.read(&world.workspace.name).unwrap().unwrap().id, None);
 }
@@ -761,24 +692,27 @@ fn grant_locks(dir: &Path) -> Vec<PathBuf> {
 fn a_grant_that_another_grant_holds_the_lock_of_is_grants_busy_with_the_lock_file() {
     let world = World::new();
     let runs = world.runs().with_lock_wait(Duration::from_millis(50));
+    write(
+        world.checkout().join("starmap.toml"),
+        "[variables.TOKEN]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://library/shelf/token\" }\n",
+    );
     let manifest = Manifest::parse(UNSANDBOXED, Path::new("mxv.toml")).unwrap();
-    let Granting::Asks(asks) = runs
-        .granting(
+    let asks = runs
+        .secret_granting(
             &WorkspaceId::mint().unwrap(),
             &world.workspace,
             &manifest,
             &[],
         )
         .unwrap()
-    else {
-        panic!("the unsandboxed unit asks for nothing");
-    };
-    runs.grant(&asks[0]).unwrap();
+        .asks;
+    assert_eq!(asks.len(), 1);
+    runs.grant_secrets(&asks[0]).unwrap();
     let locks = grant_locks(world.dir.path());
     assert_eq!(locks.len(), 1, "{locks:?}");
     let _held = crate::store::lock(&locks[0], Duration::ZERO).unwrap();
 
-    let busy = runs.grant(&asks[0]);
+    let busy = runs.grant_secrets(&asks[0]);
 
     assert!(
         matches!(&busy, Err(Error::GrantsBusy { path }) if path == &locks[0]),

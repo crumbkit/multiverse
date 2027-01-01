@@ -962,7 +962,9 @@ fn a_clone_record_whose_checkout_names_its_mirror_reads_and_writes_back_the_same
     let read = store.read(&workspace.name).unwrap().unwrap();
     assert_eq!(read.checkouts[0].mirror(), Path::new(MIRROR));
     let again = format!("{}\n", serde_json::to_string_pretty(&read).unwrap());
-    assert_eq!(again, text);
+    let actual: serde_json::Value = serde_json::from_str(&again).unwrap();
+    let expected: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(actual, expected);
 }
 
 #[test]

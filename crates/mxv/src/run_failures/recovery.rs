@@ -10,14 +10,13 @@ use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
 use multiverse::phase::StartedBy;
-use multiverse::{MANIFEST_FILE, SecretProblem, ServiceBackend, in_quotes};
+use multiverse::{MANIFEST_FILE, SecretProblem, ServiceBackend};
 
 use super::RunFailure;
-use super::lacking::{Asking, all_of};
 use super::manifest::manifest_steps;
 use super::secrets::secret_recovery;
 use super::unfinished::list_left;
-use super::unrunnable::{start_call, unrunnable_steps};
+use super::unrunnable::unrunnable_steps;
 use crate::failures::steps::{Steps, retry_after};
 use crate::question::seen;
 
@@ -146,15 +145,6 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
         RunFailure::UnknownPort { workspace, .. } => {
             Recovery::Run(Call::new(&["show"]).value("names", workspace)).into()
         }
-        RunFailure::PermissionsNotGranted {
-            workspace,
-            asking,
-            units,
-            restart,
-            now,
-            declined,
-            ..
-        } => not_granted(workspace, asking, (units, *restart, *now), *declined),
         RunFailure::StillNeeded {
             workspace,
             unit,
@@ -295,53 +285,4 @@ fn unstoppable(process: &str, pid: u32, unverified: bool) -> Steps {
         )
     })
     .into()
-}
-
-/// Returns the steps of units that no person granted what they ask for. Only
-/// a person at a terminal can grant, because `up` and `restart` ask there
-/// and no flag or variable approves a grant.
-/// The message lists the permissions unless that person `declined` them, and
-/// then only the question of the command does.
-fn not_granted(
-    workspace: &str,
-    asking: &[Asking],
-    (units, restart, now): (&[String], bool, bool),
-    declined: bool,
-) -> Steps {
-    let repositories = asking.iter().filter(|asking| !asking.workspace).count();
-    let of_workspace = repositories < asking.len();
-    let covers = match repositories {
-        0 => "in that workspace only".to_owned(),
-        count => {
-            let contained = if count == 1 {
-                "that repository"
-            } else {
-                "one of those repositories"
-            };
-            let workspace = if of_workspace {
-                ", and for a workspace in that workspace only"
-            } else {
-                ""
-            };
-            format!("in every workspace that contains {contained}, later ones included{workspace}")
-        }
-    };
-    let verb: &'static [&'static str] = if restart { &["restart"] } else { &["up"] };
-    let call = start_call(verb, workspace, now);
-    let call = units
-        .iter()
-        .fold(call, |call, unit| call.value("processes", unit));
-    Steps::from(Recovery::after(
-        format!(
-            "let a person at a terminal read and answer it, because the command asks that person to grant the units of {} the permissions that {} lists, and to let mxv read each secret that its question names, {covers}, and then starts the units in the workspace {workspace}",
-            all_of(asking, &|asking| in_quotes(&asking.name)),
-            if declined {
-                "its question"
-            } else {
-                "this error"
-            }
-        ),
-        Then::Terminal(call),
-    ))
-    .or(list_left())
 }

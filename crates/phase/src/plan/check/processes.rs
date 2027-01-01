@@ -70,9 +70,6 @@ pub(super) fn check_process(app: &AppPlan, process: &ProcessPlan) -> Result<(), 
     {
         return Err(ProcessProblem::UndeclaredCompared(name.clone()));
     }
-    if let Some(name) = process.compared.iter().find(|name| app.is_secret(name)) {
-        return Err(ProcessProblem::SecretCompared(name.clone()));
-    }
     if process.ready_timeout.is_zero() || process.ready_timeout > MOST_READY_TIMEOUT {
         return Err(ProcessProblem::ReadyTimeoutOutOfRange);
     }

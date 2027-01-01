@@ -85,15 +85,7 @@
 //!   the [`KeeperEnvironment`] that `main` passed it. The specification
 //!   refuses any inherited variable other than `PATH` and `HOME`, and any
 //!   resolved name that is empty, holds `=` or NUL, or is `PATH` or
-//!   `HOME`. A sandboxed app also receives `TMPDIR`, its own temporary
-//!   directory, which replaces any value the environment gave.
-//! - Sandbox: when the specification names one, the program is the
-//!   launcher, `<keeper program> <keeper words> --sandboxed <sandbox> --`
-//!   followed by the app's command. The sandbox holds paths and ports and
-//!   no environment value. The launcher applies it and replaces itself
-//!   with the app, so the app keeps the launcher's pid, environment and
-//!   streams. A launcher that cannot apply the sandbox or start the app
-//!   writes why to the app's log and exits with [`SANDBOX_REFUSED`].
+//!   `HOME`.
 //! - Streams and deadline: standard input is empty. Standard output and
 //!   standard error are the app's log file, opened with `O_APPEND`, which
 //!   the app holds as its own descriptors. The keeper never reads the
@@ -168,7 +160,6 @@ mod args;
 mod environment;
 mod logfile;
 mod recorder;
-mod sandbox;
 mod spawn;
 mod spec;
 mod supervise;
@@ -176,7 +167,6 @@ mod supervise;
 #[cfg(test)]
 mod tests;
 
-pub use crate::sandbox::{SANDBOX_REFUSED, launch};
 pub use args::{BadKeeperArgs, KeeperArgs};
 pub use environment::KeeperEnvironment;
 pub(crate) use spawn::{AppEnd, BeforeGo, Failed, KeeperCommand, Kept, Launch, spawn};

@@ -39,7 +39,6 @@ impl Error {
             | P::NotRunnable { .. }
             | P::UnknownTarget { .. }
             | P::ExecUnstartable { .. }
-            | P::ExecNeedsTerminal { .. }
             | P::Unplanned { .. } => Self::Phase {
                 code: error.code(),
                 message: error.to_string(),

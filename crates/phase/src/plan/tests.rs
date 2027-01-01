@@ -5,8 +5,8 @@ use std::time::Duration;
 use super::probe::{HttpStatus, JsonExpectation, JsonPointer, JsonScalar, Probe, ProbeCheck};
 use super::restart::{Restart, RestartLimits};
 use super::{
-    AppPlan, MOST_READY_TIMEOUT, PermissionProblem, Plan, PlanError, ProcessKind, ProcessPlan,
-    ProcessProblem, RunnerKind, SourceProblem,
+    AppPlan, MOST_READY_TIMEOUT, Plan, PlanError, ProcessKind, ProcessPlan, ProcessProblem,
+    RunnerKind, SourceProblem,
 };
 use crate::source::{BuildSpec, ReleaseSpec, Source, Verification};
 
@@ -57,14 +57,6 @@ fn a_plan_survives_a_trip_through_json() {
     let mut migrate = ProcessPlan::new("migrate".parse().unwrap(), vec!["{program}".into()]);
     migrate.kind = ProcessKind::Oneshot { once: true };
     api.processes.push(migrate);
-    api.permissions
-        .get_or_insert_default()
-        .listen
-        .insert("http".parse().unwrap());
-    api.permissions
-        .get_or_insert_default()
-        .secrets
-        .insert("STRIPE_KEY".into());
     let original = plan(vec![api, host_app("auth")]).unwrap();
 
     let json = serde_json::to_string(&original).unwrap();
@@ -137,23 +129,6 @@ fn a_plan_refuses_a_dependency_on_an_app_it_lacks() {
         Err(PlanError::UnknownDependency {
             app: "api".parse().unwrap(),
             depends: "auth".parse().unwrap(),
-        })
-    );
-}
-
-#[test]
-fn a_plan_refuses_permission_to_listen_on_a_port_the_app_lacks() {
-    let mut api = host_app("api");
-    api.permissions
-        .get_or_insert_default()
-        .listen
-        .insert("admin".parse().unwrap());
-
-    assert_eq!(
-        plan(vec![api]),
-        Err(PlanError::UnknownPort {
-            app: "api".parse().unwrap(),
-            port: "admin".parse().unwrap(),
         })
     );
 }
@@ -613,24 +588,6 @@ fn a_plan_refuses_a_process_that_depends_on_itself() {
 }
 
 #[test]
-fn a_plan_refuses_an_override_of_a_secret() {
-    let mut api = host_app("api");
-    api.permissions
-        .get_or_insert_default()
-        .secrets
-        .insert("STRIPE_KEY".into());
-    api.overrides.insert("STRIPE_KEY".into());
-
-    assert_eq!(
-        plan(vec![api]),
-        Err(PlanError::SecretOverride {
-            app: "api".parse().unwrap(),
-            name: "STRIPE_KEY".into(),
-        })
-    );
-}
-
-#[test]
 fn a_process_waits_up_to_a_minute_to_become_ready_by_default() {
     let server = ProcessPlan::new("server".parse().unwrap(), Vec::new());
 
@@ -830,22 +787,6 @@ fn a_plan_refuses_a_compared_variable_that_the_process_does_not_receive() {
 }
 
 #[test]
-fn a_plan_refuses_a_compared_variable_that_the_permissions_name_as_a_secret() {
-    let mut api = host_app("api");
-    api.processes[0].env.insert("API_TOKEN".into());
-    api.processes[0].compared.insert("API_TOKEN".into());
-    api.permissions = Some(super::Permissions {
-        secrets: ["API_TOKEN".to_owned()].into(),
-        ..super::Permissions::default()
-    });
-
-    assert_eq!(
-        process_problem(api),
-        ProcessProblem::SecretCompared("API_TOKEN".into())
-    );
-}
-
-#[test]
 fn the_compared_names_leave_the_part_hash_and_a_oneshots_completion_unchanged() {
     let mut server = host_app("api");
     server.processes[0].env.insert("PORT".into());
@@ -889,291 +830,6 @@ fn the_plan_digest_covers_the_optional_flag_and_holds_no_value() {
     assert_eq!(optional.digest(), optional.clone().digest());
 }
 
-fn sandboxed(mut app: AppPlan) -> AppPlan {
-    app.permissions
-        .get_or_insert_default()
-        .listen
-        .insert("http".parse().unwrap());
-    app
-}
-
-fn permission_problem(apps: Vec<AppPlan>) -> PermissionProblem {
-    match plan(apps) {
-        Err(PlanError::BadPermissions { problem, .. }) => problem,
-        other => panic!("expected bad permissions, got {other:?}"),
-    }
-}
-
-#[test]
-fn an_app_without_permissions_writes_them_as_null_so_the_plan_hash_records_it_unsandboxed() {
-    let unsandboxed = plan(vec![host_app("api")]).unwrap();
-    let declared = plan(vec![sandboxed(host_app("api"))]).unwrap();
-
-    let json = serde_json::to_value(&unsandboxed).unwrap();
-
-    assert!(json["apps"][0]["permissions"].is_null());
-    assert_ne!(unsandboxed.digest(), declared.digest());
-}
-
-#[test]
-fn a_plan_writes_an_own_server_only_when_the_app_is_one_and_both_digests_cover_it() {
-    let plain = sandboxed(host_app("api"));
-    let mut own = plain.clone();
-    own.own_server = Some(super::OwnServer::new(true));
-
-    assert_ne!(
-        plain.process_digest(&plain.processes[0]),
-        own.process_digest(&own.processes[0])
-    );
-    let (plain, own) = (plan(vec![plain]).unwrap(), plan(vec![own]).unwrap());
-    assert_ne!(plain.digest(), own.digest());
-    let json = serde_json::to_value(&plain).unwrap();
-    assert!(json["apps"][0].get("own_server").is_none(), "{json}");
-    let json = serde_json::to_value(&own).unwrap();
-    assert_eq!(
-        json["apps"][0]["own_server"],
-        serde_json::json!({ "graalvm_signals": true })
-    );
-    assert_eq!(serde_json::from_value::<Plan>(json).unwrap(), own);
-}
-
-#[test]
-fn permissions_which_a_grant_and_a_manifest_state_hold_no_mark_of_an_own_server() {
-    let permissions = serde_json::to_value(super::Permissions::default()).unwrap();
-    serde_json::from_value::<crate::Grant>(permissions.clone()).unwrap();
-    for key in ["own_server", "graalvm_signals"] {
-        let mut marked = permissions.clone();
-        marked[key] = true.into();
-        let error = serde_json::from_value::<super::Permissions>(marked.clone()).unwrap_err();
-        assert!(error.to_string().contains("unknown field"), "{error}");
-        assert!(
-            serde_json::from_value::<crate::Grant>(marked).is_err(),
-            "{key}"
-        );
-    }
-}
-
-#[test]
-fn a_plan_refuses_an_app_that_may_connect_to_an_external_host_until_the_proxy_is_built() {
-    let mut api = sandboxed(host_app("api"));
-    api.permissions
-        .get_or_insert_default()
-        .connect
-        .insert("api.stripe.com".into());
-
-    let problem = permission_problem(vec![api]);
-
-    assert_eq!(
-        problem,
-        PermissionProblem::ExternalHost("api.stripe.com".into())
-    );
-    assert!(problem.to_string().contains("proxy"), "{problem}");
-}
-
-#[test]
-fn a_plan_refuses_an_app_that_may_connect_to_an_app_it_does_not_depend_on() {
-    let mut api = sandboxed(host_app("api"));
-    api.permissions
-        .get_or_insert_default()
-        .connect
-        .insert("auth".into());
-
-    assert_eq!(
-        permission_problem(vec![api, host_app("auth")]),
-        PermissionProblem::NotADependency("auth".parse().unwrap())
-    );
-}
-
-#[test]
-fn a_plan_accepts_an_app_that_may_connect_to_an_app_it_depends_on() {
-    let mut api = sandboxed(host_app("api"));
-    api.depends.push("auth".parse().unwrap());
-    api.permissions
-        .get_or_insert_default()
-        .connect
-        .insert("auth".into());
-
-    assert!(plan(vec![api, host_app("auth")]).is_ok());
-}
-
-#[test]
-fn a_plan_refuses_a_sandboxed_process_that_listens_on_a_port_its_app_may_not_listen_on() {
-    let mut api = host_app("api");
-    api.permissions = Some(super::Permissions::default());
-
-    assert_eq!(
-        permission_problem(vec![api]),
-        PermissionProblem::ListenNotGranted {
-            process: "server".parse().unwrap(),
-            port: "http".parse().unwrap(),
-        }
-    );
-}
-
-#[test]
-fn a_plan_refuses_a_write_path_that_leaves_the_checkout() {
-    for path in ["../other", "", "$HOME/x", "target/../../x", "/srv/../etc"] {
-        let mut api = sandboxed(host_app("api"));
-        api.permissions
-            .get_or_insert_default()
-            .write
-            .insert(path.into());
-
-        assert_eq!(
-            permission_problem(vec![api]),
-            PermissionProblem::BadWrite(path.into()),
-            "{path}"
-        );
-    }
-}
-
-#[test]
-fn a_plan_accepts_the_state_directory_and_relative_and_absolute_paths_inside_the_checkout_as_writes()
- {
-    let mut api = sandboxed(host_app("api"));
-    api.permissions.get_or_insert_default().write =
-        ["$STATE", "/workspaces/reading-list/api/cache", "target"]
-            .into_iter()
-            .map(String::from)
-            .collect();
-
-    assert!(plan(vec![api]).is_ok());
-}
-
-#[test]
-fn a_plan_refuses_an_absolute_write_path_outside_the_checkout() {
-    for path in [
-        "/srv/cache",
-        "/workspaces/reading-list/web",
-        "/workspaces/reading-list/api-other",
-    ] {
-        let mut api = sandboxed(host_app("api"));
-        api.permissions.get_or_insert_default().write = [path.to_owned()].into();
-
-        assert_eq!(
-            permission_problem(vec![api]),
-            PermissionProblem::WriteOutsideCheckout(path.to_owned()),
-            "{path}"
-        );
-    }
-}
-
-#[test]
-fn a_plan_refuses_a_write_path_inside_another_write_path() {
-    let mut api = sandboxed(host_app("api"));
-    api.permissions.get_or_insert_default().write = ["target", "target/debug"]
-        .into_iter()
-        .map(String::from)
-        .collect();
-
-    assert_eq!(
-        permission_problem(vec![api]),
-        PermissionProblem::NestedWrite {
-            outer: "target".to_owned(),
-            inner: "target/debug".to_owned(),
-        }
-    );
-}
-
-#[test]
-fn a_plan_refuses_an_absolute_write_path_inside_the_checkouts_write_path() {
-    let mut api = sandboxed(host_app("api"));
-    let crate::source::Source::Checkout { dir, .. } = &api.source else {
-        panic!("a host app runs from its checkout");
-    };
-    let inner = dir.join("target/debug").display().to_string();
-    api.permissions.get_or_insert_default().write = ["target".to_owned(), inner.clone()].into();
-
-    assert_eq!(
-        permission_problem(vec![api]),
-        PermissionProblem::NestedWrite {
-            outer: "target".to_owned(),
-            inner,
-        }
-    );
-}
-
-#[test]
-fn a_plan_refuses_two_apps_that_may_write_overlapping_paths() {
-    // Both apps run from one checkout.
-    let mut api = sandboxed(host_app("api"));
-    api.permissions.get_or_insert_default().write = ["target".to_owned()].into();
-    let mut web = sandboxed(host_app("web"));
-    web.permissions.get_or_insert_default().write = ["target/web".to_owned()].into();
-
-    assert_eq!(
-        plan(vec![api, web]).unwrap_err(),
-        PlanError::BadPermissions {
-            app: "api".parse().unwrap(),
-            problem: PermissionProblem::SharedWrite {
-                path: "target".to_owned(),
-                other: "web".parse().unwrap(),
-            },
-        }
-    );
-}
-
-#[test]
-fn a_plan_accepts_two_apps_of_one_checkout_that_both_write_the_same_path() {
-    // Neither app may write the checkout that holds `target`, and the
-    // sandbox refuses `target` when a symbolic link leads it elsewhere.
-    let mut api = sandboxed(host_app("api"));
-    api.permissions.get_or_insert_default().write = ["target".to_owned()].into();
-    let mut web = sandboxed(host_app("web"));
-    web.permissions.get_or_insert_default().write = ["target".to_owned()].into();
-
-    assert!(plan(vec![api, web]).is_ok());
-}
-
-#[test]
-fn a_plan_refuses_two_apps_whose_writes_nest_through_a_symbolic_link() {
-    let root = tempfile::tempdir().unwrap();
-    let real = root.path().join("api");
-    std::fs::create_dir_all(real.join("target")).unwrap();
-    let link = root.path().join("web");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    let with_checkout = |name: &str, dir: &std::path::Path, write: &str| {
-        let mut app = sandboxed(host_app(name));
-        if let Source::Checkout { dir: checkout, .. } = &mut app.source {
-            *checkout = dir.to_path_buf();
-        }
-        app.permissions.get_or_insert_default().write = [write.to_owned()].into();
-        app
-    };
-
-    assert_eq!(
-        plan(vec![
-            with_checkout("api", &real, "target"),
-            with_checkout("web", &link, "target/web")
-        ])
-        .unwrap_err(),
-        PlanError::BadPermissions {
-            app: "api".parse().unwrap(),
-            problem: PermissionProblem::SharedWrite {
-                path: "target".to_owned(),
-                other: "web".parse().unwrap(),
-            },
-        }
-    );
-}
-
-#[test]
-fn a_plan_accepts_an_absolute_write_path_spelled_through_the_real_path_of_a_linked_checkout() {
-    let root = tempfile::tempdir().unwrap();
-    let real = root.path().join("api");
-    std::fs::create_dir_all(real.join("cache")).unwrap();
-    let link = root.path().join("api-link");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    let mut api = sandboxed(host_app("api"));
-    if let Source::Checkout { dir, .. } = &mut api.source {
-        *dir = link.clone();
-    }
-    let entry = real.canonicalize().unwrap().join("cache");
-    api.permissions.get_or_insert_default().write = [entry.display().to_string()].into();
-
-    assert!(plan(vec![api]).is_ok());
-}
-
 #[test]
 fn a_process_digest_changes_with_its_command_and_not_with_another_process() {
     let mut api = host_app("api");
@@ -1189,10 +845,6 @@ fn a_process_digest_changes_with_its_command_and_not_with_another_process() {
     let mut changed = api.clone();
     changed.processes[1].run.push("--seed".into());
     assert_ne!(changed.process_digest(&changed.processes[1]), before);
-
-    let mut sandboxed = api;
-    sandboxed.permissions = Some(super::Permissions::default());
-    assert_ne!(sandboxed.process_digest(&sandboxed.processes[1]), before);
 }
 
 #[test]
@@ -1248,11 +900,11 @@ const PROCESS_WITHOUT_EXPECTATIONS: &str = r#"{"name":"server","kind":"long-runn
 
 /// The process digest that phase keeps for that process.
 const PROCESS_DIGEST_WITHOUT_EXPECTATIONS: &str =
-    "2fb2d60dcc460825cbc7443d3bc61fbc8e16eba54d659fe2329cf2b12693e572";
+    "cbfed35a215ddfbcc3066bfaeb44de33b5881dc3bb5b3dfd37aa38b04420ed4d";
 
 /// The plan digest that phase keeps for `plan(vec![host_app("api")])`.
 const PLAN_DIGEST_WITHOUT_EXPECTATIONS: &str =
-    "6286cb48449ad4766d2367744f2d14610f77a275c509a4d7125b4dcda41c6d67";
+    "8567000e56a1187b55b807c888c6410ae684f7f6399c13a48fcbb79ddf998634";
 
 fn hex(digest: [u8; 32]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()

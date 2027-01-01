@@ -361,12 +361,6 @@ fn no_value_that_fails_its_check_reaches_needs_up_status_or_show() {
                 "FAKEDIR74",
             ),
             Case::new(
-                "permissions write path",
-                &process("permissions = { write = [\"/u:FAKEPASS80@h/x\"] }\n"),
-                "write path",
-                "FAKEPASS80",
-            ),
-            Case::new(
                 "disposable glob",
                 &format!("disposable = [\"/op:/FAKEGLOB81/**\"]\n{}", single("")),
                 "disposable glob",

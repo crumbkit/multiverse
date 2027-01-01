@@ -4,7 +4,6 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use phase::keeper::SANDBOX_REFUSED;
 use phase::{
     Cancel, ChildStatus, ExecFinished, ExecIo, ExecOutcome, ExecRequest, PhaseError, VariableName,
     WorkspaceId,
@@ -77,11 +76,6 @@ impl Builds<'_> {
                 reason: "mxv could not start the thread that copies the build's output".to_owned(),
             }));
         };
-        let sandboxed = self
-            .runs
-            .phase
-            .exec_sandboxed(&self.built.plan, &app, &process)
-            .unwrap_or(false);
         let request = ExecRequest::new(
             app,
             process,
@@ -108,7 +102,7 @@ impl Builds<'_> {
         }
         output.finish();
         match ended {
-            Ok(finished) => Ok(self.ended(&finished, sandboxed)),
+            Ok(finished) => Ok(self.ended(&finished)),
             Err(PhaseError::ExecUnstartable { reason, .. }) => {
                 Ok(Some(BuildStop::Unstartable { reason }))
             }
@@ -117,23 +111,14 @@ impl Builds<'_> {
     }
 
     /// Returns why the build that ended as `finished` did not pass, or
-    /// `None` when it passed. `sandboxed` says whether it ran under the
-    /// sandbox, whose launcher exits with [`SANDBOX_REFUSED`] when it cannot
-    /// start the build.
-    fn ended(&self, finished: &ExecFinished, sandboxed: bool) -> Option<BuildStop> {
+    /// `None` when it passed.
+    fn ended(&self, finished: &ExecFinished) -> Option<BuildStop> {
         match (finished.outcome(), finished.status()) {
             (ExecOutcome::TimedOut, _) => Some(BuildStop::TimedOut {
                 waited: self.started.elapsed(),
             }),
             (ExecOutcome::Cancelled, _) => Some(BuildStop::Interrupted),
             (_, ChildStatus::Code(0)) => self.stopped(),
-            (_, ChildStatus::Code(code)) if sandboxed && code == i32::from(SANDBOX_REFUSED) => {
-                Some(BuildStop::Unstartable {
-                    reason: format!(
-                        "the sandbox's launcher exited with {SANDBOX_REFUSED}, so it could not apply the sandbox or start the program, and the build's output says why"
-                    ),
-                })
-            }
             (_, ChildStatus::Code(code)) => Some(BuildStop::Failed {
                 code: Some(code),
                 signal: None,

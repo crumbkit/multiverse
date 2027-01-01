@@ -28,11 +28,7 @@ use rows::Rows;
 /// Returns the units that `up` starts in `workspace` when the command line
 /// names `named`: `named` itself, or, when it is empty and `mxv reclaim`
 /// marked the workspace, the marked units that `manifest` still declares.
-/// An empty result means every unit of the manifest. When another
-/// `mxv up` starts the last marked units between the question and the
-/// lock, the selection under the lock becomes every unit, and the build
-/// refuses with `mxv::permissions::not_granted`; nothing starts, and
-/// running the command again asks again.
+/// An empty result means every unit of the manifest.
 pub(super) fn selection(
     workspace: &Workspace,
     manifest: &Manifest,

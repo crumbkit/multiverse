@@ -1,90 +1,67 @@
-//! The exact words of a question, a refusal and a revoke that name several
-//! repositories, one of them, or a workspace itself. Every reference is made up.
+//! The exact words of a question and a revoke that name several repositories,
+//! one of them, or a workspace itself. Every reference is made up.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crumbkit::Failure as _;
 use multiverse::WorkspaceName;
 
 use super::Selected;
 use super::revoke::revoke_with;
-use super::secret_tests::{SANDBOXED, URL};
-use super::tests::Place;
+use super::secret_tests::{URL, spec};
+use super::tests::{API, Place};
 use crate::processes::tests::up_answers;
 use crate::question::ending::Screen;
 use crate::testing::write;
-
-/// The unit `api`, which runs outside the sandbox.
-const OUTSIDE: &str = "[processes.api]\nargv = [\"true\"]\n";
-
-/// The unit `api`, which runs in the sandbox, and the unit `web`, which has one
-/// routine permission.
-const ROUTINE: &str = "[processes.api]\nargv = [\"true\"]\npermissions = {}\n\n[processes.web]\nargv = [\"true\"]\nstarmap = \"none.toml\"\npermissions = {}\n";
 
 /// The unit `tunnel` of a workspace manifest, which runs in no checkout.
 const TUNNEL: &str = "[processes.tunnel]\nargv = [\"true\"]\n";
 
 /// The last line of each question about a revoke.
-const AFTER: &str = "Units that run keep running; the next `mxv up` or `mxv restart` asks again, except for routine access, which needs no yes.";
+const AFTER: &str =
+    "Units that run keep running; the next `mxv up`, `mxv restart` or `mxv run` asks again.";
 
-/// Returns the workspace `cart` of `billing`, whose unit runs outside the
-/// sandbox, and `shop`, whose unit reads a secret, with `own` as its manifest.
+/// Returns the workspace `cart` of `billing` and `shop`, each reading a
+/// secret, with `own` as its workspace manifest (and workspace `starmap.toml`
+/// when `own` is set).
 fn cart(own: Option<&str>) -> Place {
     let place = Place::new();
     place.workspace_of(
         "cart",
-        &[("billing", "billing", OUTSIDE), ("shop", "shop", ROUTINE)],
+        &[("billing", "billing", API), ("shop", "shop", API)],
     );
+    place.secrets("cart", "billing", &[("BILLING_KEY", URL, true)]);
     place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
-    write(place.file("cart", "billing", "starmap.toml"), "");
-    write(place.file("cart", "shop", "none.toml"), "");
     if let Some(own) = own {
         write(place.dir.path().join("mxv/cart/mxv.toml"), own);
+        write(
+            place.dir.path().join("mxv/cart/starmap.toml"),
+            spec(&[("TUNNEL_KEY", URL, true)]),
+        );
     }
     place
 }
 
-/// Returns the question that `mxv up` asks in `name`, and the message and the
-/// next step of the failure when a person says no.
-fn up(place: &Place, name: &str) -> (String, String, String) {
+/// Returns the question that `mxv up` asks in `name` when a person says no.
+fn up(place: &Place, name: &str) -> String {
     let store = place.store();
     let workspace = store.read(&name.parse().unwrap()).unwrap().unwrap();
     let (question, failure) = up_answers(place.runs(), store, workspace, false);
-    let failure = failure.unwrap();
-    let step = format!("{:?}", failure.failure().recovery());
-    (question, failure.failure().to_string(), step)
-}
-
-/// Returns the message of `mxv up` in `name` without a person, the text of its
-/// step, and its fields.
-fn refused(place: &Place, name: &str) -> (String, String, String) {
-    let store = place.store();
-    let workspace = store.read(&name.parse().unwrap()).unwrap().unwrap();
-    let failure = crate::processes::tests::up_refused(place.runs(), store, workspace);
-    let step = format!("{:?}", failure.recovery());
-    (failure.to_string(), step, format!("{:?}", failure.fields()))
+    assert!(failure.is_none());
+    question
 }
 
 #[test]
 fn a_question_about_several_repositories_names_each_on_its_own() {
     let place = cart(None);
 
-    let (question, no, step) = up(&place, "cart");
+    let question = up(&place, "cart");
 
     assert_eq!(
         question,
         format!(
-            "2 repositories ask for access that leaves their workspaces:\n\n  \"billing\", for cart\n    api would run outside the sandbox, with everything your account can reach\n  \"shop\", for cart\n    api reads DATABASE_URL from \"{URL}\" in 1password\n\n1 routine permission inside the workspaces needs no yes.\nA yes covers every workspace that contains one of these repositories, later\nones too.\nType d for details.\nGrant all of this?"
+            "2 repositories ask to read secrets:\n\n  \"billing\", for cart\n    api reads BILLING_KEY from \"{URL}\" in 1password\n  \"shop\", for cart\n    api reads DATABASE_URL from \"{URL}\" in 1password\n\nA yes covers every workspace that contains one of these repositories, later\nones too.\nType d for details.\nGrant all of this?"
         )
-    );
-    assert_eq!(
-        no,
-        "the answer was not yes, so mxv granted nothing to the repositories \"billing\" (\"/nowhere/billing\") and \"shop\" (\"/nowhere/shop\") and started, stopped and ran nothing"
-    );
-    assert!(
-        step.contains("in every workspace that contains one of those repositories, later ones included, and then starts"),
-        "{step}"
     );
 }
 
@@ -93,23 +70,17 @@ fn a_question_names_only_the_repository_that_is_new() {
     let place = cart(None);
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
-    place.workspace_of(
-        "find",
-        &[("shop", "shop", SANDBOXED), ("search", "search", OUTSIDE)],
-    );
+    place.workspace_of("find", &[("shop", "shop", API), ("search", "search", API)]);
     place.secrets("find", "shop", &[("DATABASE_URL", URL, true)]);
-    place.rewrite("find", "shop", ROUTINE);
-    write(place.file("find", "shop", "none.toml"), "");
+    place.secrets("find", "search", &[("SEARCH_KEY", URL, true)]);
 
-    let (question, no, _) = up(&place, "find");
+    let question = up(&place, "find");
 
     assert_eq!(
         question,
-        "\"search\" asks for access that leaves its workspace:\n\n  api would run outside the sandbox, with everything your account can reach\n\nA yes covers every workspace that contains \"search\", later ones too.\nType d for details.\nGrant this?"
-    );
-    assert_eq!(
-        no,
-        "the answer was not yes, so mxv granted nothing to the repository \"search\" (\"/nowhere/search\") and started, stopped and ran nothing"
+        format!(
+            "\"search\" asks to read secrets:\n\n  api reads SEARCH_KEY from \"{URL}\" in 1password\n\nA yes covers every workspace that contains \"search\", later ones too.\nType d for details.\nGrant this?"
+        )
     );
 }
 
@@ -119,49 +90,50 @@ fn a_question_about_the_workspace_itself_says_that_a_yes_covers_it_alone() {
     let checkouts = [("billing", "billing", ""), ("shop", "shop", "")];
     place.workspace_of("cart", &checkouts);
     write(place.dir.path().join("mxv/cart/mxv.toml"), TUNNEL);
+    write(
+        place.dir.path().join("mxv/cart/starmap.toml"),
+        spec(&[("TUNNEL_KEY", URL, true)]),
+    );
 
-    let (question, _, _) = up(&place, "cart");
-    let (message, step, _) = refused(&place, "cart");
+    let question = up(&place, "cart");
     let list = place.listed().to_string();
 
     assert_eq!(
         question,
-        "The workspace \"cart\" asks for access that leaves it:\n\n  tunnel would run outside the sandbox, with everything your account can reach\n\nA yes covers this workspace only. Type d for details.\nGrant this?"
+        format!(
+            "The workspace \"cart\" asks to read secrets:\n\n  tunnel reads TUNNEL_KEY from \"{URL}\" in 1password\n\nA yes covers this workspace only. Type d for details.\nGrant this?"
+        )
     );
-    assert_eq!(
-        message,
-        "the workspace \"cart\" asks for access that only a person can grant, so mxv started, stopped and ran nothing: tunnel would run outside the sandbox, with everything your account can reach"
-    );
-    assert!(step.contains("in that workspace only, and then"), "{step}");
     assert!(
-        list.contains("\n  the workspace \"cart\"\n    tunnel would "),
+        list.contains("\n  the workspace \"cart\"\n    tunnel reads TUNNEL_KEY "),
         "{list}"
     );
 }
 
 #[test]
 fn a_question_about_repositories_and_the_workspace_says_what_a_yes_covers_for_each() {
-    let place = cart(Some(TUNNEL));
-    let (code, _) = place.grant_all(true, "y\n");
-    assert_eq!(code, None);
-    place.rewrite("cart", "shop", "");
-    place.workspace_of(
-        "find",
-        &[("search", "search", OUTSIDE), ("shop", "shop", "")],
-    );
+    let place = Place::new();
+    place.workspace_of("find", &[("search", "search", API), ("shop", "shop", "")]);
+    place.secrets("find", "search", &[("SEARCH_KEY", URL, true)]);
     write(place.dir.path().join("mxv/find/mxv.toml"), TUNNEL);
+    write(
+        place.dir.path().join("mxv/find/starmap.toml"),
+        spec(&[("TUNNEL_KEY", URL, true)]),
+    );
 
-    let (question, _, _) = up(&place, "find");
-    let details = place.listed().showing(super::list::RoutineAs::Details);
+    let question = up(&place, "find");
+    let details = place.listed().verbose(true);
 
     assert_eq!(
         question,
-        "1 repository and 1 workspace ask for access that leaves their workspaces:\n\n  \"search\", for find\n    api would run outside the sandbox, with everything your account can reach\n  the workspace \"find\"\n    tunnel would run outside the sandbox, with everything your account can reach\n\nA yes covers every workspace that contains one of these repositories, later\nones too.\nFor a workspace, it covers that workspace only. Type d for details.\nGrant all of this?"
+        format!(
+            "1 repository and 1 workspace ask to read secrets:\n\n  \"search\", for find\n    api reads SEARCH_KEY from \"{URL}\" in 1password\n  the workspace \"find\"\n    tunnel reads TUNNEL_KEY from \"{URL}\" in 1password\n\nA yes covers every workspace that contains one of these repositories, later\nones too.\nFor a workspace, it covers that workspace only. Type d for details.\nGrant all of this?"
+        )
     );
     let details = details.to_string();
     assert!(
         details.contains(
-            "Workspace \"find\", for what belongs to no repository\n\nNeeds your yes:\n  tunnel, "
+            "Workspace \"find\", for what belongs to no repository\n\nNeeds your yes:\n  tunnel:\n"
         ),
         "{details}"
     );
@@ -172,58 +144,18 @@ fn a_question_about_repositories_and_the_workspace_says_what_a_yes_covers_for_ea
 }
 
 #[test]
-fn a_refusal_names_each_repository_and_whose_each_thing_is() {
-    let place = cart(None);
-
-    let (message, step, fields) = refused(&place, "cart");
-
-    assert_eq!(
-        message,
-        format!(
-            "the repositories \"billing\" (\"/nowhere/billing\") and \"shop\" (\"/nowhere/shop\") ask for access that only a person can grant, so mxv started, stopped and ran nothing: for \"billing\", api would run outside the sandbox, with everything your account can reach; for \"shop\", api reads DATABASE_URL from \"{URL}\" in 1password"
-        )
-    );
-    assert!(
-        step.contains(
-            "grant the units of the repositories \\\"billing\\\" and \\\"shop\\\" the permissions"
-        ),
-        "{step}"
-    );
-    for text in [
-        "billing+shop",
-        "for \\\"billing\\\", api, nothing granted before, asks to run outside",
-        "for \\\"shop\\\", api reads DATABASE_URL from ",
-    ] {
-        assert!(fields.contains(text), "{text}: {fields}");
-    }
-
-    let place = Place::new();
-    place.workspace("cart", "shop", OUTSIDE);
-    let (message, step, _) = refused(&place, "cart");
-    assert_eq!(
-        message,
-        "the repository \"shop\" (\"/nowhere/shop\") asks for access that only a person can grant, so mxv started, stopped and ran nothing: api would run outside the sandbox, with everything your account can reach"
-    );
-    assert!(
-        step.contains(
-            "in every workspace that contains that repository, later ones included, and then"
-        ),
-        "{step}"
-    );
-}
-
-#[test]
 fn a_hostile_folder_name_stands_escaped_in_each_form() {
     let place = Place::new();
     let hostile = "sh\u{1b}[2J\u{202e}op\"";
     place.workspace_of(
         "cart",
-        &[("billing", "billing", OUTSIDE), ("shop", hostile, OUTSIDE)],
+        &[("billing", "billing", API), ("shop", hostile, API)],
     );
+    place.secrets("cart", "billing", &[("BILLING_KEY", URL, true)]);
+    place.secrets("cart", "shop", &[("SHOP_KEY", URL, true)]);
     let escaped = "\"sh\\u{1b}[2J\\u{202e}op\\\"\"";
 
-    let (question, no, _) = up(&place, "cart");
-    let (message, _, _) = refused(&place, "cart");
+    let question = up(&place, "cart");
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
     let (revoke, result) = revoked(&place, &["cart"]);
@@ -233,14 +165,10 @@ fn a_hostile_folder_name_stands_escaped_in_each_form() {
         "{question}"
     );
     assert!(
-        message.contains(&format!("for {escaped}, api would run")),
-        "{message}"
-    );
-    assert!(
         revoke.contains(&format!("\n  {escaped}, for cart\n")),
         "{revoke}"
     );
-    for text in [&question, &no, &message, &revoke, &result] {
+    for text in [&question, &revoke, &result] {
         assert!(text.contains(escaped), "{text}");
         assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text}");
     }
@@ -273,12 +201,12 @@ fn a_revoke_says_that_it_covers_every_workspace_of_each_repository() {
     );
     assert_eq!(
         result,
-        "Revoked the permission grant of \"billing\", which held no secret grant.\nRevoked the permission grant and the secret grant of \"shop\"."
+        "Revoked the secret grant of \"billing\".\nRevoked the secret grant of \"shop\"."
     );
 
     let place = Place::new();
-    place.workspace("cart", "shop", OUTSIDE);
-    place.workspace("find", "shop", OUTSIDE);
+    place.secret_workspace("cart", "shop");
+    place.secret_workspace("find", "shop");
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
     let (question, result) = revoked(&place, &["cart"]);
@@ -288,10 +216,7 @@ fn a_revoke_says_that_it_covers_every_workspace_of_each_repository() {
             "Revoke what a person granted the repository \"shop\" (\"/nowhere/shop\")?\nThis covers every workspace that contains it, not only cart. {AFTER}\nRevoke it?"
         )
     );
-    assert_eq!(
-        result,
-        "Revoked the permission grant of \"shop\", which held no secret grant."
-    );
+    assert_eq!(result, "Revoked the secret grant of \"shop\".");
     assert!(!place.covered("find"));
 }
 
@@ -310,9 +235,7 @@ fn a_revoke_names_the_workspace_itself_only_when_it_holds_a_grant() {
         )
     );
     assert!(
-        result.ends_with(
-            "\nRevoked the permission grant of the workspace \"cart\", which held no secret grant."
-        ),
+        result.ends_with("\nRevoked the secret grant of the workspace \"cart\"."),
         "{result}"
     );
     let (question, result) = revoked(&place, &["cart"]);
@@ -333,12 +256,12 @@ fn revoke_fails(place: &Place, names: &[&str]) -> (String, String) {
 #[test]
 fn a_revoke_beside_a_file_that_cannot_be_opened_goes_on_and_counts_no_repository_as_revoked() {
     let place = Place::new();
-    place.workspace("cart", "billing", OUTSIDE);
-    place.workspace("find", "shop", OUTSIDE);
+    place.secret_workspace("cart", "billing");
+    place.secret_workspace("find", "shop");
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
     // It may be a file of an earlier version that names both.
-    let unopened = place.dir.path().join("phase/grants/x.json");
+    let unopened = place.dir.path().join("phase/grants/x.secrets.json");
     std::fs::create_dir(&unopened).unwrap();
 
     let (message, step) = revoke_fails(&place, &["cart", "find"]);
@@ -370,7 +293,7 @@ fn a_revoke_beside_a_file_that_cannot_be_opened_goes_on_and_counts_no_repository
 fn block_lock(place: &Place, repository: &str) -> std::path::PathBuf {
     let mut files = place.grant_files();
     files.retain(|path| path.to_string_lossy().contains(&format!("/{repository}-")));
-    let lock = files.remove(0).with_extension("lock");
+    let lock = files.remove(0).with_extension("json.lock");
     std::fs::remove_file(&lock).unwrap();
     std::fs::create_dir(&lock).unwrap();
     lock
@@ -379,8 +302,8 @@ fn block_lock(place: &Place, repository: &str) -> std::path::PathBuf {
 #[test]
 fn a_revoke_names_the_repository_that_it_finished_beside_one_whose_file_it_cannot_remove() {
     let place = Place::new();
-    place.workspace("cart", "billing", OUTSIDE);
-    place.workspace("find", "shop", OUTSIDE);
+    place.secret_workspace("cart", "billing");
+    place.secret_workspace("find", "shop");
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
     let lock = block_lock(&place, "billing");
@@ -400,8 +323,8 @@ fn a_revoke_names_the_repository_that_it_finished_beside_one_whose_file_it_canno
 #[test]
 fn a_revoke_names_the_file_of_each_repository_that_failed() {
     let place = Place::new();
-    place.workspace("cart", "billing", OUTSIDE);
-    place.workspace("find", "shop", OUTSIDE);
+    place.secret_workspace("cart", "billing");
+    place.secret_workspace("find", "shop");
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
     let locks = [block_lock(&place, "billing"), block_lock(&place, "shop")];
@@ -416,12 +339,12 @@ fn a_revoke_names_the_file_of_each_repository_that_failed() {
 #[test]
 fn a_revoke_names_each_file_that_cannot_be_opened_once() {
     let place = Place::new();
-    place.workspace("cart", "billing", OUTSIDE);
-    place.workspace("find", "shop", OUTSIDE);
+    place.secret_workspace("cart", "billing");
+    place.secret_workspace("find", "shop");
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
-    let unopened =
-        ["x.json", "y.json"].map(|name| place.dir.path().join("phase/grants").join(name));
+    let unopened = ["x.secrets.json", "y.secrets.json"]
+        .map(|name| place.dir.path().join("phase/grants").join(name));
     for path in &unopened {
         std::fs::create_dir(path).unwrap();
     }
@@ -452,15 +375,19 @@ fn granted(place: &Place) -> String {
 }
 
 #[test]
-fn after_a_yes_mxv_says_that_it_does_not_ask_about_this_access_again() {
-    let after = "mxv does not ask about this access again.";
+fn after_a_yes_mxv_says_that_it_does_not_ask_about_these_secrets_again() {
+    let after = "mxv does not ask about these secrets again.";
     let one = Place::new();
-    one.workspace("cart", "shop", OUTSIDE);
+    one.secret_workspace("cart", "shop");
     assert_eq!(granted(&one), format!("Granted 1 repository. {after}"));
 
     let own = Place::new();
     own.workspace_of("cart", &[("billing", "billing", ""), ("shop", "shop", "")]);
     write(own.dir.path().join("mxv/cart/mxv.toml"), TUNNEL);
+    write(
+        own.dir.path().join("mxv/cart/starmap.toml"),
+        spec(&[("TUNNEL_KEY", URL, true)]),
+    );
     assert_eq!(granted(&own), format!("Granted 1 workspace. {after}"));
 
     let several = cart(Some(TUNNEL));
@@ -474,18 +401,18 @@ fn after_a_yes_mxv_says_that_it_does_not_ask_about_this_access_again() {
 fn a_secret_file_that_cannot_be_read_stops_only_the_secrets_of_its_repository() {
     let place = Place::new();
     let secret = [("DATABASE_URL", URL, true)];
-    place.workspace("find", "shop", SANDBOXED);
+    place.workspace("find", "shop", API);
     place.secrets("find", "shop", &secret);
     let (code, _) = place.grant_all(true, "y\n");
     assert_eq!(code, None);
     let damaged = place.secret_files().remove(0);
     write(&damaged, "{");
-    let checkouts = ["billing", "shop"].map(|name| (name, name, SANDBOXED));
+    let checkouts = ["billing", "shop"].map(|name| (name, name, API));
     place.workspace_of("cart", &checkouts);
     place.secrets("cart", "billing", &secret);
     place.secrets("cart", "shop", &secret);
 
-    let (question, _, _) = up(&place, "cart");
+    let question = up(&place, "cart");
     let list = place.listed().to_string();
 
     let reads = format!("api reads DATABASE_URL from \"{URL}\" in 1password");
@@ -536,9 +463,7 @@ fn a_busy_second_repository_is_named_as_left_by_up_and_by_mxv_grant() {
 
     let message = failure.unwrap().failure().to_string();
     assert!(
-        message.ends_with(
-            "; mxv granted \"billing\", the permissions of \"shop\" and did not finish granting the secrets of \"shop\""
-        ),
+        message.ends_with("; mxv granted \"billing\" and did not finish granting \"shop\""),
         "{message}"
     );
     drop(held);
@@ -555,7 +480,7 @@ fn a_busy_second_repository_is_named_as_left_by_up_and_by_mxv_grant() {
     );
     let message = busy.err().unwrap().failure().to_string();
     assert!(
-        message.ends_with("so mxv granted \"billing\", the permissions of \"shop\" and not the secrets of \"shop\""),
+        message.ends_with("so mxv granted \"billing\" and not \"shop\""),
         "{message}"
     );
     drop(held);

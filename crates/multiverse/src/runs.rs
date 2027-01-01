@@ -42,10 +42,9 @@ mod up_outcome;
 pub(crate) use phased::{AI_AGENT, Forgotten};
 
 pub use phased::{
-    Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, BuildEnd,
-    BuildStop, BuildsPassed, CommandEnd, Exec, ExecEnd, ExecTarget, GrantRepository, Granting,
-    LogOutput, MiseListing, MiseTaskName, Outside, PermissionAsk, Place, PreparedTask, Routine,
-    SecretAsk, SecretAsks, Starting, TaskEnd, TaskServices, TaskStart, Unapproved, WriteReason,
+    Admission, AgentMarker, Asked, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed, CommandEnd,
+    Exec, ExecEnd, ExecTarget, GrantRepository, LogOutput, MiseListing, MiseTaskName, Place,
+    PreparedTask, SecretAsk, SecretAsks, Starting, TaskEnd, TaskServices, TaskStart, Unapproved,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.
@@ -302,18 +301,8 @@ impl Runs {
         self
     }
 
-    /// Returns these run files with `protected` as the paths that phase's
-    /// sandboxed apps may never read or write, such as mxv's state
-    /// directory and its mirrors.
-    #[must_use]
-    pub fn with_protected(mut self, protected: Vec<PathBuf>) -> Self {
-        self.phase = self.phase.with_protected(protected);
-        self
-    }
-
     /// Returns the phase that these run files use. It is public only so
-    /// that a test can start a plan that mxv's manifest cannot write yet,
-    /// such as an app whose permissions name secrets.
+    /// that a test can inspect phase's state directly.
     #[doc(hidden)]
     #[must_use]
     pub const fn phase(&self) -> &Phase {

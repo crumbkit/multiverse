@@ -11,12 +11,6 @@
     reason = "the tests write and read the files that a person and mxv write"
 )]
 
-#[path = "support/grants.rs"]
-#[expect(
-    dead_code,
-    reason = "the tests grant every workspace through grant_all, never through before"
-)]
-mod grants;
 #[path = "support/git.rs"]
 #[expect(
     dead_code,
@@ -446,39 +440,6 @@ fn add_starts_on_a_branch_and_its_refusals_name_the_workspace() {
     assert_eq!(added["branch"], "triage");
     assert_eq!(added["checkouts"][1]["branch"], "login");
     assert_eq!(added["checkouts"][1]["commit"], tip.as_str());
-}
-
-const IDLE: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\n";
-
-/// A grant names repositories and folders, and never a branch. So a
-/// workspace on another branch asks nothing new for the same permissions,
-/// and asks when the branch's units need more.
-#[test]
-fn a_grant_covers_a_workspace_on_another_branch_until_that_branch_asks_for_more() {
-    let setup = Setup::new();
-    setup.push("api", "main", IDLE);
-    setup.push("api", "same", &format!("{IDLE}# The same permissions.\n"));
-    setup.push(
-        "api",
-        "more",
-        &format!("{IDLE}[processes.extra]\nargv = [\"sleep\", \"60\"]\n"),
-    );
-    setup.done(&["new", "granted", "--repo", "api"]);
-    grants::grant_all(&setup.root().join("state/mxv"));
-    for (name, branch) in [("same-work", "same"), ("more-work", "more")] {
-        setup.done(&["new", name, "--repo", "api", "--branch", branch]);
-    }
-    let waiting = setup.done(&["grant", "--list"]).to_string();
-    assert!(waiting.contains("more-work"), "{waiting}");
-    assert!(waiting.contains("extra"), "{waiting}");
-    assert!(!waiting.contains("same-work"), "{waiting}");
-    let (exit, refused) = setup.json(&["up", "-w", "more-work"]);
-    assert_eq!(exit, 1, "{refused}");
-    assert_eq!(refused["code"], "mxv::permissions::not_granted");
-    let started = setup.json(&["up", "-w", "same-work"]);
-    let stopped = setup.json(&["down", "-w", "same-work"]);
-    assert_eq!(started.0, 0, "{}", started.1);
-    assert_eq!(stopped.0, 0, "{}", stopped.1);
 }
 
 /// The sweep before `mxv new` runs with a start as without one: a dry run

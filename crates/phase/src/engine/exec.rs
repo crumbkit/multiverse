@@ -47,25 +47,20 @@ use crate::error::{NotRunnable, PhaseError};
 use crate::name::{AppName, ProcessName, VariableName};
 use crate::plan::{AppPlan, Plan, ProcessPlan};
 use crate::record::store::RunStore;
-use crate::sandbox::{launcher_command, sandboxed_environment};
 use crate::source::Source;
 
 mod child;
 mod finished;
 mod output;
 mod request;
-mod sandbox;
 #[cfg(test)]
 mod tests;
 
 pub use self::child::exec_runs_in_own_group;
-use self::child::reaches_terminal;
 pub(crate) use self::child::{Session, Stop, run};
 use self::finished::never_started;
 pub use self::finished::{ExecFinished, ExecOutcome};
 pub use self::request::{ExecIo, ExecOutput, ExecRequest};
-pub(crate) use self::sandbox::sandboxed;
-use self::sandbox::{is_sandboxed, sandbox};
 
 /// Runs `request` in its process's context, as the module docs say, and
 /// returns how the command ended. When `cancel` is set before the command
@@ -92,12 +87,6 @@ pub(crate) fn exec(
     if request.run.is_empty() {
         return Err(unstartable(app, process, "the command is empty".to_owned()));
     }
-    if is_sandboxed(app) && reaches_terminal(&request.io) {
-        return Err(PhaseError::ExecNeedsTerminal {
-            app: app.name.clone(),
-            process: process.name.clone(),
-        });
-    }
     // The lock is taken and released at once, so `exec` runs after an
     // operation in progress and blocks none while its command runs.
     let locked = RunStore::new(settings.state_dir).lock_unless(
@@ -116,8 +105,7 @@ pub(crate) fn exec(
         kill_wait: settings.kill_wait,
         deadline: request.deadline,
     };
-    let (mut command, session) =
-        host_command(settings, plan, app, process, &request.run, env, deadline)?;
+    let (mut command, session) = host_command(settings, app, process, &request.run, env, deadline)?;
     add_variables(&mut command, &request.variables);
     run(command, session, request.io, &stop).map_err(failed)
 }
@@ -195,7 +183,6 @@ fn unstartable(app: &AppPlan, process: &ProcessPlan, reason: String) -> PhaseErr
 /// cannot be passed on or the sandbox cannot be built.
 pub(crate) fn host_command(
     settings: &Settings<'_>,
-    plan: &Plan,
     app: &AppPlan,
     process: &ProcessPlan,
     run: &[String],
@@ -221,53 +208,19 @@ pub(crate) fn host_command(
             }
         })?;
     check_resolved(&environment.names()).map_err(|reason| unstartable(app, process, reason))?;
-    let sandbox = match settings.keeper {
-        Some(keeper) => sandbox(settings, plan, app, process, run, keeper)?,
-        // Without a keeper program there is no launcher, so an app that
-        // needs the sandbox cannot run, and phase refuses it rather than
-        // run it unsandboxed.
-        None if is_sandboxed(app) => {
-            return Err(unstartable(
-                app,
-                process,
-                "the program that links phase gave no keeper program, which launches the sandbox"
-                    .to_owned(),
-            ));
-        }
-        None => None,
-    };
-    let mut command = match &sandbox {
-        Some(spec) => launcher_command(spec, run).map_err(|reason| {
-            unstartable(
-                app,
-                process,
-                format!("the sandbox cannot be passed to the launcher: {reason}"),
-            )
-        })?,
-        None => {
-            let (program, arguments) = run
-                .split_first()
-                .ok_or_else(|| unstartable(app, process, "the command is empty".to_owned()))?;
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "crates/phase/src/engine/exec.rs builds the command of Phase::exec, which run starts (PROC-1)"
-            )]
-            let mut command = Command::new(program);
-            command.args(arguments);
-            command
-        }
-    };
+    let (program, arguments) = run
+        .split_first()
+        .ok_or_else(|| unstartable(app, process, "the command is empty".to_owned()))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/phase/src/engine/exec.rs builds the command of Phase::exec, which run starts (PROC-1)"
+    )]
+    let mut command = Command::new(program);
+    command.args(arguments);
     command
         .current_dir(process_dir(app, process))
         .env_clear()
         .envs(settings.inherited);
     environment.apply(&mut command);
-    let session = match &sandbox {
-        Some(spec) => {
-            sandboxed_environment(&mut command, &spec.tmp);
-            Session::Own
-        }
-        None => Session::Caller,
-    };
-    Ok((command, session))
+    Ok((command, Session::Caller))
 }

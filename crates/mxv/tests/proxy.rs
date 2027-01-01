@@ -12,8 +12,6 @@
     reason = "the tests read the real clock and the files and directories that they and the code under test write"
 )]
 
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/listen.rs"]
 mod listen;
 #[path = "support/git.rs"]
@@ -150,7 +148,6 @@ impl Setup {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        grants::before(&self.root().join("state/mxv"), args);
         self.with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")).args(args))
     }
 

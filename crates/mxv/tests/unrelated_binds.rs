@@ -17,8 +17,6 @@
 mod build_dir;
 #[path = "support/fake_rustack.rs"]
 mod fake_rustack;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/ports.rs"]
@@ -135,7 +133,6 @@ impl Setup {
     /// Runs `mxv <args>`.
     fn mxv(&self, args: &[&str]) -> Output {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(&root)
@@ -368,7 +365,7 @@ fn each_refused_process_has_a_line_in_order_that_holds_no_value_of_its_file() {
 
 #[test]
 fn a_process_that_depends_on_the_one_left_out_refuses_nothing_and_has_no_line() {
-    let worker = "\n[processes.worker]\nargv = [\"sleep\", \"60\"]\ndepends_on = [\"server\"]\npermissions = { connect = [\"server\"] }\n";
+    let worker = "\n[processes.worker]\nargv = [\"sleep\", \"60\"]\ndepends_on = [\"server\"]\n";
     let setup = Setup::new(&format!("{APP}{worker}"), BOUND);
     assert_ran(&setup.exec(), "ran\n", SERVER_LEFT_OUT);
     assert_ran(&setup.run("check"), "checked\n", SERVER_LEFT_OUT);

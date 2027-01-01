@@ -17,7 +17,6 @@
 //! OpenSSH 8.4. An older ssh ignores it and may still wait, until the
 //! fetch deadline ends git.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -89,28 +88,6 @@ pub(super) fn git_command(dir: &Path) -> Command {
     for name in REPOSITORY_VARIABLES {
         command.env_remove(name);
     }
-    command
-}
-
-/// The variables that keep git away from the person's and the machine's config
-/// files, from writing to the repository, from fetching an object that a partial
-/// clone lacks, which would run the program that the repository's config names
-/// for its remote, and from reading a replacement in place of an object.
-const SEALED: [(&str, &str); 6] = [
-    ("GIT_CONFIG_NOSYSTEM", "1"),
-    ("GIT_CONFIG_SYSTEM", "/dev/null"),
-    ("GIT_CONFIG_GLOBAL", "/dev/null"),
-    ("GIT_OPTIONAL_LOCKS", "0"),
-    ("GIT_NO_LAZY_FETCH", "1"),
-    ("GIT_NO_REPLACE_OBJECTS", "1"),
-];
-
-/// Returns the command `git -C <dir>` whose environment holds `env`, [`QUIET`]
-/// and [`SEALED`] and nothing else, so no `GIT_` variable of the caller, such as
-/// `GIT_DIR` or `GIT_CONFIG_COUNT`, reaches git.
-pub(super) fn sealed_command(dir: &Path, env: &BTreeMap<String, String>) -> Command {
-    let mut command = git_command(dir);
-    command.env_clear().envs(env).envs(QUIET).envs(SEALED);
     command
 }
 

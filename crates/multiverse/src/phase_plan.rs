@@ -69,7 +69,6 @@ mod left_out;
 mod names;
 mod native;
 mod origins;
-mod permissions;
 pub(crate) mod provided;
 mod refused;
 pub(crate) mod secrets;
@@ -93,7 +92,6 @@ pub(crate) use left_out::LeftOut;
 use left_out::processes;
 pub(crate) use native::{LookedUp, Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
-pub(crate) use permissions::permissions;
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
 pub(crate) use services::service_app_names;
 use services::service_apps;
@@ -271,6 +269,7 @@ fn assemble(
         values.insert(plan.name.clone(), vars);
         apps.push(plan);
     }
+    let mut refused_binds = Vec::new();
     for app in inputs.manifest.units_in_order() {
         let name = app.to_string();
         let Some(process) = inputs.manifest.processes.get(&app) else {
@@ -280,6 +279,13 @@ fn assemble(
             Err(why) if extra.is_some() && why.kind.is_of_a_starmap_file() => {
                 notes.insert(name, vec![processes::note(&app)]);
                 left.push(app);
+                continue;
+            }
+            Err(Unrunnable {
+                kind: UnrunnableKind::ProvidedUnknown(binds),
+                ..
+            }) => {
+                refused_binds.extend(binds.iter().cloned());
                 continue;
             }
             host => host?,
@@ -292,6 +298,9 @@ fn assemble(
         hidden.extend(host.hidden);
         apps.push(host.plan);
         values.insert(app, host.vars);
+    }
+    if let Some(error) = provided::refusal(refused_binds) {
+        return Err(error);
     }
     processes::forget(&left, &mut apps, &mut dependencies);
     // The checks run before phase or any build sees the plan, so a plan

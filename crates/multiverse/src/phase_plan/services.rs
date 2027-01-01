@@ -156,17 +156,6 @@ pub(crate) fn service_app_names(manifest: &Manifest) -> Result<Vec<AppName>, Unr
         .collect()
 }
 
-/// Returns the backend apps of the services that `process` needs, which a
-/// sandboxed process may connect to. phase's sandbox lets an app connect
-/// only to the ports of the apps in its permissions' `connect` set, so
-/// mxv adds these for a process whose `needs` names the services.
-pub(super) fn service_connects(manifest: &Manifest, process: &Process) -> Vec<String> {
-    crate::service::backends(manifest.needed(process).map(|(_, service)| service))
-        .into_iter()
-        .map(|backend| backend.app().to_owned())
-        .collect()
-}
-
 /// Returns the inputs of `process` that come from the services it needs:
 /// the database index of each redis service, so that `up` restarts the
 /// process with its new URL when a service added, removed or renamed

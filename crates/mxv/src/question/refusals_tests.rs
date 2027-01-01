@@ -33,15 +33,13 @@ use crate::failures::committed::{ListedFolder, NoTable};
 use crate::failures::start::StartFailure;
 use crate::failures::start::tests::{given_new, named};
 use crate::failures::{MxvFailure, Unpushed};
-use crate::grants::Asked;
 use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::NeedsFailure;
 use crate::preflight::ApprovalsBusy;
 use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{
-    Asking, GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, Revokee, RunFailure,
-    Unfinished,
+    GrantCall, GrantFailure, RevokeFailure, Revokee, RunFailure, Unfinished,
 };
 use crate::source::SourceFailure;
 
@@ -167,7 +165,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         structs {
             Unreachable { origin, consumer, need, reason = told(), address_unknown = false, given = given(&["--needed"]) }
             SharedFolder { folder, first, second, repo = Some(unusual()), given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
-            Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, secrets: true } }
+            Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()] }
             StartFailure { index = 0, origin = none(), reason = named(UNUSUAL), given = given_new(&["--repo", UNUSUAL]) }
             NoTable { origin, commit = made("0123"), empty = false, given = given_listed(&[UNUSUAL], &[]) }
             ListedFolder { refused = MxvFailure::BadFolder { folder: unusual(), reason: told() }, index = 0, given = given_listed(&[UNUSUAL], &[]) }
@@ -209,7 +207,6 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
             Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned(), mise_task = None, now = false }
-            PermissionsNotGranted { workspace: WorkspaceName, asking = vec![Asking { name: unusual(), paths: vec![unusual()], workspace: false }, Asking { name: unusual(), paths: Vec::new(), workspace: true }], lacking = Box::new(Lacking { lines: vec![told()], asks: vec![told()], secrets: vec![told()] }), declined = false, units = vec![checked::<AppName>()], restart = false, now = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
             ; Manifest { error, workspace } ; Secret { workspace, failure }
         }
@@ -234,9 +231,9 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
         }
         GrantFailure {
-            NeedsPerson { repositories = vec![unusual()], asked = Asked::Both, call = GrantCall::All }
-            Declined { repositories = vec![unusual()], asked = Asked::Secrets, call = GrantCall::All }
-            Busy { granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, secrets: true }, path, call = GrantCall::All }
+            NeedsPerson { repositories = vec![unusual()], call = GrantCall::All }
+            Declined { repositories = vec![unusual()], call = GrantCall::All }
+            Busy { granted = vec![unusual()], left = vec![unusual()], path, call = GrantCall::All }
         }
         NeededFolder {
             Checkout { repository, repo = Some(unusual()), folder, given = given(&["--needed"]) }
@@ -259,7 +256,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             NotRunning { workspace: WorkspaceName, process }
             Unstartable { workspace: WorkspaceName, process, reason = told() }
             UnstartableInWorkspace { workspace: WorkspaceName, reason = told() }
-            SandboxedTerminal { workspace: WorkspaceName, process: AppName } JsonRefused {}
+            JsonRefused {}
         }
         ProxyFailure {
             TrustNeedsPerson { 0 = &["proxy", "trust"] } CheckFailed { failing = 1, total = 2 }

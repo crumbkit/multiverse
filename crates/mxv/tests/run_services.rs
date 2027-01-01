@@ -21,8 +21,6 @@ mod build_dir;
 mod fake_postgres;
 #[path = "support/fake_rustack.rs"]
 mod fake_rustack;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/ports.rs"]
@@ -179,7 +177,6 @@ impl Setup {
 
     /// Returns the command `mxv <args>`.
     fn mxv(&self, args: &[&str]) -> Command {
-        grants::before(&self.root().join("state/mxv"), args);
         let mut command = self.prepared(env!("CARGO_BIN_EXE_mxv"));
         command.args(args);
         command
@@ -517,7 +514,7 @@ fn the_end_of_a_task_without_a_terminal_stops_no_service_and_names_none() {
 
 #[test]
 fn a_run_starts_services_with_no_grant_and_leaves_a_running_process_running() {
-    let worker = "[processes.worker]\nargv = [\"sleep\", \"600\"]\npermissions = {}\n";
+    let worker = "[processes.worker]\nargv = [\"sleep\", \"600\"]\n";
     let setup = Setup::new(&format!("{STORE}{worker}{}", check(ASK_STORE, "\"store\"")));
 
     let ungranted = setup.run();

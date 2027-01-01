@@ -4,19 +4,19 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use multiverse::{AskedSecret, GrantRepository};
+use multiverse::AskedSecret;
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::entries::Entries;
 use super::skipped::{Skipped, left_out};
-use super::waiting::{Known, Waiting};
+use super::waiting::Waiting;
 use super::waits::Waits;
 use super::{Selected, counts, details, named_apart, workspaces_noun};
 use crate::failures::shown;
 
 /// What `mxv grant` printed: the repositories that wait, or that it
-/// granted, the routine access that needs no yes, and the workspaces it left out.
+/// granted, and the workspaces it left out.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct GrantList {
     /// Whether the run wrote the grant of every listed repository. It is
@@ -28,22 +28,21 @@ pub(crate) struct GrantList {
     /// Each workspace left out, with why, such as a manifest that cannot
     /// be read, and each task and each repository's secrets left out alone.
     skipped: Vec<Skipped>,
-    /// Each repository whose units have routine access, which needs no person's
-    /// yes, once, in name order. A repository can stand here and in
-    /// `repositories`.
+    /// Always empty; retained for `mxv/grant-list/v1` schema compatibility.
     pub(super) routine: Vec<RoutineRow>,
-    /// The details of each repository of the two lists, for `--verbose`.
+    /// The details of each repository, for `--verbose`.
     #[serde(skip)]
     details: Vec<String>,
-    /// How much of the routine access the text prints.
+    /// Whether the text prints every detail, for `--verbose`.
     #[serde(skip)]
-    routine_as: RoutineAs,
+    verbose: bool,
     /// The command that grants the listed repositories.
     #[serde(skip)]
     command: String,
 }
 
-/// The routine access of the units of one repository.
+/// Retained for `mxv/grant-list/v1` schema compatibility; `routine` is always
+/// empty.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(super) struct RoutineRow {
     /// The repository's name, such as its folder.
@@ -56,43 +55,13 @@ pub(super) struct RoutineRow {
     units: Vec<RoutineUnit>,
 }
 
-/// The routine access of one unit.
+/// Retained for `mxv/grant-list/v1` schema compatibility.
 #[derive(Debug, Serialize, JsonSchema)]
 struct RoutineUnit {
     /// The unit.
     unit: String,
-    /// Each permission in plain words, such as `connect to db`.
+    /// Each permission in plain words.
     permissions: Vec<String>,
-}
-
-impl RoutineRow {
-    /// Returns the row of `known`.
-    fn of(known: &Known) -> Self {
-        let paths = known.repository.paths().iter();
-        let units = known.routine.units();
-        Self {
-            repository: known.repository.repository().to_owned(),
-            paths: paths.map(|path| shown(path)).collect(),
-            workspaces: known.workspaces.clone(),
-            units: units
-                .map(|(unit, permissions)| RoutineUnit {
-                    unit: unit.to_owned(),
-                    permissions,
-                })
-                .collect(),
-        }
-    }
-}
-
-/// How much of the routine access the text of a [`GrantList`] prints.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RoutineAs {
-    /// Nothing, for a run without `--list`, which has no `--verbose`.
-    Nothing,
-    /// The number of permissions.
-    Count,
-    /// Every detail of each repository, for `--verbose`.
-    Details,
 }
 
 /// One repository that waits for a grant, or that the run granted.
@@ -104,8 +73,7 @@ pub(super) struct RepositoryRow {
     paths: Vec<String>,
     /// The workspaces of the repository that wait on it.
     workspaces: Vec<String>,
-    /// One sentence for each unit that asks for more permissions, in plain
-    /// words. It is empty for a repository that waits only for secrets.
+    /// Always empty; retained for `mxv/grant-list/v1` schema compatibility.
     asks: Vec<String>,
     /// Each secret that a unit or a task reads and no person approved.
     secrets: Vec<SecretRow>,
@@ -148,14 +116,14 @@ pub(super) struct SecretRow {
     file: String,
     /// Whether the unit does not start, or the task does not run, without it.
     required: bool,
-    /// Whether any unit that the approval covers is known to run outside the
-    /// sandbox, such as one of another workspace. Every task does.
+    /// Always true; mxv no longer sandboxes host processes, and this field is
+    /// retained for `mxv/grant-list/v1` schema compatibility.
     outside_sandbox: bool,
 }
 
 impl SecretRow {
-    /// Returns the row of `asked`, whose unit or task runs `outside_sandbox`.
-    fn of(asked: &AskedSecret, outside_sandbox: bool) -> Self {
+    /// Returns the row of `asked`.
+    fn of(asked: &AskedSecret) -> Self {
         Self {
             unit: asked.consumer.unit().map(str::to_owned),
             task: asked.consumer.task().map(|task| task.name().to_string()),
@@ -168,7 +136,7 @@ impl SecretRow {
             reference: asked.reference.clone(),
             file: shown(&asked.file),
             required: asked.required,
-            outside_sandbox,
+            outside_sandbox: true,
         }
     }
 }
@@ -185,11 +153,16 @@ impl GrantList {
                 named_apart(waits.grants(), all)
             })
             .collect();
+        let detail_blocks: Vec<String> = waiting
+            .repositories
+            .iter()
+            .map(|waits| details::block(waits.grants(), &waits.workspaces, waits))
+            .collect();
         Self {
             granted,
-            details: every_detail(&waiting),
-            routine_as: RoutineAs::Count,
-            routine: waiting.routine.iter().map(RoutineRow::of).collect(),
+            details: detail_blocks,
+            verbose: false,
+            routine: Vec::new(),
             repositories: waiting
                 .repositories
                 .into_iter()
@@ -202,11 +175,8 @@ impl GrantList {
                         .iter()
                         .map(|path| shown(path))
                         .collect(),
-                    asks: waits.sentences(),
-                    secrets: {
-                        let row = |asked| SecretRow::of(asked, waits.reads_outside(asked));
-                        waits.secrets().map(row).collect()
-                    },
+                    asks: Vec::new(),
+                    secrets: waits.secrets().map(SecretRow::of).collect(),
                     of_workspace: waits.is_workspace(),
                     workspaces: waits.workspaces,
                     head,
@@ -218,10 +188,9 @@ impl GrantList {
         }
     }
 
-    /// Returns this list, whose text prints the routine access as `routine_as`
-    /// says.
-    pub(super) const fn showing(mut self, routine_as: RoutineAs) -> Self {
-        self.routine_as = routine_as;
+    /// Returns this list, whose text prints every detail when `verbose`.
+    pub(super) const fn verbose(mut self, verbose: bool) -> Self {
+        self.verbose = verbose;
         self
     }
 
@@ -230,21 +199,10 @@ impl GrantList {
         counts(self.repositories.iter().map(|row| row.of_workspace))
     }
 
-    /// Reports whether the text prints every detail.
-    fn is_verbose(&self) -> bool {
-        self.routine_as == RoutineAs::Details
-    }
-
-    /// Returns the number of routine permissions.
-    fn routine_count(&self) -> usize {
-        let units = self.routine.iter().flat_map(|row| &row.units);
-        units.map(|unit| unit.permissions.len()).sum()
-    }
-
     /// Writes the repositories that wait and what for, or every detail of each
     /// repository.
     fn fmt_repositories(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.is_verbose() {
+        if self.verbose {
             return writeln!(formatter, "{}", self.details.join("\n\n"));
         }
         for row in &self.repositories {
@@ -265,57 +223,6 @@ impl GrantList {
         }
         Ok(())
     }
-
-    /// Writes what follows a list for which nothing waits: every detail of each
-    /// repository, or the number of the routine permissions.
-    fn fmt_routine(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.is_verbose() && !self.details.is_empty() {
-            return write!(formatter, "\n\n{}", self.details.join("\n\n"));
-        }
-        match self.routine_words() {
-            Some(words) => write!(formatter, "\n{words}"),
-            None => Ok(()),
-        }
-    }
-
-    /// Returns the sentence with the number of routine permissions, or `None`
-    /// when there are none or the text leaves them out.
-    fn routine_words(&self) -> Option<String> {
-        match self.routine_count() {
-            _ if self.routine_as == RoutineAs::Nothing => None,
-            0 => None,
-            1 => Some("1 routine permission needs no yes; add --verbose to list it.".to_owned()),
-            count => Some(format!(
-                "{count} routine permissions need no yes; add --verbose to list them."
-            )),
-        }
-    }
-}
-
-/// Returns the details of each repository of `waiting` that waits or has routine
-/// access, in name order.
-fn every_detail(waiting: &Waiting) -> Vec<String> {
-    let waits = waiting.repositories.iter();
-    let mut blocks: Vec<(&GrantRepository, String)> = waits
-        .map(|waits| {
-            let repository = waits.grants();
-            let routine = waits.routine();
-            let block = details::block(repository, &waits.workspaces, Some(waits), routine);
-            (repository, block)
-        })
-        .collect();
-    for known in &waiting.routine {
-        let repository = &known.repository;
-        if !blocks
-            .iter()
-            .any(|(listed, _)| listed.same_grant(repository))
-        {
-            let block = details::block(repository, &known.workspaces, None, &known.routine);
-            blocks.push((repository, block));
-        }
-    }
-    blocks.sort_by(|(left, _), (right, _)| left.order().cmp(&right.order()));
-    blocks.into_iter().map(|(_, block)| block).collect()
 }
 
 /// Prints the repositories that wait, or what the run granted.
@@ -329,27 +236,23 @@ impl fmt::Display for GrantList {
             (_, 0) if self.skipped.is_empty() => {
                 write!(
                     formatter,
-                    "No repository waits for a person's grant of permissions or secrets."
-                )?;
-                self.fmt_routine(formatter)
+                    "No repository waits for a person's grant of secrets."
+                )
             }
             // What mxv could not check may wait.
-            (_, 0) => {
-                write!(
-                    formatter,
-                    "No repository waits among the {} that mxv could check. It left out {}, which the lines above name.",
-                    if left_out(&self.skipped).0 == 0 {
-                        "tasks and units"
-                    } else {
-                        "workspaces"
-                    },
-                    left_out(&self.skipped).1
-                )?;
-                self.fmt_routine(formatter)
-            }
+            (_, 0) => write!(
+                formatter,
+                "No repository waits among the {} that mxv could check. It left out {}, which the lines above name.",
+                if left_out(&self.skipped).0 == 0 {
+                    "tasks and units"
+                } else {
+                    "workspaces"
+                },
+                left_out(&self.skipped).1
+            ),
             (true, _) => write!(
                 formatter,
-                "Granted {}. mxv does not ask about this access again.",
+                "Granted {}. mxv does not ask about these secrets again.",
                 self.counted()
             ),
             (false, count) => {
@@ -364,9 +267,6 @@ impl fmt::Display for GrantList {
                     "{waiting} {verb} for a person's grant ({workspaces} {spaces}):\n"
                 )?;
                 self.fmt_repositories(formatter)?;
-                if let (false, Some(words)) = (self.is_verbose(), self.routine_words()) {
-                    write!(formatter, "\n{words}")?;
-                }
                 write!(
                     formatter,
                     "\nA person grants these at a terminal with: {}",

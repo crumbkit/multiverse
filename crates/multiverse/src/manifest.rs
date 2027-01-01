@@ -134,7 +134,6 @@ mod not_parsed;
 mod order;
 mod other_units;
 mod parse;
-mod permissions;
 mod process;
 pub(crate) mod raw;
 mod read;
@@ -167,8 +166,7 @@ pub use selection::Selected;
 pub(crate) use starmap_file::starmap_file_found;
 pub use task_name::TaskName;
 pub(crate) use top_level::{reserved_message, reserved_prefix};
-pub(crate) use unit::STATE;
-pub use unit::{Permissions, Process, Ready, ReadyCheck};
+pub use unit::{Process, Ready, ReadyCheck};
 #[cfg(test)]
 mod tests;
 

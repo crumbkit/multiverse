@@ -13,7 +13,7 @@ use crate::phase_plan::{
 use crate::testing::write;
 
 /// A process `server`, which reads `server.toml`, and two units that start
-/// after it: a sandboxed process that also connects to `store`, and `proxy`.
+/// after it: `worker`, which also depends on `store`, and `proxy`.
 const APP: &str = r#"
 ports = ["http", "db"]
 
@@ -30,7 +30,6 @@ starmap = "server.toml"
 [processes.worker]
 argv = ["worker"]
 depends_on = ["server", "store"]
-permissions = { connect = ["server", "store"] }
 
 [processes.proxy]
 argv = ["proxy"]
@@ -125,8 +124,6 @@ fn the_plan_of_a_task_leaves_out_only_the_process_whose_bind_is_refused() {
     };
     let worker = app("worker");
     assert_eq!(worker.depends, ["store".parse().unwrap()]);
-    let connect = &worker.permissions.as_ref().unwrap().connect;
-    assert_eq!(connect.iter().collect::<Vec<_>>(), ["store"]);
     assert!(app("proxy").depends.is_empty());
 }
 

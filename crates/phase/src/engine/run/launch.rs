@@ -87,11 +87,6 @@ impl Op<'_, '_> {
             Ok(spec) => spec,
             Err(step) => return Ok(Err(step)),
         };
-        let spec = match self.sandbox(app, process, command) {
-            Ok(Some(sandbox)) => spec.sandboxed(sandbox),
-            Ok(None) => spec,
-            Err(error) => return Ok(Err(unstartable(error.to_string()))),
-        };
         let lines = match engine.host.follow_log(&log, length(&log)) {
             Ok(lines) => lines,
             Err(error) => return Ok(Err(Step::Errored(error))),

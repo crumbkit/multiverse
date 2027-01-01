@@ -56,22 +56,16 @@ pub(crate) enum Kind {
     /// terminal signals it directly, and only a `SIGTERM` to mxv cancels
     /// it.
     Task,
-    /// An unsandboxed command of `mxv exec` with a terminal, which shares
+    /// A command of `mxv exec` with a terminal, which shares
     /// mxv's process group, and which only a `SIGTERM` to mxv cancels, as
     /// for a task.
     Command,
-    /// A task of `mxv run`, or an unsandboxed command of `mxv exec`,
+    /// A task of `mxv run`, or a command of `mxv exec`,
     /// without a terminal and with no controlling terminal, which phase
     /// runs in a process group of its own. No signal to mxv's process group
     /// reaches it, so every signal of [`TAKEN`] cancels it.
     Grouped,
-    /// A command of `mxv exec` that runs under a sandbox in a session of
-    /// its own, which the terminal's signals do not reach, so every signal
-    /// of [`TAKEN`] cancels it.
-    SandboxedCommand,
-    /// A read or follow of a log by `mxv logs`. phase runs a container's
-    /// `docker logs` in a process group of its own, which the terminal's
-    /// signals do not reach, so every signal of [`TAKEN`] cancels it.
+    /// A read or follow of a log by `mxv logs`.
     Follow,
 }
 
@@ -79,7 +73,7 @@ pub(crate) enum Kind {
 /// cancels that work.
 pub(crate) const fn cancels(kind: Kind, signal: i32) -> bool {
     match kind {
-        Kind::Build | Kind::Grouped | Kind::SandboxedCommand | Kind::Follow => {
+        Kind::Build | Kind::Grouped | Kind::Follow => {
             signal == SIGINT || signal == SIGHUP || signal == SIGQUIT || signal == SIGTERM
         }
         Kind::Task | Kind::Command => signal == SIGTERM,
@@ -93,12 +87,9 @@ impl Kind {
     pub(crate) const fn in_own_group(self, own_group: bool) -> Self {
         match self {
             Self::Task | Self::Command if own_group => Self::Grouped,
-            other @ (Self::Build
-            | Self::Task
-            | Self::Command
-            | Self::Grouped
-            | Self::SandboxedCommand
-            | Self::Follow) => other,
+            other @ (Self::Build | Self::Task | Self::Command | Self::Grouped | Self::Follow) => {
+                other
+            }
         }
     }
 }
@@ -346,7 +337,7 @@ impl Cancelling {
         let ends = match closed.kind {
             Kind::Build => None,
             Kind::Follow => closed.cancelled_by,
-            Kind::Task | Kind::Command | Kind::Grouped | Kind::SandboxedCommand => {
+            Kind::Task | Kind::Command | Kind::Grouped => {
                 closed.cancelled_by.filter(|signal| *signal == SIGTERM)
             }
         };

@@ -14,7 +14,6 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
-use crate::grants;
 use crate::support::{GIT_ENV, PATH, repository};
 use crate::test_ports::PortBlock;
 
@@ -126,7 +125,6 @@ impl Setup {
     /// of the workspace may receive.
     pub(crate) fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(&root)

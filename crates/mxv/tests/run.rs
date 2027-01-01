@@ -18,8 +18,6 @@
 
 #[path = "support/fake_rustack.rs"]
 mod fake_rustack;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/git.rs"]
 mod support;
 
@@ -96,7 +94,6 @@ impl Setup {
 
     fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(&root)
@@ -124,7 +121,6 @@ impl Setup {
     /// no controlling terminal whatever terminal the test runs under.
     fn run_in_session(&self, args: &[&str]) -> (i32, String, String) {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         let output = Command::new(SETSID_PROGRAM)
             .args(SETSID_WORDS)
             .args(args)
@@ -552,7 +548,6 @@ impl Started {
             checkout,
             Path::new(SETSID_PROGRAM),
             &words,
-            args,
             Path::new(MISSING_SOCKET),
         );
         started.wait_for("the script never started", || {
@@ -565,11 +560,10 @@ impl Started {
     /// `socket`, and does not wait for the script.
     fn spawn(setup: &Setup, checkout: PathBuf, args: &[&str], socket: &Path) -> Self {
         let mxv = Path::new(env!("CARGO_BIN_EXE_mxv"));
-        Self::spawn_program(setup, checkout, mxv, args, args, socket)
+        Self::spawn_program(setup, checkout, mxv, args, socket)
     }
 
-    /// Starts `program` with `words`, which runs mxv with `args`, as
-    /// [`Started::spawn`] does.
+    /// Starts `program` with `words`, as [`Started::spawn`] does.
     #[expect(
         clippy::disallowed_methods,
         reason = "the test starts mxv as a child so that it can signal it"
@@ -579,11 +573,9 @@ impl Started {
         checkout: PathBuf,
         program: &Path,
         words: &[&str],
-        args: &[&str],
         socket: &Path,
     ) -> Self {
         let root = setup.root();
-        grants::before(&root.join("state/mxv"), args);
         let child = std::process::Command::new(program)
             .args(words)
             .current_dir(&root)

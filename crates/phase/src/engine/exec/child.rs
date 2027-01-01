@@ -20,26 +20,17 @@ pub(crate) enum Session {
     /// group with [`ExecIo::Inherit`] when a terminal is among them, and in
     /// a group of its own otherwise.
     Caller,
-    /// The command starts a session of its own, as the sandbox's launcher
-    /// does, so it leads its own process group and has no controlling
-    /// terminal.
+    /// The command starts a session of its own, so it leads its own process
+    /// group and has no controlling terminal.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Session::Own is retained for scope unit tests")
+    )]
     Own,
 }
 
-/// Reports whether a command with the streams `io` would hold a terminal.
-pub(super) fn reaches_terminal(io: &ExecIo) -> bool {
-    match io {
-        ExecIo::Inherit { terminal } => *terminal || caller_has_terminal(),
-        // Copied output goes through pipes and the input is the null
-        // device, so no terminal reaches the command.
-        ExecIo::Copied { .. } => false,
-    }
-}
-
 /// Reports whether any of the caller's standard input, output and error is
-/// a terminal. A sandboxed command that inherited one could read what the
-/// user types into it, so `exec` checks the streams themselves rather than
-/// trust the caller's flag.
+/// a terminal.
 fn caller_has_terminal() -> bool {
     use std::io::IsTerminal as _;
     #[expect(
@@ -122,8 +113,7 @@ pub(crate) fn scope(session: Session, io: &ExecIo, terminals: impl FnOnce() -> T
     }
 }
 
-/// Reports whether an unsandboxed command, or a container's `docker exec`,
-/// that [`Phase::exec`](crate::Phase::exec) runs with
+/// Reports whether a command that [`Phase::exec`](crate::Phase::exec) runs with
 /// [`ExecIo::Inherit`] and `terminal` runs in a process group of its own.
 /// It does when `terminal` is false, none of the caller's standard input,
 /// output and error is a terminal, and the caller's session has no
@@ -133,8 +123,7 @@ pub(crate) fn scope(session: Session, io: &ExecIo, terminals: impl FnOnce() -> T
 /// process group, such as a `SIGINT` that a supervisor sends to the
 /// caller's group, does not reach the command. The caller should then set
 /// the cancel flag on `SIGINT`, `SIGHUP` and `SIGQUIT` as well as on
-/// `SIGTERM`. A sandboxed command always runs in a session of its own,
-/// which [`Phase::exec_sandboxed`](crate::Phase::exec_sandboxed) reports.
+/// `SIGTERM`.
 #[must_use]
 pub fn exec_runs_in_own_group(terminal: bool) -> bool {
     scope(

@@ -15,7 +15,7 @@ use crate::engine::run::{Pending, PendingWhy};
 use crate::env::digest::KEY_FILE;
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
 use crate::name::{AppName, ProcessName};
-use crate::plan::{AppPlan, Permissions, Plan};
+use crate::plan::{AppPlan, Plan};
 use crate::record::run::Exit;
 use crate::report::{AppOutcome, Note, Report};
 use crate::select::Selection;
@@ -24,55 +24,6 @@ use crate::select::Selection;
 /// `app/process`.
 fn pid(world: &World, target: &str) -> u32 {
     world.host.state.borrow().pids[target].1
-}
-
-/// Returns `app` with permissions that declare nothing, so its processes
-/// run under the sandbox where the machine has one.
-fn with_permissions(mut app: AppPlan) -> AppPlan {
-    app.permissions = Some(Permissions::default());
-    app
-}
-
-/// Returns `app` with a sandbox that may connect to the ports of `target`.
-fn connecting_to(mut app: AppPlan, target: &str) -> AppPlan {
-    app.permissions = Some(Permissions {
-        connect: [target.to_owned()].into(),
-        ..Permissions::default()
-    });
-    app
-}
-
-#[test]
-fn up_restarts_a_running_process_whose_app_gained_permissions_and_its_pid_changes() {
-    let world = World::outside_temp();
-    world
-        .up(
-            &plan(vec![host_app("api", None, &[])]),
-            &Selection::All,
-            &Env::default(),
-        )
-        .unwrap();
-    let before = pid(&world, "api/server");
-
-    let changed = plan(vec![with_permissions(host_app("api", None, &[]))]);
-    let report = world
-        .up(&changed, &Selection::All, &Env::default())
-        .unwrap();
-
-    assert_eq!(
-        outcome(&report, "api"),
-        &AppOutcome::Restarted,
-        "{report:?}"
-    );
-    assert_eq!(
-        notes(&report, "api"),
-        &[Note::plan_changed(&name("api"), name("server"))]
-    );
-    assert_eq!(world.host.stops(), vec!["api/server"]);
-    assert_eq!(world.host.launches(), vec!["api/server", "api/server"]);
-    assert_ne!(pid(&world, "api/server"), before);
-    // The new keeper and its app run, and the old ones are gone.
-    assert_eq!(world.host.running(), 2);
 }
 
 #[test]
@@ -193,7 +144,7 @@ fn an_environment_that_cannot_be_resolved_leaves_a_changed_process_running() {
     let error = world
         .engine()
         .up(
-            &plan(vec![with_permissions(host_app("api", None, &[]))]),
+            &plan(vec![changed(host_app("api", None, &[]))]),
             &Selection::All,
             &env,
             super::deadlines(),
@@ -229,7 +180,7 @@ fn a_changed_process_that_survives_its_stop_is_left_and_nothing_starts_in_its_pl
 
     let report = world
         .up(
-            &plan(vec![with_permissions(host_app("api", None, &[]))]),
+            &plan(vec![changed(host_app("api", None, &[]))]),
             &Selection::All,
             &Env::default(),
         )
@@ -240,67 +191,7 @@ fn a_changed_process_that_survives_its_stop_is_left_and_nothing_starts_in_its_pl
 }
 
 #[test]
-fn up_restarts_a_sandboxed_dependent_whose_connect_names_a_dependency_that_moved_to_another_port() {
-    // Without a sandbox, no profile names the dependency's port.
-    if !sandbox_available() {
-        return;
-    }
-    let world = World::outside_temp();
-    let api = || connecting_to(host_app("api", None, &["db"]), "db");
-    world
-        .up(
-            &plan(vec![api(), host_app("db", Some(5432), &[])]),
-            &Selection::All,
-            &Env::default(),
-        )
-        .unwrap();
-    let before = pid(&world, "api/server");
-
-    let moved = plan(vec![api(), host_app("db", Some(5433), &[])]);
-    let report = world.up(&moved, &Selection::All, &Env::default()).unwrap();
-    let again = world.up(&moved, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Restarted, "{report:?}");
-    assert_eq!(
-        outcome(&report, "api"),
-        &AppOutcome::Restarted,
-        "{report:?}"
-    );
-    assert_eq!(
-        notes(&report, "api"),
-        &[Note::plan_changed(&name("api"), name("server"))]
-    );
-    assert_ne!(pid(&world, "api/server"), before);
-    assert_eq!(outcome(&again, "api"), &AppOutcome::AlreadyRunning);
-}
-
-#[test]
-fn up_leaves_a_sandboxed_dependent_running_when_a_dependency_its_connect_leaves_out_moved_to_another_port()
- {
-    if !sandbox_available() {
-        return;
-    }
-    let world = World::outside_temp();
-    let api = || with_permissions(host_app("api", None, &["db"]));
-    world
-        .up(
-            &plan(vec![api(), host_app("db", Some(5432), &[])]),
-            &Selection::All,
-            &Env::default(),
-        )
-        .unwrap();
-    let before = pid(&world, "api/server");
-
-    let moved = plan(vec![api(), host_app("db", Some(5433), &[])]);
-    let report = world.up(&moved, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Restarted, "{report:?}");
-    assert_eq!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
-    assert_eq!(pid(&world, "api/server"), before);
-}
-
-#[test]
-fn up_leaves_an_unsandboxed_dependent_running_when_its_dependency_moved_to_another_port() {
+fn up_leaves_a_dependent_running_when_its_dependency_moved_to_another_port() {
     let world = World::new();
     world
         .up(
@@ -322,101 +213,6 @@ fn up_leaves_an_unsandboxed_dependent_running_when_its_dependency_moved_to_anoth
 
     assert_eq!(outcome(&report, "db"), &AppOutcome::Restarted, "{report:?}");
     assert_eq!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
-    assert_eq!(pid(&world, "api/server"), before);
-}
-
-/// Reports whether this machine offers a sandbox. Without one, phase
-/// builds no sandbox, so nothing that only the sandbox reads restarts a
-/// process.
-fn sandbox_available() -> bool {
-    matches!(
-        crate::sandbox::platform(),
-        crate::sandbox::Platform::Available(_)
-    )
-}
-
-#[test]
-fn up_restarts_a_sandboxed_process_once_the_host_program_protects_another_path() {
-    if !sandbox_available() {
-        return;
-    }
-    let world = World::outside_temp();
-    let plan = plan(vec![with_permissions(host_app("api", None, &[]))]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    let before = pid(&world, "api/server");
-    let guarded = world.state.path().parent().unwrap().join(format!(
-        "guarded-{}",
-        world.state.path().file_name().unwrap().to_string_lossy()
-    ));
-    std::fs::create_dir_all(&guarded).unwrap();
-    let protected = vec![guarded.clone()];
-    let mut engine = world.engine();
-    engine.settings.protected = &protected;
-
-    let report = engine
-        .up(
-            &plan,
-            &Selection::All,
-            &Env::default(),
-            super::deadlines(),
-            &Cancel::new(),
-        )
-        .unwrap();
-    let again = engine
-        .up(
-            &plan,
-            &Selection::All,
-            &Env::default(),
-            super::deadlines(),
-            &Cancel::new(),
-        )
-        .unwrap();
-    std::fs::remove_dir(&guarded).unwrap();
-
-    assert_eq!(
-        outcome(&report, "api"),
-        &AppOutcome::Restarted,
-        "{report:?}"
-    );
-    assert_eq!(
-        notes(&report, "api"),
-        &[Note::plan_changed(&name("api"), name("server"))]
-    );
-    assert_ne!(pid(&world, "api/server"), before);
-    assert_eq!(outcome(&again, "api"), &AppOutcome::AlreadyRunning);
-}
-
-#[test]
-fn up_leaves_a_sandboxed_process_running_when_only_the_inherited_path_changed() {
-    if !sandbox_available() {
-        return;
-    }
-    let world = World::outside_temp();
-    let plan = plan(vec![with_permissions(host_app("api", None, &[]))]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    let before = pid(&world, "api/server");
-    let inherited = std::collections::BTreeMap::from([(
-        "PATH".to_owned(),
-        "/usr/bin:/bin:/usr/sbin:/sbin".to_owned(),
-    )]);
-    let mut engine = world.engine();
-    engine.settings.inherited = &inherited;
-
-    let report = engine
-        .up(
-            &plan,
-            &Selection::All,
-            &Env::default(),
-            super::deadlines(),
-            &Cancel::new(),
-        )
-        .unwrap();
-
-    assert_eq!(
-        outcome(&report, "api"),
-        &AppOutcome::AlreadyRunning,
-        "{report:?}"
-    );
     assert_eq!(pid(&world, "api/server"), before);
 }
 
@@ -585,44 +381,6 @@ fn a_changed_process_whose_new_launch_fails_is_not_noted_as_restarted() {
             .any(|note| matches!(note, Note::PlanChanged { .. })),
         "{report:?}"
     );
-}
-
-#[test]
-fn a_sandbox_that_cannot_be_built_leaves_the_running_process_alone() {
-    if !sandbox_available() {
-        return;
-    }
-    let world = World::outside_temp();
-    world
-        .up(
-            &plan(vec![host_app("api", None, &[])]),
-            &Selection::All,
-            &Env::default(),
-        )
-        .unwrap();
-    let before = pid(&world, "api/server");
-    let protected = vec![std::path::PathBuf::from("/workspaces/reading-list")];
-    let mut engine = world.engine();
-    engine.settings.protected = &protected;
-
-    let report = engine
-        .up(
-            &plan(vec![with_permissions(host_app("api", None, &[]))]),
-            &Selection::All,
-            &Env::default(),
-            super::deadlines(),
-            &Cancel::new(),
-        )
-        .unwrap();
-
-    assert!(
-        matches!(outcome(&report, "api"), AppOutcome::Errored { .. }),
-        "{report:?}"
-    );
-    assert!(world.host.stops().is_empty());
-    assert_eq!(pid(&world, "api/server"), before);
-    assert!(alive(&world, "api/server"));
-    assert!(notes(&report, "api").is_empty(), "{report:?}");
 }
 
 #[test]
@@ -862,7 +620,7 @@ fn left_alone_leaves_out_a_running_host_app_whose_part_of_the_plan_changed() {
             &Env::default(),
         )
         .unwrap();
-    let changed = plan(vec![with_permissions(host_app("api", None, &[]))]);
+    let changed = plan(vec![changed(host_app("api", None, &[]))]);
 
     let left = world
         .engine()

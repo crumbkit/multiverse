@@ -37,10 +37,6 @@ pub enum ProcessProblem {
     /// receive.
     #[non_exhaustive]
     UndeclaredCompared(String),
-    /// The process compares the value of a variable that its app's
-    /// permissions name as a secret.
-    #[non_exhaustive]
-    SecretCompared(String),
     /// The ready timeout is zero or longer than
     /// [`MOST_READY_TIMEOUT`](crate::plan::MOST_READY_TIMEOUT).
     ReadyTimeoutOutOfRange,
@@ -128,11 +124,6 @@ impl fmt::Display for ProcessProblem {
             Self::UndeclaredCompared(name) => write!(
                 formatter,
                 "it compares the value of the variable {name}, which it does not receive",
-                name = in_quotes(&name)
-            ),
-            Self::SecretCompared(name) => write!(
-                formatter,
-                "it compares the value of the variable {name}, which its app's permissions name as a secret",
                 name = in_quotes(&name)
             ),
             Self::StopGraceOutOfRange => {

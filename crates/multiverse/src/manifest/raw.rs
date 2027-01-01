@@ -263,9 +263,8 @@ pub(super) struct RawProcess {
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(super) needs: Vec<Spanned<String>>,
-    /// Runs the process in a sandbox that allows only this. Without the
-    /// table it runs with no sandbox. A person must grant it before the
-    /// process starts.
+    /// Deprecated and ignored. mxv no longer sandboxes host processes; when
+    /// present, parsing warns and ignores this table.
     #[schemars(with = "Option<RawPermissions>")]
     pub(super) permissions: Option<Spanned<RawPermissions>>,
     /// More host names for its route, such as "local.app.example.com": lower
@@ -291,6 +290,10 @@ pub(super) struct RawProcess {
 /// of these, such as phase's `secrets`, fails as unknown.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "deserialized to warn on deprecated [processes.*.permissions] and preserve the manifest schema"
+)]
 pub(super) struct RawPermissions {
     /// The paths that it may write: "$STATE", its own state directory, or a
     /// path inside the repository and relative to it, such as "target". Not

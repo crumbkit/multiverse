@@ -5,7 +5,6 @@ use std::fmt;
 use multiverse::{MANIFEST_FILE, in_quotes};
 
 use super::RunFailure;
-use super::lacking::fmt_not_granted;
 use super::ready::{fmt_not_ready, stopped_or_running};
 use super::secrets::fmt_secret;
 use crate::question::seen;
@@ -176,12 +175,6 @@ impl fmt::Display for RunFailure {
                 "the manifest of the workspace {workspace} declares no port named {}",
                 in_quotes(port)
             ),
-            Self::PermissionsNotGranted {
-                asking,
-                lacking,
-                declined,
-                ..
-            } => fmt_not_granted(formatter, asking, lacking, *declined),
             Self::StillNeeded {
                 unit, by, unknown, ..
             } => fmt_still_needed(formatter, unit, by, unknown),

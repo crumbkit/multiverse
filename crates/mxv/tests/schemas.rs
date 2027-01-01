@@ -162,7 +162,12 @@ fn mxv_lists_both_files_with_the_kind_file() {
 fn a_manifest_written_from_the_schema_alone_loads() {
     assert_eq!(faults(&printed(MANIFEST), WRITTEN_MANIFEST), [""; 0]);
     let manifest = Manifest::parse(WRITTEN_MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
-    assert_eq!(manifest.warnings, [""; 0]);
+    assert_eq!(
+        manifest.warnings,
+        [
+            "\"/repo/mxv.toml\":24: `[processes.web.permissions]` is ignored because mxv no longer sandboxes host processes"
+        ]
+    );
     assert_eq!(manifest.processes.len(), 2);
     assert_eq!(manifest.secret_sources.len(), 1);
 }

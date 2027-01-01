@@ -151,11 +151,6 @@ const HINTS: &[Hint] = &[
         "no workspace is there yet, and only the caller knows the repository",
     ),
     hint(
-        &["mxv::exec::sandboxed_terminal"],
-        "run the command with no terminal",
-        "a call holds no redirection",
-    ),
-    hint(
         &["crumbkit::cli::usage"],
         "run the command without --json",
         "the failure does not hold the caller's words",

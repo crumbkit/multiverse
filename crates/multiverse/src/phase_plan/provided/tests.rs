@@ -14,7 +14,6 @@ use crate::needs::Holder;
 use crate::phase_plan::{
     BindTarget, Built, CallerEnvironment, CheckoutMirror, CheckoutOrigin, Inputs, MAIN,
     MissingRepo, NeedTarget, ProxyUrls, RefusedBind, Unrunnable, UnrunnableKind, build,
-    permissions,
 };
 use crate::testing::write;
 
@@ -599,41 +598,6 @@ fn a_process_without_a_starmap_file_gets_no_provided_variable() {
 }
 
 #[test]
-fn the_permissions_check_refuses_a_wrong_bind_with_no_ports_given() {
-    let dir = workspace_with(&variable(
-        "CATALOGUE_URL",
-        r#"{ provided = "multiverse/url", app = "catalogue/search" }"#,
-        false,
-    ));
-    let manifest = Manifest::parse(MERGED, Path::new("/repo/mxv.toml")).unwrap();
-    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let none = BTreeMap::new();
-    let shelf = dir.path().join("shelf");
-    let inputs = Inputs {
-        manifest: &manifest,
-        workspace: &workspace,
-        id: &id,
-        checkout: &shelf,
-        roots: roots_of(dir.path()),
-        ports: &none,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &CallerEnvironment::default(),
-        own_command: None,
-        urls: ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    };
-    let failure = permissions(&inputs, &["shelf-web".parse().unwrap()]).unwrap_err();
-    assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "catalogue/search"),
-        "{failure:?}"
-    );
-}
-
-#[test]
 fn a_unit_named_with_one_of_its_ports_gives_that_host_port() {
     let vars = shelf_variables(&variable(
         "STORE_PORT",
@@ -887,38 +851,6 @@ fn an_optional_bind_to_a_port_that_a_present_unit_lacks_still_fails_with_provide
     assert_eq!(resolved(&built, "shelf-web")["CATALOGUE_PORT"], "41001");
 }
 
-#[test]
-fn the_permissions_check_admits_an_optional_bind_to_a_missing_checkout_with_no_ports_given() {
-    let dir = workspace_with(&variable(
-        "LEDGER_URL",
-        r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
-        true,
-    ));
-    let manifest = Manifest::parse(MERGED, Path::new("/repo/mxv.toml")).unwrap();
-    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let none = BTreeMap::new();
-    let shelf = dir.path().join("shelf");
-    let inputs = Inputs {
-        manifest: &manifest,
-        workspace: &workspace,
-        id: &id,
-        checkout: &shelf,
-        roots: roots_of(dir.path()),
-        ports: &none,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &CallerEnvironment::default(),
-        own_command: None,
-        urls: ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    };
-    let granted = permissions(&inputs, &["shelf-web".parse().unwrap()]);
-    assert!(granted.is_ok(), "{:?}", granted.err());
-}
-
 /// Returns the unit and port that `bind` names, or an empty unit and the
 /// port `listen` when it names no unit.
 fn unit_and_port(bind: &RefusedBind) -> (&str, &str) {
@@ -972,37 +904,6 @@ fn bind_names(failure: &Unrunnable) -> Vec<(&str, &str, &str)> {
         .collect()
 }
 
-/// Returns the failure of the permissions check of `shelf-web`, with no
-/// host ports given, when the shelf's starmap file holds `spec`.
-fn permissions_failure(spec: &str) -> Unrunnable {
-    let dir = workspace_with(spec);
-    let manifest = Manifest::parse(MERGED, Path::new("/repo/mxv.toml")).unwrap();
-    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let none = BTreeMap::new();
-    let shelf = dir.path().join("shelf");
-    let inputs = Inputs {
-        manifest: &manifest,
-        workspace: &workspace,
-        id: &id,
-        checkout: &shelf,
-        roots: roots_of(dir.path()),
-        ports: &none,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &CallerEnvironment::default(),
-        own_command: None,
-        urls: ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    };
-    match permissions(&inputs, &["shelf-web".parse().unwrap()]) {
-        Ok(_) => panic!("the permissions check passed"),
-        Err(unrunnable) => unrunnable,
-    }
-}
-
 #[test]
 fn two_required_binds_to_two_missing_checkouts_fail_once_and_the_failure_lists_both() {
     let spec = variable(
@@ -1014,44 +915,43 @@ fn two_required_binds_to_two_missing_checkouts_fail_once_and_the_failure_lists_b
         r#"{ provided = "multiverse/port", app = "library/api", port = "http" }"#,
         false,
     );
-    for failure in [permissions_failure(&spec), shelf_failure(&spec)] {
-        assert_eq!(
-            bind_names(&failure),
-            [
-                ("LEDGER_URL", "ledger/api", "listen"),
-                ("LIBRARY_PORT", "library/api", "http"),
-            ],
-            "{failure:?}"
-        );
-        let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
-            panic!("{failure:?}");
-        };
-        assert_eq!(binds.len(), 2);
-        for (bind, checkout) in binds.iter().zip(["ledger", "library"]) {
-            assert_eq!(bind.unit, "shelf-web", "{bind:?}");
-            assert_eq!(checkout_of(bind), Some(checkout), "{bind:?}");
-            assert!(
-                bind.reason
-                    .contains(&format!("the workspace has no checkout \"{checkout}\"")),
-                "{bind:?}"
-            );
-            assert!(bind.message.contains(&bind.variable), "{bind:?}");
-            assert!(
-                bind.message.contains("starmap.toml\" of `shelf-web`"),
-                "{bind:?}"
-            );
-        }
-        assert_eq!(failure.unit.as_deref(), Some("shelf-web"));
+    let failure = shelf_failure(&spec);
+    assert_eq!(
+        bind_names(&failure),
+        [
+            ("LEDGER_URL", "ledger/api", "listen"),
+            ("LIBRARY_PORT", "library/api", "http"),
+        ],
+        "{failure:?}"
+    );
+    let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
+        panic!("{failure:?}");
+    };
+    assert_eq!(binds.len(), 2);
+    for (bind, checkout) in binds.iter().zip(["ledger", "library"]) {
+        assert_eq!(bind.unit, "shelf-web", "{bind:?}");
+        assert_eq!(checkout_of(bind), Some(checkout), "{bind:?}");
         assert!(
-            failure.message.contains("2 provided variables"),
-            "{failure:?}"
+            bind.reason
+                .contains(&format!("the workspace has no checkout \"{checkout}\"")),
+            "{bind:?}"
+        );
+        assert!(bind.message.contains(&bind.variable), "{bind:?}");
+        assert!(
+            bind.message.contains("starmap.toml\" of `shelf-web`"),
+            "{bind:?}"
         );
     }
+    assert_eq!(failure.unit.as_deref(), Some("shelf-web"));
+    assert!(
+        failure.message.contains("2 provided variables"),
+        "{failure:?}"
+    );
 }
 
 #[test]
 fn a_wrong_qualifier_and_a_missing_checkout_in_one_file_are_both_listed() {
-    let failure = permissions_failure(
+    let failure = shelf_failure(
         &(variable(
             "CATALOGUE_PORT",
             r#"{ provided = "multiverse/port", app = "catalogue/api", scheme = "https" }"#,
@@ -1087,18 +987,17 @@ fn an_optional_bind_to_a_missing_checkout_is_not_listed_beside_a_refused_bind() 
         r#"{ provided = "multiverse/url", app = "library/api" }"#,
         false,
     );
-    for failure in [permissions_failure(&spec), shelf_failure(&spec)] {
-        assert_eq!(
-            bind_names(&failure),
-            [("LIBRARY_URL", "library/api", "listen")],
-            "{failure:?}"
-        );
-    }
+    let failure = shelf_failure(&spec);
+    assert_eq!(
+        bind_names(&failure),
+        [("LIBRARY_URL", "library/api", "listen")],
+        "{failure:?}"
+    );
 }
 
 #[test]
 fn an_optional_bind_to_a_unit_that_a_present_checkout_lacks_is_listed_beside_a_required_one() {
-    let failure = permissions_failure(
+    let failure = shelf_failure(
         &(variable(
             "CATALOGUE_URL",
             r#"{ provided = "multiverse/url", app = "catalogue/apii" }"#,
@@ -1119,114 +1018,9 @@ fn an_optional_bind_to_a_unit_that_a_present_checkout_lacks_is_listed_beside_a_r
     );
 }
 
-/// Returns the result of the permissions check of `units`, with no host
-/// ports given, in a workspace whose merged manifest is `manifest` and whose files
-/// below the shelf's checkout are `files`, each a relative path and its
-/// text.
-fn permissions_of(
-    manifest: &Manifest,
-    files: &[(&str, &str)],
-    units: &[&str],
-) -> Result<BTreeMap<AppName, phase::Grant>, Unrunnable> {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("shelf/catalogue")).unwrap();
-    for (path, body) in files {
-        write(dir.path().join("shelf").join(path), body);
-    }
-    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let none = BTreeMap::new();
-    let shelf = dir.path().join("shelf");
-    let inputs = Inputs {
-        manifest,
-        workspace: &workspace,
-        id: &id,
-        checkout: &shelf,
-        roots: roots_of(dir.path()),
-        ports: &none,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &CallerEnvironment::default(),
-        own_command: None,
-        urls: ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    };
-    let units: Vec<phase::AppName> = units.iter().map(|unit| unit.parse().unwrap()).collect();
-    permissions(&inputs, &units)
-}
-
-/// A starmap file that binds the required `LEDGER_URL` to the checkout
-/// `ledger`, which the workspace does not have.
-fn ledger_bind() -> String {
-    variable(
-        "LEDGER_URL",
-        r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
-        false,
-    )
-}
-
-#[test]
-fn the_permissions_check_reports_an_invalid_starmap_file_alone_beside_another_units_wrong_bind() {
-    let manifest = merged();
-    let bind = ledger_bind();
-    let files = [
-        ("catalogue/starmap.toml", bind.as_str()),
-        ("starmap.toml", "[variables.BROKEN]\npurpose = 3\n"),
-    ];
-    for units in [
-        ["catalogue-api", "shelf-web"],
-        ["shelf-web", "catalogue-api"],
-    ] {
-        let failure = permissions_of(&manifest, &files, &units).unwrap_err();
-        assert!(
-            matches!(&failure.kind, UnrunnableKind::StarmapInvalid { file: Some(file) } if file.ends_with("starmap.toml") && !file.to_string_lossy().contains("catalogue")),
-            "{units:?}: {failure:?}"
-        );
-        assert_eq!(failure.unit.as_deref(), Some("shelf-web"), "{failure:?}");
-    }
-    let failure =
-        permissions_of(&manifest, &files[..1], &["catalogue-api", "shelf-web"]).unwrap_err();
-    assert_eq!(
-        bind_names(&failure),
-        [("LEDGER_URL", "ledger/api", "listen")],
-        "{failure:?}"
-    );
-}
-
 /// Returns [`MERGED`], parsed.
 fn merged() -> Manifest {
     Manifest::parse(MERGED, Path::new("/repo/mxv.toml")).unwrap()
-}
-
-/// Returns [`MERGED`] with a process `stray` that runs in a directory
-/// outside every checkout of the workspace, which the plan cannot place.
-/// A workspace manifest gives each process an absolute `cwd`, which a
-/// checkout's own manifest cannot, so the test sets it after parsing.
-fn with_stray() -> Manifest {
-    let text = format!("{MERGED}\n[processes.stray]\nargv = [\"stray\"]\ncwd = \"stray\"\n");
-    let mut manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
-    manifest.processes.get_mut("stray").unwrap().cwd = std::path::PathBuf::from("/nowhere/stray");
-    manifest
-}
-
-#[test]
-fn a_wrong_bind_is_reported_ahead_of_another_units_plan_failure_in_either_order() {
-    let manifest = with_stray();
-    let bind = ledger_bind();
-    let files = [("starmap.toml", bind.as_str())];
-    for units in [["shelf-web", "stray"], ["stray", "shelf-web"]] {
-        let failure = permissions_of(&manifest, &files, &units).unwrap_err();
-        assert_eq!(
-            bind_names(&failure),
-            [("LEDGER_URL", "ledger/api", "listen")],
-            "{units:?}: {failure:?}"
-        );
-    }
-    let failure = permissions_of(&manifest, &[], &["shelf-web", "stray"]).unwrap_err();
-    assert_eq!(failure.kind, UnrunnableKind::Plan, "{failure:?}");
-    assert_eq!(failure.unit.as_deref(), Some("stray"), "{failure:?}");
 }
 
 /// The needs of the shelf's `mxv.toml`: the catalogue's `http` port, its
@@ -1290,70 +1084,50 @@ fn merged_with_needs(needs: &str) -> Manifest {
 
 /// Builds the plan of [`MERGED`], whose shelf declares [`SHELF_NEEDS`],
 /// with every host port, when the shelf's starmap file holds `spec` and
-/// the workspace's checkouts are `origins`, and also runs the permissions
-/// check of `shelf-web` with no host ports given.
-fn with_needs(
-    spec: &str,
-    needs: &str,
-    origins: Vec<CheckoutOrigin>,
-) -> (
-    Result<Built, Unrunnable>,
-    Result<BTreeMap<AppName, phase::Grant>, Unrunnable>,
-) {
+/// the workspace's checkouts are `origins`.
+fn with_needs(spec: &str, needs: &str, origins: Vec<CheckoutOrigin>) -> Result<Built, Unrunnable> {
     let dir = workspace_with(spec);
     let manifest = merged_with_needs(needs);
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
     let ports = ports();
-    let none = BTreeMap::new();
     let caller = CallerEnvironment::default();
     let shelf = dir.path().join("shelf");
-    let inputs = |ports| Inputs {
+    build(&Inputs {
         manifest: &manifest,
         workspace: &workspace,
         id: &id,
         checkout: &shelf,
         roots: roots_of(dir.path()),
-        ports,
+        ports: &ports,
         workspace_dir: None,
         grace: Duration::from_secs(5),
         caller: &caller,
         own_command: None,
         urls: ProxyUrls::default(),
         read_starmaps: true,
-        origins: origins.clone(),
+        origins,
         native: Default::default(),
-    };
-    (
-        build(&inputs(&ports)),
-        permissions(&inputs(&none), &["shelf-web".parse().unwrap()]),
-    )
+    })
 }
 
 /// Returns the shelf's variables when its starmap file holds `spec` and
 /// its needs are [`SHELF_NEEDS`].
 fn need_variables(spec: &str, origins: Vec<CheckoutOrigin>) -> BTreeMap<String, String> {
-    let (built, granted) = with_needs(spec, SHELF_NEEDS, origins);
-    assert!(granted.is_ok(), "{:?}", granted.err());
+    let built = with_needs(spec, SHELF_NEEDS, origins);
     resolved(&built.unwrap(), "shelf-web")
 }
 
-/// Returns the binds that the plan and the permissions check refuse when
-/// the shelf's starmap file holds `spec` and its needs are `needs`, after
-/// checking that both refuse the same binds.
+/// Returns the binds that the plan refuses when the shelf's starmap file
+/// holds `spec` and its needs are `needs`.
 fn need_refusals(spec: &str, needs: &str) -> Vec<crate::phase_plan::RefusedBind> {
-    let (built, granted) = with_needs(spec, needs, origins_with("catalogue"));
-    let (Err(built), Err(granted)) = (built, granted) else {
+    let Err(built) = with_needs(spec, needs, origins_with("catalogue")) else {
         panic!("a need bind was not refused");
     };
-    let listed = |failure: &Unrunnable| {
-        let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
-            panic!("not provided_unknown: {failure:?}");
-        };
-        binds.iter().cloned().collect::<Vec<_>>()
+    let UnrunnableKind::ProvidedUnknown(binds) = &built.kind else {
+        panic!("not provided_unknown: {built:?}");
     };
-    assert_eq!(listed(&built), listed(&granted));
-    listed(&built)
+    binds.iter().cloned().collect()
 }
 
 #[test]
@@ -1377,8 +1151,7 @@ fn a_need_bind_matches_its_repository_by_origin_whatever_the_checkouts_folder() 
         false,
     );
     let needs = "[needs.books-http]\nrepo = \"github.com/acme/books\"\nfrom = \"http\"\n";
-    let (built, granted) = with_needs(&spec, needs, origins_with("books"));
-    assert!(granted.is_ok(), "{:?}", granted.err());
+    let built = with_needs(&spec, needs, origins_with("books"));
     assert_eq!(
         resolved(&built.unwrap(), "shelf-web")["CATALOGUE_URL"],
         "http://127.0.0.1:41000"
@@ -1470,7 +1243,7 @@ fn required_need_binds_to_missing_repositories_are_refused_with_their_origins() 
 
 #[test]
 fn an_optional_need_bind_to_a_missing_repository_is_left_unset_with_one_note() {
-    let (built, granted) = with_needs(
+    let built = with_needs(
         &variable(
             "LEDGER_URL",
             r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
@@ -1479,7 +1252,6 @@ fn an_optional_need_bind_to_a_missing_repository_is_left_unset_with_one_note() {
         SHELF_NEEDS,
         origins_with("catalogue"),
     );
-    assert!(granted.is_ok(), "{:?}", granted.err());
     let built = built.unwrap();
     assert!(!resolved(&built, "shelf-web").contains_key("LEDGER_URL"));
     let notes = built.notes.get("shelf-web").cloned().unwrap_or_default();
@@ -1581,24 +1353,18 @@ fn a_folder_bind_that_no_needs_repository_names_keeps_the_text_it_had() {
     );
 }
 
-/// Returns the plan and the permissions check of the process `unit` of
-/// `manifest` in `dir`, whose checkouts are `checkouts` below `dir`, whose
-/// manifest checkout is `dir/<checkouts[0]>` and whose mirrors are
-/// `origins`, with every host port of `ports` given to the plan.
+/// Returns the plan of `manifest` in `dir`, whose checkouts are `checkouts`
+/// below `dir`, whose manifest checkout is `dir/<checkouts[0]>` and whose
+/// mirrors are `origins`, with every host port of `ports` given to the plan.
 fn plan_of_unit(
     manifest: &Manifest,
     dir: &Path,
     checkouts: &[&str],
-    unit: &str,
     origins: Vec<CheckoutOrigin>,
     ports: &BTreeMap<String, u16>,
-) -> (
-    Result<Built, Unrunnable>,
-    Result<BTreeMap<AppName, phase::Grant>, Unrunnable>,
-) {
+) -> Result<Built, Unrunnable> {
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let none = BTreeMap::new();
     let caller = CallerEnvironment::default();
     let checkout = dir.join(checkouts[0]);
     let roots: Vec<std::path::PathBuf> = checkouts
@@ -1606,12 +1372,12 @@ fn plan_of_unit(
         .map(|folder| dir.join(folder))
         .chain([dir.to_path_buf()])
         .collect();
-    let inputs = |ports| Inputs {
+    build(&Inputs {
         manifest,
         workspace: &workspace,
         id: &id,
         checkout: &checkout,
-        roots: roots.clone(),
+        roots,
         ports,
         workspace_dir: None,
         grace: Duration::from_secs(5),
@@ -1619,13 +1385,9 @@ fn plan_of_unit(
         own_command: None,
         urls: ProxyUrls::default(),
         read_starmaps: true,
-        origins: origins.clone(),
+        origins,
         native: Default::default(),
-    };
-    (
-        build(&inputs(ports)),
-        permissions(&inputs(&none), &[unit.parse().unwrap()]),
-    )
+    })
 }
 
 /// The need of the catalogue's `http` port, as the workspace manifest
@@ -1653,15 +1415,13 @@ fn a_process_of_the_workspace_directory_reads_the_workspace_manifests_needs() {
         Holder::Workspace,
         crate::needs::parse(WORKSPACE_NEEDS, &|_| false).declared,
     );
-    let (built, granted) = plan_of_unit(
+    let built = plan_of_unit(
         &manifest,
         dir.path(),
         &["shelf", "catalogue"],
-        "hub",
         origins_with("catalogue"),
         &ports(),
     );
-    assert!(granted.is_ok(), "{:?}", granted.err());
     assert_eq!(
         resolved(&built.unwrap(), "hub")["CATALOGUE_URL"],
         "http://127.0.0.1:41000"
@@ -1676,26 +1436,25 @@ fn a_process_of_one_of_several_checkouts_does_not_read_the_workspace_manifests_n
         Holder::Workspace,
         crate::needs::parse(WORKSPACE_NEEDS, &|_| false).declared,
     );
-    let (built, granted) = plan_of_unit(
+    let failure = plan_of_unit(
         &manifest,
         dir.path(),
         &["shelf", "catalogue"],
-        "shelf-web",
         origins_with("catalogue"),
         &ports(),
+    )
+    .err()
+    .unwrap();
+    let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
+        panic!("{failure:?}");
+    };
+    assert!(
+        binds
+            .first()
+            .reason
+            .contains("declares no need \"catalogue-http\""),
+        "{failure:?}"
     );
-    for failure in [built.err().unwrap(), granted.err().unwrap()] {
-        let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
-            panic!("{failure:?}");
-        };
-        assert!(
-            binds
-                .first()
-                .reason
-                .contains("declares no need \"catalogue-http\""),
-            "{failure:?}"
-        );
-    }
 }
 
 #[test]
@@ -1722,15 +1481,13 @@ fn a_process_of_the_only_checkout_reads_the_workspace_manifests_needs() {
         folder: "shelf".to_owned(),
         mirror: CheckoutMirror::Key("github.com/acme/shelf.git".into()),
     }];
-    let (built, granted) = plan_of_unit(
+    let built = plan_of_unit(
         &manifest,
         dir.path(),
         &["shelf"],
-        "web",
         origins,
         &BTreeMap::from([("http".to_owned(), 42_000)]),
     );
-    assert!(granted.is_ok(), "{:?}", granted.err());
     assert_eq!(
         resolved(&built.unwrap(), "web")["OWN_URL"],
         "http://127.0.0.1:42000"
@@ -1745,17 +1502,17 @@ fn a_mirror_matches_a_need_only_by_its_whole_key() {
     ] {
         let mut origins = origins_with("catalogue");
         origins[0].mirror = mirror.clone();
-        let (built, granted) = with_needs(&catalogue_need(), SHELF_NEEDS, origins);
-        for failure in [built.err().unwrap(), granted.err().unwrap()] {
-            let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
-                panic!("{mirror:?}: {failure:?}");
-            };
-            assert_eq!(
-                repo_of(binds.first()).as_deref(),
-                Some("github.com/acme/catalogue"),
-                "{mirror:?}"
-            );
-        }
+        let failure = with_needs(&catalogue_need(), SHELF_NEEDS, origins)
+            .err()
+            .unwrap();
+        let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
+            panic!("{mirror:?}: {failure:?}");
+        };
+        assert_eq!(
+            repo_of(binds.first()).as_deref(),
+            Some("github.com/acme/catalogue"),
+            "{mirror:?}"
+        );
     }
 }
 
@@ -1783,7 +1540,7 @@ fn a_password_in_a_needs_repository_url_reaches_no_refusal_or_note() {
         .find(|bind| bind.variable == "LEDGER_URL")
         .unwrap();
     assert_eq!(repo_of(need), None, "{binds:?}");
-    let (built, _) = with_needs(
+    let built = with_needs(
         &variable(
             "LEDGER_URL",
             r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
@@ -1802,7 +1559,7 @@ fn a_password_in_a_needs_repository_url_reaches_no_refusal_or_note() {
 fn a_folder_bind_names_the_checkout_that_already_holds_a_needs_repository() {
     let mut origins = origins_with("catalogue");
     origins[0].mirror = CheckoutMirror::Key("github.com/acme/ledger.git".into());
-    let (built, _) = with_needs(
+    let built = with_needs(
         &variable(
             "LEDGER_URL",
             r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
@@ -1881,16 +1638,9 @@ const LEDGER_NEED: &str =
     "[needs.ledger-http]\nrepo = \"github.com/acme/ledger\"\nfrom = \"http\"\n";
 
 /// Builds the plan of [`MERGED`], whose shelf needs [`LEDGER_NEED`], and
-/// whose workspace manifest holds the deployed table `deployed`, and runs
-/// the permissions check of `shelf-web`, when the shelf's starmap file
-/// holds `spec`.
-fn with_deployed(
-    spec: &str,
-    deployed: &str,
-) -> (
-    Result<Built, Unrunnable>,
-    Result<BTreeMap<AppName, phase::Grant>, Unrunnable>,
-) {
+/// whose workspace manifest holds the deployed table `deployed`, when the
+/// shelf's starmap file holds `spec`.
+fn with_deployed(spec: &str, deployed: &str) -> Result<Built, Unrunnable> {
     let dir = workspace_with(spec);
     let mut manifest = merged_with_needs(LEDGER_NEED);
     manifest.deployed = Manifest::parse(deployed, Path::new("/work/triage/mxv.toml"))
@@ -1899,16 +1649,15 @@ fn with_deployed(
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
     let ports = ports();
-    let none = BTreeMap::new();
     let caller = CallerEnvironment::default();
     let shelf = dir.path().join("shelf");
-    let inputs = |ports| Inputs {
+    build(&Inputs {
         manifest: &manifest,
         workspace: &workspace,
         id: &id,
         checkout: &shelf,
         roots: roots_of(dir.path()),
-        ports,
+        ports: &ports,
         workspace_dir: None,
         grace: Duration::from_secs(5),
         caller: &caller,
@@ -1917,37 +1666,26 @@ fn with_deployed(
         read_starmaps: true,
         origins: origins_with("catalogue"),
         native: Default::default(),
-    };
-    (
-        build(&inputs(&ports)),
-        permissions(&inputs(&none), &["shelf-web".parse().unwrap()]),
-    )
+    })
 }
 
 /// Returns the shelf's variables when its starmap file holds `spec` and
 /// the workspace manifest holds `deployed`.
 fn deployed_variables(spec: &str, deployed: &str) -> BTreeMap<String, String> {
-    let (built, granted) = with_deployed(spec, deployed);
-    assert!(granted.is_ok(), "{:?}", granted.err());
+    let built = with_deployed(spec, deployed);
     resolved(&built.unwrap(), "shelf-web")
 }
 
-/// Returns the binds that both the plan and the permissions check refuse
-/// when the shelf's starmap file holds `spec` and the workspace manifest
-/// holds `deployed`.
+/// Returns the binds that the plan refuses when the shelf's starmap file
+/// holds `spec` and the workspace manifest holds `deployed`.
 fn deployed_refusals(spec: &str, deployed: &str) -> Vec<crate::phase_plan::RefusedBind> {
-    let (built, granted) = with_deployed(spec, deployed);
-    let (Err(built), Err(granted)) = (built, granted) else {
+    let Err(built) = with_deployed(spec, deployed) else {
         panic!("the bind was not refused");
     };
-    let listed = |failure: &Unrunnable| {
-        let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
-            panic!("not provided_unknown: {failure:?}");
-        };
-        binds.iter().cloned().collect::<Vec<_>>()
+    let UnrunnableKind::ProvidedUnknown(binds) = &built.kind else {
+        panic!("not provided_unknown: {built:?}");
     };
-    assert_eq!(listed(&built), listed(&granted));
-    listed(&built)
+    binds.iter().cloned().collect()
 }
 
 /// A deployed ledger with its repository and URL.
@@ -2052,11 +1790,10 @@ fn an_optional_bind_to_a_deployed_provider_with_no_url_is_left_unset_with_one_no
         r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
     ] {
         let spec = variable("LEDGER_URL", bind, true);
-        let (built, granted) = with_deployed(
+        let built = with_deployed(
             &spec,
             "[deployed.ledger]\nrepo = \"github.com/acme/ledger\"\n\n[deployed.ledger.consumers.\"shelf/other\"]\nLEDGER_URL = { url = \"https://ledger.example\" }\n",
         );
-        assert!(granted.is_ok(), "{bind}: {:?}", granted.err());
         let built = built.unwrap();
         assert!(
             !resolved(&built, "shelf-web").contains_key("LEDGER_URL"),
@@ -2178,7 +1915,7 @@ fn the_url_of_a_deployed_provider_is_compared_and_can_hold_no_credential() {
         r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
         false,
     );
-    let (built, _) = with_deployed(&spec, LEDGER);
+    let built = with_deployed(&spec, LEDGER);
 
     assert_eq!(
         compared(&built.unwrap(), "shelf-web")["LEDGER_URL"],

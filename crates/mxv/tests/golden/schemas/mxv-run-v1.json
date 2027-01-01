@@ -4,13 +4,25 @@
   "description": "Each task of the workspace: those that a manifest declares, then those that mise lists, by checkout.",
   "type": "object",
   "properties": {
-    "schema": {
-      "description": "The id of this document.",
-      "const": "mxv/run/v1"
-    },
-    "dry_run": {
-      "description": "Present, and true, when the run was a dry run that changed nothing.",
-      "const": true
+    "cut": {
+      "description": "Present when the output budget cut the result short, so data holds only its first rows.",
+      "type": "object",
+      "properties": {
+        "budget": {
+          "description": "The most bytes that the run printed on standard output.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "code": {
+          "description": "The over-budget code.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "budget"
+      ]
     },
     "data": {
       "description": "The rows, in order.",
@@ -19,25 +31,13 @@
         "$ref": "#/$defs/TaskRow"
       }
     },
-    "cut": {
-      "description": "Present when the output budget cut the result short, so data holds only its first rows.",
-      "type": "object",
-      "properties": {
-        "code": {
-          "description": "The over-budget code.",
-          "type": "string"
-        },
-        "budget": {
-          "description": "The most bytes that the run printed on standard output.",
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "code",
-        "budget"
-      ],
-      "additionalProperties": false
+    "dry_run": {
+      "description": "Present, and true, when the run was a dry run that changed nothing.",
+      "const": true
+    },
+    "schema": {
+      "description": "The id of this document.",
+      "const": "mxv/run/v1"
     }
   },
   "required": [
@@ -49,14 +49,6 @@
       "description": "One task of a workspace, as `mxv run` lists it.",
       "type": "object",
       "properties": {
-        "name": {
-          "description": "The name that `mxv run` takes.",
-          "type": "string"
-        },
-        "source": {
-          "description": "Where the task comes from: `mxv.toml` or `mise`.",
-          "type": "string"
-        },
         "checkout": {
           "description": "The folder of the checkout that holds it, or null for the workspace\nmanifest of a workspace with several checkouts.",
           "type": [
@@ -67,6 +59,14 @@
         "gate": {
           "description": "Whether it takes a place from deadband.",
           "type": "boolean"
+        },
+        "name": {
+          "description": "The name that `mxv run` takes.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where the task comes from: `mxv.toml` or `mise`.",
+          "type": "string"
         }
       },
       "required": [

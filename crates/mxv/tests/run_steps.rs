@@ -13,8 +13,6 @@
 #[path = "support/driver.rs"]
 #[expect(dead_code, reason = "the driver also serves the tests of other verbs")]
 mod driver;
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/listen.rs"]
 mod listen;
 #[path = "support/git.rs"]
@@ -32,8 +30,6 @@ use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
 use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::PermissionsExt as _;
-
-use serde_json::Value;
 
 use crate::driver::{Setup, for_a_person, line, lines, read_json, repair, write};
 use crate::support::{PATH, git};
@@ -111,15 +107,6 @@ impl Units {
         write(&bin.join(name), &format!("#!/bin/sh\n{body}\n"));
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         self.path = format!("{}:{PATH}", bin.display());
-    }
-
-    /// Runs `mxv` with `args` without the grant that a person would give,
-    /// which fails with `code`, and returns its steps.
-    fn ungranted(&self, args: &[&str], code: &str) -> Vec<Value> {
-        let output = self.output(&[args, &["--json"]].concat());
-        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(document["code"], code, "{document}");
-        crate::driver::steps(&document)
     }
 }
 
@@ -470,44 +457,6 @@ fn a_name_that_the_workspace_does_not_know_is_looked_up_from_outside_it() {
         assert_eq!(lines(&steps), [shows]);
         let (exit, document) = units.take(&steps[0], args, &[]);
         assert_eq!(exit, 0, "{document}");
-    }
-}
-
-#[test]
-fn only_a_person_grants_and_the_step_keeps_the_verb_and_the_units_of_the_caller() {
-    for (args, step) in [
-        (&["up", "-w", "triage"][..], "mxv up --workspace triage"),
-        (
-            &["up", "-w", "triage", "web"],
-            "mxv up --workspace triage web",
-        ),
-        (
-            &["restart", "-w", "triage", "web"],
-            "mxv restart --workspace triage web",
-        ),
-    ] {
-        let units = Units::new(WEB);
-
-        let steps = units.ungranted(args, "mxv::permissions::not_granted");
-
-        assert_eq!(lines(&steps), [step, "mxv grant --list"]);
-        for_a_person(&steps[0]);
-        for named in [
-            "let a person",
-            "the repository \"app\"",
-            "in every workspace that contains that repository, later ones included",
-            "starts the units in the workspace triage",
-            "and to let mxv read each secret that its question names",
-        ] {
-            assert!(repair(&steps[0]).contains(named), "{steps:?}");
-        }
-        let (exit, document) = units.take(&steps[1], args, &[]);
-        assert_eq!(exit, 0, "{document}");
-        // The list grants nothing.
-        units.ungranted(args, "mxv::permissions::not_granted");
-        let (exit, document) = units.take(&steps[0], args, &[]);
-        assert_eq!(exit, 0, "{document}");
-        assert_eq!(units.state("web"), "running");
     }
 }
 

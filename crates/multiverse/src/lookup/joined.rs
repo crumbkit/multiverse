@@ -165,19 +165,6 @@ fn absorb(into: &mut Manifest, from: Manifest, root: &Path) {
             root.join(&process.cwd)
         };
         process.starmap = process.starmap.map(|starmap| root.join(starmap));
-        if let Some(permissions) = &mut process.permissions {
-            permissions.write = permissions
-                .write
-                .iter()
-                .map(|path| {
-                    if path == crate::manifest::STATE {
-                        path.clone()
-                    } else {
-                        root.join(path).display().to_string()
-                    }
-                })
-                .collect();
-        }
         into.processes.insert(name, process);
     }
     into.declared_by.extend(from.declared_by);

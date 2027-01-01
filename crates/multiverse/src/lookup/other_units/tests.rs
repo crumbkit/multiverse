@@ -27,10 +27,10 @@ fn several(dir: &Path, folders: &[&str]) -> Workspace {
 
 const AUTH: &str = "ports = [\"http\"]\n\n[processes.api]\nargv = [\"true\"]\nports = { PORT = \"http\" }\nlisten = \"http\"\n";
 
-const INBOX: &str = "[processes.server]\nargv = [\"true\"]\ndepends_on = [\"auth/api\"]\npermissions = { connect = [\"auth/api\"] }\n\n[processes.seed]\nargv = [\"true\"]\noneshot = true\ndepends_on = [\"auth/api\"]\n";
+const INBOX: &str = "[processes.server]\nargv = [\"true\"]\ndepends_on = [\"auth/api\"]\n\n[processes.seed]\nargv = [\"true\"]\noneshot = true\ndepends_on = [\"auth/api\"]\n";
 
 #[test]
-fn a_unit_of_another_checkout_takes_its_merged_name_in_depends_on_and_connect() {
+fn a_unit_of_another_checkout_takes_its_merged_name_in_depends_on() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = several(dir.path(), &["auth", "inbox"]);
     write(workspace.path.join("auth/mxv.toml"), AUTH);
@@ -41,10 +41,6 @@ fn a_unit_of_another_checkout_takes_its_merged_name_in_depends_on_and_connect() 
     let server = &manifest.processes["inbox-server"];
     assert_eq!(texts(&server.depends_on), ["auth-api"]);
     assert!(server.other_units.is_empty());
-    assert_eq!(
-        texts(&server.permissions.as_ref().unwrap().connect),
-        ["auth-api"]
-    );
     let seed = &manifest.processes["inbox-seed"];
     assert_eq!(texts(&seed.depends_on), ["auth-api"]);
     assert!(seed.oneshot);
@@ -56,7 +52,7 @@ fn a_unit_of_another_checkout_takes_its_merged_name_in_depends_on_and_connect() 
 }
 
 #[test]
-fn a_folder_that_the_workspace_manifest_marks_deployed_adds_no_order_and_no_grant() {
+fn a_folder_that_the_workspace_manifest_marks_deployed_adds_no_order() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = several(dir.path(), &["inbox", "web"]);
     write(workspace.path.join("inbox/mxv.toml"), INBOX);
@@ -70,7 +66,6 @@ fn a_folder_that_the_workspace_manifest_marks_deployed_adds_no_order_and_no_gran
     let server = &manifest.processes["inbox-server"];
     assert!(server.depends_on.is_empty());
     assert!(server.other_units.is_empty());
-    assert!(server.permissions.as_ref().unwrap().connect.is_empty());
 }
 
 #[test]
@@ -84,7 +79,7 @@ fn a_folder_the_workspace_has_no_checkout_of_is_refused_with_its_file_and_line()
     // The first unit that names it, in name order, is the oneshot `seed`.
 
     assert_eq!(error.path, workspace.path.join("inbox/mxv.toml"));
-    assert_eq!(error.line, Some(9));
+    assert_eq!(error.line, Some(8));
     assert_eq!(
         error.problem,
         ManifestProblem::NoCheckout {
@@ -96,7 +91,7 @@ fn a_folder_the_workspace_has_no_checkout_of_is_refused_with_its_file_and_line()
     assert_eq!(
         error.to_string(),
         format!(
-            "\"{}\":9: `seed` depends on `auth/api`, and the workspace has no checkout `auth` and marks it deployed in no `[deployed.*]` table",
+            "\"{}\":8: `seed` depends on `auth/api`, and the workspace has no checkout `auth` and marks it deployed in no `[deployed.*]` table",
             workspace.path.join("inbox/mxv.toml").display()
         )
     );
@@ -188,7 +183,7 @@ fn invalid(workspace: &Workspace) -> String {
     message
 }
 
-const WEB: &str = "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"a/b-c\"]\npermissions = { connect = [\"a/b-c\"] }\n";
+const WEB: &str = "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"a/b-c\"]\n";
 
 #[test]
 fn a_unit_whose_merged_name_another_checkout_declares_is_refused() {
@@ -224,7 +219,7 @@ fn a_folder_whose_prefix_another_checkout_shares_is_refused() {
     );
     write(
         workspace.path.join("x/mxv.toml"),
-        "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"a.b/api\"]\npermissions = { connect = [\"a.b/api\"] }\n",
+        "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"a.b/api\"]\n",
     );
 
     assert_eq!(

@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use phase::AppName;
 
 use super::env_value::Part;
-use super::{EnvValue, Joined, Manifest, Permissions, Process, Ready, ReadyCheck};
+use super::{EnvValue, Joined, Manifest, Process, Ready, ReadyCheck};
 use crate::phase_plan::{Unrunnable, app_name};
 use crate::service::{Service, ServiceKind};
 
@@ -224,25 +224,6 @@ impl Manifest {
                     // folder, which the merged manifest resolves.
                     other_units: process.other_units.clone(),
                     oneshot: process.oneshot,
-                    permissions: process
-                        .permissions
-                        .as_ref()
-                        .map(|permissions| {
-                            Ok(Permissions {
-                                write: permissions.write.clone(),
-                                listen: permissions
-                                    .listen
-                                    .iter()
-                                    .map(|port| rename(port))
-                                    .collect(),
-                                connect: permissions
-                                    .connect
-                                    .iter()
-                                    .map(app)
-                                    .collect::<Result<_, _>>()?,
-                            })
-                        })
-                        .transpose()?,
                     needs: process.needs.clone(),
                     build: process.build.clone(),
                     gate: process.gate,

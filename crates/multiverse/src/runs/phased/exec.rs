@@ -2,10 +2,8 @@
 //! of a running unit through phase's `exec`.
 //!
 //! [`Runs::exec_target`] finds the unit and builds the workspace's plan
-//! the way `up` builds it, so the command receives the same variables,
-//! directory and sandbox as the unit's process. The caller then reads
-//! [`Exec::sandboxed`] to choose how it handles Ctrl-C, and runs the
-//! command with [`Exec::run`].
+//! the way `up` builds it, so the command receives the same variables and
+//! directory as the unit's process, and runs the command with [`Exec::run`].
 
 use std::fmt;
 use std::time::Duration;
@@ -83,10 +81,6 @@ pub enum ExecTarget<'a> {
     NotRunning,
     /// phase cannot run the manifest.
     Unrunnable(Unrunnable),
-    /// The unit is a host process whose permissions the grant of its
-    /// repository does not cover, so `exec` runs nothing and
-    /// asks no question. The ask of the unit is the only one.
-    NotGranted(Vec<super::PermissionAsk>),
 }
 
 /// A command's context: the running unit of a workspace and the plan that
@@ -102,8 +96,6 @@ pub struct Exec<'a> {
     app: AppName,
     /// The unit's one process.
     process: ProcessName,
-    /// Whether the command runs under the unit's sandbox.
-    sandboxed: bool,
     /// The secret and generated variables of the unit, which the command does
     /// not receive, each with whether a task that lists it can receive it.
     left_out: Vec<(String, bool)>,
@@ -116,7 +108,6 @@ impl fmt::Debug for Exec<'_> {
             .field("id", &self.id)
             .field("app", &self.app)
             .field("process", &self.process)
-            .field("sandboxed", &self.sandboxed)
             .finish_non_exhaustive()
     }
 }
@@ -150,15 +141,11 @@ pub enum ExecEnd {
     /// run.
     NotRunning,
     /// The command could not start, such as when its program does not
-    /// exist in a host process's context or its sandbox cannot be built.
+    /// exist in a host process's context.
     Unstartable {
         /// Why, in phase's words, which hold no variable's value.
         reason: String,
     },
-    /// The unit runs under the sandbox, and the command's standard input,
-    /// output or error is a terminal. phase does not pass a terminal to a
-    /// sandboxed command, so the command did not run.
-    NeedsTerminal,
 }
 
 /// Reports whether the unit of phase's row `row` runs, so a command can
@@ -176,8 +163,8 @@ impl Runs {
     /// command, or the outcome that says why no command can run there.
     ///
     /// The plan is the one that `up` builds from the same manifest and
-    /// ports, so a host command receives the same variables, directory and
-    /// sandbox as the unit's process. The variables that phase passes
+    /// ports, so a host command receives the same variables and directory as
+    /// the unit's process. The variables that phase passes
     /// through, such as `PATH`, come from the environment of the caller of
     /// `exec`, which can differ from the one that ran `up`. A unit name
     /// of a workspace with several checkouts carries its checkout's
@@ -185,8 +172,7 @@ impl Runs {
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Runs::status`], and [`Error::Phase`] when
-    /// phase cannot tell whether the unit runs under the sandbox.
+    /// Returns the errors of [`Runs::status`].
     pub fn exec_target<'a>(
         &'a self,
         workspace: &Workspace,
@@ -224,23 +210,16 @@ impl Runs {
             Ok(built) => built,
             Err(unrunnable) => return Ok(ExecTarget::Unrunnable(unrunnable)),
         };
-        // A command runs with its unit's permissions, so a unit whose
-        // permissions grew since a person granted them runs no command.
-        if manifest.processes.contains_key(unit) {
-            match self.ask_of(workspace, &id, manifest, std::slice::from_ref(&app))? {
-                Ok((asks, _)) if asks.is_empty() => {}
-                Ok((asks, _)) => return Ok(ExecTarget::NotGranted(asks)),
-                Err(unrunnable) => return Ok(ExecTarget::Unrunnable(unrunnable)),
-            }
-        }
         // A unit that only phase's run record names, and the manifest no
         // longer declares, is in no plan, so no command can run in its
         // context, and `up` would not start it either.
-        let sandboxed = match self.phase.exec_sandboxed(&built.plan, &app, &process) {
-            Ok(sandboxed) => sandboxed,
-            Err(PhaseError::UnknownTarget { .. }) => return Ok(ExecTarget::UnknownProcess),
-            Err(error) => return Err(self.phase_error(&id, error)),
-        };
+        let in_plan = built
+            .plan
+            .app(&app)
+            .is_some_and(|planned| planned.processes.iter().any(|p| p.name == process));
+        if !in_plan {
+            return Ok(ExecTarget::UnknownProcess);
+        }
         let left_out = manifest.processes.get(unit).and_then(|process| {
             let inputs = self.inputs(workspace, &id, manifest);
             // The plan read the same file, so a failure here names nothing new.
@@ -254,7 +233,6 @@ impl Runs {
             built,
             app,
             process,
-            sandboxed,
             left_out: left_out.unwrap_or_default(),
         }))
     }
@@ -273,34 +251,21 @@ impl Exec<'_> {
             .collect()
     }
 
-    /// Reports whether the command runs under the unit's sandbox, in a
-    /// session of its own. The terminal's Ctrl-C then reaches only the
-    /// caller, which sets the cancel flag that it passes to
-    /// [`Exec::run`]. Otherwise a command with a terminal shares the
-    /// caller's process group and receives Ctrl-C itself, and the caller
-    /// catches `SIGINT` without setting the flag. A command without a
-    /// terminal runs in a process group of its own, which phase ends when
-    /// the command exits or is cancelled.
-    #[must_use]
-    pub const fn sandboxed(&self) -> bool {
-        self.sandboxed
-    }
-
     /// Runs `command`, as separate values that no shell reads, in the
     /// unit's context with the caller's standard streams, and returns how
     /// it ended. `terminal` says whether the caller gives the command a
     /// terminal, which mxv does when its standard input and output are
-    /// both terminals: a sandboxed host command is refused with
-    /// [`ExecEnd::NeedsTerminal`]. `agent` is the coding agent
+    /// both terminals: a command with a terminal shares the caller's process
+    /// group and receives Ctrl-C itself, while one without runs in a process
+    /// group of its own that phase ends when the command exits or is
+    /// cancelled. `agent` is the coding agent
     /// that runs the caller, which the command receives as `AI_AGENT`
     /// unless the unit declares that variable. When `cancel` is set,
     /// phase stops the command with `TERM`, and with `KILL` after its kill
     /// wait.
     ///
     /// A host command runs outside phase's record, so `mxv down` does not
-    /// stop it, and it outlives the unit's process when it runs longer. A
-    /// sandboxed command whose sandbox the launcher cannot apply exits with
-    /// 78 after it writes why to standard error.
+    /// stop it, and it outlives the unit's process when it runs longer.
     ///
     /// # Errors
     ///
@@ -332,7 +297,6 @@ impl Exec<'_> {
         ) {
             Ok(finished) => Ok(ExecEnd::Exited(finished.into())),
             Err(PhaseError::ExecUnstartable { reason, .. }) => Ok(ExecEnd::Unstartable { reason }),
-            Err(PhaseError::ExecNeedsTerminal { .. }) => Ok(ExecEnd::NeedsTerminal),
             Err(error) => Err(self.runs.phase_error(&self.id, error)),
         }
     }

@@ -8,8 +8,6 @@
     reason = "the tests read the real clock and the files and directories that they and the code under test write"
 )]
 
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "archive/reused_name.rs"]
 mod reused_name;
 #[path = "support/ssh.rs"]
@@ -111,7 +109,6 @@ impl Setup {
     }
 
     fn run_in(&self, dir: &Path, args: &[&str]) -> (i32, Value) {
-        grants::before(&self.root().join("state/mxv"), args);
         Self::finished(self.command(dir), args)
     }
 
@@ -700,7 +697,6 @@ impl Setup {
     /// Runs `mxv` with `args` and `--json` at the root, and returns the
     /// exit code, the document that it printed and its standard error.
     fn run_with_errors(&self, args: &[&str]) -> (i32, Value, String) {
-        grants::before(&self.root().join("state/mxv"), args);
         let output = self
             .command(&self.root())
             .args(args)
@@ -2730,10 +2726,6 @@ fn a_restore_of_an_archive_whose_origin_has_a_query_refuses_before_any_clone() {
         "{document}"
     );
     assert!(!document.to_string().contains("s3cret"), "{document}");
-    grants::before(
-        &setup.root().join("state/mxv"),
-        &["restore", "triage", "--yes"],
-    );
     let output = setup
         .command(&setup.root())
         .args(["restore", "triage", "--yes"])

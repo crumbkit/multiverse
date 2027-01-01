@@ -185,23 +185,12 @@ impl Environment {
     /// starts each keeper as `mxv phase keep` and passes the caller's
     /// variables to host processes.
     pub(crate) fn runs(&self) -> Result<Runs, MxvFailure> {
-        // A sandboxed app may never touch mxv's workspace records and run
-        // files, which the state directory holds, or the mirrors that
-        // clones borrow objects from. The workspaces themselves also lie
-        // under mxv's data directory, so only the mirrors are protected
-        // there.
         let https = self.proxy()?.url_address();
         let mut runs = Runs::new(&self.state()?)
             .with_proxy_urls(self.state()?.join("workspaces"), https)
             .with_mirrors(self.mirrors()?)
             .with_services(self.service_data()?)
-            .with_caller(self.caller.clone())
-            .with_protected(vec![
-                self.state()?,
-                self.mirrors()?,
-                self.proxy_data()?,
-                self.service_data()?,
-            ]);
+            .with_caller(self.caller.clone());
         if self.test_keychain {
             runs = runs.with_keychain(multiverse::KeychainPlace::Scratch(
                 self.state()?.join("test-keychain"),
@@ -249,15 +238,9 @@ impl Environment {
         Ok(proxy)
     }
 
-    /// Returns the directory of the proxy's certificates and keys,
-    /// `$XDG_DATA_HOME/mxv/proxy`, which no sandboxed app may touch.
-    fn proxy_data(&self) -> Result<PathBuf, MxvFailure> {
-        Ok(self.bases()?.data.join("mxv").join("proxy"))
-    }
-
     /// Returns the run files that [`Environment::runs`] builds, or `None`
     /// when mxv's state or data directory is unknown. It is public only so
-    /// that a test can start a sandboxed app under mxv's own layout.
+    /// that a test can start an app under mxv's own layout.
     #[doc(hidden)]
     #[must_use]
     pub fn runs_for_tests(&self) -> Option<Runs> {
@@ -303,7 +286,7 @@ impl Environment {
 
     /// Returns the directory of the workspaces' service data,
     /// `$XDG_DATA_HOME/mxv/services`, which holds each workspace's
-    /// PostgreSQL cluster and secret and which no sandboxed app may touch.
+    /// PostgreSQL cluster and secret.
     pub(crate) fn service_data(&self) -> Result<PathBuf, MxvFailure> {
         Ok(self.bases()?.data.join("mxv").join("services"))
     }

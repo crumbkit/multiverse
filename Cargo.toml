@@ -5,8 +5,7 @@ members = ["crates/multiverse", "crates/mxv", "crates/phase"]
 [workspace.package]
 version = "0.33.0"
 edition = "2024"
-# nono, which applies phase's sandbox, needs Rust 1.95, so the workspace's
-# MSRV is 1.95.
+# Rust 1.95 is the workspace's MSRV.
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/crumbkit/multiverse"
@@ -37,11 +36,11 @@ starmap-resolve = { version = "0.5.0", default-features = false }
 # on too.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 
-# secrecy holds the secrets that multiverse and phase pass to a process or a
-# container (BASE-24): a `SecretString` or `SecretBox` prints a placeholder
-# as `Debug` and overwrites its value with zeros when it drops, and only
-# the files that rust-standards.toml's BASE-24 binding lists call
-# `expose_secret`. starmap already holds its secrets in it.
+# secrecy holds the secrets that multiverse and phase pass to a process
+# (BASE-24): a `SecretString` or `SecretBox` prints a placeholder as `Debug`
+# and overwrites its value with zeros when it drops, and only the files that
+# rust-standards.toml's BASE-24 binding lists call `expose_secret`. starmap
+# already holds its secrets in it.
 secrecy = { version = "0.10.3", default-features = false }
 
 # clap parses the `mxv` command line. The workspace entry enables only
@@ -82,12 +81,7 @@ schemars = { version = "1.2.3", default-features = false, features = ["std", "de
 # something else reaped never signals its process group. Its `forward`
 # feature stays off, because mxv's signal module owns every signal: a run
 # that a terminal's Ctrl-C must reach uses `Scope::Child`, and a run in a
-# group of its own, such as `docker logs`, watches the cancel that the
-# signal module sets. 0.6.17 is the first release whose readers, at the
-# drain deadline, take what each pipe still holds, which phase's bounded
-# queue for `docker logs` relies on. phase runs a sandboxed command of
-# `mxv exec` and each sandboxed build with `Scope::Session`, which 0.6.15
-# added, because the sandbox's launcher starts a session of its own.
+# group of its own watches the cancel that the signal module sets.
 crumbkit-process = "0.11.0"
 
 # etcetera finds the XDG base directories of mxv, as crumbkit does. It has
@@ -105,8 +99,7 @@ toml = { version = "1.2.1", default-features = false }
 regex = { version = "1.13.1", default-features = false, features = ["std", "unicode", "perf"] }
 
 # sha2 and hmac compute phase's keyed digest of the values of a process's
-# variables that are not secrets, as HMAC-SHA-256. nono already builds
-# sha2 0.11 for phase, and hmac 0.13 is the release that builds on it.
+# variables that are not secrets, as HMAC-SHA-256.
 sha2 = { version = "0.11.1", default-features = false }
 hmac = { version = "0.13.0", default-features = false }
 
@@ -175,28 +168,12 @@ snapbox = { version = "1.2.2", default-features = false }
 # which it removes when the test ends. Only tests use it.
 tempfile = { version = "3.27.0", default-features = false }
 
-# nono applies the operating system's sandbox to a keeper's app: Seatbelt
-# on macOS and Landlock on Linux (decision P9). It is pinned to 0.84.0
-# exactly, because phase relies on the order in which nono's Seatbelt
-# profile emits phase's own network rules, and on its macOS profile,
-# unchanged since 0.82, which lets a process exec a program only inside a
-# path it may read, so phase's grant of the program an `exec` names is what
-# lets it start. An upgrade is a change of its own that runs the macOS
-# sandbox tests. Its default feature reads the system keyring, which phase
-# never uses, so the workspace entry turns off its default features.
-nono = { version = "=0.84.0", default-features = false }
-
-# rustls-native-certs loads the system's trusted roots as the AWS SDK's
-# native-roots TLS does. Only a macOS sandbox test of phase uses it, to
-# show that a sandboxed process can load them. It has no features.
-rustls-native-certs = { version = "0.8.5", default-features = false }
-
 # The lint table is lints/base.toml and lints/library.toml of the Rust
 # standards (BASE-1, LIB-2, LIB-3). A build with CARGO_BUILD_WARNINGS=deny
 # fails on any warning, and every package inherits the table through
 # `[lints] workspace = true`.
 [workspace.lints.rust]
-unsafe_code = "deny"                   # BASE-3; rust-standards.toml's unsafe-libproc decision names the modules that expect it: phase's record/process/darwin.rs and sandbox/launch.rs, mxv's admission.rs, and five test modules of phase
+unsafe_code = "deny"                   # BASE-3; rust-standards.toml's unsafe-libproc decision names the modules that expect it: phase's record/process/darwin.rs, mxv's admission.rs and signals.rs, and four test modules of phase
 unreachable_pub = "warn"               # BASE-8
 missing_debug_implementations = "warn"
 missing_docs = "deny"                  # LIB-2

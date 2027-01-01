@@ -46,12 +46,8 @@ pub(crate) struct ProcessRow {
     /// The unit's log file, which `mxv logs` prints, or null for a
     /// container, whose output docker keeps and `mxv logs` also prints.
     pub(super) log: Option<String>,
-    /// Whether phase runs a host process under its sandbox, as phase
-    /// describes it: `seatbelt (partial: <what it leaves open>)` on macOS,
-    /// or `unsandboxed (<reason>)`, such as `unsandboxed (its app declares
-    /// no permissions)` for a process whose manifest has no `permissions`
-    /// table. It is null for a container and for a process that phase
-    /// does not run.
+    /// Always null; mxv no longer sandboxes host processes, and this field is
+    /// retained for schema compatibility.
     pub(super) sandbox: Option<String>,
     /// What `up` and `restart` found about the unit beside its state:
     /// a warning when the unit's running container still has its

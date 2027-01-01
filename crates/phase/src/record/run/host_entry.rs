@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::{EntryState, PlanHash, ValuesDigest};
 use crate::name::{AppName, PortName, ProcessName};
 use crate::plan::restart::{Restart, Stop};
-use crate::sandbox::Sandboxing;
 
 /// The port that a host process listens on, by its app port's name and the
 /// host port that the plan gave it.
@@ -52,9 +51,7 @@ pub(crate) struct HostEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plan_hash: Option<PlanHash>,
     /// The hash of what phase last launched the process from: its own
-    /// part of the plan, which `AppPlan::process_digest` gives, and for a
-    /// sandboxed process the sandbox that phase built for it, apart from
-    /// the grants that come from the inherited `PATH`. A later `up`
+    /// part of the plan, which `AppPlan::process_digest` gives. A later `up`
     /// restarts a running process whose hash changed. It holds no
     /// environment value. It is `None` for a keeper, for a process that
     /// phase has not started yet, and in a record before `phase/run/v6`,
@@ -98,13 +95,10 @@ pub(crate) struct HostEntry {
     /// started yet, and in a record before `phase/run/v7`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) log_start: Option<u64>,
-    /// How phase launched the process, under which sandbox or unsandboxed
-    /// and why, which `status` shows. A keeper's restart runs under the
-    /// same sandbox, so it keeps it. It is `None` for a keeper, for a
-    /// process that phase has not started yet, and in a record that phase
-    /// wrote before it recorded the sandbox.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) sandbox: Option<Sandboxing>,
+    /// Legacy sandbox field accepted from older `phase/run/v8` records and
+    /// never written.
+    #[serde(default, skip_serializing)]
+    pub(crate) sandbox: Option<serde_json::Value>,
     /// What phase launched a oneshot from: the hash of its part of the
     /// plan and the runs of what it depends on. phase's launch of the
     /// process sets it. It is `None` for a keeper, for a process that is

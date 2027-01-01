@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Setup, commit, grants, row};
+use super::{Setup, commit, row};
 use crate::support::git;
 
 /// The workspaces whose pull request merged. The one between them is not
@@ -201,7 +201,6 @@ fn with_unit(setup: &Setup, name: &str, script: &str) {
     );
     git(&checkout, &["add", "mxv.toml"]);
     git(&checkout, &["commit", "--quiet", "-m", "Manifest"]);
-    grants::grant_all(&setup.root().join("state/mxv"));
     let (exit, stdout, stderr) = setup.text(&["up", "-w", name]);
     assert_eq!(exit, 0, "{stdout}{stderr}");
 }

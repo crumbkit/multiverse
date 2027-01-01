@@ -9,8 +9,6 @@
     reason = "the tests read the real clock and the files and directories that they and the code under test write"
 )]
 
-#[path = "support/grants.rs"]
-mod grants;
 #[path = "support/held_lock.rs"]
 mod held_lock;
 #[path = "support/git.rs"]
@@ -134,7 +132,6 @@ impl Setup {
     )]
     fn std_command(&self, args: &[&str]) -> std::process::Command {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mxv"));
         command
             .args(args)

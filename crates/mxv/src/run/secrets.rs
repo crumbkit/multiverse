@@ -38,7 +38,7 @@ pub(super) fn ask_first(
     let tasks = std::slice::from_ref(task);
     let (found, _) =
         runs.task_secret_granting(&id, workspace, &manifest.unwrap_or_default(), tasks);
-    let waits = Waits::of(workspace, Vec::new(), found.asks, &[]);
+    let waits = Waits::of(workspace, found.asks);
     if !waits.is_empty() && crate::ask(output, question(crate::screen(), &waits)) {
         grant_all(runs, &waits).map_err(Unfinished::from)?;
     }

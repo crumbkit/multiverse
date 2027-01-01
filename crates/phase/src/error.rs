@@ -150,8 +150,7 @@ pub enum PhaseError {
         target: String,
     },
     /// `exec` could not start the command in the context of a process, for
-    /// example because its program does not exist or its sandbox cannot
-    /// be built.
+    /// example because its program does not exist.
     #[non_exhaustive]
     ExecUnstartable {
         /// The app.
@@ -160,20 +159,6 @@ pub enum PhaseError {
         process: ProcessName,
         /// Why, which holds no environment value.
         reason: String,
-    },
-    /// `exec` refused a sandboxed host command under
-    /// [`ExecIo::Inherit`](crate::ExecIo::Inherit) whose caller said its
-    /// standard input is a terminal, or whose caller's standard input,
-    /// output or error is one. A sandboxed command runs in a session of its
-    /// own with no controlling terminal, so that it cannot push input into
-    /// the caller's shell or read what the user types, and phase does not
-    /// relay a terminal to it yet.
-    #[non_exhaustive]
-    ExecNeedsTerminal {
-        /// The app.
-        app: AppName,
-        /// The process whose context the command would run in.
-        process: ProcessName,
     },
     /// phase tried to record a change to an object that the run record does
     /// not name, which is a fault in phase.
@@ -208,7 +193,6 @@ impl PhaseError {
             Self::NotRunnable { .. } => "phase::app::not_runnable",
             Self::UnknownTarget { .. } => "phase::select::unknown",
             Self::ExecUnstartable { .. } => "phase::exec::unstartable",
-            Self::ExecNeedsTerminal { .. } => "phase::exec::sandboxed_terminal",
             Self::Unplanned { .. } => "phase::record::unplanned",
         }
     }
@@ -266,7 +250,6 @@ impl std::error::Error for PhaseError {
             | Self::NotRunnable { .. }
             | Self::UnknownTarget { .. }
             | Self::ExecUnstartable { .. }
-            | Self::ExecNeedsTerminal { .. }
             | Self::Unplanned { .. } => None,
         }
     }

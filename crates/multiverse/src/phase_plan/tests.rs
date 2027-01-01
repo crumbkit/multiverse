@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use phase::{
-    AppName, EnvironmentSource as _, Plan, PortName, ProcessName, RunnerKind, Source, WorkspaceId,
-};
+use phase::{AppName, EnvironmentSource as _, Plan, ProcessName, RunnerKind, Source, WorkspaceId};
 
 use crate::manifest::{Manifest, ManifestProblem};
 use crate::name::WorkspaceName;
@@ -619,259 +617,6 @@ fn a_cwd_that_leaves_the_workspace_is_unrunnable() {
     assert_eq!(unrunnable.unit.as_deref(), Some("api"));
 }
 
-/// A checkout's manifest whose process `server` runs sandboxed: it writes
-/// `target`, listens on `http` and connects to `db`.
-const SANDBOXED_SERVER: &str = r#"ports = ["http", "db"]
-
-[processes.db]
-argv = ["true"]
-ports = { PORT = "db" }
-listen = "db"
-
-[processes.server]
-argv = ["cargo", "run"]
-cwd = "server"
-ports = { PORT = "http", DB_PORT = "db" }
-listen = "http"
-depends_on = ["db"]
-permissions = { write = ["target", "$STATE"], listen = ["http"], connect = ["db"] }
-
-[processes.tool]
-argv = ["true"]
-"#;
-
-/// Returns the strings of `names`.
-fn strings<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
-    names.into_iter().map(str::to_owned).collect()
-}
-
-#[test]
-fn a_process_with_permissions_gives_its_app_its_writes_listen_ports_and_connections() {
-    let ports = BTreeMap::from([("http".to_owned(), 41_000), ("db".to_owned(), 41_001)]);
-    let name = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let caller = CallerEnvironment::default();
-    let manifest = manifest(SANDBOXED_SERVER);
-    let built = build(&Inputs {
-        manifest: &manifest,
-        workspace: &name,
-        id: &id,
-        checkout: Path::new("/work/triage/app"),
-        roots: Vec::new(),
-        ports: &ports,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &caller,
-        own_command: None,
-        urls: crate::phase_plan::ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    })
-    .unwrap();
-    let server = built.plan.app(&app("server")).unwrap();
-    let permissions = server.permissions.as_ref().unwrap();
-    assert_eq!(permissions.write, strings(["target", "$STATE"]));
-    assert_eq!(
-        permissions.listen,
-        BTreeSet::from([PortName::try_from("http".to_owned()).unwrap()])
-    );
-    assert_eq!(permissions.connect, strings(["db"]));
-    assert!(permissions.secrets.is_empty());
-    assert_eq!(server.depends, vec![app("db")]);
-}
-
-#[test]
-fn the_requested_permissions_of_host_units_need_no_ports_and_match_the_plan() {
-    let name = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let caller = CallerEnvironment::default();
-    let manifest = manifest(SANDBOXED_SERVER);
-    let no_ports = BTreeMap::new();
-    let units = manifest.units_in_order();
-
-    let requested = crate::phase_plan::permissions(
-        &Inputs {
-            manifest: &manifest,
-            workspace: &name,
-            id: &id,
-            checkout: Path::new("/work/triage/app"),
-            roots: Vec::new(),
-            ports: &no_ports,
-            workspace_dir: None,
-            grace: Duration::from_secs(5),
-            caller: &caller,
-            own_command: None,
-            urls: crate::phase_plan::ProxyUrls::default(),
-            read_starmaps: true,
-            origins: Vec::new(),
-            native: Default::default(),
-        },
-        &units,
-    )
-    .unwrap();
-
-    let mut server = phase::Permissions::default();
-    server.write = strings(["target"]);
-    server.listen = BTreeSet::from([PortName::try_from("http".to_owned()).unwrap()]);
-    server.connect = strings(["db"]);
-    assert_eq!(
-        requested,
-        BTreeMap::from([
-            (app("db"), phase::Grant::Unsandboxed),
-            (app("server"), phase::Grant::Sandboxed(server)),
-            (app("tool"), phase::Grant::Unsandboxed),
-        ])
-    );
-}
-
-#[test]
-fn a_process_without_permissions_gives_its_app_none() {
-    let built = plan_of(&manifest(APP), &CallerEnvironment::default());
-    assert_eq!(built.plan.app(&app("api")).unwrap().permissions, None);
-    assert_eq!(built.plan.app(&app("db")).unwrap().permissions, None);
-}
-
-#[test]
-fn a_merged_manifest_gives_each_checkouts_permissions_its_prefixed_port_and_unit_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let path = root.join("triage");
-    let checkouts = ["api", "web"]
-        .iter()
-        .map(|folder| {
-            std::fs::create_dir_all(path.join(folder).join("server")).unwrap();
-            write(path.join(folder).join("mxv.toml"), SANDBOXED_SERVER);
-            Checkout::new(
-                (*folder).to_owned(),
-                &root.join("source").join(folder),
-                path.join(folder),
-                "triage".to_owned(),
-                "refs/remotes/origin/main".to_owned(),
-                unmade_clone(),
-            )
-        })
-        .collect();
-    // The workspace manifest's process runs in the checkout `web`, and its
-    // write path is relative to the workspace's directory.
-    write(
-        path.join("mxv.toml"),
-        "[processes.proxy]\nargv = [\"caddy\", \"run\"]\ncwd = \"web\"\ndepends_on = [\"api-server\"]\npermissions = { write = [\"web/dist\"], connect = [\"api-server\"] }\n",
-    );
-    let workspace = Workspace::new("triage".parse().unwrap(), path, checkouts);
-    let manifest = workspace.manifest().unwrap().unwrap();
-    let ports: BTreeMap<String, u16> = ["api-http", "api-db", "web-http", "web-db"]
-        .into_iter()
-        .zip(41_000..)
-        .map(|(port, number)| (port.to_owned(), number))
-        .collect();
-    let name = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let caller = CallerEnvironment::default();
-    let built = build(&Inputs {
-        manifest: &manifest,
-        workspace: &name,
-        id: &id,
-        checkout: &workspace.path,
-        roots: roots(&workspace),
-        ports: &ports,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &caller,
-        own_command: None,
-        urls: crate::phase_plan::ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    })
-    .unwrap();
-    for prefix in ["api", "web"] {
-        let server = built.plan.app(&app(&format!("{prefix}-server"))).unwrap();
-        let permissions = server.permissions.as_ref().unwrap();
-        assert_eq!(permissions.write, strings(["target", "$STATE"]), "{prefix}");
-        assert_eq!(
-            permissions.listen,
-            BTreeSet::from([PortName::try_from(format!("{prefix}-http")).unwrap()]),
-            "{prefix}"
-        );
-        assert_eq!(
-            permissions.connect,
-            BTreeSet::from([format!("{prefix}-db")]),
-            "{prefix}"
-        );
-        assert_eq!(
-            built
-                .plan
-                .app(&app(&format!("{prefix}-tool")))
-                .unwrap()
-                .permissions,
-            None
-        );
-    }
-    let proxy = built.plan.app(&app("proxy")).unwrap();
-    let permissions = proxy.permissions.as_ref().unwrap();
-    assert_eq!(permissions.write, strings(["dist"]));
-    assert_eq!(permissions.connect, strings(["api-server"]));
-}
-
-/// Returns why the plan refuses the process `server` of
-/// [`SANDBOXED_SERVER`] when it runs in the checkout `web` of a workspace
-/// and may write the absolute path `write`.
-fn unrunnable_write(write: &str) -> crate::phase_plan::Unrunnable {
-    let mut manifest = manifest(SANDBOXED_SERVER);
-    let server = manifest.processes.get_mut("server").unwrap();
-    server.cwd = PathBuf::from("/work/triage/web");
-    server.permissions.as_mut().unwrap().write = BTreeSet::from([write.to_owned()]);
-    let ports = BTreeMap::from([("http".to_owned(), 41_000), ("db".to_owned(), 41_001)]);
-    let name = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let caller = CallerEnvironment::default();
-    let Err(unrunnable) = build(&Inputs {
-        manifest: &manifest,
-        workspace: &name,
-        id: &id,
-        checkout: Path::new("/work/triage"),
-        roots: vec![
-            PathBuf::from("/work/triage/api"),
-            PathBuf::from("/work/triage/web"),
-            PathBuf::from("/work/triage"),
-        ],
-        ports: &ports,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &caller,
-        own_command: None,
-        urls: crate::phase_plan::ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    }) else {
-        panic!("the write path {write} built a plan");
-    };
-    assert_eq!(unrunnable.unit.as_deref(), Some("server"));
-    unrunnable
-}
-
-#[test]
-fn a_workspace_manifests_write_path_outside_the_checkout_its_process_runs_in_is_unrunnable() {
-    let message = unrunnable_write("/work/triage/api/target").message;
-    assert!(message.contains("/work/triage/api/target"), "{message}");
-    assert!(
-        message.contains("outside \"/work/triage/web\""),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_write_path_that_is_the_whole_checkout_its_process_runs_in_is_unrunnable_and_says_so() {
-    let message = unrunnable_write("/work/triage/web").message;
-    assert!(
-        message.contains("the whole checkout it runs in"),
-        "{message}"
-    );
-    assert!(!message.contains("outside"), "{message}");
-}
-
 const WITH_TASK: &str = "[processes.api]\nargv = [\"true\"]\n\n[tasks.test]\nargv = [\"true\"]\n";
 
 #[test]
@@ -949,7 +694,7 @@ fn a_task_receives_its_own_ports_under_the_names_in_its_own_file() {
 }
 
 #[test]
-fn a_task_enters_the_plan_under_the_reserved_app_with_no_sandbox() {
+fn a_task_enters_the_plan_under_the_reserved_app() {
     let built = task_plan(Path::new("."));
     let task = built
         .plan
@@ -958,7 +703,6 @@ fn a_task_enters_the_plan_under_the_reserved_app_with_no_sandbox() {
         .find(|plan| plan.name.as_str() == TASK_APP)
         .unwrap();
     assert_eq!(task.runner, RunnerKind::Host);
-    assert_eq!(task.permissions, None);
     assert_eq!(task.processes[0].cwd, None);
     assert_eq!(task.processes[0].run, ["mise", "run", "test"]);
 }
@@ -1530,23 +1274,6 @@ fn a_deployed_secret_entry_for_a_variable_the_starmap_file_does_not_declare_a_se
 }
 
 #[test]
-fn a_sandboxed_unit_that_binds_a_deployed_provider_starts_with_a_warning_naming_its_host() {
-    let text = deployed_ledger("").replace(
-        "env = { RUST_LOG = \"info\" }",
-        "env = { RUST_LOG = \"info\" }\ndepends_on = [\"catalogue-api\"]\npermissions = { write = [\"$STATE\"], listen = [\"shelf-http\"], connect = [\"catalogue-api\"] }",
-    );
-    let built = needs_plan_of(&text).unwrap();
-    let notes = &built.notes["shelf-web"];
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    let crate::runs::ProcessNote::DeployedUnreachable { host, message } = &notes[0] else {
-        panic!("not a deployed warning: {notes:?}");
-    };
-    assert_eq!(host, "ledger.staging.acme.example");
-    assert!(message.contains("`shelf-web`"), "{message}");
-    assert!(notes[0].is_warning());
-}
-
-#[test]
 fn the_digest_of_a_manifest_environment_is_hmac_sha256_of_each_framed_name_and_value() {
     use hmac::{Hmac, KeyInit as _, Mac as _};
 
@@ -1576,50 +1303,6 @@ fn the_digest_of_a_manifest_environment_is_hmac_sha256_of_each_framed_name_and_v
     let mut changed = vars.clone();
     changed[1].1 = crate::redacted::Redacted::new(["pass", "word", "-", "three"].concat());
     assert_ne!(super::keyed_digest(&key, &changed), expected);
-}
-
-#[test]
-fn a_sandboxed_unit_that_binds_a_unit_of_another_checkout_its_connect_omits_starts_with_a_warning()
-{
-    let text = NEEDS_MERGED.replace(
-        "env = { RUST_LOG = \"info\" }",
-        "env = { RUST_LOG = \"info\" }\npermissions = { listen = [\"shelf-http\"] }",
-    );
-    let built = needs_plan_of(&text).unwrap();
-    // The other note is the one for LEDGER_URL, whose checkout the
-    // workspace lacks.
-    let notes: Vec<_> = built.notes["shelf-web"]
-        .iter()
-        .filter(|note| matches!(note, crate::runs::ProcessNote::Unconnected { .. }))
-        .collect();
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    let crate::runs::ProcessNote::Unconnected { unit, message } = notes[0] else {
-        panic!("not an unconnected warning: {notes:?}");
-    };
-    assert_eq!(unit, "catalogue/api");
-    assert_eq!(
-        message,
-        "started `shelf-web`, which is sandboxed and binds `catalogue/api`, which its `connect` omits, so its calls there fail; add `\"catalogue/api\"` to its `depends_on` and `permissions.connect`"
-    );
-    assert!(notes[0].is_warning());
-}
-
-#[test]
-fn a_sandboxed_unit_whose_connect_names_the_unit_it_binds_and_an_unsandboxed_one_get_no_warning() {
-    let connected = NEEDS_MERGED.replace(
-        "env = { RUST_LOG = \"info\" }",
-        "env = { RUST_LOG = \"info\" }\ndepends_on = [\"catalogue-api\"]\npermissions = { listen = [\"shelf-http\"], connect = [\"catalogue-api\"] }",
-    );
-    for text in [connected.as_str(), NEEDS_MERGED] {
-        let built = needs_plan_of(text).unwrap();
-        assert!(
-            !built.notes["shelf-web"]
-                .iter()
-                .any(|note| matches!(note, crate::runs::ProcessNote::Unconnected { .. })),
-            "{:?}",
-            built.notes
-        );
-    }
 }
 
 #[test]

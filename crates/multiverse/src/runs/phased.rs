@@ -51,10 +51,7 @@ pub use build::{
 pub(crate) use exec::AI_AGENT;
 pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 pub(crate) use forget::Forgotten;
-pub use grants::{
-    Access, AskedUnit, AskedWrite, GrantRepository, Granting, Outside, PermissionAsk, Routine,
-    WriteReason,
-};
+pub use grants::GrantRepository;
 pub(super) use long_waits::LongWaits;
 use status::pid;
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
@@ -135,8 +132,7 @@ fn left(name: &str, app: &phase::AppReport, row: Option<&StatusRow>) -> Unstoppa
             Note::ListenerUnknown { .. }
             | Note::DetachedListener { .. }
             | Note::NotOurs { .. }
-            | Note::PlanChanged { .. }
-            | Note::Sandboxed { .. } => None,
+            | Note::PlanChanged { .. } => None,
             _ => None,
         })
         .unwrap_or_else(|| (row.and_then(pid).unwrap_or_default(), true));
@@ -250,7 +246,6 @@ fn phase_code(code: &str) -> &'static str {
         "phase::select::unknown",
         "phase::exec::not_running",
         "phase::exec::unstartable",
-        "phase::exec::sandboxed_terminal",
         "phase::record::unplanned",
     ];
     CODES
