@@ -43,8 +43,10 @@ permissions = { write = ["target"], connect = ["api", "db"] }
 argv = ["true"]
 starmap = "web.toml"
 
-[containers.db]
-image = "postgres:17.2"
+[processes.db]
+argv = ["true"]
+starmap = "web.toml"
+permissions = {}
 "#;
 
 /// What [`SHOP`] waits for, as the short question prints it.
@@ -114,7 +116,7 @@ fn the_question_names_what_leaves_the_workspace_and_counts_the_rest() {
     let one = question(Screen::TESTED, &waiting.repositories);
     let batch = batch_question(Screen::TESTED, &waiting);
 
-    assert_eq!(one.text, short(&LINES, 9));
+    assert_eq!(one.text, short(&LINES, 10));
     assert_eq!(batch, one);
 }
 
@@ -142,6 +144,8 @@ Routine, needs no yes:
     write to "target" in its checkout
     listen on the port api
     connect to db
+  db:
+    run in the sandbox, writing only its own state and temporary directories
   web:
     write to "web/node_modules/.vite" in its checkout
     listen on the port web
@@ -216,13 +220,13 @@ fn two_repositories_share_one_question_and_a_wide_line_breaks_between_words() {
     assert_eq!(
         asked.text,
         format!(
-            "2 repositories ask for access that leaves their workspaces:\n\n  \"search\", for find\n    indexer writes \"data\", which is not a build folder\n  \"shop\", for cart\n{shop}\n9 routine permissions inside the workspaces need no yes.\nA yes covers every workspace that contains one of these repositories, later\nones too.\nType d for details.\nGrant all of this?"
+            "2 repositories ask for access that leaves their workspaces:\n\n  \"search\", for find\n    indexer writes \"data\", which is not a build folder\n  \"shop\", for cart\n{shop}\n10 routine permissions inside the workspaces need no yes.\nA yes covers every workspace that contains one of these repositories, later\nones too.\nType d for details.\nGrant all of this?"
         )
     );
     assert_eq!(
         list,
         format!(
-            "2 repositories wait for a person's grant (2 workspaces):\n\n  \"search\", workspace find\n    indexer writes \"data\", which is not a build folder\n  \"shop\", workspace cart\n{shop}\n9 routine permissions need no yes; add --verbose to list them.\nA person grants these at a terminal with: mxv grant --all"
+            "2 repositories wait for a person's grant (2 workspaces):\n\n  \"search\", workspace find\n    indexer writes \"data\", which is not a build folder\n  \"shop\", workspace cart\n{shop}\n10 routine permissions need no yes; add --verbose to list them.\nA person grants these at a terminal with: mxv grant --all"
         )
     );
 }
@@ -274,7 +278,7 @@ fn a_question_longer_than_the_screen_prints_every_detail_first_and_ends_with_num
         .unwrap();
     assert_eq!(
         end,
-        " that leaves its workspace. In short:\n  12 of 13 units would run outside the sandbox: job-01, job-02, job-03, job-04,\n  job-05 and 7 more, which the list above names\n  a yes lets mxv read 3 secrets\n  1 write outside the build folders\n\n9 routine permissions inside the workspace need no yes.\nA yes covers every workspace that contains \"shop\", later ones too.\nGrant this?"
+        " that leaves its workspace. In short:\n  12 of 13 units would run outside the sandbox: job-01, job-02, job-03, job-04,\n  job-05 and 7 more, which the list above names\n  a yes lets mxv read 3 secrets\n  1 write outside the build folders\n\n10 routine permissions inside the workspace need no yes.\nA yes covers every workspace that contains \"shop\", later ones too.\nGrant this?"
     );
     for index in 1..=12 {
         let unit = format!(

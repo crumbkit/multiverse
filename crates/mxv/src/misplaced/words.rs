@@ -19,9 +19,9 @@ use crate::cli::{Cli, RepoArg};
 /// # Errors
 ///
 /// Refuses the first word, as clap refuses a word that no command takes, when
-/// `sweeps`, because the archives of a sweep delete docker volumes and a line
-/// that mxv refused before must delete nothing new. Refuses it too when a word
-/// names no repository or several, holds a credential, or cannot be looked up.
+/// `sweeps`, because a line that mxv refused before must not archive merged
+/// workspaces unexpectedly. Refuses it too when a word names no repository or
+/// several, holds a credential, or cannot be looked up.
 pub(crate) fn repositories(
     words: Vec<(usize, PathBuf)>,
     sweeps: bool,

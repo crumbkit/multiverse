@@ -6,7 +6,7 @@ use crumbkit::{Call, Failure, Spelling};
 use multiverse::{ProxyError, SyncMode, WorkspaceName};
 
 use super::{code_of, recovery};
-use crate::caller::{CONTAINER_GOES, FORWARD_ALLOWS};
+use crate::caller::FORWARD_ALLOWS;
 use crate::calls;
 use crate::failures::MxvFailure;
 
@@ -27,8 +27,7 @@ pub(super) fn stale_line(synced: &multiverse::Synced) -> Option<String> {
 /// Returns the lines that tell the person which running workspaces keep the
 /// old URL in their variables because `workspace` took a name from them.
 /// `running` says whether a workspace has a unit that runs. Each line names
-/// the command that gives the workspace its variables again, and what the
-/// restart loses. mxv keeps no
+/// the command that gives the workspace its variables again. mxv keeps no
 /// memory of who held a name before, so a workspace that started while the
 /// name was already shadowed gets the line too.
 pub(super) fn displaced_lines(
@@ -41,7 +40,7 @@ pub(super) fn displaced_lines(
         .filter(|other| running(other))
         .map(|other| {
             format!(
-                "note: {workspace} now serves a name that {other} also declares, and {other} runs with the URL it was given when it started; {} gives it the current variables, and {CONTAINER_GOES}.",
+                "note: {workspace} now serves a name that {other} also declares, and {other} runs with the URL it was given when it started; {} gives it the current variables.",
                 calls::ticked(&Call::new(&["restart"]).value("workspace", other.as_str()))
             )
         })

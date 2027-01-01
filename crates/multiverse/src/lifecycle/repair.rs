@@ -1,7 +1,7 @@
 //! Repairing the broken records of a name under the lock of each name that
 //! the repair touches.
 
-use super::{Lifecycle, RepairDone, Repairing, VolumesAsked};
+use super::{Lifecycle, RepairDone, Repairing};
 use crate::error::Error;
 use crate::health::Repaired;
 use crate::name::WorkspaceName;
@@ -48,10 +48,10 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         let Some(held) = locks.iter().find(|held| *held.name() == archive.name) else {
             return Ok(Repairing::Changed);
         };
-        let finish = self.finish_held(held, &mut archive, &VolumesAsked::default())?;
+        let finish = self.finish_held(held, &mut archive)?;
         Ok(Repairing::Done(Box::new(RepairDone {
             repaired: Repaired::Renamed { from, archive },
-            finish,
+            finish: Some(finish),
         })))
     }
 }

@@ -795,11 +795,11 @@
           "$ref": "#/$defs/OrphanRowKind"
         },
         "path": {
-          "description": "The directory, the first of a run record's paths, or the first\nvolume's name.",
+          "description": "The directory or the first of a run record's paths.",
           "type": "string"
         },
         "paths": {
-          "description": "Every path that the sweep deletes for the item, such as a run record\nand its logs, or a moved-aside archive and its ignored files. Empty\nfor an item that is only docker volumes.",
+          "description": "Every path that the sweep deletes for the item, such as a run record\nand its logs, or a moved-aside archive and its ignored files.",
           "type": "array",
           "items": {
             "type": "string"
@@ -844,7 +844,7 @@
           }
         },
         "volumes": {
-          "description": "The docker volumes of a run record that `--delete-volumes` lists,\nor those that it deleted.",
+          "description": "Always empty; retained for schema compatibility.",
           "type": "array",
           "items": {
             "type": "string"
@@ -873,7 +873,7 @@
           "const": "run_files"
         },
         {
-          "description": "phase's run record and logs of a workspace id that no record holds,\nand with --delete-volumes its docker data volumes.",
+          "description": "phase's run record and logs of a workspace id that no record holds.",
           "type": "string",
           "const": "run_record"
         },

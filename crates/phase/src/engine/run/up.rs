@@ -32,7 +32,7 @@ use crate::engine::run::{Op, StopsByApp};
 use crate::engine::wait_notice::Notices;
 use crate::error::{NotRunnable, PhaseError};
 use crate::name::AppName;
-use crate::plan::{AppPlan, Plan, RunnerKind};
+use crate::plan::{AppPlan, Plan};
 use crate::record::run::{PlanHash, RunRecord};
 use crate::report::{AppOutcome, AppReport, Note, Report};
 use crate::source::Source;
@@ -87,23 +87,17 @@ const fn ran(outcome: &AppOutcome) -> bool {
 }
 
 /// Returns the position of the next app of `apps` that can start: the first
-/// host app whose dependencies are ready, or else the first such container
-/// app. Each app comes after its dependencies in `apps`.
+/// app whose dependencies are ready. Each app comes after its dependencies
+/// in `apps`.
 fn startable(apps: &[Progress<'_, '_>]) -> Option<usize> {
-    let can_start = |at: usize, app: &Progress<'_, '_>| {
+    apps.iter().enumerate().position(|(at, app)| {
         matches!(app.stage, Stage::Waits)
             && apps
                 .iter()
                 .take(at)
                 .filter(|other| app.choice.app.depends.contains(&other.choice.app.name))
                 .all(Progress::is_ready)
-    };
-    let next = |runner| {
-        apps.iter()
-            .enumerate()
-            .position(|(at, app)| app.choice.app.runner == runner && can_start(at, app))
-    };
-    next(RunnerKind::Host).or_else(|| next(RunnerKind::Container))
+    })
 }
 
 impl<'e> Op<'e, '_> {
@@ -283,30 +277,14 @@ impl<'e> Op<'e, '_> {
     fn plan_app(&self, planned: RunRecord, choice: &Chosen<'_>) -> Result<RunRecord, PhaseError> {
         let app = choice.app;
         let mut planned = planned.app(&app.name, &app.depends);
-        match app.runner {
-            RunnerKind::Host => {
-                runnable(app)?;
-                for process in &choice.processes {
-                    planned = planned.planned_host_process(
-                        &app.name,
-                        &process.name,
-                        Some(process.stop),
-                        listen(app, process),
-                    );
-                }
-            }
-            RunnerKind::Container => {
-                let objects = self.engine.containers.objects(&self.workspace, app)?;
-                for (process, name) in objects.containers {
-                    planned = planned.container(&app.name, &process, name);
-                }
-                for name in objects.networks {
-                    planned = planned.network(name);
-                }
-                for (name, lifetime) in objects.volumes {
-                    planned = planned.volume(name, lifetime);
-                }
-            }
+        runnable(app)?;
+        for process in &choice.processes {
+            planned = planned.planned_host_process(
+                &app.name,
+                &process.name,
+                Some(process.stop),
+                listen(app, process),
+            );
         }
         Ok(planned)
     }
@@ -387,6 +365,6 @@ fn runnable(app: &AppPlan) -> Result<(), PhaseError> {
     match &app.source {
         Source::Release { .. } => refuse(NotRunnable::Release),
         Source::Checkout { build: Some(_), .. } => refuse(NotRunnable::CheckoutBuild),
-        Source::Checkout { build: None, .. } | Source::Image { .. } => Ok(()),
+        Source::Checkout { build: None, .. } => Ok(()),
     }
 }

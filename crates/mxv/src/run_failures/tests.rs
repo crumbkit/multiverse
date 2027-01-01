@@ -7,8 +7,8 @@ use multiverse::phase::StartedBy;
 use multiverse::{
     AwsField, BindTarget, Consumer, HostSource, KeychainItem, ManifestError, ManifestProblem,
     MissingRepo, MysqlDatabaseProblem, NeedTarget, ProvidedBind, RefusedBind, RefusedBinds,
-    RenamedVolume, RepoOrigin, SecretFailure, SecretProblem, SecretSource, SourceFailure,
-    StarmapFound, UnrunnableKind, Waited,
+    RepoOrigin, SecretFailure, SecretProblem, SecretSource, SourceFailure, StarmapFound,
+    UnrunnableKind, Waited,
 };
 
 use super::hints::{Missing, binds_steps, change_binds, joined};
@@ -410,18 +410,6 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
             now: false,
         });
     }
-    for words in [&["--repo", "app"][..], &["--repo", "app", "--dry-run"]] {
-        cases.push(RunFailure::VolumeRenamed {
-            workspace: owned("triage"),
-            volumes: vec![RenamedVolume::new(
-                owned("data"),
-                owned("mxv-1f-data"),
-                owned("mxv-1f-app-data"),
-                vec![owned("com.docker.compose.volume=app-data")],
-            )],
-            given: Box::new(crate::command::testing::given(words)),
-        });
-    }
     cases
 }
 
@@ -810,16 +798,19 @@ fn a_mise_task_may_run_without_the_service_at_fault_before_any_step_that_loses_d
 fn calls_of(failure: &RunFailure) -> Vec<Call> {
     let steps = std::iter::once(failure.recovery()).chain(failure.alternatives());
     steps
-        .filter_map(|step| {
-            if let Recovery::After {
+        .filter_map(|step| match step {
+            Recovery::Run(call)
+            | Recovery::After {
                 then: Then::Run(call) | Then::Terminal(call),
                 ..
-            } = step
-            {
-                Some(call)
-            } else {
-                None
-            }
+            } => Some(call),
+            Recovery::Terminal(_)
+            | Recovery::Program { .. }
+            | Recovery::Retry
+            | Recovery::After { .. }
+            | Recovery::Hint(_)
+            | Recovery::None { .. }
+            | _ => None,
         })
         .collect()
 }
@@ -892,7 +883,7 @@ fn the_step_of_a_failed_build_names_the_line_that_mxv_writes_into_its_output() {
 }
 
 #[test]
-fn a_container_that_mxv_removed_offers_no_log() {
+fn an_exited_process_without_a_log_offers_no_log() {
     let failed = |log: Option<&str>| RunFailure::Exited {
         workspace: owned("drive"),
         process: owned("web"),
@@ -913,10 +904,10 @@ fn a_container_that_mxv_removed_offers_no_log() {
             Then::Retry
         )]
     );
-    let container = only(steps(&failed(None)));
+    let no_log = only(steps(&failed(None)));
     assert!(
-        matches!(&container, Recovery::After { repair, then: Then::Retry } if repair.contains("its log went with it")),
-        "{container:?}"
+        matches!(&no_log, Recovery::After { repair, then: Then::Retry } if repair.contains("find out why web does not start")),
+        "{no_log:?}"
     );
 }
 

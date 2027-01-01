@@ -14,7 +14,7 @@ use std::net::SocketAddr;
 
 use crumbkit::{Children, Row};
 use multiverse::{
-    Declared, Manifest, ProcessState, ProcessStatus, ServiceFamily, ServiceKind, Unit, Workspace,
+    Declared, Manifest, ProcessState, ProcessStatus, ServiceFamily, ServiceKind, Workspace,
     checkout_prefix, derive_routes, prefixed,
 };
 use schemars::JsonSchema;
@@ -177,7 +177,7 @@ fn addresses_of(
         for endpoint in endpoints(workspace, manifest, routes, unit) {
             // A process also receives the ports of the units that it calls,
             // and only the port that it listens on is its own.
-            let own = endpoint.url.is_some() || !matches!(declared, Some(Unit::Process(_)));
+            let own = endpoint.url.is_some() || declared.is_none();
             let Some(address) = endpoint.address.filter(|_| own) else {
                 continue;
             };
@@ -185,14 +185,15 @@ fn addresses_of(
             if ports.contains(&address) {
                 continue;
             }
-            // Only a route says that a container's port speaks HTTP.
-            let http = !matches!(declared, Some(Unit::Container(_)))
-                || manifest.routes.contains(&endpoint.name);
             if let Some(route) = &endpoint.route {
                 found.routes.push(format!("{} at {route}", endpoint.name));
             }
-            let url = endpoint.url.filter(|_| http);
-            shown.push(endpoint.route.or(url).unwrap_or_else(|| address.clone()));
+            shown.push(
+                endpoint
+                    .route
+                    .or(endpoint.url)
+                    .unwrap_or_else(|| address.clone()),
+            );
             ports.push(address);
         }
         if !shown.is_empty() {
@@ -212,7 +213,7 @@ fn folders(workspace: &Workspace) -> BTreeMap<String, String> {
         let Ok(Some(manifest)) = Manifest::read(&checkout.path) else {
             continue;
         };
-        for unit in manifest.processes.keys().chain(manifest.containers.keys()) {
+        for unit in manifest.processes.keys() {
             let merged = if several {
                 prefixed(&checkout_prefix(&checkout.name), unit.as_str())
             } else {
@@ -259,7 +260,7 @@ fn declared(workspace: &Workspace, manifest: &Manifest) -> Declared {
 }
 
 /// Returns the endpoints of the unit `unit` of `manifest`: each named port
-/// of a process or container, or each port of mxv's own service app.
+/// of a process, or each port of mxv's own service app.
 fn endpoints(
     workspace: &Workspace,
     manifest: &Manifest,
@@ -268,13 +269,8 @@ fn endpoints(
 ) -> Vec<Endpoint> {
     let address = |port: &str| workspace.ports.get(port).copied();
     let named: Vec<String> = match manifest.unit(unit) {
-        Some(Unit::Process(process)) => process.ports.values().cloned().collect(),
-        Some(Unit::Container(container)) => container
-            .ports
-            .iter()
-            .map(|published| published.port.clone())
-            .collect(),
-        _ => return service_endpoints(manifest, unit, &address),
+        Some(process) => process.ports.values().cloned().collect(),
+        None => return service_endpoints(manifest, unit, &address),
     };
     let mut names: Vec<String> = manifest
         .ports

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "mxv/manifest/v1",
-  "description": "The manifest mxv.toml at a repository's root, which declares the application's ports, routes, processes, containers, services, tasks, secrets, needs and what it provides.",
+  "description": "The manifest mxv.toml at a repository's root, which declares the application's ports, routes, processes, services, tasks, secrets, needs and what it provides.",
   "type": "object",
   "properties": {
     "version": {
@@ -25,7 +25,7 @@
       }
     },
     "processes": {
-      "description": "The programs that `mxv up` runs on the host, by name. A name is 1 to 64 lowercase letters, digits, '-' and '_', starts with a letter or digit and not with \"mxv-\", and no container has it.",
+      "description": "The programs that `mxv up` runs on the host, by name. A name is 1 to 64 lowercase letters, digits, '-' and '_', starts with a letter or digit and not with \"mxv-\".",
       "type": "object",
       "additionalProperties": {
         "type": "object",
@@ -77,7 +77,7 @@
             "type": "object",
             "properties": {
               "port": {
-                "description": "The name in the top-level `ports` that must accept a connection, one that the unit listens on, receives or publishes. The default is the one that it listens on or publishes. Not with `log`.",
+                "description": "The name in the top-level `ports` that must accept a connection, one that the process listens on or receives. The default is the one that it listens on. Not with `log`.",
                 "type": "string"
               },
               "log": {
@@ -94,7 +94,7 @@
             "additionalProperties": false
           },
           "depends_on": {
-            "description": "The processes and containers that must be ready before it starts. In a workspace of several checkouts, `<checkout>/<name>` names one of another checkout. No cycle.",
+            "description": "The processes that must be ready before it starts. In a workspace of several checkouts, `<checkout>/<name>` names one of another checkout. No cycle.",
             "type": "array",
             "items": {
               "type": "string"
@@ -126,7 +126,7 @@
                 }
               },
               "connect": {
-                "description": "The processes and containers that it may connect to, each also in its `depends_on`. It also reaches the services in its `needs`, which do not stand here, and no other host.",
+                "description": "The processes that it may connect to, each also in its `depends_on`. It also reaches the services in its `needs`, which do not stand here, and no other host.",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -158,92 +158,8 @@
       }
     },
     "containers": {
-      "description": "The containers that `mxv up` runs with docker, by name, under the name rule of `processes`.",
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "image": {
-            "description": "The image, with a digest or a tag other than `latest`, such as \"redis:7.4\".",
-            "type": "string"
-          },
-          "command": {
-            "description": "The arguments that replace the image's command, one string each.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "env": {
-            "description": "Variables that it receives, as they are written: a value takes no `{port.<name>}`.",
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "ports": {
-            "description": "The ports that it publishes, such as `6379 = \"cache\"`: the key is the port inside the container, from 1 to 65535, and the value is a name in the top-level `ports`.",
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "volumes": {
-            "description": "The named volumes that keep its data, such as `data = \"/data\"`: the key is a name of 1 to 64 letters, digits, '-' and '_', and the value is an absolute path in the container without ':' or ','.",
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "owner": {
-            "description": "The owner of its volumes: a numeric uid or uid:gid, such as \"999:999\", or \"keep\" to leave them as they are. It needs a volume. The default is the user that the container runs as.",
-            "type": "string"
-          },
-          "ready": {
-            "description": "When the container counts as ready. It takes `port` and no `log`. The default is when the one port that it publishes accepts a connection, or, with none or several, once it has run for a short time.",
-            "type": "object",
-            "properties": {
-              "port": {
-                "description": "The name in the top-level `ports` that must accept a connection, one that the unit listens on, receives or publishes. The default is the one that it listens on or publishes. Not with `log`.",
-                "type": "string"
-              },
-              "log": {
-                "description": "A regular expression that a line of its log must match. Not empty, and not with `port`.",
-                "type": "string"
-              },
-              "timeout_seconds": {
-                "description": "How long to wait. The default is 60.",
-                "type": "integer",
-                "maximum": 3600,
-                "minimum": 1
-              }
-            },
-            "additionalProperties": false
-          },
-          "depends_on": {
-            "description": "As for a process.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "permissions": {
-            "description": "Only a process takes permissions. mxv refuses them here.",
-            "not": {}
-          },
-          "hosts": {
-            "description": "As for a process. Exactly one port that it publishes must be in `routes`.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "image"
-        ]
-      }
+      "description": "Removed. mxv no longer runs Docker containers.",
+      "not": {}
     },
     "disposable": {
       "description": "Globs of directories that a build makes again, such as \"web/test-results/\", which mxv may delete when git ignores them. Each is relative to the repository, ends with '/', and has no '..' and no wildcard in its last name.",
@@ -507,7 +423,7 @@
             "type": "string"
           },
           "from": {
-            "description": "The port, route, process, container or `provides` name of the provider that it uses, under the name rule of `needs`.",
+            "description": "The port, route, process or `provides` name of the provider that it uses, under the name rule of `needs`.",
             "type": "string"
           }
         },
@@ -528,7 +444,7 @@
             "type": "string"
           },
           "unit": {
-            "description": "The name of the process or container of this file that serves it.",
+            "description": "The name of the process of this file that serves it.",
             "type": "string"
           },
           "path": {

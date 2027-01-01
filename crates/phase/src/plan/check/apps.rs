@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use super::permissions::check_permissions;
-use super::processes::{check_container, check_process, names_file_inside};
+use super::processes::{check_process, names_file_inside};
 use super::{PermissionProblem, PlanError, STATE, SourceProblem};
 use crate::name::is_variable_name;
-use crate::plan::{AppPlan, RunnerKind};
+use crate::plan::AppPlan;
 use crate::source::Source;
 
 /// Checks the rules of [`Plan::new`](crate::plan::Plan::new).
@@ -60,11 +60,8 @@ pub(in crate::plan) fn check_apps(apps: &[AppPlan]) -> Result<(), PlanError> {
 /// elsewhere, and a link that either app makes inside the path resolves
 /// outside the other's grant.
 fn check_shared_writes(apps: &[AppPlan]) -> Result<(), PlanError> {
-    let writes: Vec<(&AppPlan, Vec<(&String, PathBuf)>)> = apps
-        .iter()
-        .filter(|app| app.runner == RunnerKind::Host)
-        .map(|app| (app, write_paths(app)))
-        .collect();
+    let writes: Vec<(&AppPlan, Vec<(&String, PathBuf)>)> =
+        apps.iter().map(|app| (app, write_paths(app))).collect();
     for (index, (app, paths)) in writes.iter().enumerate() {
         for (other, other_paths) in writes.iter().skip(index + 1) {
             for (entry, path) in paths {
@@ -93,7 +90,7 @@ fn check_shared_writes(apps: &[AppPlan]) -> Result<(), PlanError> {
 pub(crate) fn write_paths(app: &AppPlan) -> Vec<(&String, PathBuf)> {
     let checkout = match &app.source {
         Source::Checkout { dir, .. } => dir.clone(),
-        Source::Release { .. } | Source::Image { .. } => PathBuf::new(),
+        Source::Release { .. } => PathBuf::new(),
     };
     app.permissions
         .iter()
@@ -150,21 +147,8 @@ fn find_cycle<'a, N: Ord + Clone>(graph: &BTreeMap<&'a N, &'a [N]>) -> Option<Ve
     None
 }
 
-/// Checks one app's source, ports, overrides, container options and
-/// processes.
+/// Checks one app's source, ports, overrides and processes.
 fn check_app(app: &AppPlan) -> Result<(), PlanError> {
-    let suits = match (&app.runner, &app.source) {
-        (RunnerKind::Host, Source::Release { .. } | Source::Checkout { .. })
-        | (RunnerKind::Container, Source::Image { .. }) => true,
-        (RunnerKind::Host, Source::Image { .. })
-        | (RunnerKind::Container, Source::Release { .. } | Source::Checkout { .. }) => false,
-    };
-    if !suits {
-        return Err(PlanError::RunnerMismatch {
-            app: app.name.clone(),
-            runner: app.runner,
-        });
-    }
     check_source(&app.source).map_err(|problem| PlanError::BadSource {
         app: app.name.clone(),
         problem,
@@ -192,10 +176,6 @@ fn check_app(app: &AppPlan) -> Result<(), PlanError> {
             name: name.clone(),
         });
     }
-    check_container(app).map_err(|problem| PlanError::BadContainer {
-        app: app.name.clone(),
-        problem,
-    })?;
     let mut processes = BTreeSet::new();
     for process in &app.processes {
         if !processes.insert(&process.name) {
@@ -244,6 +224,5 @@ fn check_source(source: &Source) -> Result<(), SourceProblem> {
             }
             Ok(())
         }
-        Source::Image { .. } => Ok(()),
     }
 }

@@ -379,7 +379,6 @@ fn sweeping_a_workspace_with_no_run_record_finds_nothing() {
     let swept = phase.sweep(&id(), false).unwrap();
 
     assert!(swept.items.is_empty());
-    assert!(swept.objects.is_empty());
 }
 
 /// An environment source and environment that give the variables they

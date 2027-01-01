@@ -124,8 +124,6 @@ pub(crate) fn remove(
     // Running processes stop the removal unless it is forced, and a forced
     // removal stops them after the person confirms.
     let flags = RemoveFlags::new(args, output.is_dry_run());
-    let mut names = Vec::new();
-    let mut containers = Vec::new();
     let mut outside = None;
     let mut services = None;
     if let Some(workspace) = workspaces.find(&name).map_err(MxvFailure::from)? {
@@ -143,19 +141,6 @@ pub(crate) fn remove(
         if running.is_empty() {
             outside = outside_user(&name, &workspace, flags)?;
         }
-        // A volume may hold the only copy of a database, so removing it
-        // needs its own flag, and `--force` alone keeps the workspace.
-        let found = processes::volumes(environment, &workspace)?;
-        if !found.is_empty() && !args.delete_volumes {
-            return Err(RunFailure::Volumes {
-                workspace: name.to_string(),
-                volumes: found.names(),
-                flags,
-            }
-            .into());
-        }
-        names = found.names();
-        containers = processes::containers(environment, &workspace)?;
     }
     let plan = workspaces
         .plan_removal(&name, flags.allow)
@@ -180,9 +165,7 @@ pub(crate) fn remove(
     };
     if output.is_dry_run() {
         return Ok(Prose::new(
-            RemovalResult::new(&removal, true)
-                .with_docker(containers, names)
-                .with_services(services.as_deref()),
+            RemovalResult::new(&removal, true).with_services(services.as_deref()),
         ));
     }
     // A repository's own mxv.toml is shared, so the paths that only it
@@ -203,14 +186,11 @@ pub(crate) fn remove(
     question.push_str(&services_clause(services.as_deref()));
     question.push_str(&crate::failures::removal::unlisted_clause(args.force));
     question.push_str(&outside_clause(outside.as_deref().map(printable)));
-    if args.delete_volumes {
-        question.push_str(&crate::archive::volumes_clause(&names));
-    }
     question.push_str(&last_line(&name, &removal));
     crate::question::confirm(output, args.yes, &question)?;
     let runs = environment.runs()?;
     let archives = crate::archive::archives(environment)?;
-    let asked = RemoveAsked::new(args.force, names.clone());
+    let asked = RemoveAsked::new(args.force);
     let outcome = Lifecycle::new(&workspaces, &archives, &runs)
         .with_in_use(crate::archive::outside_reason)
         .with_forget(multiverse::forget_keychain)
@@ -230,7 +210,6 @@ pub(crate) fn remove(
             held.extend(stopped_archive(environment, &removed.workspace)?);
             Ok(Prose::new(
                 RemovalResult::new(&removed, false)
-                    .with_docker(containers, names)
                     .with_services(done.services.as_deref())
                     .with_secrets(done.secrets)
                     .with_warnings(held),

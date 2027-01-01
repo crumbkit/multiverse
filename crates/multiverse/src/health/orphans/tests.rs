@@ -78,7 +78,7 @@ fn a_data_directory_that_the_fresh_listing_no_longer_holds_is_kept() {
     plant(&data);
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].kind, OrphanKind::IgnoredFiles);
@@ -104,7 +104,7 @@ fn a_data_directory_that_a_record_names_again_is_kept() {
     plant(&data);
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found.len(), 1);
     // An archive writes the record that names the directory between the
@@ -141,7 +141,7 @@ fn a_directory_of_the_archives_without_its_own_record_is_listed_and_never_delete
 
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     let paths: Vec<_> = found.iter().map(|orphan| orphan.path.clone()).collect();
     assert_eq!(paths, [copied.clone(), stray.clone(), started.clone()]);
@@ -182,7 +182,7 @@ fn run_files_of_a_name_without_a_record_are_listed_and_deleted() {
 
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(
@@ -196,10 +196,7 @@ fn run_files_of_a_name_without_a_record_are_listed_and_deleted() {
         .workspaces
         .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
-    assert!(
-        matches!(&swept, Swept::Deleted { volumes } if volumes.is_empty()),
-        "{swept:?}"
-    );
+    assert!(matches!(&swept, Swept::Deleted), "{swept:?}");
     assert!(!gone.exists());
     assert!(setup.path("state/runs/live/file").exists());
     assert!(setup.path("state/runs/retiring/file").exists());
@@ -220,20 +217,19 @@ fn logs_of_an_id_that_no_record_holds_are_listed_and_deleted() {
 
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
-    let OrphanKind::RunRecord { id, paths, volumes } = &found[0].kind else {
+    let OrphanKind::RunRecord { id, paths } = &found[0].kind else {
         panic!("{found:?}");
     };
     assert_eq!(id.as_str(), orphaned);
     assert_eq!(paths, std::slice::from_ref(&logs));
-    assert_eq!(*volumes, None);
     let swept = setup
         .workspaces
         .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
-    assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
+    assert!(matches!(swept, Swept::Deleted), "{swept:?}");
     assert!(!logs.exists());
     assert!(kept.join("file").exists());
 }
@@ -244,11 +240,11 @@ fn a_fresh_listing_measures_no_size() {
     plant(&setup.path("data/0123456789abcdef0123456789abcdef"));
     let sized = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     let fresh = setup
         .workspaces
-        .scan(&setup.archives, &setup.runs, false, false)
+        .scan(&setup.archives, &setup.runs, false)
         .unwrap();
     assert!(sized[0].bytes > 0);
     assert_eq!(fresh[0].bytes, 0);
@@ -278,7 +274,7 @@ fn a_service_directory_without_a_workspace_is_listed_as_an_orphan_and_deleted() 
 
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     let OrphanKind::ServiceData { id } = &found[0].kind else {
@@ -291,10 +287,7 @@ fn a_service_directory_without_a_workspace_is_listed_as_an_orphan_and_deleted() 
         .workspaces
         .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
-    assert!(
-        matches!(&swept, Swept::Deleted { volumes } if volumes.is_empty()),
-        "{swept:?}"
-    );
+    assert!(matches!(&swept, Swept::Deleted), "{swept:?}");
     assert!(!gone.exists());
     assert!(kept.join("file").exists());
     assert!(archived.join("file").exists());
@@ -316,7 +309,7 @@ fn a_service_directory_whose_id_phase_still_records_is_kept_until_the_run_record
 
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     let service = found
         .iter()
@@ -337,7 +330,7 @@ fn a_service_directory_whose_id_phase_still_records_is_kept_until_the_run_record
         .workspaces
         .sweep_orphan(&setup.archives, &setup.runs, service)
         .unwrap();
-    assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
+    assert!(matches!(swept, Swept::Deleted), "{swept:?}");
     assert!(!gone.exists());
 }
 
@@ -349,7 +342,7 @@ fn a_run_record_that_appears_after_the_listing_is_kept() {
     plant(&logs);
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found[0].paths(), std::slice::from_ref(&logs));
     // Something starts under the id between the listing and the sweep.
@@ -379,7 +372,7 @@ fn an_id_that_lost_a_path_is_still_deleted() {
     write(&record, b"{}");
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found[0].paths(), [record.clone(), logs.clone()]);
     // Another sweep deletes the run record between the listing and this
@@ -390,7 +383,7 @@ fn an_id_that_lost_a_path_is_still_deleted() {
         .workspaces
         .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
-    assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
+    assert!(matches!(swept, Swept::Deleted), "{swept:?}");
     assert!(!logs.exists());
 }
 
@@ -400,7 +393,7 @@ fn ignored_files_that_a_moved_aside_archive_gains_after_the_listing_keep_both() 
     let (aside, data) = setup.move_aside();
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found[0].paths(), std::slice::from_ref(&aside));
     plant(&data);
@@ -423,7 +416,7 @@ fn a_moved_aside_archive_whose_ignored_files_are_gone_is_still_deleted() {
     plant(&data);
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     assert_eq!(found[0].paths(), [aside.clone(), data.clone()]);
     fs::remove_dir_all(&data).unwrap();
@@ -432,6 +425,6 @@ fn a_moved_aside_archive_whose_ignored_files_are_gone_is_still_deleted() {
         .workspaces
         .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
-    assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
+    assert!(matches!(swept, Swept::Deleted), "{swept:?}");
     assert!(!aside.exists());
 }

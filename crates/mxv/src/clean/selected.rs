@@ -84,12 +84,6 @@ pub(crate) fn record_name(problem: &Error) -> String {
         | Error::TemplateAmbiguous { .. }
         | Error::ManifestUntrusted { .. }
         | Error::NoFreePort { .. }
-        | Error::DockerMissing { .. }
-        | Error::DockerComposeMissing { .. }
-        | Error::DockerNoAddressPool { .. }
-        | Error::DockerUnavailable { .. }
-        | Error::DockerFailed { .. }
-        | Error::DockerForeign { .. }
         | Error::KeychainRefused { .. }
         | Error::Phase { .. } => String::new(),
         _ => String::new(),

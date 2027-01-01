@@ -7,20 +7,6 @@ use crate::service::Extension;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProcessNote {
-    /// `up` rewrote the secret files of the running container from a fresh
-    /// environment, and the container kept running.
-    SecretsRewritten {
-        /// phase's sentence, which names the app and the process, such as
-        /// `rewrote 2 secret files of db/main`.
-        message: String,
-    },
-    /// `up` could not rewrite the secret files of the running container,
-    /// so it still runs with its earlier files. The next `up` tries again.
-    SecretsKept {
-        /// phase's sentence, which names the app, the process and why, and
-        /// holds no value.
-        message: String,
-    },
     /// `up` restarted a running host process because its part of the plan
     /// changed since phase started it, such as its `permissions` table,
     /// because the value of a variable that mxv sets for it changed, such as
@@ -29,13 +15,6 @@ pub enum ProcessNote {
     PlanChanged {
         /// phase's sentence, which names the app, the process and why, such
         /// as `restarted api/main because its part of the plan changed`.
-        message: String,
-    },
-    /// `up` found a container running and could not check the owner of a
-    /// volume it mounts, so it left the volume as it was. The next `up`
-    /// checks again.
-    VolumeOwnerUnchecked {
-        /// phase's sentence, which names the app and why.
         message: String,
     },
     /// `up` or `restart` left a provided variable of the process's starmap
@@ -143,10 +122,7 @@ impl ProcessNote {
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
-            Self::SecretsRewritten { message }
-            | Self::SecretsKept { message }
-            | Self::PlanChanged { message }
-            | Self::VolumeOwnerUnchecked { message }
+            Self::PlanChanged { message }
             | Self::ProvidedSkipped { message, .. }
             | Self::SecretDefaulted { message, .. }
             | Self::DeployedUnreachable { message, .. }
@@ -166,9 +142,7 @@ impl ProcessNote {
     pub const fn is_warning(&self) -> bool {
         matches!(
             self,
-            Self::SecretsKept { .. }
-                | Self::VolumeOwnerUnchecked { .. }
-                | Self::SecretDefaulted { .. }
+            Self::SecretDefaulted { .. }
                 | Self::DeployedUnreachable { .. }
                 | Self::Unconnected { .. }
                 | Self::NotStarted { .. }

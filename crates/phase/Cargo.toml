@@ -1,13 +1,13 @@
 [package]
 name = "mxv-phase"
-description = "Runs a workspace's apps locally, as supervised host processes and Docker Compose projects"
+description = "Runs a workspace's apps locally as supervised host processes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["workspace", "process", "supervisor", "compose"]
+keywords = ["workspace", "process", "supervisor"]
 categories = ["development-tools"]
 include = ["src/**/*.rs", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
@@ -48,13 +48,11 @@ regex = { workspace = true }
 # are not secrets, HMAC-SHA-256, to notice a changed value without keeping it.
 sha2 = { workspace = true }
 hmac = { workspace = true }
-# crumbkit-process runs phase's one-shot `docker` commands, its secret
-# writes, its command probes, and the commands of `mxv exec`, `mxv run` and
-# each build (engine/exec/child.rs), each with a deadline (BASE-34) and phase's
-# cancel.
+# crumbkit-process runs phase's command probes and the commands of
+# `mxv exec`, `mxv run` and each build (engine/exec/child.rs), each with a
+# deadline (BASE-34) and phase's cancel.
 crumbkit-process = { workspace = true }
-# secrecy holds the bytes of a secret's value that phase writes into a
-# container, and the buffer an environment writes a value into (BASE-24).
+# secrecy holds the buffer an environment writes a value into (BASE-24).
 secrecy = { workspace = true }
 
 # Linux reads a process's start in clock ticks from /proc, and the `param`

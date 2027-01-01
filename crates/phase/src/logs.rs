@@ -1,7 +1,6 @@
 //! Reading a process's log. A host process's keeper gives the process a
 //! log file at `<state dir>/logs/<workspace id>/<app>.<process>.log`,
-//! which receives both its output streams. A container's log comes from
-//! `docker logs`, which keeps the container's two streams apart.
+//! which receives both its output streams.
 //!
 //! [`logs`] opens the log and the run record read-only and takes no lock.
 
@@ -11,12 +10,11 @@ use std::time::Duration;
 
 use crate::cancel::Cancel;
 use crate::clock::pause;
-use crate::engine::container::LabelPrefix;
 use crate::engine::host::LogFollower;
 use crate::error::{Operation, PhaseError};
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::record::process::{self, Identity, Processes};
-use crate::record::run::{EntryState, HostEntry};
+use crate::record::run::HostEntry;
 use crate::record::store::{self, RunStore};
 
 mod last;
@@ -92,24 +90,20 @@ fn last_bytes(path: &Path) -> io::Result<Vec<u8>> {
 /// log's start, or only its last `request.lines` lines. The lines are read
 /// one part of the log at a time, so only the sink's [`LineSink::room`]
 /// limits them. A log that is emptied before they are all read gives
-/// [`LogNote::Emptied`]. With
-/// `request.follow`, it then passes each new line until the sink breaks,
-/// or until the log is quiet and neither the process nor its keeper runs,
-/// so nothing can write to it any more. A container's log comes from
-/// `docker logs` for the container that the record names, and its follow
-/// ends when the container stops.
+/// [`LogNote::Emptied`]. With `request.follow`, it then passes each new
+/// line until the sink breaks, or until the log is quiet and neither the
+/// process nor its keeper runs, so nothing can write to it any more.
 ///
 /// # Errors
 ///
 /// Returns [`PhaseError::UnknownTarget`] when neither the record nor a log
 /// file names the process, [`PhaseError::NotBuilt`] for `request.since`,
 /// because a log file holds no times, [`PhaseError::LogUnreadable`] when
-/// the log cannot be read, [`PhaseError::Docker`] when `docker logs`
-/// fails, and the errors of reading the record and the process table.
+/// the log cannot be read, and the errors of reading the record and the
+/// process table.
 pub(crate) fn logs(
     store: &RunStore,
     state_dir: &Path,
-    labels: &LabelPrefix,
     workspace: &WorkspaceId,
     request: &LogRequest,
     sink: &mut dyn LineSink,
@@ -122,36 +116,10 @@ pub(crate) fn logs(
     }
     let record = store.read(workspace)?;
     let (app, process) = (&request.app, &request.process);
-    let mut container = None;
-    let mut host = false;
-    if let Some(record) = &record {
-        if let Some(entry) = record
-            .containers
-            .iter()
-            .find(|entry| &entry.app == app && &entry.process == process)
-        {
-            // A container that `down` stopped is gone, so its entry has no
-            // log, even while the entry keeps the container's id.
-            container = Some(match &entry.id {
-                _ if entry.state == EntryState::Stopped => Err(LogNote::Stopped),
-                Some(id) => Ok(id.clone()),
-                None => Err(LogNote::NotStarted),
-            });
-        }
+    let host = record.as_ref().is_some_and(|record| {
         let (keeper, entry) = record.host_pair(app, process);
-        host = keeper.is_some() || entry.is_some();
-    }
-    if let Some(id) = container {
-        // A container that has not started yet, or that phase stopped, has
-        // no log, and the sink hears why.
-        return match id {
-            Ok(id) => container_logs(state_dir, labels, workspace, &id, request, sink),
-            Err(note) => {
-                sink.note(note);
-                Ok(())
-            }
-        };
-    }
+        keeper.is_some() || entry.is_some()
+    });
     let path = log_path(state_dir, workspace, app, process);
     let unreadable = |source: io::Error| PhaseError::LogUnreadable {
         path: path.clone(),
@@ -228,34 +196,6 @@ pub(crate) fn logs(
             }
         }
     }
-}
-
-/// Passes the log of the container `id`, which the run record of
-/// `workspace` names for the request's process, to `sink`, as [`logs`]
-/// describes.
-fn container_logs(
-    state_dir: &Path,
-    labels: &LabelPrefix,
-    workspace: &WorkspaceId,
-    id: &crate::record::ContainerId,
-    request: &LogRequest,
-    sink: &mut dyn LineSink,
-) -> Result<(), PhaseError> {
-    let mut pass = |is_stderr: bool, text: &str| {
-        let stream = if is_stderr {
-            LogStream::Stderr
-        } else {
-            LogStream::Stdout
-        };
-        sink.line(&LogLine::new(stream, text))
-    };
-    let note = crate::engine::container::recorded_logs(
-        state_dir, labels, workspace, id, request, &mut pass,
-    )?;
-    if let Some(note) = note {
-        sink.note(note);
-    }
-    Ok(())
 }
 
 /// Reports whether the keeper or the process of `process` of `app` that

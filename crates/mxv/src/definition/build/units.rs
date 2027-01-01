@@ -1,11 +1,9 @@
 //! Builds the entry of one unit in the definition of a checkout.
 
 use multiverse::unit_variables::UnitVariables;
-use multiverse::{Container, DEFAULT_READY_TIMEOUT, Manifest, Process, ReadyCheck};
+use multiverse::{DEFAULT_READY_TIMEOUT, Manifest, Process, ReadyCheck};
 
-use super::super::document::{
-    CommandForm, CommandUnit, ImageForm, ImageUnit, Ready, Starmap, UnitEntry, Variable,
-};
+use super::super::document::{CommandForm, CommandUnit, Ready, Starmap, UnitEntry, Variable};
 use super::super::sorted;
 
 /// Returns the entry of the unit `name` of `manifest`, or `None` when
@@ -41,49 +39,19 @@ pub(super) fn unit_entry(
                 .collect::<Vec<_>>(),
         )
     };
-    if let Some(process) = manifest.processes.get(name) {
-        let ports = process_ports(process);
-        return Some(UnitEntry::Command(CommandUnit {
-            address,
-            form: CommandForm::Command,
-            argv: process.argv.words().to_vec(),
-            build: process.build.as_ref().map(|build| build.words().to_vec()),
-            cwd: process.cwd.display().to_string(),
-            routes: routes(&ports),
-            ready: ready(process.ready.as_ref(), process.listen.clone()),
-            ports,
-            listen: process.listen.clone(),
-            depends_on: sorted(&process.depends_on),
-            needs: found.needs.clone(),
-            starmap,
-            variables,
-        }));
-    }
-    let container = manifest.containers.get(name)?;
-    let ports = container_ports(container);
-    let only = match container.ports.as_slice() {
-        [only] => Some(only.port.clone()),
-        _ => None,
-    };
-    Some(UnitEntry::Image(ImageUnit {
+    let process = manifest.processes.get(name)?;
+    let ports = process_ports(process);
+    Some(UnitEntry::Command(CommandUnit {
         address,
-        form: ImageForm::Image,
-        image: container.image.clone(),
-        command: container.command.clone(),
-        volumes: container.volumes.clone(),
-        owner: container.owner.clone(),
-        publishes: container
-            .ports
-            .iter()
-            .map(|published| super::document::Publish {
-                container: published.container,
-                port: published.port.clone(),
-            })
-            .collect(),
+        form: CommandForm::Command,
+        argv: process.argv.words().to_vec(),
+        build: process.build.as_ref().map(|build| build.words().to_vec()),
+        cwd: process.cwd.display().to_string(),
         routes: routes(&ports),
-        ready: ready(container.ready.as_ref(), only),
+        ready: ready(process.ready.as_ref(), process.listen.clone()),
         ports,
-        depends_on: sorted(&container.depends_on),
+        listen: process.listen.clone(),
+        depends_on: sorted(&process.depends_on),
         needs: found.needs.clone(),
         starmap,
         variables,
@@ -97,16 +65,6 @@ fn process_ports(process: &Process) -> Vec<String> {
         .values()
         .chain(&process.listen)
         .cloned()
-        .collect();
-    sorted(&ports)
-}
-
-/// Returns the ports that `container` publishes.
-fn container_ports(container: &Container) -> Vec<String> {
-    let ports: Vec<String> = container
-        .ports
-        .iter()
-        .map(|published| published.port.clone())
         .collect();
     sorted(&ports)
 }

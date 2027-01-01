@@ -23,7 +23,7 @@ use crate::name::{AppName, ProcessName, WorkspaceId, WorkspaceName};
 use crate::plan::RunnerKind;
 use crate::record::Handle;
 use crate::sandbox::Sandboxing;
-use crate::source::{ImageReference, Source, Version};
+use crate::source::{Source, Version};
 pub(crate) use crate::status::build::{Sources, status};
 
 #[cfg(test)]
@@ -210,12 +210,6 @@ pub enum SourceSummary {
         /// The checkout's directory.
         dir: PathBuf,
     },
-    /// This container image.
-    #[non_exhaustive]
-    Image {
-        /// The image.
-        image: ImageReference,
-    },
 }
 
 impl From<&Source> for SourceSummary {
@@ -225,9 +219,6 @@ impl From<&Source> for SourceSummary {
                 version: version.clone(),
             },
             Source::Checkout { dir, .. } => Self::Checkout { dir: dir.clone() },
-            Source::Image { image } => Self::Image {
-                image: image.clone(),
-            },
         }
     }
 }
@@ -253,16 +244,9 @@ pub enum ProcessState {
     /// its keeper or Docker restarted it after the probe passed, or an
     /// older phase wrote the run record.
     Running,
-    /// The process exited and phase is waiting to restart it, or Docker is
-    /// restarting the container under its restart policy.
+    /// The process exited and phase is waiting to restart it.
     Restarting,
-    /// The container is paused: its processes are frozen and keep their
-    /// resources. phase never pauses a container, so something outside
-    /// phase paused it.
-    Paused,
-    /// phase sent the stop signal and the process has not exited yet, or a
-    /// stop found no container that Docker may still be creating for an
-    /// interrupted `up`.
+    /// phase sent the stop signal and the process has not exited yet.
     Stopping,
     /// The process is not running and phase did not see it fail.
     Stopped,
@@ -320,12 +304,6 @@ pub enum UnknownReason {
     /// The record names a process or group that phase never signals, such
     /// as group 1, which `kill(2)` reads as every process of the user.
     Unsignallable,
-    /// Docker did not answer, so phase cannot tell whether the container
-    /// runs.
-    DockerUnavailable,
-    /// Docker reported a container status that phase does not know, such
-    /// as `removing`.
-    UnrecognisedState,
     /// The recorded process has ended and left members in its process
     /// group, and nothing proves that the group is still phase's own: the
     /// group may have emptied and its id passed to another program's

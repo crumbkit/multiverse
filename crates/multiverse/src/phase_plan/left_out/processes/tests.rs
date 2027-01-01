@@ -13,14 +13,13 @@ use crate::phase_plan::{
 use crate::testing::write;
 
 /// A process `server`, which reads `server.toml`, and two units that start
-/// after it: a sandboxed process that also connects to `store`, and a
-/// container.
+/// after it: a sandboxed process that also connects to `store`, and `proxy`.
 const APP: &str = r#"
 ports = ["http", "db"]
 
-[containers.store]
-image = "postgres:17.2"
-ports = { 5432 = "db" }
+[processes.store]
+argv = ["store"]
+ports = { DB_PORT = "db" }
 
 [processes.server]
 argv = ["server"]
@@ -33,8 +32,8 @@ argv = ["worker"]
 depends_on = ["server", "store"]
 permissions = { connect = ["server", "store"] }
 
-[containers.proxy]
-image = "nginx:1.27"
+[processes.proxy]
+argv = ["proxy"]
 depends_on = ["server"]
 "#;
 

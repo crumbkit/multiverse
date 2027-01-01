@@ -68,10 +68,7 @@ fn cargo_run_warnings(manifest: &Manifest) -> impl Iterator<Item = String> + '_ 
 pub(super) fn start_warnings(workspace: &Workspace, manifest: &Manifest) -> Vec<String> {
     let mut warnings = manifest.warnings.clone();
     warnings.extend(cargo_run_warnings(manifest));
-    if manifest.processes.is_empty()
-        && manifest.containers.is_empty()
-        && manifest.services.is_empty()
-    {
+    if manifest.processes.is_empty() && manifest.services.is_empty() {
         let path = workspace
             .manifest_inputs()
             .chosen()

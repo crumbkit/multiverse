@@ -8,7 +8,7 @@ use super::RunFailure;
 use super::lacking::fmt_not_granted;
 use super::ready::{fmt_not_ready, stopped_or_running};
 use super::secrets::fmt_secret;
-use crate::question::{listed, seen};
+use crate::question::seen;
 
 /// Writes the message of [`RunFailure::Unstoppable`] for the process group
 /// `pid` of `process`. `not_started` names the units that an `up` which
@@ -61,15 +61,7 @@ impl fmt::Display for RunFailure {
                 "the workspace {workspace} has running units: {}",
                 processes.join(", ")
             ),
-            Self::Volumes {
-                workspace, volumes, ..
-            } => write!(
-                formatter,
-                "the workspace {workspace} has docker volumes, which may hold data: {}",
-                listed(volumes)
-            ),
-            Self::VolumeRenamed { .. }
-            | Self::Unrunnable { .. }
+            Self::Unrunnable { .. }
             | Self::BuildFailed { .. }
             | Self::BuildUnstartable { .. }
             | Self::BuildTimedOut { .. } => self.fmt_transition(formatter),

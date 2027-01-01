@@ -4,10 +4,10 @@ use multiverse::Workspace;
 
 use super::*;
 
-/// A route's port, a container with a route and a database, a worker that
-/// calls both, and services that mxv runs itself.
+/// A route's port, an admin process with a route, a worker that calls both,
+/// and services that mxv runs itself.
 const MANIFEST: &str = r#"
-ports = ["web", "api", "admin", "db"]
+ports = ["web", "api", "admin"]
 routes = ["web", "admin"]
 
 [processes.web]
@@ -24,9 +24,10 @@ listen = "api"
 argv = ["worker"]
 ports = { API_PORT = "api" }
 
-[containers.store]
-image = "acme/store:1"
-ports = { 80 = "admin", 5432 = "db" }
+[processes.admin]
+argv = ["admin"]
+ports = { PORT = "admin" }
+listen = "admin"
 
 [service.mail]
 kind = "smtp"
@@ -37,7 +38,7 @@ kind = "smtp"
 fn found(routes: &[(&str, &str)], running: &[&str]) -> Addresses {
     let manifest = Manifest::parse(MANIFEST, Path::new("mxv.toml")).unwrap();
     let mut workspace: Workspace = crate::rows::tests::workspace(None);
-    workspace.ports = ["admin", "api", "db", "mxv-smtp", "mxv-smtp-http", "web"]
+    workspace.ports = ["admin", "api", "mxv-smtp", "mxv-smtp-http", "web"]
         .into_iter()
         .zip(20001..)
         .map(|(name, port)| (name.to_owned(), port))
@@ -52,7 +53,7 @@ fn found(routes: &[(&str, &str)], running: &[&str]) -> Addresses {
 #[test]
 fn a_unit_has_the_address_of_its_own_ports_and_none_of_the_ports_that_it_calls() {
     let found = found(&[], &["web", "api", "worker"]);
-    assert_eq!(found.of("web"), Some("http://127.0.0.1:20006"));
+    assert_eq!(found.of("web"), Some("http://127.0.0.1:20005"));
     assert_eq!(found.of("api"), Some("http://127.0.0.1:20002"));
     assert_eq!(found.of("worker"), None);
     assert_eq!(found.routes, Vec::<String>::new());
@@ -61,22 +62,19 @@ fn a_unit_has_the_address_of_its_own_ports_and_none_of_the_ports_that_it_calls()
 #[test]
 fn a_route_that_the_proxy_serves_takes_the_place_of_the_port_behind_it() {
     let url = "https://web.triage.mxv.localhost";
-    let found = found(&[("web", url)], &["web", "store"]);
+    let found = found(&[("web", url)], &["web", "admin"]);
     assert_eq!(found.of("web"), Some(url));
     assert_eq!(found.routes, [format!("web at {url}")]);
     // The proxy does not serve `admin`, such as when another workspace keeps
     // its host label.
-    assert_eq!(
-        found.of("store"),
-        Some("http://127.0.0.1:20001, 127.0.0.1:20003")
-    );
+    assert_eq!(found.of("admin"), Some("http://127.0.0.1:20001"));
 }
 
 #[test]
 fn a_mail_service_has_the_address_that_takes_mail_and_the_page_that_shows_it() {
     assert_eq!(
         found(&[], &["mxv-smtp"]).of("mxv-smtp"),
-        Some("smtp://127.0.0.1:20004, http://127.0.0.1:20005")
+        Some("smtp://127.0.0.1:20003, http://127.0.0.1:20004")
     );
 }
 

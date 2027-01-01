@@ -9,7 +9,7 @@ use std::io;
 use std::process::Command;
 use std::time::{Instant, SystemTime};
 
-use super::{Env, World, container_app, deadlines, host_app, name, notes, outcome, plan, soon};
+use super::{Env, World, deadlines, host_app, name, notes, outcome, plan, soon};
 use crate::cancel::Cancel;
 use crate::engine::run::{Pending, PendingWhy};
 use crate::env::digest::KEY_FILE;
@@ -152,24 +152,8 @@ fn up_restarts_a_running_process_whose_command_changed() {
 }
 
 #[test]
-fn a_dependent_of_a_restarted_process_keeps_running_as_a_dependent_of_a_replaced_container_does() {
+fn a_dependent_of_a_restarted_process_keeps_running() {
     let world = World::new();
-    let containers = plan(vec![
-        container_app("store"),
-        host_app("web", None, &["store"]),
-    ]);
-    world
-        .up(&containers, &Selection::All, &Env::default())
-        .unwrap();
-    // The fake runner replaces every container that it does not report
-    // as running, as the real one replaces a container whose plan hash
-    // changed.
-    let replaced = world
-        .up(&containers, &Selection::All, &Env::default())
-        .unwrap();
-    assert_eq!(outcome(&replaced, "store"), &AppOutcome::Restarted);
-    assert_eq!(outcome(&replaced, "web"), &AppOutcome::AlreadyRunning);
-
     let hosts = plan(vec![
         host_app("api", None, &["db"]),
         host_app("db", None, &[]),
@@ -501,34 +485,6 @@ fn a_failed_up_leaves_an_earlier_restart_running_and_reports_it_as_restarted() {
     );
     assert_eq!(stops_of(&world, "db/server"), 1);
     assert!(alive(&world, "db/server"));
-}
-
-#[test]
-fn up_reports_a_replaced_container_as_restarted_and_leaves_it_when_a_later_app_fails() {
-    let world = World::new();
-    let first = plan(vec![
-        container_app("store"),
-        host_app("web", None, &["store"]),
-    ]);
-    world.up(&first, &Selection::All, &Env::default()).unwrap();
-    world.host.ends("web/server");
-    let second = plan(vec![
-        container_app("store"),
-        changed(host_app("web", None, &["store"])),
-    ]);
-
-    let report = world.up(&second, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(
-        outcome(&report, "store"),
-        &AppOutcome::Restarted,
-        "{report:?}"
-    );
-    assert!(
-        matches!(outcome(&report, "web"), AppOutcome::Failed { .. }),
-        "{report:?}"
-    );
-    assert!(world.containers.stopped.borrow().is_empty());
 }
 
 #[test]

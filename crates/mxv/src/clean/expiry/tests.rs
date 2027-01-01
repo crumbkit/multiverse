@@ -37,12 +37,11 @@ fn archive(name: &str, time: u64, ignored: usize) -> Archive {
     .unwrap()
 }
 
-fn due(name: &str, days: u32, ignored: usize, volumes: &[&str]) -> Due {
+fn due(name: &str, days: u32, ignored: usize) -> Due {
     Due {
         archive: archive(name, 0, ignored),
         age: DAY * days,
         services: None,
-        volumes: volumes.iter().map(|name| (*name).to_owned()).collect(),
         bytes: 0,
     }
 }
@@ -90,23 +89,23 @@ fn the_reasons_give_ages_in_days_so_the_age_and_retain_differ() {
 
 #[test]
 fn the_question_names_what_goes_with_each_archive_and_ends_with_their_number() {
-    let mut spike = due("spike", 34, 1, &["phase-2b91.data"]);
+    let mut spike = due("spike", 34, 1);
     spike.services = Some("/data/mxv/services/0123".into());
     assert_eq!(
         words::question(&[&spike], DAY * 30),
-        "Archived more than 30 days ago, to be deleted for good:\n\n  spike, archived 34 days ago\n    docker volume \"phase-2b91.data\"\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 1 archive?"
+        "Archived more than 30 days ago, to be deleted for good:\n\n  spike, archived 34 days ago\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 1 archive?"
     );
-    let billing = due("billing", 41, 0, &[]);
+    let billing = due("billing", 41, 0);
     assert_eq!(
         words::question(&[&billing, &spike], DAY * 30),
-        "Archived more than 30 days ago, to be deleted for good:\n\n  billing, archived 41 days ago\n\n  spike, archived 34 days ago\n    docker volume \"phase-2b91.data\"\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 2 archives?"
+        "Archived more than 30 days ago, to be deleted for good:\n\n  billing, archived 41 days ago\n\n  spike, archived 34 days ago\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 2 archives?"
     );
 }
 
 #[test]
 fn the_question_writes_whole_days_out_and_other_lengths_in_the_form_of_retain() {
     let first_lines = |age, retain| {
-        let mut spike = due("spike", 0, 0, &[]);
+        let mut spike = due("spike", 0, 0);
         spike.age = age;
         let question = words::question(&[&spike], retain);
         let lines: Vec<&str> = question.lines().collect();
@@ -131,7 +130,7 @@ fn the_question_writes_whole_days_out_and_other_lengths_in_the_form_of_retain() 
 
 #[test]
 fn of_many_ignored_files_the_question_names_the_first_few_and_counts_the_others() {
-    let spike = due("spike", 34, 66, &[]);
+    let spike = due("spike", 34, 66);
     let lines = words::details(&[&spike], DAY * 30);
     assert_eq!(lines.len(), 7, "{lines:?}");
     assert_eq!(lines[5], "  ignored file \"app/.env.4\"");

@@ -36,7 +36,6 @@ fn mxv_toml_declares_the_fmt_clippy_and_test_tasks_and_no_unit() {
         .collect();
     assert_eq!(tasks, ["clippy", "fmt", "test"]);
     assert!(manifest.processes.is_empty());
-    assert!(manifest.containers.is_empty());
 }
 
 #[test]

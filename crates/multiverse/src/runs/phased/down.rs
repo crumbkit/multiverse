@@ -251,13 +251,7 @@ impl Runs {
                     "the deadline of down passed while phase was stopping {name}, so phase does not know whether it has stopped"
                 ),
             }),
-            AppOutcome::Errored {
-                code,
-                message,
-                cause,
-                context,
-                ..
-            } => Err(errored(name, code, message, *cause, context.as_ref())),
+            AppOutcome::Errored { code, message, .. } => Err(errored(code, message)),
             AppOutcome::Started
             | AppOutcome::AlreadyRunning
             | AppOutcome::Restarted

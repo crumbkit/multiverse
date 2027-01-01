@@ -8,7 +8,6 @@ use std::path::PathBuf;
 
 use phase::WorkspaceId;
 
-use super::Volumes;
 use crate::error::Error;
 use crate::name::WorkspaceName;
 use crate::runs::Runs;
@@ -18,18 +17,10 @@ use crate::store;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Forgotten {
     /// phase kept its run record, for the reason that each sentence gives,
-    /// and the volumes and the logs stay.
+    /// and the logs stay.
     Held(Vec<String>),
-    /// phase kept its run record, because docker may still be creating the
-    /// container of the unit with this name, and the volumes and the logs
-    /// stay.
-    Creating(String),
-    /// The run record and the logs are gone, with the docker volumes that
-    /// these names name.
-    Done {
-        /// The names of the deleted volumes.
-        volumes: Vec<String>,
-    },
+    /// The run record and the logs are gone.
+    Done,
 }
 
 impl Runs {
@@ -74,30 +65,26 @@ impl Runs {
     }
 
     /// Forgets the stable id `id` of the workspace `name`, as `forget_id`
-    /// does without deleting volumes, and then deletes every run file of
-    /// the workspace, whatever other files it holds, an older lock file
-    /// included. It returns the sentences that say why phase kept its run
-    /// record, which is empty when phase removed it. The workspace's
-    /// volumes stay; [`Runs::delete_volumes`] deletes them. The lock file
-    /// of [`Runs::lock`] lies outside the run directory and stays, so a
-    /// caller that holds the lock still holds it afterwards.
+    /// does, and then deletes every run file of the workspace, whatever
+    /// other files it holds, an older lock file included. It returns the
+    /// sentences that say why phase kept its run record, which is empty
+    /// when phase removed it. The lock file of [`Runs::lock`] lies outside
+    /// the run directory and stays, so a caller that holds the lock still
+    /// holds it afterwards.
     ///
     /// # Errors
     ///
-    /// Returns the docker errors, [`Error::Unwritable`] when the directory
-    /// cannot be deleted, and [`Error::Phase`] for a failure of phase and
-    /// while docker may still be creating a container of the workspace. The
-    /// run files stay then.
+    /// Returns [`Error::Unwritable`] when the directory cannot be deleted,
+    /// and [`Error::Phase`] for a failure of phase. The run files stay then.
     pub fn forget(
         &self,
         name: &WorkspaceName,
         id: Option<&WorkspaceId>,
     ) -> Result<Vec<String>, Error> {
         let held = match id {
-            Some(id) => match self.forget_id(id, None)? {
+            Some(id) => match self.forget_id(id)? {
                 Forgotten::Held(held) => held,
-                Forgotten::Creating(unit) => return Err(Error::still_creating(&unit)),
-                Forgotten::Done { .. } => Vec::new(),
+                Forgotten::Done => Vec::new(),
             },
             None => Vec::new(),
         };
@@ -110,38 +97,20 @@ impl Runs {
     }
 
     /// Stops what phase's run record of the workspace id `id` names and
-    /// phase no longer supervises, with phase's sweep, which removes the
-    /// record's containers, networks and run volumes and then the record.
-    /// It then deletes `volumes`, which [`Runs::archived_volumes`] returned
-    /// for the id, and no other. It deletes the id's logs last, so a failure
-    /// before that leaves them, and a later listing finds the id again.
-    /// When phase keeps the record, because it cannot stop an item, such
-    /// as a process whose start time it may not read, or because docker may
-    /// still be creating a container that it names, the volumes and the
-    /// logs stay too.
+    /// phase no longer supervises, with phase's sweep, and then removes the
+    /// record and the id's logs. When phase keeps the record, because it
+    /// cannot stop an item, such as a process whose start time it may not
+    /// read, the logs stay too.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Phase`] for a failure of phase, the docker errors,
-    /// and [`Error::Unwritable`] when the logs cannot be deleted.
-    pub(crate) fn forget_id(
-        &self,
-        id: &WorkspaceId,
-        volumes: Option<Volumes>,
-    ) -> Result<Forgotten, Error> {
+    /// Returns [`Error::Phase`] for a failure of phase and
+    /// [`Error::Unwritable`] when the logs cannot be deleted.
+    pub(crate) fn forget_id(&self, id: &WorkspaceId) -> Result<Forgotten, Error> {
         let swept = self
             .phase
             .sweep(id, false)
             .map_err(|error| self.phase_error(id, error))?;
-        // This comes before every other check, so no volume goes while docker
-        // may still be creating a container that mounts it.
-        if let Some(item) = swept
-            .items
-            .iter()
-            .find(|item| item.outcome == phase::SweepOutcome::Creating)
-        {
-            return Ok(Forgotten::Creating(item.app.to_string()));
-        }
         if self.phase.run_record(id).exists() {
             let mut held: Vec<String> = swept
                 .items
@@ -158,9 +127,7 @@ impl Runs {
                         phase::SweepOutcome::Stopped
                         | phase::SweepOutcome::WouldStop
                         | phase::SweepOutcome::Gone
-                        | phase::SweepOutcome::PidReused
-                        | phase::SweepOutcome::Kept
-                        | phase::SweepOutcome::Creating => None,
+                        | phase::SweepOutcome::PidReused => None,
                         _ => None,
                     }
                 })
@@ -170,16 +137,10 @@ impl Runs {
             }
             return Ok(Forgotten::Held(held));
         }
-        let names = volumes.as_ref().map(Volumes::names).unwrap_or_default();
-        if let Some(volumes) = volumes {
-            self.delete_volumes(volumes)?;
-        }
         let logs = self.logs_dir(id);
         match fs::remove_dir_all(&logs) {
-            Ok(()) => Ok(Forgotten::Done { volumes: names }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Ok(Forgotten::Done { volumes: names })
-            }
+            Ok(()) => Ok(Forgotten::Done),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Forgotten::Done),
             Err(source) => Err(Error::Unwritable { path: logs, source }),
         }
     }

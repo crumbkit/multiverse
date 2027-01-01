@@ -186,7 +186,7 @@ pub(super) fn planned_before_new(
         .filter(|row| row.state == SweepState::WouldArchive)
         .map(|row| {
             format!(
-                "mxv would first archive the merged workspace {}, which frees {} and deletes its docker volumes with the data in them.",
+                "mxv would first archive the merged workspace {}, which frees {}.",
                 row.name, row.freed
             )
         })

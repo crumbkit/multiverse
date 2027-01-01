@@ -22,11 +22,6 @@ use crate::signals::{Cancelling, Kind};
 /// does not load, it finds the process in phase's run record and warns, or
 /// fails with the manifest's error when the record does not hold it.
 ///
-/// phase runs a container's `docker logs` in a process group of its own,
-/// which a Ctrl-C at the terminal does not reach, so the read is open work
-/// of mxv's signal module: a signal stops `docker logs` and every process
-/// that it started, and mxv then ends as the signal ends it.
-///
 /// crumbkit ends a stream that passes the run's output budget with a failure.
 /// The last lines keep within it, and within half of it with `--follow`,
 /// which leaves the other half to the later lines.

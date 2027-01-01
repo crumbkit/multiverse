@@ -61,56 +61,50 @@ use mxv::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_CODES, ARCHIVE_IN_USE,
     ARCHIVE_MIRROR_MISSING, ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED,
     ARCHIVE_PINS_GONE, ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
-    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
-    BRANCH_EXISTS, BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
-    BUILD_FAILED, BUILD_TIMED_OUT, BUILD_UNSTARTABLE, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME,
+    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, BRANCH_EXISTS,
+    BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME, BUILD_FAILED,
+    BUILD_TIMED_OUT, BUILD_UNSTARTABLE, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME,
     CHECKOUT_NAME_TAKEN, CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES,
     CHECKOUT_UNOWNED, CHECKOUT_UNPUSHED_COMMITS, CODES, CONFIG_INVALID, CONFIG_NO_LIMIT,
     CONFIG_UNREADABLE, Cli, DEFINITION_CODES, DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN,
-    DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT, DIRECTORY_TAKEN,
-    DOCKER_ADDRESS_POOLS_EXHAUSTED, DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT,
-    DOCKER_NOT_FOUND, DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT,
-    EXEC_CODES, EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, FILE_UNWRITABLE, GIT_FAILED,
-    GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_INVALID,
-    MANIFEST_NAME_CLASH, MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND,
-    MANIFEST_PROVIDED_UNKNOWN, MANIFEST_RESERVED, MANIFEST_STARMAP_FILE, MANIFEST_STARMAP_INVALID,
-    MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE,
-    MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, MYSQL_DATA_UNREADABLE,
-    MYSQL_SOCKET_PATH, NEEDED_CODES, NEEDS_CODES, NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT,
-    NEEDS_UNREACHABLE, NEW_NO_WORKSPACE_TABLE, ORIGIN_NO_DEFAULT_BRANCH, ORIGIN_REFUSED,
-    PATH_INACCESSIBLE, PERMISSIONS_NOT_GRANTED, PHASE_FAILED, PLAN_CHECK, PORT_EXHAUSTED,
-    PORT_NOT_FOUND, PORT_TAKEN, POSTGRES_CLUSTER_UNREADABLE, POSTGRES_CLUSTER_VERSION,
-    PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND,
-    PROCESS_NOT_READY, PROCESS_NOT_RUNNING, PROCESS_STILL_NEEDED, PROCESS_TABLE_UNREADABLE,
-    PROCESS_UNSTARTABLE, PROCESS_UNSTOPPABLE, PROCESS_UNSUPPORTED_OS, PROXY_CADDY_MISSING,
-    PROXY_CADDY_TOO_OLD, PROXY_CHECK_FAILED, PROXY_CODES, PROXY_FORWARD_FAILED,
-    PROXY_FORWARD_HELPER_MISSING, PROXY_FORWARD_NEEDS_PERSON, PROXY_FORWARD_UNSUPPORTED,
-    PROXY_LOAD_FAILED, PROXY_PORT_DENIED, PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG,
-    PROXY_START_FAILED, PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON, PULL_REQUEST_NO_BRANCH,
-    PULL_REQUEST_NOT_FOUND, PULL_REQUEST_SEVERAL_BRANCHES, RECORD_CORRUPT, RECORD_MISMATCHED,
-    RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN,
-    REPOSITORY_EMPTY_ORIGIN, REPOSITORY_INSIDE_CHECKOUT, REPOSITORY_INSIDE_STATE,
-    REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND,
-    REPOSITORY_ORIGIN_REFUSED, REPOSITORY_OUTER_UNKNOWN, REPOSITORY_REPLACED, RESTORE_CHANGED,
-    RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING,
-    RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
+    DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT, DIRECTORY_TAKEN, ENVIRONMENT_NO_DIRECTORY,
+    ENVIRONMENT_RELATIVE_ROOT, EXEC_CODES, EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE,
+    FILE_UNWRITABLE, GIT_FAILED, GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED,
+    MANIFEST_INVALID, MANIFEST_NAME_CLASH, MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NO_CHECKOUT,
+    MANIFEST_NOT_FOUND, MANIFEST_PROVIDED_UNKNOWN, MANIFEST_RESERVED, MANIFEST_STARMAP_FILE,
+    MANIFEST_STARMAP_INVALID, MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE,
+    MANIFEST_UNRUNNABLE, MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED,
+    MYSQL_DATA_UNREADABLE, MYSQL_SOCKET_PATH, NEEDED_CODES, NEEDS_CODES, NEEDS_NO_ORIGIN,
+    NEEDS_NOT_A_CHECKOUT, NEEDS_UNREACHABLE, NEW_NO_WORKSPACE_TABLE, ORIGIN_NO_DEFAULT_BRANCH,
+    ORIGIN_REFUSED, PATH_INACCESSIBLE, PERMISSIONS_NOT_GRANTED, PHASE_FAILED, PLAN_CHECK,
+    PORT_EXHAUSTED, PORT_NOT_FOUND, PORT_TAKEN, POSTGRES_CLUSTER_UNREADABLE,
+    POSTGRES_CLUSTER_VERSION, PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER,
+    PROCESS_NOT_FOUND, PROCESS_NOT_READY, PROCESS_NOT_RUNNING, PROCESS_STILL_NEEDED,
+    PROCESS_TABLE_UNREADABLE, PROCESS_UNSTARTABLE, PROCESS_UNSTOPPABLE, PROCESS_UNSUPPORTED_OS,
+    PROXY_CADDY_MISSING, PROXY_CADDY_TOO_OLD, PROXY_CHECK_FAILED, PROXY_CODES,
+    PROXY_FORWARD_FAILED, PROXY_FORWARD_HELPER_MISSING, PROXY_FORWARD_NEEDS_PERSON,
+    PROXY_FORWARD_UNSUPPORTED, PROXY_LOAD_FAILED, PROXY_PORT_DENIED, PROXY_PORT_HELD,
+    PROXY_SOCKET_PATH_TOO_LONG, PROXY_START_FAILED, PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON,
+    PULL_REQUEST_NO_BRANCH, PULL_REQUEST_NOT_FOUND, PULL_REQUEST_SEVERAL_BRANCHES, RECORD_CORRUPT,
+    RECORD_MISMATCHED, RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED,
+    REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN, REPOSITORY_INSIDE_CHECKOUT,
+    REPOSITORY_INSIDE_STATE, REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN,
+    REPOSITORY_NOT_FOUND, REPOSITORY_ORIGIN_REFUSED, REPOSITORY_OUTER_UNKNOWN, REPOSITORY_REPLACED,
+    RESTORE_CHANGED, RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
+    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
     RESTORE_STOPPED_HOLDS_OTHER_FILES, RESTORE_UNFINISHED, RUN_CODES, SECRET_NOT_GRANTED,
     SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
     SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, SOURCE_CODES,
     SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, TASK_AMBIGUOUS,
-    TASK_UNKNOWN, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID, TOOL, VOLUME_RENAMED,
-    WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED,
-    WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS, WORKSPACE_IGNORED_FILES,
-    WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND, WORKSPACE_RUNNING, WORKSPACE_STATE_CHANGED,
-    WORKSPACE_TRANSITION_REFUSED, WORKSPACE_VOLUMES, WORKSPACE_WRONG_LOCK,
+    TASK_UNKNOWN, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID, TOOL, WORKSPACE_ARCHIVE_UNFINISHED,
+    WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY,
+    WORKSPACE_EXISTS, WORKSPACE_IGNORED_FILES, WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND,
+    WORKSPACE_RUNNING, WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
 };
 use tempfile::TempDir;
 
 use crate::fixture::{Repositories, repositories};
 use crate::support::{git, repository};
-
-/// The reason that a code of the container verbs is unprovoked here.
-const DOCKER: &str = "Only a live checkout whose mxv.toml declares containers, with a docker daemon that answers, provokes it; tests/containers.rs provokes it when docker runs.";
 
 /// The reason that a process verb's examples do not run.
 const NO_LIVE_CHECKOUT: &str = "The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.";
@@ -122,7 +116,7 @@ const NO_QUESTION: &str = "The command stops only units that mxv up started for 
 const ARCHIVE_STATE: &str = "Only a real workspace or archive in that state provokes it, and the fixture's records name checkouts under /home/agent, which a test cannot create; tests/archive.rs provokes the code, or, for a refusal that needs a change partway through a run, the tests of multiverse's archive module provoke the refusal.";
 
 /// Why the start probes cannot provoke `mxv::archive::changed`.
-const ARCHIVE_RACE: &str = "Only a second command that replaces the archive of the name, or starts a unit or a docker volume, between the question of `mxv remove --archived` or `mxv archive` and its deletion provokes it, and the start probes run no second command; tests/archive.rs holds the command at a docker listing while it makes the change.";
+const ARCHIVE_RACE: &str = "Only a second command that replaces the archive of the name, or starts a unit, between the question of `mxv remove --archived` or `mxv archive` and its deletion provokes it, and the start probes run no second command; tests/archive.rs holds the command at its question while it makes the change.";
 
 /// Why the start probes cannot provoke `mxv::repair::changed`.
 const REPAIR_RACE: &str = "Only a second command that changes the records of the name between the question of `mxv repair` and its repair provokes it, and no test runs two commands at that moment.";
@@ -680,7 +674,6 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(REPAIR_NAMES_TAKEN, REPAIR_NAMES),
     Unprovoked::new(RESTORE_STOPPED_HOLDS_OTHER_FILES, STOPPED_RESTORE),
     Unprovoked::new(ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_STATE),
-    Unprovoked::new(ARCHIVE_VOLUMES_IN_USE, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_NAME_TAKEN, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_COMMIT_MISSING, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_MIRROR_MISSING, ARCHIVE_STATE),
@@ -730,7 +723,7 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     ),
     Unprovoked::new(
         REMOVE_UNFINISHED,
-        "Only a live workspace whose run files, docker volumes or service data mxv cannot delete provokes it, and the check's fixture copies keep the permissions writable; tests/workspaces.rs provokes it with a run directory that mxv cannot write and runs the recovery.",
+        "Only a live workspace whose run files or service data mxv cannot delete provokes it, and the check's fixture copies keep the permissions writable; tests/workspaces.rs provokes it with a run directory that mxv cannot write and runs the recovery.",
     ),
     Unprovoked::new(
         NEEDS_UNREACHABLE,
@@ -789,35 +782,12 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
         "Only a directory without write permission or a full disk provokes it, and the examples write nothing outside their fresh directories.",
     ),
     Unprovoked::new(WORKSPACE_RUNNING, LIVE),
-    Unprovoked::new(WORKSPACE_VOLUMES, DOCKER),
-    Unprovoked::new(
-        DOCKER_NOT_FOUND,
-        "Only a live checkout whose mxv.toml declares containers, on a PATH without docker, provokes it; tests/containers.rs provokes it.",
-    ),
-    Unprovoked::new(
-        DOCKER_UNAVAILABLE,
-        "Only a docker daemon that does not answer provokes it, which the fixture cannot hold; tests/containers.rs provokes it with a docker that cannot reach its daemon.",
-    ),
-    Unprovoked::new(
-        DOCKER_ADDRESS_POOLS_EXHAUSTED,
-        "Only a docker daemon whose address pools are used up provokes it, which a test cannot make without changing the daemon; the library's docker tests read docker's message for it.",
-    ),
-    Unprovoked::new(
-        DOCKER_COMPOSE_MISSING,
-        "Only a docker without its compose plugin provokes it; tests/containers.rs provokes it with a docker whose compose command fails.",
-    ),
-    Unprovoked::new(DOCKER_FAILED, DOCKER),
-    Unprovoked::new(DOCKER_FOREIGN_OBJECT, DOCKER),
     Unprovoked::new(MANIFEST_NOT_FOUND, LIVE),
     Unprovoked::new(MANIFEST_UNIT_NAME, LIVE),
     Unprovoked::new(MANIFEST_UNRUNNABLE, LIVE),
     Unprovoked::new(
-        VOLUME_RENAMED,
-        "Only `mxv add` to a workspace of one clone whose container has run and left a docker volume provokes it, with a docker daemon that answers.",
-    ),
-    Unprovoked::new(
         PHASE_FAILED,
-        "Only a failure of phase that mxv has no code of its own for provokes it, such as a run record that phase cannot read, or a container that docker may still be creating for an interrupted `mxv up`.",
+        "Only a failure of phase that mxv has no code of its own for provokes it, such as a run record that phase cannot read.",
     ),
     Unprovoked::new(MANIFEST_UNKNOWN_KEY, LIVE),
     Unprovoked::new(MANIFEST_NEWER, LIVE),

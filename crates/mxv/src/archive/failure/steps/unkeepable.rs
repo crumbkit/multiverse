@@ -27,11 +27,6 @@ pub(super) fn new_mirror(repo: Option<&Path>) -> Recovery {
 /// which an archive cannot keep, beside `manifest`, the paths that only a
 /// repository's `mxv.toml` declares disposable.
 pub(super) fn unkeepable(name: &str, manifest: &[String], given: Given) -> Steps {
-    let volumes = if given.delete_volumes {
-        ", and deletes the docker volumes of the workspace with the data in them"
-    } else {
-        ""
-    };
     let declared = if manifest.is_empty() {
         ""
     } else {
@@ -44,7 +39,7 @@ pub(super) fn unkeepable(name: &str, manifest: &[String], given: Given) -> Steps
     )
     .or(Recovery::after(
         format!(
-            "check that you need none of what goes, because the command loses each item that this error lists{declared}{volumes}"
+            "check that you need none of what goes, because the command loses each item that this error lists{declared}"
         ),
         Given {
             force: true,

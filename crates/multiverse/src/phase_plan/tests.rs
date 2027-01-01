@@ -34,11 +34,10 @@ listen = "api"
 ready = { port = "api", timeout_seconds = 30 }
 depends_on = ["db"]
 
-[containers.db]
-image = "postgres:17.2"
-env = { POSTGRES_PASSWORD = "local" }
-ports = { 5432 = "db" }
-volumes = { data = "/var/lib/postgresql/data" }
+[processes.db]
+argv = ["true"]
+ports = { PORT = "db" }
+listen = "db"
 ready = { port = "db" }
 "#;
 
@@ -162,58 +161,6 @@ fn a_host_process_receives_its_env_with_ports_rendered_and_its_port_variables_by
 }
 
 #[test]
-fn a_containers_owner_reaches_the_phase_plan_unchanged() {
-    let caller = CallerEnvironment::from_vars(vars(&[]));
-    for owner in ["999:999", "keep"] {
-        let text = APP.replace(
-            "ready = { port = \"db\" }\n",
-            &format!("ready = {{ port = \"db\" }}\nowner = \"{owner}\"\n"),
-        );
-        let built = plan_of(&manifest(&text), &caller);
-        let db = built.plan.app(&app("db")).unwrap();
-        assert_eq!(db.container.owner.as_deref(), Some(owner));
-    }
-}
-
-#[test]
-fn a_container_without_an_owner_key_has_no_owner_in_the_phase_plan() {
-    let caller = CallerEnvironment::from_vars(vars(&[]));
-    let built = plan_of(&manifest(APP), &caller);
-    let db = built.plan.app(&app("db")).unwrap();
-    assert_eq!(db.container.owner, None);
-}
-
-#[test]
-fn a_container_publishes_its_ports_mounts_its_volumes_and_receives_only_its_env() {
-    let caller = CallerEnvironment::from_vars(vars(&[("LANG", "C.UTF-8")]));
-    let built = plan_of(&manifest(APP), &caller);
-    let db = built.plan.app(&app("db")).unwrap();
-    assert_eq!(db.runner, RunnerKind::Container);
-    let main = &db.processes[0];
-    let published: Vec<(&str, u16)> = main
-        .publish
-        .iter()
-        .map(|(name, number)| (name.as_str(), number.get()))
-        .collect();
-    assert_eq!(published, [("db", 5432)]);
-    let volumes: Vec<(&str, &Path)> = main
-        .volumes
-        .iter()
-        .map(|(name, mount)| (name.as_str(), mount.as_path()))
-        .collect();
-    assert_eq!(
-        volumes,
-        [("data", PathBuf::from("/var/lib/postgresql/data").as_path())]
-    );
-    assert!(main.ready.is_some());
-    assert_eq!(main.env, BTreeSet::from(["POSTGRES_PASSWORD".to_owned()]));
-    assert_eq!(
-        resolved(&built, "db"),
-        BTreeMap::from([("POSTGRES_PASSWORD".to_owned(), "local".to_owned())])
-    );
-}
-
-#[test]
 fn a_host_process_receives_the_passed_through_variables_of_the_caller_and_no_others() {
     let caller = CallerEnvironment::from_vars(vars(&[
         ("PATH", "/usr/bin"),
@@ -273,9 +220,6 @@ fn a_passed_through_variable_is_optional_unless_the_manifest_sets_it() {
         assert!(api.env.contains(name), "{name} is not declared");
         assert!(!api.optional_env.contains(name), "{name} is optional");
     }
-    let db = &built.plan.app(&app("db")).unwrap().processes[0];
-    assert!(db.optional_env.is_empty());
-    assert!(!db.env.contains("TZ"));
 }
 
 #[test]
@@ -344,9 +288,8 @@ fn a_process_that_sets_path_or_home_is_unrunnable() {
 }
 
 /// Returns manifests that each give a unit the variable `name`: in a
-/// process's `env`, its `ports`, the `env` of a service it needs, and a
-/// container's `env`.
-fn manifests_that_set(name: &str) -> [String; 4] {
+/// process's `env`, its `ports`, and the `env` of a service it needs.
+fn manifests_that_set(name: &str) -> [String; 3] {
     [
         format!("[processes.api]\nargv = [\"true\"]\nenv = {{ {name} = \"x\" }}\n"),
         format!(
@@ -355,7 +298,6 @@ fn manifests_that_set(name: &str) -> [String; 4] {
         format!(
             "[service.db]\nkind = \"postgres\"\nenv = {{ {name} = \"x\" }}\n\n[processes.api]\nargv = [\"true\"]\nneeds = [\"db\"]\n"
         ),
-        format!("[containers.db]\nimage = \"postgres:17.2\"\nenv = {{ {name} = \"x\" }}\n"),
     ]
 }
 
@@ -405,21 +347,13 @@ fn a_unit_name_with_an_uppercase_letter_is_refused_with_its_line() {
 }
 
 #[test]
-fn docker_variables_reach_only_the_docker_environment_and_never_a_host_process() {
+fn docker_variables_never_reach_a_host_process() {
     let caller = CallerEnvironment::from_vars(vars(&[
         ("PATH", "/usr/bin"),
         ("HOME", "/home/someone"),
         ("DOCKER_HOST", "unix:///docker.sock"),
         ("LANG", "C.UTF-8"),
     ]));
-    assert_eq!(
-        caller.docker_environment(),
-        BTreeMap::from([
-            ("DOCKER_HOST".to_owned(), "unix:///docker.sock".to_owned()),
-            ("HOME".to_owned(), "/home/someone".to_owned()),
-            ("PATH".to_owned(), "/usr/bin".to_owned()),
-        ])
-    );
     let built = plan_of(&manifest(APP), &caller);
     assert!(!resolved(&built, "api").contains_key("DOCKER_HOST"));
     assert!(
@@ -686,12 +620,13 @@ fn a_cwd_that_leaves_the_workspace_is_unrunnable() {
 }
 
 /// A checkout's manifest whose process `server` runs sandboxed: it writes
-/// `target`, listens on `http` and connects to the container `db`.
+/// `target`, listens on `http` and connects to `db`.
 const SANDBOXED_SERVER: &str = r#"ports = ["http", "db"]
 
-[containers.db]
-image = "postgres:17.2"
-ports = { 5432 = "db" }
+[processes.db]
+argv = ["true"]
+ports = { PORT = "db" }
+listen = "db"
 
 [processes.server]
 argv = ["cargo", "run"]
@@ -747,42 +682,6 @@ fn a_process_with_permissions_gives_its_app_its_writes_listen_ports_and_connecti
 }
 
 #[test]
-fn the_plan_of_an_existing_manifest_and_so_its_digest_are_unchanged() {
-    let ports = BTreeMap::from([("http".to_owned(), 41_000), ("db".to_owned(), 41_001)]);
-    let name = WorkspaceName::try_from("triage".to_owned()).unwrap();
-    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    let caller = CallerEnvironment::default();
-    let manifest = manifest(SANDBOXED_SERVER);
-
-    let built = build(&Inputs {
-        manifest: &manifest,
-        workspace: &name,
-        id: &id,
-        checkout: Path::new("/work/triage/app"),
-        roots: Vec::new(),
-        ports: &ports,
-        workspace_dir: None,
-        grace: Duration::from_secs(5),
-        caller: &caller,
-        own_command: None,
-        urls: crate::phase_plan::ProxyUrls::default(),
-        read_starmaps: true,
-        origins: Vec::new(),
-        native: Default::default(),
-    })
-    .unwrap();
-
-    // Phase's plan digest, which the run record keeps to tell that a plan
-    // changed, is a hash of these JSON bytes. The file holds the bytes that
-    // multiverse 0.1.1 built for this manifest, so equal bytes mean an
-    // unchanged digest and no restart of a running unit.
-    assert_eq!(
-        serde_json::to_string(&built.plan).unwrap(),
-        include_str!("sandboxed-server-plan.json").trim_end(),
-    );
-}
-
-#[test]
 fn the_requested_permissions_of_host_units_need_no_ports_and_match_the_plan() {
     let name = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
@@ -819,6 +718,7 @@ fn the_requested_permissions_of_host_units_need_no_ports_and_match_the_plan() {
     assert_eq!(
         requested,
         BTreeMap::from([
+            (app("db"), phase::Grant::Unsandboxed),
             (app("server"), phase::Grant::Sandboxed(server)),
             (app("tool"), phase::Grant::Unsandboxed),
         ])
@@ -826,7 +726,7 @@ fn the_requested_permissions_of_host_units_need_no_ports_and_match_the_plan() {
 }
 
 #[test]
-fn a_process_without_permissions_and_a_container_give_their_apps_none() {
+fn a_process_without_permissions_gives_its_app_none() {
     let built = plan_of(&manifest(APP), &CallerEnvironment::default());
     assert_eq!(built.plan.app(&app("api")).unwrap().permissions, None);
     assert_eq!(built.plan.app(&app("db")).unwrap().permissions, None);
@@ -1094,10 +994,6 @@ listen = "api"
 
 [processes.worker]
 argv = ["worker"]
-
-[containers.db]
-image = "postgres:17.2"
-ports = { 5432 = "db" }
 "#;
 
 fn https(port: u16) -> std::net::SocketAddr {
@@ -1213,15 +1109,9 @@ fn a_url_carries_the_https_port_when_it_is_not_443() {
 }
 
 #[test]
-fn a_container_receives_no_proxy_variable() {
-    let built = routed_plan(urls_of("triage", 443, &[]), ROUTED);
-    assert!(proxied(&resolved(&built, "db")).is_empty());
-}
-
-#[test]
 fn a_workspace_without_routes_receives_no_proxy_variable() {
     let built = routed_plan(ProxyUrls::default(), ROUTED);
-    for unit in ["web", "worker", "db"] {
+    for unit in ["web", "worker"] {
         assert!(proxied(&resolved(&built, unit)).is_empty(), "{unit}");
     }
 }
@@ -1307,9 +1197,10 @@ fn a_task_receives_the_domain_and_each_route_but_no_host_or_url_of_its_own() {
 const NEEDS_MERGED: &str = r#"
 ports = ["catalogue-http", "catalogue-db", "shelf-http"]
 
-[containers.catalogue-store]
-image = "postgres:17.2"
-ports = { 5432 = "catalogue-db" }
+[processes.catalogue-store]
+argv = ["true"]
+ports = { PORT = "catalogue-db" }
+listen = "catalogue-db"
 
 [processes.catalogue-api]
 argv = ["catalogue"]
@@ -1796,6 +1687,4 @@ fn a_host_unit_compares_its_env_and_port_values_and_no_variable_of_the_callers_s
     );
     let received = resolved(&built, "api");
     assert_eq!(received["TERM"], "xterm");
-    // phase compares a container's values by a rule of its own.
-    assert!(compared(&built, "db").is_empty());
 }

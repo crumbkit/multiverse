@@ -26,7 +26,7 @@ pub(crate) struct RouteRow {
     /// The URL that serves the route, or `(not served)` when another
     /// workspace's name makes the same host label.
     url: String,
-    /// The process or container that listens on the route's port, or null
+    /// The process that listens on the route's port, or null
     /// when no unit does.
     unit: Option<String>,
     /// The state of the unit: `running`, `stopped`, and so on, or why the

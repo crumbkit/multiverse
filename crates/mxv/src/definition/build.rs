@@ -6,7 +6,7 @@ use multiverse::{AttributeType, KeyAttribute, Manifest, Service, ServiceKind};
 use multiverse::{in_quotes, quoted};
 
 use super::document::{
-    self, Definition, IndexParam, KindUsed, Mode, NeedEntry, Params, Provide, Provider, QueueParam,
+    Definition, IndexParam, KindUsed, Mode, NeedEntry, Params, Provide, Provider, QueueParam,
     RepoNeed, RoleParam, ServiceNeed, SocketKind, TableParam, Task, UnitEntry,
 };
 use super::{DefinitionFailure, Read, sorted};

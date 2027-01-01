@@ -3,7 +3,7 @@
 //! start nothing.
 //!
 //! The start is the one of `mxv up` with only the names of mxv's own apps,
-//! which plans no process and no container of the manifest. So it asks no
+//! which plans no process of the manifest. So it asks no
 //! question about a grant or a secret, runs no build and syncs no proxy. The
 //! warnings about the manifest stay with `mxv up`, and a run that starts
 //! services says so in one line on standard error.

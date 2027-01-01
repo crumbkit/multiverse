@@ -43,8 +43,7 @@ pub(super) const PHASE_TABLES: &[&str] = &["app", "release", "build", "process"]
 /// check of top-level tables gives them none.
 pub(super) const RENAMED_TABLES: &[&str] = &["wants", "offers"];
 
-/// Checks that no port, process or container of `raw` starts with
-/// [`RESERVED_PREFIX`].
+/// Checks that no port or process of `raw` starts with [`RESERVED_PREFIX`].
 pub(super) fn check_reserved_names(
     errors: &Errors<'_>,
     raw: &RawManifest,
@@ -53,7 +52,6 @@ pub(super) fn check_reserved_names(
         .ports
         .iter()
         .chain(raw.processes.keys())
-        .chain(raw.containers.keys())
         .find_map(|name| reserved_prefix(name.get_ref()).map(|prefix| (name, prefix)))
     {
         return Err(errors.invalid(&name.span(), reserved_message(name.get_ref(), prefix)));
@@ -96,6 +94,12 @@ pub(super) fn check_version_and_reserved(
             ManifestProblem::Reserved {
                 section: "actions".to_owned(),
             },
+        ));
+    }
+    if let Some(value) = &raw.containers {
+        return Err(errors.invalid(
+            &value.span(),
+            "mxv no longer runs `[containers.*]`; declare local databases and AWS services under `[service.*]` or run programs under `[processes.*]`".to_owned(),
         ));
     }
     Ok(())

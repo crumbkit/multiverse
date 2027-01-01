@@ -18,7 +18,7 @@ use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::phase::UpDeadlines;
-use crate::plan::{Plan, ProcessKind, RunnerKind};
+use crate::plan::{Plan, ProcessKind};
 use crate::record::run::PlanHash;
 use crate::record::store::{Journal, RunStore};
 use crate::select::{Selection, Target};
@@ -78,7 +78,7 @@ impl Engine<'_> {
         self.reading(plan, env, |op| {
             let mut left = BTreeSet::new();
             for app in plan.apps() {
-                if app.runner != RunnerKind::Host || app.processes.is_empty() {
+                if app.processes.is_empty() {
                     continue;
                 }
                 let mut alone = true;
@@ -191,9 +191,6 @@ impl Op<'_, '_> {
         earlier: &[Pending],
     ) -> Result<Option<PendingWhy>, PhaseError> {
         let app = choice.app;
-        if app.runner == RunnerKind::Container {
-            return Ok(Some(PendingWhy::Start));
-        }
         let depended = earlier
             .iter()
             .filter(|pending| pending.why != PendingWhy::Wait)

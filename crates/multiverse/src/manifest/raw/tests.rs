@@ -28,9 +28,10 @@ depends_on = ["cache"]
 needs = ["store", "jobs", "identity"]
 permissions = { write = ["target"], listen = ["web"], connect = ["cache"] }
 
-[containers.cache]
-image = "redis:7.4"
-ports = { 6379 = "cache" }
+[processes.cache]
+argv = ["true"]
+ports = { PORT = "cache" }
+listen = "cache"
 ready = { port = "cache" }
 
 [service.store]
@@ -223,7 +224,7 @@ fn each_table_of_the_schema_has_the_keys_that_the_parser_reads() {
         tables.iter().map(|table| table.place.clone()).collect()
     };
     assert_eq!(places(&held), places(&all), "EVERY_TABLE lacks a table");
-    assert_eq!(all.len(), 17, "{all:#?}");
+    assert_eq!(all.len(), 15, "{all:#?}");
 
     let mut differ = Vec::new();
     for table in held {
@@ -283,7 +284,10 @@ fn the_schema_and_the_parser_refuse_an_unknown_key_in_each_table() {
 #[test]
 fn the_schema_refuses_each_top_level_key_that_the_parser_refuses() {
     let validator = jsonschema::validator_for(&schema()).unwrap();
-    for key in ["permissions", "actions"].iter().chain(RENAMED_TABLES) {
+    for key in ["permissions", "actions", "containers"]
+        .iter()
+        .chain(RENAMED_TABLES)
+    {
         assert!(
             !validator.is_valid(&value(&format!("[{key}.a]\nb = 1\n"))),
             "{key}"

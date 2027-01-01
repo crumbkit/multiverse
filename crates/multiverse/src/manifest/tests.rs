@@ -7,7 +7,7 @@ use secrecy::ExposeSecret;
 use super::env_value::BadEnvValue;
 use crate::manifest::{
     DEFAULT_READY_TIMEOUT, EnvValue, Joined, Manifest, ManifestError, ManifestProblem, Permissions,
-    Published, ReadyCheck, StarmapFound, TaskName, Unit,
+    ReadyCheck, StarmapFound, TaskName,
 };
 use crate::name::{is_quotable, quoted};
 use crate::needs::Holder;
@@ -622,341 +622,15 @@ fn a_cwd_that_leaves_the_repository_through_a_symbolic_link_fails_on_read() {
     );
 }
 
-const WITH_CONTAINERS: &str = r#"
-ports = ["api", "dynamodb", "localstack"]
-
-[containers.dynamodb]
-image = "amazon/dynamodb-local:2.5.4"
-command = ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/data"]
-ports = { 8000 = "dynamodb" }
-volumes = { data = "/data" }
-
-[containers.localstack]
-image = "localstack/localstack:4.0.3"
-env = { SERVICES = "s3,sqs" }
-ports = { 4566 = "localstack" }
-ready = { timeout_seconds = 90 }
-
-[processes.api]
-argv = ["cargo", "run", "--bin", "api"]
-ports = { PORT = "api", DYNAMODB_PORT = "dynamodb", LOCALSTACK_PORT = "localstack" }
-listen = "api"
-depends_on = ["dynamodb", "localstack"]
-"#;
-
-fn container_problem(body: &str) -> (Option<usize>, ManifestProblem) {
-    problem(&format!(
-        "ports = [\"db\", \"other\"]\n\n[containers.db]\n{body}"
-    ))
-}
-
-fn invalid_message(body: &str) -> String {
-    let problem = container_problem(body).1;
+#[test]
+fn a_containers_table_is_refused_with_its_line() {
+    let (line, problem) = problem("[containers.db]\nimage = \"postgres:17.2\"\n");
+    assert_eq!(line, Some(1));
     let ManifestProblem::Invalid { message } = problem else {
         panic!("expected an invalid manifest, got {problem:?}");
     };
-    message
-}
-
-#[test]
-fn a_manifest_of_containers_and_a_process_parses_with_the_containers_defaults() {
-    let manifest = parse(WITH_CONTAINERS).unwrap();
-    let dynamodb = &manifest.containers["dynamodb"];
-    assert_eq!(dynamodb.image, "amazon/dynamodb-local:2.5.4");
-    assert_eq!(dynamodb.command.as_ref().unwrap()[0], "-jar");
-    assert_eq!(
-        dynamodb.ports,
-        [Published {
-            container: 8000,
-            port: "dynamodb".to_owned()
-        }]
-    );
-    assert_eq!(dynamodb.volumes["data"], "/data");
-    let ready = dynamodb.ready.as_ref().unwrap();
-    assert_eq!(ready.check, ReadyCheck::Port("dynamodb".to_owned()));
-    assert_eq!(ready.timeout, DEFAULT_READY_TIMEOUT);
-    let localstack = &manifest.containers["localstack"];
-    assert!(localstack.command.is_none());
-    assert_eq!(localstack.env["SERVICES"], "s3,sqs");
-    assert_eq!(
-        localstack.ready.as_ref().unwrap().timeout,
-        Duration::from_secs(90)
-    );
-}
-
-#[test]
-fn the_start_order_puts_the_containers_that_a_process_depends_on_first() {
-    let manifest = parse(WITH_CONTAINERS).unwrap();
-    assert_eq!(
-        texts(&manifest.start_order(&["api".to_owned()]).unwrap()),
-        ["dynamodb", "localstack", "api"]
-    );
-    assert_eq!(
-        manifest.unit("dynamodb"),
-        Some(Unit::Container(&manifest.containers["dynamodb"]))
-    );
-    assert_eq!(
-        manifest.unit("api"),
-        Some(Unit::Process(&manifest.processes["api"]))
-    );
-    assert_eq!(manifest.unit("search"), None);
-}
-
-#[test]
-fn a_container_may_depend_on_a_process() {
-    let manifest = parse(
-        "ports = [\"db\"]\n\n[processes.seed]\nargv = [\"true\"]\n\n[containers.db]\nimage = \"busybox:1.37.0\"\nports = { 80 = \"db\" }\ndepends_on = [\"seed\"]\n",
-    )
-    .unwrap();
-    assert_eq!(texts(&manifest.units_in_order()), ["seed", "db"]);
-}
-
-#[test]
-fn an_image_without_a_tag_or_with_the_latest_tag_fails_as_unpinned() {
-    for image in ["busybox", "busybox:latest", "localhost:5000/busybox"] {
-        let message = invalid_message(&format!("image = \"{image}\"\n"));
-        assert!(message.contains("pin"), "{image}: {message}");
-    }
-}
-
-#[test]
-fn an_image_pinned_by_digest_or_by_a_registry_and_tag_parses() {
-    for image in [
-        "busybox@sha256:2919d0172f7524b2d8df9e50066a682669e6d170ac0f6a49676d54358fe970b5",
-        "localhost:5000/team/busybox:1.37.0",
-    ] {
-        let text = format!("[containers.db]\nimage = \"{image}\"\n");
-        assert_eq!(parse(&text).unwrap().containers["db"].image, image);
-    }
-}
-
-#[test]
-fn an_image_that_starts_with_a_dash_fails_as_invalid() {
-    let message = invalid_message("image = \"--privileged:1\"\n");
-    assert!(message.contains("image"), "{message}");
-}
-
-#[test]
-fn a_container_without_an_image_fails_as_invalid() {
-    let (line, problem) = container_problem("ports = { 80 = \"db\" }\n");
-    assert_eq!(line, Some(3));
-    assert!(matches!(problem, ManifestProblem::Invalid { .. }));
-}
-
-#[test]
-fn a_container_port_that_is_not_a_number_from_1_to_65535_fails_with_its_line() {
-    for key in ["0", "65536", "http"] {
-        let (line, problem) = container_problem(&format!(
-            "image = \"busybox:1.37.0\"\nports = {{ {key} = \"db\" }}\n"
-        ));
-        assert_eq!(line, Some(5), "{key}");
-        assert!(matches!(problem, ManifestProblem::Invalid { .. }), "{key}");
-    }
-}
-
-#[test]
-fn a_container_that_publishes_an_undeclared_port_fails_with_its_line() {
-    let (line, _) = container_problem("image = \"busybox:1.37.0\"\nports = { 80 = \"nope\" }\n");
-    assert_eq!(line, Some(5));
-}
-
-#[test]
-fn a_port_that_a_container_publishes_and_a_process_listens_on_fails_as_two_listeners() {
-    let (_, problem) = problem(
-        "ports = [\"db\"]\n\n[containers.db]\nimage = \"busybox:1.37.0\"\nports = { 80 = \"db\" }\n\n[processes.api]\nargv = [\"true\"]\nports = { PORT = \"db\" }\nlisten = \"db\"\n",
-    );
-    let ManifestProblem::Invalid { message } = problem else {
-        panic!("{problem:?}");
-    };
-    assert!(message.contains("at most one listener"), "{message}");
-}
-
-#[test]
-fn a_container_and_a_process_with_one_name_fail_as_invalid() {
-    let (_, problem) = problem(
-        "[containers.db]\nimage = \"busybox:1.37.0\"\n\n[processes.db]\nargv = [\"true\"]\n",
-    );
-    let ManifestProblem::Invalid { message } = problem else {
-        panic!("{problem:?}");
-    };
-    assert!(
-        message.contains("both a process and a container"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_volume_path_that_is_not_absolute_or_holds_a_colon_fails_as_invalid() {
-    for path in ["data", "/data:ro", "/data,x"] {
-        let message = invalid_message(&format!(
-            "image = \"busybox:1.37.0\"\nvolumes = {{ data = \"{path}\" }}\n"
-        ));
-        assert!(message.contains("volume"), "{path}: {message}");
-    }
-}
-
-#[test]
-fn a_volume_name_with_a_slash_fails_as_invalid() {
-    let message =
-        invalid_message("image = \"busybox:1.37.0\"\nvolumes = { \"a/b\" = \"/data\" }\n");
-    assert!(message.contains("volume"), "{message}");
-}
-
-/// Returns the line and the problem of a container with one volume and
-/// `owner = <value>`, whose key is on line 6 of the manifest.
-fn owner_problem(value: &str) -> (Option<usize>, ManifestProblem) {
-    container_problem(&format!(
-        "image = \"busybox:1.37.0\"\nvolumes = {{ data = \"/data\" }}\nowner = {value}\n"
-    ))
-}
-
-#[test]
-fn a_container_owner_that_is_a_numeric_uid_a_uid_gid_or_keep_is_read_unchanged() {
-    for owner in ["999", "999:999", "0", "0:0", "4294967294:1", "keep"] {
-        let manifest = parse(&format!(
-            "[containers.db]\nimage = \"busybox:1.37.0\"\nvolumes = {{ data = \"/data\" }}\nowner = \"{owner}\"\n"
-        ))
-        .unwrap();
-        assert_eq!(manifest.containers["db"].owner.as_deref(), Some(owner));
-    }
-}
-
-#[test]
-fn a_container_without_an_owner_key_has_no_owner() {
-    let manifest =
-        parse("[containers.db]\nimage = \"busybox:1.37.0\"\nvolumes = { data = \"/data\" }\n")
-            .unwrap();
-    assert_eq!(manifest.containers["db"].owner, None);
-}
-
-#[test]
-fn a_container_owner_that_names_a_user_or_a_group_fails_as_invalid_on_its_line() {
-    for owner in ["postgres", "postgres:postgres", "999:staff", "app:999"] {
-        let (line, problem) = owner_problem(&format!("\"{owner}\""));
-        assert_eq!(line, Some(6), "{owner}");
-        let ManifestProblem::Invalid { message } = problem else {
-            panic!("{owner}: expected an invalid manifest, got {problem:?}");
-        };
-        assert!(message.contains(&quoted(owner).to_string()), "{message}");
-        assert_eq!(message.contains(owner), is_quotable(owner), "{message}");
-        assert!(message.contains("`db`"), "{message}");
-        assert!(message.contains("keep"), "{message}");
-    }
-}
-
-#[test]
-fn a_malformed_container_owner_fails_as_invalid_on_its_line() {
-    for owner in [
-        "",
-        "999:",
-        ":999",
-        "+999",
-        "-1",
-        " 999",
-        "999:999:999",
-        "KEEP",
-        "4294967296",
-    ] {
-        let (line, problem) = owner_problem(&format!("\"{owner}\""));
-        assert_eq!(line, Some(6), "{owner:?}");
-        assert!(
-            matches!(problem, ManifestProblem::Invalid { .. }),
-            "{owner:?}: {problem:?}"
-        );
-    }
-}
-
-#[test]
-fn a_container_owner_with_the_id_that_chown_reads_as_unchanged_fails_as_invalid_on_its_line() {
-    for owner in ["4294967295", "4294967295:0", "0:4294967295"] {
-        let (line, problem) = owner_problem(&format!("\"{owner}\""));
-        assert_eq!(line, Some(6), "{owner}");
-        assert!(
-            matches!(problem, ManifestProblem::Invalid { .. }),
-            "{owner}: {problem:?}"
-        );
-    }
-}
-
-#[test]
-fn a_container_owner_that_is_not_a_string_fails_on_its_line() {
-    let (line, _) = owner_problem("999");
-    assert_eq!(line, Some(6));
-}
-
-#[test]
-fn a_container_owner_on_a_container_that_mounts_no_volume_fails_as_invalid_on_its_line() {
-    for owner in ["999:999", "keep"] {
-        let (line, problem) = container_problem(&format!(
-            "image = \"busybox:1.37.0\"\nowner = \"{owner}\"\n"
-        ));
-        assert_eq!(line, Some(5), "{owner}");
-        let ManifestProblem::Invalid { message } = problem else {
-            panic!("{owner}: expected an invalid manifest, got {problem:?}");
-        };
-        assert!(message.contains("no volume"), "{message}");
-    }
-}
-
-#[test]
-fn a_ready_table_of_a_container_that_publishes_two_ports_must_name_one() {
-    let message = invalid_message(
-        "image = \"busybox:1.37.0\"\nports = { 80 = \"db\", 81 = \"other\" }\nready = { timeout_seconds = 5 }\n",
-    );
-    assert!(message.contains("ready"), "{message}");
-    let manifest = parse(
-        "ports = [\"db\", \"other\"]\n\n[containers.db]\nimage = \"busybox:1.37.0\"\nports = { 80 = \"db\", 81 = \"other\" }\nready = { port = \"other\" }\n",
-    )
-    .unwrap();
-    assert_eq!(
-        manifest.containers["db"].ready.as_ref().unwrap().check,
-        ReadyCheck::Port("other".to_owned())
-    );
-}
-
-#[test]
-fn a_container_ready_port_that_it_does_not_publish_fails() {
-    let message = invalid_message(
-        "image = \"busybox:1.37.0\"\nports = { 80 = \"db\" }\nready = { port = \"other\" }\n",
-    );
-    assert!(message.contains("publish"), "{message}");
-}
-
-#[test]
-fn a_container_that_publishes_no_port_has_no_readiness_check() {
-    let manifest = parse("[containers.db]\nimage = \"busybox:1.37.0\"\n").unwrap();
-    assert!(manifest.containers["db"].ready.is_none());
-}
-
-#[test]
-fn an_unknown_key_of_a_container_fails_and_names_the_key() {
-    let (_, problem) = container_problem("image = \"busybox:1.37.0\"\nbinds = []\n");
-    assert_eq!(
-        problem,
-        ManifestProblem::UnknownKey {
-            key: Some("binds".to_owned())
-        }
-    );
-}
-
-#[test]
-fn a_container_name_or_a_volume_name_with_a_dot_fails_as_invalid() {
-    let (_, problem) = problem("[containers.\"db.x\"]\nimage = \"busybox:1.37.0\"\n");
-    assert!(
-        matches!(problem, ManifestProblem::Invalid { .. }),
-        "{problem:?}"
-    );
-    let message =
-        invalid_message("image = \"busybox:1.37.0\"\nvolumes = { \"data.x\" = \"/data\" }\n");
-    assert!(message.contains("volume"), "{message}");
-}
-
-#[test]
-fn a_container_ready_table_with_a_log_pattern_fails_as_invalid() {
-    let message = invalid_message(
-        "image = \"busybox:1.37.0\"\nports = { 80 = \"db\" }\nready = { log = \"ready\" }\n",
-    );
-    assert!(message.contains("`log`"), "{message}");
+    assert!(message.contains("[containers.*]"), "{message}");
+    assert!(message.contains("[service.*]"), "{message}");
 }
 
 #[test]
@@ -1104,14 +778,13 @@ fn an_empty_log_pattern_fails_with_its_line_and_names_the_process() {
 }
 
 #[test]
-fn the_env_values_of_processes_and_containers_print_as_redacted_and_render_for_the_environment() {
+fn the_env_values_of_processes_print_as_redacted_and_render_for_the_environment() {
     let manifest = parse(
-        "ports = [\"api\"]\n[processes.a]\nargv = [\"true\"]\nenv = { TOKEN = \"s3cret-{port.api}\" }\n[containers.db]\nimage = \"busybox:1.37.0\"\nenv = { PASSWORD = \"hunter2-secret\" }\n",
+        "ports = [\"api\"]\n[processes.a]\nargv = [\"true\"]\nenv = { TOKEN = \"s3cret-{port.api}\" }\n",
     )
     .unwrap();
     let printed = format!("{manifest:?}");
     assert!(!printed.contains("s3cret"), "{printed}");
-    assert!(!printed.contains("hunter2"), "{printed}");
     assert!(printed.contains("<redacted>"), "{printed}");
     let token = &manifest.processes["a"].env["TOKEN"];
     assert_eq!(format!("{token:?}"), "<redacted>");
@@ -1119,10 +792,6 @@ fn the_env_values_of_processes_and_containers_print_as_redacted_and_render_for_t
     let rendered = token.render(&ports);
     assert_eq!(format!("{rendered:?}"), "<redacted>");
     assert_eq!(rendered.expose_secret(), "s3cret-24001");
-    assert_eq!(
-        manifest.containers["db"].env["PASSWORD"].expose_secret(),
-        "hunter2-secret"
-    );
 }
 
 #[test]
@@ -1222,18 +891,19 @@ fn a_clone_glob_that_could_match_any_ignored_directory_fails_as_invalid() {
     assert!(!message.contains("config file"), "{message}");
 }
 
-/// The manifest of an application whose four processes each run under the
-/// sandbox, with the containers that two of them use.
+/// The manifest of an application whose processes run under the sandbox.
 const SANDBOXED: &str = r#"
 ports = ["auth", "api", "web", "dynamodb", "localstack"]
 
-[containers.dynamodb]
-image = "amazon/dynamodb-local:2.5.4"
-ports = { 8000 = "dynamodb" }
+[processes.dynamodb]
+argv = ["true"]
+ports = { PORT = "dynamodb" }
+listen = "dynamodb"
 
-[containers.localstack]
-image = "localstack/localstack:4.0.3"
-ports = { 4566 = "localstack" }
+[processes.localstack]
+argv = ["true"]
+ports = { PORT = "localstack" }
+listen = "localstack"
 
 [processes.auth]
 argv = ["cargo", "run", "--bin", "auth"]
@@ -1269,11 +939,11 @@ permissions = { write = ["web/node_modules/.vite"], listen = ["web"], connect = 
 "#;
 
 /// Returns a manifest whose process `app` listens on `api`, receives
-/// `other` and depends on the container `db`, with the permissions table
+/// `other` and depends on the process `db`, with the permissions table
 /// `permissions`, which starts on line 12.
 fn with_permissions(permissions: &str) -> String {
     format!(
-        "ports = [\"api\", \"other\", \"db\", \"spare\"]\n\n[containers.db]\nimage = \"postgres:17.2\"\nports = {{ 5432 = \"db\" }}\n\n[processes.app]\nargv = [\"true\"]\nports = {{ PORT = \"api\", OTHER_PORT = \"other\" }}\nlisten = \"api\"\ndepends_on = [\"db\"]\n{permissions}"
+        "ports = [\"api\", \"other\", \"db\", \"spare\"]\n\n[processes.db]\nargv = [\"true\"]\nports = {{ PORT = \"db\" }}\n\n[processes.app]\nargv = [\"true\"]\nports = {{ PORT = \"api\", OTHER_PORT = \"other\" }}\nlisten = \"api\"\ndepends_on = [\"db\"]\n{permissions}"
     )
 }
 
@@ -1428,19 +1098,6 @@ fn secrets_in_a_processs_permissions_fails_as_an_unknown_key() {
 }
 
 #[test]
-fn permissions_of_a_container_fail_with_its_line_and_say_that_only_processes_take_them() {
-    let (line, message) = match container_problem(
-        "image = \"postgres:17.2\"\npermissions = { write = [\"data\"] }\n",
-    ) {
-        (line, ManifestProblem::Invalid { message }) => (line, message),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(line, Some(5));
-    assert!(message.contains("`db`"), "{message}");
-    assert!(message.contains("host process"), "{message}");
-}
-
-#[test]
 fn a_top_level_permissions_table_fails_with_its_line_and_names_the_processs_table() {
     let (line, problem) = problem("ports = []\n\n[permissions]\nwrite = [\"target\"]\n");
     assert_eq!(line, Some(3));
@@ -1478,20 +1135,6 @@ fn a_listen_permission_on_another_processs_listen_port_fails_with_its_line() {
     };
     assert!(
         message.contains("`api` listens on or publishes"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_listen_permission_on_a_containers_published_port_fails_with_its_line() {
-    let text = "ports = [\"db\"]\n\n[containers.db]\nimage = \"postgres:17.2\"\nports = { 5432 = \"db\" }\n\n[processes.app]\nargv = [\"true\"]\nports = { DB_PORT = \"db\" }\ndepends_on = [\"db\"]\npermissions = { listen = [\"db\"] }\n";
-    let (line, problem) = problem(text);
-    assert_eq!(line, Some(11));
-    let ManifestProblem::Invalid { message } = problem else {
-        panic!("{problem:?}");
-    };
-    assert!(
-        message.contains("`db` listens on or publishes"),
         "{message}"
     );
 }
@@ -1761,22 +1404,6 @@ fn a_process_that_listens_on_a_routed_port_may_list_extra_hosts() {
 }
 
 #[test]
-fn a_container_that_publishes_one_routed_port_may_list_extra_hosts() {
-    let manifest = parse(
-        r#"ports = ["web"]
-routes = ["web"]
-
-[containers.web]
-image = "nginx:1.27"
-ports = { 80 = "web" }
-hosts = ["local.app.example.com"]
-"#,
-    )
-    .unwrap();
-    assert_eq!(manifest.containers["web"].hosts, ["local.app.example.com"]);
-}
-
-#[test]
 fn a_unit_without_hosts_has_none() {
     let manifest = parse(APP).unwrap();
     assert!(manifest.processes["api"].hosts.is_empty());
@@ -1816,25 +1443,6 @@ fn hosts_on_a_process_that_listens_on_nothing_fail() {
     );
     assert_eq!(line, Some(5));
     assert!(message.contains("`idle`"), "{message}");
-}
-
-#[test]
-fn hosts_on_a_container_that_publishes_two_routed_ports_fail() {
-    let (line, message) = invalid_hosts(
-        r#"ports = ["web", "admin"]
-routes = ["web", "admin"]
-
-[containers.proxy]
-image = "nginx:1.27"
-ports = { 80 = "web", 8080 = "admin" }
-hosts = ["local.app.example.com"]
-"#,
-    );
-    assert_eq!(line, Some(7));
-    assert!(
-        message.contains("`proxy`") && message.contains("more than one"),
-        "{message}"
-    );
 }
 
 fn with_host(host: &str) -> String {
@@ -2059,17 +1667,6 @@ fn an_empty_absolute_or_parent_starmap_value_fails_as_invalid_with_the_process_a
     }
 }
 
-#[test]
-fn a_starmap_key_on_a_container_fails_as_an_unknown_key_with_its_line() {
-    let (line, problem) =
-        problem("[containers.db]\nimage = \"postgres:16.4\"\nstarmap = \"starmap.toml\"\n");
-    assert_eq!(line, Some(3));
-    assert!(
-        matches!(&problem, ManifestProblem::UnknownKey { key } if key.as_deref() == Some("starmap")),
-        "{problem:?}"
-    );
-}
-
 /// Returns a manifest whose task `report` has the keys `more`, on line 3.
 fn report(more: &str) -> String {
     format!("[tasks.report]\nargv = [\"true\"]\n{more}\n")
@@ -2172,13 +1769,9 @@ fn a_starmap_file_of_a_task_is_checked_as_that_of_a_process() {
 #[test]
 fn a_unit_cannot_take_the_name_of_a_task_entry() {
     for unit in ["mxv-task-report", "mxv-task"] {
-        for table in [
-            format!("[processes.{unit}]\nargv = [\"true\"]\n"),
-            format!("[containers.{unit}]\nimage = \"redis:7.4\"\n"),
-        ] {
-            let (_, message) = invalid(&table);
-            assert!(message.contains("starts with `mxv-`"), "{unit}: {message}");
-        }
+        let table = format!("[processes.{unit}]\nargv = [\"true\"]\n");
+        let (_, message) = invalid(&table);
+        assert!(message.contains("starts with `mxv-`"), "{unit}: {message}");
     }
 }
 

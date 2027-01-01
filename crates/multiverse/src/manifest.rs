@@ -122,7 +122,6 @@ use crate::service::{Backend, Service};
 
 mod check_task;
 mod command;
-mod container;
 mod copy;
 pub(crate) mod deployed;
 mod env_value;
@@ -169,7 +168,7 @@ pub(crate) use starmap_file::starmap_file_found;
 pub use task_name::TaskName;
 pub(crate) use top_level::{reserved_message, reserved_prefix};
 pub(crate) use unit::STATE;
-pub use unit::{Container, Permissions, Process, Published, Ready, ReadyCheck, Unit};
+pub use unit::{Permissions, Process, Ready, ReadyCheck};
 #[cfg(test)]
 mod tests;
 
@@ -205,8 +204,6 @@ pub struct Manifest {
     pub routes: Vec<String>,
     /// The processes, by name.
     pub processes: BTreeMap<AppName, Process>,
-    /// The containers, by name. No container has the name of a process.
-    pub containers: BTreeMap<AppName, Container>,
     /// The globs of the repository's own disposable paths, such as
     /// `web/test-results/`, which extend the built-in [`DISPOSABLE`] set.
     /// A path that a glob matches is disposable only while git reports it
@@ -293,17 +290,14 @@ pub struct Task {
 }
 
 impl Manifest {
-    /// Returns the process or container `name`, or `None`.
+    /// Returns the process `name`, or `None`.
     #[must_use]
-    pub fn unit(&self, name: &str) -> Option<Unit<'_>> {
-        self.processes
-            .get(name)
-            .map(Unit::Process)
-            .or_else(|| self.containers.get(name).map(Unit::Container))
+    pub fn unit(&self, name: &str) -> Option<&Process> {
+        self.processes.get(name)
     }
 
-    /// Returns the name of the process or container that listens on or
-    /// publishes the port `port`, or `None` when no unit does.
+    /// Returns the name of the process that listens on the port `port`, or
+    /// `None` when no process does.
     #[must_use]
     pub fn listener_of(&self, port: &str) -> Option<String> {
         self.listeners()
@@ -312,19 +306,16 @@ impl Manifest {
             .map(|(_, unit)| unit)
     }
 
-    /// Returns the extra host names of the process or container `unit`, or
-    /// none when it lists none or does not exist.
+    /// Returns the extra host names of the process `unit`, or none when it
+    /// lists none or does not exist.
     #[must_use]
     pub fn hosts_of(&self, unit: &str) -> &[String] {
-        match self.unit(unit) {
-            Some(Unit::Process(process)) => &process.hosts,
-            Some(Unit::Container(container)) => &container.hosts,
-            None => &[],
-        }
+        self.processes
+            .get(unit)
+            .map_or(&[], |process| process.hosts.as_slice())
     }
 
-    /// Returns each port that a process listens on or a container
-    /// publishes, with the unit's name.
+    /// Returns each port that a process listens on, with the unit's name.
     fn listeners(&self) -> Vec<(String, String)> {
         self.processes
             .iter()
@@ -334,12 +325,6 @@ impl Manifest {
                     .as_ref()
                     .map(|port| (port.clone(), name.to_string()))
             })
-            .chain(self.containers.iter().flat_map(|(name, container)| {
-                container
-                    .ports
-                    .iter()
-                    .map(|published| (published.port.clone(), name.to_string()))
-            }))
             .collect()
     }
 

@@ -16,26 +16,17 @@ fn holding(archive: HoldingArchive) -> Option<(HoldingArchive, PathBuf)> {
     Some((archive, "/home/agent/work/reading-list".into()))
 }
 
-/// Returns the removal of `reading-list` whose docker volume is in use, as
-/// docker refuses it.
-fn volumes_in_use() -> RemoveUnfinished {
-    RemoveUnfinished {
-        name: "reading-list".to_owned(),
-        step: RemovalStep::Volumes,
-        left: Leftovers {
+/// Returns the removal of `reading-list` that failed while deleting its
+/// service data.
+fn service_data_unwritable() -> RemoveUnfinished {
+    unwritable(
+        RemovalStep::ServiceData,
+        Leftovers {
             run_files: None,
             phase: Vec::new(),
-            volumes: vec!["mxv-7f3c-db".to_owned()],
             services: Some(SERVICES.into()),
         },
-        error: Error::DockerFailed {
-            operation: "volume rm".to_owned(),
-            container: None,
-            message: String::new(),
-            docker_line: Some("remove mxv-7f3c-db: volume is in use".to_owned()),
-        },
-        archive: None,
-    }
+    )
 }
 
 /// Returns the removal of `reading-list` that failed at `step` for a file
@@ -54,8 +45,7 @@ fn unwritable(step: RemovalStep, left: Leftovers) -> RemoveUnfinished {
 }
 
 /// Returns a removal that did not finish for each archive that can hold back
-/// what remains, without docker volumes and run files, with each and with
-/// both.
+/// what remains, with and without run files.
 pub(crate) fn cases() -> Vec<RemoveUnfinished> {
     let mut archives = vec![None];
     for finisher in [Finisher::Archive, Finisher::Repair] {
@@ -66,29 +56,21 @@ pub(crate) fn cases() -> Vec<RemoveUnfinished> {
             })));
         }
     }
-    for containers_ran in [false, true] {
-        for in_the_way in [false, true] {
-            archives.push(Some(HoldingArchive::Finished {
-                containers_ran,
-                in_the_way,
-            }));
-        }
+    for in_the_way in [false, true] {
+        archives.push(Some(HoldingArchive::Finished { in_the_way }));
     }
     let mut cases = Vec::new();
     for archive in archives {
-        for volumes in [Vec::new(), vec!["mxv-7f3c-db".to_owned()]] {
-            for run_files in [None, Some(PathBuf::from("/state/runs/reading-list"))] {
-                let failed = volumes_in_use();
-                cases.push(RemoveUnfinished {
-                    archive: archive.and_then(holding),
-                    left: Leftovers {
-                        run_files,
-                        volumes: volumes.clone(),
-                        ..failed.left
-                    },
-                    ..failed
-                });
-            }
+        for run_files in [None, Some(PathBuf::from("/state/runs/reading-list"))] {
+            let failed = service_data_unwritable();
+            cases.push(RemoveUnfinished {
+                archive: archive.and_then(holding),
+                left: Leftovers {
+                    run_files,
+                    ..failed.left
+                },
+                ..failed
+            });
         }
     }
     cases
@@ -120,7 +102,6 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
         Leftovers {
             run_files: Some("/state/runs/reading-list".into()),
             phase: Vec::new(),
-            volumes: Vec::new(),
             services: Some(SERVICES.into()),
         },
     );
@@ -135,7 +116,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
     );
     assert!(
         text.ends_with(&format!(
-            ". Its run files and its service data at \"{SERVICES}\" remain until a repair deletes them. That repair keeps docker data volumes, lists everything else that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
+            ". Its run files and its service data at \"{SERVICES}\" remain until a repair deletes them. That repair lists everything that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
         )),
         "{text}"
     );
@@ -146,37 +127,8 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
 }
 
 #[test]
-fn an_unfinished_removal_whose_volumes_remain_adds_delete_volumes() {
-    for step in [RemovalStep::RunFiles, RemovalStep::Volumes] {
-        let failure = RemoveUnfinished {
-            step,
-            ..volumes_in_use()
-        };
-
-        assert_eq!(
-            failure.recovery(),
-            Recovery::Run(
-                Call::new(&["repair"])
-                    .flag("orphans")
-                    .flag("delete_volumes")
-                    .flag(super::DRY_RUN)
-            ),
-            "{step:?}"
-        );
-    }
-}
-
-#[test]
-fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
-    let failure = unwritable(
-        RemovalStep::ServiceData,
-        Leftovers {
-            run_files: None,
-            phase: Vec::new(),
-            volumes: Vec::new(),
-            services: Some(SERVICES.into()),
-        },
-    );
+fn an_unfinished_removal_of_service_data_names_service_data() {
+    let failure = service_data_unwritable();
 
     assert_eq!(
         failure.recovery(),
@@ -193,53 +145,6 @@ fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
         )),
         "{text}"
     );
-    assert!(!text.contains("docker volumes"), "{text}");
-}
-
-#[test]
-fn an_unfinished_removal_that_leaves_everything_names_each_in_the_order_of_the_steps() {
-    let failure = RemoveUnfinished {
-        step: RemovalStep::RunFiles,
-        left: Leftovers {
-            run_files: Some("/state/runs/reading-list".into()),
-            ..volumes_in_use().left
-        },
-        ..volumes_in_use()
-    };
-
-    let text = failure.to_string();
-    assert!(
-        text.contains(". Its run files, its docker volumes and its service data at "),
-        "{text}"
-    );
-}
-
-#[test]
-fn a_cause_that_ends_its_own_sentence_gets_no_second_full_stop() {
-    let failure = RemoveUnfinished {
-        error: Error::DockerUnavailable {
-            message: String::new(),
-            docker_line: Some("Is the docker daemon running?".to_owned()),
-        },
-        ..volumes_in_use()
-    };
-
-    let text = failure.to_string();
-    assert!(text.contains("running?\". Its docker volumes"), "{text}");
-}
-
-#[test]
-fn a_removal_that_left_no_volumes_gets_no_delete_volumes() {
-    for failure in cases() {
-        let mut steps = failure.alternatives();
-        steps.push(failure.recovery());
-        let text = format!("{failure}{steps:?}");
-        assert_eq!(
-            text.contains("delete_volumes"),
-            !failure.left.volumes.is_empty(),
-            "{text}"
-        );
-    }
 }
 
 #[test]
@@ -261,7 +166,7 @@ fn the_first_step_beside_an_archive_deletes_nothing_that_a_person_made() {
 fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order() {
     let beside = |finisher, same| RemoveUnfinished {
         archive: holding(HoldingArchive::Stopped(StoppedArchive { finisher, same })),
-        ..volumes_in_use()
+        ..service_data_unwritable()
     };
     snapbox::assert_data_eq!(
         printed(&beside(Finisher::Repair, true), false),
@@ -275,7 +180,7 @@ fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order()
         step: RemovalStep::RunFiles,
         left: Leftovers {
             run_files: Some("/state/runs/reading-list".into()),
-            ..volumes_in_use().left
+            ..service_data_unwritable().left
         },
         ..beside(finisher, false)
     };
@@ -293,29 +198,21 @@ fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order()
 
 #[test]
 fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_archive() {
-    let beside = |containers_ran| RemoveUnfinished {
-        archive: holding(HoldingArchive::Finished {
-            containers_ran,
-            in_the_way: false,
-        }),
-        ..volumes_in_use()
+    let beside = RemoveUnfinished {
+        archive: holding(HoldingArchive::Finished { in_the_way: false }),
+        ..service_data_unwritable()
     };
     snapbox::assert_data_eq!(
-        printed(&beside(true), false),
+        printed(&beside, false),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished-archived.txt": Text].raw()
-    );
-    snapbox::assert_data_eq!(
-        printed(&beside(false), false),
-        snapbox::file!["../../../tests/golden/failures/remove-unfinished-archived-volumes.txt": Text]
-            .raw()
     );
     let run_files = RemoveUnfinished {
         step: RemovalStep::RunFiles,
         left: Leftovers {
             run_files: Some("/state/runs/reading-list".into()),
-            ..volumes_in_use().left
+            ..service_data_unwritable().left
         },
-        ..beside(true)
+        ..beside
     };
     snapbox::assert_data_eq!(
         printed(&run_files, false),
@@ -325,31 +222,13 @@ fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_ar
 }
 
 #[test]
-fn the_commands_for_a_retiring_archive_say_that_the_second_keeps_docker_data_volumes() {
-    let failure = RemoveUnfinished {
-        archive: holding(HoldingArchive::Stopped(StoppedArchive {
-            finisher: Finisher::Repair,
-            same: true,
-        })),
-        ..volumes_in_use()
-    };
-    let steps = failure.alternatives();
-
-    let text = format!("{:?}", steps[0]);
-    assert!(text.contains("keeps docker data volumes"), "{text}");
-    let text = format!("{:?}", steps[1]);
-    assert!(text.contains("delete_volumes"), "{text}");
-    assert!(!text.contains("keeps docker data volumes"), "{text}");
-}
-
-#[test]
 fn an_unfinished_removal_prints_its_leftovers_its_code_and_its_recovery() {
     snapbox::assert_data_eq!(
-        printed(&volumes_in_use(), false),
+        printed(&service_data_unwritable(), false),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished.txt": Text].raw()
     );
     snapbox::assert_data_eq!(
-        printed(&volumes_in_use(), true),
+        printed(&service_data_unwritable(), true),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished.json": Text].raw()
     );
 }
@@ -358,7 +237,7 @@ fn an_unfinished_removal_prints_its_leftovers_its_code_and_its_recovery() {
 fn an_unfinished_removal_names_the_mysql_databases_that_remain() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("mysql")).unwrap();
-    let mut failure = volumes_in_use();
+    let mut failure = service_data_unwritable();
     failure.left.services = Some(dir.path().to_path_buf());
     let text = failure.to_string();
     assert!(
@@ -377,7 +256,7 @@ fn an_unfinished_removal_names_the_mysql_databases_that_remain() {
 fn an_unfinished_removal_without_mysql_data_keeps_its_words() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("postgres")).unwrap();
-    let mut failure = volumes_in_use();
+    let mut failure = service_data_unwritable();
     failure.left.services = Some(dir.path().to_path_buf());
     let text = failure.to_string();
     assert!(

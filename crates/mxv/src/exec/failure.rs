@@ -3,14 +3,13 @@
 
 use std::fmt;
 
-use crumbkit::{Call, Code, Failure, Recovery, Then};
+use crumbkit::{Call, Code, Failure, Recovery};
 use multiverse::{in_quotes, printable};
 
-use crate::caller::CONTAINER_GOES;
 use crate::exec::TEXT_ONLY;
 use crate::failures::steps::retry_after;
 
-/// The code of a command for a process or container that does not run.
+/// The code of a command for a process that does not run.
 pub const PROCESS_NOT_RUNNING: Code = Code::from_spelling("mxv::process::not_running");
 
 /// The code of a command that could not start in a process's context.
@@ -23,24 +22,20 @@ pub const EXEC_SANDBOXED_TERMINAL: Code = Code::from_spelling("mxv::exec::sandbo
 /// A failure of `mxv exec` that the other process verbs do not have.
 #[derive(Debug, Failure)]
 pub(crate) enum ExecFailure {
-    /// The process or container does not run, so no command runs in its
-    /// context.
+    /// The process does not run, so no command runs in its context.
     #[failure(
         code = PROCESS_NOT_RUNNING,
-        recovery = Recovery::after(
-            CONTAINER_GOES,
-            Then::Run(
-                Call::new(&["up"])
-                    .value("workspace", workspace)
-                    .value("processes", process)
-            )
+        recovery = Recovery::Run(
+            Call::new(&["up"])
+                .value("workspace", workspace)
+                .value("processes", process)
         ),
         field(workspace = workspace, process = process)
     )]
     NotRunning {
         /// The workspace's name.
         workspace: String,
-        /// The process or container.
+        /// The process.
         process: String,
     },
     /// The command could not start in the process's context.
@@ -55,7 +50,7 @@ pub(crate) enum ExecFailure {
     Unstartable {
         /// The workspace's name.
         workspace: String,
-        /// The process or container.
+        /// The process.
         process: String,
         /// Why, in phase's words.
         reason: String,

@@ -1,5 +1,5 @@
-//! Where an app's program comes from: a published release, a checkout that
-//! phase builds, or a container image that already exists.
+//! Where an app's program comes from: a published release or a checkout
+//! that phase builds.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -7,7 +7,6 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::container::volume_owner::HELPER_IMAGE;
 use crate::name::text::{TextFault, only, starts_alphanumeric, within};
 
 #[cfg(test)]
@@ -20,10 +19,6 @@ pub const MOST_VERSION_BYTES: usize = 128;
 /// The most bytes of a GitHub repository's `owner/name`. A longer one is
 /// refused with [`BadSourceText::TooLong`].
 pub const MOST_REPOSITORY_BYTES: usize = 140;
-
-/// The most bytes of a container image reference. A longer one is refused
-/// with [`BadSourceText::TooLong`].
-pub const MOST_IMAGE_BYTES: usize = 255;
 
 /// Where an app's program comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,13 +45,6 @@ pub enum Source {
         #[serde(default)]
         build: Option<BuildSpec>,
     },
-    /// A container image that already exists. A container app uses it, and
-    /// each of the app's processes runs this image. phase builds no image.
-    #[non_exhaustive]
-    Image {
-        /// The image, pinned by a tag other than `latest` or by a digest.
-        image: ImageReference,
-    },
 }
 
 impl Source {
@@ -72,12 +60,6 @@ impl Source {
     #[must_use]
     pub const fn checkout(dir: PathBuf, build: Option<BuildSpec>) -> Self {
         Self::Checkout { dir, build }
-    }
-
-    /// Returns the source of the container image `image`.
-    #[must_use]
-    pub const fn image(image: ImageReference) -> Self {
-        Self::Image { image }
     }
 }
 
@@ -151,8 +133,7 @@ impl BuildSpec {
     }
 }
 
-/// The reason that a text is not a valid version, repository, asset name or
-/// image.
+/// The reason that a text is not a valid version, repository or asset name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BadSourceText {
@@ -170,10 +151,6 @@ pub enum BadSourceText {
     NotOwnerAndName,
     /// An asset name is empty, `.` or `..`, or holds a `/`.
     BadFileName,
-    /// An image has neither a digest of the form `@sha256:` and 64
-    /// lowercase hexadecimal digits nor a tag, or its tag is `latest`, so
-    /// the image it names can change without the plan changing.
-    Unpinned,
 }
 
 impl fmt::Display for BadSourceText {
@@ -188,9 +165,6 @@ impl fmt::Display for BadSourceText {
             }
             Self::NotOwnerAndName => formatter.write_str("the repository is not `owner/name`"),
             Self::BadFileName => formatter.write_str("the asset name does not name a file"),
-            Self::Unpinned => {
-                formatter.write_str("the image has no digest and no tag, or its tag is `latest`")
-            }
         }
     }
 }
@@ -328,58 +302,3 @@ impl TryFrom<String> for AssetName {
 }
 
 text_type!(AssetName);
-
-/// Reports whether `digest` is `sha256:` followed by 64 lowercase
-/// hexadecimal digits.
-fn is_sha256_digest(digest: &str) -> bool {
-    digest.strip_prefix("sha256:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .chars()
-                .all(|digit| matches!(digit, '0'..='9' | 'a'..='f'))
-    })
-}
-
-/// A container image that already exists, such as `postgres:17`.
-///
-/// A reference holds 1 to [`MOST_IMAGE_BYTES`] bytes of ASCII letters,
-/// digits, `.`, `-`, `_`, `/`, `:` and `@`. It is pinned by a digest, which
-/// is `@sha256:` followed by 64 lowercase hexadecimal digits, or by a tag
-/// other than `latest`, so the image a plan names changes only when the
-/// plan does.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct ImageReference(String);
-
-impl TryFrom<String> for ImageReference {
-    type Error = BadSourceText;
-
-    fn try_from(text: String) -> Result<Self, BadSourceText> {
-        within(&text, MOST_IMAGE_BYTES)?;
-        only(&text, ".-_/:@")?;
-        if let Some((name, digest)) = text.split_once('@') {
-            return if !name.is_empty() && is_sha256_digest(digest) {
-                Ok(Self(text))
-            } else {
-                Err(BadSourceText::Unpinned)
-            };
-        }
-        // The tag follows the last `:` of the last path segment. A `:` in an
-        // earlier segment separates a registry's host from its port.
-        let last_segment = text.rsplit('/').next().unwrap_or_default();
-        match last_segment.split_once(':') {
-            Some((_, tag)) if !tag.is_empty() && tag != "latest" => Ok(Self(text)),
-            _ => Err(BadSourceText::Unpinned),
-        }
-    }
-}
-
-text_type!(ImageReference);
-
-impl ImageReference {
-    /// Returns the image of phase's volume-owner helper,
-    /// [`HELPER_IMAGE`], which a test holds to the rules of this type.
-    pub(crate) fn of_volume_helper() -> Self {
-        Self(HELPER_IMAGE.to_owned())
-    }
-}

@@ -24,7 +24,7 @@ fn message(text: &str) -> String {
 
 #[test]
 fn the_first_unit_in_name_order_whose_name_phase_cannot_run_is_refused_with_its_line() {
-    let text = "[processes.web]\nargv = [\"true\"]\n[processes.Worker]\nargv = [\"true\"]\n[containers.Db]\nimage = \"redis:7\"\n";
+    let text = "[processes.web]\nargv = [\"true\"]\n[processes.Worker]\nargv = [\"true\"]\n[processes.Db]\nargv = [\"true\"]\n";
     assert_eq!(problem(text), (Some(5), unit_name("Db")));
 }
 
@@ -44,10 +44,6 @@ fn two_units_whose_names_differ_in_case_alone_are_two_units_and_no_cycle() {
 fn every_other_fault_of_a_file_is_reported_before_an_upper_case_unit_name() {
     let upper = "[processes.Web]\nargv = [\"true\"]\n";
     for (rest, expected) in [
-        (
-            "[containers.db]\nimage = \"redis:7\"\nvolumes = { \"a.b\" = \"/data\" }\n",
-            "volume",
-        ),
         ("[tasks.test]\nargv = []\n", "argv"),
         (
             "[processes.a]\nargv = [\"true\"]\ndepends_on = [\"b\"]\n[processes.b]\nargv = [\"true\"]\ndepends_on = [\"a\"]\n",

@@ -1,5 +1,5 @@
 //! The names that a plan uses: a workspace's name and stable id, an app, a
-//! process, a port and a volume.
+//! process and a port.
 //! Each name has one type with one checking constructor, and every way to
 //! build it, including reading it from JSON, goes through that check.
 
@@ -80,19 +80,17 @@ enum Rule {
     /// A workspace name, which is also a directory name and a git branch
     /// name.
     Workspace,
-    /// An app name, which is also a Docker Compose project name.
+    /// An app name.
     App,
-    /// A process or port name, which is also a Compose service name.
+    /// A process or port name.
     Unit,
-    /// A workspace's stable id, which labels Docker objects.
+    /// A workspace's stable id.
     Id,
 }
 
 /// The name of an environment variable that a caller adds to one command.
 /// It is not empty and holds neither `=` nor NUL, because the name goes
-/// into the environment block of a host command and onto a `docker exec
-/// --env` argument, where either character would change which variable is
-/// set.
+/// into the environment block of a host command.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VariableName(String);
 
@@ -135,11 +133,10 @@ impl fmt::Display for VariableName {
     }
 }
 
-/// Reports whether `text` is a valid name of a manifest's process,
-/// container, volume or port: 1 to [`MOST_NAME_BYTES`] ASCII letters,
-/// digits, `-` and `_`, starting with a letter or a digit. Such a name
-/// never holds a `.`. It is the rule of a [`ProcessName`], a [`PortName`]
-/// and a [`VolumeName`].
+/// Reports whether `text` is a valid name of a manifest's process or port:
+/// 1 to [`MOST_NAME_BYTES`] ASCII letters, digits, `-` and `_`, starting
+/// with a letter or a digit. Such a name never holds a `.`. It is the rule
+/// of a [`ProcessName`] and a [`PortName`].
 #[must_use]
 pub fn is_unit_name(text: &str) -> bool {
     check_unit_name(text).is_ok()
@@ -172,8 +169,7 @@ pub fn is_variable_name(name: &str) -> bool {
 
 /// Reports whether `name` starts with `LD_` or `DYLD_`, in upper case. Such
 /// names configure the dynamic loader of Linux or macOS, and phase gives no
-/// process one, on every platform and for host and container processes
-/// alike.
+/// process one, on every platform.
 pub(crate) fn is_loader_variable(name: &str) -> bool {
     name.starts_with("LD_") || name.starts_with("DYLD_")
 }
@@ -262,10 +258,8 @@ name_type!(WorkspaceName, Rule::Workspace);
 
 /// The name of an app, such as `api`, which is unique within its workspace.
 ///
-/// phase names each app's Docker Compose project after it, so an app name
-/// follows Compose's rule for project names. It holds 1 to
-/// [`MOST_NAME_BYTES`] lowercase ASCII letters, digits, `-` and `_`, and
-/// starts with a letter or a digit.
+/// An app name holds 1 to [`MOST_NAME_BYTES`] lowercase ASCII letters,
+/// digits, `-` and `_`, and starts with a letter or a digit.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -285,8 +279,7 @@ impl Borrow<str> for AppName {
 /// The name of one process of an app, such as `server`, which is unique
 /// within its app.
 ///
-/// A process of a container app is a Compose service of that name. A
-/// process name holds 1 to [`MOST_NAME_BYTES`] ASCII letters, digits, `-`
+/// A process name holds 1 to [`MOST_NAME_BYTES`] ASCII letters, digits, `-`
 /// and `_`, and starts with a letter or a digit.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -307,26 +300,12 @@ pub struct PortName(String);
 
 name_type!(PortName, Rule::Unit);
 
-/// The name of a Docker volume of a container app, such as `data` or
-/// `cargo-cache`. phase creates the volume for the workspace and labels it
-/// with the workspace's stable id.
-///
-/// A volume name follows the same rule as a [`ProcessName`].
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(try_from = "String", into = "String")]
-pub struct VolumeName(String);
-
-name_type!(VolumeName, Rule::Unit);
-
 /// The stable id of a workspace, such as a UUID, which multiverse's
 /// workspace record holds.
 ///
 /// The id stays the same when the workspace is moved or renamed. phase keys
-/// the run record by it and labels every container, network and volume
-/// with it. An id holds 1 to [`MOST_NAME_BYTES`] lowercase ASCII letters,
-/// digits and `-`, and starts with a letter or a digit.
+/// the run record by it. An id holds 1 to [`MOST_NAME_BYTES`] lowercase
+/// ASCII letters, digits and `-`, and starts with a letter or a digit.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]

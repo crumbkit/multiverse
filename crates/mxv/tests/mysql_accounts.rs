@@ -225,7 +225,7 @@ fn up_names_the_two_mysql_accounts_and_the_fix_in_the_owner_signed_words() {
     );
     assert_eq!(
         document["recovery"]["repair"],
-        "rename one of these units or mysql services in the mxv.toml that declares it; a container that the command stops or starts loses what it holds outside a named volume",
+        "rename one of these units or mysql services in the mxv.toml that declares it",
         "{document}"
     );
 }

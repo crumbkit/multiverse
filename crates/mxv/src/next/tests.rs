@@ -85,9 +85,13 @@ fn the_units_that_reclaim_stopped_wait_for_a_manifest_that_mxv_can_use() {
             lines(std::slice::from_ref(&next)),
             ["mxv up --workspace own"]
         );
-        let Recovery::After { repair, .. } = next.step else {
-            panic!("{next:?}");
-        };
-        assert_eq!(repair.starts_with("make the workspace's manifest"), !usable);
+        if usable {
+            assert!(matches!(next.step, Recovery::Run(_)), "{next:?}");
+        } else {
+            let Recovery::After { repair, .. } = next.step else {
+                panic!("{next:?}");
+            };
+            assert!(repair.starts_with("make the workspace's manifest"));
+        }
     }
 }

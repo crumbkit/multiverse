@@ -53,46 +53,34 @@ impl fmt::Display for UnknownUnit {
 impl std::error::Error for UnknownUnit {}
 
 impl Manifest {
-    /// Returns every process and container in the order that `mxv up`
-    /// starts them: each one after its dependencies, and those that do not
-    /// depend on each other in name order.
+    /// Returns every process in the order that `mxv up` starts them: each
+    /// one after its dependencies, and those that do not depend on each
+    /// other in name order.
     #[must_use]
     pub fn units_in_order(&self) -> Vec<AppName> {
-        let names: BTreeSet<&AppName> = self
-            .processes
-            .keys()
-            .chain(self.containers.keys())
-            .collect();
         let mut order = Vec::new();
-        for name in names {
+        for name in self.processes.keys() {
             self.visit(name, &mut order, &mut Vec::new());
         }
         order
     }
 
-    /// Returns the processes and containers that `mxv up` starts for
-    /// `names`, as [`Manifest::units_in_order`] orders them, with their
-    /// dependencies. Empty `names` select every process and container.
+    /// Returns the processes that `mxv up` starts for `names`, as
+    /// [`Manifest::units_in_order`] orders them, with their dependencies.
+    /// Empty `names` select every process.
     ///
     /// # Errors
     ///
-    /// Returns the first name that the manifest declares no process or
-    /// container for.
+    /// Returns the first name that the manifest declares no process for.
     pub fn start_order(&self, names: &[String]) -> Result<Vec<AppName>, UnknownUnit> {
         if names.is_empty() {
             return Ok(self.units_in_order());
         }
         let mut order = Vec::new();
         for name in names {
-            let declared = self
+            let (declared, _) = self
                 .processes
                 .get_key_value(name.as_str())
-                .map(|(declared, _)| declared)
-                .or_else(|| {
-                    self.containers
-                        .get_key_value(name.as_str())
-                        .map(|(declared, _)| declared)
-                })
                 .ok_or_else(|| UnknownUnit::new(name))?;
             self.visit(declared, &mut order, &mut Vec::new());
         }
@@ -112,8 +100,8 @@ impl Manifest {
             return;
         }
         path.push(name);
-        if let Some(unit) = self.unit(name.as_str()) {
-            for dependency in unit.depends_on() {
+        if let Some(process) = self.processes.get(name.as_str()) {
+            for dependency in &process.depends_on {
                 self.visit(dependency, order, path);
             }
         }
@@ -124,17 +112,15 @@ impl Manifest {
     /// Returns a unit that depends on itself, directly or through other
     /// units, or `None`.
     pub(crate) fn cycle(&self) -> Option<&str> {
-        let processes = self
+        let units = self
             .processes
             .iter()
-            .map(|(name, process)| (name, &process.depends_on));
-        let containers = self
-            .containers
-            .iter()
-            .map(|(name, container)| (name, &container.depends_on));
-        let units = processes
-            .chain(containers)
-            .map(|(name, needs)| (name.as_str(), needs.iter().map(AppName::as_str).collect()))
+            .map(|(name, process)| {
+                (
+                    name.as_str(),
+                    process.depends_on.iter().map(AppName::as_str).collect(),
+                )
+            })
             .collect();
         first_cycle(&units)
     }
@@ -148,7 +134,6 @@ pub(super) fn check_cycle(errors: &Errors<'_>, raw: &RawManifest) -> Result<(), 
     let span = raw
         .processes
         .keys()
-        .chain(raw.containers.keys())
         .find(|key| key.get_ref() == name)
         .map(Spanned::span);
     Err(errors.at(
@@ -167,18 +152,14 @@ pub(super) fn check_cycle(errors: &Errors<'_>, raw: &RawManifest) -> Result<(), 
 /// writes them, before the check that phase accepts each one, because a
 /// cycle is reported first.
 fn raw_cycle(raw: &RawManifest) -> Option<&str> {
-    let processes = raw
+    let units = raw
         .processes
         .iter()
-        .map(|(name, process)| (name, &process.depends_on));
-    let containers = raw
-        .containers
-        .iter()
-        .map(|(name, container)| (name, &container.depends_on));
-    let units = processes
-        .chain(containers)
-        .map(|(name, needs)| {
-            let needs = needs.iter().map(|need| need.get_ref().as_str());
+        .map(|(name, process)| {
+            let needs = process
+                .depends_on
+                .iter()
+                .map(|need| need.get_ref().as_str());
             (Spanned::get_ref(name).as_str(), needs.collect())
         })
         .collect();

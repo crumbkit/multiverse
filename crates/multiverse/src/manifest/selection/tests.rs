@@ -6,8 +6,7 @@ use crate::manifest::{Manifest, Selected, UnknownUnit};
 use crate::service::Backend;
 
 /// A manifest with the postgres service `db`, the redis service `cache`,
-/// the process `web`, which needs `db` and depends on the container
-/// `queue`, and the process `db_tools`.
+/// the process `web`, which needs `db` and depends on `queue`, and `cache`.
 const MANIFEST: &str = r#"
 [service.db]
 kind = "postgres"
@@ -15,8 +14,8 @@ kind = "postgres"
 [service.cache]
 kind = "redis"
 
-[containers.queue]
-image = "redis:7.4.1"
+[processes.queue]
+argv = ["queue"]
 
 [processes.web]
 argv = ["web"]

@@ -252,33 +252,10 @@ impl Manifest {
                 Ok((name, renamed))
             })
             .collect::<Result<_, _>>()?;
-        let containers = self
-            .containers
-            .iter()
-            .map(|(name, container)| {
-                let name = app(name)?;
-                let mut renamed = container.clone();
-                for published in &mut renamed.ports {
-                    published.port = rename(&published.port);
-                }
-                renamed.ready = ready(&container.ready);
-                renamed.depends_on = apps(&container.depends_on)?;
-                // phase names a volume `<workspace>.<volume>` for every app
-                // of the workspace, so a volume keeps its file's prefix
-                // to stay apart from another checkout's volume.
-                renamed.volumes = container
-                    .volumes
-                    .iter()
-                    .map(|(volume, mount)| (rename(volume), mount.clone()))
-                    .collect();
-                Ok((name, renamed))
-            })
-            .collect::<Result<_, _>>()?;
         Ok(Self {
             ports: names(&self.ports),
             routes: names(&self.routes),
             processes,
-            containers,
             declared_by: self
                 .declared_by
                 .iter()
@@ -307,13 +284,8 @@ impl Joined {
             .extend(services.map(|(name, service)| (name.clone(), service.clone())));
         self.ports
             .extend(manifest.ports.iter().map(|port| merged(port)));
-        self.units.extend(
-            manifest
-                .processes
-                .keys()
-                .chain(manifest.containers.keys())
-                .map(|unit| merged(unit.as_str())),
-        );
+        self.units
+            .extend(manifest.processes.keys().map(|unit| merged(unit.as_str())));
         self.listened.extend(
             manifest
                 .listeners()

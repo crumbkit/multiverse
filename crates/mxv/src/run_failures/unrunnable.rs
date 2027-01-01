@@ -6,7 +6,6 @@ use multiverse::{BindTarget, Unrunnable, UnrunnableKind};
 
 use super::RunFailure;
 use super::hints::{Missing, binds_steps};
-use crate::caller::CONTAINER_GOES;
 use crate::failures::RemoveFlags;
 use crate::failures::steps::{Steps, retry_after};
 use crate::{
@@ -206,11 +205,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str, now: bool) -> Steps {
         // The first start gives each port of the workspace a host port, and
         // the bind then resolves.
         UnrunnableKind::ProvidedUnassigned(_) => {
-            Recovery::after(
-                CONTAINER_GOES,
-                Then::Run(start_call(&["up"], workspace, now)),
-            )
-            .into()
+            Recovery::Run(start_call(&["up"], workspace, now)).into()
         }
         UnrunnableKind::StarmapInvalid { file } => retry_after(format!(
             "open the starmap file {} at each line that the message names and fix the problem that its code names, such as a malformed secret reference",
@@ -274,7 +269,7 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str, now: bool) -> Steps {
 fn emptied(workspace: &str, now: bool, directory: &str, server: &str) -> Recovery {
     Recovery::after(
         format!(
-            "check that you can do without the workspace's {server} databases, stop its units and move the {directory} that this error names away, because the command then makes an empty one, and no app of the workspace finds its data; {CONTAINER_GOES}"
+            "check that you can do without the workspace's {server} databases, stop its units and move the {directory} that this error names away, because the command then makes an empty one, and no app of the workspace finds its data"
         ),
         Then::Terminal(start_call(&["up"], workspace, now)),
     )

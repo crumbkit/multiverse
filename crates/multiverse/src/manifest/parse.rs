@@ -7,7 +7,6 @@ use std::path::{Component, Path};
 use toml::Spanned;
 
 use super::check_task::check_task;
-use super::container::{Shared, check_containers};
 use super::error::place;
 use super::mistakes::unread_words;
 use super::not_parsed::Stage;
@@ -123,7 +122,6 @@ impl Manifest {
         let names: BTreeSet<&str> = raw
             .processes
             .keys()
-            .chain(raw.containers.keys())
             .map(|name| name.get_ref().as_str())
             .chain(joined.units.iter().map(String::as_str))
             .collect();
@@ -132,19 +130,6 @@ impl Manifest {
             .chain(joined.ports.iter().filter(|port| !ports.contains(port)))
             .cloned()
             .collect();
-        if let Some(name) = raw.containers.keys().find(|name| {
-            raw.processes
-                .keys()
-                .any(|process| process.get_ref() == name.get_ref())
-        }) {
-            return Err(errors.invalid(
-                &name.span(),
-                format!(
-                    "{} is both a process and a container, and they share one set of names",
-                    quoted(name.get_ref())
-                ),
-            ));
-        }
         let root = Root {
             checkouts: &joined.checkouts,
             checkout,
@@ -193,17 +178,6 @@ impl Manifest {
             )?;
             processes.extend(other_units::app(name.get_ref()).map(|app| (app, process)));
         }
-        let containers = check_containers(
-            &errors,
-            &raw,
-            &Shared {
-                known: &known,
-                names: &names,
-                routes: &routes,
-            },
-            &mut listeners,
-            &mut hosted,
-        )?;
         check_listen_grants(&errors, &raw, &listeners, joined)?;
         let mut tasks = BTreeMap::new();
         for (name, raw_task) in &raw.tasks {
@@ -242,7 +216,6 @@ impl Manifest {
             ports,
             routes,
             processes,
-            containers,
             disposable: globs(&raw.disposable, PathGlob::parse_directory, "disposable")?,
             clone_on_new: globs(&raw.clone_on_new, PathGlob::parse_clone, "clone_on_new")?,
             services,

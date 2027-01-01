@@ -12,7 +12,7 @@ use super::target::{Target, unit_ports};
 use super::texts::port_list;
 use super::{LISTEN, NEED, PORT_KIND, QUALIFIERS};
 use crate::manifest::deployed::table_name;
-use crate::manifest::{Manifest, Process, Unit};
+use crate::manifest::{Manifest, Process};
 use crate::name::quoted;
 use crate::needs::Provider as NeedProvider;
 use crate::phase_plan::{BindTarget, MissingRepo, NeedTarget};
@@ -187,22 +187,22 @@ pub(super) fn need_target(
     };
     let from = need.from.as_str();
     let wanted = place.merged(Some(checkout), from);
-    let units: Vec<(&str, Unit<'_>)> = manifest
+    let units: Vec<(&str, &Process)> = manifest
         .processes
-        .keys()
-        .chain(manifest.containers.keys())
-        .map(phase::AppName::as_str)
-        .filter(|unit| place.merged(Some(checkout), place.own_name(Some(checkout), unit)) == *unit)
-        .filter_map(|unit| Some((unit, manifest.unit(unit)?)))
+        .iter()
+        .map(|(name, process)| (name.as_str(), process))
+        .filter(|(unit, _)| {
+            place.merged(Some(checkout), place.own_name(Some(checkout), unit)) == *unit
+        })
         .collect();
-    let listens_on = |unit: &Unit<'_>, port: &str| matches!(unit, Unit::Process(Process { listen: Some(listen), .. }) if listen == port);
+    let listens_on = |process: &Process, port: &str| process.listen.as_deref() == Some(port);
     let found = units
         .iter()
-        .find(|(_, unit)| listens_on(unit, &wanted))
+        .find(|(_, process)| listens_on(process, &wanted))
         .or_else(|| {
             units
                 .iter()
-                .find(|(_, unit)| unit_ports(*unit).contains(wanted.as_str()))
+                .find(|(_, process)| unit_ports(process).contains(wanted.as_str()))
         })
         .map(|(unit, _)| ((*unit).to_owned(), wanted.clone()));
     let found = match found {
@@ -210,10 +210,10 @@ pub(super) fn need_target(
         None => match units.iter().find(|(unit, _)| *unit == wanted) {
             Some((
                 unit,
-                Unit::Process(Process {
+                Process {
                     listen: Some(listen),
                     ..
-                }),
+                },
             )) => ((*unit).to_owned(), listen.clone()),
             Some(_) => {
                 return Err(unknown(format!(
@@ -224,7 +224,7 @@ pub(super) fn need_target(
             None => {
                 let ports: BTreeSet<&str> = units
                     .iter()
-                    .flat_map(|(_, unit)| unit_ports(*unit))
+                    .flat_map(|(_, process)| unit_ports(process))
                     .map(|port| place.own_name(Some(checkout), port))
                     .collect();
                 return Err(unknown(format!(

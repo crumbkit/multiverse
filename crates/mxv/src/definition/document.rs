@@ -183,6 +183,10 @@ pub(crate) enum UnitEntry {
     /// A process, which runs a command on the host.
     Command(CommandUnit),
     /// A container, which runs an image.
+    #[expect(
+        dead_code,
+        reason = "kept for released mxv/definition/v1 JSON schema compatibility"
+    )]
     Image(ImageUnit),
 }
 
@@ -199,6 +203,10 @@ pub(crate) enum CommandForm {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ImageForm {
     /// An image that docker runs.
+    #[expect(
+        dead_code,
+        reason = "kept for released mxv/definition/v1 JSON schema compatibility"
+    )]
     Image,
 }
 

@@ -146,8 +146,8 @@ impl From<ExecFinished> for CommandEnd {
 pub enum ExecEnd {
     /// The command ran, and this says how it ended.
     Exited(CommandEnd),
-    /// The unit's container stopped or went before the command started,
-    /// or while `docker exec` failed, so the command did not run.
+    /// The unit stopped before the command started, so the command did not
+    /// run.
     NotRunning,
     /// The command could not start, such as when its program does not
     /// exist in a host process's context or its sandbox cannot be built.
@@ -290,9 +290,8 @@ impl Exec<'_> {
     /// unit's context with the caller's standard streams, and returns how
     /// it ended. `terminal` says whether the caller gives the command a
     /// terminal, which mxv does when its standard input and output are
-    /// both terminals: a container's command then gets a terminal of its own
-    /// through `docker exec --tty`, and a sandboxed host command is
-    /// refused with [`ExecEnd::NeedsTerminal`]. `agent` is the coding agent
+    /// both terminals: a sandboxed host command is refused with
+    /// [`ExecEnd::NeedsTerminal`]. `agent` is the coding agent
     /// that runs the caller, which the command receives as `AI_AGENT`
     /// unless the unit declares that variable. When `cancel` is set,
     /// phase stops the command with `TERM`, and with `KILL` after its kill
@@ -306,9 +305,9 @@ impl Exec<'_> {
     /// # Errors
     ///
     /// Returns [`Error::Busy`] when an `up`, `down` or `restart` of the
-    /// workspace holds phase's lock for longer than `exec` waits, the
-    /// docker errors, and [`Error::Phase`] for another failure of phase,
-    /// such as a variable that cannot be resolved.
+    /// workspace holds phase's lock for longer than `exec` waits, and
+    /// [`Error::Phase`] for another failure of phase, such as a variable
+    /// that cannot be resolved.
     pub fn run(
         self,
         command: Vec<String>,
@@ -332,7 +331,6 @@ impl Exec<'_> {
             cancel,
         ) {
             Ok(finished) => Ok(ExecEnd::Exited(finished.into())),
-            Err(PhaseError::NotRunning { .. }) => Ok(ExecEnd::NotRunning),
             Err(PhaseError::ExecUnstartable { reason, .. }) => Ok(ExecEnd::Unstartable { reason }),
             Err(PhaseError::ExecNeedsTerminal { .. }) => Ok(ExecEnd::NeedsTerminal),
             Err(error) => Err(self.runs.phase_error(&self.id, error)),

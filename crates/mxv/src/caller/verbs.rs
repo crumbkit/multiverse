@@ -20,19 +20,9 @@ impl Caller {
     /// Returns the caller of the removal that `args` name.
     pub(super) fn remove(args: &RemoveArgs) -> Self {
         if args.archived {
-            let volumes = if args.delete_volumes {
-                ", and its docker volumes with the data in them"
-            } else {
-                ""
-            };
             return Self::Deletes {
-                words: chosen(&[
-                    (true, "remove"),
-                    (true, "--archived"),
-                    (true, &args.name),
-                    (args.delete_volumes, "--delete-volumes"),
-                ]),
-                goes: format!("{ARCHIVE_GOES}{volumes}"),
+                words: chosen(&[(true, "remove"), (true, "--archived"), (true, &args.name)]),
+                goes: ARCHIVE_GOES.to_owned(),
                 loses: true,
                 always: None,
             };
@@ -54,9 +44,8 @@ impl Caller {
                     (true, "repair"),
                     (true, "--orphans"),
                     (args.delete_aside, "--delete-aside"),
-                    (args.delete_volumes, "--delete-volumes"),
                 ]),
-                goes: orphans_goes(args.delete_aside, args.delete_volumes),
+                goes: orphans_goes(args.delete_aside),
                 loses: true,
                 always: None,
             };
@@ -90,7 +79,7 @@ impl Caller {
         let archived = if args.over_limit {
             ""
         } else {
-            ", the directory of each merged or idle workspace that it archives, whose work the archive keeps, and the docker volumes of each merged one with the data in them"
+            ", and the directory of each merged or idle workspace that it archives, whose work the archive keeps"
         };
         let goes = format!("{}{archived}", disposable_goes(args.disposable));
         Self::asked(words, goes, args.disposable)

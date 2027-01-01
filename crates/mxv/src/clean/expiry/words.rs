@@ -15,7 +15,7 @@ use crate::rows::text_of_problem;
 
 /// What goes with each archive, after `with ` or `go `, for the note and for a
 /// failure's next step.
-pub(crate) const WITH_EACH: &str = "its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain";
+pub(crate) const WITH_EACH: &str = "its pins, ignored files and service data, and the secrets saved for its workspace in the login Keychain";
 
 /// The line of an archive that has service data.
 const SERVICE_DATA: &str = "service data, such as its local databases";
@@ -142,10 +142,10 @@ pub(super) fn unexpired(name: &str, why: &Unexpired) -> String {
             "mxv stopped while it moved the archive to its dated name, so the record {other} holds it too; {repair} finishes the move"
         ),
         Unexpired::UsedByWorkspace(other) => {
-            format!("its docker volumes and its service data belong to the live workspace {other}")
+            format!("its service data belongs to the live workspace {other}")
         }
         Unexpired::UsedByArchive(other) => {
-            format!("its docker volumes and its service data belong to the archive {other} too")
+            format!("its service data belongs to the archive {other} too")
         }
         Unexpired::Unreadable { reason } => {
             format!("mxv cannot read a record that could name the same data: {reason}")
@@ -321,16 +321,12 @@ pub(super) fn ignored(archive: &Archive) -> Vec<String> {
         .collect()
 }
 
-/// Returns a line for each thing that goes with `one`: each docker volume, its
-/// service data when it has some, and the ignored files. Of many ignored files
-/// it names the first few and counts the others.
+/// Returns a line for each thing that goes with `one`: its service data when
+/// it has some, and the ignored files. Of many ignored files it names the
+/// first few and counts the others.
 fn goes_with(one: &Due) -> Vec<String> {
     let ignored = ignored(&one.archive);
-    let mut lines: Vec<String> = one
-        .volumes
-        .iter()
-        .map(|volume| format!("docker volume {}", in_quotes(volume)))
-        .collect();
+    let mut lines = Vec::new();
     if one.services.is_some() {
         lines.push(SERVICE_DATA.to_owned());
     }

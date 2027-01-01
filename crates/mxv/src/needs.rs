@@ -295,11 +295,7 @@ fn provides_of(manifest: &Manifest) -> Vec<ProvideRow> {
                 .map(|route| plain(route, ProvideKind::Route, manifest.listener_of(route))),
         )
         .collect();
-    let mut units: Vec<_> = manifest
-        .processes
-        .keys()
-        .chain(manifest.containers.keys())
-        .collect();
+    let mut units: Vec<_> = manifest.processes.keys().collect();
     units.sort();
     provides.extend(
         units

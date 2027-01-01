@@ -7,7 +7,7 @@ use rustix::process::Signal;
 use super::{
     LineSink, LogLine, LogNote, LogRequest, LogStream, MOST_TAIL_BYTES, log_path, logs, tail,
 };
-use crate::error::{Operation, PhaseError};
+use crate::error::PhaseError;
 use crate::record::process::{Processes, Start, System};
 use crate::record::run::{EntryState, HostProcess, RunRecord};
 use crate::record::store::RunStore;
@@ -95,7 +95,6 @@ fn read(
     logs(
         &RunStore::new(state),
         state,
-        &crate::engine::container::LabelPrefix::mxv(),
         &workspace(),
         request,
         sink,
@@ -200,43 +199,6 @@ fn a_recorded_process_without_a_log_yet_has_no_lines() {
     .unwrap();
 
     assert!(sink.lines.is_empty());
-}
-
-#[test]
-fn a_container_that_has_not_started_has_no_lines_and_a_since_is_not_built_yet() {
-    let state = tempfile::tempdir().unwrap();
-    write_record(
-        state.path(),
-        &empty_record().container(
-            &app("api"),
-            &process("server"),
-            "api-server".parse().unwrap(),
-        ),
-    );
-    let mut sink = Kept::new(1);
-    read(
-        state.path(),
-        &request(false),
-        &mut sink,
-        &FakeProcesses::default(),
-    )
-    .unwrap();
-    assert!(sink.lines.is_empty());
-    assert_eq!(sink.notes, [LogNote::NotStarted]);
-
-    let mut since = request(false);
-    since.since = Some(Duration::from_secs(300));
-    assert!(matches!(
-        read(
-            state.path(),
-            &since,
-            &mut Kept::new(1),
-            &FakeProcesses::default()
-        ),
-        Err(PhaseError::NotBuilt {
-            operation: Operation::Logs
-        })
-    ));
 }
 
 #[test]
@@ -438,44 +400,8 @@ fn no_last_lines_without_follow_passes_nothing_even_with_an_unfinished_line() {
 }
 
 #[test]
-fn a_container_that_phase_stopped_has_no_lines_and_a_note_that_says_so() {
-    let state = tempfile::tempdir().unwrap();
-    let mut record = empty_record().container(
-        &app("api"),
-        &process("server"),
-        "api-server".parse().unwrap(),
-    );
-    record
-        .set_state(
-            &crate::record::run::ObjectKey::Container(app("api"), process("server")),
-            EntryState::Stopped,
-        )
-        .unwrap();
-    write_record(state.path(), &record);
-    let mut sink = Kept::new(1);
-
-    read(
-        state.path(),
-        &request(true),
-        &mut sink,
-        &FakeProcesses::default(),
-    )
-    .unwrap();
-
-    assert!(sink.lines.is_empty());
-    assert_eq!(sink.notes, [LogNote::Stopped]);
-}
-
-#[test]
 fn each_note_has_a_message_that_names_no_value() {
-    for note in [
-        LogNote::ContainerGone,
-        LogNote::NotStarted,
-        LogNote::Stopped,
-        LogNote::EntryUnusable,
-        LogNote::Emptied,
-        LogNote::Shortened,
-    ] {
+    for note in [LogNote::Emptied, LogNote::Shortened] {
         assert!(!note.message().is_empty());
         assert_eq!(note.to_string(), note.message());
     }

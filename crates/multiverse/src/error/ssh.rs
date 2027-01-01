@@ -50,12 +50,6 @@ impl Error {
             | Self::TemplateAmbiguous { .. }
             | Self::ManifestUntrusted { .. }
             | Self::NoFreePort { .. }
-            | Self::DockerMissing { .. }
-            | Self::DockerComposeMissing { .. }
-            | Self::DockerNoAddressPool { .. }
-            | Self::DockerUnavailable { .. }
-            | Self::DockerFailed { .. }
-            | Self::DockerForeign { .. }
             | Self::Phase { .. } => None,
         }
     }

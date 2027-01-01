@@ -29,7 +29,6 @@ fn planned(
     name: &WorkspaceName,
 ) -> Result<Option<Vec<String>>, crumbkit::Error> {
     let args = ArchiveArgs {
-        delete_volumes: false,
         unattended: false,
         ..ArchiveArgs::unattended(name.as_str())
     };
@@ -43,7 +42,7 @@ fn planned(
     let workspace = &plan.removal.workspace;
     let running = processes::running(environment, workspace)?;
     let outside = outside_reason(workspace).map_err(crate::failures::MxvFailure::from)?;
-    let runs = outside.is_none() && !must_ask(&plan, &running, &[]);
+    let runs = outside.is_none() && !must_ask(&plan, &running);
     // An archive that asks nothing deletes no other path that only a manifest
     // declares.
     Ok(runs.then_some(plan.removal.manifest))

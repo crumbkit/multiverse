@@ -188,7 +188,7 @@ fn a_directory_that_appears_after_the_decision_under_the_lock_stays_with_the_mar
     assert_eq!(stopped, StoppedRestore::default());
     let directory = made.directory();
     set_hook(move |at| {
-        if at == "volumes" {
+        if at == "services" {
             fs::create_dir_all(&directory).unwrap();
         }
         Ok(())
@@ -211,7 +211,7 @@ fn a_removal_killed_before_the_undo_names_the_same_again() {
     let made = archived();
     made.kill_at("root");
     let stopped = made.stopped();
-    kill("volumes", || drop(made.delete(stopped.clone())));
+    kill("services", || drop(made.delete(stopped.clone())));
     assert_eq!(made.stopped(), stopped);
     kill("unpinned", || drop(made.delete(stopped.clone())));
     assert_eq!(made.stopped(), StoppedRestore::default());
@@ -262,7 +262,7 @@ fn refused_link<T: std::fmt::Debug>(result: Result<T, Error>, what: &str) {
 }
 
 #[test]
-fn a_link_at_the_path_refuses_the_decision_the_removal_and_the_repair_before_the_volumes_go() {
+fn a_link_at_the_path_refuses_the_decision_the_removal_and_the_repair_before_the_services_go() {
     let made = archived();
     made.kill_at("root");
     let (marked, named) = (made.marked(), made.stopped());
@@ -271,7 +271,7 @@ fn a_link_at_the_path_refuses_the_decision_the_removal_and_the_repair_before_the
 
     refused_link(made.setup.workspaces.stopped_restore(&marked), "stopped");
     set_hook(|at| {
-        assert_ne!(at, "volumes", "the removal passed the volumes");
+        assert_ne!(at, "services", "the removal passed the service data");
         Ok(())
     });
     let removal = made.delete(named.clone());
@@ -302,7 +302,7 @@ fn a_link_put_at_the_path_after_the_decision_under_the_lock_stops_the_undo() {
     let files = paths_below(&made.directory()).len();
     let directory = made.directory();
     set_hook(move |at| {
-        if at == "volumes" {
+        if at == "services" {
             move_away_and_link(&directory);
         }
         Ok(())

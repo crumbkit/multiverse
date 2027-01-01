@@ -98,12 +98,6 @@ impl Error {
             | Self::TemplateAmbiguous { .. }
             | Self::ManifestUntrusted { .. }
             | Self::NoFreePort { .. }
-            | Self::DockerMissing { .. }
-            | Self::DockerComposeMissing { .. }
-            | Self::DockerNoAddressPool { .. }
-            | Self::DockerUnavailable { .. }
-            | Self::DockerFailed { .. }
-            | Self::DockerForeign { .. }
             | Self::Phase { .. } => Ok(()),
         }
     }
@@ -232,12 +226,6 @@ impl fmt::Display for Error {
             Self::NoFreePort { source } => {
                 write!(formatter, "cannot find a free port: {source}")
             }
-            Self::DockerMissing { .. }
-            | Self::DockerComposeMissing { .. }
-            | Self::DockerNoAddressPool { .. }
-            | Self::DockerUnavailable { .. }
-            | Self::DockerFailed { .. }
-            | Self::DockerForeign { .. } => self.fmt_docker(formatter),
             Self::Phase { code, message } => super::phase::describe(formatter, code, message),
         }
     }

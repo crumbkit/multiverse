@@ -59,6 +59,31 @@ workspace may need to act on.
     placeholders remain supported for `mxv definition` and local STS ARNs.
   - mxv: removed `mxv::service::sandbox_unavailable`
     (`SERVICE_SANDBOX_UNAVAILABLE`).
+- Removed Docker Compose container and volume support across `mxv-phase`,
+  `multiverse`, and `mxv`; workspaces now run host processes and native local
+  services only.
+  - Manifest `[containers.*]` tables are refused with `mxv::manifest::invalid`
+    (breaking `mxv/manifest/v1`, documented in `released-breaks.json`).
+  - Removed `--delete-volumes` from `mxv remove`, `mxv archive`, and
+    `mxv repair --orphans`.
+  - mxv: removed the unreachable failure codes `mxv::docker::not_found`,
+    `mxv::docker::compose_missing`, `mxv::docker::unavailable`,
+    `mxv::docker::failed`, `mxv::docker::foreign_object`,
+    `mxv::docker::no_address_pool`, `mxv::workspace::volumes`,
+    `mxv::volume::renamed`, and `mxv::archive::volumes_in_use`.
+  - phase: removed `phase::engine::container`, `LabelPrefix`,
+    `BadLabelPrefix`, `BindMount`, `ContainerOptions`, `ContainerProblem`,
+    `VolumeName`, `VolumeOwnerProblem`, `ImageReference`, `COMPOSE_PATIENCE`,
+    `ProcessState::Created`, `Docker*` record/error types, `Phase::volumes`,
+    `Phase::delete_volumes`, `Phase::workspace_volume_ids`, and
+    `Phase::container_memory`. Existing `phase/run/v8` run records with empty
+    `containers`, `networks`, and `volumes` arrays remain readable; records
+    containing legacy Docker entries are refused safely.
+  - multiverse: removed `Container`, `Published`, `Unit`, `RenamedVolume`,
+    `Volumes`, `STOP_CREATING`, `Kind::Container`, `Footprint::containers`,
+    `Error::Docker*`, `Error::VolumesInUse`, `Runs::volumes`,
+    `Runs::delete_volumes`, `Runs::archived_volumes`, `Runs::volume_ids`,
+    `Runs::container_memory`, and `Runs::remember_containers`.
 
 ## [0.33.0] - 2027-01-01
 

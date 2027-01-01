@@ -1109,7 +1109,7 @@ fn a_starmap_file_that_changes_while_a_restart_stops_the_unit_keeps_it_from_star
         message.ends_with("changed after mxv read them, so mxv did not start api"),
         "{message}"
     );
-    assert_eq!(failure["recovery"]["then"]["kind"], "run", "{failure}");
+    assert_eq!(failure["recovery"]["kind"], "run", "{failure}");
     assert!(!env.exists());
     let again = setup.mxv(&["up", "-w", NAME]);
     assert_eq!(again.code, 0, "{}", again.document);

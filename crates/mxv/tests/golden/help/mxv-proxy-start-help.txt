@@ -26,7 +26,7 @@ Columns:
   route      The route's name in the workspace's `routes`.
   workspace  The workspace that declares the route.
   url        The URL that serves the route, or `(not served)` when another workspace's name makes the same host label.
-  unit       The process or container that listens on the route's port, or null when no unit does.
+  unit       The process that listens on the route's port, or null when no unit does.
   state      The state of the unit: `running`, `stopped`, and so on, or why the route has no unit.
 
 Effects: additive, idempotent, open-world.

@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use phase::{Handle, RunnerKind, StatusRow, UnknownReason};
+use phase::{Handle, StatusRow, UnknownReason};
 
 use crate::error::Error;
-use crate::manifest::{Manifest, Unit};
+use crate::manifest::Manifest;
 use crate::record::Workspace;
 use crate::runs::port_assignment::received;
 use crate::runs::{ExitReason, Kind, ProcessState, ProcessStatus, Runs};
@@ -24,7 +24,7 @@ pub(super) fn state_of(row: &StatusRow) -> ProcessState {
     use phase::ProcessState as Phase;
     let pid = pid(row);
     match row.state {
-        Phase::Ready | Phase::Running | Phase::Paused => ProcessState::Running { pid },
+        Phase::Ready | Phase::Running => ProcessState::Running { pid },
         Phase::Starting => ProcessState::Starting { pid },
         Phase::Stopping => ProcessState::Stopping { pid },
         Phase::Restarting => ProcessState::Restarting,
@@ -41,7 +41,7 @@ pub(super) fn state_of(row: &StatusRow) -> ProcessState {
             reason: Some(ExitReason::Unrecorded),
         },
         Phase::Exited { code, signal, .. } => {
-            let (code, signal) = ended(row.runner == RunnerKind::Host, code, signal);
+            let (code, signal) = ended(true, code, signal);
             ProcessState::Exited {
                 code,
                 signal,
@@ -62,7 +62,7 @@ pub(super) fn ready_of(row: &StatusRow) -> Option<bool> {
     use phase::ProcessState as Phase;
     match row.state {
         Phase::Ready => Some(true),
-        Phase::Running | Phase::Paused | Phase::Starting | Phase::Restarting => Some(false),
+        Phase::Running | Phase::Starting | Phase::Restarting => Some(false),
         Phase::Stopping
         | Phase::Stopped
         | Phase::Completed
@@ -107,12 +107,6 @@ const fn describe_unknown(reason: UnknownReason) -> &'static str {
             "phase may not read the process that its run record names, so it cannot tell whether the process is its own"
         }
         UnknownReason::Unsignallable => "the run record names a process that phase never signals",
-        UnknownReason::DockerUnavailable => {
-            "docker did not answer, so phase cannot tell whether the container runs"
-        }
-        UnknownReason::UnrecognisedState => {
-            "docker reported a container status that phase does not know"
-        }
         UnknownReason::LeaderGone => {
             "the process has ended and left members in its process group, and nothing proves that the group is still the one phase started"
         }
@@ -121,28 +115,16 @@ const fn describe_unknown(reason: UnknownReason) -> &'static str {
 }
 
 impl Runs {
-    /// Returns the host ports that the unit `name` of `manifest` receives
-    /// in `workspace`, by variable name for a process and by port name for
-    /// a container.
+    /// Returns the host ports that the process `name` of `manifest` receives
+    /// in `workspace`, by variable name.
     fn unit_ports(
         workspace: &Workspace,
         manifest: Option<&Manifest>,
         name: &str,
     ) -> BTreeMap<String, u16> {
-        match manifest.and_then(|manifest| manifest.unit(name)) {
-            Some(Unit::Process(process)) => received(workspace, process),
-            Some(Unit::Container(container)) => container
-                .ports
-                .iter()
-                .filter_map(|published| {
-                    workspace
-                        .ports
-                        .get(&published.port)
-                        .map(|number| (published.port.clone(), *number))
-                })
-                .collect(),
-            None => BTreeMap::new(),
-        }
+        manifest
+            .and_then(|manifest| manifest.processes.get(name))
+            .map_or_else(BTreeMap::new, |process| received(workspace, process))
     }
 
     /// Returns the rows of phase's status of `workspace`, by app, which
@@ -175,15 +157,9 @@ impl Runs {
         name: &str,
         row: Option<&StatusRow>,
     ) -> ProcessStatus {
-        let kind = match (manifest.and_then(|manifest| manifest.unit(name)), row) {
-            (Some(Unit::Container(_)), _) => Kind::Container,
-            (Some(Unit::Process(_)), _) => Kind::Process,
-            (None, Some(row)) if row.runner == RunnerKind::Container => Kind::Container,
-            (None, _) => Kind::Process,
-        };
         ProcessStatus {
             name: name.to_owned(),
-            kind,
+            kind: Kind::Process,
             state: row.map_or(ProcessState::Stopped, state_of),
             ports: Self::unit_ports(workspace, manifest, name),
             log: row.and_then(|row| row.log.clone()),

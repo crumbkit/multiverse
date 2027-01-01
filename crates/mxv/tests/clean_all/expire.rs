@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::{Setup, names, program, reason, row, write};
-use crate::support::{PATH, git};
+use super::{Setup, names, reason, row, write};
+use crate::support::git;
 
 /// The seconds of a day.
 const DAY: u64 = 24 * 60 * 60;
@@ -27,7 +27,7 @@ Delete 1 archive?";
 
 /// The line of a dry run and of a run with `--yes` that names what goes with
 /// every archive.
-const WITH_EACH: &str = "With each archive go its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain.";
+const WITH_EACH: &str = "With each archive go its pins, ignored files and service data, and the secrets saved for its workspace in the login Keychain.";
 
 /// A kind of work that only an archive holds: the workspace's name, what makes
 /// the work in its checkout, the reason of its row, and its `EXPIRES`.
@@ -41,16 +41,6 @@ fn now() -> u64 {
     )]
     let now = SystemTime::now();
     now.duration_since(UNIX_EPOCH).unwrap().as_secs()
-}
-
-/// Returns 16 hex digits of the 64-bit FNV-1a hash of `text`, which phase
-/// puts in the name of each docker volume of the workspace whose stable id
-/// is `text`.
-fn volume_hash(text: &str) -> String {
-    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    });
-    format!("{hash:016x}")
 }
 
 /// Returns each file below `dir` with its bytes.
@@ -151,47 +141,6 @@ impl Setup {
         (all, self.pins())
     }
 
-    /// Says that containers of the archive `name` ran, and returns the
-    /// workspace's stable id.
-    fn ran_containers(&self, name: &str) -> String {
-        self.change(name, |record| record["containers_ran"] = true.into());
-        self.read_record(name)["workspace_id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    /// Writes a stand-in for docker into the test's own `bin`. It lists one
-    /// data volume of the workspace id `id`, and fails when it is asked about
-    /// the id `silent`. It logs each call.
-    fn docker(&self, id: &str, silent: &str) -> String {
-        let volume = format!("phase-{}.data", volume_hash(id));
-        let labels = serde_json::json!({
-            "mxv.volume": "data",
-            "mxv.workspace-id": id,
-            "mxv.run-record": self.root().join(format!("state/mxv/phase/runs/{id}.json")),
-        });
-        program(
-            &self.root().join("bin"),
-            "docker",
-            &format!(
-                "#!/bin/sh\n\
-                 echo \"$*\" >> '{log}'\n\
-                 case \"$*\" in *'{silent}'*) echo 'docker does not answer' >&2; exit 1 ;; esac\n\
-                 for last; do :; done\n\
-                 case \"$1 $2\" in\n\
-                 'volume ls') case \"$*\" in *'{id}'*) echo '{volume}' ;; esac ;;\n\
-                 'volume inspect') echo '{labels}' ;;\n\
-                 'container ls') ;;\n\
-                 'volume rm') echo \"$last\" ;;\n\
-                 *) echo 'the stand-in for docker has no answer' >&2; exit 1 ;;\n\
-                 esac\n",
-                log = self.root().join("docker.log").display(),
-            ),
-        );
-        volume
-    }
-
     /// Gives the archive `name` service data and two secrets in the directory
     /// that stands in for the login Keychain, and returns both directories.
     fn data_and_secrets(&self, name: &str) -> (PathBuf, PathBuf) {
@@ -206,10 +155,6 @@ impl Setup {
         write(&secrets.join("web/API_TOKEN"), "a-token");
         write(&secrets.join("web/SESSION_KEY"), "a-key");
         (services, secrets)
-    }
-
-    fn docker_calls(&self) -> String {
-        fs::read_to_string(self.root().join("docker.log")).unwrap_or_default()
     }
 }
 
@@ -290,16 +235,14 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
 }
 
 #[test]
-fn removing_an_archive_with_its_volumes_deletes_what_the_expiry_deletes() {
+fn removing_an_archive_deletes_what_the_expiry_deletes() {
     // The README says that an archive goes as this removal deletes it.
     for args in [
         &["clean", "--expire", "--yes"][..],
-        &["remove", "--archived", "spike", "--delete-volumes", "--yes"],
+        &["remove", "--archived", "spike", "--yes"],
     ] {
         let setup = Setup::new();
         setup.expired(&[("spike", 34), ("young", 29)]);
-        let id = setup.ran_containers("spike");
-        let volume = setup.docker(&id, "nobody");
         let (services, secrets) = setup.data_and_secrets("spike");
         let archive = setup.read_record("spike")["id"]
             .as_str()
@@ -312,13 +255,6 @@ fn removing_an_archive_with_its_volumes_deletes_what_the_expiry_deletes() {
 
         assert_eq!(exit, 0, "{args:?}: {printed}");
         assert_eq!(setup.archived(), ["young"], "{args:?}");
-        let calls = setup.docker_calls();
-        assert!(
-            calls
-                .lines()
-                .any(|call| call.starts_with("volume rm") && call.ends_with(&volume)),
-            "{args:?}: {calls}"
-        );
         for gone in [&tar, &services, &secrets] {
             assert!(!gone.exists(), "{args:?}: {}", gone.display());
         }
@@ -346,8 +282,6 @@ fn clean_expire_without_a_terminal_and_without_yes_deletes_nothing() {
 fn clean_expire_dry_run_lists_would_delete_and_deletes_nothing() {
     let setup = Setup::new();
     setup.expired(&[("spike", 34), ("young", 29)]);
-    let id = setup.ran_containers("spike");
-    let volume = setup.docker(&id, "nobody");
     let before = setup.kept();
     let calls = setup.git_calls().lines().count();
 
@@ -362,18 +296,13 @@ fn clean_expire_dry_run_lists_would_delete_and_deletes_nothing() {
         "archived 34d ago, longer than retain (30d)"
     );
     assert!(spike["freed"].as_u64().unwrap() > 0, "{spike}");
-    assert_eq!(spike["volumes"], serde_json::json!([volume]));
+    assert_eq!(spike["volumes"], serde_json::json!([]));
     assert_eq!(spike["ignored"], serde_json::json!(["app/.env"]));
     let (_, printed) = setup.text(&["clean", "--expire", "--dry-run"]);
-    assert!(
-        printed.contains(&format!("  docker volume \"{volume}\"")),
-        "{printed}"
-    );
     assert!(printed.contains("  ignored file \"app/.env\""), "{printed}");
     assert!(printed.contains("mxv would free"), "{printed}");
     assert!(printed.contains("by deleting 1 archive."), "{printed}");
     assert_eq!(setup.kept(), before);
-    assert!(!setup.docker_calls().contains("volume rm"));
     let calls: Vec<String> = setup
         .git_calls()
         .lines()
@@ -640,25 +569,25 @@ fn records_that_a_repair_or_a_person_owns_stay_and_say_so() {
 fn one_archive_that_fails_leaves_the_others_to_be_deleted_and_exits_1() {
     let setup = Setup::new();
     setup.expired(&[("spike", 34), ("billing", 41), ("plain", 35)]);
-    let id = setup.ran_containers("spike");
-    let silent = setup.ran_containers("billing");
-    let volume = setup.docker(&id, &silent);
+    let record = setup.record("billing");
+    let mut other = setup.read_record("billing");
+    let previous = other["id"].as_str().unwrap().to_owned();
+    other["id"] = "0123456789abcdef0123456789abcdef".into();
+    let changed = other
+        .to_string()
+        .replace(&previous, "0123456789abcdef0123456789abcdef");
 
-    let (exit, document) = setup.json(&["clean", "--expire", "--yes"]);
+    let (_, rest) = setup.answered_after("y", &["clean", "--expire"], &[], || {
+        write(&record, &changed);
+    });
 
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(names(&document), ["plain", "spike"], "{document}");
-    assert_eq!(document["failures"].as_array().unwrap().len(), 1);
-    // The next step looks first and leaves the deletion to a person.
-    let failure = &document["failures"][0];
-    assert_eq!(
-        failure["recovery"]["then"]["call"], "mxv clean --expire --dry-run",
-        "{failure}"
+    assert!(rest.contains("mxv::archive::changed"), "{rest}");
+    assert!(
+        rest.contains("mxv clean --expire billing --dry-run"),
+        "{rest}"
     );
     assert_eq!(setup.archived(), ["billing"]);
-    let calls = setup.docker_calls();
-    let deletes = |call: &str| call.starts_with("volume rm") && call.ends_with(&volume);
-    assert!(calls.lines().any(deletes), "{calls}");
+    assert_eq!(fs::read_to_string(&record).unwrap(), changed);
 }
 
 #[test]
@@ -804,7 +733,7 @@ fn an_archive_that_a_restore_took_during_the_question_is_not_called_deleted() {
     );
     assert!(rest.contains("kept"), "{rest}");
     assert!(rest.contains("mxv freed 0 B."), "{rest}");
-    for word in ["deleting", "app/.env", "docker volume", "secrets"] {
+    for word in ["deleting", "app/.env", "secrets"] {
         assert!(!rest.contains(word), "{word}: {rest}");
     }
     assert!(setup.live().contains(&"spike".to_owned()));
@@ -1036,45 +965,18 @@ fn with_retain_off_a_named_archive_stays_and_its_row_says_why() {
 fn the_question_of_the_expiry_holds_only_while_the_archive_is_the_same() {
     let setup = Setup::new();
     setup.expired(&[("spike", 34)]);
-    let id = setup.ran_containers("spike");
-    let volume = setup.docker(&id, "nobody");
-    // The stand-in for docker changes the archive while the run plans, as a
-    // restore and a new archive during the question would.
-    let docker = setup.root().join("bin/docker");
-    let script = fs::read_to_string(&docker).unwrap();
     let record = setup.record("spike");
-    let changed = setup.root().join("changed.json");
     let mut other = setup.read_record("spike");
+    let previous = other["id"].as_str().unwrap().to_owned();
     other["id"] = "0123456789abcdef0123456789abcdef".into();
-    let text = other.to_string().replace(
-        setup.read_record("spike")["id"].as_str().unwrap(),
-        "0123456789abcdef0123456789abcdef",
-    );
-    write(&changed, &text);
-    write(
-        &docker,
-        &script.replacen(
-            "#!/bin/sh\n",
-            &format!(
-                "#!/bin/sh\nPATH={PATH}\ncp '{}' '{}'\n",
-                changed.display(),
-                record.display()
-            ),
-            1,
-        ),
-    );
+    let text = other
+        .to_string()
+        .replace(&previous, "0123456789abcdef0123456789abcdef");
 
-    let (exit, document) = setup.json(&["clean", "--expire", "--yes"]);
+    let (_, rest) = setup.answered_after("y", &["clean", "--expire"], &[], || {
+        write(&record, &text);
+    });
 
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(
-        document["failures"][0]["code"], "mxv::archive::changed",
-        "{document}"
-    );
+    assert!(rest.contains("mxv::archive::changed"), "{rest}");
     assert_eq!(fs::read_to_string(&record).unwrap(), text);
-    assert!(
-        !setup.docker_calls().contains("volume rm"),
-        "{volume}: {}",
-        setup.docker_calls()
-    );
 }

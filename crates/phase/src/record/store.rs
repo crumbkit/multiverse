@@ -25,9 +25,9 @@ mod runs;
 mod tests;
 
 pub(crate) use journal::Journal;
+pub(crate) use runs::RunStore;
 #[cfg(test)]
 pub(crate) use runs::WRITES;
-pub(crate) use runs::{RunStore, Written};
 
 /// Why [`replace_file`] did not finish.
 #[derive(Debug)]

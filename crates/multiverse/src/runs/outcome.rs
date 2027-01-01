@@ -51,27 +51,23 @@ pub enum ProcessState {
         /// or a signal ended the process.
         reason: Option<ExitReason>,
     },
-    /// docker created the container and has not started it, such as when
-    /// `docker compose up` stopped between creating and starting it.
-    Created,
     /// The process has not started since the last `mxv down`, or never.
     Stopped,
     /// phase started the process and it has not passed its readiness check
     /// yet, or its keeper runs and has not started it yet.
     Starting {
-        /// The process id of a process, or `None` for a container or a
-        /// process that its keeper has not started.
+        /// The process id of a process, or `None` for a process that its
+        /// keeper has not started.
         pid: Option<u32>,
     },
     /// phase sent the stop signal and the process has not exited yet.
     Stopping {
-        /// The process id of a process, or `None` for a container.
+        /// The process id of a process.
         pid: Option<u32>,
     },
-    /// docker is restarting the container under its restart policy.
+    /// phase's keeper is restarting the process under its restart policy.
     Restarting,
-    /// phase cannot tell what the unit is doing, such as when docker
-    /// does not answer, and leaves it alone.
+    /// phase cannot tell what the unit is doing and leaves it alone.
     Unknown {
         /// Why phase cannot tell, in a sentence.
         reason: &'static str,
@@ -83,20 +79,18 @@ impl ProcessState {
     /// process whose state phase cannot tell.
     #[must_use]
     pub const fn may_run(self) -> bool {
-        !matches!(self, Self::Stopped | Self::Exited { .. } | Self::Created)
+        !matches!(self, Self::Stopped | Self::Exited { .. })
     }
 }
 
-/// Whether a name of the manifest is a process or a container.
+/// The kind of unit in a manifest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// A process that mxv starts on the host.
     Process,
-    /// A container that mxv runs with docker.
-    Container,
 }
 
-/// The host processes and containers of a workspace that may run, as
+/// The host processes of a workspace that may run, as
 /// [`Runs::footprint`](crate::Runs::footprint) finds them, whose memory a reclaim measures.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -104,8 +98,6 @@ pub struct Footprint {
     /// The process id of each host process, which is also its process
     /// group's id.
     pub pids: Vec<u32>,
-    /// The docker id of each container.
-    pub containers: Vec<String>,
 }
 
 /// One process or container of a workspace and its state.
@@ -134,29 +126,9 @@ pub struct ProcessStatus {
     /// permissions)`, or `None` for a container and for a process that
     /// phase does not run.
     pub sandbox: Option<String>,
-    /// What `up` and `restart` found about the process beside its state,
-    /// such as secret files that `up` rewrote or kept. Every other command
-    /// leaves it empty.
+    /// What `up` and `restart` found about the process beside its state.
+    /// Every other command leaves it empty.
     pub notes: Vec<ProcessNote>,
-}
-
-/// A volume of a container of a workspace's one checkout that holds data
-/// under its name without a prefix, which adding a second checkout would
-/// leave behind, because the container then mounts the volume under its
-/// prefixed name. [`Runs::renamed_volumes`](crate::Runs::renamed_volumes) returns them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct RenamedVolume {
-    /// The volume's name in the checkout's `mxv.toml`, such as `data`.
-    pub volume: String,
-    /// The docker volume that holds the data now.
-    pub old: String,
-    /// The docker volume that phase mounts once the workspace has several
-    /// checkouts.
-    pub new: String,
-    /// The labels, as `name=value`, that the new volume needs, so that a
-    /// volume created with them is the one phase mounts.
-    pub labels: Vec<String>,
 }
 
 /// The outcome of [`Runs::down`](crate::Runs::down).

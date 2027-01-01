@@ -37,23 +37,14 @@ pub(super) fn check_runnable(
             .needs
             .retain(|service| manifest.services.contains_key(service));
     }
-    for container in checked.containers.values_mut() {
-        container.depends_on.retain(|name| !other(name));
-    }
     let manifest = &checked;
     let span = |name: &str| {
         raw.processes
             .keys()
-            .chain(raw.containers.keys())
             .find(|key| key.get_ref() == name)
             .map(Spanned::span)
     };
-    let declared: BTreeSet<&String> = raw
-        .processes
-        .keys()
-        .chain(raw.containers.keys())
-        .map(Spanned::get_ref)
-        .collect();
+    let declared: BTreeSet<&String> = raw.processes.keys().map(Spanned::get_ref).collect();
     for name in declared {
         if crate::phase_plan::app_name(name).is_err() {
             return Err(errors.at(

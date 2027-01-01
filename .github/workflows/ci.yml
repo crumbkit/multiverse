@@ -2,9 +2,9 @@
 # standards (BASE-25, BASE-29), from their templates/ci.yml. The `lane` job
 # calls the standards' shared lane, so a pull request shows its check as
 # `lane / lane`. The `multiverse` job runs the steps that the shared lane does
-# not: the MSRV check (LIB-4), the container tests of phase and mxv, the
-# tests of the host servers that mxv runs from PATH, Rustack among them,
-# and the tests of mxv-phase without its sandbox feature. The map's `lanes` decision
+# not: the MSRV check (LIB-4), the tests of the host servers that mxv runs
+# from PATH, Rustack among them, and the tests of mxv-phase without its
+# sandbox feature. The map's `lanes` decision
 # in rust-standards.toml records every lane. The `uses:` commit is the commit
 # that `standards.commit` names, and the two move together. The step names are
 # the standards' step names, so a failure reads the same in CI and in
@@ -51,9 +51,9 @@ jobs:
       timeout-minutes: 25
 
   # The steps that the shared lane does not run. The tests run again here
-  # with the container test image present, because the shared lane has no
-  # step that pulls it. The job also runs on the daily schedule, because its
-  # skill check judges crumbkit's KIT-SKILL-1 for the compliance report.
+  # with the host servers installed on PATH. The job also runs on the daily
+  # schedule, because its skill check judges crumbkit's KIT-SKILL-1 for the
+  # compliance report.
   multiverse:
     runs-on: ubuntu-24.04
     # A run without a cached Rustack builds it first, which takes several
@@ -85,15 +85,6 @@ jobs:
       # LIB-4: every target builds on the MSRV with every feature.
       - name: msrv
         run: cargo +1.95.0 check --locked --workspace --all-targets --all-features
-      # The container tests of phase and mxv run against this runner's
-      # docker daemon and skip when their image is missing, so the job
-      # pulls it, pinned by digest, and tags it as the tests name it. The
-      # digest is the RepoDigest of busybox:1.37.0 on Docker Hub, as
-      # `docker image inspect` printed it on 2026-11-05.
-      - name: container test image
-        run: |
-          docker pull --quiet busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-          docker tag busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec busybox:1.37.0
       # The host servers that mxv runs from PATH: the PostgreSQL of the
       # runner's image with the pgvector package of its major version, Redis 7.2.17, and Mailpit 1.27.6, mxv's floor,
       # checked against the sha256 of its GitHub release asset. The step
@@ -187,17 +178,8 @@ jobs:
           CRUMBKIT_EVERY_SHELL: "1"
       # mxv-phase without its default sandbox feature runs every app
       # unsandboxed, and its tests check that it never starts one sandboxed.
-      # The step leaves out the engine::container::runner and exec tests
-      # because they start real containers and behave the same with and
-      # without the feature, and the tests step above already runs them. The
-      # other engine::container tests stay, because the feature turns on
-      # serde_json's preserve_order and changes the key order they check. A
-      # test in the left-out modules that reads the feature must change the
-      # filter.
       - name: tests without the sandbox
-        run: >-
-          cargo nextest run --locked -p mxv-phase --no-default-features
-          -E 'not test(/^engine::container::(runner|exec)::/)'
+        run: cargo nextest run --locked -p mxv-phase --no-default-features
       # Every command line in the embedded skills must parse against mxv's
       # command tree (crumbkit's KIT-SKILL-1). The shared lane is a reusable
       # workflow, so the step runs here. install-action offers no
@@ -301,8 +283,7 @@ jobs:
   # crates/phase/src/engine/run/, crates/phase/src/engine/keeper.rs,
   # crates/phase/src/engine/keeper/, crates/phase/Cargo.toml,
   # crates/multiverse/Cargo.toml, Cargo.toml or Cargo.lock. Other pull requests do not wait for it, because macOS
-  # runners queue longer than Linux ones. The container tests skip on this
-  # runner, which has no docker daemon.
+  # runners queue longer than Linux ones.
   #
   # The tests are split into parts by a hash of each test's name, so a test
   # stays in the same part from run to run. Each part runs its own share of

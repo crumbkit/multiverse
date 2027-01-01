@@ -87,10 +87,6 @@ impl Case {
     }
 }
 
-/// A container that the manifest of a case can extend.
-const DB: &str =
-    "ports = [\"pg\"]\n[containers.db]\nimage = \"postgres:16.4\"\nports = { 5432 = \"pg\" }\n";
-
 /// Returns what `mxv` printed on standard output and standard error for
 /// `args`, in text mode and in JSON mode, joined.
 fn said(setup: &Setup, args: &[&str]) -> String {
@@ -210,7 +206,7 @@ fn assert_quiet(cases: &[Case], workspace: Option<&str>) {
 }
 
 #[test]
-fn no_name_of_a_unit_task_secret_port_route_volume_or_key_that_is_not_plain_reaches_needs_up_status_or_show()
+fn no_name_of_a_unit_task_secret_port_route_or_key_that_is_not_plain_reaches_needs_up_status_or_show()
  {
     assert_quiet(
         &[
@@ -225,12 +221,6 @@ fn no_name_of_a_unit_task_secret_port_route_volume_or_key_that_is_not_plain_reac
                 "[processes.\"https://u:FAKEPASS51@h.example.com\"]\nargv = [\"sh\"]\n",
                 "is not a process name",
                 "FAKEPASS51",
-            ),
-            Case::new(
-                "container name",
-                "[containers.\"op://V/I/FAKESECRET52\"]\nimage = \"postgres:16.4\"\n",
-                "is not a container name",
-                "FAKESECRET52",
             ),
             Case::new(
                 "task name",
@@ -283,18 +273,6 @@ fn no_name_of_a_unit_task_secret_port_route_volume_or_key_that_is_not_plain_reac
                 "FAKEROUTE71",
             ),
             Case::new(
-                "volume name",
-                &format!("{DB}volumes = {{ \"op://V/FAKESECRET61\" = \"/data\" }}\n"),
-                "is not a volume name",
-                "FAKESECRET61",
-            ),
-            Case::new(
-                "container port key",
-                "ports = [\"pg\"]\n[containers.db]\nimage = \"postgres:16.4\"\nports = { \"op://V/FAKESECRET62\" = \"pg\" }\n",
-                "is not a container port",
-                "FAKESECRET62",
-            ),
-            Case::new(
                 "env key",
                 &single("[processes.web.env]\n\"op://V/FAKESECRET111\" = \"x\"\n"),
                 "is not an environment variable name",
@@ -327,24 +305,6 @@ fn no_value_that_fails_its_check_reaches_needs_up_status_or_show() {
         |keys: &str| format!("ports = [\"http\"]\n[processes.web]\nargv = [\"sh\"]\n{keys}");
     assert_quiet(
         &[
-            Case::new(
-                "image that is not a reference",
-                "[containers.db]\nimage = \"op://Vault/Item/FAKEIMG3\"\n",
-                "image",
-                "FAKEIMG3",
-            ),
-            Case::new(
-                "image with a password",
-                "[containers.db]\nimage = \"user:FAKEPASS53@registry.example.com/img:latest\"\n",
-                "image",
-                "FAKEPASS53",
-            ),
-            Case::new(
-                "unpinned image",
-                "[containers.db]\nimage = \"ghcr.io/acme/FAKEIMAGE77:latest\"\n",
-                "is not pinned",
-                "FAKEIMAGE77",
-            ),
             Case::new(
                 "depends_on",
                 &process("depends_on = [\"op:FAKESECRET107\"]\n"),
@@ -399,18 +359,6 @@ fn no_value_that_fails_its_check_reaches_needs_up_status_or_show() {
                 &single("[tasks.check]\nargv = [\"sh\"]\ndir = \"/op:/FAKEDIR74\"\n"),
                 "is not a relative path inside the repository",
                 "FAKEDIR74",
-            ),
-            Case::new(
-                "volume mount",
-                &format!("{DB}volumes = {{ data = \"https://u:FAKEPASS60@x\" }}\n"),
-                "mounts at",
-                "FAKEPASS60",
-            ),
-            Case::new(
-                "container owner",
-                &format!("{DB}volumes = {{ data = \"/data\" }}\nowner = \"op:FAKEOWNER75\"\n"),
-                "is not `keep`",
-                "FAKEOWNER75",
             ),
             Case::new(
                 "permissions write path",

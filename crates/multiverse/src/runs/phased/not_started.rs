@@ -12,7 +12,7 @@ use super::rollback::started_from_nothing;
 use super::start_problem::Failed;
 use super::{errored, left};
 use crate::error::Error;
-use crate::manifest::{Manifest, Unit};
+use crate::manifest::Manifest;
 use crate::phase_plan::MAIN;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::record::Workspace;
@@ -89,20 +89,14 @@ impl Runs {
                     };
                     return Ok(Some(self.start_problem(workspace, manifest, failed)?));
                 }
-                AppOutcome::Errored {
-                    code,
-                    message,
-                    cause,
-                    context,
-                    ..
-                } => {
+                AppOutcome::Errored { code, message, .. } => {
                     return Err(if code == "phase::process::unstartable" {
                         Error::ProcessUnstartable {
                             process: unit.to_owned(),
                             source: io::Error::other(message.clone()),
                         }
                     } else {
-                        errored(unit, code, message, *cause, context.as_ref())
+                        errored(code, message)
                     });
                 }
                 AppOutcome::StartUncertain => {
@@ -172,10 +166,9 @@ impl Runs {
             stopped: started_from_nothing(report)
                 .into_iter()
                 .map(|target| target.app.to_string())
-                .filter(|name| match manifest.unit(name) {
+                .filter(|name| match manifest.processes.get(name.as_str()) {
                     // Nothing stops a oneshot that ran to its end.
-                    Some(Unit::Process(process)) => !process.oneshot || may_run(name),
-                    Some(Unit::Container(_)) => true,
+                    Some(process) => !process.oneshot || may_run(name),
                     None => false,
                 })
                 .collect(),

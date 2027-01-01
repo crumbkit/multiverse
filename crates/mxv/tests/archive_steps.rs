@@ -554,10 +554,7 @@ fn work_that_an_archive_cannot_keep_is_finished_first_or_lost_by_name() {
 
     let setup = Setup::new();
     pause_merge(&setup);
-    for (given, kept) in [
-        (&["--dry-run"][..], " --dry-run"),
-        (&["--delete-volumes", "--yes"], " --delete-volumes"),
-    ] {
+    for (given, kept) in [(&["--dry-run"][..], " --dry-run"), (&["--yes"][..], "")] {
         let args = [&["archive", "-w", "triage"][..], given].concat();
         let steps = setup.refused(&args, unkeepable);
         assert_eq!(

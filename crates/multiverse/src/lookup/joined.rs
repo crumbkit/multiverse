@@ -1,7 +1,7 @@
 //! The merged manifest of a workspace with several checkouts: the workspace
 //! manifest and each checkout's own `mxv.toml`, joined into one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::{holder_of, mysql, other_units};
@@ -15,13 +15,10 @@ use crate::service::Service;
 /// declares it, for finding a clash.
 #[derive(Default)]
 struct Declared {
-    /// The processes and containers.
+    /// The processes.
     units: BTreeMap<String, PathBuf>,
     /// The ports.
     ports: BTreeMap<String, PathBuf>,
-    /// The volumes, which phase names after the workspace alone, so two
-    /// files that mount one name would share the volume's data.
-    volumes: BTreeMap<String, PathBuf>,
     /// The services, which keep their names in a merged manifest, with
     /// the first file that declares each.
     services: BTreeMap<String, (Service, PathBuf)>,
@@ -34,41 +31,29 @@ impl Declared {
     /// Adds the names of `manifest`, read from `path`, as `merged` gives
     /// them for the merged manifest, or fails on the first name that
     /// another file declares or that is longer than a
-    /// manifest name may be. Containers of one file may share a volume.
+    /// manifest name may be.
     fn add(
         &mut self,
         manifest: &Manifest,
         merged: &dyn Fn(&str) -> String,
         path: &Path,
     ) -> Result<(), ManifestError> {
-        let units = manifest.processes.keys().chain(manifest.containers.keys());
-        let units = units.map(|unit| merged(unit.as_str()));
+        let units = manifest.processes.keys().map(|unit| merged(unit.as_str()));
         declare(&mut self.units, units, path)?;
         let ports = manifest.ports.iter().map(|port| merged(port));
         declare(&mut self.ports, ports, path)?;
-        let volumes: BTreeSet<&String> = manifest
-            .containers
-            .values()
-            .flat_map(|container| container.volumes.keys())
-            .collect();
-        let volumes = volumes.into_iter().map(|volume| merged(volume));
-        declare(&mut self.volumes, volumes, path)?;
         self.add_hosts(manifest, path)?;
         self.add_services(manifest, path)
     }
 
-    /// Adds the extra host names of the units of `manifest`, read from
+    /// Adds the extra host names of the processes of `manifest`, read from
     /// `path`, or fails on the first name that another file lists.
     fn add_hosts(&mut self, manifest: &Manifest, path: &Path) -> Result<(), ManifestError> {
-        let processes = manifest
+        for host in manifest
             .processes
             .values()
-            .flat_map(|process| &process.hosts);
-        let containers = manifest
-            .containers
-            .values()
-            .flat_map(|container| &container.hosts);
-        for host in processes.chain(containers) {
+            .flat_map(|process| &process.hosts)
+        {
             if let Some(other) = self.hosts.get(host) {
                 return Err(ManifestError {
                     path: path.to_path_buf(),
@@ -196,7 +181,6 @@ fn absorb(into: &mut Manifest, from: Manifest, root: &Path) {
         into.processes.insert(name, process);
     }
     into.declared_by.extend(from.declared_by);
-    into.containers.extend(from.containers);
     into.ports.extend(from.ports);
     into.routes.extend(from.routes);
     // `Declared::add` has checked that a service of one name is declared
@@ -333,7 +317,6 @@ impl Workspace {
 fn emptied(manifest: &Manifest) -> Manifest {
     let mut empty = manifest.clone();
     empty.processes.clear();
-    empty.containers.clear();
     empty.ports.clear();
     empty.routes.clear();
     empty.services.clear();

@@ -16,8 +16,6 @@ pub(crate) struct Given {
     pub(in crate::archive::failure) force: bool,
     /// `--from-origin`.
     pub(in crate::archive::failure) from_origin: bool,
-    /// `--delete-volumes`.
-    pub(in crate::archive::failure) delete_volumes: bool,
     /// `--yes`.
     pub(in crate::archive::failure) yes: bool,
     /// `--dry-run`.
@@ -28,7 +26,7 @@ impl Given {
     /// Returns every flag, with `--dry-run` when `dry_run`.
     #[cfg(test)]
     pub(crate) const fn all(dry_run: bool) -> Self {
-        Self::of_bits(if dry_run { 31 } else { 15 })
+        Self::of_bits(if dry_run { 15 } else { 7 })
     }
 
     /// Returns `mxv` with `words` and these flags.
@@ -44,21 +42,19 @@ impl Given {
         Self {
             force: self.force && verb != "remove",
             from_origin: self.from_origin && verb == "restore",
-            delete_volumes: self.delete_volumes && verb != "restore",
             ..self
         }
     }
 
     /// Returns the flags whose bits are set in `bits`, `--dry-run` the last
-    /// of the five.
+    /// of the four.
     #[cfg(test)]
     pub(crate) const fn of_bits(bits: u8) -> Self {
         Self {
             force: bits & 1 != 0,
             from_origin: bits & 2 != 0,
-            delete_volumes: bits & 4 != 0,
-            yes: bits & 8 != 0,
-            dry_run: bits & 16 != 0,
+            yes: bits & 4 != 0,
+            dry_run: bits & 8 != 0,
         }
     }
 
@@ -72,7 +68,6 @@ impl Given {
         Self {
             force: args.force,
             from_origin: false,
-            delete_volumes: args.delete_volumes,
             yes: args.yes != Yes::default(),
             dry_run,
         }
@@ -84,7 +79,6 @@ impl Given {
         Self {
             force: args.force,
             from_origin: args.from_origin,
-            delete_volumes: false,
             yes: args.yes != Yes::default(),
             dry_run,
         }
@@ -96,17 +90,15 @@ impl Given {
         Self {
             force: false,
             from_origin: false,
-            delete_volumes: args.delete_volumes,
             yes: args.yes != Yes::default(),
             dry_run,
         }
     }
 
     /// Reports whether the refused command itself can lose work: it leaves
-    /// out what an archive or a restore cannot keep, or deletes docker
-    /// volumes. A dry run loses nothing.
+    /// out what an archive or a restore cannot keep. A dry run loses nothing.
     pub(crate) const fn loses(self) -> bool {
-        (self.force || self.from_origin || self.delete_volumes) && !self.dry_run
+        (self.force || self.from_origin) && !self.dry_run
     }
 
     /// Returns these flags for a dry run, which asks nothing.
@@ -146,7 +138,6 @@ impl Given {
         let flags = [
             (self.force, "--force"),
             (self.from_origin, "--from-origin"),
-            (self.delete_volumes, "--delete-volumes"),
             (self.yes, "--yes"),
             (self.dry_run, "--dry-run"),
         ];

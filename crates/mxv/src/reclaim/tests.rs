@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use multiverse::phase::host::TableEntry;
 
 use super::choose;
-use super::idle::{Facts, Verdict, counted, idle, owned, recheck, users, walks};
+use super::idle::{Facts, Verdict, idle, owned, recheck, users, walks};
 use super::row::{MIN_IDLE, Need, parse_idle, parse_need};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -249,12 +249,6 @@ fn a_workspace_named_within_the_idle_age_is_kept_without_walking_its_checkouts()
     let mut used = facts(None, None);
     used.users = vec![(4242, PathBuf::from("/work/triage/app"))];
     assert!(!walks(&used, now, 2 * HOUR));
-}
-
-#[test]
-fn container_memory_counts_towards_the_need_only_where_stopping_returns_it_to_the_host() {
-    assert_eq!(counted(100, 50, true), 150);
-    assert_eq!(counted(100, 50, false), 100);
 }
 
 #[test]

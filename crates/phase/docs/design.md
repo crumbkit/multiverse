@@ -1,13 +1,12 @@
 # phase design
 
-Status: phase is built in part. This document is the record of its design.
-It was drafted on 4 November 2026, and the table at the end still lists each
-decision, and says which are decided and what the draft assumes for the
-rest. phase runs an app from a checkout that has no build step or from an
-image. `up` refuses an app from a release, and a checkout with a build step,
-with `PhaseError::NotRunnable`. The permission grants of [Trust](#trust) are
-built, and `logs` with `since` and the check of a program's publisher are
-not.
+Status: historical design draft from 4 November 2026. The implementation has
+since diverged in several places: Docker Compose / container support was
+removed so phase runs host processes only, `up` refuses a release or a
+checkout with a build step with `PhaseError::NotRunnable`, permission grants
+are built, and `logs` with `since`, the allowlist proxy, and the check of a
+program's publisher are not built. Check `ARCHITECTURE.md` and the source for
+the current behaviour.
 
 ## What phase does
 

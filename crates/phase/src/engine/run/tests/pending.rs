@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::oneshot::provisioning_app;
-use super::{Env, World, container_app, host_app, name, outcome, plan};
+use super::{Env, World, host_app, name, outcome, plan};
 use crate::cancel::Cancel;
 use crate::engine::run::recorded_end::MOST_WAIT;
 use crate::engine::run::{Pending, PendingWhy};
@@ -192,7 +192,7 @@ fn pending_names_only_the_apps_it_is_asked_about_and_none_for_no_name() {
     let plan = plan(vec![
         host_app("db", None, &[]),
         host_app("web", None, &["db"]),
-        container_app("cache"),
+        host_app("cache", None, &[]),
     ]);
 
     assert!(pending(&world, &plan, &[]).is_empty());

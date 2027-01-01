@@ -47,14 +47,12 @@ pub(crate) const SWEEP: Document<Listing<SweepRow>> = Document::new(
 
 impl ArchiveArgs {
     /// Returns the arguments with which `mxv sweep` archives the workspace
-    /// `name` without a question, deleting its docker volumes and stopping
-    /// its units.
+    /// `name` without a question, stopping its units.
     pub(crate) fn unattended(name: &str) -> Self {
         Self {
             name: None,
             workspace: Some(name.to_owned()),
             force: false,
-            delete_volumes: true,
             dry_run: DryRun::default(),
             yes: Yes::default(),
             unattended: true,
@@ -123,7 +121,7 @@ pub(crate) fn sweep(
             output,
             args.yes,
             &format!(
-                "Archive the merged workspaces {}? Each archive deletes the workspace's directory, build output and docker volumes.",
+                "Archive the merged workspaces {}? Each archive deletes the workspace's directory and build output.",
                 merged.join(", ")
             ),
         )?;

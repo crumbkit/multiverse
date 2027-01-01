@@ -21,7 +21,7 @@ const MANIFEST: Document<ManifestFile> = Document::new(
     "mxv",
     "manifest",
     1,
-    "The manifest mxv.toml at a repository's root, which declares the application's ports, routes, processes, containers, services, tasks, secrets, needs and what it provides.",
+    "The manifest mxv.toml at a repository's root, which declares the application's ports, routes, processes, services, tasks, secrets, needs and what it provides.",
 );
 
 /// The files whose schemas mxv serves.

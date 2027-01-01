@@ -105,18 +105,13 @@ fn only_a_command_whose_processes_mxv_stopped_gets_the_line_that_says_so() {
 }
 
 #[test]
-fn a_container_that_is_not_running_fails_with_not_running_and_offers_up() {
+fn a_process_that_is_not_running_fails_with_not_running_and_offers_up() {
     let failure = ended("triage", "db", ExecEnd::NotRunning).unwrap_err();
 
     assert_eq!(failure.code(), PROCESS_NOT_RUNNING);
-    let Recovery::After {
-        repair,
-        then: crumbkit::Then::Run(call),
-    } = failure.recovery()
-    else {
+    let Recovery::Run(call) = failure.recovery() else {
         panic!("{failure:?} offers no call");
     };
-    assert_eq!(repair, crate::caller::CONTAINER_GOES);
     assert_eq!(
         format!("{call:?}"),
         format!(
@@ -364,7 +359,7 @@ fn a_current_directory_that_cannot_be_read_counts_as_outside_the_workspace() {
 
 /// What each case of the test below gives.
 const EXEC_FAILURES: &str = r#"mxv::process::not_running exits 1
-  recovery After { repair: "a container that the command stops or starts loses what it holds outside a named volume", then: Run(Call { target: Command { path: ["up"], args: [Value { id: "workspace", value: "triage" }, Value { id: "processes", value: "web" }] }, slot: None, root: [] }) }
+  recovery Run(Call { target: Command { path: ["up"], args: [Value { id: "workspace", value: "triage" }, Value { id: "processes", value: "web" }] }, slot: None, root: [] })
   field workspace = Text("triage")
   field process = Text("web")
 mxv::exec::unstartable exits 1

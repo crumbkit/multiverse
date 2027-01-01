@@ -1,8 +1,8 @@
-//! The texts of the problems of an app's source and of its container.
+//! The texts of the problems of an app's source.
 
 use std::fmt;
 
-use super::{ContainerProblem, SourceProblem};
+use super::SourceProblem;
 use crate::printable::in_quotes;
 
 impl fmt::Display for SourceProblem {
@@ -29,34 +29,6 @@ impl fmt::Display for SourceProblem {
                     in_quotes(&path.display())
                 )
             }
-        }
-    }
-}
-
-impl fmt::Display for ContainerProblem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::OnHostApp => formatter.write_str("the app runs on the host"),
-            Self::RelativeHostPath(path) => {
-                write!(
-                    formatter,
-                    "the host path {} is relative",
-                    in_quotes(&path.display())
-                )
-            }
-            Self::RelativeContainerPath(path) => {
-                write!(
-                    formatter,
-                    "the container path {} is relative",
-                    in_quotes(&path.display())
-                )
-            }
-            Self::EmptyUser => formatter.write_str("the run-as user is empty"),
-            Self::BadOwner(owner) => write!(
-                formatter,
-                "the volume owner {owner} is not keep or a numeric uid or uid:gid such as 999:999",
-                owner = in_quotes(&owner)
-            ),
         }
     }
 }

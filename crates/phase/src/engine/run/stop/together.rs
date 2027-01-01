@@ -14,7 +14,7 @@
 
 use std::time::Instant;
 
-use super::target::{Stopped, Target, stop_containers};
+use super::target::{Stopped, Target};
 use crate::clock::{POLL_INTERVAL, deadline_in, now, pause};
 use crate::engine::host::{HostStopped, HostStopping};
 use crate::engine::run::Engine;
@@ -22,7 +22,7 @@ use crate::engine::run::order::stops_after;
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::restart::DEFAULT_STOP_GRACE;
-use crate::record::run::{ContainerEntry, ObjectKey};
+use crate::record::run::ObjectKey;
 use crate::record::store::Journal;
 use crate::report::Note;
 
@@ -32,8 +32,6 @@ pub(in crate::engine::run) enum Unit {
     Host(Target),
     /// Forgets the completions of these oneshots of the app.
     Completions(AppName, Vec<ObjectKey>),
-    /// Stops these containers of the app.
-    Containers(AppName, Vec<ContainerEntry>),
 }
 
 impl Unit {
@@ -41,7 +39,7 @@ impl Unit {
     pub(in crate::engine::run) const fn app(&self) -> &AppName {
         match self {
             Self::Host(target) => &target.app,
-            Self::Completions(app, _) | Self::Containers(app, _) => app,
+            Self::Completions(app, _) => app,
         }
     }
 }
@@ -62,7 +60,7 @@ impl StopBy {
         let grace = match (self, unit) {
             (Self::Deadline(deadline), _) => return deadline,
             (Self::OwnGrace, Unit::Host(target)) => target.stop.grace,
-            (Self::OwnGrace, Unit::Completions(..) | Unit::Containers(..)) => DEFAULT_STOP_GRACE,
+            (Self::OwnGrace, Unit::Completions(..)) => DEFAULT_STOP_GRACE,
         };
         deadline_in(grace.saturating_add(engine.settings.kill_wait.saturating_mul(2)))
     }
@@ -168,7 +166,6 @@ impl<'u> Round<'u, '_> {
         let ended = self.ended();
         let units = self.units;
         let mut hosts = Vec::new();
-        let mut containers = None;
         for at in ready {
             match units.get(at) {
                 Some(Unit::Host(target)) => hosts.push((at, target)),
@@ -179,22 +176,13 @@ impl<'u> Round<'u, '_> {
                     });
                     self.end(at, forgotten.map(|()| Stopped::Stopped), Vec::new());
                 }
-                Some(Unit::Containers(app, entries)) if containers.is_none() => {
-                    containers = Some((at, app, entries));
-                }
-                Some(Unit::Containers(..)) | None => {}
+                None => {}
             }
         }
         if !self.halted {
             self.begin(journal, &hosts);
         }
         self.look(journal);
-        if let Some((at, app, entries)) = containers.filter(|_| !self.halted) {
-            let deadline = self.deadline(at);
-            let stopped = stop_containers(self.engine, journal, app, entries, deadline);
-            let how = stopped.map(|all| if all { Stopped::Stopped } else { Stopped::Left });
-            self.set(at, Stage::ended(how, Vec::new()));
-        }
         if self.ended() == ended {
             pause(POLL_INTERVAL);
         }

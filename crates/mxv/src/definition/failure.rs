@@ -56,7 +56,7 @@ pub(crate) enum DefinitionFailure {
         /// that names no hosted repository. It holds no part of the URL.
         refusal: Option<RepoUrlError>,
     },
-    /// A `--unit` names no process or container of mxv.toml.
+    /// A `--unit` names no process of mxv.toml.
     #[failure(
         code = DEFINITION_UNKNOWN_UNIT,
         recovery = definition_call(repo.as_deref()),
@@ -65,7 +65,7 @@ pub(crate) enum DefinitionFailure {
     UnknownUnit {
         /// The unit that `--unit` names.
         unit: String,
-        /// The processes and containers that mxv.toml declares, in name
+        /// The processes that mxv.toml declares, in name
         /// order, or `None` when the checkout has no mxv.toml.
         declared: Option<Vec<String>>,
         /// The `--repo` as given, or `None` when it was not.
@@ -147,7 +147,7 @@ impl fmt::Display for DefinitionFailure {
                 ..
             } => write!(
                 formatter,
-                "the checkout has no mxv.toml, so it declares no process or container named {}",
+                "the checkout has no mxv.toml, so it declares no process named {}",
                 quoted(unit)
             ),
             Self::UnknownUnit {
@@ -156,7 +156,7 @@ impl fmt::Display for DefinitionFailure {
                 ..
             } => write!(
                 formatter,
-                "mxv.toml declares no process or container named {}; it declares {}",
+                "mxv.toml declares no process named {}; it declares {}",
                 quoted(unit),
                 listed(declared)
             ),

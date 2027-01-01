@@ -35,24 +35,17 @@ oneshot = true
 argv = ["npm", "run", "dev"]
 build = ["npm", "run", "build"]
 cwd = "web"
-env = { CACHE_URL = "redis://127.0.0.1:{port.cache}" }
 ports = { PORT = "web" }
 listen = "web"
 ready = { timeout_seconds = 120 }
-depends_on = ["migrate", "cache"]
+depends_on = ["migrate"]
 needs = ["db", "store"]
 hosts = ["local.app.example.com"]
 
 [processes.web.permissions]
 write = ["$STATE", "web/dist"]
 listen = ["web"]
-connect = ["migrate", "cache"]
-
-[containers.cache]
-image = "redis:7.4"
-ports = { 6379 = "cache" }
-volumes = { data = "/data" }
-owner = "999:999"
+connect = ["migrate"]
 
 [service.db]
 kind = "postgres"

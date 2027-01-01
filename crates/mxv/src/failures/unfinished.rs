@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
+use crumbkit::{Code, Failure, Field, Recovery};
 use multiverse::health::same_workspace;
 use multiverse::{
     Archive, ArchiveRecords, ArchiveState, Archives, Error, Leftovers, RemovalStep,
@@ -28,7 +28,7 @@ pub(crate) const REMOVE_UNFINISHED: Code = Code::from_spelling("mxv::remove::unf
 /// An archive of the workspace's name that stopped partway, so that
 /// `mxv repair --orphans` leaves out something that the removal left. It
 /// leaves out the run files of a name whose archive has not finished, and
-/// the volumes and the service data of an id that any archive record holds,
+/// the service data of an id that any archive record holds,
 /// one that a repair moved aside included.
 #[derive(Clone, Copy, Debug)]
 struct StoppedArchive {
@@ -67,9 +67,6 @@ enum HoldingArchive {
     /// id, as a restore that stopped before it deleted the archive leaves
     /// it. `mxv remove --archived` deletes it.
     Finished {
-        /// Whether the archive's record says that containers had run.
-        /// `mxv remove --archived` keeps the docker volumes otherwise.
-        containers_ran: bool,
         /// Whether something at the path of the workspace's directory, such
         /// as a file of the person's, keeps a restore from it.
         in_the_way: bool,
@@ -91,9 +88,8 @@ impl HoldingArchive {
             return StoppedArchive::holding(archive, archives, workspace, left).map(Self::Stopped);
         }
         let same_id = workspace.id.is_some() && workspace.id == archive.workspace_id;
-        let by_id = !left.phase.is_empty() || !left.volumes.is_empty() || left.services.is_some();
+        let by_id = !left.phase.is_empty() || left.services.is_some();
         (same_id && by_id).then_some(Self::Finished {
-            containers_ran: archive.containers_ran,
             in_the_way: !path_is_free(archive).unwrap_or(false),
         })
     }
@@ -174,7 +170,6 @@ impl RemoveUnfinished {
     const fn target(&self) -> &'static str {
         match self.step {
             RemovalStep::RunFiles => "run files",
-            RemovalStep::Volumes => "docker volumes",
             RemovalStep::ServiceData => "service data",
         }
     }
@@ -185,9 +180,6 @@ impl RemoveUnfinished {
         let mut words = Vec::new();
         if self.left.run_files.is_some() {
             words.push("run files".to_owned());
-        }
-        if !self.left.volumes.is_empty() {
-            words.push("docker volumes".to_owned());
         }
         if let Some(dir) = &self.left.services {
             let data = multiverse::ServiceData::at(dir.clone());
@@ -212,17 +204,10 @@ const KEEPS_ASIDE: &str =
 
 /// Returns the sentence that says what `repair`, the sentence's subject and
 /// a run of `mxv repair --orphans`, lists and deletes, with `except` after
-/// it. Without `--delete-volumes`, so when `volumes` is false, that run
-/// neither lists nor deletes the docker volumes that hold the data of a
-/// workspace.
-fn sweeps(repair: &str, volumes: bool, except: &str) -> String {
-    let lists = if volumes {
-        "lists everything"
-    } else {
-        "keeps docker data volumes, lists everything else"
-    };
+/// it.
+fn sweeps(repair: &str, except: &str) -> String {
     format!(
-        "{repair} {lists} that no record names, including what other removed workspaces left, and deletes it after you confirm{except}; with `--dry-run` it only lists"
+        "{repair} lists everything that no record names, including what other removed workspaces left, and deletes it after you confirm{except}; with `--dry-run` it only lists"
     )
 }
 
@@ -264,7 +249,7 @@ impl fmt::Display for RemoveUnfinished {
             None => write!(
                 formatter,
                 " Its {list} {remain} until a repair deletes {them}. {}",
-                sweeps("That repair", !self.left.volumes.is_empty(), KEEPS_ASIDE)
+                sweeps("That repair", KEEPS_ASIDE)
             ),
         }
     }
@@ -294,7 +279,6 @@ impl Failure for RemoveUnfinished {
         vec![
             Field::new("name", &self.name),
             Field::new("run_files", self.left.run_files.as_deref().map(shown)),
-            Field::new("volumes", FieldValue::list(&self.left.volumes)),
             Field::new("services", self.left.services.as_deref().map(shown)),
         ]
     }

@@ -209,7 +209,7 @@ impl Op<'_, '_> {
 pub(crate) fn process_dir(app: &AppPlan, process: &ProcessPlan) -> PathBuf {
     let base = match &app.source {
         Source::Checkout { dir, .. } => dir.clone(),
-        Source::Release { .. } | Source::Image { .. } => PathBuf::from("/"),
+        Source::Release { .. } => PathBuf::from("/"),
     };
     process
         .cwd

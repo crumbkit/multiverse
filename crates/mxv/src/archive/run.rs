@@ -6,7 +6,7 @@ use multiverse::{
     Lifecycle, MergeTips, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces,
 };
 
-use super::asking::{finish_question, must_ask, question};
+use super::asking::{must_ask, question};
 use super::earlier::warn_if_moved;
 use super::failure::{Asked, Given};
 use super::options::{options, with_yes};
@@ -108,7 +108,7 @@ pub(crate) fn archive_while_merged(
         }
         ArchivePlanned::Refused(refusal) => return Err(refused.refused(refusal)),
         ArchivePlanned::Finish(archive) => {
-            return finish_stopped(output, &refused, args, &lifecycle, &archive, served).map(ended);
+            return finish_stopped(&refused, &lifecycle, &archive, served).map(ended);
         }
     };
     let workspace = plan.removal.workspace.clone();
@@ -117,9 +117,8 @@ pub(crate) fn archive_while_merged(
         refuse_outsider(&workspace, given)?;
     }
     let cd = cd_target(environment, &workspace.path);
-    let volumes = volumes(environment, &workspace, args)?;
-    if must_ask(&plan, &running, &volumes) {
-        args.confirm(output, &question(&plan, &running, &volumes))?;
+    if must_ask(&plan, &running) {
+        args.confirm(output, &question(&plan, &running))?;
     }
     let uncommitted = plan.uncommitted.clone();
     let mut warnings = plan.warnings.clone();
@@ -132,9 +131,9 @@ pub(crate) fn archive_while_merged(
     } else {
         running
     };
-    let mut asked = VolumesAsked::new(volumes).with_units(running.clone());
+    let mut asked = VolumesAsked::new().with_units(running.clone());
     if !args.answered() {
-        asked = asked.as_planned(args.delete_volumes);
+        asked = asked.as_planned();
     }
     if let Some(tips) = tips {
         asked = asked.while_merged(tips.clone());
@@ -196,7 +195,6 @@ pub(crate) fn archive_while_merged(
         stopped: running,
         disposable: DisposableRow::of(&done.disposable),
         late: done.late,
-        volumes: done.finished.finish.volumes,
         warnings,
         cd,
         earlier: done.earlier.map(|name| name.to_string()),
@@ -210,8 +208,8 @@ pub(crate) fn archive_while_merged(
 }
 
 /// Returns the failure of an archive of the workspace `name` that changed
-/// after the plan: a unit started, docker gained a volume, or the archive
-/// would delete, lose or warn of something, which the caller did not see.
+/// after the plan: a unit started, or the archive would delete, lose or warn
+/// of something, which the caller did not see.
 fn changed(name: &WorkspaceName, given: Given) -> ArchiveFailure {
     ArchiveFailure::WorkspaceChanged {
         given,
@@ -220,30 +218,14 @@ fn changed(name: &WorkspaceName, given: Given) -> ArchiveFailure {
 }
 
 /// Finishes the archive `archive`, whose workspace an earlier run removed.
-/// With `--delete-volumes` and docker volumes of the archive, it asks first
-/// and names the volumes, and otherwise it asks nothing, because it deletes
-/// nothing that a person made.
 fn finish_stopped(
-    output: &mut Run,
     asked: &Asked<'_>,
-    args: &ArchiveArgs,
     lifecycle: &Lifecycle<'_, Git>,
     archive: &Archive,
     served: &mut crate::proxy::Served,
 ) -> Result<Prose<ArchiveResult>, crumbkit::Error> {
     let environment = asked.environment();
-    let volumes = stale_volumes(environment, archive, args.delete_volumes)?;
-    if !volumes.is_empty() {
-        args.confirm(output, &finish_question(&archive.name, &volumes))?;
-    }
-    let mut allowed = VolumesAsked::new(volumes);
-    if !args.answered() {
-        allowed = allowed.as_planned(args.delete_volumes);
-    }
-    match lifecycle
-        .finish(archive, &allowed)
-        .map_err(MxvFailure::from)?
-    {
+    match lifecycle.finish(archive).map_err(MxvFailure::from)? {
         Finished::Done(done) => finished(environment, &archive.name, *done, served),
         Finished::Unchanged(archive) => archived_already(environment, &archive, served),
         Finished::Changed => Err(changed(&archive.name, asked.given()).into()),
@@ -262,7 +244,6 @@ fn finished(
     let FinishDone { archive, finish } = done;
     let result = Done {
         cd: cd_target(environment, &archive.path),
-        volumes: finish.volumes,
         warnings: processes::held_sentences(name, finish.held),
         ..Done::default()
     };
@@ -322,9 +303,8 @@ fn dry_run(
                 cd: cd_target(environment, &archive.path),
                 ..Done::default()
             };
-            let volumes = stale_volumes(environment, &archive, args.delete_volumes)?;
             let mut result = result_of(&archive, &[], done, true);
-            result.would_ask = Some(!args.answered() && !volumes.is_empty());
+            result.would_ask = Some(false);
             return Ok(Prose::new(result));
         }
     };
@@ -334,42 +314,11 @@ fn dry_run(
         refuse_outsider(workspace, asked.given())?;
     }
     let cd = cd_target(environment, &workspace.path);
-    let volumes = volumes(environment, workspace, args)?;
-    let asks = !args.answered() && must_ask(&plan, &running, &volumes);
+    let asks = !args.answered() && must_ask(&plan, &running);
     let mut result = dry_result(&plan, running, cd);
     result.would_ask = Some(asks);
     if args.yes == Yes::default() {
         result.with_yes = with_yes(workspaces, records, asked, &plan)?;
     }
     Ok(Prose::new(result))
-}
-
-/// Returns the names of the docker volumes of `workspace` that an archive
-/// with `args` deletes.
-fn volumes(
-    environment: &Environment,
-    workspace: &Workspace,
-    args: &ArchiveArgs,
-) -> Result<Vec<String>, crumbkit::Error> {
-    if !args.delete_volumes {
-        return Ok(Vec::new());
-    }
-    Ok(processes::volumes(environment, workspace)?.names())
-}
-
-/// Returns the names of the docker volumes of an archive that an earlier
-/// run stopped before it deleted them, when the person asks again.
-fn stale_volumes(
-    environment: &Environment,
-    archive: &Archive,
-    delete: bool,
-) -> Result<Vec<String>, crumbkit::Error> {
-    match (&archive.workspace_id, delete && archive.containers_ran) {
-        (Some(id), true) => Ok(environment
-            .runs()?
-            .archived_volumes(id)
-            .map_err(MxvFailure::from)?
-            .names()),
-        _ => Ok(Vec::new()),
-    }
 }

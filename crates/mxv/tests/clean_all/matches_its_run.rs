@@ -228,7 +228,7 @@ fn the_question_names_a_workspace_that_the_archive_pass_archives_only_in_the_arc
         [
             "Delete the disposable directories of 1 workspace?".to_owned(),
             format!(
-                "Archive fix-login (its branch merged into main; volumes are deleted, as mxv sweep does)? `mxv restore NAME` brings each one back. {FALLBACK}"
+                "Archive fix-login (its branch merged into main)? `mxv restore NAME` brings each one back. {FALLBACK}"
             ),
         ],
         "{question}"

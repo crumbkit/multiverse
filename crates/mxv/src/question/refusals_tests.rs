@@ -211,8 +211,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned(), mise_task = None, now = false }
             PermissionsNotGranted { workspace: WorkspaceName, asking = vec![Asking { name: unusual(), paths: vec![unusual()], workspace: false }, Asking { name: unusual(), paths: Vec::new(), workspace: true }], lacking = Box::new(Lacking { lines: vec![told()], asks: vec![told()], secrets: vec![told()] }), declined = false, units = vec![checked::<AppName>()], restart = false, now = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
-            Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { error, workspace }
-            ; VolumeRenamed { workspace, volumes, given } ; Secret { workspace, failure }
+            ; Manifest { error, workspace } ; Secret { workspace, failure }
         }
         ArchiveFailure {
             NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(unusual()) }
@@ -223,7 +222,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             PinsGone { name: WorkspaceName, lost = vec![unusual()], given = none() } WorkspaceRemoved { name: WorkspaceName }
             RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
             RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, largest = Some(unusual()), given = none() }
-            VolumesInUse { name: WorkspaceName, workspace: WorkspaceName, given = none() } Changed { name: WorkspaceName, given = none() }
+            Changed { name: WorkspaceName, given = none() }
             ExpiryChanged { name: WorkspaceName }
             WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
             RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }

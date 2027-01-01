@@ -1,4 +1,27 @@
 {
   "unreleased": ["mxv/show/v2"],
-  "breaks": []
+  "breaks": [
+    {
+      "date": "2027-01-01",
+      "documents": [
+        "mxv/manifest/v1"
+      ],
+      "reason": "Removed Docker Compose container support ([containers.*]); stale [containers] tables are now explicitly refused instead of accepted.",
+      "changes": [
+        {
+          "op": "remove",
+          "path": "/properties/containers/additionalProperties"
+        },
+        {
+          "op": "add",
+          "path": "/properties/containers/not",
+          "value": {}
+        },
+        {
+          "op": "remove",
+          "path": "/properties/containers/type"
+        }
+      ]
+    }
+  ]
 }

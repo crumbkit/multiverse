@@ -128,7 +128,7 @@
           "type": "string"
         },
         "unit": {
-          "description": "The process or container that listens on the route's port, or null\nwhen no unit does.",
+          "description": "The process that listens on the route's port, or null\nwhen no unit does.",
           "type": [
             "string",
             "null"

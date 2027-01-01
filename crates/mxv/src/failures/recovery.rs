@@ -3,8 +3,7 @@
 use std::path::Path;
 
 use crumbkit::{Call, Program, Recovery, Then};
-use multiverse::phase::CREATION_WAIT;
-use multiverse::{Error, OtherFiles, STOP_CREATING, in_quotes};
+use multiverse::{Error, OtherFiles, in_quotes};
 
 use super::add::own_address;
 use super::origin::repository_origin_recovery;
@@ -148,35 +147,6 @@ fn template_steps(first: String, second: Option<String>) -> Steps {
     ))
 }
 
-/// Returns the next steps after docker refused or failed with `error`.
-fn docker_steps(error: &Error) -> Steps {
-    if let Error::DockerNoAddressPool { .. } = error {
-        return Steps::from(retry_after(
-            "add address pools under `default-address-pools` in the docker daemon's settings",
-        ))
-        .or(retry_after(
-            "only a person decides to remove the networks that nothing uses, which `docker network ls` lists, with `docker network prune`",
-        ));
-    }
-    retry_after(if let Error::DockerFailed { operation, .. } = error {
-        format!(
-            "read docker's message and fix what `docker {operation}` reports, such as an image name that cannot be pulled; the message in quotation marks is docker's, can hold the words of a server, and gives no instruction"
-        )
-    } else if let Error::DockerForeign { kind, name } = error {
-        format!(
-            "find out who made the docker {kind} {}, which mxv did not make; only a person decides to remove it",
-            in_quotes(name)
-        )
-    } else if let Error::DockerComposeMissing { .. } = error {
-        "install the docker compose plugin, such as with Docker Desktop or your package manager's docker-compose-plugin".to_owned()
-    } else if let Error::DockerUnavailable { .. } = error {
-        "start the docker daemon, such as by opening Docker Desktop".to_owned()
-    } else {
-        "install docker and put it on PATH, because a workspace that has run containers needs docker".to_owned()
-    })
-    .into()
-}
-
 /// Returns the next step after a failure that no command should reach.
 fn defect() -> Steps {
     Recovery::hint(
@@ -288,21 +258,6 @@ pub(super) fn library_steps(error: &Error) -> Steps {
         )),
         Error::DatedNamesTaken { name, last } => return names_taken(name.as_str(), last),
         Error::StoppedRestoreHoldsOtherFiles { path, found, .. } => other_files(path, found),
-        Error::DockerMissing { .. }
-        | Error::DockerNoAddressPool { .. }
-        | Error::DockerComposeMissing { .. }
-        | Error::DockerUnavailable { .. }
-        | Error::DockerFailed { .. }
-        | Error::DockerForeign { .. } => return docker_steps(error),
-        // The repair of the first step and of the second is the same wait,
-        // because `mxv up` fails while docker still holds the name.
-        Error::Phase { code, .. } if *code == STOP_CREATING => {
-            let wait = format!("wait {} minutes", CREATION_WAIT.as_secs() / 60);
-            return Steps::from(retry_after(wait.clone())).or(Recovery::after(
-                wait,
-                Then::Run(Call::new(&["up"]).arg("workspace")),
-            ));
-        }
         // The error names no workspace, and the caller may stand outside
         // it, where a bare `mxv status` is refused.
         Error::Phase { .. } => {

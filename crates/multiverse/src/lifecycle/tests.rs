@@ -331,8 +331,7 @@ fn remove_holds_the_lock_at_every_step() {
     let steps = seen.borrow().clone();
     assert_eq!(
         steps,
-        ["stopped", "removed", "forgotten", "volumes", "services"]
-            .map(|step| (step.to_owned(), true))
+        ["stopped", "removed", "forgotten", "services"].map(|step| (step.to_owned(), true))
     );
     assert!(
         setup.runs.lock(&name()).is_ok(),
@@ -395,8 +394,7 @@ fn a_removal_stopped_after_each_step_is_finished_by_remove_or_by_repair_orphans(
 fn a_removal_that_fails_after_the_record_is_deleted_is_unfinished_and_names_what_remains() {
     for (stop, step) in [
         ("removed", RemovalStep::RunFiles),
-        ("forgotten", RemovalStep::Volumes),
-        ("volumes", RemovalStep::ServiceData),
+        ("forgotten", RemovalStep::ServiceData),
     ] {
         let setup = fresh();
         let workspace = setup.create();
@@ -425,7 +423,6 @@ fn a_removal_that_fails_after_the_record_is_deleted_is_unfinished_and_names_what
             Leftovers {
                 run_files,
                 phase: Vec::new(),
-                volumes: Vec::new(),
                 services: Some(services.clone()),
             },
             "{stop}"
@@ -437,22 +434,6 @@ fn a_removal_that_fails_after_the_record_is_deleted_is_unfinished_and_names_what
             setup.runs.lock(&name()).is_ok(),
             "{stop}: the lock is free afterwards"
         );
-    }
-}
-
-#[test]
-fn what_remains_names_the_docker_volumes_until_their_step_has_passed() {
-    let setup = fresh();
-    let workspace = setup.create();
-    let volumes = vec!["mxv-7f3c-db".to_owned()];
-
-    for (step, expected) in [
-        (RemovalStep::RunFiles, volumes.clone()),
-        (RemovalStep::Volumes, volumes.clone()),
-        (RemovalStep::ServiceData, Vec::new()),
-    ] {
-        let left = Leftovers::after(&setup.runs, step, &workspace, volumes.clone());
-        assert_eq!(left.volumes, expected, "{step:?}");
     }
 }
 
@@ -552,7 +533,7 @@ fn a_removal_stopped_before_its_service_data_leaves_it_for_repair_orphans() {
     let setup = fresh();
     let workspace = setup.create();
     let services = setup.plant_service_data(&workspace);
-    stop_at("volumes");
+    stop_at("forgotten");
 
     let first = setup
         .lifecycle()
@@ -564,7 +545,7 @@ fn a_removal_stopped_before_its_service_data_leaves_it_for_repair_orphans() {
     HOOK.with(|hook| *hook.borrow_mut() = None);
     let found = setup
         .workspaces
-        .orphans(&setup.archives, &setup.runs, false)
+        .orphans(&setup.archives, &setup.runs)
         .unwrap();
     let orphan = found
         .iter()
@@ -574,10 +555,7 @@ fn a_removal_stopped_before_its_service_data_leaves_it_for_repair_orphans() {
         .workspaces
         .sweep_orphan(&setup.archives, &setup.runs, orphan)
         .unwrap();
-    assert!(
-        matches!(swept, crate::health::Swept::Deleted { .. }),
-        "{swept:?}"
-    );
+    assert!(matches!(swept, crate::health::Swept::Deleted), "{swept:?}");
     assert!(!services.exists());
 }
 
@@ -657,7 +635,7 @@ fn a_forced_removal_does_not_ask_the_in_use_check() {
         .with_in_use(|_| Ok(Some("a shell works in it".to_owned())));
 
     let outcome = lifecycle
-        .remove(setup.removal(), &RemoveAsked::new(true, Vec::new()))
+        .remove(setup.removal(), &RemoveAsked::new(true))
         .unwrap();
 
     assert!(matches!(outcome, Removed::Done(_)), "{outcome:?}");
@@ -774,7 +752,7 @@ fn an_archive_deletion_stopped_after_each_step_finishes_when_it_runs_again() {
     let setup = fresh();
     setup.create();
     let archive = setup.archive();
-    stop_at("volumes");
+    stop_at("services");
     let first = setup
         .lifecycle()
         .delete_archive(&archive, &VolumesAsked::default());
@@ -814,7 +792,7 @@ fn deleting_an_archive_holds_the_lock_at_every_step() {
     assert!(matches!(outcome, ArchiveDeleted::Done(_)), "{outcome:?}");
     assert_eq!(
         *seen.borrow(),
-        [("volumes".to_owned(), true), ("unpinned".to_owned(), true)]
+        [("services".to_owned(), true), ("unpinned".to_owned(), true)]
     );
     assert!(setup.runs.lock(&name()).is_ok());
 }
@@ -1152,34 +1130,30 @@ fn an_archive_holds_the_lock_from_its_second_plan_to_its_last_write() {
 
 #[test]
 fn a_finish_stopped_after_each_step_finishes_when_it_runs_again() {
-    for step in ["forgotten", "volumes"] {
-        let setup = fresh();
-        setup.create();
-        let plan = setup.archive_plan();
-        let retired = setup.stopped_archive(plan, "removed");
-        setup.leave_run_file();
-        stop_at(step);
+    let step = "forgotten";
+    let setup = fresh();
+    setup.create();
+    let plan = setup.archive_plan();
+    let retired = setup.stopped_archive(plan, "removed");
+    setup.leave_run_file();
+    stop_at(step);
 
-        let first = setup.lifecycle().finish(&retired, &VolumesAsked::default());
+    let first = setup.lifecycle().finish(&retired);
 
-        assert!(
-            matches!(first, Err(Error::Unwritable { .. })),
-            "{step}: {first:?}"
-        );
-        assert_eq!(setup.archive_record().unwrap().state, ArchiveState::Retired);
-        HOOK.with(|hook| *hook.borrow_mut() = None);
+    assert!(
+        matches!(first, Err(Error::Unwritable { .. })),
+        "{step}: {first:?}"
+    );
+    assert_eq!(setup.archive_record().unwrap().state, ArchiveState::Retired);
+    HOOK.with(|hook| *hook.borrow_mut() = None);
 
-        let second = setup
-            .lifecycle()
-            .finish(&retired, &VolumesAsked::default())
-            .unwrap();
+    let second = setup.lifecycle().finish(&retired).unwrap();
 
-        assert!(matches!(second, Finished::Done(_)), "{step}: {second:?}");
-        assert_eq!(
-            setup.archive_record().unwrap().state,
-            ArchiveState::Archived
-        );
-    }
+    assert!(matches!(second, Finished::Done(_)), "{step}: {second:?}");
+    assert_eq!(
+        setup.archive_record().unwrap().state,
+        ArchiveState::Archived
+    );
 }
 
 #[test]
@@ -1188,16 +1162,10 @@ fn a_finish_of_an_archive_that_is_already_finished_has_nothing_to_do() {
     setup.create();
     let plan = setup.archive_plan();
     let retired = setup.stopped_archive(plan, "removed");
-    let first = setup
-        .lifecycle()
-        .finish(&retired, &VolumesAsked::default())
-        .unwrap();
+    let first = setup.lifecycle().finish(&retired).unwrap();
     assert!(matches!(first, Finished::Done(_)), "{first:?}");
 
-    let second = setup
-        .lifecycle()
-        .finish(&retired, &VolumesAsked::default())
-        .unwrap();
+    let second = setup.lifecycle().finish(&retired).unwrap();
 
     assert!(matches!(second, Finished::Unchanged(_)), "{second:?}");
 }
@@ -1210,7 +1178,7 @@ fn a_finish_fails_busy_while_another_command_holds_the_lock_and_changes_nothing(
     let retired = setup.stopped_archive(plan, "removed");
     let held = setup.runs.lock(&name()).unwrap();
 
-    let outcome = setup.lifecycle().finish(&retired, &VolumesAsked::default());
+    let outcome = setup.lifecycle().finish(&retired);
 
     assert!(matches!(outcome, Err(Error::Busy { .. })), "{outcome:?}");
     assert_eq!(setup.archive_record().unwrap().state, ArchiveState::Retired);
@@ -1226,10 +1194,7 @@ fn a_finish_of_another_archive_than_the_one_confirmed_changes_nothing() {
     let mut other = retired.clone();
     other.id = crate::archive::ArchiveId::mint().unwrap();
 
-    let outcome = setup
-        .lifecycle()
-        .finish(&other, &VolumesAsked::default())
-        .unwrap();
+    let outcome = setup.lifecycle().finish(&other).unwrap();
 
     assert!(matches!(outcome, Finished::Changed), "{outcome:?}");
     assert_eq!(setup.archive_record().unwrap().state, ArchiveState::Retired);
@@ -1599,9 +1564,7 @@ fn a_held_finish_refuses_the_lock_of_another_name_and_changes_nothing() {
     let other: WorkspaceName = "other".parse().unwrap();
     let lock = setup.runs.lock(&other).unwrap();
 
-    let refused = setup
-        .lifecycle()
-        .finish_held(&lock, &mut archive, &VolumesAsked::default());
+    let refused = setup.lifecycle().finish_held(&lock, &mut archive);
 
     assert!(
         matches!(&refused, Err(Error::WrongLock { locked, acted_on }) if *locked == other && *acted_on == name()),

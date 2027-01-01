@@ -208,39 +208,6 @@ impl Op<'_, '_> {
                 host: host.clone(),
             });
         }
-        for name in &apps {
-            let containers: Vec<_> = record
-                .containers
-                .iter()
-                .filter(|entry| {
-                    &entry.app == name && entry.id.is_some() && entry.state != EntryState::Stopped
-                })
-                .cloned()
-                .collect();
-            if containers.is_empty() {
-                continue;
-            }
-            let started = self
-                .engine
-                .containers
-                .started_at(&self.workspace, name, &containers)
-                .ok()?;
-            for (process, started_at) in started {
-                let Some(id) = containers
-                    .iter()
-                    .find(|entry| entry.process == process)
-                    .and_then(|entry| entry.id.clone())
-                else {
-                    continue;
-                };
-                runs.push(DependencyRun::Container {
-                    app: name.clone(),
-                    process,
-                    id,
-                    started_at,
-                });
-            }
-        }
         runs.sort_by(|a, b| a.key().cmp(&b.key()));
         Some(runs)
     }

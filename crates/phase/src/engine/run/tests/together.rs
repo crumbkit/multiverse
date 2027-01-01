@@ -7,9 +7,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use super::{
-    Env, World, container_app, deadlines, host_app, name, notes, outcome, plan, soon, state_of,
-};
+use super::{Env, World, deadlines, host_app, name, notes, outcome, plan, soon, state_of};
 use crate::cancel::Cancel;
 use crate::clock::skip;
 use crate::engine::wait_notice::{Notices, WaitNotice};
@@ -290,49 +288,6 @@ fn a_replaced_app_that_is_ready_after_a_later_launch_is_the_one_that_a_later_err
     assert_eq!(world.host.stops(), ["a/server", "b/server"]);
     assert!(runs(&world, "a"));
     assert!(!runs(&world, "b"));
-}
-
-#[test]
-fn a_host_app_launches_before_a_container_app_that_could_start_too() {
-    let world = World::new();
-    let plan = plan(vec![container_app("db"), host_app("web", None, &[])]);
-    super::events();
-
-    up(&world, &plan);
-
-    assert_eq!(
-        super::events(),
-        ["host start web/server", "container start db/server"]
-    );
-}
-
-#[test]
-fn a_container_start_that_outlasts_the_ready_timeout_of_a_waiting_app_does_not_fail_that_app() {
-    let world = World::new();
-    world.containers.start_takes.set(PATIENT * 10);
-    // `a` can become ready only after the container has started.
-    world.host.launch_writes("web/server", "a/server", "ready");
-    let plan = plan(vec![
-        logging("a", &[]),
-        container_app("db"),
-        host_app("web", None, &["db"]),
-    ]);
-    let late = soon() + PATIENT * 100;
-
-    let report = world
-        .engine()
-        .up(
-            &plan,
-            &Selection::All,
-            &Env::default(),
-            UpDeadlines::new(late, late),
-            &Cancel::new(),
-        )
-        .unwrap();
-
-    for app in ["a", "db", "web"] {
-        assert_eq!(outcome(&report, app), &AppOutcome::Started, "{report:?}");
-    }
 }
 
 /// Returns the notice of a wait longer than `after`. It notes the wait as an

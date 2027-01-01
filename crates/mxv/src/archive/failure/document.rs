@@ -9,10 +9,9 @@ use super::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
-    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
-    ArchiveFailure, RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
-    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED,
-    RESTORE_UNFINISHED, steps,
+    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, ArchiveFailure,
+    RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING,
+    RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED, steps,
 };
 use crate::failures::{REPOSITORY_NOT_FOUND, shown};
 
@@ -32,7 +31,6 @@ impl ArchiveFailure {
         ARCHIVE_WORKSPACE_REMOVED,
         ARCHIVE_RENAME_UNFINISHED,
         ARCHIVE_RECORD_TOO_LARGE,
-        ARCHIVE_VOLUMES_IN_USE,
         ARCHIVE_CHANGED,
         RESTORE_NOT_FOUND,
         RESTORE_UNFINISHED,
@@ -61,7 +59,6 @@ impl Failure for ArchiveFailure {
             Self::WorkspaceRemoved { .. } => ARCHIVE_WORKSPACE_REMOVED,
             Self::RenameUnfinished { .. } => ARCHIVE_RENAME_UNFINISHED,
             Self::RecordTooLarge { .. } => ARCHIVE_RECORD_TOO_LARGE,
-            Self::VolumesInUse { .. } => ARCHIVE_VOLUMES_IN_USE,
             Self::Changed { .. } | Self::ExpiryChanged { .. } | Self::WorkspaceChanged { .. } => {
                 ARCHIVE_CHANGED
             }
@@ -164,11 +161,6 @@ impl Failure for ArchiveFailure {
                 fields.extend(largest.iter().map(|largest| Field::new("largest", largest)));
                 fields
             }
-            Self::VolumesInUse {
-                name: of,
-                workspace,
-                ..
-            } => vec![name(of), Field::new("workspace", workspace)],
             Self::RestoreNameTaken { name: of, path, .. }
             | Self::RootFileChanged { name: of, path, .. } => {
                 vec![name(of), Field::new("path", path)]

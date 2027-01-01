@@ -2,7 +2,6 @@
 //! inside the sandbox.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,7 +11,7 @@ use super::DEFAULT_READY_TIMEOUT;
 use super::probe::Probe;
 use super::process_file::ProcessFile;
 use super::restart::{Restart, Stop};
-use crate::name::{PortName, ProcessName, VolumeName};
+use crate::name::{PortName, ProcessName};
 
 /// Whether a process keeps running or runs to completion.
 ///
@@ -59,12 +58,10 @@ pub struct ProcessPlan {
     pub name: ProcessName,
     /// Whether the process keeps running or runs to completion.
     pub kind: ProcessKind,
-    /// The command, as separate values that no shell reads. For a host
-    /// process it is the program and its arguments, such as `npm run dev`,
-    /// and `{program}` stands for the app's program, which a release or a
-    /// checkout with a build supplies. It is not empty. For a container
-    /// process it replaces the image's command, and an empty command keeps
-    /// the image's.
+    /// The command, as separate values that no shell reads: the program and
+    /// its arguments, such as `npm run dev`, where `{program}` stands for
+    /// the app's program, which a release or a checkout with a build
+    /// supplies. It is not empty.
     pub run: Vec<String>,
     /// The processes of the same app that must be ready, or for a oneshot
     /// must have completed, before this one starts.
@@ -85,15 +82,12 @@ pub struct ProcessPlan {
     /// [`EnvironmentSource`](crate::EnvironmentSource) resolves such a
     /// variable to absent, by leaving it out of
     /// [`AppliedEnvironment::names`](crate::AppliedEnvironment::names), a
-    /// host process starts with the variable unset, and a container
-    /// process's service leaves the variable out, so the container does
-    /// not receive an empty string. An optional secret that is absent gets
-    /// no file, and phase's wrapper does not wait for one. A variable that
-    /// this set does not name is required, and the source fails for it
-    /// with an [`EnvironmentError`](crate::EnvironmentError) when it has no
-    /// value, and phase refuses an environment that lacks it in the same
-    /// way. Each name is also in `env`, and the plan holds no value. In
-    /// JSON it is `"optional_env"`, left out when it is empty.
+    /// host process starts with the variable unset. A variable that this set
+    /// does not name is required, and the source fails for it with an
+    /// [`EnvironmentError`](crate::EnvironmentError) when it has no value,
+    /// and phase refuses an environment that lacks it in the same way. Each
+    /// name is also in `env`, and the plan holds no value. In JSON it is
+    /// `"optional_env"`, left out when it is empty.
     pub optional_env: BTreeSet<String>,
     /// The names in `env` whose values phase compares for a long-running
     /// host process: when one changed since phase started the process, the
@@ -104,8 +98,7 @@ pub struct ProcessPlan {
     /// restart. A name that the app's permissions name as a secret is
     /// refused. phase asks
     /// [`EnvironmentSource::resolve_compared`](crate::EnvironmentSource::resolve_compared)
-    /// for the values. It ignores the names of a oneshot and of a container
-    /// process, whose values it compares by a rule of its own.
+    /// for the values. It ignores the names of a oneshot.
     ///
     /// The plan's JSON form and its digests leave the names out, so naming
     /// a variable here restarts no process by itself and runs no oneshot
@@ -122,14 +115,6 @@ pub struct ProcessPlan {
     pub inputs: BTreeMap<String, String>,
     /// The app port the process listens on, or `None`.
     pub port: Option<PortName>,
-    /// For a container process, the port inside the container that each of
-    /// the app's named ports publishes on 127.0.0.1. A host process leaves
-    /// it empty.
-    pub publish: BTreeMap<PortName, NonZeroU16>,
-    /// For a container process, the workspace's volumes it mounts, each at
-    /// an absolute path inside the container, such as a database's data. A
-    /// host process leaves it empty.
-    pub volumes: BTreeMap<VolumeName, PathBuf>,
     /// The check that tells phase the process is ready, or `None` when the
     /// process is ready as soon as it starts. A oneshot process has none.
     pub ready: Option<Probe>,
@@ -141,54 +126,6 @@ pub struct ProcessPlan {
     pub restart: Restart,
     /// How phase stops the process.
     pub stop: Stop,
-    /// How a container process receives the variables that its app's
-    /// permissions name as secrets. A host process keeps the default,
-    /// [`SecretDelivery::File`], and receives its secrets in its keeper's
-    /// environment.
-    pub secret_delivery: SecretDelivery,
-    /// For a container process that receives its secrets as files, the
-    /// owner of the files as a numeric `uid:gid`, such as `999:999`. It is
-    /// the user that the app reads its secrets as, which an image that
-    /// starts as root and then switches to another user needs. `None` makes
-    /// the files belong to the app's run-as user, or else to the image's
-    /// own user, and phase refuses a process whose files would then belong
-    /// to root. A host process leaves it `None`.
-    pub secret_owner: Option<String>,
-}
-
-/// How a container process receives its secrets.
-///
-/// In JSON it is `"secret_delivery": "file"` or `"secret_delivery":
-/// "env"`, and a process that omits it receives its secrets as files.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum SecretDelivery {
-    /// phase writes each secret to `/run/secrets/<NAME>`, a file in a
-    /// memory-only directory of the container, and starts the process
-    /// through phase's entrypoint wrapper, which waits for the files. No
-    /// value reaches the container's environment, `docker inspect` or the
-    /// compose file.
-    #[default]
-    File,
-    /// The process receives each secret as an environment variable, through
-    /// the same private reference on its `docker compose up` child as a
-    /// variable that is not secret. It is for an image that can read a
-    /// secret only from its environment. `docker inspect` and every process
-    /// in the container can then read the value, a new value means a new
-    /// container, and Compose hashes the value, unsalted, into the
-    /// container's `com.docker.compose.config-hash` label, so anyone who
-    /// can read the container's labels can test a guess of a low-entropy
-    /// value against that label.
-    Env,
-}
-
-impl SecretDelivery {
-    /// Reports whether this is the default, [`SecretDelivery::File`].
-    #[must_use]
-    pub const fn is_file(&self) -> bool {
-        matches!(self, Self::File)
-    }
 }
 
 impl ProcessPlan {
@@ -201,10 +138,10 @@ impl ProcessPlan {
     }
 
     /// Returns a long-running process named `name` that runs `run` in its
-    /// app's directory, with no dependencies, variables, ports, volumes or
-    /// probe, no optional or compared variables, and a ready timeout of
-    /// [`DEFAULT_READY_TIMEOUT`], which is
-    /// never restarted and stops with the default [`Stop`].
+    /// app's directory, with no dependencies, variables, ports or probe, no
+    /// optional or compared variables, and a ready timeout of
+    /// [`DEFAULT_READY_TIMEOUT`], which is never restarted and stops with
+    /// the default [`Stop`].
     #[must_use]
     pub fn new(name: ProcessName, run: Vec<String>) -> Self {
         Self {
@@ -218,14 +155,10 @@ impl ProcessPlan {
             compared: BTreeSet::new(),
             inputs: BTreeMap::new(),
             port: None,
-            publish: BTreeMap::new(),
-            volumes: BTreeMap::new(),
             ready: None,
             ready_timeout: DEFAULT_READY_TIMEOUT,
             restart: Restart::No,
             stop: Stop::default(),
-            secret_delivery: SecretDelivery::File,
-            secret_owner: None,
         }
     }
 }

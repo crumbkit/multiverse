@@ -6,7 +6,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::engine::container::{ComposeRunner, LabelPrefix};
 use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Engine, Settings};
 use crate::engine::wait_notice::{Notices, WaitNotice};
@@ -46,9 +45,6 @@ pub struct Phase {
     lock_wait: Duration,
     /// How long `up` watches a process without a probe.
     start_grace: Duration,
-    /// The image that replaces the volume-owner helper's image in a test.
-    #[cfg(test)]
-    volume_helper_image: Option<crate::source::ImageReference>,
     /// How long phase waits after `KILL`.
     kill_wait: Duration,
     /// The program that runs keepers, or `None` until the builder names
@@ -57,16 +53,9 @@ pub struct Phase {
     /// The variables that keepers and their apps inherit from the program
     /// that links phase: only ever `PATH` and `HOME`.
     inherited: BTreeMap<String, String>,
-    /// The only variables that the `docker exec` which writes a container's
-    /// secret receives, or `None` for the host program's whole
-    /// environment.
-    docker_environment: Option<BTreeMap<String, String>>,
     /// The paths that sandboxed apps may never read or write, besides those
     /// that phase always protects.
     protected: Vec<PathBuf>,
-    /// The prefix of the keys of the labels of the docker objects that
-    /// phase creates, finds and removes.
-    labels: LabelPrefix,
     /// What phase tells of a long wait, or `None` when the builder names
     /// nothing.
     wait_notice: Option<WaitNotice>,
@@ -102,35 +91,12 @@ impl Phase {
             state_dir,
             lock_wait: DEFAULT_LOCK_WAIT,
             start_grace: DEFAULT_START_GRACE,
-            #[cfg(test)]
-            volume_helper_image: None,
             kill_wait: DEFAULT_KILL_WAIT,
             keeper: None,
             inherited: BTreeMap::new(),
-            docker_environment: None,
             protected: Vec::new(),
-            labels: LabelPrefix::mxv(),
             wait_notice: None,
         }
-    }
-
-    /// Returns this `Phase` with `labels` as the prefix of the keys of the
-    /// labels of the docker objects it creates, such as `example.` in
-    /// `example.workspace-id`. phase finds, sweeps and removes only objects
-    /// whose labels carry this prefix, so the objects of a program that
-    /// gives another prefix are never touched. Without it, phase uses
-    /// [`LabelPrefix::mxv`].
-    #[must_use]
-    pub fn with_labels(mut self, labels: LabelPrefix) -> Self {
-        self.labels = labels;
-        self
-    }
-
-    /// Returns the prefix of the keys of the labels of the docker objects
-    /// that phase creates.
-    #[must_use]
-    pub const fn labels(&self) -> &LabelPrefix {
-        &self.labels
     }
 
     /// Returns this `Phase` with `protected` as paths that a sandboxed app
@@ -166,25 +132,6 @@ impl Phase {
         self
     }
 
-    /// Returns this `Phase` with `vars`, which the program that links phase
-    /// reads in `main`, as the only environment of the `docker exec` that
-    /// writes a container's secret file. phase keeps `PATH`, `HOME` and the
-    /// variables whose names start with `DOCKER_`, which choose the docker
-    /// program, its configuration and its daemon, and drops the rest.
-    /// Without it, that `docker exec` inherits the host program's
-    /// environment, as phase's other `docker` commands do. The secret's
-    /// value reaches neither environment, because phase writes it to the
-    /// command's standard input.
-    #[must_use]
-    pub fn with_docker_environment(mut self, vars: BTreeMap<String, String>) -> Self {
-        self.docker_environment = Some(
-            vars.into_iter()
-                .filter(|(name, _)| name == "PATH" || name == "HOME" || name.starts_with("DOCKER_"))
-                .collect(),
-        );
-        self
-    }
-
     /// Returns this `Phase` with `wait` as how long an operation waits for
     /// the lifecycle lock.
     #[must_use]
@@ -210,16 +157,6 @@ impl Phase {
         self
     }
 
-    /// Returns this `Phase` with `image` as the image that it makes sure
-    /// Docker has before it runs a volume-owner helper, so a test can make
-    /// that step fail.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn with_volume_helper_image(mut self, image: crate::source::ImageReference) -> Self {
-        self.volume_helper_image = Some(image);
-        self
-    }
-
     /// Returns this `Phase` with `wait` as how long phase waits after
     /// `KILL`.
     #[must_use]
@@ -236,7 +173,6 @@ impl Phase {
 
     /// Returns the path of the run record of the workspace `workspace`,
     /// `<state_dir>/runs/<workspace>.json`, which the run store computes.
-    /// A host labels a workspace's Docker objects with it.
     #[must_use]
     pub fn run_record(&self, workspace: &WorkspaceId) -> PathBuf {
         RunStore::new(&self.state_dir).path(workspace)
@@ -260,26 +196,9 @@ impl Phase {
         self.kill_wait
     }
 
-    /// Returns the runner of container apps on this machine.
-    fn containers(&self) -> ComposeRunner {
-        let runner = ComposeRunner::new(
-            self.state_dir.clone(),
-            self.start_grace,
-            self.labels.clone(),
-        )
-        .with_docker_environment(self.docker_environment.clone())
-        .with_wait_notice(self.wait_notice.clone().map(Notices::new));
-        #[cfg(test)]
-        let runner = match &self.volume_helper_image {
-            Some(image) => runner.with_helper_image(image.clone()),
-            None => runner,
-        };
-        runner
-    }
-
     /// Returns the engine that carries out `up`, `down` and `restart` on
-    /// this machine, with `containers` as its runner of container apps.
-    fn engine<'a>(&'a self, containers: &'a ComposeRunner) -> Engine<'a> {
+    /// this machine, with `notices` as its long-wait sink.
+    fn engine<'a>(&'a self, notices: Option<&'a Notices>) -> Engine<'a> {
         Engine {
             settings: Settings {
                 state_dir: &self.state_dir,
@@ -289,10 +208,9 @@ impl Phase {
                 keeper: self.keeper.as_ref(),
                 inherited: &self.inherited,
                 protected: &self.protected,
-                wait_notice: containers.wait_notice(),
+                wait_notice: notices,
             },
             host: &System,
-            containers,
         }
     }
 }

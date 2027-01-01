@@ -819,7 +819,7 @@
           "const": "route"
         },
         {
-          "description": "A process or container.",
+          "description": "A process.",
           "type": "string",
           "const": "unit"
         },

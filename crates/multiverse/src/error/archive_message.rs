@@ -55,12 +55,6 @@ impl Error {
             | Self::TemplateAmbiguous { .. }
             | Self::ManifestUntrusted { .. }
             | Self::NoFreePort { .. }
-            | Self::DockerMissing { .. }
-            | Self::DockerComposeMissing { .. }
-            | Self::DockerNoAddressPool { .. }
-            | Self::DockerUnavailable { .. }
-            | Self::DockerFailed { .. }
-            | Self::DockerForeign { .. }
             | Self::Phase { .. } => Ok(()),
         }
     }
@@ -124,12 +118,6 @@ impl Error {
             | Self::MirrorFetchFailed { .. }
             | Self::SshRefused { .. }
             | Self::NoFreePort { .. }
-            | Self::DockerMissing { .. }
-            | Self::DockerComposeMissing { .. }
-            | Self::DockerNoAddressPool { .. }
-            | Self::DockerUnavailable { .. }
-            | Self::DockerFailed { .. }
-            | Self::DockerForeign { .. }
             | Self::Phase { .. } => Ok(()),
         }
     }

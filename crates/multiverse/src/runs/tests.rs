@@ -135,18 +135,6 @@ fn the_lock_file_of_a_workspace_lies_outside_its_run_directory() {
 }
 
 #[test]
-fn remember_containers_writes_its_note_after_forget_deleted_the_run_directory() {
-    let setup = Setup::new();
-    let workspace = setup.workspace("triage");
-    let runs = setup.runs();
-    runs.touch(&workspace.name).unwrap();
-    runs.forget(&workspace.name, None).unwrap();
-    assert!(!runs.workspace_dir(&workspace.name).exists());
-    runs.remember_containers(&workspace.name).unwrap();
-    assert!(runs.containers_ran(&workspace.name));
-}
-
-#[test]
 fn the_run_files_sit_in_the_runs_directory_of_mxvs_state_directory() {
     let state = Path::new("/state/mxv");
     let name: WorkspaceName = "triage".parse().unwrap();
@@ -186,13 +174,13 @@ fn a_workspace_without_a_record_gives_no_stable_id_and_says_what_mxv_cannot_do()
     assert!(
         matches!(
             saved,
-            Err(Error::DockerFailed { ref operation, .. }) if operation == "workspace id"
+            Err(Error::Phase { code, .. }) if code == "phase::record::unreadable"
         ),
         "{saved:?}"
     );
     let text = saved.unwrap_err().to_string();
     assert!(
-        text.starts_with("mxv cannot name the workspace's containers, because "),
+        text.contains("mxv cannot run the workspace, because "),
         "{text}"
     );
 }

@@ -1,69 +1,44 @@
-//! The start of one app in progress, through the host runner or the
-//! container runner, which `up` goes on with in turns.
+//! The start of one app in progress, which `up` goes on with in turns.
 
 use std::time::Duration;
 
+use crate::engine::run::Op;
 use crate::engine::run::oneshot::Rerun;
 use crate::engine::run::order::Chosen;
-use crate::engine::run::start_containers::StartingContainers;
 use crate::engine::run::starting::{AppStep, Fresh, Starting};
-use crate::engine::run::{Begun, Op};
 use crate::error::PhaseError;
-use crate::plan::RunnerKind;
 use crate::report::{AppOutcome, Note};
 
 /// The start of one app in progress.
-pub(super) enum AppStart<'p> {
-    /// The processes of a host app.
-    Host(Box<Starting<'p>>),
-    /// The containers of a container app.
-    Containers(Box<StartingContainers<'p>>),
-}
+pub(super) struct AppStart<'p>(Box<Starting<'p>>);
 
 impl<'p> AppStart<'p> {
     /// Returns the start of `choice`, which has begun nothing.
     pub(super) fn new(choice: &Chosen<'p>) -> Self {
-        match choice.app.runner {
-            RunnerKind::Host => {
-                Self::Host(Box::new(Starting::new(choice, Fresh::new(), Rerun::Up)))
-            }
-            RunnerKind::Container => Self::Containers(Box::new(StartingContainers::new(choice))),
-        }
+        Self(Box::new(Starting::new(choice, Fresh::new(), Rerun::Up)))
     }
 
     /// Returns how many processes the start has not reached.
     pub(super) const fn unreached(&self) -> usize {
-        match self {
-            Self::Host(starting) => starting.unreached(),
-            Self::Containers(starting) => starting.unreached(),
-        }
+        self.0.unreached()
     }
 
     /// Leaves `time`, in which `up` could not look at the app, out of the
     /// ready timeout of what the start waits for.
     pub(super) fn put_off(&mut self, time: Duration) {
-        match self {
-            Self::Host(starting) => starting.put_off(time),
-            Self::Containers(starting) => starting.put_off(time),
-        }
+        self.0.put_off(time);
     }
 
     /// Ends the start before the app is ready, because the caller cancelled
     /// the operation, and returns the notes so far.
     pub(super) fn into_notes(self) -> Vec<Note> {
-        match self {
-            Self::Host(starting) => starting.into_notes(),
-            Self::Containers(starting) => starting.into_notes(),
-        }
+        self.0.into_notes()
     }
 
     /// Ends the start because another app failed, and returns the app's
     /// outcome and notes. What it started keeps running.
     pub(super) fn left_waiting(self) -> (AppOutcome, Vec<Note>) {
-        match self {
-            Self::Host(starting) => starting.left_waiting(),
-            Self::Containers(starting) => starting.left_waiting(),
-        }
+        self.0.left_waiting()
     }
 }
 
@@ -73,8 +48,8 @@ impl<'e> Op<'e, '_> {
     ///
     /// # Errors
     ///
-    /// Returns the failures that end the whole operation, as
-    /// [`Op::advance`] and [`Op::advance_containers`] do.
+    /// Returns the failures that end the whole operation, as [`Op::advance`]
+    /// does.
     pub(super) fn advance_app<'p>(
         &mut self,
         start: &mut AppStart<'p>,
@@ -82,28 +57,15 @@ impl<'e> Op<'e, '_> {
     where
         'e: 'p,
     {
-        match start {
-            AppStart::Host(starting) => self.advance(starting),
-            AppStart::Containers(starting) => self.advance_containers(starting),
-        }
+        self.advance(&mut start.0)
     }
 
     /// Takes what `start` waits for out of what this operation started when
     /// it replaced something that ran, so an error that ends the operation
     /// leaves it running.
     pub(super) fn leave_replacement(&mut self, start: &AppStart<'_>) {
-        match start {
-            AppStart::Host(starting) => {
-                if let Some(target) = starting.replacement() {
-                    self.forget_begun(target);
-                }
-            }
-            AppStart::Containers(starting) => {
-                if let Some(app) = starting.replacement() {
-                    self.started
-                        .retain(|begun| !matches!(begun, Begun::Containers(name) if name == app));
-                }
-            }
+        if let Some(target) = start.0.replacement() {
+            self.forget_begun(target);
         }
     }
 }

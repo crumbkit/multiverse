@@ -11,7 +11,7 @@ use crate::archive::{
 };
 use crate::error::Error;
 use crate::name::WorkspaceName;
-use crate::runs::{DownOutcome, DownResult, Needed, Volumes, WorkspaceLock};
+use crate::runs::{DownOutcome, DownResult, Needed, WorkspaceLock};
 use crate::workspaces::Mode;
 #[cfg(doc)]
 use crate::workspaces::Workspaces;
@@ -51,9 +51,8 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// - A workspace of the name whose id is not the confirmed one, such as
     ///   one that a removal and a new workspace made while the question was
     ///   open, ends the run with [`Archived::Changed`].
-    /// - A unit that runs and that `asked` did not name, and a docker volume
-    ///   that `asked` did not name, end the run with [`Archived::Changed`]
-    ///   before the first stop.
+    /// - A unit that runs and that `asked` did not name ends the run with
+    ///   [`Archived::Changed`] before the first stop.
     /// - A path that only a repository's `mxv.toml` declares disposable, an
     ///   item that `force` loses, and a warning, each of which `confirmed`
     ///   does not hold, end the run with [`Archived::Changed`] when `asked`
@@ -68,18 +67,17 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     ///
     /// Then it moves the earlier archive that `confirmed` names to its dated
     /// name, whose lock it holds too, stops the units, runs the in-use check,
-    /// retires the
-    /// checkouts and finishes the archive, and it holds the lock through the
-    /// last write. When [`Workspaces::archive`] refuses before it deleted
-    /// any checkout, it abandons the archive under the same lock, as
+    /// retires the checkouts and finishes the archive, and it holds the lock
+    /// through the last write. When [`Workspaces::archive`] refuses before it
+    /// deleted any checkout, it abandons the archive under the same lock, as
     /// `mxv repair` does, and returns the refusal.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Busy`] when another command holds the lock for the
-    /// whole lock wait, and the errors of the plan, the archive, the run
-    /// files and docker. The steps before a failure stay done, and the lock
-    /// is released, so the command can run again.
+    /// whole lock wait, and the errors of the plan, the archive and the run
+    /// files. The steps before a failure stay done, and the lock is released,
+    /// so the command can run again.
     pub fn archive(
         &self,
         mut confirmed: ArchivePlan,
@@ -87,9 +85,6 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     ) -> Result<Archived, Error> {
         let name = confirmed.removal.workspace.name.clone();
         let (lock, _dated) = self.lock_with_earlier(&name, confirmed.earlier.as_ref())?;
-        // Whether containers ran is read again under the lock, because a
-        // unit that started after the question may have started some.
-        confirmed.options.containers_ran = self.runs.containers_ran(&name);
         let plan = match self.workspaces.plan_archive(
             self.archives,
             &name,
@@ -103,9 +98,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
                 if archive.workspace_id != confirmed.removal.workspace.id {
                     return Ok(Archived::Changed);
                 }
-                let Some(finish) = self.finish_held(&lock, &mut archive, asked)? else {
-                    return Ok(Archived::Changed);
-                };
+                let finish = self.finish_held(&lock, &mut archive)?;
                 return Ok(Archived::Finished(Box::new(FinishDone {
                     archive: *archive,
                     finish,
@@ -132,15 +125,6 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if running.iter().any(|unit| !asked.units.contains(unit)) {
             return Ok(Archived::Changed);
         }
-        let volumes = if asked.volumes.is_empty() && !asked.every_volume {
-            None
-        } else {
-            let volumes = self.runs.volumes(&workspace)?;
-            if unnamed(&volumes, &asked.volumes) {
-                return Ok(Archived::Changed);
-            }
-            Some(volumes)
-        };
         let earlier = self.move_earlier(&mut confirmed)?;
         if !running.is_empty() {
             let outcome = self.runs.down(&lock, &workspace, None, &[], Needed::Stop)?;
@@ -171,7 +155,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
                     return Ok(Archived::Refused(refusal));
                 }
             };
-        let finish = self.finish_archive(&mut archive, volumes)?;
+        let finish = self.finish_archive(&mut archive)?;
         Ok(Archived::Done(Box::new(RetireDone {
             removal,
             disposable,
@@ -199,16 +183,14 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// Finishes the archive that `confirmed` is, whose workspace is gone. It
     /// takes the lock of the archive's name, plans the archive again, and
     /// finishes the archive of the name only when that is `confirmed`'s
-    /// archive. It deletes the docker volumes that `asked` names, and
-    /// refuses with [`Finished::Changed`] when docker holds a volume of the
-    /// archive that `asked` did not name.
+    /// archive.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Busy`] when another command holds the lock for the
-    /// whole lock wait, and the errors of the plan, the run files and
-    /// docker. The steps before a failure stay done.
-    pub fn finish(&self, confirmed: &Archive, asked: &VolumesAsked) -> Result<Finished, Error> {
+    /// whole lock wait, and the errors of the plan and the run files. The
+    /// steps before a failure stay done.
+    pub fn finish(&self, confirmed: &Archive) -> Result<Finished, Error> {
         let lock = self.runs.lock(&confirmed.name)?;
         // A plan that finds the archive finishable reads nothing but
         // records, so it needs no put back and runs as a dry run.
@@ -220,13 +202,11 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         )?;
         match planned {
             ArchivePlanned::Finish(mut archive) if archive.id == confirmed.id => {
-                match self.finish_held(&lock, &mut archive, asked)? {
-                    Some(finish) => Ok(Finished::Done(Box::new(FinishDone {
-                        archive: *archive,
-                        finish,
-                    }))),
-                    None => Ok(Finished::Changed),
-                }
+                let finish = self.finish_held(&lock, &mut archive)?;
+                Ok(Finished::Done(Box::new(FinishDone {
+                    archive: *archive,
+                    finish,
+                })))
             }
             ArchivePlanned::Unchanged(archive) if archive.id == confirmed.id => {
                 Ok(Finished::Unchanged(archive))
@@ -241,66 +221,32 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// Finishes `archive`, whose workspace is gone, for a caller that holds
     /// the lock of its name as `lock`, because a second lock of one name in
     /// one process waits and fails with [`Error::Busy`]. It deletes the run
-    /// files and, when `asked` names docker volumes, the volumes of the
-    /// archive, and then marks `archive` finished. It returns `None` and
-    /// deletes nothing when docker holds a volume of the archive that
-    /// `asked` did not name. With no volume asked and no
-    /// [`VolumesAsked::as_planned`] for every volume, it reads no volume.
+    /// files and then marks `archive` finished.
     ///
     /// # Errors
     ///
     /// Returns [`Error::WrongLock`] when `lock` is not the lock of
-    /// `archive`'s name, and the errors of the run files, docker and the
-    /// archive's record. The steps before a failure stay done, and the
-    /// archive stays retired.
+    /// `archive`'s name, and the errors of the run files and the archive's
+    /// record. The steps before a failure stay done, and the archive stays
+    /// retired.
     pub(crate) fn finish_held(
         &self,
         lock: &WorkspaceLock,
         archive: &mut Archive,
-        asked: &VolumesAsked,
-    ) -> Result<Option<Finish>, Error> {
+    ) -> Result<Finish, Error> {
         lock.check(&archive.name)?;
-        let volumes =
-            match archive.workspace_id.as_ref().filter(|_| {
-                archive.containers_ran && (asked.every_volume || !asked.volumes.is_empty())
-            }) {
-                Some(id) => {
-                    let volumes = self.runs.archived_volumes(id)?;
-                    if unnamed(&volumes, &asked.volumes) {
-                        return Ok(None);
-                    }
-                    Some(volumes)
-                }
-                None => None,
-            };
-        self.finish_archive(archive, volumes).map(Some)
+        self.finish_archive(archive)
     }
 
-    /// Deletes the run files of `archive`'s workspace and `volumes`, and
-    /// marks `archive` finished, in that order, so the archive stays
-    /// retired until the volumes are gone and a failure can be tried again.
-    fn finish_archive(
-        &self,
-        archive: &mut Archive,
-        volumes: Option<Volumes>,
-    ) -> Result<Finish, Error> {
+    /// Deletes the run files of `archive`'s workspace and marks `archive`
+    /// finished, in that order, so a failure can be tried again.
+    fn finish_archive(&self, archive: &mut Archive) -> Result<Finish, Error> {
         let held = self
             .runs
             .forget(&archive.name, archive.workspace_id.as_ref())?;
         (self.workspaces.checkpoint)("forgotten")?;
-        let mut names = Vec::new();
-        if let Some(volumes) = volumes {
-            names = volumes.names();
-            if !volumes.is_empty() {
-                self.runs.delete_volumes(volumes)?;
-            }
-        }
-        (self.workspaces.checkpoint)("volumes")?;
         self.workspaces.finish_archive(self.archives, archive)?;
-        Ok(Finish {
-            volumes: names,
-            held,
-        })
+        Ok(Finish { held })
     }
 
     /// Restores the archive that `confirmed` planned. It takes the lock of
@@ -374,10 +320,4 @@ fn gained(confirmed: &ArchivePlan, again: &ArchivePlan) -> bool {
             let seen = confirmed.not_restored.get(folder);
             seen.is_none_or(|seen| !seen.gained(now).is_empty())
         })
-}
-
-/// Reports whether `volumes` holds a volume that the question did not
-/// name, which `named` lists.
-fn unnamed(volumes: &Volumes, named: &[String]) -> bool {
-    volumes.names().iter().any(|volume| !named.contains(volume))
 }

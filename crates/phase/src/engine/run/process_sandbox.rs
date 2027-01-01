@@ -65,8 +65,7 @@ impl Op<'_, '_> {
 }
 
 /// Returns the loopback ports that each app of `plan` serves: the port each
-/// host process listens on, the ports a sandboxed app's `listen` names and
-/// the ports each container process publishes.
+/// host process listens on and the ports a sandboxed app's `listen` names.
 /// An app's `ports` also hold the ports its processes receive from other
 /// apps, and those belong to the apps that serve them, so naming an app in
 /// `connect` opens only the ports it serves. A host process that listens on
@@ -78,7 +77,7 @@ pub(crate) fn app_ports(plan: &Plan) -> BTreeMap<AppName, BTreeSet<u16>> {
             let served = app
                 .processes
                 .iter()
-                .flat_map(|process| process.port.iter().chain(process.publish.keys()))
+                .flat_map(|process| process.port.iter())
                 .chain(app.permissions.iter().flat_map(|granted| &granted.listen))
                 .filter_map(|name| app.ports.get(name))
                 .map(|port| port.get())

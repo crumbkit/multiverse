@@ -1,21 +1,5 @@
-//! Converts between days since 1970-01-01 and dates of the proleptic
-//! Gregorian calendar, in UTC, with Howard Hinnant's algorithms. phase reads
-//! docker's timestamps with them, and [`civil_from_days`] is public so that
-//! a caller can name a day.
-
-/// Returns the days from 1970-01-01 to the proleptic Gregorian date
-/// `year`-`month`-`day`, with Howard Hinnant's `days_from_civil`. A date
-/// before 1970 gives a negative number.
-#[must_use]
-pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year.rem_euclid(400);
-    let month_from_march = i64::from((month + 9) % 12);
-    let day_of_year = (153 * month_from_march + 2) / 5 + i64::from(day) - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
+//! Converts days since 1970-01-01 to dates of the proleptic Gregorian
+//! calendar, in UTC, with Howard Hinnant's algorithm.
 
 /// Returns the year, month and day of the proleptic Gregorian date `days`
 /// after 1970-01-01, with Howard Hinnant's `civil_from_days`. A negative
@@ -41,7 +25,7 @@ pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{civil_from_days, days_from_civil};
+    use super::civil_from_days;
 
     #[test]
     fn days_since_the_epoch_give_the_calendar_date() {
@@ -50,19 +34,5 @@ mod tests {
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
         assert_eq!(civil_from_days(20_394), (2025, 11, 2));
         assert_eq!(civil_from_days(-1), (1969, 12, 31));
-    }
-
-    #[test]
-    fn a_date_and_its_days_convert_both_ways() {
-        for days in [-719_468, -1, 0, 59, 11_016, 20_394, 2_932_896] {
-            let (year, month, day) = civil_from_days(days);
-            let month = u32::try_from(month).unwrap();
-            let day = u32::try_from(day).unwrap();
-            assert_eq!(
-                days_from_civil(year, month, day),
-                days,
-                "{year}-{month}-{day}"
-            );
-        }
     }
 }

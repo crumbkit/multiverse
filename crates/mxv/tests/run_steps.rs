@@ -1,6 +1,5 @@
 //! End-to-end tests of the next steps of a refused or failed `mxv up`,
-//! `restart`, `run`, `exec`, `ports reset` and `add`, for the states in
-//! which a failure can arise without docker. Each test provokes the
+//! `restart`, `run`, `exec`, `ports reset` and `add`. Each test provokes the
 //! failure, makes the repair that a step names, runs the step as it prints,
 //! from outside the workspace, and goes on until the refused command has
 //! done its work.
@@ -35,17 +34,12 @@ use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::PermissionsExt as _;
 
 use serde_json::Value;
-use snapbox::cmd::Command;
 
 use crate::driver::{Setup, for_a_person, line, lines, read_json, repair, write};
 use crate::support::{PATH, git};
 use crate::test_ports::PortBlock;
 
 const UP: &[&str] = &["up", "-w", "triage"];
-
-/// What a step that starts or stops units says about a container.
-const CONTAINER: &str =
-    "a container that the command stops or starts loses what it holds outside a named volume";
 
 /// The process `web`, which is ready once it prints `ready`.
 const WEB: &str = "[processes.web]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\n";
@@ -329,7 +323,6 @@ fn a_command_that_needs_a_port_which_the_workspace_does_not_hold_yet_runs_after_
     assert_eq!(exit, 1, "{text}");
     assert!(text.contains("mxv::manifest::unrunnable"), "{text}");
     assert!(text.contains("`mxv up --workspace triage`"), "{text}");
-    assert!(text.contains(CONTAINER), "{text}");
     units.done(&["up", "--workspace", "triage"]);
     assert_eq!(units.run_text(exec).0, 0);
 }
@@ -404,7 +397,6 @@ fn a_unit_that_listens_on_the_port_of_another_one_is_changed_before_it_is_stoppe
         text.starts_with("make web listen on the port that it receives"),
         "{text}"
     );
-    assert!(text.ends_with(CONTAINER), "{text}");
     units.declare(&format!("{api}{WEB}"));
     let (exit, document) = units.take(&steps[0], up, &[]);
     assert_eq!(exit, 0, "{document}");
@@ -432,7 +424,6 @@ fn running_units_are_stopped_before_a_command_that_needs_them_stopped() {
         let steps = units.refused(commands[at], "mxv::workspace::running");
 
         assert_eq!(lines(&steps), ["mxv down --workspace triage"]);
-        assert_eq!(repair(&steps[0]), CONTAINER);
         units.follow(&steps[0], commands[at]);
     }
 }
@@ -668,90 +659,6 @@ fn a_cluster_of_another_postgresql_stays_until_a_person_moves_it_away() {
 }
 
 #[test]
-fn docker_volumes_are_copied_out_before_a_person_removes_them_with_the_workspace() {
-    let mut units = with_volume();
-    let remove = &["remove", "triage", "--yes"];
-
-    let steps = units.refused(remove, "mxv::workspace::volumes");
-
-    assert_eq!(
-        lines(&steps),
-        [
-            "mxv remove triage --delete-volumes --dry-run",
-            "mxv remove triage --delete-volumes",
-        ]
-    );
-    for_a_person(&steps[1]);
-    assert!(repair(&steps[1]).contains("its docker volumes with the data in them"));
-    let volumes = units.root().join("volumes");
-    let (exit, document) = units.take(&steps[0], remove, &[]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(fs::read_dir(&volumes).unwrap().count(), 1);
-    units.follow(&steps[1], remove);
-    assert_eq!(fs::read_dir(&volumes).unwrap().count(), 0);
-    units.path = PATH.to_owned();
-}
-
-/// Returns 16 hex digits of the 64-bit FNV-1a hash of `text`, which phase
-/// puts in the name of each docker volume of the workspace whose stable id
-/// is `text`.
-fn volume_hash(text: &str) -> String {
-    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    });
-    format!("{hash:016x}")
-}
-
-/// Returns the workspace `triage` with one docker volume, which a fake
-/// docker keeps as a file that holds the workspace's stable id.
-fn with_volume() -> Units {
-    let mut units = Units::new(WEB);
-    git(&units.checkout(), &["add", "mxv.toml"]);
-    git(&units.checkout(), &["commit", "--quiet", "-m", "Units"]);
-    run_push(&units);
-    let id = read_json(&units.record())["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let root = units.root();
-    let volumes = root.join("volumes");
-    write(
-        &volumes.join(format!("phase-{}.data", volume_hash(&id))),
-        &id,
-    );
-    write(&root.join("state/mxv/runs/triage/.containers"), "");
-    let script = r#"cd 'VOLUMES' || exit 1
-for last; do :; done
-case "$1 $2" in
-'volume ls')
-  for volume in *; do
-    [ -e "$volume" ] || continue
-    id=$(cat "$volume")
-    if [ "$3" = --quiet ]; then
-      case "$*" in *"workspace-id=$id"*) echo "$volume" ;; esac
-    else
-      printf '%s\t%s\t%s\n' "$volume" "$id" "RUNS/$id.json"
-    fi
-  done ;;
-'volume inspect')
-  [ -e "$last" ] || { echo "Error response from daemon: get $last: no such volume" >&2; exit 1; }
-  id=$(cat "$last")
-  printf '{"mxv.volume":"%s","mxv.workspace-id":"%s","mxv.run-record":"%s"}\n' "${last#*.}" "$id" "RUNS/$id.json" ;;
-'volume rm') rm -- "$last" && echo "$last" ;;
-'volume create') printf '%s' 'ID' > "$last" ;;
-'run --rm') cat "${4%%:*}" > "${6%%:*}" ;;
-'container ls') ;;
-version*) echo 29.1.0 ;;
-*) exit 1 ;;
-esac"#
-        .replace("'ID'", &format!("'{id}'"))
-        .replace("VOLUMES", volumes.to_str().unwrap())
-        .replace("RUNS", root.join("state/mxv/phase/runs").to_str().unwrap());
-    units.program("docker", &script);
-    units
-}
-
-#[test]
 fn a_checkout_that_a_unit_names_is_added_to_the_workspace_that_the_caller_named() {
     let units = Units::new(&format!("{WEB}depends_on = [\"ledger/api\"]\n"));
 
@@ -770,66 +677,4 @@ fn a_checkout_that_a_unit_names_is_added_to_the_workspace_that_the_caller_named(
     let (exit, document) = units.take(&steps[0], UP, &[("<PATH|ORIGIN>", repo)]);
     assert_eq!(exit, 0, "{document}");
     units.done(UP);
-}
-
-#[test]
-fn a_volume_that_an_add_renames_is_copied_before_a_person_deletes_the_old_one() {
-    let units = with_volume();
-    units.declare(
-        "ports = [\"web\"]\n[containers.web]\nimage = \"busybox:1.37.0\"\nports = { 80 = \"web\" }\nvolumes = { data = \"/srv\" }\n",
-    );
-    let repo = units.source();
-    let add = &[
-        "add",
-        "-w",
-        "triage",
-        "--repo",
-        repo.to_str().unwrap(),
-        "--as",
-        "second",
-    ];
-    let volumes = units.root().join("volumes");
-
-    let steps = units.refused(add, "mxv::volume::renamed");
-
-    let [copy, person] = &steps[..] else {
-        panic!("{steps:?}")
-    };
-    let commands = |text: &str| -> Vec<String> {
-        text.split('`')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_owned)
-            .collect()
-    };
-    let run = |line: &str| {
-        let command = Command::new("sh").args(["-c", line]);
-        let output = units.with_variables(command, &units.path).output().unwrap();
-        assert!(output.status.success(), "{line}: {output:?}");
-    };
-    for line in commands(copy["text"].as_str().unwrap()) {
-        run(&line);
-    }
-    // Both volumes are there, so nothing is lost, and mxv still refuses.
-    assert_eq!(fs::read_dir(&volumes).unwrap().count(), 2);
-    units.refused(add, "mxv::volume::renamed");
-    for_a_person(person);
-    assert_eq!(
-        line(person),
-        format!(
-            "mxv add --workspace triage --repo {} --as second",
-            repo.display()
-        )
-    );
-    let deletions = commands(repair(person));
-    assert!(
-        deletions[0].starts_with("docker volume rm phase-"),
-        "{deletions:?}"
-    );
-    run(&deletions[0]);
-    // The add asks no question, so the person's command runs as it is.
-    let words: Vec<&str> = line(person).split(' ').skip(1).collect();
-    units.done(&words);
-    let left = fs::read_dir(&volumes).unwrap().next().unwrap().unwrap();
-    assert!(left.file_name().to_str().unwrap().ends_with(".app-data"));
 }

@@ -54,7 +54,7 @@ pub(super) fn blocked(
         let Some(unit) = manifest.unit(name.as_str()).filter(|_| !lacks(name)) else {
             continue;
         };
-        let needs = unit.depends_on().iter().find_map(|dependency| {
+        let needs = unit.depends_on.iter().find_map(|dependency| {
             if lacks(dependency) {
                 Some(dependency.clone())
             } else {

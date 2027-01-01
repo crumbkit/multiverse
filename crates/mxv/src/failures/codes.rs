@@ -183,25 +183,6 @@ pub const RESTORE_CHANGED: Code = Code::from_spelling("mxv::restore::changed");
 /// nothing.
 pub const RESTORE_STOPPED_HOLDS_OTHER_FILES: Code =
     Code::from_spelling("mxv::restore::stopped_holds_other_files");
-/// The code of a manifest that declares containers on a machine without a
-/// `docker` program on `PATH`.
-pub const DOCKER_NOT_FOUND: Code = Code::from_spelling("mxv::docker::not_found");
-/// The code of a docker without its `compose` plugin, which mxv needs to
-/// start containers.
-pub const DOCKER_COMPOSE_MISSING: Code = Code::from_spelling("mxv::docker::compose_missing");
-/// The code of a docker daemon with no free address pool for a network,
-/// such as one that holds hundreds of networks.
-pub const DOCKER_ADDRESS_POOLS_EXHAUSTED: Code =
-    Code::from_spelling("mxv::docker::address_pools_exhausted");
-/// The code of a docker daemon that does not answer.
-pub const DOCKER_UNAVAILABLE: Code = Code::from_spelling("mxv::docker::unavailable");
-/// The code of a docker command that failed or missed its deadline, such as
-/// a `docker compose up` whose image cannot be pulled.
-pub const DOCKER_FAILED: Code = Code::from_spelling("mxv::docker::failed");
-/// The code of a docker container or volume that has a name of mxv's and
-/// lacks the labels of this state directory and workspace, which mxv
-/// leaves alone.
-pub const DOCKER_FOREIGN_OBJECT: Code = Code::from_spelling("mxv::docker::foreign_object");
 /// The code of a failure that phase, which runs a workspace's apps,
 /// reports and mxv has no code of its own for. The `phase_code` field
 /// holds phase's code.
@@ -297,11 +278,5 @@ pub(crate) const CODES: &[Code<'static>] = &[
     REPAIR_CHANGED,
     RESTORE_CHANGED,
     RESTORE_STOPPED_HOLDS_OTHER_FILES,
-    DOCKER_NOT_FOUND,
-    DOCKER_COMPOSE_MISSING,
-    DOCKER_ADDRESS_POOLS_EXHAUSTED,
-    DOCKER_UNAVAILABLE,
-    DOCKER_FAILED,
-    DOCKER_FOREIGN_OBJECT,
     PHASE_FAILED,
 ];

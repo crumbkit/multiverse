@@ -6,7 +6,6 @@ use std::fmt;
 use crumbkit::{Call, Field, FieldValue, Recovery, Then};
 use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, in_quotes, printable};
 
-use crate::caller::CONTAINER_GOES;
 use crate::failures::shown;
 use crate::processes::before_builds::origin;
 use crate::question::seen;
@@ -61,16 +60,6 @@ impl Withheld {
         start_call(verb, workspace, self.now).value("processes", self.failure.consumer.entry())
     }
 
-    /// Returns the words after a step that say what the command stops or starts,
-    /// or none for a task, whose run touches no container.
-    fn goes(&self) -> String {
-        if self.task.is_some() {
-            String::new()
-        } else {
-            format!("; {CONTAINER_GOES}")
-        }
-    }
-
     /// Returns the step that runs the command again after `repair`, as `then`
     /// says. The words of a task that no command line prints leave the caller
     /// to repeat its own request.
@@ -112,7 +101,6 @@ impl Withheld {
 pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery {
     let failure = &withheld.failure;
     let (unit, variable) = (&failure.consumer, &failure.variable);
-    let goes = withheld.goes();
     let store = printable(failure.source.store());
     let up = withheld.again(workspace);
     let gives = match (&failure.problem, &failure.sign_in_table, &failure.keychain) {
@@ -121,14 +109,14 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (SecretProblem::SetInManifest, ..) => {
             return Recovery::after(
                 format!(
-                    "take {variable} out of the env of the process {unit} in mxv.toml, so mxv reads it from {store}; {CONTAINER_GOES}"
+                    "take {variable} out of the env of the process {unit} in mxv.toml, so mxv reads it from {store}"
                 ),
                 Then::Run(up),
             );
         }
         // The next command reads the file and the approvals as they are now.
         (SecretProblem::Changed, ..) => {
-            return Recovery::after(CONTAINER_GOES.to_owned(), Then::Run(up));
+            return Recovery::Run(up);
         }
         _ if failure.lacks_program() => {
             "install the 1Password CLI, `op`, so that it is on PATH, and sign in to it".to_owned()
@@ -145,7 +133,7 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (SecretProblem::NotGranted, ..) => {
             return Recovery::after(
                 format!(
-                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for the unit {unit}, in every workspace that contains its repository, later ones included, or in the workspace {workspace} only when the unit belongs to that workspace itself, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}",
+                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for the unit {unit}, in every workspace that contains its repository, later ones included, or in the workspace {workspace} only when the unit belongs to that workspace itself, and then starts the unit in the workspace {workspace}",
                     withheld.wanted()
                 ),
                 Then::Terminal(up),
@@ -162,7 +150,7 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
             Some(sign_in) if printed_whole(sign_in) => {
                 return withheld.after(
                     format!(
-                        "sign in with `{sign_in}`, the sign_in of `[secrets.{table}]` that a person approved{goes}"
+                        "sign in with `{sign_in}`, the sign_in of `[secrets.{table}]` that a person approved"
                     ),
                     up,
                     Then::Run,
@@ -183,7 +171,7 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
     };
     withheld.after(
         format!(
-            "let a person do this: {gives}, because the command then reads {variable} for {} of the workspace {workspace}{goes}",
+            "let a person do this: {gives}, because the command then reads {variable} for {} of the workspace {workspace}",
             unit.described()
         ),
         up,

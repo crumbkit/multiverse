@@ -13,10 +13,9 @@ use super::{Journal, RunStore};
 use crate::error::PhaseError;
 use crate::name::WorkspaceId;
 use crate::plan::restart::{Restart, RestartLimits, Stop, StopSignal};
-use crate::record::ContainerId;
 use crate::record::run::{
     DependencyRun, Ended, EntryState, Exit, HostProcess, Launching, ObjectKey, OneshotLaunch,
-    PlanHash, RUN_VERSION, Ready, RunRecord, Started, ValuesDigest, VolumeLifetime, VolumeOwner,
+    PlanHash, RUN_VERSION, Ready, RunRecord, Started, ValuesDigest,
 };
 use crate::record::testing::{app, empty_record, process, workspace, write_file};
 
@@ -147,10 +146,6 @@ fn a_change_to_an_object_the_record_does_not_name_is_refused() {
     let error = journal.started(&other, Started::Host(host())).unwrap_err();
 
     assert_eq!(error.code(), "phase::record::unplanned");
-    let wrong_kind = journal
-        .started(&server(), Started::Volume(None))
-        .unwrap_err();
-    assert_eq!(wrong_kind.code(), "phase::record::unplanned");
 }
 
 #[test]
@@ -469,29 +464,20 @@ fn launching(grace_ms: u64, hash: u8) -> Launching {
 }
 
 /// What phase records when it launches a oneshot from the part of the
-/// plan with the hash `[7; 32]`, after a database container and a cache
-/// process that it depends on.
+/// plan with the hash `[7; 32]`, after a cache process that it depends on.
 fn oneshot_launch() -> OneshotLaunch {
     OneshotLaunch {
         plan_hash: PlanHash::new([7; 32]),
-        depends: Some(vec![
-            DependencyRun::Host {
-                app: app("cache"),
-                process: process("server"),
-                keeper: host(),
-                host: HostProcess {
-                    pid: 4243,
-                    group: 4243,
-                    ..host()
-                },
+        depends: Some(vec![DependencyRun::Host {
+            app: app("cache"),
+            process: process("server"),
+            keeper: host(),
+            host: HostProcess {
+                pid: 4243,
+                group: 4243,
+                ..host()
             },
-            DependencyRun::Container {
-                app: app("db"),
-                process: process("postgres"),
-                id: ContainerId::try_from("c0".repeat(32)).unwrap(),
-                started_at: "2026-11-05T09:00:00.123456789Z".to_owned(),
-            },
-        ]),
+        }]),
     }
 }
 
@@ -735,13 +721,7 @@ fn a_record_that_an_older_phase_wrote_reads_as_one_that_has_observed_no_readines
     let state = tempfile::tempdir().unwrap();
     let store = RunStore::new(state.path());
     let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal
-        .plan(planned().container(
-            &app("db"),
-            &process("server"),
-            "mxv-0b9f3c8e-db-server-1".parse().unwrap(),
-        ))
-        .unwrap();
+    journal.plan(planned()).unwrap();
     journal.started(&server(), Started::Host(host())).unwrap();
     drop(journal);
     let path = store.path(&workspace());
@@ -752,7 +732,6 @@ fn a_record_that_an_older_phase_wrote_reads_as_one_that_has_observed_no_readines
     let record = on_disk(&store);
 
     assert_eq!(record.processes[0].ready, None);
-    assert_eq!(record.containers[0].ready, None);
 }
 
 #[test]
@@ -813,48 +792,7 @@ fn a_start_or_a_launch_by_phase_clears_readiness() {
 }
 
 #[test]
-fn a_container_records_readiness_until_phase_starts_it_again() {
-    let state = tempfile::tempdir().unwrap();
-    let store = RunStore::new(state.path());
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal
-        .plan(empty_record().container(
-            &app("db"),
-            &process("server"),
-            "mxv-0b9f3c8e-db-server-1".parse().unwrap(),
-        ))
-        .unwrap();
-    let key = ObjectKey::Container(app("db"), process("server"));
-    let id = || ContainerId::try_from("a".repeat(64)).unwrap();
-    let hash = || PlanHash::new([7; 32]);
-    journal
-        .started(&key, Started::Container(id(), hash()))
-        .unwrap();
-
-    let ready = Ready::new(100, 1).with_container_start("2026-11-05T10:20:30Z".to_owned());
-    journal.ready(&key, ready.clone()).unwrap();
-    assert_eq!(on_disk(&store).containers[0].ready, Some(ready));
-    let json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(store.path(&workspace())).unwrap()).unwrap();
-    assert_eq!(
-        json["containers"][0]["ready"]["container_started_at"],
-        "2026-11-05T10:20:30Z"
-    );
-
-    journal
-        .container_launching(&app("db"), &process("server"))
-        .unwrap();
-    assert_eq!(on_disk(&store).containers[0].ready, None);
-
-    journal.ready(&key, Ready::new(100, 1)).unwrap();
-    journal
-        .started(&key, Started::Container(id(), hash()))
-        .unwrap();
-    assert_eq!(on_disk(&store).containers[0].ready, None);
-}
-
-#[test]
-fn readiness_of_a_keeper_or_a_network_is_unplanned() {
+fn readiness_of_a_keeper_is_unplanned() {
     let state = tempfile::tempdir().unwrap();
     let store = RunStore::new(state.path());
     let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
@@ -1064,13 +1002,6 @@ fn a_launched_oneshot_records_its_hash_and_the_runs_it_depends_on_as_named_field
                     "group": 4243,
                     "boot_id": null
                 }
-            },
-            {
-                "kind": "container",
-                "app": "db",
-                "process": "postgres",
-                "id": "c0".repeat(32),
-                "started_at": "2026-11-05T09:00:00.123456789Z"
             }
         ])
     );
@@ -1130,116 +1061,6 @@ fn a_v5_record_reads_as_one_whose_processes_record_no_part() {
     assert_eq!(entry.part_hash, None);
     assert_eq!(entry.plan_hash, Some(PlanHash::new([1; 32])));
     assert_eq!(entry.host, Some(host()));
-}
-
-/// Returns the planned record with the workspace volume `data`.
-fn with_volume() -> RunRecord {
-    planned().volume(
-        "phase-0b9f3c8e.data".parse().unwrap(),
-        VolumeLifetime::Workspace,
-    )
-}
-
-fn data() -> ObjectKey {
-    ObjectKey::Volume("phase-0b9f3c8e.data".parse().unwrap())
-}
-
-#[test]
-fn a_volume_records_the_owner_that_phase_set_in_a_v6_record() {
-    let state = tempfile::tempdir().unwrap();
-    let store = RunStore::new(state.path());
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal.plan(with_volume()).unwrap();
-    let owner: VolumeOwner = "1000:1000".parse().unwrap();
-
-    journal
-        .started(&data(), Started::Volume(Some(owner.clone())))
-        .unwrap();
-
-    assert_eq!(on_disk(&store).volumes[0].owner, Some(owner));
-    let json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(store.path(&workspace())).unwrap()).unwrap();
-    assert_eq!(json["schema"], "phase/run/v8");
-    assert_eq!(json["volumes"][0]["owner"], "1000:1000");
-}
-
-#[test]
-fn a_volume_whose_owner_phase_did_not_set_writes_no_owner_and_forgets_an_earlier_one() {
-    let state = tempfile::tempdir().unwrap();
-    let store = RunStore::new(state.path());
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal.plan(with_volume()).unwrap();
-    journal
-        .started(&data(), Started::Volume(Some("1000".parse().unwrap())))
-        .unwrap();
-
-    journal.started(&data(), Started::Volume(None)).unwrap();
-
-    assert_eq!(on_disk(&store).volumes[0].owner, None);
-    let text = fs::read_to_string(store.path(&workspace())).unwrap();
-    assert!(!text.contains("owner"), "{text}");
-}
-
-#[test]
-fn a_volume_entry_without_an_owner_reads_as_one_whose_owner_phase_never_set() {
-    let state = tempfile::tempdir().unwrap();
-    let store = RunStore::new(state.path());
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal.plan(with_volume()).unwrap();
-    journal.started(&data(), Started::Volume(None)).unwrap();
-    drop(journal);
-    let path = store.path(&workspace());
-    let text = fs::read_to_string(&path).unwrap();
-    write_file(&path, &text.replace("phase/run/v8", "phase/run/v4"));
-
-    let record = on_disk(&store);
-
-    assert_eq!(record.volumes[0].owner, None);
-    assert_eq!(record.volumes[0].state, EntryState::Running);
-}
-
-#[test]
-fn a_v5_record_that_holds_a_volume_owner_reads_with_the_owner_and_writes_it_back_as_v6() {
-    let state = tempfile::tempdir().unwrap();
-    let store = RunStore::new(state.path());
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal.plan(with_volume()).unwrap();
-    journal
-        .started(&data(), Started::Volume(Some("999:999".parse().unwrap())))
-        .unwrap();
-    drop(journal);
-    let path = store.path(&workspace());
-    let text = fs::read_to_string(&path).unwrap();
-    write_file(&path, &text.replace("phase/run/v8", "phase/run/v5"));
-
-    let owner: VolumeOwner = "999:999".parse().unwrap();
-    assert_eq!(on_disk(&store).volumes[0].owner, Some(owner.clone()));
-
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal.plan(with_volume()).unwrap();
-    drop(journal);
-
-    let json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["schema"], "phase/run/v8");
-    assert_eq!(json["volumes"][0]["owner"], "999:999");
-    assert_eq!(on_disk(&store).volumes[0].owner, Some(owner));
-}
-
-#[test]
-fn a_planned_volume_keeps_the_owner_that_an_earlier_run_recorded() {
-    let state = tempfile::tempdir().unwrap();
-    let store = RunStore::new(state.path());
-    let mut journal = Journal::open(&store, &workspace(), SHORT).unwrap();
-    journal.plan(with_volume()).unwrap();
-    let owner: VolumeOwner = "999:999".parse().unwrap();
-    journal
-        .started(&data(), Started::Volume(Some(owner.clone())))
-        .unwrap();
-
-    journal.plan(with_volume()).unwrap();
-
-    assert_eq!(on_disk(&store).volumes[0].owner, Some(owner));
 }
 
 #[test]

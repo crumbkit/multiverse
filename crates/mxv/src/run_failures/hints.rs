@@ -1,17 +1,14 @@
-//! The next steps of refused binds and of renamed docker volumes, which name
-//! the commands that repair them.
+//! The next steps of refused binds, which name the commands that repair
+//! them.
 
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Recovery, Then};
-use multiverse::{MissingRepo, RenamedVolume};
+use multiverse::MissingRepo;
 
 use crate::command;
-use crate::failures::add::{Given, OWN_ADDRESS};
+use crate::failures::add::OWN_ADDRESS;
 use crate::failures::steps::{Steps, retry_after};
-
-/// The image whose `cp` copies a volume's data into another, pinned by tag.
-const COPY_IMAGE: &str = "busybox:1.37.0";
 
 /// Returns the start of the recovery of binds whose variables are
 /// `variables`, one per bind: `change the bind of <variable> in the
@@ -43,73 +40,6 @@ pub(crate) fn joined(names: &[&str]) -> String {
         Some((last, _)) => (*last).to_owned(),
         None => String::new(),
     }
-}
-
-/// Returns the steps of an `mxv add` that `volumes` stop, each the old and
-/// new docker name of one volume and the labels of the new one: the copy of
-/// each old volume's data into the volume that the container mounts after the
-/// add, and then the add, `given`, for a person who deletes the old volumes.
-/// mxv refuses the add while an old volume is there. A volume whose name or
-/// label no command line prints gets its steps in words.
-pub(crate) fn volumes_renamed(volumes: &[RenamedVolume], given: &Given) -> Steps {
-    let mut copies: Vec<String> = Vec::new();
-    let mut deletions: Vec<String> = Vec::new();
-    for volume in volumes {
-        let copy = volume_copy(volume).unwrap_or_else(|| {
-            "a new docker volume with the labels that docker compose gives it, and a copy of the data".to_owned()
-        });
-        let deletion = command::line("docker", &[&"volume", &"rm", &volume.old]).map_or_else(
-            || "docker, by its name in this error".to_owned(),
-            |line| format!("`{line}`"),
-        );
-        for (steps, step) in [(&mut copies, copy), (&mut deletions, deletion)] {
-            if !steps.contains(&step) {
-                steps.push(step);
-            }
-        }
-    }
-    Steps::from(Recovery::hint(format!(
-        "keep the data of each old volume in the volume that the container mounts after the add, with {}; the old volumes stay as they are",
-        copies.join("; ")
-    )))
-    .or(Recovery::after(
-        format!(
-            "check that each new volume holds the data that you need, and delete each old volume with {}, because the add waits until they are gone, and their data goes with them",
-            deletions.join(" and ")
-        ),
-        Then::Terminal(given.again()),
-    ))
-}
-
-/// Returns the docker commands that copy the data of the old docker volume
-/// of `volume` into the new one with its labels, or `None` when a label or a
-/// name holds a character that no command line prints.
-pub(crate) fn volume_copy(volume: &RenamedVolume) -> Option<String> {
-    let mut create: Vec<&dyn command::Word> = vec![&"volume", &"create"];
-    for label in &volume.labels {
-        create.extend([&"--label" as &dyn command::Word, label]);
-    }
-    create.extend([&"--" as &dyn command::Word, &volume.new]);
-    let (from, to) = (
-        format!("{}:/from", volume.old),
-        format!("{}:/to", volume.new),
-    );
-    let copy: [&dyn command::Word; 11] = [
-        &"run",
-        &"--rm",
-        &"-v",
-        &from,
-        &"-v",
-        &to,
-        &COPY_IMAGE,
-        &"cp",
-        &"-a",
-        &"/from/.",
-        &"/to/",
-    ];
-    let create = command::line("docker", &create)?;
-    let copy = command::line("docker", &copy)?;
-    Some(format!("`{create}` and `{copy}`"))
 }
 
 /// A refused bind as its recovery sees it: the variable, and the repository

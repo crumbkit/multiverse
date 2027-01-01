@@ -39,15 +39,6 @@ fn a_unit_of_another_checkout_in_depends_on_is_kept_apart_from_the_files_own_uni
 }
 
 #[test]
-fn a_containers_depends_on_may_name_a_unit_of_another_checkout() {
-    let manifest =
-        parse("[containers.cache]\nimage = \"redis:7.4\"\ndepends_on = [\"auth/api\"]\n").unwrap();
-    let cache = &manifest.containers["cache"];
-    assert!(cache.depends_on.is_empty());
-    assert_eq!(cache.other_units, [other("auth", "api", false, 3)]);
-}
-
-#[test]
 fn a_connection_to_a_unit_of_another_checkout_that_it_depends_on_is_marked() {
     let manifest = parse(
         "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"auth/api\", \"auth/worker\"]\npermissions = { connect = [\"auth/api\"] }\n",

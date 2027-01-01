@@ -71,7 +71,7 @@ fn a_removal_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
             assert!(!raw(&text), "{text}");
             assert_eq!(
                 text.lines().count(),
-                if planned { 15 } else { 14 },
+                if planned { 13 } else { 12 },
                 "{text}"
             );
             assert!(text.contains("login Keychain"), "{text}");
@@ -128,32 +128,26 @@ fn git_lines(repository: &str, after: &[&[&str]]) -> Vec<Vec<String>> {
 #[test]
 fn a_removal_names_a_deletion_of_a_branch_as_a_persons_with_the_flags_that_the_caller_gave() {
     for force in [false, true] {
-        for volumes in [false, true] {
-            for planned in [false, true] {
-                let mut result = removal(BranchState::KeptUnmerged, planned);
-                result.force = force;
-                if !volumes {
-                    result.volumes = Vec::new();
-                }
-                result.checkouts[0].branch = "own".to_owned();
-                result.checkouts[0].repository = "/r/app".to_owned();
-                let text = result.to_string();
-                check_text(&text);
-                let given = |given: bool, flag| if given { flag } else { "" };
-                let command = if planned {
-                    format!(
-                        "mxv remove triage{} --delete-unmerged{}",
-                        given(force, " --force"),
-                        given(volumes, " --delete-volumes")
-                    )
-                } else {
-                    "git -C /r/app branch -D own".to_owned()
-                };
-                assert!(
-                    text.contains(&format!("let a person run `{command}`, because")),
-                    "{text}"
-                );
-            }
+        for planned in [false, true] {
+            let mut result = removal(BranchState::KeptUnmerged, planned);
+            result.force = force;
+            result.checkouts[0].branch = "own".to_owned();
+            result.checkouts[0].repository = "/r/app".to_owned();
+            let text = result.to_string();
+            check_text(&text);
+            let given = |given: bool, flag| if given { flag } else { "" };
+            let command = if planned {
+                format!(
+                    "mxv remove triage{} --delete-unmerged",
+                    given(force, " --force"),
+                )
+            } else {
+                "git -C /r/app branch -D own".to_owned()
+            };
+            assert!(
+                text.contains(&format!("let a person run `{command}`, because")),
+                "{text}"
+            );
         }
     }
     for fate in [

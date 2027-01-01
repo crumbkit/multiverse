@@ -83,7 +83,7 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
-    assert_eq!(text.lines().count(), 24, "{text}");
+    assert_eq!(text.lines().count(), 23, "{text}");
 }
 
 #[test]

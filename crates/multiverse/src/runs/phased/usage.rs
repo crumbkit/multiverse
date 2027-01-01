@@ -1,10 +1,9 @@
 //! Reads what the units of a workspace use: the processes and containers
 //! that may run, the memory of the containers, and the logs.
 
-use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
-use phase::{Cancel, Handle, LineSink, LogLine, LogNote, LogRequest, PhaseError, RunnerKind};
+use phase::{Cancel, Handle, LineSink, LogLine, LogNote, LogRequest, PhaseError};
 
 use super::{app, main_process};
 use crate::error::Error;
@@ -67,33 +66,15 @@ impl Runs {
             if !row.state.may_run() {
                 continue;
             }
-            match &row.handle {
-                Some(Handle::Pid { pid, .. }) => footprint.pids.push(*pid),
-                Some(Handle::Container { id, .. }) => {
-                    footprint.containers.push(id.as_str().to_owned());
-                }
-                _ => {}
+            if let Some(Handle::Pid { pid, .. }) = &row.handle {
+                footprint.pids.push(*pid);
             }
         }
         Ok(footprint)
     }
 
-    /// Returns the resident memory of the containers of `footprint`, as
-    /// docker measures it. It runs no docker command for a footprint
-    /// without containers.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::DockerMissing`], [`Error::DockerUnavailable`] and
-    /// [`Error::DockerFailed`].
-    pub fn container_memory(&self, footprint: &Footprint) -> Result<u64, Error> {
-        Ok(phase::container::container_memory(&footprint.containers)?
-            .values()
-            .fold(0_u64, |sum, bytes| sum.saturating_add(*bytes)))
-    }
-
-    /// Returns the names of the processes and containers of `workspace`
-    /// that may run, in start order.
+    /// Returns the names of the processes of `workspace` that may run, in
+    /// start order.
     ///
     /// # Errors
     ///
@@ -145,24 +126,5 @@ impl Runs {
             Err(_) if cancel.is_cancelled() => Ok(true),                // the read was stopped
             Err(error) => Err(self.phase_error(id, error)),
         }
-    }
-
-    /// Returns the docker containers of `workspace`, running or stopped,
-    /// which a removal removes, in name order. It runs no docker command
-    /// for a workspace that phase has not run.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::StateUnreadable`] when a run directory cannot be
-    /// read, and the errors of [`Runs::status`].
-    pub fn docker_containers(&self, workspace: &Workspace) -> Result<Vec<String>, Error> {
-        let mut containers = BTreeSet::new();
-        let manifest = self.manifest_of(workspace);
-        for (name, row) in self.phase_rows(workspace, manifest.as_ref())? {
-            if row.runner == RunnerKind::Container && row.handle.is_some() {
-                containers.insert(name);
-            }
-        }
-        Ok(containers.into_iter().collect())
     }
 }

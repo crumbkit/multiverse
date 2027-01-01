@@ -18,8 +18,7 @@ use super::{
     MANIFEST_UNRUNNABLE, PERMISSIONS_NOT_GRANTED, PORT_NOT_FOUND, PORT_TAKEN,
     PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND,
     PROCESS_NOT_READY, PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE, RunFailure, SECRET_NOT_GRANTED,
-    SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, VOLUME_RENAMED, WORKSPACE_NOT_CURRENT,
-    WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
+    SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
 };
 use crate::failures::shown;
 
@@ -28,8 +27,6 @@ impl Failure for RunFailure {
         match self {
             Self::NotCurrent => WORKSPACE_NOT_CURRENT,
             Self::Running { .. } => WORKSPACE_RUNNING,
-            Self::Volumes { .. } => WORKSPACE_VOLUMES,
-            Self::VolumeRenamed { .. } => VOLUME_RENAMED,
             Self::Unrunnable { kind, .. } => unrunnable_code(kind),
             Self::ManifestMissing { .. } => MANIFEST_NOT_FOUND,
             Self::Manifest { error, .. } => match error.problem {
@@ -101,14 +98,7 @@ impl Failure for RunFailure {
                 Field::new("workspace", workspace),
                 Field::new("processes", FieldValue::list(processes.iter())),
             ],
-            Self::Volumes {
-                workspace, volumes, ..
-            } => vec![
-                Field::new("workspace", workspace),
-                Field::new("volumes", FieldValue::list(volumes.iter())),
-            ],
-            Self::VolumeRenamed { .. }
-            | Self::Unrunnable { .. }
+            Self::Unrunnable { .. }
             | Self::BuildFailed { .. }
             | Self::BuildUnstartable { .. }
             | Self::BuildTimedOut { .. } => self.transition_fields(),
@@ -298,10 +288,8 @@ impl RunFailure {
             | Self::DetachedListener { .. }
             | Self::Unstoppable { .. }
             | Self::Running { .. }
-            | Self::VolumeRenamed { .. }
             | Self::Unrunnable { .. }
-            | Self::Secret { .. }
-            | Self::Volumes { .. } => Vec::new(),
+            | Self::Secret { .. } => Vec::new(),
         }
     }
 }

@@ -202,7 +202,7 @@ pub(super) fn plan(
     // record may name what looks orphaned. The broken record then stands
     // in the summary, and the pass deletes nothing.
     let runs = environment.runs()?;
-    if let Ok(orphans) = workspaces.orphans(&archives, &runs, false) {
+    if let Ok(orphans) = workspaces.orphans(&archives, &runs) {
         for orphan in orphans {
             match orphan.kind {
                 OrphanKind::RunFiles { .. } | OrphanKind::RunRecord { .. } => {
@@ -280,7 +280,7 @@ pub(super) fn run(
     };
     for orphan in &repairs.derived {
         let failure = match workspaces.sweep_orphan(&archives, &runs, orphan) {
-            Ok(Swept::Deleted { .. }) => {
+            Ok(Swept::Deleted) => {
                 freed = freed.saturating_add(orphan.bytes);
                 continue;
             }

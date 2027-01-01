@@ -231,9 +231,6 @@ impl<B: Backend> Workspaces<B> {
         // directory that something else may hold by then.
         self.mark(archives, &archive.name, None)?;
         (self.checkpoint)("record")?;
-        if archive.containers_ran {
-            runs.remember_containers(&archive.name)?;
-        }
         // A mirror made again holds none of the archive's pins.
         let mut pinned = original;
         pinned

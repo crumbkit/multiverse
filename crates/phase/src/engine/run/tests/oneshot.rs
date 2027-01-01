@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::{Env, World, container_app, host_app, name, only, outcome, plan, soon};
+use super::{Env, World, host_app, name, only, outcome, plan, soon};
 use crate::cancel::Cancel;
 use crate::plan::{AppPlan, ProcessKind, ProcessPlan, RunnerKind};
 use crate::record::run::{Ended, EntryState, Exit, ObjectKey, RunRecord};
@@ -471,61 +471,6 @@ fn a_oneshot_without_once_runs_again_after_a_restart_of_only_the_app_it_depends_
 
     assert_eq!(outcome(&report, "tables"), &AppOutcome::Started);
     assert_eq!(world.host.launches().last().unwrap(), "tables/provision");
-}
-
-#[test]
-fn a_oneshot_without_once_runs_again_after_its_container_dependency_restarts() {
-    let world = World::new();
-    world.host.ends_as("tables/provision", Exit::Code(0));
-    let plan = plan(vec![
-        container_app("db"),
-        provisioning_app("tables", false, &["db"]),
-    ]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .insert("db/server".to_owned());
-    let unchanged = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    assert_eq!(outcome(&unchanged, "tables"), &AppOutcome::AlreadyRunning);
-
-    restart(&world, &plan, &only("db"));
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "tables"), &AppOutcome::Started);
-    assert_eq!(
-        world.host.launches(),
-        vec!["tables/provision", "tables/provision"]
-    );
-}
-
-#[test]
-fn a_oneshot_without_once_runs_again_after_docker_starts_its_dependency_again_by_itself() {
-    let world = World::new();
-    world.host.ends_as("tables/provision", Exit::Code(0));
-    let plan = plan(vec![
-        container_app("db"),
-        provisioning_app("tables", false, &["db"]),
-    ]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .insert("db/server".to_owned());
-    // Docker's restart policy starts the container again, which changes
-    // when Docker last started it and nothing in the run record.
-    world
-        .containers
-        .starts
-        .borrow_mut()
-        .push(vec!["db/server".to_owned()]);
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
-    assert_eq!(outcome(&report, "tables"), &AppOutcome::Started);
 }
 
 #[test]

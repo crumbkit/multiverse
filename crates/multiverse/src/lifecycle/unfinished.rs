@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::{Lifecycle, RemovalDone, Removed};
 use crate::error::Error;
 use crate::record::Workspace;
-use crate::runs::{Runs, Volumes};
+use crate::runs::Runs;
 use crate::workspaces::Removal;
 
 /// A step of a removal after the deletion of the workspace's record, in the
@@ -15,8 +15,6 @@ use crate::workspaces::Removal;
 pub enum RemovalStep {
     /// The deletion of the run files.
     RunFiles,
-    /// The deletion of the docker volumes.
-    Volumes,
     /// The deletion of the directory of the service data.
     ServiceData,
 }
@@ -34,35 +32,25 @@ pub struct Leftovers {
     /// id, those that exist, when the deletion of the run files failed.
     /// Unlike `run_files`, `mxv repair --orphans` finds them by the id.
     pub phase: Vec<PathBuf>,
-    /// The docker names of the volumes, or none when the workspace had none
-    /// or the removal deleted them.
-    pub volumes: Vec<String>,
     /// The directory of the service data, such as the PostgreSQL cluster
     /// and its secret, or `None` when the workspace had none.
     pub services: Option<PathBuf>,
 }
 
 impl Leftovers {
-    /// Returns what remains of `workspace`, whose docker volumes were
-    /// `volumes`, after `step` failed. The directory of the service data
-    /// counts as remaining when its own deletion failed, or when mxv cannot
-    /// tell whether it exists.
-    pub(super) fn after(
-        runs: &Runs,
-        step: RemovalStep,
-        workspace: &Workspace,
-        volumes: Vec<String>,
-    ) -> Self {
+    /// Returns what remains of `workspace` after `step` failed. The directory
+    /// of the service data counts as remaining when its own deletion failed,
+    /// or when mxv cannot tell whether it exists.
+    pub(super) fn after(runs: &Runs, step: RemovalStep, workspace: &Workspace) -> Self {
         let services = workspace
             .id
             .as_ref()
             .and_then(|id| runs.service_data(id))
             .map(|data| data.dir().to_path_buf())
             .filter(|dir| step == RemovalStep::ServiceData || dir.try_exists().unwrap_or(true));
-        let (run_files, volumes) = match step {
-            RemovalStep::RunFiles => (Some(runs.workspace_dir(&workspace.name)), volumes),
-            RemovalStep::Volumes => (None, volumes),
-            RemovalStep::ServiceData => (None, Vec::new()),
+        let run_files = match step {
+            RemovalStep::RunFiles => Some(runs.workspace_dir(&workspace.name)),
+            RemovalStep::ServiceData => None,
         };
         let phase = workspace
             .id
@@ -73,7 +61,6 @@ impl Leftovers {
         Self {
             run_files,
             phase,
-            volumes,
             services,
         }
     }
@@ -96,16 +83,10 @@ pub struct UnfinishedRemoval {
 
 impl<B> Lifecycle<'_, B> {
     /// Deletes what remains of the workspace whose checkouts and record
-    /// `removal` deleted: its run files, its docker volumes `volumes` and
-    /// its service data. The caller holds the workspace's lock.
-    pub(super) fn delete_rest(
-        &self,
-        removal: Removal,
-        volumes: Volumes,
-        secrets: usize,
-    ) -> Removed {
-        let names = volumes.names();
-        match self.run_rest(&removal.workspace, volumes) {
+    /// `removal` deleted: its run files and its service data. The caller
+    /// holds the workspace's lock.
+    pub(super) fn delete_rest(&self, removal: Removal, secrets: usize) -> Removed {
+        match self.run_rest(&removal.workspace) {
             Ok((held, services)) => Removed::Done(RemovalDone {
                 removal,
                 held,
@@ -113,7 +94,7 @@ impl<B> Lifecycle<'_, B> {
                 secrets,
             }),
             Err((step, error)) => Removed::Unfinished(Box::new(UnfinishedRemoval {
-                left: Leftovers::after(self.runs, step, &removal.workspace, names),
+                left: Leftovers::after(self.runs, step, &removal.workspace),
                 removal,
                 step,
                 error,
@@ -127,24 +108,14 @@ impl<B> Lifecycle<'_, B> {
     fn run_rest(
         &self,
         workspace: &Workspace,
-        volumes: Volumes,
     ) -> Result<(Vec<String>, Option<PathBuf>), (RemovalStep, Error)> {
         let checkpoint = self.workspaces.checkpoint;
         let id = workspace.id.as_ref();
         let held = checkpoint("removed")
             .and_then(|()| self.runs.forget(&workspace.name, id))
             .map_err(|error| (RemovalStep::RunFiles, error))?;
-        checkpoint("forgotten")
-            .and_then(|()| {
-                if volumes.is_empty() {
-                    Ok(())
-                } else {
-                    self.runs.delete_volumes(volumes)
-                }
-            })
-            .map_err(|error| (RemovalStep::Volumes, error))?;
         // Every unit has stopped, so nothing has the cluster open.
-        let services = checkpoint("volumes")
+        let services = checkpoint("forgotten")
             .and_then(|()| id.map_or(Ok(None), |id| self.runs.delete_service_data(id)))
             .and_then(|services| checkpoint("services").map(|()| services))
             .map_err(|error| (RemovalStep::ServiceData, error))?;

@@ -151,11 +151,6 @@ const HINTS: &[Hint] = &[
         "no workspace is there yet, and only the caller knows the repository",
     ),
     hint(
-        &["mxv::volume::renamed"],
-        "keep the data of each old volume",
-        "docker copies the data, and mxv refuses the add until the old volume is gone",
-    ),
-    hint(
         &["mxv::exec::sandboxed_terminal"],
         "run the command with no terminal",
         "a call holds no redirection",
@@ -278,29 +273,6 @@ fn sources() -> Vec<Error> {
         Error::ManifestUntrusted {
             path: text(),
             reason: told(),
-        },
-        Error::DockerMissing { source: denied() },
-        Error::DockerComposeMissing {
-            message: told(),
-            docker_line: None,
-        },
-        Error::DockerNoAddressPool {
-            message: told(),
-            docker_line: None,
-        },
-        Error::DockerUnavailable {
-            message: told(),
-            docker_line: None,
-        },
-        Error::DockerFailed {
-            operation: "pull".to_owned(),
-            container: None,
-            message: told(),
-            docker_line: Some(text()),
-        },
-        Error::DockerForeign {
-            kind: "volume",
-            name: text(),
         },
     ]
 }

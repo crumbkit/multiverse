@@ -8,9 +8,6 @@ use crumbkit::Code;
 pub const WORKSPACE_NOT_CURRENT: Code = Code::from_spelling("mxv::workspace::not_current");
 /// The code of a removal that running processes stop.
 pub const WORKSPACE_RUNNING: Code = Code::from_spelling("mxv::workspace::running");
-/// The code of `mxv add` to a workspace of one checkout whose containers'
-/// volumes hold data under the names that adding a checkout prefixes.
-pub const VOLUME_RENAMED: Code = Code::from_spelling("mxv::volume::renamed");
 /// The code of a unit name that phase cannot run, such as one with an
 /// uppercase letter.
 pub const MANIFEST_UNIT_NAME: Code = Code::from_spelling("mxv::manifest::unit_name");
@@ -40,8 +37,6 @@ pub const POSTGRES_CLUSTER_VERSION: Code = Code::from_spelling("mxv::postgres::c
 /// cannot be read, or holds files and no `PG_VERSION`.
 pub const POSTGRES_CLUSTER_UNREADABLE: Code =
     Code::from_spelling("mxv::postgres::cluster_unreadable");
-/// The code of a removal that the workspace's docker volumes stop.
-pub const WORKSPACE_VOLUMES: Code = Code::from_spelling("mxv::workspace::volumes");
 /// The code of a checkout without an `mxv.toml`.
 pub const MANIFEST_NOT_FOUND: Code = Code::from_spelling("mxv::manifest::not_found");
 /// The code of a manifest key that the schema does not declare.
@@ -116,8 +111,6 @@ pub const SECRET_SET_IN_MANIFEST: Code = Code::from_spelling("mxv::secret::set_i
 pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_NOT_CURRENT,
     WORKSPACE_RUNNING,
-    WORKSPACE_VOLUMES,
-    VOLUME_RENAMED,
     MANIFEST_UNIT_NAME,
     MANIFEST_UNRUNNABLE,
     SERVICE_BINARY_MISSING,

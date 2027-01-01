@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::manifest::{Joined, Manifest};
 use crate::testing::texts;
 
-const TEXT: &str = "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"db\", \"api\"]\n[processes.api]\nargv = [\"true\"]\ndepends_on = [\"db\"]\n[containers.db]\nimage = \"redis:7\"\n[processes.admin]\nargv = [\"true\"]\n";
+const TEXT: &str = "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"db\", \"api\"]\n[processes.api]\nargv = [\"true\"]\ndepends_on = [\"db\"]\n[processes.db]\nargv = [\"true\"]\n[processes.admin]\nargv = [\"true\"]\n";
 
 fn manifest() -> Manifest {
     Manifest::parse(TEXT, Path::new("/repo/mxv.toml")).unwrap()

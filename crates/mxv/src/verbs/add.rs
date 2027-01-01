@@ -125,21 +125,6 @@ pub(crate) fn add_with_warnings(
         }
         .into());
     }
-    // Adding a checkout prefixes the names of the first checkout's
-    // volumes, so a volume that holds data under its old name would be
-    // left behind. `add` refuses before it clones anything.
-    let volumes = environment
-        .runs()?
-        .renamed_volumes(&workspace)
-        .map_err(MxvFailure::from)?;
-    if !volumes.is_empty() {
-        return Err(RunFailure::VolumeRenamed {
-            workspace: name.to_string(),
-            volumes,
-            given: Box::new(given),
-        }
-        .into());
-    }
     let outcome = workspaces
         .add(&name, &repo, mode, manifest.as_ref())
         .map_err(|error| told(MxvFailure::from(error).into()))?;

@@ -55,9 +55,8 @@ pub(crate) struct CleanRow {
     /// deletion, or the bytes that the disposable directories take on a dry
     /// run, which is 0 for a workspace that the run kept. For an archived
     /// workspace it is the bytes that its directory took, and for a deleted
-    /// archive the bytes that its files and its service data took, without its
-    /// docker volumes. A file with a hard link outside the deleted directory
-    /// frees nothing.
+    /// archive the bytes that its files and its service data took. A file
+    /// with a hard link outside the deleted directory frees nothing.
     #[row(column)]
     pub(crate) freed: Size,
     /// The bytes that the workspace's disposable directories took on disk
@@ -90,8 +89,7 @@ pub(crate) struct CleanRow {
     /// declares disposable, which the prompt named.
     #[row(long)]
     pub(super) manifest_paths: Vec<String>,
-    /// The docker volumes that the run deleted with an expired archive, or
-    /// would delete.
+    /// Always empty; retained for schema compatibility.
     #[row(long)]
     pub(super) volumes: Vec<String>,
     /// The directory of the workspace's service data, such as its local

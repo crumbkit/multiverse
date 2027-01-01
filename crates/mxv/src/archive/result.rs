@@ -213,7 +213,7 @@ pub(crate) struct ArchiveResult {
     /// The extra entries of the workspace's directory that the archive
     /// holds.
     pub(super) root_files: Vec<String>,
-    /// The docker volumes that `--delete-volumes` deleted.
+    /// Always empty; retained for schema compatibility.
     pub(super) volumes: Vec<String>,
     /// What the run could not read or finish, one sentence for each.
     pub(super) warnings: Vec<String>,
@@ -283,8 +283,6 @@ pub(super) struct Done {
     /// The entries written into a disposable directory after mxv measured
     /// it, which the run deleted.
     pub(super) late: Vec<String>,
-    /// The volumes that the run deleted.
-    pub(super) volumes: Vec<String>,
     /// The warnings.
     pub(super) warnings: Vec<String>,
     /// The directory to change to.
@@ -327,7 +325,7 @@ pub(super) fn result_of(
             .iter()
             .map(|entry| entry.path.clone())
             .collect(),
-        volumes: done.volumes,
+        volumes: Vec::new(),
         warnings: done.warnings,
         restore: calls::line(&calls::restore(archive.name.as_str())),
         cd: done.cd,

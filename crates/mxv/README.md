@@ -427,8 +427,7 @@ mxv keeps one JSON record for each workspace in
 `~/.local/state/mxv/workspaces/<name>.json`. Each record has the `kind`
 `clone`, and names each clone's mirror in `mirror`. Every record also holds
 the workspace's stable `id`, 32 lowercase hex digits that mxv mints when it
-creates the workspace and never changes, and that labels the workspace's
-docker objects. A record that holds an `id` has version 3, so an mxv from
+creates the workspace and never changes. A record that holds an `id` has version 3, so an mxv from
 before stable ids refuses it as one that a newer mxv wrote, rather than
 rewriting it without the id. A record of a workspace with two or more
 checkouts has version 4. An mxv from before several repositories refuses
@@ -572,8 +571,7 @@ declares it in its own workspace manifest, as
 the units it declares in each workspace of that
 repository, in the background, and returns once each is ready. No mxv
 process stays running. A unit is one entry of the
-manifest's `[processes.*]` or `[containers.*]` tables: a process that runs
-on the host or a container that runs in Docker.
+manifest's `[processes.*]` table: a process that runs on the host.
 
 ```toml
 version = 1                                  # optional; a higher version fails
@@ -624,12 +622,12 @@ explain the others:
 | `processes.<name>.ports` | Variables that receive a host port, each naming a port of `ports`. |
 | `processes.<name>.listen` | The port that the process listens on, which must be one of the ports it receives through `ports` or an `env` placeholder. A port has at most one listener. |
 | `processes.<name>.ready` | `port` or `log`, and `timeout_seconds`, from 1 to 3600 with a default of 60. `port` defaults to the listen port, and it must be the listen port or a port the process receives; the process is ready when a TCP connection to 127.0.0.1 or `::1` on that port succeeds. `log` is a regular expression; the process is ready when it writes a log line that matches, after this `up` started it. An empty `log` pattern fails with `mxv::manifest::invalid` and the line of the key. A table may not set both. |
-| `processes.<name>.depends_on` | Units that start, and are ready, before this one. Units that do not depend on each other start together, and processes start before containers, so a process that needs a migration or a container, or shares a file with another unit at start, must list that unit. A cycle fails. In a workspace with several checkouts it may name a unit of another checkout as `<checkout>/<unit>`, as [Manifests of several checkouts](#manifests-of-several-checkouts) describes. |
+| `processes.<name>.depends_on` | Units that start, and are ready, before this one. Units that do not depend on each other start together, so a process that needs a migration, or shares a file with another unit at start, must list that unit. A cycle fails. In a workspace with several checkouts it may name a unit of another checkout as `<checkout>/<unit>`, as [Manifests of several checkouts](#manifests-of-several-checkouts) describes. |
 | `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. A unit that does not list it in `depends_on` can start before it has finished. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table, and no key changes that limit. When it runs longer, `mxv up` stops it and fails with `mxv::process::not_ready`, so a longer job cannot be a oneshot. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. When another unit fails, `mxv up` stops a oneshot that still runs, so a migration must also survive a run that was cut off, and complete on the next one. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
-| `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. Containers do not take the key, and [Tasks](#tasks) says what it does for a task. |
+| `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. [Tasks](#tasks) says what it does for a task. |
 | `processes.<name>.permissions` | Runs the process under phase's sandbox, with the grants of `write`, `listen` and `connect`. An empty table runs it sandboxed with no grants, and a process without the table runs unsandboxed. [Sandboxed processes](#sandboxed-processes) describes it. |
 | `processes.<name>.permissions.write` | Paths that the process may write: `$STATE`, the process's own state directory, or a path relative to the repository root without `..`, such as `target`. An absolute path, a path with `..`, the root itself, a path inside `.git` in any case, and any other `$` name fail with `mxv::manifest::invalid` and the path's line. |
-| `processes.<name>.permissions.listen` | Ports that the process may listen on. Each is its `listen` port or a port it receives, and a process with a `listen` port must name it here. A port that another process listens on or a container publishes fails with `mxv::manifest::invalid` and its line. |
+| `processes.<name>.permissions.listen` | Ports that the process may listen on. Each is its `listen` port or a port it receives, and a process with a `listen` port must name it here. A port that another process listens on fails with `mxv::manifest::invalid` and its line. |
 | `processes.<name>.permissions.connect` | Units that the process may connect to. Each must be a unit that the process depends on through `depends_on`, and a unit of another checkout is written as `<checkout>/<unit>` in both. |
 | `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. `mxv archive --yes` keeps these directories, except browser-test output. |
 | `clone_on_new` | Globs of more ignored directories that `mxv new` clones from this repository, such as `["web/.venv/"]`, under the same rule. |
@@ -741,10 +739,7 @@ anything, so running units keep running:
 
 Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
 process to be ready ends the build's process group and stops the processes that
-this `up` started, and mxv exits with 128 plus the signal. When docker is
-creating or starting a container at that moment, mxv first waits up to 5
-seconds for it, so that it can remove the container, and says on standard error
-which unit it waits for. A second signal
+this `up` started, and mxv exits with 128 plus the signal. A second signal
 during that stop ends mxv at once and leaves the rest running; `mxv down` stops
 them. A signal that mxv started out ignoring, as `SIGHUP` under `nohup`, stays
 ignored. While the builds wait and run, mxv holds the
@@ -801,7 +796,7 @@ ports = { PORT = "web" }
 mxv accepts these mistakes and warns about each one, naming the unit and
 what to write instead:
 
-- A word of `argv` or `build`, or a value of a container's `env`, holds
+- A word of `argv` or `build` holds
   `{port.<name>}` for a port that `ports` declares. The program receives the
   braces as text. The script of a shell's `-c` gets no warning.
 - A whole word of `argv` is `$NAME`, the process receives a variable of that
@@ -840,7 +835,7 @@ from = "api"
 
 [provides.daemon-socket]
 kind = "socket"                        # the only kind so far
-unit = "daemon"                        # a process or container of this file
+unit = "daemon"                        # a process of this file
 path = "run/daemon.sock"               # inside the checkout
 ```
 
@@ -983,7 +978,7 @@ runs, named by the checkout's origin key, as `mxv needs` reads it. It prints the
 (with a note when the working tree has changes), each `[service.*]` with
 its kind, such as `mxv/postgres@1`, and its tables, buckets, queues,
 keys and roles, each `[needs.*]` with its repository or contract, each
-`[provides.*]` socket, each process and container addressed
+`[provides.*]` socket, each process addressed
 `<origin key>#<unit>`, and each task. A unit lists the services it names
 and the needs its starmap file binds, and each of its variables with
 whether it is a secret, whether the unit needs it and what feeds it:
@@ -1132,7 +1127,7 @@ as described below.
 mxv starts those services when they are stopped, waits until they are ready,
 and then runs the task, so `mxv run test` is the only command a repository's
 tests need. It asks about no permission and no unit's secret, because it starts
-no process and no container; run `mxv up` first when a task talks to one of those. The
+no process; run `mxv up` first when a task talks to one of those. The
 backends of a workspace start together, so a task that needs one service
 starts them all. A mise task names no service, so it starts every one. To run
 a mise task without them, declare it with no `needs`:
@@ -1212,54 +1207,12 @@ or to mxv's process group, the place is freed and the task runs on, no longer
 counted by deadband. mxv does not hold the workspace's lock while a task runs, so `mxv up` and
 `mxv down` still work.
 
-### Containers
-
-A manifest may declare containers beside its processes. mxv runs them with
-the `docker` program on `PATH`. This manifest runs DynamoDB Local and
-LocalStack for an `api` process:
-
-```toml
-ports = ["api", "dynamodb", "localstack"]
-
-[containers.dynamodb]
-image = "amazon/dynamodb-local:2.5.4"        # pinned by a tag or a digest
-command = ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/data"]
-ports = { 8000 = "dynamodb" }                # container port = port name
-volumes = { data = "/data" }                 # volume name = mount path
-
-[containers.localstack]
-image = "localstack/localstack:4.0.3"
-env = { SERVICES = "s3,sqs" }
-ports = { 4566 = "localstack" }
-ready = { timeout_seconds = 120 }
-
-[processes.api]
-argv = ["cargo", "run", "--bin", "api"]
-ports = { PORT = "api", DYNAMODB_PORT = "dynamodb", LOCALSTACK_PORT = "localstack" }
-listen = "api"
-depends_on = ["dynamodb", "localstack"]
-```
-
-| Key | Meaning |
-| --- | --- |
-| `containers.<name>.image` | The image. It is required, and it must be pinned by a tag other than `latest` or by a digest. |
-| `containers.<name>.command` | Arguments that replace the image's command. It is optional. |
-| `containers.<name>.env` | Variables that the container receives, as they are written. A value takes no `{port.<name>}`, and mxv warns about one. Inside the container, a program listens on the container port that `ports` maps, which is the same in every workspace. |
-| `containers.<name>.ports` | The TCP ports that mxv publishes: each key is a container port from 1 to 65535, and each value names a port of `ports`. A container that publishes a port is that port's listener, and a port has at most one listener, process or container. |
-| `containers.<name>.volumes` | Named volumes: each key names a volume, and each value is the absolute path it mounts at inside the container. mxv mounts no directory of the host. |
-| `containers.<name>.owner` | The owner that `mxv up` gives the root directory of each of the container's volumes: a numeric `uid` or `uid:gid`, such as `"999:999"`, or `"keep"` to leave each volume as it is. It is optional. Without it, mxv gives the volumes to the user that the container runs as, and leaves them alone when that user is root. Use it for an image that names a `USER` and has no `id` program, or with `"keep"` on a machine that cannot pull the helper image. A name, the id 4294967295 and an `owner` on a container with no `volumes` are invalid. A changed `owner` replaces the container on the next `up`. |
-| `containers.<name>.ready` | `port` and `timeout_seconds`, as for a process. `port` must be a port that the container publishes, and it defaults to that port when the container publishes exactly one. A container's readiness check waits only for a port, so `log` is invalid here, and a container's `env` values hold no port placeholders. |
-| `containers.<name>.depends_on` | Units that start, and are ready, before this one. `up` launches containers one after another, and containers that do not depend on each other then wait to be ready at the same time. A unit of another checkout is written as `<checkout>/<unit>`. |
-
-A container takes no `permissions`, because Docker runs it and phase's
-sandbox holds only host processes. `permissions` under `[containers.*]`
-fails with `mxv::manifest::invalid` and its line.
-
-Units share one set of names, and any unit may depend on
-any other. A process receives a container's host port through its own
-`ports`, as `api` receives `DYNAMODB_PORT` above.
+### Units and phase
 
 mxv runs a workspace's app with phase, the library in `crates/phase`.
+A `[containers.*]` table in `mxv.toml` is refused with `mxv::manifest::invalid`:
+mxv runs host processes and native local services rather than Docker containers.
+
 A unit name must be a name phase accepts: 1 to 64 lowercase letters,
 digits, `-` and `_`, starting with a letter or a digit. A manifest with any other unit name fails
 with `mxv::manifest::unit_name`, and one that breaks another of phase's plan
@@ -1290,15 +1243,14 @@ write its own state and temporary directories. `permissions` adds:
   link in the path of the checkout itself does not matter.
 - `listen`: the ports that the process may listen on, on the loopback
   address. A process with a `listen` port must name it here, and the
-  manifest fails without it. A port that another process listens on or a
-  container publishes fails, so a process cannot take a dependency's port.
+  manifest fails without it. A port that another process listens on fails, so
+  a process cannot take a dependency's port.
 - `connect`: the units that the process may connect to
   over the loopback address.
 
 phase's sandbox opens the ports that the units of `connect` serve, and no
-other: the `listen` port of a process, the ports that a sandboxed
-process's `permissions.listen` names and the ports that a container
-publishes. A port that a unit only receives through `ports` or an `env`
+other: the `listen` port of a process and the ports that a sandboxed
+process's `permissions.listen` names. A port that a unit only receives through `ports` or an `env`
 placeholder stays closed unless the unit that serves it is in `connect`. A
 unit of `connect` must be one of the process's `depends_on`, and the
 manifest fails with `mxv::manifest::invalid` and a hint to add it to
@@ -1413,18 +1365,10 @@ It asks nothing when there is no grant to remove; units
 that run keep running, and the next `mxv up` asks again, except for routine
 access, which needs no yes.
 
-This manifest runs four sandboxed processes beside two containers:
+This manifest runs four sandboxed processes:
 
 ```toml
-ports = ["auth", "api", "web", "dynamodb", "localstack"]
-
-[containers.dynamodb]
-image = "amazon/dynamodb-local:2.5.4"
-ports = { 8000 = "dynamodb" }
-
-[containers.localstack]
-image = "localstack/localstack:4.0.3"
-ports = { 4566 = "localstack" }
+ports = ["auth", "api", "web"]
 
 [processes.auth]
 argv = ["cargo", "run", "--bin", "auth"]
@@ -1434,17 +1378,17 @@ permissions = { write = ["target"], listen = ["auth"] }
 
 [processes.server]
 argv = ["cargo", "run", "--bin", "server"]
-ports = { PORT = "api", AUTH_PORT = "auth", DYNAMODB_PORT = "dynamodb", LOCALSTACK_PORT = "localstack" }
+ports = { PORT = "api", AUTH_PORT = "auth" }
 listen = "api"
-depends_on = ["auth", "dynamodb", "localstack"]
-permissions = { write = ["target"], listen = ["api"], connect = ["auth", "dynamodb", "localstack"] }
+depends_on = ["auth"]
+permissions = { write = ["target"], listen = ["api"], connect = ["auth"] }
 
 [processes.worker]
 argv = ["cargo", "run", "--bin", "worker"]
-ports = { DYNAMODB_PORT = "dynamodb", LOCALSTACK_PORT = "localstack" }
+ports = { API_PORT = "api" }
 ready = { log = "^worker ready" }
-depends_on = ["dynamodb", "localstack"]
-permissions = { write = ["target"], connect = ["dynamodb", "localstack"] }
+depends_on = ["server"]
+permissions = { write = ["target"], connect = ["server"] }
 
 [processes.web]
 argv = ["pnpm", "run", "dev"]
@@ -1462,9 +1406,8 @@ phase runs each host process: `seatbelt (partial: <reason>)` on macOS, or
 permissions)`. On macOS the reason is that the sandbox cannot limit the
 process's listening ports to the loopback interface. Seatbelt limits which
 ports a process may listen on but not which addresses, so the process can
-listen on each of its ports on every address of the machine. It is null for a
-container. A process that phase started is shown as its run record
-recorded it.
+listen on each of its ports on every address of the machine. A process that
+phase started is shown as its run record recorded it.
 
 #### The environment of a host process
 
@@ -1488,7 +1431,7 @@ The plan that phase runs declares every variable above for each host
 process and marks it optional, so the plan is the same whichever shell runs
 `mxv up`. An `up` from a shell with other variables leaves running
 processes as they are, and `mxv restart` starts them with the variables of
-the current shell. A container receives only its manifest `env`.
+the current shell.
 
 The decision record
 [host-process-environment.md](docs/decisions/host-process-environment.md)
@@ -1916,89 +1859,6 @@ and `variable`, and `failures` holds one object per failure, each with
 output prints one `cause:` line for each. No field and no message quotes a
 value.
 
-#### Containers
-
-phase runs each container as a Docker Compose project of its own, so it
-needs docker's `compose` plugin; without it `up` fails with
-`mxv::docker::compose_missing`. The project of the container `<unit>` is
-`phase-<hash>-<unit>`, where `<hash>` is 16 hex digits of a hash of the
-workspace's stable id, and its container is `phase-<hash>-<unit>.main`. The
-named volume `<volume>` of a workspace is `phase-<hash>.<volume>`, which
-every container of the workspace that names it shares. phase labels each
-container and volume with `mxv.workspace-id=<id>` and the path of its run
-record in `mxv.run-record`, a container also with `mxv.app=<unit>`, and a
-volume with `mxv.volume=<volume>`. phase writes no compose file: a value
-such as a token is only in the environment of the `docker compose` process
-and in the container. phase publishes each port on 127.0.0.1 only, and
-every container runs on docker's default bridge network, so a container
-reaches another container, or a process on the host, through that one's
-published port on the host's 127.0.0.1.
-
-Before it stops, removes or reuses a container or volume, phase reads the
-object's labels, and when they name another workspace it leaves the object
-alone and `up` fails with `mxv::docker::foreign_object`. `status`, `down`
-and `logs` run docker only for a workspace whose run record holds a
-container, and `remove` only for a workspace that phase has run a container
-of, so a missing docker or a daemon that does not answer never stops a
-workspace that has never run a container.
-
-- `mxv up` pulls a missing image, starts the container, and waits for its
-  readiness port. Docker's port proxy accepts a connection before anything
-  in the container listens, so phase counts the port as answering only
-  when a connection stays open for 0.3 seconds or the container sends data.
-  The container is ready once docker, asked after that answer, says that it
-  still runs.
-  When the container stops first, `up` fails with `mxv::process::exited`
-  and its exit code; when it misses its timeout, `up` fails with
-  `mxv::process::not_ready`. Either way, and after any other failure, `up`
-  removes the containers and stops the processes it started. phase replaces
-  a running container whose image, command, ports or variable names
-  changed, or whose variable value changed, such as a value of its `env`.
-  A replaced container loses everything outside its named
-  volumes. phase compares a keyed digest of the values and keeps neither
-  the values nor the digest's key in the run record. The first `up` after
-  an upgrade of mxv from a version without this digest replaces every
-  running container once, and later `up`s keep each container.
-- `mxv down` stops each container, which sends SIGTERM and then SIGKILL
-  after the grace, and removes it. Its named volumes stay, with their data,
-  until `mxv remove --delete-volumes` deletes them.
-- `mxv status` reports a container's state as docker reports it, with
-  `kind` set to `container` and `pid` and `log` null. An exited container's
-  `code` is the code that docker reports, such as 137 for a container that
-  SIGKILL ended, and its `signal` is null. When docker does not answer, the
-  state is `unknown` and `reason` says why.
-- `mxv logs` prints `docker logs` of the container, its standard output and
-  standard error together. When the container has no log, `logs` prints
-  nothing and a warning on standard error that says why, and exits 0: the
-  container has not started yet, `down` has stopped and removed it, docker
-  no longer has it, as after a removal by hand, or phase's run record
-  names it by a name or id that phase cannot use. Without `-f`, `logs`
-  stops docker and fails with `mxv::docker::failed` when docker prints
-  nothing for 30 seconds.
-- docker prints its own errors on standard error among the container's
-  lines. mxv recognises only the lines that start with
-  `Error response from daemon:`, `Error: No such container:`,
-  `error from daemon in stream:` or `Cannot connect to the Docker daemon`.
-  When docker exits with code 1 just after such a line, the line becomes
-  the message of `mxv::docker::failed` and is not printed as a line of the
-  container. Otherwise the line is printed as the container's, at most
-  0.25 seconds late. Any other failure of `docker logs`, such as a signal
-  that ended it, gives its exit status as the message, so a line that the
-  container wrote becomes the message only when it starts like one of
-  those lines and docker then exits with code 1.
-
-When a workspace needs docker and no `docker` program is on `PATH`, its
-command fails with `mxv::docker::not_found`. When docker's daemon does not
-answer, `up`, `down` and `remove --force` fail with
-`mxv::docker::unavailable`, so they never report a workspace as stopped
-while its containers may still run. A docker command that fails, such as a
-pull of an image that does not exist, fails with `mxv::docker::failed`,
-whose fields name the operation and the container. Its message is
-docker's own error line when docker printed one, and otherwise the
-sentence of phase or mxv that says what failed. A
-failure of phase that mxv has no code for fails with `mxv::phase::failed`,
-whose `phase_code` field holds phase's code.
-
 #### The unit verbs
 
 Each unit verb works on the workspace that `-w/--workspace` names, or on
@@ -2040,19 +1900,6 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   `mxv::process::unstoppable`. When `up` meets such a group while it stops
   what it started, it fails with the same error, starts nothing more, and
   names the units it did not start.
-
-  When `mxv up` is interrupted while docker creates a container, docker may
-  still finish it. `mxv down` waits up to 5 seconds for that container and
-  removes it. If the container has not appeared by then, `mxv down` fails with
-  `mxv::phase::failed` and the `phase_code` `phase::stop::creating`, and
-  `mxv status` shows the unit as `stopping`.
-
-  Run `mxv down` again after 2 minutes. If the container exists, `mxv down`
-  removes it. If not, it counts the unit as stopped. During those 2 minutes,
-  `mxv remove`, `mxv archive` and `mxv repair` fail too and keep the workspace
-  and its volumes; afterwards they work without another `mxv down`. To start
-  the unit instead, wait 2 minutes and run `mxv up`, which fails while docker
-  is still creating the container.
 - `mxv restart` stops the named units, or every unit, and starts them
   again.
 - `mxv status` reports each unit as `running`, `starting`, `stopping`,
@@ -2070,7 +1917,7 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   `ready` is true for a running process once its readiness check has
   passed since it last started, or once a process without one has outlasted
   its start grace, and false while it runs and has not, such as after its
-  keeper or docker restarted it. `sandbox` says whether phase runs a
+  keeper restarted it. `sandbox` says whether phase runs a
   host process under its sandbox, as
   [Sandboxed processes](#sandboxed-processes) describes.
 
@@ -2095,8 +1942,7 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   code mxv cannot tell. `ADDRESS` shows where a running unit answers: the
   proxy's URL while the configuration that the proxy has loaded forwards it to
   the unit, or else the unit's own port on `127.0.0.1`. mxv waits one second
-  for the proxy's answer and shows the port when none comes. A port of a
-  container has `http://` only when `routes` lists it. A unit that does not
+  for the proxy's answer and shows the port when none comes. A unit that does not
   run, or that waits for its restart, has no address. A process has one only
   when the manifest gives it `listen`, because `ports` may also hold the ports
   that it calls. The text of `up` and `restart` names a proxy URL on standard
@@ -2114,10 +1960,7 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   and `mxv-aws` the ses `outbox` at `/_aws/ses`. A database service's
   endpoint has no `url`, because its URL holds the password. Each field is
   null until the first `mxv up` gave the workspace its ports.
-- `mxv up` and `mxv restart` print a line under a container whose secret
-  files they found running: `info:` when `up` rewrote them, and `warning:`
-  when it could not, so the container still runs with its earlier files.
-  A manifest that declares no container secret files shows neither line. `mxv up` also prints an `info:` line under a running host process
+- `mxv up` prints an `info:` line under a running host process
   that it restarted because its part of the plan or a value it uses changed, as [Sandboxed
   processes](#sandboxed-processes) describes. The JSON holds these lines
   in each row's `notes`.
@@ -2132,8 +1975,8 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   1 MiB in one run, so the N lines take at most 1 MiB, or 512 KiB with
   `-f`. When the lines of a host process take more, mxv prints the newest
   that fit and says so in a `warning:` line on standard error. It always
-  prints the newest one, also when that line alone takes more. A
-  container's lines, and the new lines that `-f` prints, stop where the run
+  prints the newest one, also when that line alone takes more. The new lines
+  that `-f` prints stop where the run
   has printed 1 MiB, and mxv then fails with `mxv::output::over_budget`. A
   line longer than 1 MiB comes out in parts, which count as one of the N
   lines, and mxv leaves out the first parts when they do not all fit, so
@@ -2188,10 +2031,8 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
     `mxv.toml`. A signal that mxv was started ignoring stays ignored, as
     `SIGINT` and `SIGQUIT` are when a shell without job control starts mxv
     with `&`, and `SIGTERM` stops the command. A second signal ends mxv at
-    once, and a command that outlasts `SIGTERM` can then run on. For a
-    container's command only the local `docker exec` client is in that
-    group, so a process that the command starts inside the container runs
-    on. A process that starts a session or a process group of its own runs
+    once, and a command that outlasts `SIGTERM` can then run on. A process
+    that starts a session or a process group of its own runs
     on too. mxv holds the workspace's lock only until the
     command starts, so `mxv up` and `mxv down` still work, and `mxv down`
     does not stop the command. `mxv remove` and `mxv archive` do not wait
@@ -2201,9 +2042,6 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
   - A host process's command runs in the process's directory, with the
     variables that the process receives, under its sandbox. It is not one
     of the workspace's processes, so `mxv down` does not stop it.
-  - A container's command runs inside the container through `docker
-    exec`, with a terminal of its own when mxv's standard input and output
-    are both terminals.
   - A sandboxed command runs in a session of its own and cannot have the
     terminal. mxv refuses it with `mxv::exec::sandboxed_terminal` while
     its standard input, output or error is a terminal. On Ctrl-C, and when
@@ -2216,9 +2054,7 @@ words name units: `mxv up [-w WORKSPACE] [--now] [UNIT]...`, `mxv down`,
     which a shell reports as 143.
   - A process that is not running fails with `mxv::process::not_running`,
     whose recovery starts it with `mxv up`. A host program that cannot
-    start fails with `mxv::exec::unstartable` and exit code 1. A
-    container's program that does not exist exits with docker's 127, which
-    mxv passes on. `--json` fails with
+    start fails with `mxv::exec::unstartable` and exit code 1. `--json` fails with
     `mxv::cli::usage`, because the output is the command's own.
 - `mxv ports reset [-w WORKSPACE] [PORT]...` gives the named ports, or
   every port, new host ports that differ from the old ones. It refuses with
@@ -2232,13 +2068,12 @@ A workspace that the current mxv starts has its records in phase's run
 record, `$XDG_STATE_HOME/mxv/phase/runs/<workspace id>.json`, and its logs in
 `$XDG_STATE_HOME/mxv/phase/logs/<workspace id>/<app>.<process>.log`. mxv
 runs each manifest process as a phase app with one process named `main`, so
-the log of a manifest process is `<process>.main.log` in that directory. A
-container has no such file, and `mxv logs` reads its log from Docker.
+the log of a manifest process is `<process>.main.log` in that directory.
 
 `mxv up`, `down` and `restart` and `mxv ports reset` hold an exclusive lock
 on `$XDG_STATE_HOME/mxv/locks/<name>.lock` while they start or stop the
 workspace's processes. `mxv remove` holds it from before it stops the units
-until after it deletes the last docker volume, `mxv archive` holds it from
+until after it deletes the service data, `mxv archive` holds it from
 its second plan, after the question, until its last write, `mxv restore`
 holds it from its second plan, after the question, until it deletes the
 archive, `mxv repair NAME` holds the lock of each name that it changes from
@@ -2341,14 +2176,13 @@ file or a server gave the unit, any other part of a value it knows, a line under
 a percent-encoded value outside a URL's login, or a value with an escape before a
 quotation mark in it.
 
-There is no quote in these cases. The failure still names `mxv logs`, except for a
-container that is gone and for a unit that mxv did not run:
+There is no quote in these cases. The failure still names `mxv logs`, except for
+a unit that mxv did not run:
 
 - with `--json`, `--long` or `--fields`. The JSON document holds the log's path in
   `log`. The line that says what runs still goes to standard error;
 - for a unit that an earlier command started and that this one only waited for,
   because this command may not have read its secrets;
-- for a container, whose log goes when mxv removes it;
 - with `mxv::port::taken`, because mxv then does not run the unit, and its log
   ends with an older run. With `mxv::process::foreign_listener` the unit ran, so
   mxv quotes its log;
@@ -2587,9 +2421,9 @@ creates the resources of every service, and `up` lists each unit it started.
 Only the named services must be able to start. mxv leaves out any other one
 that this machine cannot start, with a warning, and `mxv-provision` then
 creates the resources of the rest. The name `mxv-provision` needs them all. It
-plans, builds and starts no process or container, so it asks no permission or
+plans, builds and starts no process, so it asks no permission or
 secret question and needs no checkout of a repository that a process needs. A
-process that already runs keeps running. A process or container wins over a
+process that already runs keeps running. A process wins over a
 service of the same name, so `mxv up db` starts the process `db` when the
 manifest declares one. A name of a backend that the manifest does not run, such
 as `mxv-redis` without a `redis` service, fails with `mxv::process::not_found`.
@@ -2971,8 +2805,8 @@ it, because the restored workspace keeps its stable id. `mxv remove`
 deletes it after every unit stops, and so does `mxv remove --archived`,
 and each names the directory in its question and its result. `mxv repair
 --orphans` lists the service data of an id that no workspace or archive
-holds and deletes it after you confirm. Its question names every path and
-every docker data volume that a yes deletes.
+holds and deletes it after you confirm. Its question names every path that a yes
+deletes.
 
 ### Local MySQL
 
@@ -3275,8 +3109,8 @@ and `MXV_HOST_<PORT>` and `MXV_URL_<PORT>` for each served route, with
 `<PORT>` spelled as in `MXV_PORT_<NAME>`. A process that listens on a served
 route also receives `MXV_HOST` and `MXV_URL` for that route. The URL carries
 the HTTPS port unless it is 443. A variable of the manifest with the same name
-wins. Containers receive none, and neither does a workspace without a served
-route, such as one whose host label another workspace keeps.
+wins. A workspace without a served
+route, such as one whose host label another workspace keeps, receives none.
 
 ## Credentials and the preflight
 
@@ -3630,8 +3464,7 @@ reports `merged`, with every file it read in `manifest_paths`.
 
 - Each checkout's file has the checkout's folder put in front of every
   name it declares, so the process `server` of the checkout `api` is
-  `api-server`, its port `http` is `api-http`, and the volume `data` of
-  its containers is `api-data`. Each reference inside the file, such as
+  `api-server`, and its port `http` is `api-http`. Each reference inside the file, such as
   `depends_on` or `{port.http}`, follows the new name. The prefix is the
   folder in lower case, with each character other than a letter, a digit,
   `-` or `_` written as `-`. Because the prefix starts names, a folder in
@@ -3644,17 +3477,9 @@ reports `merged`, with every file it read in `manifest_paths`.
   says to create the workspace again with `mxv new` and `--as`.
 - The prefixes appear only once a workspace has two checkouts. Adding a
   second repository with `mxv add` therefore renames the first
-  repository's units, ports and volumes. `add` moves the
+  repository's units and ports. `add` moves the
   host ports that the workspace holds to the new names, so `mxv up` gives
-  each process the port it had before. The first repository's containers
-  mount volumes under the new names, such as `api-data` in place of
-  `data`. So that no data is left behind in the old volume, `add` refuses
-  with `mxv::volume::renamed` while such an old volume exists, before it
-  clones anything. It checks only when the workspace reads the first
-  repository's `mxv.toml`; a workspace manifest keeps its volume names. Its
-  first step gives the docker commands that copy each old volume's data into
-  the new one. A person then deletes the old volumes and runs the add again;
-  deleting an old volume without the copy drops its data.
+  each process the port it had before.
 - The workspace manifest keeps its names as written, and its units may
   depend on the checkouts' prefixed names and use their prefixed ports.
   Its paths, such as a process's `cwd` or a `disposable` glob, are
@@ -3719,8 +3544,7 @@ reports `merged`, with every file it read in `manifest_paths`.
   workspace manifest may need a service that another file declares; a
   checkout's process may need only its own file's services.
 - Two names that are the same once prefixed, such as the process `b-c` of
-  the checkout `a` and the process `c` of the checkout `a-b`, or two
-  volumes of the same name in two files, fail with
+  the checkout `a` and the process `c` of the checkout `a-b`, fail with
   `mxv::manifest::name_clash`, which names both files. `up` fails with
   it, `status` reports it in `manifest_error`, and `show` reports it in
   `warnings`. A name longer than
@@ -3786,8 +3610,8 @@ and writes nothing; running it again reads the new state.
 A record that an older mxv wrote may hold no stable id, and mxv gives it
 one on its next write. When an older mxv also left an archive of the name
 retiring without a workspace id, the write gives it none, because the two
-records count as one workspace only while neither holds an id. phase names
-a workspace's containers by that id, so `up`, `restart` and `run` then fail
+records count as one workspace only while neither holds an id. phase keys
+a workspace's run records by that id, so `up`, `restart` and `run` then fail
 with `mxv::workspace::archive_unfinished` and start nothing. Its next step
 is `mxv archive --workspace NAME`, which finishes the archive that the older
 mxv started. When the archive record cannot be read, the next step is
@@ -3934,18 +3758,6 @@ is never followed. It refuses, and changes nothing, in these cases:
 - The workspace's units run. The refusal is
   `mxv::workspace::running`, and `--force` stops them before it removes
   the workspace.
-- The workspace has named docker volumes. A volume may hold the only copy of a
-  database, and docker cannot tell cheaply whether a volume holds data, so
-  mxv treats every volume as holding data. The refusal is
-  `mxv::workspace::volumes`, which lists the volumes. Its next steps repeat
-  the refused command's flags with `--delete-volumes`, first as a dry run and
-  then for a person who has copied the data out, because the removal deletes
-  the volumes. `--force` does not delete volumes. mxv
-  also removes the workspace's stopped containers. A dry run lists the
-  containers that the removal removes and, with `--delete-volumes`, the
-  volumes that it deletes. When the workspace has run containers and
-  docker's daemon does not answer, the removal fails with
-  `mxv::docker::unavailable` and changes nothing.
 - A checkout has uncommitted changes or untracked files. The refusal is
   `mxv::workspace::dirty`, and `--force` discards the changes.
 - A checkout holds work that `git status` does not show in it. The refusal is
@@ -4160,9 +3972,7 @@ refuses with `mxv::workspace::changed`, whose next step is the dry run that
 shows the new plan, and the removal again for a person. It also refuses with `mxv::workspace::changed`, before it
 stops or deletes anything, when the workspace's record is another one than
 the question was about, such as a workspace that another command removed and
-made again under the name, and when docker holds a volume that the question
-did not name. With `--delete-volumes` the question names the docker volumes
-that the removal deletes. mxv deletes a branch only while it still points at the
+made again under the name. mxv deletes a branch only while it still points at the
 commit that mxv checked. A branch that moved, such as one that gained a
 commit while mxv waited, stays, and the result reports `kept_moved`.
 
@@ -4182,48 +3992,40 @@ record, so `mxv remove` can run again:
   directory in one rename before mxv deletes it. A deletion that stops
   partway leaves only that directory, and the next removal deletes it.
 
-mxv deletes the run files, the docker volumes and the service data after
+mxv deletes the run files and the service data after
 the record. A removal that fails at one of them fails with
 `mxv::remove::unfinished`, which names what remains, and a second
 `mxv remove` has nothing to do. Its recovery runs `mxv repair --orphans
---dry-run`, with `--delete-volumes` when docker volumes remain, and a person
+--dry-run`, and a person
 then runs it in a terminal without `--dry-run`. That repair lists
 everything that no record names, including what other removed workspaces
-left, and deletes it after you confirm. Its question names every path and
-every docker volume that it deletes, and with `--dry-run` it only lists them.
-It keeps docker data volumes without `--delete-volumes`, and without
-`--delete-aside` it keeps each archive that a repair moved aside and what
+left, and deletes it after you confirm. Its question names every path
+that it deletes, and with `--dry-run` it only lists them.
+Without `--delete-aside` it keeps each archive that a repair moved aside and what
 that archive holds.
 
 `mxv repair --orphans` skips what an archive that stopped partway holds: the
-run files of its name, and the docker volumes and service data of its
+run files of its name, and the service data of its
 workspace. When such an archive has the removed workspace's name, the
 failure names the commands that delete what remains, in order, and its
 recovery runs the first:
 
 - For an archive that stopped while `retiring`: `mxv repair NAME` moves it
   aside, `mxv repair --orphans --delete-aside` deletes every archive that a
-  repair moved aside, and `mxv repair --orphans` deletes the rest, with
-  `--delete-volumes` when docker volumes remain.
+  repair moved aside, and `mxv repair --orphans` deletes the rest.
 - For a `retired` archive whose pins are gone: the same commands.
 - For any other `retired` archive: `mxv archive -w NAME` finishes it, and
-  `mxv remove --archived NAME` deletes it and the rest, with
-  `--delete-volumes` when docker volumes remain. When the archive was made
-  before any container of the workspace ran, that command keeps the docker
-  volumes, and `mxv repair --orphans --delete-volumes` then deletes them.
+  `mxv remove --archived NAME` deletes it and the rest.
 - For either, when it is the archive of an older workspace of the name: the
   first command above, and then `mxv repair --orphans`.
 
 A restore that stopped before it deleted its archive leaves a finished
-archive, and `mxv repair --orphans` skips the docker volumes and service data
-of its workspace too. When you keep the archive, they stay, and the recovery,
+archive, and `mxv repair --orphans` skips the service data
+of its workspace too. When you keep the archive, it stays, and the recovery,
 `mxv restore NAME --dry-run`, checks whether the commits that a restore needs
 are still there. The failure then names `mxv remove --archived NAME`,
-which deletes the archive and the service data, and with `--delete-volumes`
-the docker volumes, so `mxv restore` cannot bring the workspace back.
-`mxv repair --orphans` follows it when run files remain, and with
-`--delete-volumes` when the archive was made before any container of the
-workspace ran, because `mxv remove --archived` then keeps the docker volumes.
+which deletes the archive and the service data, so `mxv restore` cannot bring
+the workspace back. `mxv repair --orphans` follows it when run files remain.
 
 Beside any of these archives, the failure also gives the path of the
 workspace's directory and says to move the files that you want to keep out of
@@ -4261,7 +4063,6 @@ does not undo, or that you may not expect:
 - it deletes a path that only a repository's `mxv.toml` declares disposable and
   that is not browser-test output;
 - it loses something with `--force`;
-- it deletes a docker volume with `--delete-volumes`;
 - it stops a unit that runs;
 - it has a warning, because a restore would not bring something back as it was.
 
@@ -4369,11 +4170,7 @@ Legacy worktree archives written by older versions of mxv are no longer
 supported and are refused as corrupt without modifying files on disk. The
 directory `$XDG_STATE_HOME/mxv/archives/<name>`, which only you can read, holds
 the record `archive.json`, the workspace manifest and a copy of each extra file
-in the workspace's directory. Docker volumes stay under the workspace's stable
-id, so `mxv up` finds them after a restore, and `--delete-volumes` deletes
-them instead. With `--delete-volumes`, the question of an archive names the
-docker volumes that it deletes, whether the archive is new or an unfinished
-one that a second run finishes.
+in the workspace's directory.
 
 The question of an archive has a group of lines for each kind of thing that it
 does, and leaves out a group that would be empty:
@@ -4382,7 +4179,6 @@ does, and leaves out a group that would be empty:
 Archive the workspace triage and delete "/Users/sam/mxv/triage"?
 
 Deletes for good
-  the docker volumes "phase-3f9a.data" and "phase-3f9a.search", with their data
   "app: fixtures", which only the repository's mxv.toml declares disposable
 
 Stops
@@ -4400,7 +4196,7 @@ because most of them name something that a restore does not bring back as it
 was.
 
 The question ends with what a yes does, such as "A yes archives the workspace
-triage and deletes 2 docker volumes with their data and 14 paths that only a
+triage and deletes 14 paths that only a
 mxv.toml declares disposable. Archive it?". That line counts everything under
 "Deletes for good", because a long list can move the group off the screen.
 The questions of `mxv remove NAME` and `mxv clean` end in the same way. That of
@@ -4411,7 +4207,7 @@ not count a path that the archive of a workspace keeps.
 lock before it asks, then takes it again, plans again and compares what it
 finds with what the question named. When it asked nothing, it compares with a
 plan that held nothing to ask about. When a unit runs that the question did
-not name, when docker holds a volume that it did not name, when the archive
+not name, when the archive
 would delete a declared path, lose an item or have a warning that the question
 did not name, when the dated
 name for an earlier archive was taken meanwhile, or when the archive that it
@@ -4430,15 +4226,12 @@ stopped partway, as `mxv archive -w NAME` does, and never deletes one. Only
 [The expiry of archives](#the-expiry-of-archives) describes. `mxv list
 --archived` lists them with each one's age, the date from which it expires and
 the number of commits that exist only on this machine. `mxv remove --archived
-NAME` deletes an archive,
-its ignored-files tar and its references. `--delete-volumes` on that command
-deletes its docker volumes first, and its question names them. It fails and
-keeps the archive when docker does not answer, and refuses with
-`mxv::archive::volumes_in_use` when a live workspace has the same stable id.
+NAME` deletes an archive, its ignored-files tar, its service data, its saved
+secrets and its references.
 The command holds the workspace's lock when it deletes, and it reads the
 archive again then. When another archive holds the name by then, such as one
 that a restore and a new archive made while the question was open, when the
-archive is no longer finished, or when docker holds a volume of it or a
+archive is no longer finished, or when a
 stopped restore left a directory or a branch that the question did not name,
 the command deletes nothing and fails with
 `mxv::archive::changed`. Run it again to be asked about the archive as it now
@@ -4644,8 +4437,8 @@ A restore refuses, and builds nothing, with these codes:
 ## Archiving merged workspaces
 
 `mxv sweep` archives each workspace whose change has merged and reports the
-disk space that this freed. The archive is the one that `mxv archive
---delete-volumes` makes, so `mxv restore NAME` can rebuild the workspace from
+disk space that this freed. The archive is the one that `mxv archive` makes, so
+`mxv restore NAME` can rebuild the workspace from
 the commits it kept. A sweep that is not a dry run asks before it archives,
 unless `--yes` is given. `mxv sweep --dry-run` lists what it would archive.
 
@@ -4877,10 +4670,10 @@ why in `warnings`.
 2. The disposable pass deletes the disposable paths of idle workspaces, as
    [Cleaning idle workspaces](#cleaning-idle-workspaces) describes.
 3. The archive pass archives each merged workspace as `mxv sweep` archives
-   it, deleting its docker volumes and updating its board mounts. Then it
+   it, updating its board mounts. Then it
    archives each workspace that has been idle for longer than the config
    file's `archive_idle`, which is 14 days by default, as `mxv archive`
-   archives it by default, keeping its docker volumes. It deletes browser-test
+   archives it by default. It deletes browser-test
    output as `mxv archive --yes` does. `archive_idle = "0"`
    turns the idle half off. A pinned workspace is never archived. An idle
    workspace is checked again just before its archive, and the archive
@@ -4910,8 +4703,8 @@ $ mxv clean --all --dry-run
 NAME          STATE          FREED    REASON
 old-api       would_finish   0 B      the archive stopped before it finished; `mxv archive --workspace old-api` finishes it
 reading-list  would_clean    2.7 GiB
-fix-login     would_archive  1.4 GiB  its branch merged into main; volumes are deleted, as mxv sweep does
-triage        would_archive  1.1 GiB  idle for 21d, longer than archive_idle (2w); volumes are kept
+fix-login     would_archive  1.4 GiB  its branch merged into main
+triage        would_archive  1.1 GiB  idle for 21d, longer than archive_idle (2w)
 pinned-one    kept           0 B      it is pinned, so mxv clean never archives it
 ```
 
@@ -4933,11 +4726,11 @@ named archive that is not older than `retain`, or that something below keeps, ha
 a `kept` row that says why. A name that no archive has fails with
 `mxv::restore::not_found`, and the others go on.
 
-An archive goes as `mxv remove --archived NAME --delete-volumes` deletes it: its
-record, its pins, its private tar of ignored files, the workspace's docker
-volumes and service data, and the secrets that mxv saved for it. `mxv restore`
+An archive goes as `mxv remove --archived NAME` deletes it: its
+record, its pins, its private tar of ignored files, the workspace's
+service data, and the secrets that mxv saved for it. `mxv restore`
 cannot bring it back. One question names every archive with its age, and below it
-each docker volume, the service data when there is some, and each ignored file
+the service data when there is some, and each ignored file
 that goes; of more than ten ignored files of an archive it names five and counts
 the others:
 
@@ -4945,7 +4738,6 @@ the others:
 Archived more than 30 days ago, to be deleted for good:
 
   spike, archived 34 days ago
-    docker volume "phase-2b91.data"
     service data, such as its local databases
     ignored file "app/.env"
 
@@ -4959,8 +4751,7 @@ archive has saved secrets; afterwards the result counts those that it deleted.
 `--yes` answers the question. With it, and with `--dry-run`, which deletes
 nothing, mxv prints a line for each archive and the same things below it. The
 rows are `deleted` or `would_delete`, with the bytes that the archive's files and
-service data take, and `kept` with the reason. The size of a docker volume is not
-counted.
+service data take, and `kept` with the reason.
 
 An archive never expires while it holds work found nowhere else:
 
@@ -4975,7 +4766,7 @@ An archive never expires while it holds work found nowhere else:
 - the workspace's own `mxv.toml`, because a person may have edited it.
 
 An archive also stays when a live workspace or another archive has its stable
-id, and so uses its docker volumes and service data; when a restore or a move of
+id, and so uses its service data; when a restore or a move of
 it stopped, which `mxv repair` finishes; and when mxv cannot read a record or a
 mirror that it needs to decide. Its row says why. mxv checks all of this again
 under the archive's lock just before it deletes anything, and an archive that
@@ -5149,11 +4940,7 @@ times now lie ahead of the clock counts as in use until the clock passes
 them.
 
 mxv measures the resident memory of each idle workspace: the resident
-bytes of the processes that phase runs for it, from the process table, and
-of its containers, from `docker stats`. On Linux both count towards the
-need. On macOS containers run in Docker Desktop's virtual machine, which
-keeps the memory that stopped containers free for a while, so mxv reports
-their memory in the `containers` column and leaves it out of `freed`. It stops the idle workspaces that
+bytes of the processes that phase runs for it, from the process table. It stops the idle workspaces that
 were active least recently first, one by one, until the bytes of those it
 stopped cover the need, or until none is left. A workspace whose memory
 mxv cannot measure frees nothing and is never stopped. Each stop is the
@@ -5186,8 +4973,8 @@ stops after the pass that meets the need. The repair pass comes first. Then
 it deletes the disposable paths of idle workspaces as
 `mxv clean --over-limit --yes` does, the workspace unchanged longest first,
 until the bytes it frees cover the need, and then it archives the
-workspaces idle for longer than `archive_idle`, unchanged longest first,
-keeping their docker volumes. Its archives keep browser-test output, because no
+workspaces idle for longer than `archive_idle`, unchanged longest first.
+Its archives keep browser-test output, because no
 person confirms the run, but for what a glob of your config file or of a trusted
 workspace manifest declares. It skips the merged check, which fetches
 origin and asks `gh`, so a load manager gets its answer without waiting on

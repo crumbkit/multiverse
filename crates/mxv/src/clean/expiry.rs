@@ -72,8 +72,6 @@ struct Due {
     archive: Archive,
     /// How old it is.
     age: Duration,
-    /// Its docker volumes, which go with it.
-    volumes: Vec<String>,
     /// The directory of its service data, or `None` when it has none.
     services: Option<PathBuf>,
     /// The bytes that its files and its service data take.
@@ -89,7 +87,6 @@ impl Due {
             words::expired(self.age, retain),
         );
         row.freed = Size(bytes);
-        row.volumes.clone_from(&self.volumes);
         row.services = shown(self.services.as_deref());
         row.ignored = words::ignored(&self.archive);
         row
@@ -107,7 +104,7 @@ pub(crate) struct Expiry {
     workspaces: Workspaces<Git>,
     /// The archives.
     archives: Archives,
-    /// The run files, docker volumes, service data and locks.
+    /// The run files, service data and locks.
     runs: Runs,
     /// The records, read once.
     records: ExpiryRecords,
@@ -186,7 +183,7 @@ impl Expiry {
     /// row, or a kept row when a check under its lock found a reason to keep
     /// it.
     fn delete(&self, due: &Due, retain: Duration) -> Result<CleanRow, crumbkit::Error> {
-        let asked = VolumesAsked::new(due.volumes.clone());
+        let asked = VolumesAsked::new();
         let ended = self
             .lifecycle()
             .expire_archive(&due.archive, &asked)
@@ -212,11 +209,9 @@ impl Expiry {
                 CleanState::Kept,
                 words::kept(due.age, &words::unexpired(&name, &why)),
             )),
-            Expired::Ended(
-                ArchiveDeleted::Changed
-                | ArchiveDeleted::HalfMoved(_)
-                | ArchiveDeleted::VolumesInUse(_),
-            ) => Err(ArchiveFailure::ExpiryChanged { name }.into()),
+            Expired::Ended(ArchiveDeleted::Changed | ArchiveDeleted::HalfMoved(_)) => {
+                Err(ArchiveFailure::ExpiryChanged { name }.into())
+            }
         }
     }
 }

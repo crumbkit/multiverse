@@ -83,18 +83,14 @@ impl Why {
 }
 
 /// Prints the reason of a row that the pass archives, such as `idle for
-/// 21d, longer than archive_idle (14d); volumes are kept`.
+/// 21d, longer than archive_idle (14d)`.
 impl fmt::Display for Why {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Merged(..) => write!(
-                formatter,
-                "{}; volumes are deleted, as mxv sweep does",
-                self.short()
-            ),
+            Self::Merged(..) => formatter.write_str(&self.short()),
             Self::Idle { after, .. } => write!(
                 formatter,
-                "{}, longer than archive_idle ({}); volumes are kept",
+                "{}, longer than archive_idle ({})",
                 self.short(),
                 Age::compact(*after)
             ),
