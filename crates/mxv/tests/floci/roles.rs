@@ -158,7 +158,6 @@ fn a_declared_role_that_exists_passes_and_one_that_floci_refuses_fails_the_provi
     // anything, so the test gives it to the provisioning itself.
     let name = "r".repeat(65);
     let spec = serde_json::json!({
-        "dynamodb": null,
         "aws": setup.port("mxv-aws"),
         "roles": [name],
     });
