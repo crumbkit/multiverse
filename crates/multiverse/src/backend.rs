@@ -13,7 +13,7 @@ mod reported;
 mod rewritten;
 mod state;
 
-pub use held::{Files, HeldBy, HeldCommit, HeldCommits};
+pub use held::{Files, HeldBy, HeldCommit, HeldCommits, SubmoduleStashes};
 pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
 pub use reported::{OriginReport, ReportedBranch};
 pub use rewritten::{FindsRewritten, Rewritten};
@@ -242,16 +242,12 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     fn stashes(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
     /// Returns the stashes of each submodule whose git directory `checkout`
-    /// keeps under `.git/modules`, as `(path, files, dir, commits)`, omitting
-    /// submodules without stashes.
+    /// keeps under `.git/modules`, omitting submodules without stashes.
     ///
     /// # Errors
     ///
     /// Returns the failure of the listing.
-    fn submodule_stashes(
-        &self,
-        checkout: &Path,
-    ) -> Result<Vec<(String, Files, PathBuf, Vec<String>)>, Error>;
+    fn submodule_stashes(&self, checkout: &Path) -> Result<Vec<SubmoduleStashes>, Error>;
 
     /// Writes the reference `reference` at `commit` in the repository at
     /// `repository`, replacing what it held. The reference keeps the commit

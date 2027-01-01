@@ -351,11 +351,15 @@ mod tests {
         assert!(Git.kept(&checkout, &sub).unwrap().is_none());
 
         // Pointing .git at .git/worktrees/<name> is also refused because it is
-        // outside .git/modules.
+        // outside .git/modules, even when core.worktree points back to `sub`.
         let fake_wt = checkout.join(".git/worktrees/fake");
         fs::create_dir_all(&fake_wt).unwrap();
         write(fake_wt.join("HEAD"), "ref: refs/heads/main\n");
         write(fake_wt.join("commondir"), "../..\n");
+        write(
+            fake_wt.join("config"),
+            format!("[core]\n\tworktree = {}\n", sub.display()),
+        );
         write(sub.join(".git"), format!("gitdir: {}\n", fake_wt.display()));
         assert!(Git.kept(&checkout, &sub).unwrap().is_none());
     }

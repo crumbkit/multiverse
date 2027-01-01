@@ -209,7 +209,7 @@ impl Backend for Git {
     fn submodule_stashes(
         &self,
         checkout: &Path,
-    ) -> Result<Vec<(String, crate::backend::Files, PathBuf, Vec<String>)>, Error> {
+    ) -> Result<Vec<crate::backend::SubmoduleStashes>, Error> {
         unpushed::submodule_stashes(checkout)
     }
 

@@ -10,7 +10,7 @@ use super::{
     unusable,
 };
 use crate::archive::{ArchiveId, ArchivedCheckout, Archives, UnusableReason};
-use crate::backend::{Backend, Files, HeldBy, HeldCommits, LargeFile, Operation};
+use crate::backend::{Backend, HeldBy, HeldCommits, LargeFile, Operation, SubmoduleStashes};
 use crate::error::Error;
 use crate::overlap::both;
 use crate::workspaces::{CheckoutRemoval, Fate, Removal, Workspaces};
@@ -149,7 +149,7 @@ impl<B: Backend> Workspaces<B> {
         paused: &[Operation],
         nested_repos: &[String],
         held: &[HeldCommits],
-        sub_stashes: &[(String, Files, std::path::PathBuf, Vec<String>)],
+        sub_stashes: &[SubmoduleStashes],
         max_file: u64,
         large: Result<Vec<LargeFile>, Error>,
     ) -> Result<Standing, Error> {
@@ -192,8 +192,8 @@ impl<B: Backend> Workspaces<B> {
                 },
             );
         }
-        for (sub_path, files, dir, stashes) in sub_stashes {
-            let count = stashes.len();
+        for sub in sub_stashes {
+            let count = sub.stashes.len();
             let work = if count == 1 {
                 "1 stash entry".to_owned()
             } else {
@@ -203,10 +203,10 @@ impl<B: Backend> Workspaces<B> {
                 folder,
                 path,
                 UnkeptKind::Submodule {
-                    path: sub_path.clone(),
+                    path: sub.path.clone(),
                     work,
-                    files: *files,
-                    dir: dir.clone(),
+                    files: sub.files,
+                    dir: sub.dir.clone(),
                 },
             );
         }

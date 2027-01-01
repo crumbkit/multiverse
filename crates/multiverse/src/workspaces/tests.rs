@@ -815,7 +815,7 @@ impl Backend for Scripted {
     fn submodule_stashes(
         &self,
         checkout: &Path,
-    ) -> Result<Vec<(String, crate::backend::Files, PathBuf, Vec<String>)>, Error> {
+    ) -> Result<Vec<crate::backend::SubmoduleStashes>, Error> {
         if let Some(error) = (self.before_read)("submodule_stashes", checkout) {
             return Err(error);
         }

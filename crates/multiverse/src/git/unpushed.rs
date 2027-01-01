@@ -9,7 +9,7 @@ use super::origin_holds::OriginHolds;
 use super::{
     LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, Reads, detached, lines, run, run_ok, trimmed,
 };
-use crate::backend::{Files, HeldBy, HeldCommit, HeldCommits};
+use crate::backend::{Files, HeldBy, HeldCommit, HeldCommits, SubmoduleStashes};
 use crate::error::Error;
 use crate::overlap::each_inside;
 use crate::store;
@@ -233,10 +233,8 @@ pub(super) fn held_commits(clone: &Path) -> Result<Vec<HeldCommits>, Error> {
 }
 
 /// Returns the stashes of each submodule whose git directory `clone` keeps
-/// under `.git/modules`, without those that hold none: `(path, files, dir, stashes)`.
-pub(super) fn submodule_stashes(
-    clone: &Path,
-) -> Result<Vec<(String, Files, PathBuf, Vec<String>)>, Error> {
+/// under `.git/modules`, without those that hold none.
+pub(super) fn submodule_stashes(clone: &Path) -> Result<Vec<SubmoduleStashes>, Error> {
     let mut found = Vec::new();
     let modules = clone.join(".git").join("modules");
     for dir in git_dirs(clone)? {
@@ -250,7 +248,12 @@ pub(super) fn submodule_stashes(
         let (files, folder) = folder_of(clone, &dir)?;
         let path = folder.as_deref().unwrap_or(name).display().to_string();
         let answer_dir = answers_in(files, folder.map(|folder| clone.join(folder)), &dir);
-        found.push((path, files, answer_dir, entries));
+        found.push(SubmoduleStashes {
+            path,
+            files,
+            dir: answer_dir,
+            stashes: entries,
+        });
     }
     Ok(found)
 }

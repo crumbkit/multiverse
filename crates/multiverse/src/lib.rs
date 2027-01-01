@@ -74,8 +74,8 @@ pub use crate::archive::{
 pub use crate::backend::{
     Backend, Changes, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits, KnowsOrigin,
     LargeFile, LinkedWorktree, ListsCheckouts, LocalNames, Operation, OriginHeads, OriginReport,
-    RefHolder, ReportedBranch, Repository, Rewritten, SkipsSubmodules, StashEntry, WipCommits,
-    WipTrees,
+    RefHolder, ReportedBranch, Repository, Rewritten, SkipsSubmodules, StashEntry,
+    SubmoduleStashes, WipCommits, WipTrees,
 };
 pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
 pub use crate::clone::{Cloned, UNSUPPORTED};

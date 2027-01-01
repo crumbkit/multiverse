@@ -129,6 +129,7 @@ workspace may need to act on.
     `UnkeptKind::Paused::at`, and `UnkeptKind::Nested::held`; simplified
     `FindsRewritten::held_commits` to take `&Path` and `UnkeptKind::Submodule`
     to report `.git/modules` unpushed commits and stashes; added
+    `SubmoduleStashes` and
     `Backend::{paused_operations, nested_repositories, submodule_stashes}`.
   - mxv: removed `WORKSPACE_IGNORED_FILES` (`mxv::workspace::ignored_files`).
 

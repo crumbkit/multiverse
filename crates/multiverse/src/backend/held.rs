@@ -110,3 +110,17 @@ impl HeldCommits {
         u32::try_from(self.commits.len()).unwrap_or(u32::MAX)
     }
 }
+
+/// The stash entries held by one submodule kept under `.git/modules`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmoduleStashes {
+    /// Its path relative to the checkout, or its module name when its files are gone.
+    pub path: String,
+    /// What its folder holds.
+    pub files: Files,
+    /// A directory in which git answers for the submodule: its folder, or its
+    /// git directory when `files` is not [`Files::Present`].
+    pub dir: PathBuf,
+    /// Each stash commit id.
+    pub stashes: Vec<String>,
+}
