@@ -27,6 +27,8 @@ pub(crate) use down::{down, reclaim_stop};
 use ending::Failed;
 pub(crate) use grant_question::saved_id;
 pub(crate) use lock::{lock, lock_workspace, settled};
+#[cfg(test)]
+pub(crate) use logs::LogWriteError;
 pub(crate) use logs::logs;
 pub(crate) use manifest::{refuse_creating, refuse_unfinished, required_manifest};
 pub(crate) use ports_reset::ports_reset;

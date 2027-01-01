@@ -6,7 +6,7 @@ use std::io;
 use std::ops::ControlFlow;
 use std::process::ExitCode;
 
-use crumbkit::{Code, Failure, Recovery, Run};
+use crumbkit::{Code, Failure, Recovery, Run, Then};
 use multiverse::phase::{Cancel, LogNote};
 
 use super::manifest::manifest_or_error;
@@ -100,8 +100,8 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
     // A signal that stopped the read ends mxv here, before anything more is
     // printed.
     reading.end();
-    if let Some(error) = write_error {
-        return crumbkit::finish(output, LOGS, Err(LogWriteError(error)));
+    if let Some(source) = write_error {
+        return crumbkit::finish(output, LOGS, Err(LogWriteError { source }));
     }
     match found {
         Ok(true) => crumbkit::events::ended(0, Some(written)),
@@ -168,17 +168,20 @@ fn write_stdout_line(item: &LogLine, json: bool) -> io::Result<u64> {
 
 /// Standard output failed while streaming log lines (other than a closed pipe).
 #[derive(Debug)]
-struct LogWriteError(io::Error);
+pub(crate) struct LogWriteError {
+    /// The underlying I/O error from writing or flushing standard output.
+    pub(crate) source: io::Error,
+}
 
 impl fmt::Display for LogWriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "failed to write log output: {}", self.0)
+        write!(f, "failed to write log output: {}", self.source)
     }
 }
 
 impl std::error::Error for LogWriteError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
+        Some(&self.source)
     }
 }
 
@@ -188,7 +191,10 @@ impl Failure for LogWriteError {
     }
 
     fn recovery(&self) -> Recovery {
-        Recovery::Hint("check standard output destination and free disk space, then retry".into())
+        Recovery::After {
+            repair: "check standard output destination and free disk space".into(),
+            then: Then::Retry,
+        }
     }
 }
 

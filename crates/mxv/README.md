@@ -4902,7 +4902,7 @@ error message. The folder and its
 files are readable only by your account, and nothing uploads them. Past
 10 MB, the next run keeps the newest 5 MB.
 
-Read `$XDG_STATE_HOME/mxv/usage.jsonl` directly as newline-delimited JSON.
+Read `~/.local/state/mxv/usage.jsonl` (or `$XDG_STATE_HOME/mxv/usage.jsonl` when `XDG_STATE_HOME` is set) directly as newline-delimited JSON.
 
 `MXV_USAGE_LOG=off` turns the log off, and so does any non-empty value
 other than `1`, `on`, `true` or `yes`, in any letter case. An empty value
