@@ -9,29 +9,23 @@ use phase::random::RANDOM_DEVICE;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::host::{Host, HostName, ManifestNames};
+use crate::manifest::MANIFEST_FILE;
 use crate::name::WorkspaceName;
 
 use stored::{StoredWorkspace, mismatched};
 
 mod agents;
 mod checkout;
-mod host_data;
 mod state;
 mod stored;
-#[cfg(test)]
-mod tests;
 
+pub(crate) use agents::written_agents_texts;
 pub use agents::{AGENTS_FILE, agents_text};
-pub(crate) use agents::{branch_clause, earlier_agents_texts, started_from};
 pub use checkout::{BackendKind, Checkout, Made};
-pub use host_data::{
-    HostData, HostKey, MOST_HOST_DATA_BYTES, MOST_HOST_KEY_BYTES, MOST_HOST_VALUES,
-};
 pub use state::{WorkspaceKind, WorkspaceState};
 pub use stored::{
-    CLONE_RECORD_VERSION, HOST_RECORD_VERSION, ID_RECORD_VERSION, MULTI_CHECKOUT_RECORD_VERSION,
-    RECORD_VERSION, WORKTREE_RECORD_VERSION,
+    CLONE_RECORD_VERSION, ID_RECORD_VERSION, MULTI_CHECKOUT_RECORD_VERSION, RECORD_VERSION,
+    WORKTREE_RECORD_VERSION,
 };
 
 /// The record of one workspace.
@@ -88,18 +82,6 @@ pub struct Workspace {
     /// mxv that rewrites the record drops the key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub board_mounts: Vec<BoardMount>,
-    /// The data of the host profile that owns the workspace, or `None` for
-    /// a workspace that no host claims, as every workspace of mxv is. A
-    /// record without it leaves the key out and keeps its version; a
-    /// record with it has [`HOST_RECORD_VERSION`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host: Option<HostData>,
-    /// The names of the host whose manifest files the workspace reads,
-    /// which the record never stores. A record reads with mxv's names, and
-    /// [`Store::with_host`](crate::Store::with_host) gives it another
-    /// host's.
-    #[serde(skip)]
-    pub(crate) names: ManifestNames,
 }
 
 /// A mount of a board that follows the repository whose workspace this
@@ -178,26 +160,7 @@ impl Workspace {
             pinned: false,
             reclaimed: None,
             board_mounts: Vec::new(),
-            host: None,
-            names: ManifestNames::MXV,
         }
-    }
-
-    /// Returns the name of the host profile that owns the workspace, or
-    /// `None` when no host claims it.
-    #[must_use]
-    pub fn owner(&self) -> Option<&HostName> {
-        self.host.as_ref().map(|data| &data.profile)
-    }
-
-    /// Returns the record with `host`'s names, so its manifest methods,
-    /// such as [`Workspace::manifest`], read `host`'s manifest file and
-    /// refuse the unit names that `host` keeps. The record's stored form
-    /// does not change.
-    #[must_use]
-    pub(crate) fn with_host(mut self, host: &Host) -> Self {
-        self.names = host.manifest_names();
-        self
     }
 
     /// Returns the record as one of a workspace of git worktrees, with the
@@ -242,13 +205,8 @@ impl Workspace {
     /// Raises the record's version to the lowest one that its form needs:
     /// [`ID_RECORD_VERSION`] when it holds a stable id, and
     /// [`MULTI_CHECKOUT_RECORD_VERSION`] when it has more than one
-    /// checkout, and [`HOST_RECORD_VERSION`] when it holds a host's data. A
-    /// record without an id stays below [`ID_RECORD_VERSION`] unless it has
-    /// several checkouts or host data.
+    /// checkout.
     pub(crate) fn raise_version(&mut self) {
-        if self.host.is_some() {
-            self.version = self.version.max(HOST_RECORD_VERSION);
-        }
         if self.id.is_some() {
             self.version = self.version.max(ID_RECORD_VERSION);
         }
@@ -334,7 +292,7 @@ impl Workspace {
             .path
             .canonicalize()
             .ok()
-            .map(|dir| dir.join(&*self.names.file));
+            .map(|dir| dir.join(MANIFEST_FILE));
         self.checkouts.iter().any(|checkout| {
             file.starts_with(&checkout.path)
                 || resolved.as_ref().is_some_and(|file| {

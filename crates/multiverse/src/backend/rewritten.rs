@@ -5,7 +5,6 @@ use std::path::Path;
 
 use super::{Concealed, HeldCommits, LocalNames, Repositories, RepositorySearch, SubmoduleWork};
 use crate::error::Error;
-use crate::host::Host;
 
 /// The files of a checkout that git can write with other bytes than they hold
 /// now when it checks them out again.
@@ -76,7 +75,7 @@ pub trait FindsRewritten {
     /// # Errors
     ///
     /// Returns the failure of a listing.
-    fn detached_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error>;
+    fn detached_commits(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
     /// Returns each commit that the reflog of the `HEAD` of `checkout` names,
     /// the newest first, with one short command. A commit made since an
@@ -98,7 +97,7 @@ pub trait FindsRewritten {
     /// # Errors
     ///
     /// Returns the failure of a listing.
-    fn apart_commits(&self, checkout: &Path, host: &Host) -> Result<Concealed, Error>;
+    fn apart_commits(&self, checkout: &Path) -> Result<Concealed, Error>;
 
     /// Returns the commits that the clone at `clone`, when given, and the
     /// submodules `apart` hold and no remote branch does, each with a reference
@@ -111,7 +110,6 @@ pub trait FindsRewritten {
         &self,
         clone: Option<&Path>,
         apart: &[SubmoduleWork],
-        host: &Host,
     ) -> Result<Vec<HeldCommits>, Error>;
 
     /// Returns each repository that git does not track in the folders of

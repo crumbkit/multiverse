@@ -253,10 +253,6 @@ impl fmt::Display for ArchiveFailure {
                     "{path} is not a git repository with a working tree"
                 )
             }
-            Self::HostHookMissing { name, owner } => write!(
-                formatter,
-                "the archive of {name} holds files that the host {owner} kept, and mxv has no hook to check them, so it restored nothing"
-            ),
             Self::RestoreMirrorMissing {
                 name, checkouts, ..
             } => fmt_mirrors_missing(formatter, name, checkouts),

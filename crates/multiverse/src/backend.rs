@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use crate::address::Address;
 use crate::error::Error;
-use crate::host::Host;
 use crate::repo_url::GitRemote;
 
 mod held;
@@ -285,7 +284,7 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// # Errors
     ///
     /// Returns the failure of the listing.
-    fn unpushed_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error>;
+    fn unpushed_commits(&self, checkout: &Path) -> Result<Vec<String>, Error>;
 
     /// Returns the commit of each stash entry of the clone at `checkout`,
     /// newest first.
@@ -357,13 +356,8 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// # Errors
     ///
     /// Returns the failure of a listing.
-    fn orphans(
-        &self,
-        checkout: &Path,
-        kept: &[String],
-        shared: bool,
-        host: &Host,
-    ) -> Result<Vec<String>, Error>;
+    fn orphans(&self, checkout: &Path, kept: &[String], shared: bool)
+    -> Result<Vec<String>, Error>;
 
     /// Returns each file of the uncommitted work of the checkout at
     /// `checkout`, changed, staged or untracked and not ignored, that is
@@ -395,8 +389,8 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
 
     /// Writes the two commits of the uncommitted work of the checkout at
     /// `checkout`, as [`Backend::wip_trees`] reads it through `index`
-    /// without `left_out`, with `host`'s [`Host::wip_message`], with
-    /// `host`'s [`Host::wip_author`] as author when git has no identity of
+    /// without `left_out`, with [`crate::WIP_MESSAGE`], with
+    /// `mxv <mxv@localhost.invalid>` as author when git has no identity of
     /// the person, and with author and committer
     /// dates of `time`, seconds since the Unix epoch, so the same work
     /// gives the same commits. The objects are on disk when it returns.
@@ -411,7 +405,6 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
         index: &Path,
         left_out: &[String],
         time: u64,
-        host: &Host,
     ) -> Result<WipCommits, Error>;
 
     /// Returns the tree of `commit` in the repository at `dir`.
@@ -481,7 +474,7 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// # Errors
     ///
     /// Returns the failure of a listing.
-    fn concealed(&self, checkout: &Path, host: &Host) -> Result<Concealed, Error>;
+    fn concealed(&self, checkout: &Path) -> Result<Concealed, Error>;
 
     /// Returns what the clone at `checkout` holds that neither an archive
     /// keeps nor a clone rebuilt from its mirror and the person's
@@ -506,12 +499,7 @@ pub trait Backend: ListsCheckouts + SkipsSubmodules + FindsRewritten + Sync {
     /// # Errors
     ///
     /// Returns the failure of the listing.
-    fn local_only_commits(
-        &self,
-        dir: &Path,
-        revision: &str,
-        host: &Host,
-    ) -> Result<Vec<String>, Error>;
+    fn local_only_commits(&self, dir: &Path, revision: &str) -> Result<Vec<String>, Error>;
 
     /// Returns the remote branch that `branch` of the checkout at
     /// `checkout` tracks, as a reference on the remote such as

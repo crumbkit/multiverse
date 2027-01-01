@@ -13,7 +13,6 @@ use crate::git::{
     CHECKOUT_DEADLINE, LOCAL_DEADLINE, MOST_LISTING_BYTES, MOST_OUTPUT_BYTES, concealed, run_ok,
     run_with, trimmed,
 };
-use crate::host::Host;
 
 /// Returns the path of the index file of `checkout`.
 pub(in crate::git) fn index_file(checkout: &Path) -> Result<PathBuf, Error> {
@@ -329,7 +328,6 @@ pub(in crate::git) fn write_wip(
     left_out: &[String],
     time: u64,
     message: &str,
-    host: &Host,
 ) -> Result<WipCommits, Error> {
     let trees = wip_trees(checkout, index, left_out)?;
     let head = trimmed(&run_ok(
@@ -338,7 +336,7 @@ pub(in crate::git) fn write_wip(
         "rev-parse",
         LOCAL_DEADLINE,
     )?);
-    let identity = concealed::identity(checkout, host)?;
+    let identity = concealed::identity(checkout)?;
     let staged = commit_tree(checkout, &identity, &trees.index, &[&head], message, time)?;
     let worktree = commit_tree(
         checkout,

@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::manifest::MANIFEST_FILE;
 use crate::record::{Checkout, Workspace};
 
 /// Which file a workspace's manifest comes from.
@@ -113,13 +114,13 @@ impl Workspace {
         let workspace = self.workspace_manifest_input();
         let repository = checkout
             .or_else(|| self.manifest_checkout())
-            .map(|checkout| checkout.path.join(&*self.names.file))
+            .map(|checkout| checkout.path.join(MANIFEST_FILE))
             .filter(|path| exists(path));
         let merged = self.has_several_checkouts();
         let checkouts = if merged {
             self.checkouts
                 .iter()
-                .map(|checkout| checkout.path.join(&*self.names.file))
+                .map(|checkout| checkout.path.join(MANIFEST_FILE))
                 .filter(|path| exists(path))
                 .collect()
         } else {

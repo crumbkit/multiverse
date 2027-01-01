@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::Workspaces;
-use super::remove::{delete_clone, delete_directory};
+use super::remove::delete_clone;
 use crate::archive::KeptRef;
 use crate::backend::{Backend, INITIALIZING, RefHolder};
 use crate::error::Error;
@@ -31,13 +31,6 @@ pub(crate) struct MadeSoFar {
     pub(crate) agents: bool,
     /// Whether the run wrote the marker `.deadband-workspace`.
     pub(crate) marker: bool,
-    /// Whether a restore started to put back the host's files, in the
-    /// directory that [`Host::host_dir`] names. A mark without it leaves
-    /// the key out, so an older mxv reads it.
-    ///
-    /// [`Host::host_dir`]: crate::Host::host_dir
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) host: bool,
     /// Whether the run wrote the workspace manifest.
     pub(crate) manifest: bool,
     /// The number of checkouts, in the record's order, whose clone the run
@@ -74,7 +67,7 @@ impl<B: Backend> Workspaces<B> {
                 .is_ok();
         }
         for checkout in workspace.checkouts.iter().take(made.clones) {
-            clean &= delete_clone(&checkout.path, &self.host).is_ok();
+            clean &= delete_clone(&checkout.path).is_ok();
         }
         for (checkout, start) in workspace.checkouts.iter().zip(&made.branches) {
             if let Ok(Some(listed)) = self
@@ -128,9 +121,6 @@ impl<B: Backend> Workspaces<B> {
         }
         if made.marker {
             clean &= crate::marker::delete(&workspace.path).is_ok();
-        }
-        if made.host {
-            clean &= delete_directory(&workspace.path.join(self.host.host_dir())).is_ok();
         }
         if made.directory {
             clean &= match fs::remove_dir(&workspace.path) {

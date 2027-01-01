@@ -7,7 +7,7 @@ use crate::address::{Address, ChosenBy};
 use crate::archive::ignored::{self, IgnoredRefusal};
 use crate::archive::{
     Archive, ArchivedCheckout, Archives, Kept, KeptRef, PortChange, PutBack, RECORD_FILE,
-    RestoreRefusal, host_files, root,
+    RestoreRefusal, root,
 };
 use crate::backend::{Backend, RefHolder, WipCommits};
 use crate::error::Error;
@@ -136,20 +136,6 @@ impl<B: Backend> Workspaces<B> {
         // The archive leaves the marker out, so the run writes it again,
         // after the root entries in case an older archive holds one.
         self.write_marker(workspace, made)?;
-        // An archive without host data or files has nothing for the hook to
-        // check, so its restore leaves the step and the mark's `host` out.
-        let holds_host = archive.host.is_some() || !archive.host_files.is_empty();
-        if archives.hook().is_some() && holds_host {
-            made.host = true;
-            self.mark(archives, &archive.name, Some(made))?;
-            let into = archive.path.join(self.host.host_dir());
-            if let Err(refusal) =
-                host_files::put_back(archives, archive, workspace, &into, self.checkpoint)?
-            {
-                return Ok(Err(refusal));
-            }
-        }
-        (self.checkpoint)("host")?;
         let ports = runs.restored_ports(workspace, &self.store, |workspace, store| {
             Ok(store.create(workspace)? == Created::Written)
         })?;
@@ -312,11 +298,10 @@ impl<B: Backend> Workspaces<B> {
             }
         }
         for commit in &kept.orphans {
-            let kept_ref =
-                KeptRef::of_commit(&self.host, commit).map_err(|reason| Error::CorruptRecord {
-                    path: record.to_path_buf(),
-                    source: serde::de::Error::custom(reason),
-                })?;
+            let kept_ref = KeptRef::of_commit(commit).map_err(|reason| Error::CorruptRecord {
+                path: record.to_path_buf(),
+                source: serde::de::Error::custom(reason),
+            })?;
             let reference = kept_ref.as_str().to_owned();
             // The mark names the reference before the run creates it, so a
             // death in between leaves nothing unlisted. A reference that the

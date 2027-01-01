@@ -11,8 +11,8 @@ use crate::archive::ignored::{self, IgnoredEntry, IgnoredKind, IgnoredSource};
 use crate::archive::record::now;
 use crate::archive::root::{RootEntry, RootKind, Scanned};
 use crate::archive::{
-    ARCHIVE_MAX_FILE, Archive, ArchiveId, ArchiveState, ArchivedCheckout, DIGEST_LENGTH,
-    NO_HOST_ARCHIVE_VERSION, RECORD_FILE,
+    ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveId, ArchiveState, ArchivedCheckout,
+    DIGEST_LENGTH, RECORD_FILE,
 };
 use crate::disk::DisposablePath;
 use crate::error::Error;
@@ -274,7 +274,7 @@ impl ArchivePlan {
         }
         let earlier = self.resuming.as_ref();
         Archive {
-            version: NO_HOST_ARCHIVE_VERSION,
+            version: ARCHIVE_VERSION,
             id: self.id.clone(),
             state: self.start.state(),
             time: earlier.map_or_else(now, |archive| archive.time),
@@ -308,12 +308,6 @@ impl ArchivePlan {
                         .cloned()
                         .collect()
                 })
-                .unwrap_or_default(),
-            host: workspace.host.clone(),
-            // The files that an earlier run's hook wrote stay listed, so a
-            // resumed archive keeps them and does not run the hook again.
-            host_files: earlier
-                .map(|archive| archive.host_files.clone())
                 .unwrap_or_default(),
             restoring: None,
         }

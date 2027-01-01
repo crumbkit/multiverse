@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::address::Address;
+use crate::archive::WIP_MESSAGE;
 use crate::backend::{
     Backend, Changes, Concealed, Head, KnowsOrigin, LargeFile, LinkedWorktree, Listed,
     ListsCheckouts, LocalNames, OriginHeads, OriginReport, RefHolder, Repository, StashEntry,
     WipCommits, WipTrees,
 };
 use crate::error::Error;
-use crate::host::Host;
 use crate::repo_url::GitRemote;
 
 mod archive;
@@ -234,8 +234,8 @@ impl Backend for Git {
         checkouts::switch_branch(checkout, branch)
     }
 
-    fn unpushed_commits(&self, checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
-        unpushed::unpushed_commits(checkout, host)
+    fn unpushed_commits(&self, checkout: &Path) -> Result<Vec<String>, Error> {
+        unpushed::unpushed_commits(checkout)
     }
 
     fn stashes(&self, checkout: &Path) -> Result<Vec<String>, Error> {
@@ -276,9 +276,8 @@ impl Backend for Git {
         checkout: &Path,
         kept: &[String],
         shared: bool,
-        host: &Host,
     ) -> Result<Vec<String>, Error> {
-        archive::orphans(checkout, kept, shared, host)
+        archive::orphans(checkout, kept, shared)
     }
 
     fn large_files(&self, checkout: &Path, most: u64) -> Result<Vec<LargeFile>, Error> {
@@ -300,9 +299,8 @@ impl Backend for Git {
         index: &Path,
         left_out: &[String],
         time: u64,
-        host: &Host,
     ) -> Result<WipCommits, Error> {
-        archive::write_wip(checkout, index, left_out, time, &host.wip_message(), host)
+        archive::write_wip(checkout, index, left_out, time, WIP_MESSAGE)
     }
 
     fn tree_of(&self, dir: &Path, commit: &str) -> Result<String, Error> {
@@ -337,8 +335,8 @@ impl Backend for Git {
         archive::resolve_commit(holder, revision)
     }
 
-    fn concealed(&self, checkout: &Path, host: &Host) -> Result<Concealed, Error> {
-        concealed::concealed(checkout, host)
+    fn concealed(&self, checkout: &Path) -> Result<Concealed, Error> {
+        concealed::concealed(checkout)
     }
 
     fn local_names(&self, checkout: &Path, source: Option<&Path>) -> Result<LocalNames, Error> {
@@ -349,13 +347,8 @@ impl Backend for Git {
         archive::remove_origin(checkout)
     }
 
-    fn local_only_commits(
-        &self,
-        dir: &Path,
-        revision: &str,
-        host: &Host,
-    ) -> Result<Vec<String>, Error> {
-        archive::local_only_commits(dir, revision, host)
+    fn local_only_commits(&self, dir: &Path, revision: &str) -> Result<Vec<String>, Error> {
+        archive::local_only_commits(dir, revision)
     }
 
     fn upstream(&self, checkout: &Path, branch: &str) -> Result<Option<String>, Error> {

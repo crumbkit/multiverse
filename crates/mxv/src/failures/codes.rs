@@ -177,12 +177,6 @@ pub const WORKSPACE_MISMATCHED_CHECKOUT: Code =
 /// The code of a method that acts on one workspace and was given the lock of
 /// another, which is a defect of mxv.
 pub const WORKSPACE_WRONG_LOCK: Code = Code::from_spelling("mxv::workspace::wrong_lock");
-/// The code of a workspace method that was given archives of another host
-/// profile than its own, which is a defect of mxv.
-pub const WORKSPACE_HOST_MISMATCH: Code = Code::from_spelling("mxv::workspace::host_mismatch");
-/// The code of a workspace or archive that another program owns through its
-/// own host profile, which mxv leaves to that program.
-pub const WORKSPACE_OTHER_HOST: Code = Code::from_spelling("mxv::workspace::other_host");
 /// The code of a workspace without a stable id beside an archive record of
 /// its name that an older mxv did not finish, or that cannot be read, so
 /// mxv cannot name its containers.
@@ -316,8 +310,6 @@ pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_TRANSITION_REFUSED,
     WORKSPACE_MISMATCHED_CHECKOUT,
     WORKSPACE_WRONG_LOCK,
-    WORKSPACE_HOST_MISMATCH,
-    WORKSPACE_OTHER_HOST,
     WORKSPACE_ARCHIVE_UNFINISHED,
     REPAIR_NAMES_TAKEN,
     REPAIR_CHANGED,

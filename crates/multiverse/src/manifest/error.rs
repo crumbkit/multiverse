@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use super::not_parsed::{self, Stage};
 use super::{MANIFEST_VERSION, StarmapFound, other_units};
-use crate::host::ManifestNames;
 use crate::name::{is_quotable, quoted, quoted_path};
 
 /// A manifest that cannot be read or understood.
@@ -228,8 +227,6 @@ pub(super) struct Errors<'a> {
     pub(super) path: &'a Path,
     /// The manifest's text.
     pub(super) text: &'a str,
-    /// The names of the host that reads the manifest.
-    pub(super) names: &'a ManifestNames,
 }
 
 impl Errors<'_> {

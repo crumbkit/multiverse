@@ -126,10 +126,10 @@ impl<B: Backend> Workspaces<B> {
             return Ok(None);
         }
         if allow.discard_changes {
-            let apart = self.backend.apart_commits(&checkout.path, &self.host)?;
+            let apart = self.backend.apart_commits(&checkout.path)?;
             return Ok(Some(apart));
         }
-        let concealed = self.backend.concealed(&checkout.path, &self.host)?;
+        let concealed = self.backend.concealed(&checkout.path)?;
         Ok(Some(concealed))
     }
 }

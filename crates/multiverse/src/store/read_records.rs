@@ -83,10 +83,7 @@ impl Store {
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
             match read_record(&path).and_then(|found| matching(&path, &stem, found)) {
-                Ok(Some(mut workspace)) => {
-                    workspace.names = self.names.clone();
-                    records.workspaces.push(workspace);
-                }
+                Ok(Some(workspace)) => records.workspaces.push(workspace),
                 Ok(None) => {}
                 Err(error) => records.problems.push(error),
             }
@@ -105,10 +102,7 @@ impl Store {
     pub fn read(&self, name: &WorkspaceName) -> Result<Option<Workspace>, Error> {
         let path = self.path(name);
         let found = read_record(&path)?;
-        Ok(matching(&path, name.as_str(), found)?.map(|mut workspace| {
-            workspace.names = self.names.clone();
-            workspace
-        }))
+        matching(&path, name.as_str(), found)
     }
 }
 

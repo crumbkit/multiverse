@@ -105,7 +105,7 @@ impl<B: Backend> Workspaces<B> {
         };
         let history = || {
             let (local_only, kept) = both(
-                || self.backend.local_only_commits(path, "HEAD", &self.host),
+                || self.backend.local_only_commits(path, "HEAD"),
                 || self.kept(kind, planned, head.branch.as_deref()),
             );
             self.archived(
@@ -117,10 +117,8 @@ impl<B: Backend> Workspaces<B> {
                 reading.id,
             )
         };
-        let (concealed, ((large, not_restored), archived)) = both(
-            || self.backend.concealed(path, &self.host),
-            || both(files, history),
-        );
+        let (concealed, ((large, not_restored), archived)) =
+            both(|| self.backend.concealed(path), || both(files, history));
         let concealed = concealed?;
         if kind == WorkspaceKind::Worktree
             && let Some(reason) = submodule_reason(&concealed)

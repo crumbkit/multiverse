@@ -160,8 +160,6 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when `archives` belongs to another
-    /// host than the workspaces, before it reads or writes anything.
     /// Returns the read error of the first workspace or archive record that
     /// cannot be read, a moved-aside one included, because such a record
     /// may name what would otherwise look orphaned, the errors of reading
@@ -172,7 +170,6 @@ impl<B: Backend> Workspaces<B> {
         runs: &Runs,
         volumes: bool,
     ) -> Result<Vec<Orphan>, Error> {
-        self.same_host(archives)?;
         self.scan(archives, runs, volumes, true)
     }
 

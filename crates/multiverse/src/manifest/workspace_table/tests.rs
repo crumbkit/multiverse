@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use super::{MOST_REPOS, repos};
-use crate::host::ManifestNames;
 use crate::manifest::{MOST_MANIFEST_BYTES, Manifest, ManifestError, ManifestProblem};
 use crate::mirror::RepoOrigin;
 
@@ -14,7 +13,7 @@ const FILE: &str = "github.com/acme/dev@0123:mxv.toml";
 
 fn read(text: &str) -> Result<Option<Vec<RepoOrigin>>, ManifestError> {
     let own = Path::new("github.com/acme/dev.git");
-    repos(text, Path::new(FILE), own, &ManifestNames::MXV)
+    repos(text, Path::new(FILE), own)
 }
 
 /// Returns a table that lists `entries`, with each entry on a line of its

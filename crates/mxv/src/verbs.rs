@@ -3,9 +3,7 @@
 //! has a module of its own, and `clean` lives outside this one.
 
 use crumbkit::{Batch, Document, Listing, Prose};
-use multiverse::{
-    Checkout, ChosenBy, Git, Host, Repo, RepoSource, Store, WorkspaceName, Workspaces,
-};
+use multiverse::{Checkout, ChosenBy, Git, Repo, RepoSource, Store, WorkspaceName, Workspaces};
 
 use crate::cli::{CdArgs, StartArg};
 use crate::environment::Environment;
@@ -98,9 +96,7 @@ pub(crate) fn store(environment: &Environment) -> Result<Store, MxvFailure> {
 
 /// Returns the workspaces whose records `environment` names, made by git.
 pub(crate) fn workspaces(environment: &Environment) -> Result<Workspaces<Git>, MxvFailure> {
-    Ok(Workspaces::new(store(environment)?, Git)
-        .with_host(Host::mxv())
-        .with_mirrors(environment.mirrors()?))
+    Ok(Workspaces::new(store(environment)?, Git).with_mirrors(environment.mirrors()?))
 }
 
 /// Returns the workspaces whose records `environment` names, made by git,

@@ -4,7 +4,7 @@
 use std::fmt;
 
 use super::ssh::ssh_host;
-use super::texts::{archive_unfinished, fmt_busy, fmt_keychain, fmt_timed_out, host_mismatch};
+use super::texts::{archive_unfinished, fmt_busy, fmt_keychain, fmt_timed_out};
 use super::{Error, SshRefusal, origin, texts};
 use crate::needs::follow::ADDRESS_UNKNOWN;
 use crate::printable::{in_quotes, path_in_quotes, printable};
@@ -85,14 +85,6 @@ impl Error {
             | Self::TransitionRefused { .. }
             | Self::MismatchedCheckout { .. }
             | Self::WrongLock { .. }
-            | Self::HostMismatch { .. }
-            | Self::OtherHost { .. }
-            | Self::HostDataTooLarge { .. }
-            | Self::HostHookFailed { .. }
-            | Self::HostFileUnkeepable { .. }
-            | Self::HostFilesTooMany { .. }
-            | Self::HostFileTooLarge { .. }
-            | Self::HostFilesTooLarge { .. }
             | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
             | Self::ProcessUnstartable { .. }
@@ -198,17 +190,6 @@ impl fmt::Display for Error {
                 formatter,
                 "the lock held is the lock of the workspace {locked}, not of {acted_on}, so mxv did nothing to {acted_on}"
             ),
-            Self::HostMismatch {
-                workspaces,
-                archives,
-            } => host_mismatch(formatter, workspaces, archives),
-            Self::OtherHost { .. }
-            | Self::HostDataTooLarge { .. }
-            | Self::HostHookFailed { .. }
-            | Self::HostFileUnkeepable { .. }
-            | Self::HostFilesTooMany { .. }
-            | Self::HostFileTooLarge { .. }
-            | Self::HostFilesTooLarge { .. } => self.fmt_host(formatter),
             Self::ArchiveUnfinished { name, readable } => {
                 archive_unfinished(formatter, name, *readable)
             }

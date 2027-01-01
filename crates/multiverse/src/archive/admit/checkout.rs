@@ -55,8 +55,7 @@ impl<B: Backend> Workspaces<B> {
                 held_heads.extend(self.backend.refs_under(mirror, "refs/heads/")?);
                 self.backend.refs_under(mirror, "refs/tags/")?
             } else {
-                let copies = format!("{}tags/", self.host.origin_namespace());
-                self.backend.refs_under(own, &copies)?
+                self.backend.refs_under(own, "refs/mxv/origin/tags/")?
             };
             kept.branches = self
                 .backend
@@ -71,12 +70,9 @@ impl<B: Backend> Workspaces<B> {
                 .filter(|tag| !held.contains(tag))
                 .collect();
         }
-        kept.orphans = self.backend.orphans(
-            path,
-            &kept.references(),
-            kind == WorkspaceKind::Worktree,
-            &self.host,
-        )?;
+        kept.orphans =
+            self.backend
+                .orphans(path, &kept.references(), kind == WorkspaceKind::Worktree)?;
         Ok(kept)
     }
 
@@ -121,7 +117,7 @@ impl<B: Backend> Workspaces<B> {
             base: checkout.base.clone(),
             commit,
             mirror: checkout.mirror().map(Path::to_path_buf),
-            pin: pin_ref(&self.host, id.as_str(), &checkout.name),
+            pin: pin_ref(id.as_str(), &checkout.name),
             local_only,
             kept,
         })

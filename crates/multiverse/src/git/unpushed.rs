@@ -11,19 +11,18 @@ use super::{
 };
 use crate::backend::{Files, HeldBy, HeldCommit, HeldCommits, SubmoduleWork};
 use crate::error::Error;
-use crate::host::Host;
 use crate::overlap::each_inside;
 use crate::store;
 
-pub(super) fn unpushed_commits(checkout: &Path, host: &Host) -> Result<Vec<String>, Error> {
-    let clone = OriginHolds::of(checkout, host)?;
+pub(super) fn unpushed_commits(checkout: &Path) -> Result<Vec<String>, Error> {
+    let clone = OriginHolds::of(checkout)?;
     // Each git directory is a repository of its own, and its reads write
     // nothing.
     let unpushed = each_inside(&git_dirs(checkout)?, &|dir: &PathBuf| {
         if dir == checkout {
             unpushed_from(Reads::found_from(dir), &clone)
         } else {
-            unpushed_in(dir, host)
+            unpushed_in(dir)
         }
     })?;
     Ok(unpushed.into_iter().flatten().collect())
@@ -96,8 +95,8 @@ fn only_here(upstream: Upstream<'_>, args: &mut Vec<String>) -> Option<Vec<u8>> 
 
 /// Returns the commits that only the repository of `at` holds, which shares no
 /// mirror, as [`unpushed_from`] does.
-pub(super) fn unpushed_in<'a>(at: impl Into<Place<'a>>, host: &Host) -> Result<Vec<String>, Error> {
-    unpushed_from(Reads::at(at), &OriginHolds::without_mirror(host))
+pub(super) fn unpushed_in<'a>(at: impl Into<Place<'a>>) -> Result<Vec<String>, Error> {
+    unpushed_from(Reads::at(at), &OriginHolds::without_mirror())
 }
 
 /// Returns the commits that the repository of `reads` holds and `origin` does
@@ -219,12 +218,11 @@ pub(super) fn answers_in(files: Files, folder: Option<PathBuf>, dir: &Path) -> P
 pub(super) fn held_commits(
     clone: Option<&Path>,
     apart: &[SubmoduleWork],
-    host: &Host,
 ) -> Result<Vec<HeldCommits>, Error> {
     let mut held = Vec::new();
-    let alone = OriginHolds::without_mirror(host);
+    let alone = OriginHolds::without_mirror();
     if let Some(clone) = clone {
-        let origin = OriginHolds::of(clone, host)?;
+        let origin = OriginHolds::of(clone)?;
         let modules = clone.join(".git").join("modules");
         for dir in git_dirs(clone)? {
             let commits = held_in(&dir, if dir == clone { &origin } else { &alone })?;

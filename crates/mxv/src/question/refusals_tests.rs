@@ -20,7 +20,7 @@ use crumbkit::{Failure, Recovery};
 use multiverse::phase::StartedBy;
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
 use multiverse::{
-    Files, HeldBy, HeldCommit, HeldCommits, HostName, RepoUrlError, Unread, UnrunnableKind, Waited,
+    Files, HeldBy, HeldCommit, HeldCommits, RepoUrlError, Unread, UnrunnableKind, Waited,
 };
 
 use super::steps_tests::every;
@@ -233,7 +233,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(unusual()), given = none() }
             RootFileChanged { name: WorkspaceName, path, copy, given = none() } IgnoredDamaged { name: WorkspaceName, paths = vec![unusual()], tar, given = none() }
             IgnoredTaken { name: WorkspaceName, paths = vec![unusual()], given = none() }
-            HostHookMissing { name: WorkspaceName, owner: HostName } RepositoryGone { name: WorkspaceName, path, given = none() }
+            RepositoryGone { name: WorkspaceName, path, given = none() }
             OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
         }
         GrantFailure {

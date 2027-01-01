@@ -168,15 +168,10 @@ impl Runs {
         phase_plan::build(&self.inputs(workspace, id, manifest)).ok()
     }
 
-    /// Returns the manifest that `workspace` reads under these runs' host,
-    /// or `None` when it has none or it cannot be read.
+    /// Returns the manifest that `workspace` reads, or `None` when it has
+    /// none or it cannot be read.
     fn manifest_of(&self, workspace: &Workspace) -> Option<Manifest> {
-        workspace
-            .clone()
-            .with_host(&self.host)
-            .manifest()
-            .ok()
-            .flatten()
+        workspace.manifest().ok().flatten()
     }
 
     /// Returns what the plan of `workspace`'s `manifest` is built from. It
@@ -194,7 +189,7 @@ impl Runs {
             id,
             checkout: checkout(workspace),
             roots: phase_plan::roots(workspace),
-            workspace_dir: Some((&workspace.path, self.host.manifest_file())),
+            workspace_dir: Some((&workspace.path, crate::manifest::MANIFEST_FILE)),
             ports: &workspace.ports,
             grace: self.grace,
             caller: &self.caller,
@@ -228,14 +223,8 @@ impl Runs {
                 // The sentences about records left out are for `mxv up`, which
                 // prints them after the proxy syncs; a unit's variables need
                 // only the routes.
-                let (served, _) =
-                    crate::proxy::served(&crate::store::Store::new(records.clone()), &self.host);
-                phase_plan::ProxyUrls::of(
-                    &workspace.name,
-                    &served,
-                    *https,
-                    self.host.proxy_domain(),
-                )
+                let (served, _) = crate::proxy::served(&crate::store::Store::new(records.clone()));
+                phase_plan::ProxyUrls::of(&workspace.name, &served, *https, crate::proxy::DOMAIN)
             })
     }
 }

@@ -14,7 +14,6 @@ use super::process::port_placeholder;
 use super::raw::{RawContainer, RawManifest};
 use super::workspace_table;
 use super::{Errors, MANIFEST_FILE, Manifest, Process};
-use crate::host::ManifestNames;
 use crate::name::{is_quotable, quoted};
 use crate::phase_plan::provided::unit_ports;
 
@@ -66,7 +65,6 @@ pub fn mistakes(text: &str, manifest: &Manifest, checkout: &Path) -> Vec<Mistake
     let errors = Errors {
         path: Path::new(MANIFEST_FILE),
         text,
-        names: &ManifestNames::MXV,
     };
     let Ok(raw) = toml::from_str::<RawManifest>(text) else {
         return Vec::new();

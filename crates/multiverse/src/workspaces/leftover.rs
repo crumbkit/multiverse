@@ -56,7 +56,7 @@ impl<B: Backend> Workspaces<B> {
         if !stashes.is_empty() {
             return Some(format!("the clone holds {} stash entries", stashes.len()));
         }
-        let Ok(unpushed) = self.backend.unpushed_commits(path, &self.host) else {
+        let Ok(unpushed) = self.backend.unpushed_commits(path) else {
             return unknown();
         };
         if !unpushed.is_empty() {
@@ -69,7 +69,7 @@ impl<B: Backend> Workspaces<B> {
         let read = if tree {
             self.sort(workspace, checkout, Allow::default(), &mut sorted)
         } else {
-            let concealed = self.backend.concealed(&checkout.path, &self.host);
+            let concealed = self.backend.concealed(&checkout.path);
             concealed.map(|found| {
                 // The clone holds nothing but `.git`, so no folder of it can
                 // hold another repository.

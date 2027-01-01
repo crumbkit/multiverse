@@ -119,7 +119,7 @@ impl<B: Backend> Workspaces<B> {
         if self.store.read(&archive.name)?.is_some() {
             return Ok(StoppedRestore::nothing());
         }
-        refuse_other_files(archive, &self.host)?;
+        refuse_other_files(archive)?;
         let mut branches = Vec::new();
         let checkouts = archive.workspace_checkouts();
         for (checkout, start) in checkouts.iter().zip(&made.branches) {
@@ -201,7 +201,7 @@ impl<B: Backend> Workspaces<B> {
         let Some(RestoreMark(mut made)) = archive.restoring.clone() else {
             return Ok(());
         };
-        refuse_other_files(archive, &self.host)?;
+        refuse_other_files(archive)?;
         let kept = |why: &str| Error::Unwritable {
             path: archive.path.clone(),
             source: std::io::Error::other(format!(
@@ -220,7 +220,7 @@ impl<B: Backend> Workspaces<B> {
         }
         made.refs = self.refs_to_delete(archives, archive, &made)?;
         made.record_not_ours = true;
-        let workspace = archive.workspace().finished().with_host(&self.host);
+        let workspace = archive.workspace().finished();
         let mut clean = self.unmake(archive, &workspace, &made);
         if made.directory {
             // What the run left beside what the mark lists, such as a

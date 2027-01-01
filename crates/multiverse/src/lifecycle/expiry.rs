@@ -60,11 +60,8 @@ impl<B: Backend + KnowsOrigin> Lifecycle<'_, B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::HostMismatch`] when the archives belong to another
-    /// host than the workspaces, and [`Error::StateUnreadable`] when a
-    /// directory of records cannot be read.
+    /// Returns [`Error::StateUnreadable`] when a directory of records cannot be read.
     pub fn expiry_records(&self) -> Result<ExpiryRecords, Error> {
-        self.workspaces.same_host(self.archives)?;
         Ok(ExpiryRecords {
             workspaces: self.workspaces.store.list()?,
             archives: self.archives.list()?,
@@ -151,7 +148,6 @@ impl<B: Backend + KnowsOrigin> Lifecycle<'_, B> {
         confirmed: &Archive,
         asked: &VolumesAsked,
     ) -> Result<Expired, Error> {
-        self.workspaces.same_host(self.archives)?;
         let lock = self.runs.lock(&confirmed.name)?;
         let Some(archive) = self.archives.read(&confirmed.name)? else {
             return Ok(Expired::Ended(ArchiveDeleted::Unchanged));

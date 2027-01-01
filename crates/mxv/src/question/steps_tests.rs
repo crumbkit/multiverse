@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
-use multiverse::{Error, HostName, OtherFiles, RepoUrl, RepoUrlError, SshRefusal};
+use multiverse::{Error, OtherFiles, RepoUrl, RepoUrlError, SshRefusal};
 
 use super::refusals_tests::{SENTENCE, UNUSUAL, refusals};
 use crate::archive::tests::cases as archive_cases;
@@ -123,24 +123,10 @@ const HINTS: &[Hint] = &[
         "no command changes the operating system",
     ),
     hint(
-        &["mxv::workspace::other_host"],
-        "the program whose host profile",
-        "another program owns the workspace",
-    ),
-    hint(
-        &["mxv::restore::host_hook_missing"],
-        "restore own with the program",
-        "another program owns the archive",
-    ),
-    hint(
         &[
             "mxv::workspace::transition_refused",
             "mxv::workspace::mismatched_checkout",
             "mxv::workspace::wrong_lock",
-            "mxv::workspace::host_mismatch",
-            // The failures of another program's archive hook share the code
-            // of a file that mxv cannot write.
-            "mxv::file::unwritable",
         ],
         "this is a defect of mxv",
         "a person reports a defect",
@@ -228,42 +214,7 @@ pub(super) fn library() -> Vec<Box<dyn Failure>> {
 fn errors() -> Vec<Error> {
     let mut errors = sources();
     errors.extend(machine());
-    errors.extend(hosted());
     errors
-}
-
-/// Returns each error of the values and files that a host keeps, which mxv
-/// never reaches, because it keeps none.
-fn hosted() -> Vec<Error> {
-    let name = || "own".parse().unwrap();
-    vec![
-        Error::HostDataTooLarge {
-            name: name(),
-            values: 1,
-            bytes: 1,
-        },
-        Error::HostHookFailed {
-            name: name(),
-            message: told(),
-        },
-        Error::HostFileUnkeepable {
-            name: name(),
-            path: text(),
-        },
-        Error::HostFilesTooMany {
-            name: name(),
-            count: 1,
-        },
-        Error::HostFileTooLarge {
-            name: name(),
-            path: text(),
-            bytes: 1,
-        },
-        Error::HostFilesTooLarge {
-            name: name(),
-            bytes: 1,
-        },
-    ]
 }
 
 /// Returns each error of a repository, an origin, a template or docker.
@@ -358,7 +309,6 @@ fn sources() -> Vec<Error> {
 /// Returns each error of a record, a file, a lock, a process or phase.
 fn machine() -> Vec<Error> {
     let name = || "own".parse().unwrap();
-    let host = || HostName::new("own").unwrap();
     let state = || multiverse::WorkspaceState::Live;
     vec![
         Error::StateUnreadable {
@@ -395,14 +345,6 @@ fn machine() -> Vec<Error> {
         Error::WrongLock {
             locked: name(),
             acted_on: name(),
-        },
-        Error::HostMismatch {
-            workspaces: host(),
-            archives: host(),
-        },
-        Error::OtherHost {
-            workspace: name(),
-            owner: host(),
         },
         Error::ArchiveUnfinished {
             name: name(),

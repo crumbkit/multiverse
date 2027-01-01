@@ -24,7 +24,6 @@ use super::{
     workspace_table,
 };
 use crate::disposable::{BadGlob, PathGlob};
-use crate::host::ManifestNames;
 use crate::name::{quoted, quoted_path};
 use crate::needs::{Declared, Holder};
 
@@ -98,7 +97,7 @@ impl Manifest {
     ///
     /// Returns the errors of [`Manifest::parse`].
     pub fn parse_joining(text: &str, path: &Path, joined: &Joined) -> Result<Self, ManifestError> {
-        Self::parse_in(text, path, joined, None, &ManifestNames::MXV)
+        Self::parse_in(text, path, joined, None)
     }
 
     /// Parses the manifest `text` as [`Manifest::parse_joining`] does, and
@@ -109,9 +108,8 @@ impl Manifest {
         path: &Path,
         joined: &Joined,
         checkout: Option<&Path>,
-        names: &ManifestNames,
     ) -> Result<Self, ManifestError> {
-        let errors = Errors { path, text, names };
+        let errors = Errors { path, text };
         let mut warnings = check_top_level(&errors, text)?;
         let told = |mistake: Mistake| format!("{}: {}", place(path, mistake.line), mistake.message);
         warnings.extend(workspace_table::mistake(&errors).map(told));

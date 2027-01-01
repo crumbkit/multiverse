@@ -181,7 +181,7 @@ impl<B: Backend> Workspaces<B> {
 
     /// Returns the commits of the submodules and the repositories of `inside`.
     pub(super) fn held_inside(&self, inside: &Inside) -> Result<Vec<HeldCommits>, Error> {
-        let mut held = self.backend.held_commits(None, &inside.apart, &self.host)?;
+        let mut held = self.backend.held_commits(None, &inside.apart)?;
         held.extend(inside.repositories.iter().cloned());
         Ok(held)
     }

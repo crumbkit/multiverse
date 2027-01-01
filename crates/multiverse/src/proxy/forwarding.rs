@@ -112,7 +112,7 @@ impl Proxy {
         Mode {
             forwarded,
             token,
-            domain: self.host.proxy_domain().to_owned(),
+            domain: super::DOMAIN.to_owned(),
         }
     }
 
@@ -208,7 +208,7 @@ impl Proxy {
     /// `token`: port 80 over plain HTTP, and port 443 over HTTPS with a
     /// certificate of this proxy's authority.
     fn probe(&self, address: SocketAddr, token: &str) -> bool {
-        let domain = self.host.proxy_domain();
+        let domain = super::DOMAIN;
         let mut words: Vec<String> = [CURL, "-q", "-s", "--max-time", "3", "--noproxy", "*"]
             .iter()
             .map(|word| (*word).to_owned())

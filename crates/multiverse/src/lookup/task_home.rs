@@ -76,7 +76,7 @@ impl Workspace {
             });
         }
         for checkout in &self.checkouts {
-            let manifest = Manifest::read_as(&checkout.path, &self.names)?.unwrap_or_default();
+            let manifest = Manifest::read(&checkout.path)?.unwrap_or_default();
             let prefix = checkout_prefix(&checkout.name);
             // A task's needs name its checkout's postgres services by their
             // merged names, as the processes' do.

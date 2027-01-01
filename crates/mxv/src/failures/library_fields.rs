@@ -86,17 +86,6 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
             Field::new("locked", locked.as_str()),
             Field::new("acted_on", acted_on.as_str()),
         ],
-        Error::HostMismatch {
-            workspaces,
-            archives,
-        } => vec![
-            Field::new("workspaces", workspaces.as_str()),
-            Field::new("archives", archives.as_str()),
-        ],
-        Error::OtherHost { workspace, owner } => vec![
-            Field::new("name", workspace.as_str()),
-            Field::new("owner", owner.as_str()),
-        ],
         Error::DatedNamesTaken { name, last } => {
             vec![Field::new("name", name.as_str()), Field::new("last", last)]
         }
@@ -168,12 +157,6 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
         ],
         Error::ProgramMissing { .. }
         | Error::RecordMissing { .. }
-        | Error::HostDataTooLarge { .. }
-        | Error::HostHookFailed { .. }
-        | Error::HostFileUnkeepable { .. }
-        | Error::HostFilesTooMany { .. }
-        | Error::HostFileTooLarge { .. }
-        | Error::HostFilesTooLarge { .. }
         | Error::ProcessTable { .. }
         | Error::UnsupportedOs { .. }
         | Error::NoFreePort { .. }

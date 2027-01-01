@@ -336,10 +336,7 @@ fn many_files_that_the_index_hides_cost_one_git_process() {
     let (setup, checkout) = with_marked_files(40);
     let trace = setup.fixture.dir.path().join("trace");
     let shown = trace.display().to_string();
-    with_env(&[("GIT_TRACE2_EVENT", &shown)], || {
-        Git.concealed(&checkout, &setup.workspaces.host)
-    })
-    .unwrap();
+    with_env(&[("GIT_TRACE2_EVENT", &shown)], || Git.concealed(&checkout)).unwrap();
     let trace = fs::read_to_string(&trace).unwrap();
     let hashed = trace
         .lines()

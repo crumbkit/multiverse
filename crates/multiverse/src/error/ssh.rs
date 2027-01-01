@@ -35,14 +35,6 @@ impl Error {
             | Self::TransitionRefused { .. }
             | Self::MismatchedCheckout { .. }
             | Self::WrongLock { .. }
-            | Self::HostMismatch { .. }
-            | Self::OtherHost { .. }
-            | Self::HostDataTooLarge { .. }
-            | Self::HostHookFailed { .. }
-            | Self::HostFileUnkeepable { .. }
-            | Self::HostFilesTooMany { .. }
-            | Self::HostFileTooLarge { .. }
-            | Self::HostFilesTooLarge { .. }
             | Self::ArchiveUnfinished { .. }
             | Self::NewerRecord { .. }
             | Self::ProcessUnstartable { .. }
