@@ -173,7 +173,7 @@ tempfile = { version = "3.27.0", default-features = false }
 # fails on any warning, and every package inherits the table through
 # `[lints] workspace = true`.
 [workspace.lints.rust]
-unsafe_code = "deny"                   # BASE-3; rust-standards.toml's unsafe-libproc decision names the modules that expect it: phase's record/process/darwin.rs, mxv's admission.rs, and four test modules of phase
+unsafe_code = "deny"                   # BASE-3; rust-standards.toml's unsafe-libproc decision names the modules that expect it: phase's record/process/darwin.rs, mxv's admission.rs and signals.rs, and four test modules of phase
 unreachable_pub = "warn"               # BASE-8
 missing_debug_implementations = "warn"
 missing_docs = "deny"                  # LIB-2

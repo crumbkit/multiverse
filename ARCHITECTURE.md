@@ -99,7 +99,7 @@ The design of the process runner is in [crates/phase/docs/design.md](crates/phas
 
 - `lanes` lists the continuous integration lanes and what each runs.
 - `release-profile` sets the release profile.
-- `unsafe-libproc` limits unsafe code to two shipped modules and four test modules.
+- `unsafe-libproc` limits unsafe code to three shipped modules and four test modules.
 - `workspace-clones` makes each checkout a `git clone --shared` of a bare mirror that mxv owns, so each workspace keeps its own `.git` directory.
 - `workspace-manifest` sets where the workspace manifest comes from and how it is read.
 

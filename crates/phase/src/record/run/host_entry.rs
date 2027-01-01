@@ -51,9 +51,7 @@ pub(crate) struct HostEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plan_hash: Option<PlanHash>,
     /// The hash of what phase last launched the process from: its own
-    /// part of the plan, which `AppPlan::process_digest` gives, and for a
-    /// sandboxed process the sandbox that phase built for it, apart from
-    /// the grants that come from the inherited `PATH`. A later `up`
+    /// part of the plan, which `AppPlan::process_digest` gives. A later `up`
     /// restarts a running process whose hash changed. It holds no
     /// environment value. It is `None` for a keeper, for a process that
     /// phase has not started yet, and in a record before `phase/run/v6`,

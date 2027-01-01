@@ -621,3 +621,45 @@ fn a_grant_entry_that_names_a_checkout_in_a_scope_without_checkouts_is_refused()
 
     assert_eq!(error.code(), "phase::grants::unreadable");
 }
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test creates a regular file where the grants directory belongs"
+)]
+fn revoking_secrets_fails_when_grants_dir_is_not_a_directory_or_inaccessible() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    // A scope with checkout metadata bypasses the legacy combined-file scan,
+    // so `removal::remove_locked` must itself surface non-NotFound metadata
+    // errors instead of treating `!is_dir()` as absent.
+    let scope = layout("auth", "web");
+
+    // Case 1: regular file where `grants/` belongs.
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(state.path().join("grants"), b"not a dir").unwrap();
+    let errors = revoke(state.path(), &scope, WAIT).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), "phase::state::unwritable", "{errors:?}");
+
+    // Case 2: parent directory lacks search permission (`PermissionDenied` on
+    // `metadata(grants)`), leaving an existing secret grant unreachable.
+    let blocked = tempfile::tempdir().unwrap();
+    let inner = blocked.path().join("state");
+    let read = secret("TOKEN", "op://acme/api/token");
+    grant_secrets(
+        &inner,
+        &scope,
+        &reads_from(&x(), &[("auth-api", read)]),
+        std::time::UNIX_EPOCH + GRANTED_AT,
+        WAIT,
+    )
+    .unwrap();
+    std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = revoke(&inner, &scope, WAIT);
+    std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let errors = result.unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code(), "phase::state::unwritable", "{errors:?}");
+    assert!(read_secrets(&inner, &scope).unwrap().is_some());
+}
