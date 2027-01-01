@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 
-use crate::archive::ArchiveId;
 use crate::error::Error;
 use crate::git::Git;
 use crate::name::WorkspaceName;
@@ -1618,16 +1617,14 @@ fn a_removal_refuses_a_partial_clone_of_an_unfinished_add_that_holds_files() {
 }
 
 #[test]
-fn add_on_a_retiring_workspace_keeps_its_state() {
+fn add_on_a_legacy_retiring_workspace_normalizes_its_state_to_live() {
     let setup = setup();
-    let mut workspace = created(&setup, "triage", &[Repo::new(&setup.api.clone)]);
-    let archive: ArchiveId = "a".repeat(32).try_into().unwrap();
-    let retiring = WorkspaceState::retiring(archive);
-    setup
-        .workspaces
-        .store
-        .advance(&mut workspace, retiring.clone())
-        .unwrap();
+    let workspace = created(&setup, "triage", &[Repo::new(&setup.api.clone)]);
+    let path = setup.workspaces.store.path(&workspace.name);
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    record["state"] = serde_json::json!({ "retiring": { "archive": "a".repeat(32) } });
+    fs::write(&path, serde_json::to_string_pretty(&record).unwrap()).unwrap();
     let outcome = setup
         .workspaces
         .add(
@@ -1640,5 +1637,5 @@ fn add_on_a_retiring_workspace_keeps_its_state() {
     assert!(matches!(outcome, AddOutcome::Added(_)), "{outcome:?}");
     let read = setup.workspaces.find(&name("triage")).unwrap().unwrap();
     assert_eq!(read.checkouts.len(), 2);
-    assert_eq!(read.state(), retiring);
+    assert_eq!(read.state(), WorkspaceState::Live);
 }

@@ -93,8 +93,9 @@ workspace may need to act on.
     `Archived::Finished`, `ArchiveDeleted::HalfMoved`, `Restoration::Unrestored`,
     `Held::StoppedRestore`, `Unexpired::HalfMoved`,
     `Error::{ArchiveUnfinished, DatedNamesTaken, StoppedRestoreHoldsOtherFiles}`,
-    `Archive::counts_as_retired`, `VolumesAsked::with_stopped`,
-    `Workspaces::{repair, finish_archive, stopped_restore, undo_stopped_restore}`,
+    `Archive::counts_as_retired`, `Archives::other_half`,
+    `ArchiveRecords::other_half`, `VolumesAsked::with_stopped`,
+    `Workspaces::{repair, abandon_archive, stopped_restore}`,
     `Lifecycle::{repair, finish}`, and `Store::{repoint, abandon}`.
   - mxv: removed unreachable failure codes `mxv::archive::pins_gone`,
     `mxv::archive::workspace_removed`, `mxv::archive::rename_unfinished`,

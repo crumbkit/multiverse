@@ -198,13 +198,10 @@ impl Archives {
         Ok(())
     }
 
-    /// Returns what the directory of archives and the data directory hold
-    /// besides the records that [`Archives::list`] reads: each directory
-    /// that a repair moved aside, each data directory, and each directory
-    /// without its own record. It reads the data directory first. An
-    /// archive writes its record before its data directory, so a caller
-    /// that lists the records after this call sees the record of every data
-    /// directory that a running archive made. It writes nothing.
+    /// Returns what the directory of archives holds besides the records that
+    /// [`Archives::list`] reads: each legacy directory that an earlier version
+    /// of `mxv repair` moved aside, and each directory without its own record.
+    /// It writes nothing.
     ///
     /// A hidden directory counts as moved aside only when it holds a record
     /// whose [`Archives::aside_of`] is the directory itself. A hidden

@@ -110,8 +110,9 @@ impl<B: Backend> Workspaces<B> {
         }
         let ignored_only = ignored.clone();
         changes.append(&mut ignored);
-        let workspace_manifest =
-            Some(workspace.manifest_file()).filter(|path| fs::symlink_metadata(path).is_ok());
+        let workspace_manifest = Some(workspace.manifest_file()).filter(|path| {
+            fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+        });
         Ok(RemovalPlan::Ready(Removal {
             workspace,
             checkouts,
