@@ -54,7 +54,6 @@ fn add_message(failure: &MxvFailure) -> String {
         | MxvFailure::Exists { .. }
         | MxvFailure::BadName { .. }
         | MxvFailure::Dirty { .. }
-        | MxvFailure::IgnoredFiles { .. }
         | MxvFailure::Changed { .. }
         | MxvFailure::RemoveInUse { .. }
         | MxvFailure::RestoreChanged { .. }
@@ -132,14 +131,6 @@ impl fmt::Display for MxvFailure {
                     "changes"
                 },
                 crate::question::first_listed(changes),
-                kept_clause(*archives)
-            ),
-            Self::IgnoredFiles { name, paths, archives, .. } => write!(
-                formatter,
-                "the workspace {name} has {} ignored {} that mxv does not treat as disposable: {}{}",
-                paths.len(),
-                if paths.len() == 1 { "path" } else { "paths" },
-                crate::question::first_listed(paths),
                 kept_clause(*archives)
             ),
             Self::Changed { name } => write!(

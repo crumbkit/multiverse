@@ -530,17 +530,15 @@ fn remove_works_beside_two_names_that_differ_only_in_letter_case_and_protects_a_
     let checkout = setup.checkout("two", "api");
     git(&checkout, &["switch", "--quiet", "-c", "FIX"]);
     commit(&checkout, "own.md");
-    for flags in [&["--yes"][..], &["--yes", "--force"]] {
-        let (exit, refused) = setup.json(&[&["remove", "two"][..], flags].concat());
-        assert_eq!(exit, 1, "{refused}");
-        assert_eq!(
-            refused["code"], "mxv::checkout::unpushed_commits",
-            "{refused}"
-        );
-        assert_eq!(refused["fields"]["commits"], 1, "{refused}");
-        assert!(checkout.join("own.md").exists());
-    }
-    setup.done(&["remove", "two", "--yes", "--delete-unmerged"]);
+    let (exit, refused) = setup.json(&["remove", "two", "--yes"]);
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(
+        refused["code"], "mxv::checkout::unpushed_commits",
+        "{refused}"
+    );
+    assert_eq!(refused["fields"]["commits"], 1, "{refused}");
+    assert!(checkout.join("own.md").exists());
+    setup.done(&["remove", "two", "--yes", "--force"]);
     assert!(!checkout.exists());
 }
 

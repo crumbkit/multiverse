@@ -3,11 +3,9 @@
 
 use std::path::Path;
 
-use super::concealed_work::sort_concealed;
-use super::sorted::{Inside, Sorted};
+use super::sorted::Sorted;
 use super::{Allow, Entry, Workspaces};
 use crate::backend::Backend;
-use crate::disposable::DisposableSet;
 use crate::error::Error;
 use crate::printable::each_in_quotes;
 use crate::record::{Checkout, Workspace};
@@ -34,14 +32,9 @@ pub(super) enum Leftover {
 impl<B: Backend> Workspaces<B> {
     /// Returns what work the clone of `checkout`, a checkout of
     /// `workspace`, holds that deleting it would lose, in a sentence, or
-    /// `None` when it holds none: a stash, a commit that origin lacks, also
-    /// in a submodule wherever its git directory lies, a commit of a repository
-    /// that git does not track which no remote of it holds, work
-    /// that git's status does not show, such as a stash of a submodule, and,
-    /// when `tree` is set, an uncommitted change, an untracked path, or an
-    /// ignored path outside the checkout's disposable set, such as `.env`,
-    /// as `mxv remove` counts them. A clone whose work mxv cannot read
-    /// counts as holding work.
+    /// `None` when it holds none: a stash, a commit that origin lacks, and,
+    /// when `tree` is set, an uncommitted change or an untracked path.
+    /// A clone whose work mxv cannot read counts as holding work.
     pub(super) fn work_in(
         &self,
         workspace: &Workspace,
@@ -65,61 +58,20 @@ impl<B: Backend> Workspaces<B> {
                 unpushed.len()
             ));
         }
-        let mut sorted = Sorted::default();
-        let read = if tree {
-            self.sort(workspace, checkout, Allow::default(), &mut sorted)
-        } else {
-            let concealed = self.backend.concealed(&checkout.path);
-            concealed.map(|found| {
-                // The clone holds nothing but `.git`, so no folder of it can
-                // hold another repository.
-                let unread = found.unread.clone();
-                let (found, apart) = sort_concealed(checkout, &DisposableSet::built_in(), found);
-                sorted = found;
-                Inside {
-                    apart,
-                    unread,
-                    ..Inside::default()
-                }
-            })
-        };
-        let Ok(Inside {
-            disposable: _,
-            apart,
-            repositories,
-            unread,
-        }) = read
-        else {
-            return unknown();
-        };
-        if !unread.is_empty() {
-            return unknown();
-        }
-        if !apart.is_empty() {
-            let paths: Vec<String> = apart.into_iter().map(|work| work.path).collect();
-            return Some(format!(
-                "the clone holds commits that origin does not in its submodules: {}",
-                each_in_quotes(&paths, ", ")
-            ));
-        }
-        if !repositories.is_empty() {
-            let paths: Vec<String> = repositories.into_iter().map(|held| held.path).collect();
-            return Some(format!(
-                "the clone holds commits that no remote holds in repositories that git does not track: {}",
-                each_in_quotes(&paths, ", ")
-            ));
-        }
-        if !sorted.changes.is_empty() {
-            return Some(format!(
-                "the clone holds uncommitted changes or untracked paths: {}",
-                each_in_quotes(&sorted.changes, ", ")
-            ));
-        }
-        if !sorted.ignored.is_empty() {
-            return Some(format!(
-                "the clone holds ignored paths outside its disposable set: {}",
-                each_in_quotes(&sorted.ignored, ", ")
-            ));
+        if tree {
+            let mut sorted = Sorted::default();
+            if self
+                .sort(workspace, checkout, Allow::default(), &mut sorted)
+                .is_err()
+            {
+                return unknown();
+            }
+            if !sorted.changes.is_empty() {
+                return Some(format!(
+                    "the clone holds uncommitted changes or untracked paths: {}",
+                    each_in_quotes(&sorted.changes, ", ")
+                ));
+            }
         }
         None
     }
@@ -169,13 +121,13 @@ impl<B: Backend> Workspaces<B> {
             }
             Entry::Present => {}
         }
-        let Ok(entries) = store::read_dir(path) else {
+        let Ok(mut entries) = store::read_dir(path) else {
             return Ok(Leftover::Kept(
                 "something other than a directory that mxv can read is at the checkout's path"
                     .to_owned(),
             ));
         };
-        let only_git = entries.flatten().all(|entry| entry.file_name() == ".git");
+        let only_git = entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() == ".git"));
         let head = match self.own_head(path) {
             Some(head) => head,
             None if only_git => return Ok(Leftover::Debris),

@@ -803,7 +803,6 @@ fn a_paused_merge_is_refused_and_the_refusal_names_merge_abort() {
     assert_eq!(
         found.items[0].kind,
         UnkeptKind::Paused {
-            at: String::new(),
             operation: crate::backend::Operation::Merge,
         }
     );
@@ -1833,58 +1832,6 @@ fn force_records_an_untracked_nested_repository_as_lost() {
     );
 }
 
-#[test]
-fn the_commits_of_a_repository_that_git_does_not_track_are_named_by_the_archive() {
-    for folder in ["nested", "vendor/nested"] {
-        let setup = setup();
-        setup.create();
-        let exclude = git(
-            &setup.checkout(),
-            &["rev-parse", "--git-path", "info/exclude"],
-        );
-        write(setup.checkout().join(exclude.trim()), "vendor/\n");
-        let nested = setup.checkout().join(folder);
-        fs::create_dir_all(&nested).unwrap();
-        git(&nested, &["init", "--quiet", "--initial-branch=main"]);
-        write(nested.join("work.txt"), "important\n");
-        git(&nested, &["add", "work.txt"]);
-        git(&nested, &["commit", "--quiet", "-m", "Nested"]);
-        let commit = git(&nested, &["rev-parse", "HEAD"]);
-        let named = [
-            format!(
-                "the repository {folder}/, which git does not track, holds 1 commit that no remote of it holds"
-            ),
-            format!("{} in refs/heads/main", &commit[..12]),
-        ];
-        let text = refusal_text(setup.planned(ArchiveOptions::default()));
-        let archive = setup.archive_with(force());
-        let lost = archive.lost.join("\n");
-        for part in named {
-            assert!(text.contains(&part), "{text}");
-            assert!(lost.contains(&part), "{lost}");
-        }
-    }
-}
-
-#[test]
-fn a_repository_that_git_cannot_read_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    add_nested_repository(&setup);
-    let git_dir = setup.checkout().join("nested/.git");
-    fs::rename(git_dir.join("HEAD"), git_dir.join("HEAD.aside")).unwrap();
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(
-        text.contains("a repository that git does not track and cannot read, \"nested\""),
-        "{text}"
-    );
-    assert!(
-        !text.contains("nested/.git/"),
-        "its own line stands for the files of its git directory: {text}"
-    );
-    assert!(setup.checkout().join("nested/work.txt").is_file());
-}
-
 fn add_submodule(setup: &Setup) {
     let checkout = setup.checkout();
     let origin = setup.fixture.origin.to_string_lossy().into_owned();
@@ -1901,43 +1848,6 @@ fn add_submodule(setup: &Setup) {
         ],
     );
     git(&checkout, &["commit", "--quiet", "-m", "Add sub"]);
-}
-
-#[test]
-fn an_ignored_file_in_a_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    add_submodule(&setup);
-    let checkout = setup.checkout();
-    write(checkout.join(".git/modules/sub/info/exclude"), ".env\n");
-    write(checkout.join("sub/.env"), "SECRET=1\n");
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("sub") && text.contains(".env"), "{text}");
-}
-
-#[test]
-fn a_stash_in_a_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    add_submodule(&setup);
-    let sub = setup.checkout().join("sub");
-    write(sub.join("stashed.txt"), "stash\n");
-    git(&sub, &["add", "stashed.txt"]);
-    git(&sub, &["stash", "--quiet"]);
-    let stash = git(&sub, &["rev-parse", "stash@{0}"]);
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains(stash.trim()), "{text}");
-}
-
-#[test]
-fn a_change_in_a_submodule_refuses_the_archive_and_is_named() {
-    let setup = setup();
-    setup.create();
-    add_submodule(&setup);
-    write(setup.checkout().join("sub/draft.txt"), "draft\n");
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("the submodule sub holds"), "{text}");
-    assert!(text.contains("draft.txt"), "{text}");
 }
 
 #[test]
@@ -1973,36 +1883,6 @@ fn a_clean_submodule_in_a_clone_archives_and_restores() {
     setup.archive();
     setup.restore();
     assert_eq!(setup.head(), commit);
-}
-
-fn hides_local_edit(flag: &str) {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    write(checkout.join("config.txt"), "shared\n");
-    git(&checkout, &["add", "config.txt"]);
-    git(&checkout, &["commit", "--quiet", "-m", "Config"]);
-    git(&checkout, &["update-index", flag, "config.txt"]);
-    write(checkout.join("config.txt"), "local override\n");
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(
-        text.contains("the file config.txt is marked"),
-        "{flag}: {text}"
-    );
-    assert_eq!(
-        fs::read_to_string(checkout.join("config.txt")).unwrap(),
-        "local override\n"
-    );
-}
-
-#[test]
-fn a_skip_worktree_file_with_local_edits_refuses_the_archive_and_is_named() {
-    hides_local_edit("--skip-worktree");
-}
-
-#[test]
-fn an_assume_unchanged_file_with_local_edits_refuses_the_archive_and_is_named() {
-    hides_local_edit("--assume-unchanged");
 }
 
 #[test]
@@ -2340,4 +2220,65 @@ fn remove_archive_deletes_legacy_retiring_and_retired_records() {
         assert_eq!(removed.archive.id, archive.id);
         assert_eq!(setup.record(), None);
     }
+}
+
+#[test]
+fn archive_refuses_unpushed_commits_in_a_submodule_even_after_deinit() {
+    let setup = setup();
+    setup.create();
+    add_submodule(&setup);
+    let sub = setup.checkout().join("sub");
+    write(sub.join("local.txt"), "unpushed\n");
+    git(&sub, &["add", "local.txt"]);
+    git(&sub, &["commit", "--quiet", "-m", "Local submodule work"]);
+
+    let ArchiveRefusal::Unkeepable(unkeepable) = setup.refusal(ArchiveOptions::default()) else {
+        panic!("expected Unkeepable refusal for unpushed submodule commit");
+    };
+    assert!(
+        unkeepable.items.iter().any(|item| matches!(
+            &item.kind,
+            UnkeptKind::Submodule { path, work, files, .. }
+                if path == "sub" && work == "1 unpushed commit" && *files == crate::backend::Files::Present
+        )),
+        "{unkeepable:?}"
+    );
+
+    // Even after deinit drops submodule.sub.* from .git/config, .git/modules/sub
+    // still holds the unpushed commit and must still refuse archiving.
+    git(&setup.checkout(), &["submodule", "deinit", "-f", "sub"]);
+    let ArchiveRefusal::Unkeepable(unkeepable) = setup.refusal(ArchiveOptions::default()) else {
+        panic!("expected Unkeepable refusal after submodule deinit");
+    };
+    assert!(
+        unkeepable.items.iter().any(|item| matches!(
+            &item.kind,
+            UnkeptKind::Submodule { path, work, files, .. }
+                if path == "sub" && work == "1 unpushed commit" && *files == crate::backend::Files::Gone
+        )),
+        "{unkeepable:?}"
+    );
+}
+
+#[test]
+fn archive_refuses_stashes_in_a_submodule() {
+    let setup = setup();
+    setup.create();
+    add_submodule(&setup);
+    let sub = setup.checkout().join("sub");
+    write(sub.join("stash.txt"), "stashed\n");
+    git(&sub, &["add", "stash.txt"]);
+    git(&sub, &["stash", "push", "--quiet", "-m", "sub stash"]);
+
+    let ArchiveRefusal::Unkeepable(unkeepable) = setup.refusal(ArchiveOptions::default()) else {
+        panic!("expected Unkeepable refusal for submodule stash");
+    };
+    assert!(
+        unkeepable.items.iter().any(|item| matches!(
+            &item.kind,
+            UnkeptKind::Submodule { path, work, .. }
+                if path == "sub" && work == "1 stash entry"
+        )),
+        "{unkeepable:?}"
+    );
 }

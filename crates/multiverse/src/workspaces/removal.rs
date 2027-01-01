@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::backend::{Files, HeldBy, HeldCommits, Unread};
+use crate::backend::HeldCommits;
 use crate::record::{Checkout, Workspace};
 
 /// What removing a workspace does, or did, to one of its checkouts.
@@ -26,38 +26,14 @@ pub struct CheckoutRemoval {
     /// before it hands the checkout to git or deletes the clone, so no
     /// deadline of git's covers the bulk of the deletion.
     pub disposable: Vec<String>,
-    /// The commits that `origin` does not hold and those of
-    /// [`CheckoutRemoval::apart`], which the removal loses.
+    /// The commits that `origin` does not hold, which the removal loses.
     pub lost: Vec<String>,
     /// The commit of each stash entry, which the removal deletes.
     pub stashes: Vec<String>,
-    /// The commits among [`CheckoutRemoval::lost_commits`] that a submodule or
-    /// a repository which git does not track holds, one entry for each, but for
-    /// those of a submodule whose git directory a clone keeps.
-    pub apart: Vec<ApartCommits>,
-    /// Each part of the checkout that mxv cannot read, so it cannot tell which
-    /// commits of it the removal deletes.
-    pub unread: Vec<Unread>,
-}
-
-/// The commits of a repository inside a checkout that a removal loses.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ApartCommits {
-    /// Whether it is a submodule or a repository that git does not track.
-    pub by: HeldBy,
-    /// Its path, relative to the checkout, or the name of a submodule whose
-    /// files are gone.
-    pub path: String,
-    /// What its folder holds.
-    pub files: Files,
-    /// The number of its commits that no remote of it holds.
-    pub commits: u32,
 }
 
 impl CheckoutRemoval {
-    /// Returns the number of commits that the removal loses: those that
-    /// `origin` does not hold together with those of `apart`.
+    /// Returns the number of commits that the removal loses.
     #[must_use]
     pub fn lost_commits(&self) -> u32 {
         count(&self.lost)
@@ -111,40 +87,25 @@ pub enum BranchFate {
     Missing,
 }
 
-/// What the caller allows a removal to lose. Each permission is separate,
-/// so discarding changes never deletes commits.
+/// What the caller allows a removal to lose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Allow {
-    /// Allows discarding uncommitted changes, untracked files and ignored
-    /// files outside [`DISPOSABLE`], as `mxv remove --force` does.
-    ///
-    /// [`DISPOSABLE`]: crate::DISPOSABLE
+    /// Allows discarding uncommitted changes, untracked files and a clone's
+    /// stashes.
     pub discard_changes: bool,
     /// Allows deleting commits that are on no other branch: an unmerged
-    /// branch, commits on a detached `HEAD`, the commits of a clone that
-    /// `origin` does not hold, such commits in the submodules of a clone or of a
-    /// worktree, and commits of a repository that git does not track in one
-    /// which no remote of it holds, as `mxv remove --delete-unmerged` does.
+    /// branch, commits on a detached `HEAD`, or commits of a clone that
+    /// `origin` does not hold.
     pub delete_unmerged: bool,
 }
 
 /// Reports whether `fresh`, a new plan of the removal that the caller
 /// confirmed as `confirmed`, would lose more than `confirmed` showed: a
 /// different record, more commits that no branch holds in a checkout, a
-/// clone's commit or stash that `confirmed` did not list, a part of a checkout
-/// that mxv could read then, or a change or ignored path to discard that
-/// `confirmed` did not list.
+/// clone's commit or stash that `confirmed` did not list, or a change to
+/// discard that `confirmed` did not list.
 pub(super) fn loses_more(fresh: &Removal, confirmed: &Removal) -> bool {
     fresh.workspace != confirmed.workspace
-        || fresh
-            .checkouts
-            .iter()
-            .zip(&confirmed.checkouts)
-            .any(|(now, seen)| {
-                now.unread
-                    .iter()
-                    .any(|unread| !seen.unread.contains(unread))
-            })
         || fresh
             .checkouts
             .iter()
@@ -183,12 +144,10 @@ pub struct Removal {
     ///
     /// [`DISPOSABLE`]: crate::DISPOSABLE
     pub disposable: Vec<String>,
-    /// The changes and other ignored paths that the removal discards
-    /// because the caller allowed it, in the form of
-    /// [`RemovalPlan::Dirty`] and [`RemovalPlan::IgnoredFiles`].
+    /// The uncommitted changes and untracked paths that the removal discards
+    /// because the caller allowed it, in the form of [`RemovalPlan::Dirty`].
     pub discarded: Vec<String>,
-    /// The paths of `discarded` that git ignores, in the form of
-    /// [`RemovalPlan::IgnoredFiles`], which `mxv archive` refuses to keep.
+    /// The non-disposable gitignored paths of the checkouts.
     pub ignored: Vec<String>,
     /// The paths of `disposable` that only a glob of the repository's own
     /// `mxv.toml` makes disposable, which a caller deletes only after the
@@ -239,29 +198,10 @@ pub enum RemovalPlan {
         /// Each change, as `git status --porcelain` prints it, with the
         /// checkout's directory name in front, such as `app: ?? notes.md`.
         changes: Vec<String>,
-        /// Whether one of them is a submodule whose changes mxv does not read.
-        uncounted_submodule: bool,
-    },
-    /// A checkout holds ignored files outside [`DISPOSABLE`], such as
-    /// `.env`, and the caller did not allow discarding changes.
-    ///
-    /// [`DISPOSABLE`]: crate::DISPOSABLE
-    IgnoredFiles {
-        /// The workspace's record.
-        workspace: Workspace,
-        /// Each ignored path, with the checkout's name in front, such as
-        /// `app: .env`.
-        paths: Vec<String>,
-        /// Why a checkout's disposable set holds fewer globs than its
-        /// `mxv.toml` declares, such as an invalid manifest.
-        warnings: Vec<String>,
     },
     /// A clone holds commits that no remote branch of its `origin` holds,
-    /// as the clone last fetched them, a submodule of a clone or a worktree
-    /// does, or a repository in one that git does not track holds commits that
-    /// no remote of it holds. Deleting the checkout would lose them, and the
-    /// caller did not allow deleting unmerged commits. The same holds when mxv
-    /// cannot tell which commits a part of the checkout holds.
+    /// as the clone last fetched them. Deleting the checkout would lose them,
+    /// and the caller did not allow deleting unmerged commits.
     Unpushed {
         /// The workspace's record.
         workspace: Workspace,
@@ -274,9 +214,6 @@ pub enum RemovalPlan {
         /// Each linked worktree made from the clone whose `HEAD` is one of
         /// those commits, by its directory.
         worktrees: Vec<String>,
-        /// Each part of the checkout that mxv cannot read, whose commits are
-        /// then not counted.
-        unread: Vec<Unread>,
         /// When the clone's mirror last fetched from origin, which is the
         /// state of origin that the count compares against.
         fetched: Option<SystemTime>,

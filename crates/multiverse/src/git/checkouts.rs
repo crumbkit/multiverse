@@ -4,7 +4,7 @@
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
-use super::concealed::own_changes;
+use super::status::own_changes;
 use super::{
     CHECKOUT_DEADLINE, Finished, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, Place, run, run_fed,
     run_ok, trimmed,

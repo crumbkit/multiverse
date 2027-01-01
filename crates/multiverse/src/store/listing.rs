@@ -19,12 +19,3 @@ pub(crate) fn entries_if_present(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
         Err(error) => Err(error),
     }
 }
-
-/// Returns `path`, an entry below the checkout `root`, relative to `root`
-/// as text, or `None` for the checkout's own `.git`, which a walk over the
-/// checkout's files leaves out. A path that is not UTF-8 has each invalid
-/// part replaced, as [`Path::to_string_lossy`] does.
-pub(crate) fn relative_entry(root: &Path, path: &Path) -> Option<String> {
-    let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
-    (relative != ".git").then(|| relative.into_owned())
-}

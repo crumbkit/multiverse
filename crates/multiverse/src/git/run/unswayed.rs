@@ -58,15 +58,6 @@ impl<'a> Reads<'a> {
         }
     }
 
-    /// Reads the repository that `entry` is, a `.git` entry or a bare
-    /// repository. Git runs in the folder around it.
-    pub(in crate::git) fn entry(entry: &'a Path) -> Self {
-        Self {
-            dir: entry.parent().unwrap_or(entry),
-            git_dir: Some(entry),
-        }
-    }
-
     /// Returns the directory in which git runs.
     pub(in crate::git) const fn dir(self) -> &'a Path {
         self.dir

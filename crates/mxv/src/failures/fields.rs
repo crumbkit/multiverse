@@ -2,7 +2,7 @@
 //! document.
 
 use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
-use multiverse::{Error, SshRefusal, Unread};
+use multiverse::{Error, SshRefusal};
 
 use super::codes::{
     BRANCH_EXISTS, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_NAME_TAKEN,
@@ -17,8 +17,8 @@ use super::codes::{
     REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND, REPOSITORY_ORIGIN_REFUSED, RESTORE_CHANGED,
     SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, TEMPLATE_AMBIGUOUS,
     TEMPLATE_INVALID, WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED, WORKSPACE_CREATING,
-    WORKSPACE_DIRTY, WORKSPACE_EXISTS, WORKSPACE_IGNORED_FILES, WORKSPACE_NOT_FOUND,
-    WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
+    WORKSPACE_DIRTY, WORKSPACE_EXISTS, WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
+    WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
 };
 use super::library_fields::library_fields;
 use super::steps::steps;
@@ -33,7 +33,6 @@ impl Failure for MxvFailure {
             Self::Exists { .. } => WORKSPACE_EXISTS,
             Self::BadName { .. } => WORKSPACE_BAD_NAME,
             Self::Dirty { .. } => WORKSPACE_DIRTY,
-            Self::IgnoredFiles { .. } => WORKSPACE_IGNORED_FILES,
             Self::Changed { .. } => WORKSPACE_CHANGED,
             Self::RemoveInUse { .. } => REMOVE_IN_USE,
             Self::RestoreChanged { .. } => RESTORE_CHANGED,
@@ -127,21 +126,6 @@ impl Failure for MxvFailure {
             Self::RemoveInUse { name, reason, .. } => {
                 vec![Field::new("name", name), Field::new("reason", reason)]
             }
-            Self::IgnoredFiles {
-                name,
-                paths,
-                warnings,
-                ..
-            } => {
-                let mut fields = vec![
-                    Field::new("name", name),
-                    Field::new("paths", FieldValue::list(paths.iter())),
-                ];
-                if !warnings.is_empty() {
-                    fields.push(Field::new("warnings", FieldValue::list(warnings.iter())));
-                }
-                fields
-            }
             Self::Unpushed {
                 name, path, work, ..
             } => {
@@ -153,12 +137,6 @@ impl Failure for MxvFailure {
                 if !work.worktrees.is_empty() {
                     let worktrees = FieldValue::list(work.worktrees.iter());
                     fields.push(Field::new("worktrees", worktrees));
-                }
-                if work.unread.iter().any(Unread::is_submodule) {
-                    fields.push(Field::new("unread_submodule", true));
-                }
-                if !work.unread.iter().all(Unread::is_submodule) {
-                    fields.push(Field::new("unread_repository", true));
                 }
                 if let Some(age) = &work.fetched_ago {
                     fields.push(Field::new("fetched_ago", age.to_string()));
@@ -279,7 +257,6 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
         | MxvFailure::Exists { .. }
         | MxvFailure::BadName { .. }
         | MxvFailure::Dirty { .. }
-        | MxvFailure::IgnoredFiles { .. }
         | MxvFailure::Changed { .. }
         | MxvFailure::RemoveInUse { .. }
         | MxvFailure::RestoreChanged { .. }

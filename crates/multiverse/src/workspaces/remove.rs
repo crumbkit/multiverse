@@ -136,7 +136,6 @@ impl<B: Backend> Workspaces<B> {
             plan @ (RemovalPlan::Ready(_)
             | RemovalPlan::NotFound
             | RemovalPlan::Dirty { .. }
-            | RemovalPlan::IgnoredFiles { .. }
             | RemovalPlan::Unpushed { .. }
             | RemovalPlan::Stashed { .. }
             | RemovalPlan::Unowned { .. }) => return Ok(RemovalOutcome::Changed(plan)),

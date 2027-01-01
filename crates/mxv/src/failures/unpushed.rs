@@ -4,20 +4,19 @@
 use std::fmt;
 use std::path::Path;
 
-use multiverse::{Files, HeldBy, HeldCommit, HeldCommits, Unread, in_quotes};
+use multiverse::{Files, HeldBy, HeldCommit, HeldCommits, in_quotes};
 
 use crate::command::{Word, git_in};
 use crate::question::{first_listed, seen};
 
 /// The word that makes git work in the git directory of a submodule whose folder
 /// does not lead to it. Its config still names the folder, which git would enter.
-pub(crate) const NO_FILES: &str = "--work-tree=.";
+const NO_FILES: &str = "--work-tree=.";
 
 /// The most branches that a command of a repair names.
 const MOST_BRANCHES: usize = 3;
 
-/// The commits of a checkout that no remote holds, and what of the checkout mxv
-/// cannot read.
+/// The commits of a checkout that no remote holds.
 #[derive(Debug, Default)]
 pub(crate) struct Unpushed {
     /// The number of commits that deleting the checkout would lose.
@@ -26,9 +25,6 @@ pub(crate) struct Unpushed {
     pub(crate) held: Vec<HeldCommits>,
     /// Each linked worktree made from the clone whose `HEAD` is one of them.
     pub(crate) worktrees: Vec<String>,
-    /// Each part of the checkout that mxv cannot read, whose commits `commits`
-    /// then leaves out.
-    pub(crate) unread: Vec<Unread>,
     /// How long ago the clone's mirror last fetched from origin. The
     /// count compares against the heads and tags that the mirror held
     /// then, and against the clone's own remote branches. `None` when
@@ -47,28 +43,20 @@ fn texts<'a>(held: impl Iterator<Item = &'a HeldCommits>) -> Vec<String> {
 }
 
 impl Unpushed {
-    /// Returns the repositories that git does not track, or everything else.
-    fn held_by(&self, untracked: bool) -> impl Iterator<Item = &HeldCommits> {
-        let held = self.held.iter();
-        held.filter(move |one| (one.by == HeldBy::Repository) == untracked)
-    }
-
-    /// Returns what the checkout and its submodules hold and origin does not, as
-    /// what the checkout does, or `None` when they hold nothing of their own. A
-    /// clone counts against its remote branches and against what its mirror last
-    /// fetched from origin, so the text says when that was.
+    /// Returns what the checkout and its submodules hold and origin does not.
     fn own_text(&self) -> Option<String> {
-        let apart = self.held_by(true).map(HeldCommits::count);
-        let commits = self.commits.saturating_sub(apart.sum());
-        if commits == 0 {
+        if self.commits == 0 {
             return None;
         }
         let when = match &self.fetched_ago {
             Some(age) => format!(" when its mirror last fetched origin {age} ago"),
             None => " and its mirror has never fetched origin".to_owned(),
         };
-        let mut text = format!("holds {} that origin did not hold{when}", counted(commits));
-        let held = texts(self.held_by(false));
+        let mut text = format!(
+            "holds {} that origin did not hold{when}",
+            counted(self.commits)
+        );
+        let held = texts(self.held.iter());
         if !held.is_empty() {
             text.push_str("; origin lacks ");
             text.push_str(&first_listed(&held));
@@ -81,28 +69,9 @@ impl Unpushed {
         }
         Some(text)
     }
-
-    /// Returns what the repositories that git does not track hold and no remote
-    /// of them does, or `None` when they hold nothing of their own.
-    fn untracked_text(&self) -> Option<String> {
-        let commits: u32 = self.held_by(true).map(HeldCommits::count).sum();
-        let place = match self.held_by(true).count() {
-            0 => return None,
-            1 => "in a repository",
-            _ => "in repositories",
-        };
-        Some(format!(
-            "holds {} that no remote holds, {place} that git does not track: {}",
-            counted(commits),
-            first_listed(&texts(self.held_by(true)))
-        ))
-    }
 }
 
-/// Writes the text of [`MxvFailure::Unpushed`](super::MxvFailure::Unpushed):
-/// the commits of the checkout and its submodules, those of the repositories
-/// inside it that git does not track, and what mxv cannot read, each when there
-/// is one.
+/// Writes the text of [`MxvFailure::Unpushed`](super::MxvFailure::Unpushed).
 pub(super) fn text(
     formatter: &mut fmt::Formatter<'_>,
     name: &str,
@@ -114,23 +83,14 @@ pub(super) fn text(
         "the clone {} of the workspace {name}",
         seen(path)
     )?;
-    let unread = work.unread.iter().map(|unread| {
-        let what = unread.untold();
-        format!("has {unread}, so mxv cannot tell which {what} it holds")
-    });
-    let clauses = work.own_text().into_iter().chain(work.untracked_text());
-    for (at, clause) in clauses.chain(unread).enumerate() {
-        let before = if at == 0 { " " } else { "; it also " };
-        write!(formatter, "{before}{clause}")?;
+    if let Some(clause) = work.own_text() {
+        write!(formatter, " {clause}")?;
     }
     Ok(())
 }
 
 /// Returns the repairs of a removal that `work` of the checkout at `path` stops,
-/// each a step of its own, and each only when it applies. With one repository to
-/// repair, a step names its folder and the commit or the branch. No step runs git
-/// in a submodule whose changes mxv does not read, or in a repository inside one:
-/// the repair of the submodule moves both.
+/// each a step of its own, and each only when it applies.
 pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
     let mut repairs = Vec::new();
     let has_branch = |held: &HeldCommits| held.commits.iter().any(|one| one.branch().is_some());
@@ -142,13 +102,8 @@ pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
             "push each branch of the checkout that holds such a commit, the one that is checked out with {push}"
         ));
     }
-    let covered = |at: &str| work.unread.iter().any(|unread| unread.covers(at));
-    let read = work
-        .held
-        .iter()
-        .filter(|held| held.by != HeldBy::Repository || !covered(&held.path));
     let (reached, stranded): (Vec<&HeldCommits>, Vec<&HeldCommits>) =
-        read.partition(|held| held.remote.is_some());
+        work.held.iter().partition(|held| held.remote.is_some());
     repairs.extend(branch_first(&reached));
     let inner: Vec<&HeldCommits> = reached
         .into_iter()
@@ -166,13 +121,6 @@ pub(super) fn repairs(path: &Path, work: &Unpushed) -> Vec<String> {
                 .to_owned(),
         ),
     }
-    let unread = work
-        .unread
-        .iter()
-        .filter(|one| !matches!(one, Unread::Repository(at) if covered(at)));
-    let mut unread: Vec<String> = unread.map(|one| readable(path, one)).collect();
-    unread.dedup();
-    repairs.extend(unread);
     repairs
 }
 
@@ -242,8 +190,8 @@ fn branch_first(held: &[&HeldCommits]) -> Option<String> {
     ))
 }
 
-/// Returns the repair that pushes the branches of `inner`, the submodules and the
-/// repositories inside the checkout, or `None` without any.
+/// Returns the repair that pushes the branches of `inner`, the submodules
+/// inside the checkout, or `None` without any.
 fn push_inner(inner: &[&HeldCommits]) -> Option<String> {
     let [one] = inner else {
         return (!inner.is_empty()).then(|| {
@@ -281,43 +229,4 @@ fn push_inner(inner: &[&HeldCommits]) -> Option<String> {
         "push the commits of {} with {push}",
         in_quotes(&one.path)
     ))
-}
-
-/// Returns the repair of `unread`, a part of the checkout at `path`.
-pub(crate) fn readable(path: &Path, unread: &Unread) -> String {
-    let move_out = |at: &str| {
-        let folder = seen(&path.join(at));
-        format!("move the submodule {folder} out of the workspace")
-    };
-    match unread {
-        Unread::Submodule => "repair or move out the submodule that git cannot read".to_owned(),
-        Unread::SubmoduleName(_) | Unread::SubmoduleDepth(_) => {
-            "move the submodule that mxv cannot read out of the workspace".to_owned()
-        }
-        Unread::SubmoduleOwnGitDir(at) => format!(
-            "{}, run no git command in it before a person has looked at its config and hooks, push or keep the work that only it holds, and put the submodule back with `git submodule update --init` in the checkout",
-            move_out(at)
-        ),
-        Unread::SubmoduleReplaced { path: at, kept } => format!(
-            "run no git command in the folder {}; compare its files with what the git directory that the checkout keeps for the submodule holds, {}, and move the folder out of the workspace",
-            seen(&path.join(at)),
-            seen(kept)
-        ),
-        Unread::SubmoduleDamaged(at) => format!(
-            "{}, keep what you need of its files, and put the submodule back with `git submodule update --init` in the checkout",
-            move_out(at)
-        ),
-        Unread::SubmoduleElsewhere(at) => move_out(at),
-        Unread::Repository(at) => format!(
-            "repair the repository {} that git cannot read, or move it out of the workspace",
-            seen(&path.join(at))
-        ),
-        Unread::Folder(at) => format!(
-            "make the folder {} readable, or move it out of the workspace",
-            seen(&path.join(at))
-        ),
-        Unread::FolderDepth(_) => {
-            "move the deep folder that this error names out of the workspace".to_owned()
-        }
-    }
 }

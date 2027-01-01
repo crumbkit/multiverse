@@ -11,32 +11,15 @@ use crate::cli::RemoveArgs;
 /// removal name it, also where they repeat the caller's own command.
 pub(crate) const REMOVED_TOO: &str = "the workspace's service data, the secrets that mxv saved for it in the login Keychain, and its workspace manifest, which a person may have written";
 
-/// The work that `git status` does not show in a checkout. It stops a removal
-/// without `--force`. A removal with `--force` deletes it and does not look for
-/// it, so the question, the dry run and each step of such a removal name it.
-pub(crate) const HIDDEN_WORK: &str = "each edit of a file that git's index marks skip-worktree or assume-unchanged, each change, stash entry and ignored file inside a submodule, each file that git does not list, and each paused operation";
-
 /// The sentence of a removal's question that names what of [`REMOVED_TOO`] no
 /// other sentence of it does.
 const KEYCHAIN_CLAUSE: &str =
     " It deletes the secrets that mxv saved for the workspace in the login Keychain.";
 
-/// Returns the sentences of the question of a removal that name what it
-/// deletes and does not list, with [`HIDDEN_WORK`] when `forced`.
-pub(crate) fn unlisted_clause(forced: bool) -> String {
-    if forced {
-        format!("{KEYCHAIN_CLAUSE} {}", forced_clause())
-    } else {
-        KEYCHAIN_CLAUSE.to_owned()
-    }
-}
-
-/// Returns the sentence of the question and of the dry run of a removal with
-/// `--force` that names [`HIDDEN_WORK`].
-pub(crate) fn forced_clause() -> String {
-    format!(
-        "With --force, mxv does not look for work that git status does not show, and the removal deletes it too: {HIDDEN_WORK}."
-    )
+/// Returns the sentence of the question of a removal that names what it
+/// deletes and does not list.
+pub(crate) fn unlisted_clause() -> String {
+    KEYCHAIN_CLAUSE.to_owned()
 }
 
 /// The sentence of the question of an archive's removal, and of its dry run,
@@ -55,12 +38,14 @@ pub(crate) struct RemoveFlags {
 
 impl RemoveFlags {
     /// Returns the flags of `args`, in a run that is a dry run when
-    /// `dry_run`.
+    /// `dry_run`. `--force` covers both uncommitted changes and unmerged or
+    /// unpushed commits; `--delete-unmerged` is kept as a hidden compatibility
+    /// alias.
     pub(crate) const fn new(args: &RemoveArgs, dry_run: bool) -> Self {
         Self {
             allow: Allow {
                 discard_changes: args.force,
-                delete_unmerged: args.delete_unmerged,
+                delete_unmerged: args.force || args.delete_unmerged,
             },
             dry_run,
         }
@@ -69,11 +54,6 @@ impl RemoveFlags {
     /// Returns these flags with `--force`.
     pub(super) const fn forced(mut self) -> Self {
         self.allow.discard_changes = true;
-        self
-    }
-
-    /// Returns these flags with `--delete-unmerged`.
-    pub(super) const fn unmerged(mut self) -> Self {
         self.allow.delete_unmerged = true;
         self
     }
@@ -98,8 +78,7 @@ impl RemoveFlags {
     pub(crate) fn goes(self) -> String {
         let mut goes = Vec::new();
         if self.allow.discard_changes {
-            goes.push("each uncommitted change, stash and ignored file of the workspace");
-            goes.push(HIDDEN_WORK);
+            goes.push("each uncommitted change, untracked file and stash of the workspace");
         }
         if self.allow.delete_unmerged {
             goes.push("each commit that only the workspace holds");
@@ -135,8 +114,7 @@ fn removal_words(name: &str, allow: Allow) -> Vec<String> {
     let mut words = vec!["remove".to_owned(), name.to_owned()];
     if allow.discard_changes {
         words.push("--force".to_owned());
-    }
-    if allow.delete_unmerged {
+    } else if allow.delete_unmerged {
         words.push("--delete-unmerged".to_owned());
     }
     words

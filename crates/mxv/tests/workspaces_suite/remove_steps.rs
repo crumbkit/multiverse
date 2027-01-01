@@ -25,7 +25,7 @@ fn loses(step: &serde_json::Value, command: &str, goes: &str) {
 /// The step that keeps what stopped the removal.
 const ARCHIVE: &str = "mxv archive --workspace triage";
 
-const FILES: &str = "each uncommitted change, stash and ignored file of the workspace";
+const FILES: &str = "each uncommitted change, untracked file and stash of the workspace";
 const COMMITS: &str = "each commit that only the workspace holds";
 
 #[test]
@@ -48,7 +48,7 @@ fn a_change_is_committed_and_pushed_or_a_person_removes_the_workspace_with_it() 
     assert_eq!(next["code"], "mxv::checkout::unpushed_commits", "{next}");
     let steps = crate::driver::steps(&next);
     assert_eq!(line(&steps[0]), ARCHIVE);
-    loses(&steps[2], "mxv remove triage --delete-unmerged", COMMITS);
+    loses(&steps[2], "mxv remove triage --force", COMMITS);
     let commit = setup.head();
     run_git(&steps[1], "");
     setup.follow(&steps[1], REMOVE);
@@ -64,20 +64,6 @@ fn a_person_who_answers_yes_removes_the_workspace_with_its_changes() {
     let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
     setup.follow(&steps[2], REMOVE);
     assert!(!setup.workspace().exists());
-}
-
-#[test]
-fn an_ignored_file_is_moved_out_and_the_removal_runs_again() {
-    let setup = Setup::new();
-    write(&setup.checkout().join(".git/info/exclude"), ".env\n");
-    write(&setup.checkout().join(".env"), "TOKEN=1\n");
-
-    let steps = setup.refused(REMOVE, "mxv::workspace::ignored_files");
-
-    loses(&steps[1], "mxv remove triage --force", FILES);
-    let kept = setup.moved(&setup.checkout().join(".env"));
-    setup.follow(&steps[0], REMOVE);
-    assert_eq!(fs::read_to_string(kept).unwrap(), "TOKEN=1\n");
 }
 
 #[test]
@@ -249,15 +235,6 @@ fn a_retry_of_a_removal_names_what_goes_in_any_case_and_then_deletes_it() {
             assert!(repair(step).contains(goes), "{goes}: {step}");
         }
     }
-    // Only the removal with --force deletes work that no refusal listed.
-    for (step, forced) in steps.iter().zip([false, true]) {
-        for goes in [
-            "skip-worktree or assume-unchanged, each",
-            "ignored file inside a submodule",
-        ] {
-            assert_eq!(repair(step).contains(goes), forced, "{goes}: {step}");
-        }
-    }
     let notes = setup.moved(&setup.checkout().join("notes.md"));
     let dry = setup.output(&["remove", "triage", "--dry-run"]);
     let dry = String::from_utf8(dry.stdout).unwrap();
@@ -295,13 +272,12 @@ fn a_stash_comes_back_with_the_version_of_a_file_that_was_staged() {
 fn a_path_with_backticks_stands_escaped_in_the_message_and_in_no_step() {
     let setup = Setup::new();
     let name = "out of `print` stock";
-    write(&setup.checkout().join(".git/info/exclude"), "/out*\n");
     write(&setup.checkout().join(name).join("a"), "1\n");
 
     let (exit, document) = setup.run(REMOVE);
 
     assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::workspace::ignored_files");
+    assert_eq!(document["code"], "mxv::workspace::dirty");
     let message = document["message"].as_str().unwrap();
     let shown = name.replace('`', "\\u{60}");
     assert!(message.contains(&shown), "{message}");
@@ -336,36 +312,6 @@ fn an_archive_that_named_no_workspace_gives_a_person_the_name_of_the_one_it_was_
     let caller = &["archive", "-w", "triage", "--force", "--yes"];
     let (exit, document) = setup.take(&steps[1], caller, &[]);
     assert_eq!(exit, 0, "{document}");
-    assert!(!setup.workspace().exists());
-}
-
-#[test]
-fn an_edit_that_the_index_hides_refuses_a_removal_until_the_mark_and_the_edit_are_gone() {
-    let setup = Setup::new();
-    setup.commit();
-    git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
-    let hide = ["update-index", "--skip-worktree", "local.txt"];
-    git(&setup.checkout(), &hide);
-    write(&setup.checkout().join("local.txt"), "hidden\n");
-
-    let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
-
-    // An archive cannot keep the edit, so no step offers one.
-    assert_eq!(lines(&steps), ["retry", "mxv remove triage --force"]);
-    assert!(
-        repair(&steps[0]).contains("clear a file's skip-worktree"),
-        "{steps:?}"
-    );
-    let dry = setup.output(&["remove", "triage", "--force", "--dry-run"]);
-    let dry = String::from_utf8(dry.stdout).unwrap();
-    assert!(
-        dry.contains("each edit of a file that git's index marks"),
-        "{dry}"
-    );
-    let show = ["update-index", "--no-skip-worktree", "local.txt"];
-    git(&setup.checkout(), &show);
-    git(&setup.checkout(), &["checkout", "--quiet", "local.txt"]);
-    setup.follow(&steps[0], REMOVE);
     assert!(!setup.workspace().exists());
 }
 
@@ -409,158 +355,28 @@ fn short(steps: &[serde_json::Value]) {
 }
 
 #[test]
-fn a_commit_in_an_untracked_repository_is_pushed_from_its_own_folder() {
-    let setup = Setup::new();
-    let (folder, commit) = untracked(&setup, "library");
-
-    let (message, steps) = refused_for_commits(&setup, REMOVE);
-
-    let clone = setup.checkout();
-    assert_eq!(
-        message,
-        format!(
-            "the clone \"{}\" of the workspace triage holds 1 commit that no remote holds, in a repository that git does not track: \"{} in refs/heads/fix of library\"",
-            clone.display(),
-            &commit[..12]
-        )
-    );
-    assert_eq!(
-        lines(&steps),
-        ["retry", "mxv remove triage --delete-unmerged"]
-    );
-    short(&steps);
-    let push = format!("`git -C {} push origin fix`", folder.display());
-    assert!(repair(&steps[0]).contains(&push), "{steps:?}");
-    run_git(&steps[0], "");
-    // The folder itself is an untracked path.
-    let next = setup.refused(REMOVE, "mxv::workspace::dirty");
-    assert!(!next.is_empty());
-    setup.done(&["remove", "triage", "--force", "--yes"]);
-    assert!(!setup.workspace().exists());
-    let origin = setup.root().join("origin.git");
-    git(&origin, &["cat-file", "-e", &commit]);
-}
-
-#[test]
-fn a_clone_with_commits_and_an_untracked_repository_gets_a_step_for_each() {
-    let setup = Setup::new();
-    let own = setup.commit();
-    let (_, commit) = untracked(&setup, "tools/lint");
-
-    let (message, steps) = refused_for_commits(&setup, REMOVE);
-
-    let first = message.find("that origin did not hold").unwrap();
-    let also = message
-        .find("it also holds 1 commit that no remote holds")
-        .unwrap();
-    assert!(first < also, "{message}");
-    assert!(message.contains(&own[..12]), "{message}");
-    let named = format!("{} in refs/heads/fix of tools/lint", &commit[..12]);
-    assert!(message.contains(&named), "{message}");
-    assert_eq!(
-        lines(&steps),
-        ["retry", "retry", "mxv remove triage --delete-unmerged"]
-    );
-    short(&steps);
-    run_git(&steps[0], "");
-    run_git(&steps[1], "");
-    setup.refused(REMOVE, "mxv::workspace::dirty");
-}
-
-#[test]
-fn a_commit_without_a_branch_in_an_untracked_repository_gets_one() {
-    let setup = Setup::new();
-    let (folder, commit) = untracked(&setup, "library");
-    git(&folder, &["switch", "--quiet", "--detach"]);
-    git(&folder, &["branch", "--quiet", "-D", "fix"]);
-
-    let (_, steps) = refused_for_commits(&setup, REMOVE);
-
-    short(&steps);
-    let branch = format!("branch <NAME> {}`", &commit[..12]);
-    assert!(repair(&steps[0]).contains(&branch), "{steps:?}");
-    run_git(&steps[0], "kept");
-    let kept = git(&folder, &["rev-parse", "kept"]);
-    assert_eq!(kept.trim(), commit);
-}
-
-#[test]
-fn an_untracked_repository_without_a_remote_is_moved_out() {
-    let setup = Setup::new();
-    let (folder, _) = untracked(&setup, "library");
-    git(&folder, &["remote", "remove", "origin"]);
-
-    let (_, steps) = refused_for_commits(&setup, REMOVE);
-
-    assert_eq!(
-        lines(&steps),
-        ["retry", "mxv remove triage --delete-unmerged"]
-    );
-    short(&steps);
-    let text = repair(&steps[0]);
-    assert!(text.contains("move"), "{text}");
-    assert!(text.contains(folder.to_str().unwrap()), "{text}");
-    setup.moved(&folder);
-    setup.follow(&steps[0], REMOVE);
-    assert!(!setup.workspace().exists());
-}
-
-#[test]
 fn a_dry_run_a_refusal_and_a_result_count_the_same_commits() {
     let setup = Setup::new();
     setup.commit();
-    untracked(&setup, "library");
-    let forced = &["remove", "triage", "--force", "--yes"];
-    let (_, refusal) = setup.run(forced);
-    assert_eq!(refusal["fields"]["commits"], 2, "{refusal}");
-    let all = ["remove", "triage", "--force", "--delete-unmerged"];
+    let (_, refusal) = setup.run(REMOVE);
+    assert_eq!(refusal["fields"]["commits"], 1, "{refusal}");
+    let all = ["remove", "triage", "--force"];
     let dry = [&all[..], &["--dry-run"]].concat();
     let (_, planned) = setup.run(&dry);
-    assert_eq!(planned["data"]["checkouts"][0]["stray_commits"], 2);
+    assert_eq!(planned["data"]["checkouts"][0]["stray_commits"], 1);
     let shown = String::from_utf8(setup.output(&dry).stdout).unwrap();
     let checkout = setup.checkout();
     let checkout = checkout.display();
-    for line in [
-        format!("mxv would delete 1 commit of the checkout \"{checkout}\" that is not on origin."),
-        format!(
-            "mxv would delete 1 commit of the repository \"library\" in the checkout \"{checkout}\", which no remote of it holds."
-        ),
-    ] {
-        assert!(shown.contains(&line), "{shown}");
-    }
+    let expected =
+        format!("mxv would delete 1 commit of the checkout \"{checkout}\" that is not on origin.");
+    assert!(shown.contains(&expected), "{shown}");
     let (question, exit, done) = setup.asked(&all);
-    for commits in [
-        format!("It deletes 1 commit of the checkout \"{checkout}\" that is not on origin."),
-        format!(
-            "It deletes 1 commit of the repository \"library\" in the checkout \"{checkout}\", which no remote of it holds."
-        ),
-    ] {
-        assert!(question.contains(&commits), "{question}");
-    }
+    let expected_q =
+        format!("It deletes 1 commit of the checkout \"{checkout}\" that is not on origin.");
+    assert!(question.contains(&expected_q), "{question}");
     assert_eq!(exit, 0, "{done}");
-    assert_eq!(done["data"]["checkouts"][0]["stray_commits"], 2);
+    assert_eq!(done["data"]["checkouts"][0]["stray_commits"], 1);
     assert_eq!(done["data"]["checkouts"][0]["unmerged_commits"], 1);
-}
-
-#[test]
-fn a_repository_that_git_cannot_read_has_a_field_and_a_step_of_its_own() {
-    let setup = Setup::new();
-    let (folder, _) = untracked(&setup, "library");
-    fs::rename(folder.join(".git/HEAD"), folder.join(".git/HEAD.aside")).unwrap();
-    let forced = &["remove", "triage", "--force", "--yes"];
-
-    let (_, refusal) = setup.run(forced);
-
-    let code = "mxv::checkout::unpushed_commits";
-    assert_eq!(refusal["code"], code, "{refusal}");
-    assert_eq!(refusal["fields"]["unread_repository"], true, "{refusal}");
-    assert!(refusal["fields"]["unread_submodule"].is_null(), "{refusal}");
-    let message = refusal["message"].as_str().unwrap();
-    let named = "has a repository that git does not track and cannot read, \"library\", so mxv cannot tell which commits it holds";
-    assert!(message.contains(named), "{message}");
-    let steps = crate::driver::steps(&refusal);
-    short(&steps);
-    assert!(repair(&steps[0]).contains("move"), "{steps:?}");
 }
 
 /// Adds the submodule `shelf` to the checkout of `setup`, pushes that, and
@@ -644,7 +460,7 @@ fn no_verb_contacts_the_remote_of_a_repository_inside_a_checkout() {
         git(&folder, &["config", key, value]);
     }
 
-    let forced = ["remove", "triage", "--force", "--delete-unmerged"];
+    let forced = ["remove", "triage", "--force"];
     for args in [
         &["remove", "triage", "--dry-run"][..],
         &["archive", "--workspace", "triage", "--dry-run"],
@@ -655,7 +471,6 @@ fn no_verb_contacts_the_remote_of_a_repository_inside_a_checkout() {
         setup.output(args);
         assert!(!marker.exists(), "{args:?}");
     }
-    let (_, refusal) = setup.run(&["remove", "triage", "--force", "--yes"]);
-    assert_eq!(refusal["fields"]["unread_repository"], true, "{refusal}");
+    setup.done(&["remove", "triage", "--force", "--yes"]);
     assert!(!marker.exists());
 }

@@ -23,19 +23,12 @@ mod clone_removal;
 #[cfg(test)]
 mod clone_tests;
 mod committed;
-mod concealed_work;
 mod create;
 mod disposable_set;
 mod existing;
 mod fetching;
 #[cfg(test)]
 mod fetching_tests;
-#[cfg(test)]
-mod hidden_repository_tests;
-#[cfg(test)]
-mod hidden_work_tests;
-#[cfg(test)]
-mod kept_git_directory_tests;
 mod leftover;
 mod listing;
 mod make;
@@ -59,18 +52,13 @@ mod start_tests;
 pub(crate) mod tests;
 mod together;
 mod undo;
-mod untracked;
-#[cfg(test)]
-mod untracked_repository_tests;
 
 pub(crate) use clone::CloneStart;
 pub use committed::{CommittedFile, CommittedRepos};
 pub use disposable_set::DISPOSABLE;
 pub use existing::{Start, StartRefusal, StartRefused};
 pub use outcome::{AddOutcome, NewOutcome};
-pub use removal::{
-    Allow, ApartCommits, BranchFate, CheckoutRemoval, Fate, Removal, RemovalOutcome, RemovalPlan,
-};
+pub use removal::{Allow, BranchFate, CheckoutRemoval, Fate, Removal, RemovalOutcome, RemovalPlan};
 pub(crate) use remove::delete_directory;
 pub use repo::{Repo, folder_name};
 pub use source::RepoSource;

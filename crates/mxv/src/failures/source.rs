@@ -80,7 +80,6 @@ impl std::error::Error for MxvFailure {
             | Self::Incomplete { .. }
             | Self::ExistingFolderInvalid { .. }
             | Self::ResumeBlocked { .. }
-            | Self::IgnoredFiles { .. }
             | Self::Changed { .. }
             | Self::RemoveInUse { .. }
             | Self::RestoreChanged { .. }

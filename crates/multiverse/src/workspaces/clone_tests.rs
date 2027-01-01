@@ -579,46 +579,6 @@ fn a_commit_in_a_submodule_that_its_origin_does_not_hold_counts_as_unpushed() {
 }
 
 #[test]
-fn an_edit_in_a_submodule_that_git_is_told_to_hide_refuses_the_removal() {
-    let setup = setup();
-    let root = setup.fixture.dir.path().canonicalize().unwrap();
-    git(&root, &["init", "--quiet", "--bare", "library.git"]);
-    let library = root.join("library");
-    git(&root, &["clone", "--quiet", "library.git", "library"]);
-    write(library.join("book.txt"), "committed");
-    git(&library, &["add", "book.txt"]);
-    git(&library, &["commit", "--quiet", "-m", "Library"]);
-    git(&library, &["push", "--quiet", "origin", "HEAD"]);
-    let person = &setup.fixture.clone;
-    let url = root.join("library.git");
-    let allow = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
-    let add = ["add", url.to_str().unwrap(), "library"];
-    git(person, &[&allow[..], &add].concat());
-    let hide = ["config", "--file", ".gitmodules"];
-    git(
-        person,
-        &[&hide[..], &["submodule.library.ignore", "all"]].concat(),
-    );
-    git(person, &["add", ".gitmodules"]);
-    git(person, &["commit", "--quiet", "-m", "Add the library"]);
-    git(person, &["push", "--quiet", "origin", "main"]);
-    let workspace = created(&setup, "reading-list");
-    let checkout = workspace.checkouts[0].path.clone();
-    git(&checkout, &[&allow[..], &["update", "--init"]].concat());
-
-    write(checkout.join("library/book.txt"), "edited");
-    assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
-    let refused = plan(&setup, "reading-list", NOTHING);
-    assert!(matches!(refused, RemovalPlan::Dirty { .. }), "{refused:?}");
-
-    git(
-        &checkout.join("library"),
-        &["checkout", "--quiet", "book.txt"],
-    );
-    removed(&setup, "reading-list", NOTHING);
-}
-
-#[test]
 fn a_stash_added_after_the_plan_stops_a_forced_removal() {
     let setup = setup();
     let workspace = created(&setup, "reading-list");
@@ -849,18 +809,13 @@ fn a_path_that_the_workspace_manifest_makes_disposable_is_deleted_without_asking
         fs::create_dir_all(checkout.join(dir)).unwrap();
         write(checkout.join(dir).join("file"), "");
     }
-    let RemovalPlan::IgnoredFiles { paths, .. } = plan(&setup, "reading-list", NOTHING) else {
-        panic!("the checkout's own glob is not used beside the workspace manifest");
+    let RemovalPlan::Ready(removal) = plan(&setup, "reading-list", NOTHING) else {
+        panic!("ignored files no longer refuse removal");
     };
     assert!(
-        paths.iter().any(|path| path.contains("cache/")),
-        "{paths:?}"
+        removal.ignored.iter().any(|path| path.contains("cache/")),
+        "the checkout's own glob is not used beside the workspace manifest: {removal:?}"
     );
-    fs::remove_dir_all(checkout.join("cache")).unwrap();
-    fs::remove_file(checkout.join("mxv.toml")).unwrap();
-    let RemovalPlan::Ready(removal) = plan(&setup, "reading-list", NOTHING) else {
-        panic!("the removal is refused");
-    };
     assert!(removal.manifest.is_empty(), "{removal:?}");
     assert_eq!(removal.disposable, ["app: data/"]);
 }

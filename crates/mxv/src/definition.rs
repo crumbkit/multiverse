@@ -160,7 +160,7 @@ pub(crate) fn definition(
         build::build(&origin, &read, &args.units, args.mode, args.repo.as_deref())?;
     let head = judged.head().map_err(MxvFailure::from)?;
     definition.commit = head.commit;
-    definition.dirty = !changes.changed.is_empty() || !changes.unread.is_empty();
+    definition.dirty = !changes.changed.is_empty();
     Ok(Prose::new(definition).note(note(args)))
 }
 

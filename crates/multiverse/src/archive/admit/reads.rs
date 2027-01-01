@@ -10,7 +10,7 @@ use super::{
     unusable,
 };
 use crate::archive::{ArchiveId, ArchivedCheckout, Archives, UnusableReason};
-use crate::backend::{Backend, Changes, Concealed, LargeFile};
+use crate::backend::{Backend, HeldBy, HeldCommits, LargeFile, Operation, SubmoduleStashes};
 use crate::error::Error;
 use crate::overlap::both;
 use crate::workspaces::{CheckoutRemoval, Fate, Removal, Workspaces};
@@ -96,13 +96,35 @@ impl<B: Backend> Workspaces<B> {
                 reading.id,
             )
         };
-        let (concealed, ((large, not_restored), archived)) =
-            both(|| self.backend.concealed(path), || both(files, history));
-        let concealed = concealed?;
+        let submodule_work = || {
+            both(
+                || self.backend.held_commits(path),
+                || self.backend.submodule_stashes(path),
+            )
+        };
+        let (((paused, nested), (held, sub_stashes)), ((large, not_restored), archived)) = both(
+            || {
+                both(
+                    || {
+                        both(
+                            || self.backend.paused_operations(path),
+                            || self.backend.nested_repositories(path),
+                        )
+                    },
+                    submodule_work,
+                )
+            },
+            || both(files, history),
+        );
+        let (paused, nested) = (paused?, nested?);
+        let (held, sub_stashes) = (held?, sub_stashes?);
         let mut standing = self.scan_checkout(
             reading.removal,
             planned,
-            &concealed,
+            &paused,
+            &nested,
+            &held,
+            &sub_stashes,
             reading.options.max_file,
             large,
         )?;
@@ -116,37 +138,78 @@ impl<B: Backend> Workspaces<B> {
     /// Scans one standing checkout for uncommitted work and unkeepable items.
     /// Gitignored files are not archived into a tar and are discarded with the
     /// checkout.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each checkout scan input comes from a parallel read"
+    )]
     fn scan_checkout(
         &self,
         removal: &Removal,
         planned: &CheckoutRemoval,
-        concealed: &Concealed,
+        paused: &[Operation],
+        nested_repos: &[String],
+        held: &[HeldCommits],
+        sub_stashes: &[SubmoduleStashes],
         max_file: u64,
         large: Result<Vec<LargeFile>, Error>,
     ) -> Result<Standing, Error> {
         let folder = planned.checkout.name.as_str();
         let path = &planned.checkout.path;
         let mut unkeepable = Unkeepable::default();
-        unkeepable.add_concealed(folder, path, concealed);
-        let status = Changes {
-            changed: of_folder(&removal.discarded, folder)
-                .map(str::to_owned)
-                .collect(),
-            ignored: of_folder(&removal.ignored, folder)
-                .chain(of_folder(&removal.disposable, folder))
-                .map(str::to_owned)
-                .collect(),
-            ..Changes::default()
-        };
-        let (set, _) = self.disposable_set(&removal.workspace, &planned.checkout);
-        let repositories = self.untracked_repositories(
-            &removal.workspace,
-            &planned.checkout,
-            &status,
-            &set,
-            concealed,
-        )?;
-        unkeepable.add_repositories(folder, path, &repositories);
+        for nested in nested_repos {
+            unkeepable.push(
+                folder,
+                path,
+                UnkeptKind::Nested {
+                    path: nested.clone(),
+                },
+            );
+        }
+        for operation in paused {
+            unkeepable.push(
+                folder,
+                path,
+                UnkeptKind::Paused {
+                    operation: *operation,
+                },
+            );
+        }
+        for sub in held.iter().filter(|h| h.by == HeldBy::Submodule) {
+            let count = sub.commits.len();
+            let work = if count == 1 {
+                "1 unpushed commit".to_owned()
+            } else {
+                format!("{count} unpushed commits")
+            };
+            unkeepable.push(
+                folder,
+                path,
+                UnkeptKind::Submodule {
+                    path: sub.path.clone(),
+                    work,
+                    files: sub.files,
+                    dir: sub.dir.clone(),
+                },
+            );
+        }
+        for sub in sub_stashes {
+            let count = sub.stashes.len();
+            let work = if count == 1 {
+                "1 stash entry".to_owned()
+            } else {
+                format!("{count} stash entries")
+            };
+            unkeepable.push(
+                folder,
+                path,
+                UnkeptKind::Submodule {
+                    path: sub.path.clone(),
+                    work,
+                    files: sub.files,
+                    dir: sub.dir.clone(),
+                },
+            );
+        }
         let mut left_out = Vec::new();
         for file in large? {
             let status = if file.untracked {
@@ -166,9 +229,7 @@ impl<B: Backend> Workspaces<B> {
                 },
             );
         }
-        let ignored_items: Vec<&str> = of_folder(&removal.ignored, folder).collect();
-        let nested: Vec<String> = concealed
-            .nested
+        let nested: Vec<String> = nested_repos
             .iter()
             .map(|item| format!("?? {item}"))
             .collect();
@@ -176,8 +237,7 @@ impl<B: Backend> Workspaces<B> {
             folder: folder.to_owned(),
             changes: of_folder(&removal.discarded, folder)
                 .filter(|item| {
-                    !ignored_items.contains(item)
-                        && !nested.iter().any(|n| n == item)
+                    !nested.iter().any(|n| n == item)
                         && !left_out
                             .iter()
                             .any(|large| item.get(3..) == Some(large.as_str()))

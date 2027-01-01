@@ -1,33 +1,14 @@
 //! The git commands that end a refusal of `mxv archive` for an operation
-//! that a checkout paused, or for a file that git hides from the archive.
+//! that a checkout paused, a nested repository, or a file over `archive_max_file`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use multiverse::{Files, Operation, Unkept, UnkeptKind};
+use multiverse::{Operation, Unkept, UnkeptKind};
 
-use crate::command::{self, Word, git_in};
-use crate::failures::{NO_FILES, readable};
-
-/// What keeps a repository, or a stash entry, that is in a submodule whose changes
-/// mxv does not read.
-pub(crate) const PART_OF_UNREAD: &str =
-    "Move the submodule that it is part of out of the workspace, and run no git command in it.";
+use crate::command::{self, Word};
 
 /// Returns what keeps `item`, one of `items`, which are all that the refusal names.
-pub(super) fn of_item(item: &Unkept, items: &[Unkept]) -> String {
-    if let UnkeptKind::Nested { path, .. }
-    | UnkeptKind::Submodule {
-        path,
-        files: Files::Present,
-        ..
-    } = &item.kind
-        && items.iter().any(|other| {
-            other.dir == item.dir
-                && matches!(&other.kind, UnkeptKind::Unread(unread) if unread.covers(path))
-        })
-    {
-        return PART_OF_UNREAD.to_owned();
-    }
+pub(super) fn of_item(item: &Unkept, _items: &[Unkept]) -> String {
     of(&item.dir, &item.kind)
 }
 
@@ -36,72 +17,32 @@ pub(super) fn of_item(item: &Unkept, items: &[Unkept]) -> String {
 /// that a person decides.
 pub(crate) fn of(dir: &Path, kind: &UnkeptKind) -> String {
     match kind {
-        UnkeptKind::Paused { at, operation } => paused(dir, at, *operation),
-        UnkeptKind::Hidden {
-            at,
-            path,
-            skip_worktree,
-            ..
-        } => {
-            let flag = if *skip_worktree {
-                "--no-skip-worktree"
-            } else {
-                "--no-assume-unchanged"
-            };
-            hidden(&place(dir, at), path, flag)
+        UnkeptKind::Paused { operation } => paused(dir, *operation),
+        UnkeptKind::Nested { .. } => {
+            "Push it to a remote of its own and move it out of the workspace, or add it as a submodule.".to_owned()
         }
-        UnkeptKind::Nested { .. } => "Push it to a remote of its own and move it out of the workspace, or add it as a submodule.".to_owned(),
-        UnkeptKind::Unread(unread) if unread.hides_changes() => {
-            let repair = readable(dir, unread);
-            let (first, rest) = repair.split_at(1);
-            format!("{}{rest}.", first.to_ascii_uppercase())
+        UnkeptKind::Submodule { dir, .. } => {
+            let shown = crate::question::seen(dir);
+            format!(
+                "Push the submodule's commits or save its stashes from {shown} before archiving."
+            )
         }
-        UnkeptKind::Unread(_) => "Make it readable, or move it out of the workspace.".to_owned(),
-        UnkeptKind::Submodule { files, dir, .. } if *files != Files::Present => kept(dir, *files),
-        UnkeptKind::Submodule { .. } => "Commit and push that work in the submodule. Only a person decides to discard it, which loses it.".to_owned(),
-        UnkeptKind::TooLarge { .. }
-        | UnkeptKind::Unlisted { .. }
-        | _ => "Move it out of the workspace. Only a person decides to delete it.".to_owned(),
+        UnkeptKind::TooLarge { .. } | _ => {
+            "Move it out of the workspace. Only a person decides to delete it.".to_owned()
+        }
     }
 }
 
-/// Returns how to save the work in `dir`, the git directory that the checkout
-/// keeps for a submodule whose folder holds `files`.
-fn kept(dir: &Path, files: Files) -> String {
-    let branch = git_in(dir, &[&NO_FILES, &"branch"], "<NAME> <COMMIT>", "branch");
-    let push = git_in(dir, &[&NO_FILES, &"push"], "<REMOTE> <BRANCH>", "push");
-    let why = if files == Files::Replaced {
-        " Run no git command in the submodule's folder."
-    } else {
-        ""
-    };
-    format!(
-        "To save that work, keep each commit that no branch holds on a branch with {branch}, and push the commits of the branch with {push}.{why} Only a person decides to discard it, which loses it."
-    )
-}
-
-/// Returns the directory of the submodule at `at` of the checkout at `dir`,
-/// or `dir` itself when `at` is empty.
-fn place(dir: &Path, at: &str) -> PathBuf {
-    if at.is_empty() {
-        dir.to_path_buf()
-    } else {
-        dir.join(at.trim_end_matches('/'))
-    }
-}
-
-/// Returns what ends the `operation` that the checkout at `dir` paused in
-/// the submodule at `at`, or in the checkout itself when `at` is empty:
+/// Returns what ends the `operation` that the checkout at `dir` paused:
 /// the git commands that finish and abort it, or the directory to finish or
 /// abort it in when the directory cannot print in a command line.
-pub(crate) fn paused(dir: &Path, at: &str, operation: Operation) -> String {
-    let dir = place(dir, at);
+pub(crate) fn paused(dir: &Path, operation: Operation) -> String {
     let git = |words: &[&str]| {
         let mut all: Vec<&dyn Word> = vec![&"-C", &dir];
         all.extend(words.iter().map(|word| word as &dyn Word));
         command::line("git", &all)
     };
-    let shown = crate::question::seen(&dir);
+    let shown = crate::question::seen(dir);
     let finish_or_abort = |finish: &[&str], abort: &[&str]| match (git(finish), git(abort)) {
         (Some(finish), Some(abort)) => {
             format!(
@@ -127,16 +68,4 @@ pub(crate) fn paused(dir: &Path, at: &str, operation: Operation) -> String {
         },
         _ => format!("Finish it in {shown}."),
     }
-}
-
-/// Returns how to clear the mark `flag` names, such as
-/// `--no-skip-worktree`, from `file` of the checkout at `dir`: the git
-/// command, with `--` before the file so git reads a name that starts with
-/// `-` as a file, or the directory to run it in when either cannot print in
-/// a command line.
-pub(crate) fn hidden(dir: &Path, file: &str, flag: &str) -> String {
-    let line = command::line("git", &[&"-C", &dir, &"update-index", &flag, &"--", &file]);
-    let shown = crate::question::seen(dir);
-    let clear = command::pasted(line, &format!("git update-index {flag} in {shown}"));
-    format!("Clear the mark with {clear}.")
 }

@@ -99,7 +99,7 @@ pub(crate) const RESTART: Document<Started> = Document::new(
 pub(crate) const STATUS: Document<Listing<StatusRow, StatusSummary>> = Document::new(
     "mxv",
     "status",
-    1,
+    2,
     "Each unit of the workspace's manifest in start order, then each other unit that its run record holds, with its state, and the manifest's error when it does not parse.",
 )
 .when_empty(NO_UNITS);
@@ -107,7 +107,7 @@ pub(crate) const STATUS: Document<Listing<StatusRow, StatusSummary>> = Document:
 /// The document of the default text of `mxv status`, which mxv prints as text
 /// alone, so the JSON keeps the schema of [`STATUS`].
 const STATUS_TEXT: Document<Listing<UnitRow, String>> =
-    Document::new("mxv", "status", 1, "Each unit of the workspace, as text.").when_empty(NO_UNITS);
+    Document::new("mxv", "status", 2, "Each unit of the workspace, as text.").when_empty(NO_UNITS);
 
 /// The note of a status without a unit.
 const NO_UNITS: &str =

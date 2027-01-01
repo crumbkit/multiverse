@@ -11,8 +11,10 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::unchanged::{Endings, rules_of, unchanged_candidates};
-use super::{listed_paths, uncommitted_paths};
+mod unchanged;
+
+use self::unchanged::{Endings, rules_of, unchanged_candidates};
+use super::status::{listed_paths, uncommitted_paths};
 use crate::backend::Rewritten;
 use crate::error::Error;
 use crate::git::archive::index_file;
@@ -23,7 +25,7 @@ use crate::store;
 
 /// The attributes that make git convert a file, and the one that names a
 /// filter program. `crlf` is the older name of `text`.
-pub(super) const CONVERTING: [&str; 6] = [
+const CONVERTING: [&str; 6] = [
     "text",
     "crlf",
     "eol",
@@ -33,7 +35,7 @@ pub(super) const CONVERTING: [&str; 6] = [
 ];
 
 /// The attribute that names a filter program.
-pub(super) const FILTER: &str = "filter";
+const FILTER: &str = "filter";
 
 /// Returns the files of `checkout` that git can write with other bytes, as
 /// [`FindsRewritten::rewritten`](crate::backend::FindsRewritten::rewritten)
