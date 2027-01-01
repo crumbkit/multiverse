@@ -11,7 +11,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::archive::{Archive, ArchiveRecords};
+use crate::archive::{Archive, ArchiveRecords, ArchiveState};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::name::WorkspaceName;
@@ -41,7 +41,10 @@ pub enum Rebuilt {
 /// Reports whether `workspace` is the workspace that `archive` rebuilt.
 #[must_use]
 pub fn rebuilt(archive: &Archive, workspace: &Workspace) -> Rebuilt {
-    if workspace.id.is_none() || archive.workspace_id != workspace.id {
+    if archive.state != ArchiveState::Archived
+        || workspace.id.is_none()
+        || archive.workspace_id != workspace.id
+    {
         return Rebuilt::Unrelated;
     }
     let whole = workspace.path.is_dir()

@@ -7,28 +7,15 @@ Workspace record ($XDG_STATE_HOME/mxv/workspaces/<name>.json)
 
             new              new finishes
    (none) -------> creating -------------> live <------------ (none)
-                      |                    |  ^      restore
-               remove |            archive |  | abandon
-                      v                    v  |
-                   removed              retiring
-                                           |
-                                           | archive retires every
-                                           | checkout, or remove
-                                           v
-                                        removed
+                      |                    |         restore
+               remove |     archive/remove |
+                      v                    v
+                   removed              removed
 
 Archive record ($XDG_STATE_HOME/mxv/archives/<name>/archive.json)
 
-            archive            all retired           finish
-   (none) ---------> Retiring -----------> Retired ---------> Archived
-                        |                                      |    ^
-                abandon |                              restore |    | undo
-                        v                                      v    |
-                     deleted                         Archived, restoring
-                                                               |
-                                                               | restore finishes
-                                                               v
-                                                            deleted
+            archive              restore / remove --archived
+   (none) ---------> Archived ---------------------------------> deleted
 ```
 
 This document lists each state that multiverse keeps across commands, across the crates `mxv`, `multiverse` and `phase`. It covers state enums that are stored, and lifecycles that exist only as a layout on disk. It describes the code at this commit.
@@ -189,7 +176,7 @@ A plan of a removal or an archive first counts the commits that only the clone h
 
 A crash before step 5 leaves no `archive.json` and leaves the live workspace completely untouched. A crash after step 5 once all checkouts are gone (and any remaining workspace `mxv.toml` still matches the archived copy) leaves a durable `Archived` record beside the live workspace record; re-running `mxv archive -w <name>` detects the matching `workspace_id`, skips re-pinning, and finishes deletion cleanly. If any checkout directory or modified `mxv.toml` remains on disk, `mxv archive` refuses with `mxv::archive::name_taken` rather than deleting it.
 
-The `Err` of the `checkpoint` seam stops `Workspaces::archive` and runs no undo, so `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs` models a crash after each checkpoint (`wip`, `pins`, `root`, `archived`, `delete`).
+The `Err` of the `checkpoint` seam stops `Workspaces::archive` and runs no undo, so `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs` models a crash after each resuming checkpoint (`wip`, `pins`, `root`, `delete`), while `a_crash_right_after_archive_json_before_deletion_protects_workspace_with_name_taken` and `resume_refuses_when_a_second_checkout_still_exists_or_manifest_changed` cover `archived` and partial-deletion refusal.
 
 | Transition | Owner | Crash point | State left | Recovery | Fault test |
 | --- | --- | --- | --- | --- | --- |
@@ -197,8 +184,8 @@ The `Err` of the `checkpoint` seam stops `Workspaces::archive` and runs no undo,
 | Uncommitted work committed | `Workspaces::commit_wip` (`multiverse/src/archive/retire.rs`) writes `wip-index` and `wip` commits through `<archive>/wip.index.<pid>` with git syncing objects before returning. | Step `wip`. | No `archive.json` written; live workspace untouched. | Run `mxv archive` again; leftover temporary indexes are cleaned up by `Archives::wip_index`. | `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs`. |
 | Pins written and verified | `Workspaces::pin` and `Workspaces::verify_pins` (`multiverse/src/archive/retire/checkout.rs`) fetch and verify every pin resolves to its expected commit in each clone's mirror. | Step `pins`, or a missing/corrupted pin caught by `verify_pins`. | No `archive.json` written; live workspace untouched. | Run `mxv archive` again; stale pins under the pin directory are pruned on rewrite. | `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` and `verify_pins_refuses_before_writing_archive_or_deleting_checkout_when_pin_is_missing` in `multiverse/src/archive/tests.rs`. |
 | Workspace manifest copied | `manifest::copy_in` (`multiverse/src/archive/record/manifest.rs`) | Step `root`. | No `archive.json` written; live workspace untouched. | Run `mxv archive` again. | `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs`. |
-| `archive.json` written durably | `Archives::write` writes `archive.json` with `state: Archived` atomically via `replace_file`. | Step `archived`. | Durable `Archived` record on disk; live workspace still present. | Run `mxv archive -w <name>` again to finish deleting the live workspace. | `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs`. |
-| Live workspace deleted | `Workspaces::delete_planned` removes checkouts, managed files, empty workspace directory (keeping extra root files untouched), and the workspace record; `Lifecycle::archive` then calls `Runs::forget`. | Step `delete` or `forgotten`. | Durable `Archived` record on disk; partial live workspace or run files remain. | Run `mxv archive -w <name>` again (or `mxv repair --orphans` for leftover run files after the workspace record is gone). | `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs`. |
+| `archive.json` written durably | `Archives::write` writes `archive.json` with `state: Archived` atomically via `replace_file`. | Step `archived`. | Durable `Archived` record on disk; live workspace still present. | Refuses `mxv archive` with `mxv::archive::name_taken` while any checkout remains on disk so newer edits are never silently deleted; `mxv restore <name>` deletes the stale archive cleanly, or `mxv remove --archived <name>` deletes it. | `a_crash_right_after_archive_json_before_deletion_protects_workspace_with_name_taken` and `resume_refuses_when_a_second_checkout_still_exists_or_manifest_changed` in `multiverse/src/archive/tests.rs`. |
+| Live workspace deleted | `Workspaces::delete_planned` removes checkouts, managed files, empty workspace directory (keeping extra root files untouched), and the workspace record; `Lifecycle::archive` then calls `Runs::forget`. | Step `delete` or `forgotten`. | Durable `Archived` record on disk; all checkouts deleted and live record or run files remain. | Once all checkouts are gone and any workspace `mxv.toml` matches the archived copy, run `mxv archive -w <name>` again to finish deleting the live record (or `mxv repair --orphans` for leftover run files after the workspace record is gone). | `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs`. |
 | Already archived | `Workspaces::subject` returns `ArchivePlanned::Unchanged` | None. No workspace record holds the name and its archive is `Archived`. | Nothing changes. | `mxv archive -w <name>` exits 0 with state `unchanged` and syncs the proxy if running. | `archiving_an_archived_name_has_nothing_to_do` in `mxv/tests/workspaces_suite/archive.rs` and `archiving_a_name_whose_archive_has_finished_has_nothing_to_do` in `multiverse/src/archive/tests.rs`. |
 | Held across the question | `Lifecycle::plan_archive` locks, plans in `Mode::Change`, and drops the lock before `mxv archive` asks. `Lifecycle::archive` locks again, plans again, and compares the running units and confirmed plan. | None. Nothing is written before the comparison. | The workspace as it was. | `mxv archive` fails with `mxv::archive::changed`; run again. | `an_archive_plan_releases_the_lock_before_the_question` and `an_archive_holds_the_lock_from_its_second_plan_to_its_last_write` in `multiverse/src/lifecycle/tests.rs`. |
 
@@ -243,8 +230,7 @@ A crash before step 3 leaves the archive record and all mirror pins completely i
 - the run files `$XDG_STATE_HOME/mxv/runs/<name>` of a name that no workspace record has and no unfinished archive has, when the directory holds more than the lock file `.lock` that an mxv before the move to `$XDG_STATE_HOME/mxv/locks` left there (`Runs::run_dirs`, `multiverse/src/runs/phased/forget.rs`);
 - phase's run record `phase/runs/<id>.json` and logs `phase/logs/<id>`, of a workspace id that no workspace record and no archive record holds, a moved-aside one included (`Runs::phase_ids`);
 - the service data `$XDG_DATA_HOME/mxv/services/<id>` of a workspace id that no workspace record and no archive record holds, a moved-aside one included (`Runs::service_ids`), such as one that a removal stopped after it deleted the record leaves;
-- each archive that a repair moved aside to `.<name>.<id>`;
-- each data directory `$XDG_DATA_HOME/mxv/archives/<id>` whose id no archive record names;
+- each legacy archive that an earlier version of `mxv repair` moved aside to `.<name>.<id>` (together with any legacy data directory `$XDG_DATA_HOME/mxv/archives/<id>` it names);
 - each directory of the archives without its own record: a hidden one that holds no record or another archive's record, and one of a name that holds no record, such as the directory that a running archive makes before it writes its record (`Archives::leftovers`, `multiverse/src/archive/record/archives.rs`).
 
 It reads these directories before the records. Each command that makes such a thing writes its record first, except a command that holds the lock of the name, which the sweep of run files takes too. Taking the lock writes nothing under `runs/`, because the lock file lies in `$XDG_STATE_HOME/mxv/locks`, which the sweep never lists, as [Workspace lock](#workspace-lock) says. When a workspace or archive record cannot be read, a moved-aside one included, `orphans` returns that record's read error, mxv exits with its code, and nothing is listed or deleted, because the record may name what looks orphaned. The listing and `--dry-run` take no lock and write nothing.

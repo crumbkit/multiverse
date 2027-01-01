@@ -11,24 +11,25 @@ use std::path::Path;
 
 use crate::{ArchiveState, WorkspaceState};
 
-/// Returns the name of each [`WorkspaceState`], as its record writes it.
-/// The `match` fails to compile when a state is added, until this list
-/// names it.
-fn workspace_states() -> [&'static str; 3] {
+/// Returns the name of each active [`WorkspaceState`], as its record writes it.
+/// Legacy `Retiring` records read as `Live`. The `match` fails to compile when
+/// a state is added, until this list names it.
+fn workspace_states() -> [&'static str; 2] {
     let _ = |state: &WorkspaceState| match state {
         WorkspaceState::Creating | WorkspaceState::Live | WorkspaceState::Retiring { .. } => {}
     };
-    ["creating", "live", "retiring"]
+    ["creating", "live"]
 }
 
-/// Returns the name of each [`ArchiveState`], as the documents write it.
-/// The `match` fails to compile when a state is added, until this list
-/// names it.
-fn archive_states() -> [&'static str; 3] {
+/// Returns the name of each active [`ArchiveState`], as the documents write it.
+/// Legacy `Retiring` and `Retired` states are read-only for backward
+/// compatibility. The `match` fails to compile when a state is added, until
+/// this list names it.
+fn archive_states() -> [&'static str; 1] {
     let _ = |state: ArchiveState| match state {
         ArchiveState::Retiring | ArchiveState::Retired | ArchiveState::Archived => {}
     };
-    ["Retiring", "Retired", "Archived"]
+    ["Archived"]
 }
 
 /// Returns the first fenced `text` block after the line `heading` of the
@@ -72,7 +73,6 @@ fn the_diagrams_name_every_workspace_state_and_every_archive_state() {
     let names: Vec<&str> = workspace_states()
         .into_iter()
         .chain(archive_states())
-        .chain(["restoring"])
         .collect();
     for (path, heading) in [
         ("crates/mxv/README.md", "## Lifecycle"),

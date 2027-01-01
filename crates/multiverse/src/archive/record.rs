@@ -100,16 +100,15 @@ impl fmt::Display for ArchiveId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArchiveState {
-    /// The record is written and the workspace is still being retired. The
-    /// same `mxv archive` finishes it, from the workspace's record. Once
-    /// that record is gone, nothing finishes it, because nothing says that
-    /// every checkout was retired.
+    /// Legacy v1–v3 state written by an earlier version of mxv while retiring
+    /// a workspace. Read-only for backward compatibility; `mxv restore`
+    /// refuses it and `mxv remove --archived` deletes it.
     Retiring,
-    /// Every checkout is retired and the run is about to delete the
-    /// workspace's record, or has deleted it. `mxv archive -w` finishes it
-    /// once the record is gone.
+    /// Legacy v3 state written by an earlier version of mxv after retiring
+    /// every checkout. Read-only for backward compatibility; `mxv restore`
+    /// refuses it and `mxv remove --archived` deletes it.
     Retired,
-    /// The workspace is gone, and `mxv restore` can rebuild it.
+    /// The workspace is durably archived, and `mxv restore` can rebuild it.
     Archived,
 }
 
@@ -117,7 +116,7 @@ pub enum ArchiveState {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct Archive {
-    /// The version of the record form, which is [`ARCHIVE_VERSION`].
+    /// The version of the record form, which is [`crate::archive::ARCHIVE_VERSION`].
     pub version: u32,
     /// The archive's own id, which names its pins.
     pub id: ArchiveId,

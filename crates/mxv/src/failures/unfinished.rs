@@ -100,13 +100,7 @@ impl RemoveUnfinished {
     }
 
     /// Returns the sentences that say that `archive` keeps what remains, and
-    /// what its removal and its restore can do to `directory`, the
-    /// workspace's directory.
-    ///
-    /// An archive that still has the mark of a stopped restore makes
-    /// `mxv remove --archived` and `mxv restore` delete the directory, with
-    /// the root files that the person edited. The sentence about it is the
-    /// same for every archive, so it does not depend on that mark.
+    /// remind the caller to move any wanted files out of `directory`.
     fn archive_message(&self, archive: HoldingArchive, directory: &Path) -> String {
         let name = &self.name;
         let (state, order) = match archive {

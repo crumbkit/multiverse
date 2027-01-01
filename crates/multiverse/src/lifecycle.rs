@@ -4,7 +4,6 @@
 
 use crate::archive::{Archive, Archives};
 use crate::error::Error;
-use crate::health::{Rebuilt, rebuilt};
 use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::KeychainPlace;
 use crate::record::Workspace;
@@ -299,20 +298,55 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         Ok(ArchiveDeleted::Done(Box::new(removed)))
     }
 
-    /// Returns the name of the live workspace that has the stable id of
-    /// `archive`, because its service data and secrets are then that
-    /// workspace's. A workspace whose directories are partly gone counts
-    /// too, so its data stays until `mxv remove` removes it.
+    /// Returns the name of the live workspace (or other record) that keeps
+    /// the service data and Keychain secrets of `archive` in use.
+    ///
+    /// Fails closed (returns `Some`) whenever any live workspace record shares
+    /// `archive.workspace_id`, any sibling or legacy moved-aside archive
+    /// shares `archive.workspace_id`, or any workspace/archive/moved-aside
+    /// record is unreadable (since an unreadable record could still own the
+    /// same stable id).
     ///
     /// # Errors
     ///
-    /// Returns [`Error::StateUnreadable`] when the workspace records cannot
-    /// be read.
+    /// Returns [`Error::StateUnreadable`] when the workspace or archive
+    /// directories cannot be read.
     pub fn workspace_in_use(&self, archive: &Archive) -> Result<Option<WorkspaceName>, Error> {
-        let live = self.workspaces.store.list()?.workspaces;
-        Ok(live
+        let Some(id) = &archive.workspace_id else {
+            return Ok(None);
+        };
+        let records = self.workspaces.store.list()?;
+        if let Some(workspace) = records
+            .workspaces
             .iter()
-            .find(|workspace| rebuilt(archive, workspace) != Rebuilt::Unrelated)
-            .map(|workspace| workspace.name.clone()))
+            .find(|workspace| crate::health::same_workspace(archive, workspace))
+        {
+            return Ok(Some(workspace.name.clone()));
+        }
+        if !records.problems.is_empty() {
+            return Ok(Some(archive.name.clone()));
+        }
+        let other_archives = self.archives.list()?;
+        if let Some(other) = other_archives
+            .archives
+            .iter()
+            .find(|other| other.id != archive.id && other.workspace_id.as_ref() == Some(id))
+        {
+            return Ok(Some(other.name.clone()));
+        }
+        if !other_archives.problems.is_empty() {
+            return Ok(Some(archive.name.clone()));
+        }
+        match self.archives.leftovers() {
+            Ok(leftovers) => {
+                if let Some((_, other)) = leftovers.aside.iter().find(|(_, other)| {
+                    other.id != archive.id && other.workspace_id.as_ref() == Some(id)
+                }) {
+                    return Ok(Some(other.name.clone()));
+                }
+            }
+            Err(_) => return Ok(Some(archive.name.clone())),
+        }
+        Ok(None)
     }
 }

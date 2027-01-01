@@ -105,7 +105,7 @@ pub(in crate::archive) fn matches_archived(
     }
     match store::read_regular_nofollow(&manifest) {
         Ok(RegularFile::Missing) => Ok(true),
-        Ok(RegularFile::NotRegular) => Ok(false),
+        Ok(RegularFile::NotRegular) => Ok(archive.manifest.is_none()),
         Ok(RegularFile::File { bytes, .. }) => Ok(archive
             .manifest
             .as_deref()

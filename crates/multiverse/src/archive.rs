@@ -58,11 +58,8 @@ pub use unusable::UnusableReason;
 /// multiverse reads. A record with a higher version is refused (DUR-3).
 /// Version 2 adds [`ArchivedCheckout::kept`] and names the pin of `HEAD`
 /// `<dir>/head`. A record of version 1 is still read, with nothing kept.
-/// Version 3 adds [`ArchiveState::Retired`], and every record that this
-/// multiverse writes has it, so an older multiverse refuses a record that
-/// it would read as an archive to finish. A record of version 2 or lower
-/// says retiring for both of the states that version 3 tells apart, as
-/// [`Archive::counts_as_retired`] says.
+/// Version 3 is written for every new archive record in state
+/// [`ArchiveState::Archived`].
 pub const ARCHIVE_VERSION: u32 = 3;
 
 /// The message of the commits that keep a checkout's uncommitted work.

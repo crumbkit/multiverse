@@ -39,11 +39,10 @@ pub(crate) struct CleanRow {
     // A person copies the name into the next command.
     #[row(column, uncut)]
     pub(crate) name: String,
-    /// `finished` when the run finished an archive that stopped partway,
     /// `cleaned` when it deleted the workspace's disposable directories,
     /// `archived` when it archived the workspace, `deleted` when it deleted an
-    /// expired archive for good, `would_finish`, `would_clean`,
-    /// `would_archive` or `would_delete` on a dry run, or `kept`.
+    /// expired archive for good, `would_clean`, `would_archive` or
+    /// `would_delete` on a dry run, or `kept`.
     #[row(column)]
     pub(crate) state: CleanState,
     /// The bytes that the run freed, measured before and after each

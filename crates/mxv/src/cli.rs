@@ -142,7 +142,7 @@ pub(crate) enum Verb {
     ///
     /// Archive asks only when it deletes a path that only a repository's mxv.toml declares disposable, loses something with --force, stops a unit, or has a warning. Otherwise it archives the workspace without a question, because `mxv restore` brings back all git state and the workspace's mxv.toml.
     ///
-    /// Run it again to finish an archive that stopped partway after writing its archive record. An archive that finished reports unchanged. When the workspace changes after mxv planned the archive, as while the question is open, mxv changes nothing and fails with mxv::archive::changed.
+    /// Run it again to finish removing the live record of an archive that stopped after writing `archive.json` and deleting its checkouts (if any checkout still remains on disk, mxv refuses with mxv::archive::name_taken). An archive that finished reports unchanged. When the workspace changes after mxv planned the archive, as while the question is open, mxv changes nothing and fails with mxv::archive::changed.
     Archive(ArchiveArgs),
     /// Rebuild an archived workspace at its archived commits.
     ///

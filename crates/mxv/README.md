@@ -445,9 +445,9 @@ cannot read, such as one that is not JSON or that a newer mxv wrote. Such a
 row names the record without `.json` and says what is wrong in `problem`.
 `mxv list` also marks a workspace whose checkout directories are all gone,
 unless the directory that holds the workspace is gone too, as on a disk that
-is not mounted, and an archive that stopped before it finished. Each broken row comes
+is not mounted, or a workspace that `mxv new` did not finish. Each broken row comes
 first, and a `Next:` line under the table names the command that fixes it, such
-as `mxv remove NAME` or `mxv archive --workspace NAME`. `--long` and `--json`
+as `mxv remove NAME`. `--long` and `--json`
 give the same command in the row's `repair`. A record that mxv cannot read
 has no command, because mxv never deletes what it cannot read, so the `Next:`
 line says to move the file aside by hand. When any row has a problem,
@@ -499,8 +499,11 @@ names. `mxv remove` takes a `creating` or `live` workspace to removed, and
 reference into each clone's mirror, verifies every pin resolves in its mirror,
 copies `mxv.toml` if present, writes `archive.json` atomically as `Archived`,
 and only then deletes the checkouts and live record. A crash before
-`archive.json` leaves the live workspace untouched; a crash during deletion
-resumes cleanly on the next `mxv archive -w NAME`. `mxv restore` rebuilds the
+`archive.json` leaves the live workspace untouched; a crash after
+`archive.json` once all checkouts are gone (and any workspace `mxv.toml` still
+matches the archived copy) resumes cleanly on the next `mxv archive -w NAME`
+(while any remaining checkout or edited `mxv.toml` refuses with
+`mxv::archive::name_taken`). `mxv restore` rebuilds the
 workspace and writes the live record before deleting mirror pins and
 `archive.json`; a crash before the live record leaves the archive and pins
 intact, and a crash after the live record is cleaned up by re-running
@@ -3873,9 +3876,9 @@ finishes in one run names each disposable directory that it deleted. An archive
 that stops partway may have deleted some already, and neither its failure nor
 the result of the run that finishes it names those.
 
-mxv compares each checkout with its plan again once it has moved it aside, also
-with `--yes`, and puts it back and refuses with `mxv::archive::source_changed`
-when it holds something new.
+mxv re-plans the workspace under the workspace lock before pinning and refuses
+with `mxv::archive::source_changed` when `--force` would lose more than mxv
+showed.
 
 No warning names these known limits:
 
@@ -3962,9 +3965,10 @@ plan that held nothing to ask about. When a unit runs that the question did
 not name, when the archive would delete a declared path, lose an item or have
 a warning that the question did not name, it changes nothing and fails with
 `mxv::archive::changed`; run `mxv archive` again to be asked about the
-workspace as it now stands. An archive that stopped during deletion after
-writing `archive.json` is finished by running `mxv archive -w NAME` again, and
-a finished archive reports `unchanged`.
+workspace as it now stands. An archive that stopped after deleting its
+checkouts and before deleting the live workspace record is finished by running
+`mxv archive -w NAME` again (while any remaining checkout refuses with
+`mxv::archive::name_taken`), and a finished archive reports `unchanged`.
 
 An archive stays until you delete it. `mxv clean --all` never deletes an
 archive; only `mxv clean --expire` deletes archives by their age, as
@@ -4191,9 +4195,10 @@ A kill or a failed write leaves these states, and each has a recovery:
 - When mxv is killed before an archive starts, the workspace stays live, and
   the next sweep decides it again.
 - When mxv is killed during an archive, the archive's own recovery applies:
-  re-running `mxv archive -w NAME` finishes deleting a partially retired
-  workspace once `archive.json` was written (and otherwise leaves the live
-  workspace untouched).
+  re-running `mxv archive -w NAME` finishes removing the live workspace record
+  once `archive.json` was written and all checkouts are gone (while any
+  remaining checkout refuses with `mxv::archive::name_taken`, and a kill before
+  `archive.json` leaves the live workspace untouched).
 - When mxv is killed between the archive and the board mount update, the
   archive stands and the mount keeps its old commit. Run `board -C BOARD
   mount update PATH` by hand.

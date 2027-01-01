@@ -34,7 +34,7 @@ pub(crate) enum OrphanRowKind {
     /// its PostgreSQL cluster and the secret that its passwords derive
     /// from.
     ServiceData,
-    /// An archive that `mxv repair NAME` moved aside.
+    /// A legacy archive that an earlier version of mxv moved aside.
     MovedAside,
     /// A directory of the archives without its own record, which mxv never
     /// deletes.

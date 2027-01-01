@@ -9,7 +9,7 @@ use super::{
     ArchiveOptions, ArchivePlanned, FileStatus, NotRestored, Uncommitted, Unkeepable, UnkeptKind,
     unusable,
 };
-use crate::archive::{Archive, ArchiveId, ArchivedCheckout, Archives, UnusableReason};
+use crate::archive::{ArchiveId, ArchivedCheckout, Archives, UnusableReason};
 use crate::backend::{Backend, Changes, Concealed, LargeFile};
 use crate::error::Error;
 use crate::overlap::both;
@@ -21,8 +21,6 @@ pub(super) struct Reading<'a> {
     pub(super) archives: &'a Archives,
     /// What the archive does with the workspace, settled by its options.
     pub(super) removal: &'a Removal,
-    /// The archive that an earlier run started and this one resumes.
-    pub(super) resuming: Option<&'a Archive>,
     /// The options of the archive.
     pub(super) options: ArchiveOptions,
     /// The id of the archive.
@@ -63,16 +61,7 @@ impl<B: Backend> Workspaces<B> {
         let folder = planned.checkout.name.as_str();
         let path = &planned.checkout.path;
         if planned.directory != Fate::Removed {
-            let kept = reading
-                .resuming
-                .and_then(|archive| archive.checkouts.iter().find(|kept| kept.folder == folder));
-            return Ok(match kept {
-                Some(kept) => Ok(Read {
-                    archived: kept.clone(),
-                    standing: None,
-                }),
-                None => Err(unusable(folder, UnusableReason::DirectoryGone)),
-            });
+            return Ok(Err(unusable(folder, UnusableReason::DirectoryGone)));
         }
         let head = self.backend.head(path)?;
         let Some(commit) = head.commit.clone() else {

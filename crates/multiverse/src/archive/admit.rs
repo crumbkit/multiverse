@@ -151,7 +151,6 @@ impl<B: Backend> Workspaces<B> {
         let reading = Reading {
             archives,
             removal: &removal,
-            resuming: None,
             options,
             id: &id,
             refresh,

@@ -156,8 +156,24 @@ impl<B: Backend> Workspaces<B> {
         }
         (self.checkpoint)("delete")?;
         let manifest = removal.workspace.manifest_file();
-        match fs::remove_file(&manifest) {
-            Ok(()) => removal.workspace_manifest = Some(manifest),
+        match fs::symlink_metadata(&manifest) {
+            Ok(metadata) if metadata.file_type().is_file() => match fs::remove_file(&manifest) {
+                Ok(()) => removal.workspace_manifest = Some(manifest),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    removal.workspace_manifest = None;
+                }
+                Err(source) => {
+                    return Err(Error::Unwritable {
+                        path: manifest,
+                        source,
+                    });
+                }
+            },
+            Ok(_) => {
+                // Leave non-regular entries (symlinks, FIFOs, directories)
+                // untouched on disk, matching extra workspace-root files.
+                removal.workspace_manifest = None;
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 removal.workspace_manifest = None;
             }

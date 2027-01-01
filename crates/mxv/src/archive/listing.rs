@@ -56,6 +56,10 @@ pub(crate) fn list(
     // Each answer asks git what origin holds, so only the page gets one.
     // The archives do not depend on what decides their expiry, such as the
     // config file, so a failure there leaves them listed.
+    let has_restorable = found
+        .iter()
+        .take(shown)
+        .any(|(archive, _)| archive.is_some_and(|a| a.state == ArchiveState::Archived));
     let expiry = Expiry::read(environment);
     let rows = match &expiry {
         Ok(expiry) => expiring(found, shown, |archive| expiry.expires(archive)),
@@ -66,7 +70,7 @@ pub(crate) fn list(
         .take(shown)
         .flat_map(|broken| next::of_broken(broken, &records.archives))
         .collect();
-    if shown > broken.len() {
+    if has_restorable {
         steps.push(Next::new(
             "Rebuild an archived workspace that has no problem in its row",
             Recovery::Run(Call::new(&["restore"]).arg("name")),

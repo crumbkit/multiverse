@@ -105,12 +105,12 @@ impl<B: Backend> Workspaces<B> {
             self.store.ensure_id(workspace)?;
         }
         let mut archive = plan.record(&name);
-        self.commit_wip(&plan, &mut archive, &index)?;
-        (self.checkpoint)("wip")?;
-        for (planned, archived) in retiring_in(&plan, &archive) {
-            self.pin(planned, archived)?;
-        }
         let persist = (|| -> Result<(), Error> {
+            self.commit_wip(&plan, &mut archive, &index)?;
+            (self.checkpoint)("wip")?;
+            for (planned, archived) in retiring_in(&plan, &archive) {
+                self.pin(planned, archived)?;
+            }
             (self.checkpoint)("pins")?;
             for (_, archived) in retiring_in(&plan, &archive) {
                 self.verify_pins(archived)?;
@@ -121,9 +121,16 @@ impl<B: Backend> Workspaces<B> {
             Ok(())
         })();
         if let Err(error) = persist {
-            // Best-effort cleanup of pins written before `archive.json` became
-            // durable so failed runs leave no orphan pins in mirrors.
+            // Best-effort cleanup of pins and uncommitted staging files written
+            // before `archive.json` became durable so failed runs leave no
+            // orphan mirror pins or unrecorded archive directories.
             let _ = self.delete_pins(&archive);
+            let dir = archives.dir_of(&name);
+            if !dir.join("archive.json").exists() {
+                let _ = std::fs::remove_file(&index);
+                let _ = std::fs::remove_file(dir.join(crate::archive::MANIFEST_COPY));
+                let _ = std::fs::remove_dir(&dir);
+            }
             return Err(error);
         }
         (self.checkpoint)("archived")?;

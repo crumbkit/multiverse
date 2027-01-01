@@ -116,8 +116,8 @@ pub(crate) struct ReclaimRow {
     // A person copies the name into the next command.
     #[row(column, uncut)]
     pub(super) name: String,
-    /// `stopped`, `would_stop`, `cleaned`, `would_clean`, `finished`,
-    /// `would_finish`, `archived`, `would_archive` or `kept`.
+    /// `stopped`, `would_stop`, `cleaned`, `would_clean`, `archived`,
+    /// `would_archive` or `kept`.
     #[row(column)]
     pub(super) state: ReclaimState,
     /// The bytes that the run freed, or would free on a dry run, which is

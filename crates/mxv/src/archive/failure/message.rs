@@ -128,7 +128,7 @@ impl fmt::Display for ArchiveFailure {
                 ..
             } => write!(
                 formatter,
-                "the checkout {} changed after mxv admitted it, and mxv put it back: {}",
+                "the workspace {} changed after mxv admitted it: {}",
                 in_quotes(folder),
                 crate::question::joined(differences, "; ")
             ),

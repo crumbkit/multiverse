@@ -102,14 +102,8 @@ impl Store {
     /// disk holds another state than `workspace`, such as when `mxv new`
     /// finished the workspace after this command read it. A workspace whose
     /// record an earlier version wrote, which has no stable id, gets one
-    /// first, so the record on disk holds the id before any docker object
-    /// is labelled with it. The exception is a record without an id beside
-    /// an archive record of its name that an older mxv left retiring
-    /// without a workspace id, or that cannot be read: the update mints no
-    /// id, so the archive and the record still read as one workspace, and
-    /// it raises the version only as far as the record's checkouts need. A
-    /// workspace with a checkout that does not match its kind is refused
-    /// before anything changes, in memory or on disk.
+    /// first. A workspace with a checkout that does not match its kind is
+    /// refused before anything changes, in memory or on disk.
     ///
     /// # Errors
     ///
@@ -142,21 +136,15 @@ impl Store {
     /// failure.
     pub fn advance(&self, workspace: &mut Workspace, to: WorkspaceState) -> Result<(), Error> {
         let from = workspace.state();
-        match (&from, &to) {
+        if !matches!(
+            (&from, &to),
             (WorkspaceState::Creating, WorkspaceState::Live)
-            | (WorkspaceState::Live, WorkspaceState::Retiring { .. }) => {}
-            (WorkspaceState::Retiring { archive: held }, WorkspaceState::Retiring { archive })
-                if held == archive =>
-            {
-                return self.check_stored(workspace);
-            }
-            _ => {
-                return Err(Error::TransitionRefused {
-                    name: workspace.name.clone(),
-                    from,
-                    to,
-                });
-            }
+        ) {
+            return Err(Error::TransitionRefused {
+                name: workspace.name.clone(),
+                from,
+                to,
+            });
         }
         self.move_to(workspace, to)
     }

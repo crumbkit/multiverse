@@ -67,8 +67,11 @@ workspace may need to act on.
     mirror (`verify_pins`), copies workspace `mxv.toml`, atomically writes
     `archive.json` as `Archived`, and only then deletes the live workspace
     (leaving extra root files untouched). A crash before `archive.json` leaves
-    the live workspace untouched; a crash during deletion resumes cleanly on
-    the next `mxv archive -w <NAME>`.
+    the live workspace untouched; a crash after `archive.json` once all
+    checkouts are gone (and any workspace `mxv.toml` still matches the archived
+    copy) resumes cleanly on the next `mxv archive -w <NAME>` (while any
+    remaining checkout or edited `mxv.toml` refuses with
+    `mxv::archive::name_taken`).
   - `mxv restore` rebuilds the workspace and atomically writes the live record
     before deleting mirror pins and the archive; a crash before the live record
     leaves the archive and pins intact, and a crash after the live record is
@@ -83,13 +86,14 @@ workspace may need to act on.
     `mxv/clean/v3` (dropped `finished`/`would_finish`), and `mxv/reclaim/v2`
     (dropped `finished`/`would_finish`).
   - multiverse: removed `RestoreMark`, `StoppedRestore`, `StoppedBranch`,
-    `OtherFiles`, `EarlierArchive`, `MintHeld`, `Finished`, `Repairing`,
-    `RepairDone`, `health::Repaired`, `Problem::{Archive*, RenameUnfinished,
+    `OtherFiles`, `EarlierArchive`, `Finished`, `Repairing`, `RepairDone`,
+    `Unrestored`, `health::Repaired`, `Problem::{Archive*, RenameUnfinished,
     Restore*}`, `Repair::{Archive, Repair}`, `ArchivePlanned::Finish`,
     `ArchiveRefusal::{PinsGone, WorkspaceRemoved, RenameUnfinished}`,
     `Archived::Finished`, `ArchiveDeleted::HalfMoved`, `Restoration::Unrestored`,
     `Held::StoppedRestore`, `Unexpired::HalfMoved`,
     `Error::{ArchiveUnfinished, DatedNamesTaken, StoppedRestoreHoldsOtherFiles}`,
+    `Archive::counts_as_retired`, `VolumesAsked::with_stopped`,
     `Workspaces::{repair, finish_archive, stopped_restore, undo_stopped_restore}`,
     `Lifecycle::{repair, finish}`, and `Store::{repoint, abandon}`.
   - mxv: removed unreachable failure codes `mxv::archive::pins_gone`,

@@ -30,7 +30,7 @@ mxv up -w reading-list                  # start the app's processes from its mxv
 mxv status reading-list                 # report each process as running, exited or stopped
 mxv logs -w reading-list web --follow   # print a process's log and follow it
 mxv down -w reading-list                # stop the processes
-mxv clean --all --dry-run               # list what the spring clean would finish, delete and archive
+mxv clean --all --dry-run               # list what the spring clean would clean and archive
 mxv reclaim --need memory=2GiB --dry-run # list the idle workspaces whose stop frees 2 GiB of memory
 mxv archive reading-list                # finish: put it away, and ask only when a restore cannot undo it
 ```

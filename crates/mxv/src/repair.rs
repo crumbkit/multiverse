@@ -27,11 +27,11 @@ pub(crate) const REPAIR: Document<Prose<RepairResult>> = Document::new(
 #[derive(Debug, Args)]
 pub(crate) struct RepairArgs {
     /// List what no record names and delete its run files, run records and service data. phase's sweep first stops the processes that a run record names.
-    #[arg(long)]
+    #[arg(long, required = true)]
     pub(crate) orphans: bool,
 
     /// With --orphans, delete legacy archives that an earlier version of mxv moved aside, which hold the only copies of their files.
-    #[arg(long)]
+    #[arg(long, requires = "orphans")]
     pub(crate) delete_aside: bool,
 
     /// Print what the command would do, and change nothing.

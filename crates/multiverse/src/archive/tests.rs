@@ -1091,6 +1091,47 @@ fn resume_refuses_when_a_second_checkout_still_exists_or_manifest_changed() {
 }
 
 #[test]
+fn non_regular_workspace_manifest_is_left_untouched_by_archive() {
+    // Symlink mxv.toml is not archived and must not be deleted.
+    {
+        let setup = setup();
+        setup.create();
+        let target = setup.root.join("outside.toml");
+        write(&target, "# outside\n");
+        let manifest = setup.root.join("triage/mxv.toml");
+        std::os::unix::fs::symlink(&target, &manifest).unwrap();
+        let plan = setup.plan(ArchiveOptions::default());
+        assert!(matches!(
+            setup.workspaces.archive(&setup.archives, plan).unwrap(),
+            ArchiveOutcome::Retired { .. }
+        ));
+        assert!(
+            manifest.is_symlink(),
+            "symlink mxv.toml must stay untouched"
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "# outside\n");
+    }
+
+    // Directory mxv.toml is not archived and must not fail archive deletion.
+    {
+        let setup = setup();
+        setup.create();
+        let manifest = setup.root.join("triage/mxv.toml");
+        fs::create_dir(&manifest).unwrap();
+        write(manifest.join("keep.txt"), "keep\n");
+        let plan = setup.plan(ArchiveOptions::default());
+        assert!(matches!(
+            setup.workspaces.archive(&setup.archives, plan).unwrap(),
+            ArchiveOutcome::Retired { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(manifest.join("keep.txt")).unwrap(),
+            "keep\n"
+        );
+    }
+}
+
+#[test]
 fn a_rerun_after_pins_failure_rewrites_wip_and_finishes() {
     let setup = setup();
     setup.create();

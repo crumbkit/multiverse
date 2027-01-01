@@ -160,7 +160,9 @@ pub(crate) fn goes(given: Given, words: &[&str]) -> String {
     let mut goes = Vec::new();
     if words.first() == Some(&"restore") {
         if given.force {
-            goes.push("each ignored file whose copy in the archive is damaged");
+            goes.push(
+                "any legacy saved files in the archive that this version of mxv does not restore",
+            );
         }
         if given.from_origin {
             goes.push("each commit and other work that no mirror or origin holds");

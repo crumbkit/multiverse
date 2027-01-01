@@ -635,79 +635,31 @@ fn live(dir: &Path, name: &str) -> (Store, Workspace) {
 }
 
 #[test]
-fn an_advance_admits_live_to_retiring_and_writes_the_archive_id() {
+fn legacy_retiring_workspace_record_reads_as_live_and_advance_only_permits_creating_to_live() {
     let dir = tempfile::tempdir().unwrap();
     let (store, mut workspace) = live(dir.path(), "app");
-    let retiring = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    assert_eq!(workspace.state(), retiring);
+    let path = store.path(&workspace.name);
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    value["state"] = serde_json::json!({ "retiring": { "archive": "a".repeat(32) } });
+    fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
     let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.state(), retiring);
-    let value: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(store.path(&workspace.name)).unwrap()).unwrap();
-    assert_eq!(
-        value["state"],
-        serde_json::json!({ "retiring": { "archive": "a".repeat(32) } })
-    );
-}
+    assert_eq!(read.state(), WorkspaceState::Live);
 
-#[test]
-fn an_advance_to_retiring_mints_a_missing_stable_id_even_beside_an_older_unfinished_archive() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    written_without_id(&store, &workspace);
-    write_older_archive(dir.path(), "app", None);
-    let mut held = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(held.id, None);
-    store
-        .advance(&mut held, WorkspaceState::retiring(archive_id('a')))
-        .unwrap();
-    workspace = store.read(&workspace.name).unwrap().unwrap();
-    assert!(workspace.id.is_some());
-    assert_eq!(workspace.id, held.id);
-}
-
-#[test]
-fn an_advance_from_retiring_into_an_archive_to_the_same_archive_writes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
     let retiring = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    let before = fs::read(store.path(&workspace.name)).unwrap();
-    workspace.pinned = true;
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    assert_eq!(workspace.state(), retiring);
-    assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-}
-
-#[test]
-fn an_advance_refuses_retiring_into_one_archive_to_retiring_into_another() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    let first = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, first.clone()).unwrap();
-    let before = fs::read(store.path(&workspace.name)).unwrap();
-    let refused = store.advance(&mut workspace, WorkspaceState::retiring(archive_id('b')));
+    let refused = store.advance(&mut workspace, retiring);
     assert!(
-        matches!(&refused, Err(Error::TransitionRefused { from, .. }) if *from == first),
+        matches!(
+            refused,
+            Err(Error::TransitionRefused {
+                from: WorkspaceState::Live,
+                ..
+            })
+        ),
         "{refused:?}"
     );
-    assert_eq!(workspace.state(), first);
-    assert_eq!(fs::read(store.path(&workspace.name)).unwrap(), before);
-}
-
-#[test]
-fn an_update_of_a_retiring_record_keeps_its_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, mut workspace) = live(dir.path(), "app");
-    let retiring = WorkspaceState::retiring(archive_id('a'));
-    store.advance(&mut workspace, retiring.clone()).unwrap();
-    workspace.pinned = true;
-    workspace.ports.insert("web".to_owned(), 31_000);
-    store.update(&mut workspace).unwrap();
-    let read = store.read(&workspace.name).unwrap().unwrap();
-    assert_eq!(read.state(), retiring);
-    assert!(read.pinned);
+    assert_eq!(workspace.state(), WorkspaceState::Live);
 }
 
 /// Rewrites the record of `workspace` without its stable id, at the
@@ -722,13 +674,6 @@ fn written_without_id(store: &Store, workspace: &Workspace) {
         record.insert("version".to_owned(), 2.into());
     }
     write(&path, value.to_string());
-}
-
-/// Writes, in `dir/archives`, the record of a retiring archive of `name`
-/// that an older mxv wrote, at version 2, with the workspace id
-/// `workspace_id`.
-fn write_older_archive(dir: &Path, name: &str, workspace_id: Option<&str>) {
-    write_archive(dir, name, 2, workspace_id);
 }
 
 /// Writes, in `dir/archives`, the record of a retiring archive of `name` at

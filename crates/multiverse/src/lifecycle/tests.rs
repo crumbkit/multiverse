@@ -1297,3 +1297,55 @@ fn remove_yes_locks_once_and_removes_or_refuses_without_replanning() {
         .unwrap();
     assert!(matches!(again, Removed::Unchanged), "{again:?}");
 }
+
+#[test]
+fn workspace_in_use_fails_closed_on_unreadable_record_or_sibling_archive() {
+    // Case 1: unreadable workspace record keeps archive's service data/secrets.
+    let setup = fresh();
+    setup.create();
+    let archive = setup.archive();
+    assert!(
+        setup
+            .lifecycle()
+            .workspace_in_use(&archive)
+            .unwrap()
+            .is_none()
+    );
+    let other: WorkspaceName = "other".parse().unwrap();
+    let corrupt = setup.workspaces.store.path(&other);
+    std::fs::write(&corrupt, "{ corrupt").unwrap();
+    assert!(
+        setup
+            .lifecycle()
+            .workspace_in_use(&archive)
+            .unwrap()
+            .is_some()
+    );
+    std::fs::remove_file(&corrupt).unwrap();
+    assert!(
+        setup
+            .lifecycle()
+            .workspace_in_use(&archive)
+            .unwrap()
+            .is_none()
+    );
+
+    // Case 2: sibling archive sharing workspace_id keeps service data/secrets.
+    let sibling_name: WorkspaceName = "triage-2026-12-01".parse().unwrap();
+    let sibling_dir = setup.archives.dir_of(&sibling_name);
+    std::fs::create_dir_all(&sibling_dir).unwrap();
+    let mut sibling: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(setup.archives.dir_of(&name()).join("archive.json")).unwrap(),
+    )
+    .unwrap();
+    sibling["id"] = serde_json::Value::from("b".repeat(32));
+    sibling["name"] = serde_json::Value::from("triage-2026-12-01");
+    std::fs::write(sibling_dir.join("archive.json"), sibling.to_string()).unwrap();
+    assert!(
+        setup
+            .lifecycle()
+            .workspace_in_use(&archive)
+            .unwrap()
+            .is_some()
+    );
+}

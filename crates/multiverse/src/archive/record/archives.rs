@@ -219,11 +219,6 @@ impl Archives {
     /// root files.
     pub(crate) fn leftovers(&self) -> Result<Leftovers, Error> {
         let mut found = Leftovers::default();
-        for entry in store::entries(&self.data)? {
-            if entry.dir {
-                found.data.push((entry.name, entry.path));
-            }
-        }
         for entry in store::entries(&self.dir)? {
             if !entry.dir {
                 continue;
@@ -257,8 +252,6 @@ pub(crate) struct Leftovers {
     /// Each directory `.<name>.<id>` that a repair moved aside, with its
     /// record.
     pub(crate) aside: Vec<(PathBuf, Archive)>,
-    /// Each data directory, with the archive id that names it.
-    pub(crate) data: Vec<(String, PathBuf)>,
     /// Each directory of the archives without its own record, in path
     /// order.
     pub(crate) unrecorded: Vec<PathBuf>,
