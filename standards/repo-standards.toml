@@ -9,12 +9,11 @@
 schema = "trew/index/v5"
 standard = "repo-standards"
 source = "crumbkit/standards"
-commit = "4a577b7c8d7c425816483fe03c642a2d406b474a"
-groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
+commit = "02d0a2305824dd5364f3468a78f9b653016595ac"
+groups_commit = "02d0a2305824dd5364f3468a78f9b653016595ac"
 
 [groups]
 "dependencies" = "Dependencies and pins"
-"design" = "Design and documentation"
 "security" = "Secrets and safety"
 "size" = "Size limits"
 
@@ -24,23 +23,12 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "REPO-3" = { group = "dependencies", profile = "repo" }
 "REPO-4" = { group = "dependencies", profile = "repo" }
 "REPO-5" = { group = "dependencies", profile = "repo" }
-"REPO-6" = { group = "design", profile = "repo" }
-"REPO-7" = { group = "size", profile = "repo" }
-"REPO-8" = { group = "size", profile = "repo" }
-"REPO-9" = { group = "design", profile = "repo" }
 "REPO-10" = { group = "security", profile = "repo" }
-"REPO-11" = { group = "security", profile = "repo" }
-"REPO-12" = { group = "size", profile = "repo" }
 
 [[limit]]
 rule = "REPO-1"
 files = "AGENTS.md"
 max_words = 200
-
-[[limit]]
-rule = "REPO-7"
-files = "DOCS.md"
-max_words = 400
 
 [[dependabot]]
 rule = "REPO-2"
@@ -236,7 +224,3 @@ security = false
 rule = "REPO-10"
 check = "records"
 exempt = ["GITHUB_TOKEN"]
-
-[[secrets]]
-rule = "REPO-11"
-check = "rotation"

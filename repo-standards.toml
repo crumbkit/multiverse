@@ -35,11 +35,3 @@ checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.y
 rule = "REPO-10"
 owners = ["secrets.toml", ".github/workflows", ".github/dependabot.yml"]
 checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
-
-# Every secret that gives access is replaced on its record's schedule by a
-# script that needs no person, or that waits for the one step a person must
-# do.
-[[binding]]
-rule = "REPO-11"
-owners = ["secrets.toml"]
-checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]

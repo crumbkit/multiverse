@@ -4,7 +4,7 @@
 # against.
 
 schema = "rust-standards/adoption/v1"
-standards = { version = "draft", commit = "d7213853f146f375c77d75fd4e7116414db745e3" }
+standards = { version = "draft", commit = "c8ed9754099cd35653b5a07885be0b0de84f693f" }
 
 # multiverse publishes a library crate, builds the `mxv` command, starts git
 # and app processes, and keeps workspace records and a port ledger on disk.
