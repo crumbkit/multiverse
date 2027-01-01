@@ -423,7 +423,7 @@ fn a_line_that_may_mean_something_else_keeps_its_refusal() {
     let setup = Setup::fetched(&["acme/widget"]);
     for args in [
         &["new", "fix-login", "-widget"][..],
-        &["new", "fix-login", "--", "widget"],
+        &["new", "fix-login", "--", "nothing"],
         &["new", "fix-login", "--repo", "widget", "gadget"],
         &["new", "fix-login", "--from", "widget", "gadget"],
         &[
@@ -847,7 +847,10 @@ fn a_value_with_a_comma_is_left_to_the_caller_because_repo_splits_it() {
         &owner,
         &["config", "mxv.origin", "https://github.com/a,b/thing"],
     );
-    setup.first(&["fix-login", "thing"], "fix-login --repo <PATH|ORIGIN>");
+    setup.first(
+        &["fix-login", "thing", "nothing"],
+        "fix-login --repo <PATH|ORIGIN> --repo <PATH|ORIGIN>",
+    );
 }
 
 #[test]

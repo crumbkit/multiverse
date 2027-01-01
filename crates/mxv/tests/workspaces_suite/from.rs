@@ -595,10 +595,11 @@ fn from_stands_in_place_of_each_flag_that_names_a_repository() {
     assert!(stderr.contains("--repo <PATH|ORIGIN>"), "{stderr}");
 }
 
-/// The table gives a listed repository no trust: `remove --yes` keeps a path
-/// that only its own `mxv.toml` declares disposable.
+/// The table gives a listed repository no trust: `clean --yes` keeps a path
+/// that only its own `mxv.toml` declares disposable, while `remove --yes`
+/// removes the workspace.
 #[test]
-fn a_path_that_only_a_listed_repository_declares_disposable_stays_after_remove_yes() {
+fn a_path_that_only_a_listed_repository_declares_disposable_stays_after_clean_yes() {
     let setup = Setup::listing(&["github.com/acme/auth"]);
     setup.origin(
         "acme/auth",
@@ -611,10 +612,12 @@ fn a_path_that_only_a_listed_repository_declares_disposable_stays_after_remove_y
     let data = setup.workspace().join("auth/data");
     fs::create_dir(&data).unwrap();
     fs::write(data.join("kept"), "mine\n").unwrap();
-    let ran = setup.json(&["remove", "triage", "--yes"]);
-    assert_eq!(ran.exit, 1, "{}", ran.document);
-    assert_eq!(ran.document["code"], "mxv::workspace::ignored_files");
+    let cleaned = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    assert_eq!(cleaned.exit, 0, "{}", cleaned.document);
     assert!(data.join("kept").is_file());
+    let ran = setup.json(&["remove", "triage", "--yes"]);
+    assert_eq!(ran.exit, 0, "{}", ran.document);
+    assert!(!data.exists());
 }
 
 #[test]

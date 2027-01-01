@@ -261,7 +261,7 @@ fn a_branch_pr_or_as_before_a_lone_repo_applies_to_it() {
         let new = setup.done(&[&["new", name, "--dry-run"][..], words].concat());
         let checkouts = new["checkouts"].as_array().unwrap();
         assert_eq!(checkouts.len(), 1, "{words:?}: {new}");
-        assert_eq!(checkouts[0]["folder"], expected_folder, "{words:?}: {new}");
+        assert_eq!(checkouts[0]["name"], expected_folder, "{words:?}: {new}");
         assert_eq!(checkouts[0]["branch"], expected_branch, "{words:?}: {new}");
     }
 }

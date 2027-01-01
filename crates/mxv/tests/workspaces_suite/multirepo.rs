@@ -235,7 +235,9 @@ fn two_repositories_with_one_name_are_refused_unless_as_gives_one_another_folder
 #[test]
 fn an_as_before_every_repo_is_refused_as_a_usage_error() {
     let setup = Setup::new();
-    let (exit, _, stderr) = setup.text(&["new", "triage", "--as", "x", "--repo", "api"]);
+    let (exit, _, stderr) = setup.text(&[
+        "new", "triage", "--as", "x", "--repo", "api", "--repo", "web",
+    ]);
     assert_eq!(exit, 2, "{stderr}");
     assert!(stderr.contains("--as \"x\""), "{stderr}");
 }

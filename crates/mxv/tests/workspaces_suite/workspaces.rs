@@ -2044,13 +2044,12 @@ fn a_workspace_manifest_that_links_to_the_repositorys_never_deletes_without_a_co
     let paths = &shown["data"][0]["disposable_paths"];
     assert_eq!(paths[0]["path"], "data/", "{shown}");
     assert_eq!(paths[0]["source"], "manifest", "{shown}");
-    let (exit, document) = setup.json(&["remove", "s", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(
-        document["code"], "mxv::workspace::ignored_files",
-        "{document}"
-    );
+    let (exit, cleaned) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    assert_eq!(exit, 0, "{cleaned}");
     assert!(workspace.join("app/data/file").exists());
+    let (exit, document) = setup.json(&["remove", "s", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!workspace.exists());
 }
 
 #[test]
