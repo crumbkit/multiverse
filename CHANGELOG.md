@@ -20,6 +20,11 @@ workspace may need to act on.
   - multiverse / workspace: removed the `mxv-services` crate,
     `ServiceBackend::Services`, `SERVICES_APP`, `SERVICES_READY`, and
     `ProvisionSpec::dynamodb`.
+- `mxv show` no longer measures disk usage by default; pass `--sizes` to measure
+  it. Its document schema is now `mxv/show/v2`: `size` and `disposable` are
+  `null` when `--sizes` is not given, and `disposable_paths`, `kept_paths`, and
+  disk-usage warnings (such as paths waiting for confirmation) are omitted
+  unless `--sizes` is given.
 
 ### Removed
 
@@ -28,7 +33,7 @@ workspace may need to act on.
   `CreateOptions`, `Workspaces::with_host`, `Workspaces::create_with`,
   `Workspaces::set_host_data`, `Archives::with_host`,
   `Archives::with_archive_hook`, `Runs::with_host`, `Proxy::with_host`,
-  `Store::with_host`, `health::classify_for`, `health::classify_live_for`,
+  `Store::with_host`, `health::classify_for`,
   `HOST_RECORD_VERSION`, `HOST_ARCHIVE_VERSION`, `NO_HOST_ARCHIVE_VERSION`,
   and the `Host*` / `OtherHost` error and refusal variants). `mxv` names
   (`mxv.toml`, `mxv-`, `mxv.localhost`, `refs/mxv/`) are now fixed directly.

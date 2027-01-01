@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(doc)]
 use crate::archive::ArchiveState;
-use crate::archive::{Archive, ArchiveRecords, Archives};
+use crate::archive::{Archive, ArchiveRecords};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::name::WorkspaceName;
@@ -274,59 +274,6 @@ pub(crate) fn checkouts_gone(workspace: &Workspace) -> bool {
             .checkouts
             .iter()
             .all(|checkout| gone(&checkout.path))
-}
-
-/// Reports whether an archive of `workspace` has deleted nothing of it:
-/// the workspace has at least one checkout, the workspace's directory and
-/// Returns each live workspace record of `records` that does not match the
-/// state it should be in, without scanning unrelated archive records.
-///
-/// It reads an archive record only when one exists under a live workspace's
-/// own name, so `mxv list` stays proportional to the number of live workspaces
-/// rather than total archive history.
-#[must_use]
-pub fn classify_live<B: Backend>(
-    backend: &B,
-    records: &Records,
-    archives: &Archives,
-) -> Vec<Broken> {
-    let mut broken: Vec<Broken> = records
-        .problems
-        .iter()
-        .map(|error| unreadable(error, Path::file_stem))
-        .collect();
-    let mut named = Vec::new();
-    for workspace in &records.workspaces {
-        if let Ok(Some(archive)) = archives.read(&workspace.name) {
-            let Ok(reading) =
-                archive_case_indexed(&archive, Some(workspace), &[], count_as_there(backend));
-            if let Some((problem, repair)) = reading.broken(&archive.name)
-                && same_workspace(&archive, workspace)
-            {
-                named.push(Broken {
-                    name: workspace.name.to_string(),
-                    repair: Some(repair),
-                    problem,
-                });
-                continue;
-            }
-        }
-        let problem = if workspace.state() == WorkspaceState::Creating {
-            Problem::CreateUnfinished
-        } else if checkouts_gone(workspace) {
-            Problem::CheckoutsGone
-        } else {
-            continue;
-        };
-        named.push(Broken {
-            name: workspace.name.to_string(),
-            repair: Some(repair_of(&problem, &workspace.name)),
-            problem,
-        });
-    }
-    named.sort_by(|left, right| left.name.cmp(&right.name));
-    broken.extend(named);
-    broken
 }
 
 /// Reports whether `workspace` is untouched by an archive: its directory and

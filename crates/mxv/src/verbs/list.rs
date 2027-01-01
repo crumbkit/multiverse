@@ -67,8 +67,8 @@ pub(crate) fn finish_list(
 /// sizes, and only the workspaces on the page are measured.
 fn list(environment: &Environment, args: &ListArgs) -> Result<Listed, MxvFailure> {
     let records = store(environment)?.list()?;
-    let archives = crate::archive::archives(environment)?;
-    let broken = health::classify_live(&Git, &records, &archives);
+    let archived = crate::archive::archives(environment)?.list()?;
+    let broken = health::classify(&Git, &records, &archived).workspaces;
     let measure = if args.sizes {
         Some(configured(environment)?)
     } else {
@@ -80,6 +80,15 @@ fn list(environment: &Environment, args: &ListArgs) -> Result<Listed, MxvFailure
         .iter()
         .map(|workspace| (workspace.name.as_str(), workspace))
         .collect();
+    let archived_by_name: HashMap<&str, _> = if broken.is_empty() {
+        HashMap::new()
+    } else {
+        archived
+            .archives
+            .iter()
+            .map(|archive| (archive.name.as_str(), archive))
+            .collect()
+    };
     let broken_names: HashSet<&str> = broken.iter().map(|found| found.name.as_str()).collect();
     let mut listed: Vec<(Option<&Workspace>, WorkspaceRow)> = broken
         .iter()
@@ -93,7 +102,11 @@ fn list(environment: &Environment, args: &ListArgs) -> Result<Listed, MxvFailure
                     WorkspaceRow::from(workspace).with_broken(broken),
                 );
             }
-            (None, WorkspaceRow::broken(broken))
+            let row = archived_by_name.get(broken.name.as_str()).map_or_else(
+                || WorkspaceRow::broken(broken),
+                |archive| crate::archive::row(archive).with_broken(broken),
+            );
+            (None, row)
         })
         .collect();
     listed.extend(
@@ -107,7 +120,7 @@ fn list(environment: &Environment, args: &ListArgs) -> Result<Listed, MxvFailure
     let mut steps: Vec<Next> = broken
         .iter()
         .take(shown)
-        .flat_map(|broken| next::of_broken(broken, &[]))
+        .flat_map(|broken| next::of_broken(broken, &archived.archives))
         .collect();
     if listed.is_empty() {
         steps.push(next::of_empty());

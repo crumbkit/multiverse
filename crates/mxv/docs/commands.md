@@ -233,7 +233,7 @@ Show workspaces by name, in the order given
 ### Arguments
 
 - `<NAME>`: The names of the workspaces to show, separated by spaces. Required. Takes more than one value.
-- `--sizes`: Measure each workspace's size on disk and its disposable size, which reads every file of each workspace
+- `--sizes`: Measure each workspace's size on disk and its disposable size, which reads every file of each workspace and populates disposable\_paths, kept\_paths and disk-usage warnings
 
 ### Examples
 
