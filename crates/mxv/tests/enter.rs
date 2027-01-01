@@ -141,10 +141,8 @@ fn every_text_checks_mxv_cd_before_it_enters_a_workspace() {
     for file in [
         "README.md",
         "crates/multiverse/src/record/agents.rs",
-        "crates/mxv/docs/commands.md",
         "crates/mxv/skills/mxv/SKILL.md",
         "crates/mxv/src/cli.rs",
-        "crates/mxv/tests/golden/help/mxv-cd-help.txt",
     ] {
         assert!(teach.iter().any(|name| name == file), "{file}: {teach:?}");
     }
@@ -178,8 +176,13 @@ fn the_check_finds_a_line_without_mxv_cd_in_front() {
 
 #[test]
 fn the_check_reads_the_recorded_standard_error() {
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/examples");
-    let read = texts(&golden);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sample.stderr"),
+        "mxv cd NAME && cd \"$(mxv cd NAME)\"\n",
+    )
+    .unwrap();
+    let read = texts(dir.path());
     assert!(
         read.iter()
             .any(|path| path.extension().is_some_and(|name| name == "stderr")),

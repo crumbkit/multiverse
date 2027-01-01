@@ -1,4 +1,0 @@
-Each workspace is at /home/agent/mxv/<NAME>.
-NAME
-reading-list
-wish-list

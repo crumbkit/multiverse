@@ -36,6 +36,7 @@ use crate::failures::{MxvFailure, Unpushed};
 use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::NeedsFailure;
 use crate::preflight::ApprovalsBusy;
+use crate::processes::LogWriteError;
 use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{
@@ -169,6 +170,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             StartFailure { index = 0, origin = none(), reason = named(UNUSUAL), given = given_new(&["--repo", UNUSUAL]) }
             NoTable { origin, commit = made("0123"), empty = false, given = given_listed(&[UNUSUAL], &[]) }
             ListedFolder { refused = MxvFailure::BadFolder { folder: unusual(), reason: told() }, index = 0, given = given_listed(&[UNUSUAL], &[]) }
+            LogWriteError { source = std::io::Error::other("own") }
             SharedTask { workspace: WorkspaceName, task, call = Box::new(crate::run_failures::tests::call(&[UNUSUAL, UNUSUAL])), checkouts = vec![unusual()] }
         }
         MxvFailure {

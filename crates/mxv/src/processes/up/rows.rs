@@ -13,8 +13,6 @@ use crate::rows::{ProcessRow, UnitRow};
 /// What a start leaves to print, and the units that it left out.
 #[derive(Debug)]
 pub(in crate::processes) struct Rows {
-    /// The words of the command whose document holds the rows.
-    command: &'static [&'static str],
     /// The units of the rows.
     statuses: Vec<ProcessStatus>,
     /// The units that lack a secret, each a failure of the document.
@@ -24,20 +22,14 @@ pub(in crate::processes) struct Rows {
 }
 
 impl Rows {
-    /// Returns the rows of `statuses` and the failures of `withheld` for the
-    /// command `command`.
-    pub(super) fn new(
-        command: &'static [&'static str],
-        statuses: Vec<ProcessStatus>,
-        withheld: Vec<SecretFailure>,
-    ) -> Self {
+    /// Returns the rows of `statuses` and the failures of `withheld`.
+    pub(super) fn new(statuses: Vec<ProcessStatus>, withheld: Vec<SecretFailure>) -> Self {
         let lacking = withheld.iter().map(|failure| failure.consumer.to_string());
         let blocked = statuses.iter().filter(|status| not_started(status));
         let left_out = lacking
             .chain(blocked.map(|status| status.name.clone()))
             .collect();
         Self {
-            command,
             statuses,
             withheld,
             left_out,
@@ -49,7 +41,6 @@ impl Rows {
     /// that the command named none, and its units are those that `mxv reclaim`
     /// stopped.
     pub(super) fn refused(
-        command: &'static [&'static str],
         context: &Context,
         (statuses, withheld): (Vec<ProcessStatus>, Vec<SecretFailure>),
         reclaimed: bool,
@@ -61,7 +52,7 @@ impl Rows {
         } else {
             "every unit that the command names is refused, so mxv builds and starts nothing"
         });
-        Self::new(command, statuses, withheld)
+        Self::new(statuses, withheld)
     }
 
     /// Leaves the last line of the command in `served` when a unit was left
@@ -76,20 +67,17 @@ impl Rows {
     ) -> StartedRows {
         end(context, &self.left_out, served);
         let Self {
-            command,
-            statuses,
-            withheld,
-            ..
+            statuses, withheld, ..
         } = self;
         if !context.text {
             let row = |status: &ProcessStatus| ProcessRow::from(status);
-            return StartedRows::Document(started(command, context, &statuses, withheld, row));
+            return StartedRows::Document(started(context, &statuses, withheld, row));
         }
         let addresses = addresses(environment, &context.workspace, &statuses);
         served.leave_out(&addresses.routes);
         let row = |status: &ProcessStatus| {
             UnitRow::new(&ProcessRow::from(status), addresses.of(&status.name))
         };
-        StartedRows::Text(started(command, context, &statuses, withheld, row))
+        StartedRows::Text(started(context, &statuses, withheld, row))
     }
 }

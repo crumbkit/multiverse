@@ -112,7 +112,56 @@ pub(crate) fn check_read_back(text: &str, expected: &[Vec<String>]) {
         .iter()
         .map(|(line, words)| (*line, words.as_slice()))
         .collect();
-    crumbkit_test::check_shell_words(&cases);
+    check_shell_words(&cases);
+}
+
+/// Verifies that each printed command line splits into its expected words
+/// under sh, bash, zsh and fish.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test invokes installed shells to verify word splitting"
+)]
+pub(crate) fn check_shell_words(cases: &[(&str, &[&str])]) {
+    let require_all = std::env::var_os("CRUMBKIT_EVERY_SHELL").is_some();
+    for (shell, script) in [
+        ("sh", "printf '%s\\0' \"$@\""),
+        ("bash", "printf '%s\\0' \"$@\""),
+        ("zsh", "printf '%s\\0' \"$@\""),
+        ("fish", "printf '%s\\0' $argv"),
+    ] {
+        for &(line, expected) in cases {
+            let eval = if shell == "fish" {
+                format!("function __check; {script}; end; __check {line}")
+            } else {
+                format!("__check() {{ {script}; }}; __check {line}")
+            };
+            let ran = std::process::Command::new(shell)
+                .args(["-c", &eval])
+                .output();
+            let output = match ran {
+                Ok(output) => output,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && !require_all => {
+                    break;
+                }
+                Err(error) => panic!("{shell}: {error}"),
+            };
+            assert!(
+                output.status.success(),
+                "{shell} failed on `{line}`: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let stdout = output.stdout.strip_suffix(&[0]).unwrap_or(&output.stdout);
+            let words: Vec<&str> = if stdout.is_empty() && expected.is_empty() {
+                Vec::new()
+            } else {
+                stdout
+                    .split(|&b| b == 0)
+                    .map(|part| std::str::from_utf8(part).unwrap())
+                    .collect()
+            };
+            assert_eq!(words, expected, "{shell} split `{line}` unexpectedly");
+        }
+    }
 }
 
 /// Returns `words` as owned strings, for [`check_read_back`].

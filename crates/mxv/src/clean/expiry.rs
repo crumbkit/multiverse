@@ -231,13 +231,13 @@ pub(super) fn run(
     let expiry = Expiry::read(environment)?;
     let none: [String; 0] = [];
     if expiry.retain.is_none() && names.is_empty() {
-        return Ok(Batch::new(&["clean"], "names", &none).note(words::OFF));
+        return Ok(Batch::new(&none).note(words::OFF));
     }
     let mut planned = expiry.plan(environment, names);
     // Without a `retain` the plan deletes nothing, so no text names it.
     let retain = expiry.retain.unwrap_or_default();
     if planned.is_empty() {
-        return Ok(Batch::new(&["clean"], "names", &none).note(words::nothing(retain)));
+        return Ok(Batch::new(&none).note(words::nothing(retain)));
     }
     // The deletions come first, then the kept archives and the failures.
     planned.sort_by_key(|one| !matches!(one, Planned::Delete(_)));
@@ -265,7 +265,7 @@ pub(super) fn run(
             Planned::Keep(name, _) | Planned::Fail(name, _) => name.clone(),
         })
         .collect();
-    let mut batch = Batch::new(&["clean"], "names", &keys);
+    let mut batch = Batch::new(&keys);
     let mut tally = Tally::default();
     let mut secrets = 0;
     for one in planned {

@@ -100,7 +100,7 @@ pub(crate) fn needs(
         .map(|given| absolute(environment.current_dir(), Path::new(given)))
         .collect();
     let keys: Vec<String> = dirs.iter().map(|dir| dir.display().to_string()).collect();
-    let mut batch = Batch::new(&["needs"], "repos", &keys);
+    let mut batch = Batch::new(&keys);
     for dir in &dirs {
         batch.push(row(dir));
     }

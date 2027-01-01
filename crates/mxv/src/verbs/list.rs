@@ -165,7 +165,7 @@ pub(crate) fn show(
 ) -> Result<Batch<ShowRow, MxvFailure>, MxvFailure> {
     let workspaces = configured(environment)?;
     let root = environment.root()?;
-    let mut batch = Batch::new(&["show"], "names", &args.names);
+    let mut batch = Batch::new(&args.names);
     for text in &args.names {
         let found = parse_name(text).and_then(|name| {
             let workspace = workspaces.find(&name)?.ok_or(MxvFailure::NotFound {

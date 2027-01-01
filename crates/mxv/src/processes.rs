@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use crumbkit::{Batch, Document, Listing, Stream};
+use crumbkit::{Batch, Document, Listing};
 use multiverse::{
     Approvals, Marker, Runs, Store, SyncMode, Workspace, WorkspaceLock, WorkspaceName, in_quotes,
 };
@@ -27,6 +27,8 @@ pub(crate) use down::{down, reclaim_stop};
 use ending::Failed;
 pub(crate) use grant_question::saved_id;
 pub(crate) use lock::{lock, lock_workspace, settled};
+#[cfg(test)]
+pub(crate) use logs::LogWriteError;
 pub(crate) use logs::logs;
 pub(crate) use manifest::{refuse_creating, refuse_unfinished, required_manifest};
 pub(crate) use ports_reset::ports_reset;
@@ -112,7 +114,7 @@ const NO_UNITS: &str =
     "the workspace has no manifest that declares units, and its run record holds no unit";
 
 /// The document that `mxv logs` prints.
-pub(crate) const LOGS: Document<Stream<LogLine>> = Document::new(
+pub(crate) const LOGS: Document<Listing<LogLine>> = Document::new(
     "mxv",
     "logs",
     1,

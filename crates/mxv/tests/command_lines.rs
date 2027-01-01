@@ -16,7 +16,7 @@
 mod support;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use clap::CommandFactory as _;
 use crumbkit::{Sink, Unparsed};
@@ -225,12 +225,32 @@ fn mxv_accepts_each_command_line_that_its_skills_and_readmes_show() {
 
 #[test]
 fn mxv_accepts_each_command_line_and_example_that_its_help_shows() {
+    fn collect(cmd: &clap::Command, path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+        out.push(path.clone());
+        for sub in cmd.get_subcommands() {
+            if sub.get_name() == "help" {
+                continue;
+            }
+            path.push(sub.get_name().to_owned());
+            collect(sub, path, out);
+            path.pop();
+        }
+    }
+    let mut paths = Vec::new();
+    collect(&Cli::command(), &mut Vec::new(), &mut paths);
     let mut examples = 0;
-    for entry in fs::read_dir(mxv_dir().join("tests/golden/help")).unwrap() {
-        let path: PathBuf = entry.unwrap().path();
-        let text = fs::read_to_string(&path).unwrap();
-        examples += text.lines().filter(|line| *line == "Examples:").count();
-        check(&path.display().to_string(), &in_help(&text));
+    for path in paths {
+        for flag in ["-h", "--help"] {
+            let mut words = vec!["mxv".to_owned()];
+            words.extend(path.iter().cloned());
+            words.push(flag.to_owned());
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            let mut sink = Sink::new(&mut stdout, &mut stderr);
+            let _ = crumbkit::try_parse_to::<Cli>(&mut sink, Cli::command(), &TOOL, words);
+            let text = String::from_utf8_lossy(&stdout);
+            examples += text.lines().filter(|line| *line == "Examples:").count();
+            check(&format!("mxv {} {flag}", path.join(" ")), &in_help(&text));
+        }
     }
     assert!(examples > 0, "no help page shows an example");
 }

@@ -107,7 +107,7 @@ pub(crate) fn down(
             DownResult::StillNeeded(still) => still.unit.as_str(),
         })
         .collect();
-    let mut batch = Batch::new(&["down"], "processes", &keys);
+    let mut batch = Batch::new(&keys);
     for result in &results {
         batch.push(match result {
             DownResult::Stopped(status) => Ok(ProcessRow::from(status)),

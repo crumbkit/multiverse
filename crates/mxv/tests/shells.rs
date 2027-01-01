@@ -16,6 +16,50 @@ use snapbox::cmd::Command;
 
 use crate::support::{GIT_ENV, PATH, git, repository};
 
+/// Verifies that `line` splits into `expected` words under sh, bash, zsh and fish.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads CRUMBKIT_EVERY_SHELL and invokes installed shells to verify word splitting"
+)]
+fn check_shell_words(line: &str, expected: &[&str]) {
+    let require_all = std::env::var_os("CRUMBKIT_EVERY_SHELL").is_some();
+    for (shell, script) in [
+        ("sh", "printf '%s\\0' \"$@\""),
+        ("bash", "printf '%s\\0' \"$@\""),
+        ("zsh", "printf '%s\\0' \"$@\""),
+        ("fish", "printf '%s\\0' $argv"),
+    ] {
+        let eval = if shell == "fish" {
+            format!("function __check; {script}; end; __check {line}")
+        } else {
+            format!("__check() {{ {script}; }}; __check {line}")
+        };
+        let ran = std::process::Command::new(shell)
+            .args(["-c", &eval])
+            .output();
+        let output = match ran {
+            Ok(output) => output,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !require_all => continue,
+            Err(error) => panic!("{shell}: {error}"),
+        };
+        assert!(
+            output.status.success(),
+            "{shell} failed on `{line}`: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = output.stdout.strip_suffix(&[0]).unwrap_or(&output.stdout);
+        let words: Vec<&str> = if stdout.is_empty() && expected.is_empty() {
+            Vec::new()
+        } else {
+            stdout
+                .split(|&b| b == 0)
+                .map(|part| std::str::from_utf8(part).unwrap())
+                .collect()
+        };
+        assert_eq!(words, expected, "{shell} split `{line}` unexpectedly");
+    }
+}
+
 /// Writes `text` to the file at `path`.
 fn write(path: &Path, text: &str) {
     #[expect(
@@ -76,7 +120,7 @@ fn the_archive_refusal_for_a_marked_file_names_it_as_one_word_of_git_update_inde
     let item = document["fields"]["items"][0].as_str().unwrap_or_default();
     let line = item.split('`').nth(1).unwrap_or_else(|| panic!("{items}"));
     let checkout = checkout.display().to_string();
-    crumbkit_test::check_shell_words(&[(
+    check_shell_words(
         line,
         &[
             "git",
@@ -87,7 +131,7 @@ fn the_archive_refusal_for_a_marked_file_names_it_as_one_word_of_git_update_inde
             "--",
             file,
         ],
-    )]);
+    );
 }
 
 #[test]
@@ -114,7 +158,7 @@ fn the_archive_refusal_for_a_file_with_a_semicolon_names_it_as_one_word() {
         .nth(1)
         .unwrap_or_else(|| panic!("{document}"));
     let checkout = checkout.display().to_string();
-    crumbkit_test::check_shell_words(&[(
+    check_shell_words(
         line,
         &[
             "git",
@@ -125,5 +169,5 @@ fn the_archive_refusal_for_a_file_with_a_semicolon_names_it_as_one_word() {
             "--",
             file,
         ],
-    )]);
+    );
 }

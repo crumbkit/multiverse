@@ -80,10 +80,7 @@ pub use crate::archive::{
 };
 #[doc(hidden)]
 pub use crate::cli::{Cli, TOOL};
-use crate::cli::{
-    CommandsCommand, CompletionCommand, FiguresCommand, PortsCommand, RunsCommand, SchemasCommand,
-    SelfCommand, Verb,
-};
+use crate::cli::{CommandsCommand, CompletionCommand, PortsCommand, SchemasCommand, Verb};
 #[doc(hidden)]
 pub use crate::codes::{
     ARCHIVE_CODES, CODES, DEFINITION_CODES, EXEC_CODES, NEEDED_CODES, NEEDS_CODES, PROXY_CODES,
@@ -343,49 +340,12 @@ where
                 crumbkit::finish(output, crumbkit::schemas::SCHEMAS_SHOW, result)
             }
         },
-        Verb::SelfCommand { command } => self_command(output, command),
         Verb::Skills { command } => crumbkit_skills::run(output, &skills::SKILLS, command),
         Verb::Completion { command } => match command {
-            CompletionCommand::Install(args) => {
-                let result = crumbkit::completion::install(Cli::command, &args);
-                crumbkit::finish(output, crumbkit::completion::COMPLETION_INSTALL, result)
-            }
-            CompletionCommand::Check(args) => {
-                let result = crumbkit::completion::check(Cli::command, &args);
-                crumbkit::finish(output, crumbkit::completion::COMPLETION_CHECK, result)
-            }
             CompletionCommand::Print(args) => {
                 let result = crumbkit::completion::print(Cli::command, &args);
                 crumbkit::finish(output, crumbkit::completion::COMPLETION_PRINT, result)
             }
         },
-    }
-}
-
-/// Runs one of mxv's `self` commands, which read mxv's usage log through
-/// crumbkit-usage, and returns the process's exit code.
-fn self_command(mut output: crumbkit::Run, command: SelfCommand) -> ExitCode {
-    match command {
-        SelfCommand::Usage(args) => {
-            let result =
-                Ok::<_, crumbkit::Error>(crumbkit_usage::findings(&mut output, &TOOL, &args));
-            crumbkit::finish(output, crumbkit_usage::SELF_USAGE, result)
-        }
-        SelfCommand::Figures {
-            command: FiguresCommand::List(args),
-        } => {
-            let result =
-                Ok::<_, crumbkit::Error>(crumbkit_usage::figures(&mut output, &TOOL, &args));
-            crumbkit::finish(output, crumbkit_usage::SELF_FIGURES_LIST, result)
-        }
-        SelfCommand::Runs {
-            command: RunsCommand::List(args),
-        } => {
-            let result = Ok::<_, crumbkit::Error>(crumbkit_usage::runs(&mut output, &TOOL, &args));
-            crumbkit::finish(output, crumbkit_usage::SELF_RUNS_LIST, result)
-        }
-        SelfCommand::Runs {
-            command: RunsCommand::Export(args),
-        } => crumbkit_usage::export(output, &args),
     }
 }

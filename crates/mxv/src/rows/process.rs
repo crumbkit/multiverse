@@ -272,6 +272,11 @@ impl LogLine {
     pub(crate) const fn new(line: String) -> Self {
         Self { line }
     }
+
+    /// Returns the line's text.
+    pub(crate) fn line(&self) -> &str {
+        &self.line
+    }
 }
 
 impl LogLine {

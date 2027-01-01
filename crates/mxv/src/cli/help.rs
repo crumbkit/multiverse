@@ -2,10 +2,9 @@
 //! examples, effects and document.
 
 use crumbkit::commands::COMMANDS_LIST;
-use crumbkit::completion::{COMPLETION_CHECK, COMPLETION_INSTALL, COMPLETION_PRINT};
+use crumbkit::completion::COMPLETION_PRINT;
 use crumbkit::help::{Effects, Example, Goal, Group, Help, Leaf};
 use crumbkit::schemas::{SCHEMAS_LIST, SCHEMAS_SHOW};
-use crumbkit_usage::{SELF_FIGURES_LIST, SELF_RUNS_EXPORT, SELF_RUNS_LIST};
 
 use super::SkillsCommand;
 use crate::archive::{ARCHIVE, RESTORE};
@@ -55,7 +54,6 @@ pub(super) const HELP: Help = Help::new()
             Goal::new("Free disk space", &["clean", "sweep"]),
             Goal::new("Free memory", &["reclaim", "pin", "unpin"]),
             Goal::new("Explore the commands", &["commands", "schemas"]),
-            Goal::new("Review how mxv is used", &["self"]),
             Goal::new("Install mxv's skills", &["skills"]),
             Goal::new("Set up shell completion", &["completion"]),
         ],
@@ -145,7 +143,7 @@ pub(super) const HELP: Help = Help::new()
                 "Print the last lines of the log of web, then each new line",
             )])
             .effects(Effects::read_only())
-            .stream(LOGS),
+            .document(LOGS),
         Leaf::new(&["exec"])
             .examples(&[
             Example::new(
@@ -309,49 +307,9 @@ pub(super) const HELP: Help = Help::new()
             )])
             .effects(Effects::read_only())
             .document(SCHEMAS_SHOW),
-        crumbkit_usage::self_usage_leaf!(&["self", "usage"], "mxv", "MXV_USAGE_LOG")
-            .examples(&[Example::new(&[], "Report the findings of the last 7 days")]),
-        Leaf::new(&["self", "figures", "list"])
-            .examples(&[Example::new(
-                &[],
-                "Print the figures of each command over the last 7 days",
-            )])
-            .effects(Effects::read_only())
-            .document(SELF_FIGURES_LIST),
-        Leaf::new(&["self", "runs", "list"])
-            .examples(&[Example::new(
-                &[],
-                "Print each run of the last 7 days, grouped by session",
-            )])
-            .effects(Effects::read_only())
-            .document(SELF_RUNS_LIST),
-        Leaf::new(&["self", "runs", "export"])
-            .examples(&[Example::new(
-                &["--json"],
-                "Print every line of the usage log as JSON",
-            )])
-            .effects(Effects::read_only())
-            .stream(SELF_RUNS_EXPORT),
         SkillsCommand::install_leaf(&["skills", "install"]),
         SkillsCommand::check_leaf(&["skills", "check"]),
         SkillsCommand::print_leaf(&["skills", "print"]),
-        Leaf::new(&["completion", "install"])
-            .examples(&[
-                Example::new(&["--shell", "fish"], "Install mxv's completion for fish"),
-                Example::new(
-                    &["--shell", "zsh", "--force"],
-                    "Install it for zsh, replacing a file or a link that install did not write",
-                ),
-            ])
-            .effects(Effects::additive().idempotent())
-            .document(COMPLETION_INSTALL),
-        Leaf::new(&["completion", "check"])
-            .examples(&[Example::new(
-                &["--shell", "zsh"],
-                "Report zsh's completion file when it is missing or differs",
-            )])
-            .effects(Effects::read_only())
-            .document(COMPLETION_CHECK),
         Leaf::new(&["completion", "print"])
             .examples(&[Example::new(
                 &["--shell", "fish"],

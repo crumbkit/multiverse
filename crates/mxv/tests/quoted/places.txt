@@ -1455,9 +1455,11 @@ mxv/src/processes/ending.rs | words | 1 | words.join(". ")
 mxv/src/processes/ending.rs | name | 1 | workspace
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process
+mxv/src/processes/logs.rs | value | 1 | crumbkit::escaped(item.line())
 mxv/src/processes/logs.rs | words | 1 | printable(&error.to_string())
 mxv/src/processes/logs.rs | number | 1 | room
 mxv/src/processes/logs.rs | words | 1 | said
+mxv/src/processes/logs.rs | system | 1 | self.source
 mxv/src/processes/long_waits.rs | number | 1 | number
 mxv/src/processes/long_waits.rs | text | 1 | printable(unit)
 mxv/src/processes/long_waits.rs | words | 1 | until
