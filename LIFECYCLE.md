@@ -187,7 +187,7 @@ A plan of a removal or an archive first counts the commits that only the clone h
 5. Atomically write `archive.json` with `state: ArchiveState::Archived` (`Archives::write`).
 6. Only after `archive.json` is durable: delete the planned checkouts, managed files, empty workspace directory (leaving extra root files untouched), and the live workspace record (`Workspaces::delete_planned`).
 
-A crash before step 5 leaves no `archive.json` and leaves the live workspace completely untouched. A crash during step 6 leaves a durable `Archived` record beside the partial live workspace; re-running `mxv archive -w <name>` detects the matching `workspace_id`, skips re-pinning, and finishes deletion cleanly.
+A crash before step 5 leaves no `archive.json` and leaves the live workspace completely untouched. A crash after step 5 once all checkouts are gone (and any remaining workspace `mxv.toml` still matches the archived copy) leaves a durable `Archived` record beside the live workspace record; re-running `mxv archive -w <name>` detects the matching `workspace_id`, skips re-pinning, and finishes deletion cleanly. If any checkout directory or modified `mxv.toml` remains on disk, `mxv archive` refuses with `mxv::archive::name_taken` rather than deleting it.
 
 The `Err` of the `checkpoint` seam stops `Workspaces::archive` and runs no undo, so `a_clone_archive_stopped_after_each_step_finishes_when_it_runs_again` in `multiverse/src/archive/tests.rs` models a crash after each checkpoint (`wip`, `pins`, `root`, `archived`, `delete`).
 

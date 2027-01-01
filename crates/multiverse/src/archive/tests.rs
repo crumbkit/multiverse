@@ -1024,6 +1024,73 @@ fn a_crash_right_after_archive_json_before_deletion_protects_workspace_with_name
 }
 
 #[test]
+fn resume_refuses_when_a_second_checkout_still_exists_or_manifest_changed() {
+    // Case 1: two-checkout workspace with a leftover Archived record where one
+    // checkout is gone and the other still exists on disk with new edits.
+    let setup = setup();
+    setup.create();
+    let web = crate::testing::fixture_named("web");
+    let added = setup
+        .workspaces
+        .add(
+            &name(),
+            &crate::workspaces::Repo::new(&web.clone),
+            Mode::Change,
+            None,
+        )
+        .unwrap();
+    assert!(
+        matches!(added, crate::workspaces::AddOutcome::Added(_)),
+        "{added:?}"
+    );
+
+    // Archive stops right after writing archive.json, leaving both checkouts
+    // intact beside the durable archive.
+    stop_at("archived");
+    let plan = setup.plan(ArchiveOptions::default());
+    assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
+    clear_hook();
+
+    // Remove the first checkout and make a new edit in the second checkout.
+    fs::remove_dir_all(setup.checkout()).unwrap();
+    let web_checkout = setup.root.join("triage/web");
+    write(web_checkout.join("new-work.txt"), "do not lose me\n");
+
+    // Re-running archive MUST refuse NameTaken rather than deleting `web`.
+    assert!(matches!(
+        setup.planned(ArchiveOptions::default()),
+        ArchivePlanned::Refused(ArchiveRefusal::NameTaken(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(web_checkout.join("new-work.txt")).unwrap(),
+        "do not lose me\n"
+    );
+
+    // Case 2: even once all checkouts are gone, an edited workspace mxv.toml
+    // prevents silent resume deletion.
+    fs::remove_dir_all(&web_checkout).unwrap();
+    let manifest = setup.root.join("triage/mxv.toml");
+    write(&manifest, "# edited after restore\n");
+    assert!(matches!(
+        setup.planned(ArchiveOptions::default()),
+        ArchivePlanned::Refused(ArchiveRefusal::NameTaken(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        "# edited after restore\n"
+    );
+
+    // Once the edited manifest is removed, resume finishes removing the record.
+    fs::remove_file(&manifest).unwrap();
+    let plan = setup.plan(ArchiveOptions::default());
+    assert!(matches!(
+        setup.workspaces.archive(&setup.archives, plan).unwrap(),
+        ArchiveOutcome::Retired { .. }
+    ));
+    assert!(setup.workspaces.store.read(&name()).unwrap().is_none());
+}
+
+#[test]
 fn a_rerun_after_pins_failure_rewrites_wip_and_finishes() {
     let setup = setup();
     setup.create();

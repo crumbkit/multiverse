@@ -90,3 +90,29 @@ pub(in crate::archive) fn write_back(
     let mode = archive.manifest_mode.map_or(0o644, |saved| saved & 0o0777);
     store::replace_file_as(target, &bytes, mode)
 }
+
+/// Reports whether the workspace's on-disk `mxv.toml` (if any) is safe to
+/// remove while resuming an interrupted archive deletion: either no manifest
+/// exists on disk, or it is a regular file whose SHA-256 digest matches
+/// `archive.manifest`.
+pub(in crate::archive) fn matches_archived(
+    archive: &Archive,
+    workspace: &Workspace,
+) -> Result<bool, Error> {
+    let manifest = workspace.manifest_file();
+    if manifest == workspace.path {
+        return Ok(true);
+    }
+    match store::read_regular_nofollow(&manifest) {
+        Ok(RegularFile::Missing) => Ok(true),
+        Ok(RegularFile::NotRegular) => Ok(false),
+        Ok(RegularFile::File { bytes, .. }) => Ok(archive
+            .manifest
+            .as_deref()
+            .is_some_and(|expected| store::bytes_digest(&bytes) == expected)),
+        Err(source) => Err(Error::StateUnreadable {
+            path: manifest,
+            source,
+        }),
+    }
+}

@@ -266,17 +266,28 @@ impl<B: Backend> Workspaces<B> {
                 }
             }
             (Some(archive), Some(workspace)) => {
-                // If an earlier archive already wrote a durable `Archived`
-                // record for this exact workspace and crashed while deleting
-                // checkouts/workspace record, finish the deletion.
+                // Only resume an interrupted archive deletion when `archive` is
+                // already durable (`Archived`) for this exact workspace, every
+                // checkout directory is already absent on disk (`NotFound`),
+                // and any on-disk workspace `mxv.toml` still matches the
+                // archived copy. Never resume while any checkout directory (or
+                // modified workspace manifest) remains on disk, because a
+                // restored workspace whose archive was left behind could hold
+                // newer edits.
                 let same_id = archive.state == ArchiveState::Archived
                     && workspace.id.is_some()
                     && archive.workspace_id == workspace.id;
-                let any_checkout_gone = workspace
-                    .checkouts
-                    .iter()
-                    .any(|checkout| !checkout.path.is_dir());
-                if same_id && any_checkout_gone {
+                let all_checkouts_gone = !workspace.checkouts.is_empty()
+                    && workspace.checkouts.iter().all(|checkout| {
+                        matches!(
+                            fs::symlink_metadata(&checkout.path),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                        )
+                    });
+                if same_id
+                    && all_checkouts_gone
+                    && crate::archive::record::manifest::matches_archived(&archive, &workspace)?
+                {
                     Ok(Subject::Found(Box::new(workspace), Some(Box::new(archive))))
                 } else {
                     refused(ArchiveRefusal::NameTaken(Box::new(archive)))
