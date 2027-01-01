@@ -448,7 +448,7 @@ fn two_checkouts_that_declare_one_service_alike_share_it_and_its_backend() {
     assert_eq!(manifest.services.keys().collect::<Vec<_>>(), ["store"]);
     assert_eq!(manifest.processes["api-worker"].needs, ["store"]);
     assert_eq!(manifest.processes["web-worker"].needs, ["store"]);
-    assert_eq!(manifest.ledger_ports(), ["mxv-dynamodb"]);
+    assert_eq!(manifest.ledger_ports(), ["mxv-aws"]);
 }
 
 #[test]

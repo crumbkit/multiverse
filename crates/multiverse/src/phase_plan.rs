@@ -159,8 +159,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) caller: &'a CallerEnvironment,
     /// The command that starts mxv's own apps, such as the mxv program and
     /// `phase`, or `None` when it is unknown. `mxv-provision` adds
-    /// `provision` and the resources as one JSON argument, and
-    /// `mxv-services` adds `services` and its listeners. A manifest with
+    /// `provision` and the resources as one JSON argument. A manifest with
     /// services cannot run without it.
     pub(crate) own_command: Option<Vec<String>>,
     /// The names that the proxy serves for the workspace's routes, which

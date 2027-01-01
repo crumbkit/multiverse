@@ -2492,23 +2492,20 @@ SET s3_use_ssl = false;
 
 #### The backends
 
-mxv adds up to three apps to the workspace when its manifest declares
+mxv adds up to two apps to the workspace when its manifest declares AWS
 services, and starts them before any process that needs them.
 
 | App | What it runs |
 | --- | --- |
-| `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.9.1, which mxv embeds as dynoxide-rs 5.0.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
-| `mxv-aws` | A host process that runs the `floci-aws` on PATH, Floci 2.7.0, or without one the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms`, `ses` and `sts` services. It needs no Docker. It always serves all five, so a kind of the five added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
+| `mxv-aws` | A host process that runs the `floci-aws` on PATH, Floci 2.7.0, or without one the `rustack` on PATH, 0.12.2 or later, for the `dynamodb`, `s3`, `sqs`, `kms`, `ses` and `sts` services. It needs no Docker. It always serves all six, so a kind of the six added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
 | `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key, and on Floci each declared role. It runs once and exits. |
 
-A workspace runs one `mxv-services` and one `mxv-aws`, which every
-service of its kind shares. Each backend's host port is a port of the
-workspace's port ledger: `mxv-dynamodb` for the `dynamodb` services and
-`mxv-aws` for the rest, on 127.0.0.1 only. `mxv show` lists them in `ports`, and the
-backends keep them across runs. `mxv up` waits up to 180 seconds for each
-backend to answer, and up to 120 seconds for `mxv-provision`; a backend or
-provisioning that takes longer fails `up`. `mxv-services` is ready once it
-listens, and `mxv-aws` once `/_floci/health` answers on Floci or
+A workspace runs one `mxv-aws`, which every AWS service kind shares. Its
+host port is the port `mxv-aws` of the workspace's port ledger, on 127.0.0.1
+only. `mxv show` lists it in `ports`, and the backend keeps it across runs.
+`mxv up` waits up to 180 seconds for each backend to answer, and up to 120
+seconds for `mxv-provision`; a backend or provisioning that takes longer
+fails `up`. `mxv-aws` is ready once `/_floci/health` answers on Floci or
 `/_localstack/health` on Rustack, each well under a second.
 
 ##### Floci
@@ -2612,11 +2609,11 @@ stale `If-Match` replace a newer object. The plan records the program's
 path and version, so a new `rustack` restarts `mxv-aws` on the next `up`,
 which loses its data until `mxv-provision` creates the resources again.
 
-`cargo install rustack-cli` builds Rustack with all five services. One built
-with fewer features must have `s3`, `sqs`, `kms`, `ses` and `sts`, whichever
-kinds the manifest declares. Without one of them `mxv-aws` exits at once, `up`
-fails with `mxv::process::exited`, and the log of `mxv-aws` names the missing
-service.
+`cargo install rustack-cli` builds Rustack with all six services. One built
+with fewer features must have `dynamodb`, `s3`, `sqs`, `kms`, `ses` and `sts`,
+whichever kinds the manifest declares. Without one of them `mxv-aws` exits at
+once, `up` fails with `mxv::process::exited`, and the log of `mxv-aws` names
+the missing service.
 
 Rustack checks `If-Match` and `If-None-Match` on PutObject, but not on
 CompleteMultipartUpload. It keeps every resource in memory, and writes
@@ -2644,17 +2641,6 @@ that nothing created. Rustack accepts
 session tags but does not check their values, and it enforces no IAM policy,
 so a test against it does not show that a session is limited to what its tags
 or its role allow.
-
-Dynoxide checks that a DynamoDB request carries an `Authorization` header
-with a credential, signed headers and a signature, and an `X-Amz-Date` or
-`Date` header, as the AWS SDKs send them. It never checks the signature, so
-the `test` keys work. A hand-written request, such as one from curl, needs
-both headers.
-
-Dynoxide never deletes an item whose `ttl` attribute has passed. A table
-with a `ttl` keeps its expired items until `mxv-services` stops, and a
-query or scan returns them, so a program that relies on expiry checks the
-attribute itself.
 
 `mxv-provision` sends plain HTTP requests to `127.0.0.1` with no
 signature. It creates nothing for an `ses` service, and nothing for an `sts`
@@ -2720,7 +2706,7 @@ with every unit.
 with `permissions` runs under phase's sandbox, which lets it connect only
 to the apps in its `connect` list. mxv adds the backend of each service in
 `needs` to that list, so a sandboxed process reaches its services with no
-further grant. The manifest cannot name `mxv-services` or `mxv-aws` in
+further grant. The manifest cannot name `mxv-aws` in
 `connect` itself, because `connect` names units of the manifest.
 
 ### Local PostgreSQL

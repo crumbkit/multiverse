@@ -189,12 +189,9 @@ kind = "kms"
 keys = ["inbox-mail"]
 "#;
 
-fn spec(dynamodb: u16, aws: u16) -> Spec {
+fn spec(aws: u16) -> Spec {
     let manifest = Manifest::parse(MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
-    let ports = BTreeMap::from([
-        ("mxv-dynamodb".to_owned(), dynamodb),
-        ("mxv-aws".to_owned(), aws),
-    ]);
+    let ports = BTreeMap::from([("mxv-aws".to_owned(), aws)]);
     Spec::of(
         &manifest,
         &ports,
@@ -228,8 +225,8 @@ fn deadline() -> Instant {
 #[test]
 fn the_spec_holds_every_services_resources_and_the_backends_ports_and_reads_back_from_its_argument()
 {
-    let spec = spec(41_000, 41_001);
-    assert_eq!((spec.dynamodb, spec.aws), (Some(41_000), Some(41_001)));
+    let spec = spec(41_001);
+    assert_eq!(spec.aws, Some(41_001));
     assert_eq!(spec.tables.keys().collect::<Vec<_>>(), ["inbox"]);
     assert_eq!(spec.buckets.iter().collect::<Vec<_>>(), ["inbox-mail"]);
     assert_eq!(spec.queues["jobs"].visibility_timeout_seconds, Some(120));
@@ -247,7 +244,7 @@ fn the_argument_of_mxv_provision_holds_a_declared_role_on_floci_and_no_trace_of_
         Spec::of(&manifest, &ports, Path::new("/bin/psql"), programs, server).to_argument()
     };
     let role = "roles.orders-account = {}\n";
-    let without = r#"{"dynamodb":null,"aws":41001,"tables":{},"buckets":[],"queues":{},"keys":[],"postgres":null,"mysql":null}"#;
+    let without = r#"{"aws":41001,"tables":{},"buckets":[],"queues":{},"keys":[],"postgres":null,"mysql":null}"#;
     assert_eq!(argument(role, HostServer::Rustack), without);
     assert_eq!(argument("", HostServer::Rustack), without);
     assert_eq!(argument("", HostServer::Floci), without);
@@ -265,7 +262,7 @@ fn an_argument_that_is_not_a_spec_fails_as_a_bad_spec() {
 
 #[test]
 fn a_table_is_created_on_demand_with_its_keys_and_indexes() {
-    let spec = spec(1, 2);
+    let spec = spec(1);
     let body = create_table_body("inbox", &spec.tables["inbox"]);
     assert_eq!(
         body,
@@ -298,14 +295,9 @@ fn a_table_is_created_on_demand_with_its_keys_and_indexes() {
 fn provisioning_an_empty_backend_creates_each_resource_and_turns_on_the_tables_expiry() {
     let backend = FakeBackend::start(creates_everything);
     let mut lines = Vec::new();
-    provision(
-        &spec(backend.port, backend.port),
-        None,
-        deadline(),
-        &mut |line| {
-            lines.push(line.to_owned());
-        },
-    )
+    provision(&spec(backend.port), None, deadline(), &mut |line| {
+        lines.push(line.to_owned());
+    })
     .unwrap();
     assert_eq!(
         lines,
@@ -357,7 +349,7 @@ fn provisioning_an_empty_backend_creates_each_resource_and_turns_on_the_tables_e
 #[test]
 fn only_dynamodb_requests_carry_a_date_only_they_and_iams_are_authorized_and_none_is_signed() {
     let backend = FakeBackend::start(creates_everything);
-    let mut spec = spec(backend.port, backend.port);
+    let mut spec = spec(backend.port);
     spec.roles = role_spec(backend.port).roles;
     provision(&spec, None, deadline(), &mut |_| {}).unwrap();
     for request in backend.received() {
@@ -387,14 +379,9 @@ fn only_dynamodb_requests_carry_a_date_only_they_and_iams_are_authorized_and_non
 fn provisioning_a_backend_that_holds_every_resource_succeeds_and_creates_nothing() {
     let backend = FakeBackend::start(everything_exists);
     let mut lines = Vec::new();
-    provision(
-        &spec(backend.port, backend.port),
-        None,
-        deadline(),
-        &mut |line| {
-            lines.push(line.to_owned());
-        },
-    )
+    provision(&spec(backend.port), None, deadline(), &mut |line| {
+        lines.push(line.to_owned());
+    })
     .unwrap();
     assert_eq!(
         lines,
@@ -413,13 +400,7 @@ fn a_table_that_exists_with_another_key_schema_fails_and_says_to_run_down_then_u
         "DynamoDB_20120810.DescribeTable" => (200, described_inbox("N")),
         _ => everything_exists(request),
     });
-    let error = provision(
-        &spec(backend.port, backend.port),
-        None,
-        deadline(),
-        &mut |_| {},
-    )
-    .unwrap_err();
+    let error = provision(&spec(backend.port), None, deadline(), &mut |_| {}).unwrap_err();
     assert!(
         matches!(&error, ProvisionError::Changed { resource, .. } if resource == "table inbox"),
         "{error:?}"
@@ -441,13 +422,7 @@ fn a_table_whose_expiry_is_on_another_attribute_fails_and_says_to_run_down_then_
         _ => everything_exists(request),
     }
     });
-    let error = provision(
-        &spec(backend.port, backend.port),
-        None,
-        deadline(),
-        &mut |_| {},
-    )
-    .unwrap_err();
+    let error = provision(&spec(backend.port), None, deadline(), &mut |_| {}).unwrap_err();
     assert_eq!(
         error.to_string(),
         "the table inbox exists with expiry on \"gone\" other than the manifest declares, and mxv cannot change it in place; run `mxv down`, which drops the backends' in-memory data, and then `mxv up`"
@@ -463,13 +438,7 @@ fn a_backend_that_refuses_a_resource_fails_with_the_resource_and_the_backends_er
                 .to_string(),
         )
     });
-    let error = provision(
-        &spec(backend.port, backend.port),
-        None,
-        deadline(),
-        &mut |_| {},
-    )
-    .unwrap_err();
+    let error = provision(&spec(backend.port), None, deadline(), &mut |_| {}).unwrap_err();
     assert_eq!(
         error.to_string(),
         "the backend refused to create the table inbox with HTTP status 400: \"ValidationException\": \"bad key\""
@@ -481,7 +450,7 @@ fn a_backend_that_never_answers_fails_as_unreachable_at_the_deadline() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
-    let mut spec = spec(port, port);
+    let mut spec = spec(port);
     spec.buckets.clear();
     spec.queues.clear();
     spec.keys.clear();
@@ -504,7 +473,7 @@ fn a_backend_that_accepts_and_never_answers_fails_soon_after_the_deadline() {
     // or writes, so each request waits for an answer that never comes.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let mut spec = spec(port, port);
+    let mut spec = spec(port);
     spec.buckets.clear();
     spec.queues.clear();
     spec.keys.clear();
@@ -524,8 +493,8 @@ fn a_backend_that_accepts_and_never_answers_fails_soon_after_the_deadline() {
 
 #[test]
 fn a_resource_whose_backend_has_no_port_fails_without_a_request() {
-    let mut spec = spec(1, 2);
-    spec.dynamodb = None;
+    let mut spec = spec(1);
+    spec.aws = None;
     let error = provision(&spec, None, deadline(), &mut |_| {}).unwrap_err();
     assert!(matches!(error, ProvisionError::NoBackend { .. }));
 }

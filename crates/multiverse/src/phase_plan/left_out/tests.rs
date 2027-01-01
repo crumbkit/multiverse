@@ -91,7 +91,7 @@ fn a_refused_backend_that_is_needed_is_the_refusal() {
 
 #[test]
 fn a_refused_backend_that_is_not_needed_is_left_out_with_its_reason() {
-    let left = left(without_redis(), &[Backend::Services, Backend::Postgres]).unwrap();
+    let left = left(without_redis(), &[Backend::Rustack, Backend::Postgres]).unwrap();
     let [left] = left.as_slice() else {
         panic!("{left:?}");
     };
@@ -129,7 +129,7 @@ fn a_cluster_of_another_major_version_is_left_out() {
         ..Native::default()
     };
 
-    let backends: Vec<Backend> = left(native(), &[Backend::Services])
+    let backends: Vec<Backend> = left(native(), &[Backend::Rustack])
         .unwrap()
         .iter()
         .map(|left| left.backend)
@@ -145,7 +145,7 @@ fn a_cluster_of_another_major_version_is_left_out() {
 /// Returns the plan of the services alone on the host `native`.
 fn services_of(native: Native) -> Built {
     with_inputs(native, true, |inputs| {
-        build_services(inputs, &[Backend::Services].into())
+        build_services(inputs, &[Backend::Rustack].into())
     })
     .unwrap()
     .0
@@ -181,9 +181,9 @@ fn the_provisioning_waits_for_the_other_backends_and_names_no_resource_of_the_on
         .iter()
         .map(|app| app.name.as_str())
         .collect();
-    assert_eq!(names, ["mxv-services", "mxv-redis", "mxv-provision"]);
+    assert_eq!(names, ["mxv-aws", "mxv-redis", "mxv-provision"]);
     let (waits_for, resources) = provisioning(&built);
-    assert_eq!(waits_for, ["mxv-services", "mxv-redis"]);
+    assert_eq!(waits_for, ["mxv-aws", "mxv-redis"]);
     assert_eq!(resources["postgres"], serde_json::Value::Null);
     assert!(resources["tables"]["inbox"].is_object(), "{resources}");
     let whole = services_of(Native::default());

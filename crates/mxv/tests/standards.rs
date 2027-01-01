@@ -345,11 +345,6 @@ fn each_process_that_phase_starts_has_a_limit_or_says_why_it_has_none() {
 }
 
 #[test]
-fn mxv_services_starts_no_process_without_a_limit_or_a_reason() {
-    check_process_starts_of("services");
-}
-
-#[test]
 fn every_index_names_the_same_crumbkit_standards_commit() {
     let standards = table("standards.toml");
     assert_eq!(string(&standards, "set"), "crumbkit/standards");

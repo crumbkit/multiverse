@@ -167,7 +167,7 @@ const FLOCI_2_7_0_SERVICES: &[&str] = &[
 /// The services that mxv turns on when it runs Floci: S3, SQS, KMS and SES,
 /// IAM, whose setting also turns on STS, and Route 53, where a program puts
 /// a domain's DKIM records.
-const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "iam", "route53"];
+const FLOCI_SERVED: &[&str] = &["dynamodb", "s3", "sqs", "kms", "ses", "iam", "route53"];
 
 /// Returns what a plan of [`OBJECTS`] needs of `host` when the plan found
 /// a pinned Floci at `bin/floci-aws`, which no fake file can stand in for,
@@ -205,7 +205,7 @@ fn mxv_aws_runs_a_pinned_floci_on_its_port_with_mxvs_variables_and_its_state_in_
     assert_eq!(input(&built, "mxv-aws", "version"), "2.7.0");
     assert_eq!(
         input(&built, "mxv-aws", "services"),
-        "s3,sqs,kms,ses,iam,route53"
+        "dynamodb,s3,sqs,kms,ses,iam,route53"
     );
     let aws = host.path("data/aws");
     let expected = [
@@ -498,7 +498,7 @@ fn a_docker_host_of_the_users_shell_does_not_reach_floci() {
 
 /// The plan of `mxv-aws` on Rustack, as mxv wrote it before Floci ran in the
 /// sandbox, with `{program}` in place of the path of `rustack`.
-const RUSTACK_PLAN: &str = r#"{"name":"mxv-aws","runner":"host","source":{"checkout":{"dir":"/work/triage/app","build":null}},"ports":{"mxv-aws":41006},"processes":[{"name":"main","kind":"long-running","run":["{program}"],"depends":[],"cwd":null,"env":["GATEWAY_LISTEN","SERVICES"],"inputs":{"services":"s3,sqs,kms,ses,sts","version":"0.12.2"},"port":"mxv-aws","publish":{},"volumes":{},"ready":{"check":{"http":{"path":"/_localstack/health"}},"period_ms":10000,"timeout_ms":1000,"success_threshold":1,"failure_threshold":3},"ready_timeout_ms":180000,"restart":{"policy":"no"},"stop":{"signal":"TERM","grace_ms":5000}}],"depends":[],"permissions":null,"overrides":[],"container":{"mounts":[],"caches":{},"user":null}}"#;
+const RUSTACK_PLAN: &str = r#"{"name":"mxv-aws","runner":"host","source":{"checkout":{"dir":"/work/triage/app","build":null}},"ports":{"mxv-aws":41006},"processes":[{"name":"main","kind":"long-running","run":["{program}"],"depends":[],"cwd":null,"env":["GATEWAY_LISTEN","SERVICES"],"inputs":{"services":"dynamodb,s3,sqs,kms,ses,sts","version":"0.12.2"},"port":"mxv-aws","publish":{},"volumes":{},"ready":{"check":{"http":{"path":"/_localstack/health"}},"period_ms":10000,"timeout_ms":1000,"success_threshold":1,"failure_threshold":3},"ready_timeout_ms":180000,"restart":{"policy":"no"},"stop":{"signal":"TERM","grace_ms":5000}}],"depends":[],"permissions":null,"overrides":[],"container":{"mounts":[],"caches":{},"user":null}}"#;
 
 #[test]
 fn the_plan_of_rustack_stays_byte_for_byte_as_it_was_and_runs_outside_the_sandbox() {

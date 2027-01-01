@@ -6,12 +6,11 @@
 //! the [`Spec`] as one JSON argument, once the backends are ready. It
 //! sends plain HTTP/1.0 requests to `127.0.0.1`: the JSON protocols of
 //! DynamoDB, SQS and KMS, `PUT /<bucket>` for S3, and a form for IAM. The
-//! backends do not check signatures, so no request is signed. Dynoxide
-//! refuses a DynamoDB request without an `Authorization` header and a date,
-//! so its requests carry a fixed `X-Amz-Date` and an `Authorization` header
-//! that names the placeholder access key `test` and no real signature. An
-//! IAM request carries such an `Authorization` header too, which tells
-//! Floci that the request is for IAM.
+//! backends do not check signatures, so no request is signed. DynamoDB
+//! requests carry a fixed `X-Amz-Date` and an `Authorization` header that
+//! names the placeholder access key `test` and no real signature, and an IAM
+//! request carries such an `Authorization` header too, which tells Floci that
+//! the request is for IAM.
 //!
 //! A resource that exists already counts as created, so a second run
 //! changes nothing. A queue that exists with another visibility timeout
@@ -53,11 +52,8 @@ use role::create_role;
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct Spec {
-    /// The host port of the dynamodb services, which `mxv-services`
-    /// serves, or `None` when no service needs it.
-    pub dynamodb: Option<u16>,
-    /// The host port of `mxv-aws`, which serves the s3, sqs, kms, ses and
-    /// sts services, or `None` when no service needs it.
+    /// The host port of `mxv-aws`, which serves the dynamodb, s3, sqs, kms,
+    /// ses and sts services, or `None` when no service needs it.
     pub aws: Option<u16>,
     /// The tables, by name.
     #[serde(default)]
@@ -104,8 +100,8 @@ impl Spec {
         for service in manifest.services.values() {
             let port = ports.get(service.kind.port()).copied();
             match service.kind {
-                ServiceKind::Dynamodb => spec.dynamodb = port,
-                ServiceKind::S3
+                ServiceKind::Dynamodb
+                | ServiceKind::S3
                 | ServiceKind::Sqs
                 | ServiceKind::Kms
                 | ServiceKind::Ses
@@ -291,7 +287,7 @@ pub fn provision(
     };
     for (name, table) in &spec.tables {
         let resource = format!("table {name}");
-        let port = backend(spec.dynamodb, &resource)?;
+        let port = backend(spec.aws, &resource)?;
         log(&create_table(port, name, table, &resource, deadline)?);
     }
     for name in &spec.buckets {

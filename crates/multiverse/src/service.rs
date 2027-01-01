@@ -27,9 +27,7 @@
 //! needs = ["store", "mail", "mail-queue", "keys", "outbound"]
 //! ```
 //!
-//! Every dynamodb service of a workspace shares one in-memory DynamoDB,
-//! which Dynoxide serves in the host app [`SERVICES_APP`], the backend
-//! [`Backend::Services`]. Every s3, sqs, kms, ses and sts service shares
+//! Every dynamodb, s3, sqs, kms, ses and sts service of a workspace shares
 //! the host app `mxv-aws`, the backend [`Backend::Rustack`], which runs the
 //! host's Floci, or its Rustack without one, on one port and needs no
 //! container. Each kind listens on
@@ -87,14 +85,6 @@ pub const RESERVED_PREFIX: &str = "mxv-";
 /// The name of the host app that creates the declared tables, buckets, queues
 /// and keys, and on Floci the declared roles.
 pub const PROVISION_APP: &str = "mxv-provision";
-
-/// The name of the host app that serves the dynamodb services in memory,
-/// which runs mxv itself as `mxv phase services`.
-pub const SERVICES_APP: &str = "mxv-services";
-
-/// The line that [`SERVICES_APP`] writes to its log once it listens on
-/// every port, which its readiness check waits for.
-pub const SERVICES_READY: &str = "mxv-services ready";
 
 /// The region that every process that needs a service receives.
 pub const REGION: &str = "us-east-1";

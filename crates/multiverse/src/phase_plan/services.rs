@@ -1,30 +1,28 @@
-//! The apps that a manifest's services add to its plan: the host app
-//! [`SERVICES_APP`], which serves the dynamodb services, the host apps
-//! `mxv-aws`, which serves the s3, sqs, kms, ses and sts services, and
-//! `mxv-postgres`, `mxv-redis` and `mxv-smtp`, of the `native` module, and
-//! the host oneshot
-//! [`PROVISION_APP`], which creates the services' resources once the
-//! backends are ready.
+//! The apps that a manifest's services add to its plan: the host apps
+//! `mxv-aws`, which serves the dynamodb, s3, sqs, kms, ses and sts services,
+//! and `mxv-postgres`, `mxv-redis`, `mxv-smtp` and `mxv-mysql`, of the
+//! `native` module, and the host oneshot [`PROVISION_APP`], which creates
+//! the services' resources once the backends are ready.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use phase::{AppName, AppPlan, Probe, ProbeCheck, ProcessKind, ProcessPlan, RunnerKind, Source};
+use phase::{AppName, AppPlan, ProcessKind, ProcessPlan, RunnerKind, Source};
 
 #[cfg(test)]
 mod tests;
 
 use super::left_out::{LeftOut, left_out, narrowed};
-use super::{Inputs, Unrunnable, UnrunnableKind, app_name, app_ports, main_process, port_name};
+use super::{Inputs, Unrunnable, UnrunnableKind, app_name, main_process};
 use crate::manifest::{Manifest, Process};
 use crate::provision::Spec;
 use crate::redacted::Redacted;
 use crate::service::native::postgres::SECRET_VARIABLE;
-use crate::service::{Backend, PROVISION_APP, SERVICES_APP, SERVICES_READY, ServiceKind};
+use crate::service::{Backend, PROVISION_APP, ServiceKind};
 
 /// How long `up` waits for a backend to become ready. PostgreSQL's first
-/// `initdb` takes the longest, a few seconds; `mxv-services` and Rustack
-/// are ready in well under a second.
+/// `initdb` takes the longest, a few seconds; Rustack is ready in well
+/// under a second.
 pub(crate) const BACKEND_READY_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// How long `up` waits for the provisioning to complete. It retries each
@@ -34,10 +32,6 @@ pub(crate) const PROVISION_TIMEOUT: Duration = Duration::from_secs(120);
 /// The word that follows the own command on the command line of
 /// [`PROVISION_APP`].
 const PROVISION_WORD: &str = "provision";
-
-/// The word that follows the own command on the command line of
-/// [`SERVICES_APP`].
-const SERVICES_WORD: &str = "services";
 
 /// An app and the values of its variables.
 pub(super) type Planned = (AppPlan, Vec<(String, Redacted)>);
@@ -71,7 +65,6 @@ pub(super) fn service_apps(inputs: &Inputs<'_>) -> Result<Vec<Planned>, Unrunnab
 /// as when its program is not on `PATH`, and as [`service_apps`] does.
 pub(super) fn backend_app(inputs: &Inputs<'_>, backend: Backend) -> Result<Planned, Unrunnable> {
     match backend {
-        Backend::Services => services_app(inputs),
         Backend::Rustack => super::native::aws_app(inputs),
         Backend::Postgres => super::native::postgres_app(inputs),
         Backend::Redis => super::native::redis_app(inputs),
@@ -214,55 +207,6 @@ pub(super) fn own_command(
     command.push(word.to_owned());
     command.extend(arguments);
     Ok(command)
-}
-
-/// Returns the host app [`SERVICES_APP`], which runs mxv as
-/// `mxv phase services` with one `<kind>=<port>` argument for each kind it
-/// serves, and listens on each kind's port of the workspace's ledger. It
-/// is ready once it writes [`SERVICES_READY`], after every listener is
-/// bound, and it receives no variable.
-fn services_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let kinds: BTreeSet<ServiceKind> = inputs
-        .manifest
-        .services
-        .values()
-        .map(|service| service.kind)
-        .filter(|kind| kind.backend() == Backend::Services)
-        .collect();
-    let mut arguments = Vec::new();
-    for kind in &kinds {
-        let port = inputs
-            .ports
-            .get(kind.port())
-            .copied()
-            .ok_or_else(|| Unrunnable {
-                kind: UnrunnableKind::Plan,
-                unit: Some(SERVICES_APP.to_owned()),
-                message: format!(
-                    "the workspace holds no host port for the port `{}` of `{SERVICES_APP}`",
-                    kind.port()
-                ),
-            })?;
-        arguments.push(format!("{kind}={port}"));
-    }
-    let run = own_command(inputs, SERVICES_APP, SERVICES_WORD, arguments)?;
-    let mut plan = AppPlan::new(
-        app_name(SERVICES_APP)?,
-        RunnerKind::Host,
-        Source::checkout(inputs.checkout.to_path_buf(), None),
-    );
-    plan.ports = app_ports(inputs, SERVICES_APP, kinds.iter().map(|kind| kind.port()))?;
-    let mut main = ProcessPlan::new(main_process()?, run);
-    // phase checks before the start that nothing else holds the port.
-    main.port = kinds
-        .first()
-        .map(|kind| port_name(SERVICES_APP, kind.port()))
-        .transpose()?;
-    main.ready = Some(Probe::new(ProbeCheck::log(format!("^{SERVICES_READY}$"))));
-    main.ready_timeout = BACKEND_READY_TIMEOUT;
-    main.stop.grace = inputs.grace;
-    plan.processes = vec![main];
-    Ok((plan, Vec::new()))
 }
 
 /// Returns what the provisioning creates for the services of

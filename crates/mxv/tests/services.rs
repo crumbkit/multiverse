@@ -1,7 +1,6 @@
 //! End-to-end tests of a manifest's local AWS services: `up` starts
-//! `mxv-services`, which serves DynamoDB in memory on the host, and
 //! `mxv-aws`, which runs the host's `floci-aws`, or its `rustack` without one,
-//! for S3, SQS, KMS, SES and STS on one port, provisions the declared
+//! for DynamoDB, S3, SQS, KMS, SES and STS on one port, provisions the declared
 //! resources, and gives a process that needs the services the AWS SDKs'
 //! variables. No test needs Docker. A test that holds for either server
 //! uses Floci when the test runner's PATH holds it, and a test of Rustack's
@@ -129,14 +128,12 @@ fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxv
         .iter()
         .map(|row| row["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["mxv-services", "mxv-aws", "mxv-provision", "check"]);
-    assert_eq!(row(&document, "mxv-services")["kind"], "process");
+    assert_eq!(names, ["mxv-aws", "mxv-provision", "check"]);
     assert_eq!(row(&document, "mxv-aws")["kind"], "process");
     assert_eq!(row(&document, "mxv-provision")["state"], "exited");
     assert_eq!(row(&document, "mxv-provision")["code"], 0);
     assert_eq!(row(&document, "check")["state"], "running");
 
-    let dynamodb = setup.port("mxv-dynamodb");
     let aws = setup.port("mxv-aws");
     let environment = saved_environment(&setup);
     let aws_variables: Vec<(&str, &str)> = environment
@@ -144,7 +141,6 @@ fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxv
         .filter(|(variable, _)| variable.starts_with("AWS_"))
         .map(|(variable, value)| (variable.as_str(), value.as_str()))
         .collect();
-    let dynamodb_endpoint = format!("http://127.0.0.1:{dynamodb}");
     let aws_endpoint = format!("http://127.0.0.1:{aws}");
     assert_eq!(
         aws_variables,
@@ -153,7 +149,7 @@ fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxv
             ("AWS_CONFIG_FILE", "/dev/null"),
             ("AWS_EC2_METADATA_DISABLED", "true"),
             ("AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
-            ("AWS_ENDPOINT_URL_DYNAMODB", dynamodb_endpoint.as_str()),
+            ("AWS_ENDPOINT_URL_DYNAMODB", aws_endpoint.as_str()),
             ("AWS_ENDPOINT_URL_KMS", aws_endpoint.as_str()),
             ("AWS_ENDPOINT_URL_S3", aws_endpoint.as_str()),
             ("AWS_ENDPOINT_URL_SQS", aws_endpoint.as_str()),
@@ -169,7 +165,7 @@ fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxv
             .map(|(_, value)| value.clone())
     };
     assert_eq!(value("STORE_TABLE").as_deref(), Some("mxv-test-items"));
-    assert_eq!(value("STORE_PORT"), Some(dynamodb.to_string()));
+    assert_eq!(value("STORE_PORT"), Some(aws.to_string()));
     assert_eq!(value("FILES_BUCKET").as_deref(), Some("mxv-test-files"));
     assert_eq!(value("FILES_HOST"), Some(format!("127.0.0.1:{aws}")));
     assert_eq!(
@@ -325,7 +321,7 @@ fn adding_dynamodb_beside_s3_keeps_s3_objects() {
         "{FILES}\n[service.store]\nkind = \"dynamodb\"\ntables.mxv-test-beside = {{ hash = \"pk:S\" }}\n"
     ));
     let document = setup.up();
-    assert_eq!(row(&document, "mxv-services")["state"], "running");
+    assert_eq!(row(&document, "mxv-aws")["state"], "running");
     assert_eq!(curl(&[&object]), ("200".to_owned(), "kept".to_owned()));
 }
 
@@ -695,13 +691,18 @@ fn an_object_over_512_kib_lives_in_tmpdir_until_down_deletes_it() {
 
 #[test]
 fn a_table_whose_keys_change_fails_up_with_the_provisioning_log_until_down_resets_it() {
+    let Some(server) = aws_directory(
+        "a_table_whose_keys_change_fails_up_with_the_provisioning_log_until_down_resets_it",
+    ) else {
+        return;
+    };
     let name = "mxvtest-services-changed";
     let table = |hash: &str| {
         format!(
             "[service.store]\nkind = \"dynamodb\"\ntables.mxv-test-changed = {{ hash = \"{hash}\" }}\n"
         )
     };
-    let setup = Setup::new(name, &table("pk:S"), None);
+    let setup = Setup::new(name, &table("pk:S"), Some(&server));
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");
 
@@ -766,9 +767,12 @@ ready = {{ log = "^checked$", timeout_seconds = 60 }}
 }
 
 #[test]
-fn up_serves_dynamodb_from_the_host_app_mxv_services_and_down_stops_it() {
+fn up_serves_dynamodb_from_mxv_aws_and_down_stops_it() {
+    let Some(server) = aws_directory("up_serves_dynamodb_from_mxv_aws_and_down_stops_it") else {
+        return;
+    };
     let name = "mxvtest-services-native";
-    let setup = Setup::new(name, &dynamodb_only(), None);
+    let setup = Setup::new(name, &dynamodb_only(), Some(&server));
 
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");
@@ -778,20 +782,13 @@ fn up_serves_dynamodb_from_the_host_app_mxv_services_and_down_stops_it() {
         .iter()
         .map(|row| row["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["mxv-services", "mxv-provision", "check"]);
-    assert_eq!(row(&document, "mxv-services")["kind"], "process");
-    assert_eq!(row(&document, "mxv-services")["state"], "running");
+    assert_eq!(names, ["mxv-aws", "mxv-provision", "check"]);
+    assert_eq!(row(&document, "mxv-aws")["kind"], "process");
+    assert_eq!(row(&document, "mxv-aws")["state"], "running");
     assert_eq!(row(&document, "mxv-provision")["code"], 0);
     assert_eq!(row(&document, "check")["state"], "running");
 
-    let port = setup.port("mxv-dynamodb");
-    let served = setup.log("mxv-services");
-    assert!(
-        served.contains(&format!(
-            "mxv-services: dynamodb listens on http://127.0.0.1:{port}"
-        )) && served.contains("mxv-services ready"),
-        "{served}"
-    );
+    let port = setup.port("mxv-aws");
     let environment = saved_environment(&setup);
     let value = |variable: &str| {
         environment
@@ -814,7 +811,7 @@ fn up_serves_dynamodb_from_the_host_app_mxv_services_and_down_stops_it() {
     let (exit, document) = setup.json(&["down", "-w", name]);
     assert_eq!(exit, 0, "{document}");
     let (_, status) = setup.json(&["status", "-w", name]);
-    assert_eq!(row(&status, "mxv-services")["state"], "stopped", "{status}");
+    assert_eq!(row(&status, "mxv-aws")["state"], "stopped", "{status}");
     assert!(
         std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
         "port {port} still answers after down"
