@@ -1707,8 +1707,8 @@ permissions name, and everything beside the folder stays protected. A symbolic
 link in the folder's place makes no exception for its target. With
 `graalvm_signals`, the macOS profile also allows the named semaphores
 `/cSunMiscSignal-<digits>`, which a GraalVM native program opens for its signal
-handlers. mxv plans its local AWS server on Floci in this way, and asks
-`phase::sandbox_unavailable` before it does.
+handlers. A host program can ask `phase::sandbox_unavailable` before planning
+such an app.
 
 The run record entry of each host process records how phase launched it:
 `seatbelt` with what it leaves open, or `unsandboxed` with the reason. On
