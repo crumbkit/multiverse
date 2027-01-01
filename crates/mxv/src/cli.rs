@@ -3,7 +3,7 @@
 
 use clap::{Parser, Subcommand};
 use crumbkit::commands::CommandsList;
-use crumbkit::completion::{CompletionCheck, CompletionInstall, CompletionPrint};
+use crumbkit::completion::CompletionPrint;
 use crumbkit::schemas::{SchemasList, SchemasShow};
 use crumbkit::{NoInput, Tool, ViewFlags};
 
@@ -18,7 +18,6 @@ use crate::repair::RepairArgs;
 mod args;
 mod help;
 mod repos;
-mod usage;
 
 pub(crate) use self::args::{
     AddArgs, CdArgs, CleanArgs, ExecArgs, ListArgs, LogsArgs, NewArgs, PortsResetArgs,
@@ -26,7 +25,6 @@ pub(crate) use self::args::{
 };
 use self::help::HELP;
 pub(crate) use self::repos::{RepoArg, StartArg};
-pub(crate) use self::usage::{FiguresCommand, RunsCommand, SelfCommand};
 
 /// Create, archive and restore task workspaces that span several git
 /// repositories.
@@ -215,13 +213,6 @@ pub(crate) enum Verb {
         #[command(subcommand)]
         command: SchemasCommand,
     },
-    /// Review mxv's own use.
-    #[command(name = "self")]
-    SelfCommand {
-        /// What to review.
-        #[command(subcommand)]
-        command: SelfCommand,
-    },
     /// Give agents mxv's skills.
     Skills {
         /// What to do with the skills.
@@ -268,10 +259,6 @@ crumbkit_skills::skills_command!(
 /// The commands for mxv's shell completion.
 #[derive(Debug, Subcommand)]
 pub(crate) enum CompletionCommand {
-    /// Install mxv's completion where the shell loads it.
-    Install(CompletionInstall),
-    /// Check that mxv's installed completion file matches this mxv.
-    Check(CompletionCheck),
     /// Print mxv's completion registration script for a shell.
     Print(CompletionPrint),
 }

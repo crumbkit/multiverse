@@ -88,7 +88,7 @@ pub(crate) fn up(
         Ok(Built::Passed(passed)) => passed,
         Ok(Built::Refused { statuses, withheld }) => {
             let refused = (statuses, withheld);
-            let rows = Rows::refused(&["up"], &context, refused, args.on.processes.is_empty());
+            let rows = Rows::refused(&context, refused, args.on.processes.is_empty());
             return Ok(Ok(rows.ended(environment, &context, served)));
         }
         Err(interrupted) => return Ok(Err(interrupted)),
@@ -151,7 +151,7 @@ pub(super) fn start(
         UpOutcome::Up(mut statuses) => {
             by.keep_own_of(&mut statuses);
             context.forget_reclaim(named)?;
-            Ok(Rows::new(by.command(), statuses, Vec::new()))
+            Ok(Rows::new(statuses, Vec::new()))
         }
         UpOutcome::Withheld {
             mut statuses,
@@ -167,7 +167,7 @@ pub(super) fn start(
             if !ran.is_empty() {
                 context.forget_reclaim(&ran)?;
             }
-            Ok(Rows::new(by.command(), statuses, withheld))
+            Ok(Rows::new(statuses, withheld))
         }
         UpOutcome::Left {
             unstoppable,
@@ -303,7 +303,7 @@ pub(crate) fn restart(
         Ok(Built::Passed(passed)) => passed,
         Ok(Built::Refused { statuses, withheld }) => {
             let refused = (statuses, withheld);
-            let rows = Rows::refused(&["restart"], &context, refused, false);
+            let rows = Rows::refused(&context, refused, false);
             return Ok(Ok(rows.ended(environment, &context, served)));
         }
         Err(interrupted) => return Ok(Err(interrupted)),

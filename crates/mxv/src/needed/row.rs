@@ -44,7 +44,7 @@ pub(super) fn batch(walk: &Walk, adds: Adds, given: &Given) -> Batch<NeededRow, 
                 .map_or_else(|| stopped.provider.clone(), key),
         );
     }
-    let mut batch = Batch::new(&["add"], "needed", &keys);
+    let mut batch = Batch::new(&keys);
     for row in &walk.rows {
         let warnings = row
             .folder

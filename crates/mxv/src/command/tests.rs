@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
-use super::testing::VALUES;
+use super::testing::{VALUES, check_shell_words};
 use super::{git_in, line, pasted};
 
 #[test]
@@ -11,7 +11,7 @@ fn a_line_quotes_each_word_so_every_shell_reads_it_back_as_one_word() {
         let path = PathBuf::from(format!("/w/{value}"));
         let printed = line("git", &[&"-C", &path, &"stash", &value]).unwrap();
 
-        crumbkit_test::check_shell_words(&[(
+        check_shell_words(&[(
             &printed,
             &["git", "-C", &format!("/w/{value}"), "stash", value],
         )]);
@@ -73,6 +73,6 @@ fn a_directory_that_no_line_prints_stands_in_quotation_marks_with_its_escapes() 
 fn a_punctuated_value_is_one_word_of_a_line() {
     for value in ["a;echo two", "a\\';echo two;#"] {
         let printed = line("git", &[&"log", &value]).unwrap();
-        crumbkit_test::check_shell_words(&[(&printed, &["git", "log", value])]);
+        check_shell_words(&[(&printed, &["git", "log", value])]);
     }
 }

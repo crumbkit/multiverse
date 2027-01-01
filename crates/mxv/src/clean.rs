@@ -186,7 +186,7 @@ pub(crate) fn clean(
         },
         served,
     )?;
-    let mut batch = Batch::new(&["clean"], "names", &cleaned.keys);
+    let mut batch = Batch::new(&cleaned.keys);
     for result in cleaned.results {
         batch.push(caller.told(result));
     }

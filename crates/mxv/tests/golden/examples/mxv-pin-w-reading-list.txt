@@ -1,1 +1,0 @@
-The workspace reading-list is pinned, so mxv reclaim never stops it.

@@ -20,22 +20,19 @@ const ALSO_READ: &[&str] = &[
     // The caller's environment that `main` snapshots: the proxy searches it
     // for `caddy`, and phase passes it on.
     "PATH",
-    // crumbkit's colour and output budget, from `crumbkit::parse`.
+    // crumbkit's colour variables, from `crumbkit::parse`.
     "TERM",
     "NO_COLOR",
     "CLICOLOR",
     "CLICOLOR_FORCE",
-    "MXV_OUTPUT_BUDGET",
     // crumbkit-usage, from `crumbkit_usage::start`.
     "MXV_PROGRAM",
     "MXV_USAGE_LOG",
     "TRACEPARENT",
     "TRACESTATE",
-    // crumbkit's `complete` and `mxv completion`.
+    // crumbkit's `complete` and `mxv completion print`.
     "COMPLETE",
     "SHELL",
-    "FPATH",
-    "BASH_COMPLETION_USER_DIR",
     // crumbkit-skills, from `mxv skills`.
     "CODEX_HOME",
     // `Environment::read` in a debug build, which only the tests set, so

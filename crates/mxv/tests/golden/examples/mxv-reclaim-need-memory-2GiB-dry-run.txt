@@ -1,3 +1,0 @@
-NAME          STATE  FREED  CONTAINERS  REASON
-reading-list  kept   0 B    0 B         none of its units runs
-wish-list     kept   0 B    0 B         none of its units runs

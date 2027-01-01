@@ -1,6 +1,7 @@
 //! The verb `logs`, which prints the log of one unit of a workspace, also
 //! while the workspace's manifest does not load.
 
+use std::io::{self, Write as _};
 use std::ops::ControlFlow;
 use std::process::ExitCode;
 
@@ -17,23 +18,19 @@ use crate::rows::LogLine;
 use crate::run_failures::RunFailure;
 use crate::signals::{Cancelling, Kind};
 
+/// Maximum bytes of existing log lines printed at startup (half with `--follow`).
+const LOG_BUDGET: usize = 1 << 20;
+
 /// Prints the last lines of the log of the process that `args` names, and
 /// with `--follow` each later line until the reader stops. When the manifest
 /// does not load, it finds the process in phase's run record and warns, or
 /// fails with the manifest's error when the record does not hold it.
-///
-/// crumbkit ends a stream that passes the run's output budget with a failure.
-/// The last lines keep within it, and within half of it with `--follow`,
-/// which leaves the other half to the later lines.
 pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> ExitCode {
-    let document = output.is_json().then(document_bytes);
-    let mut streaming = match crumbkit::stream(output, LOGS) {
-        Ok(streaming) => streaming,
-        Err(code) => return code,
-    };
+    let json = output.is_json();
+    let document = json.then(document_bytes);
     let context = match context(environment, args.workspace.as_ref(), &[]) {
         Ok(context) => context,
-        Err(error) => return streaming.end(Err(error)),
+        Err(error) => return crumbkit::finish(output, LOGS, Err(error)),
     };
     // A person who follows a log is using the workspace, so mxv touches it
     // while it follows.
@@ -58,13 +55,14 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
             printable(&error.to_string())
         )]);
     }
-    let room = streaming.budget() / if args.follow { 2 } else { 1 };
-    let mut pass = |line: String| {
-        if streaming.item(&LogLine::new(line)).is_break() {
-            ControlFlow::Break(())
-        } else {
+    let room = LOG_BUDGET / if args.follow { 2 } else { 1 };
+    let mut written: u64 = 0;
+    let mut pass = |line: String| match write_stdout_line(&LogLine::new(line), json) {
+        Ok(bytes) => {
+            written = written.saturating_add(bytes);
             ControlFlow::Continue(())
         }
+        Err(_) => ControlFlow::Break(()),
     };
     // phase gives each note at most once for a read, and says in it why
     // the log passed no lines, or fewer than asked for.
@@ -97,17 +95,61 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
     // printed.
     reading.end();
     match found {
-        Ok(true) => streaming.end(Ok::<(), crumbkit::Error>(())),
+        Ok(true) => crumbkit::events::ended(0, Some(written)),
         // The manifest that does not load may declare the unit, so its
         // error is the one to fix.
-        Ok(false) => streaming.end(Err(crumbkit::Error::from(manifest_error.unwrap_or_else(
-            || RunFailure::UnknownProcess {
-                workspace: context.workspace.name.to_string(),
-                process: args.process.clone(),
-            },
-        )))),
-        Err(error) => streaming.end(Err(MxvFailure::from(error))),
+        Ok(false) => crumbkit::finish(
+            output,
+            LOGS,
+            Err(crumbkit::Error::from(manifest_error.unwrap_or_else(|| {
+                RunFailure::UnknownProcess {
+                    workspace: context.workspace.name.to_string(),
+                    process: args.process.clone(),
+                }
+            }))),
+        ),
+        Err(error) => crumbkit::finish(output, LOGS, Err(MxvFailure::from(error))),
     }
+}
+
+/// Formats one log line as plain escaped text or a single-line JSON document.
+fn format_line(item: &LogLine, json: bool) -> String {
+    if json {
+        use std::fmt::Write as _;
+        let mut out = format!("{{\"schema\":\"{LOGS}\",\"data\":{{\"line\":\"");
+        for ch in item.line().chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\x08' => out.push_str("\\b"),
+                '\x0c' => out.push_str("\\f"),
+                c if (c as u32) < 0x20 => {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                }
+                c => out.push(c),
+            }
+        }
+        out.push_str("\"}}\n");
+        out
+    } else {
+        format!("{}\n", crumbkit::escaped(item.line()))
+    }
+}
+
+/// Writes one log line directly to standard output and flushes it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "mxv logs streams lines directly to stdout as they arrive"
+)]
+fn write_stdout_line(item: &LogLine, json: bool) -> io::Result<u64> {
+    let line = format_line(item, json);
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(line.as_bytes())?;
+    stdout.flush()?;
+    Ok(u64::try_from(line.len()).unwrap_or(u64::MAX))
 }
 
 /// Returns how many bytes a line's JSON document takes besides what stands

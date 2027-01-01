@@ -152,7 +152,7 @@ fn memory(
     }
     let chosen = chosen(&entries, need);
     let planned = output.is_dry_run();
-    let mut batch = Batch::new(&["reclaim"], "names", &keys);
+    let mut batch = Batch::new(&keys);
     let mut summary = ReclaimSummary {
         need: Need::Memory(need),
         count: 0,
@@ -262,7 +262,7 @@ fn disk(
         served,
     )?;
     let planned = output.is_dry_run();
-    let mut batch = Batch::new(&["reclaim"], "names", &cleaned.keys);
+    let mut batch = Batch::new(&cleaned.keys);
     let mut count = 0;
     for result in cleaned.results {
         let row = caller.told(result).map(|row| {

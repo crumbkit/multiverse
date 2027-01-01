@@ -184,8 +184,8 @@ fn values_planted_in_every_argument_and_the_environment_never_reach_the_log() {
     let runs = planted_runs();
     assert!(
         runs.iter()
-            .any(|line| line.first().is_some_and(|word| word == "self")
-                && line.iter().any(|word| word == "--log=PLANTED")),
+            .any(|line| line.first().is_some_and(|word| word == "completion")
+                && line.iter().any(|word| word == "--shell=PLANTED")),
         "the walk plants the flags of each leaf: {runs:?}"
     );
     for line in &runs {
@@ -207,54 +207,6 @@ fn values_planted_in_every_argument_and_the_environment_never_reach_the_log() {
         !text.contains("PLANTED"),
         "the log holds a value a run was given: {text}"
     );
-}
-
-#[test]
-fn each_self_command_that_reads_the_log_exits_with_0() {
-    let scratch = tempfile::tempdir().unwrap();
-    let state = scratch.path().join("state");
-    let output = run_logged(scratch.path(), &state, &["commands", "list"]);
-    assert!(output.status.success(), "{output:?}");
-    for command in [
-        &["self", "usage"][..],
-        &["self", "figures", "list"],
-        &["self", "runs", "list"],
-        &["self", "runs", "export"],
-    ] {
-        let mut args = command.to_vec();
-        args.extend(["--json", "--no-input"]);
-        let output = run_logged(scratch.path(), &state, &args);
-        assert!(
-            output.status.success(),
-            "mxv {}: {output:?}",
-            args.join(" ")
-        );
-    }
-}
-
-#[test]
-fn self_runs_export_prints_each_line_of_the_log() {
-    let scratch = tempfile::tempdir().unwrap();
-    let state = scratch.path().join("state");
-    run_logged(scratch.path(), &state, &["commands", "list"]);
-    run_logged(scratch.path(), &state, &["archive"]);
-    let output = run_logged(
-        scratch.path(),
-        &state,
-        &["self", "runs", "export", "--json"],
-    );
-    assert!(output.status.success(), "{output:?}");
-    let commands: Vec<String> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter_map(|line| {
-            line["data"]["record"]["command"]
-                .as_str()
-                .map(str::to_owned)
-        })
-        .collect();
-    assert_eq!(commands, ["commands list", "archive"]);
 }
 
 #[test]
@@ -282,18 +234,6 @@ fn crumbkit_usage_log_off_no_longer_turns_mxvs_log_off() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(log_lines(&state).len(), 1, "mxv reads only MXV_USAGE_LOG");
-}
-
-#[test]
-fn self_usage_help_names_the_log_file_and_mxvs_own_variable() {
-    let scratch = tempfile::tempdir().unwrap();
-    let state = scratch.path().join("state");
-    let output = run_logged(scratch.path(), &state, &["self", "usage", "--help"]);
-    assert!(output.status.success(), "{output:?}");
-    let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("mxv/usage.jsonl"), "{help}");
-    assert!(help.contains("MXV_USAGE_LOG=off"), "{help}");
-    assert!(!help.contains("crumbkit"), "{help}");
 }
 
 #[test]
@@ -336,47 +276,5 @@ fn each_run_appends_one_line_that_names_its_command_and_exit_code() {
     assert_eq!(
         commands,
         [("commands list".to_owned(), 0), ("archive".to_owned(), 1)]
-    );
-}
-
-#[test]
-fn self_runs_list_prints_each_run_in_the_usage_log_grouped_by_session() {
-    let state = tempfile::tempdir().unwrap();
-    let mxv = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_mxv"))
-            .args(args)
-            .current_dir(state.path())
-            .env_clear()
-            .envs(support::GIT_ENV.iter().copied())
-            .env("XDG_STATE_HOME", state.path())
-            .output()
-            .unwrap()
-    };
-    mxv(&["commands", "list"]);
-    mxv(&["archive"]);
-
-    let output = mxv(&["self", "runs", "list", "--json"]);
-
-    assert!(output.status.success(), "{output:?}");
-    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(document["schema"], "mxv/self-runs-list/v1");
-    let runs: Vec<(u64, String, u64)> = document["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|run| {
-            (
-                run["session"].as_u64().unwrap(),
-                run["command"].as_str().unwrap().to_owned(),
-                run["exit"].as_u64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        runs,
-        [
-            (1, "commands list".to_owned(), 0),
-            (1, "archive".to_owned(), 1)
-        ]
     );
 }

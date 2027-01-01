@@ -128,7 +128,6 @@ impl Caller {
             | Verb::Ports { .. }
             | Verb::Commands { .. }
             | Verb::Schemas { .. }
-            | Verb::SelfCommand { .. }
             | Verb::Skills { .. }
             | Verb::Completion { .. } => Self::Safe,
         }

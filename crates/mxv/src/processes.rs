@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use crumbkit::{Batch, Document, Listing, Stream};
+use crumbkit::{Batch, Document, Listing};
 use multiverse::{
     Approvals, Marker, Runs, Store, SyncMode, Workspace, WorkspaceLock, WorkspaceName, in_quotes,
 };
@@ -112,7 +112,7 @@ const NO_UNITS: &str =
     "the workspace has no manifest that declares units, and its run record holds no unit";
 
 /// The document that `mxv logs` prints.
-pub(crate) const LOGS: Document<Stream<LogLine>> = Document::new(
+pub(crate) const LOGS: Document<Listing<LogLine>> = Document::new(
     "mxv",
     "logs",
     1,

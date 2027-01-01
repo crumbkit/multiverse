@@ -23,15 +23,6 @@ pub(super) enum Starter {
 }
 
 impl Starter {
-    /// Returns the words of the command whose document the rows belong to. A
-    /// run prints no rows.
-    pub(super) const fn command(self) -> &'static [&'static str] {
-        match self {
-            Self::Up | Self::Run => &["up"],
-            Self::Restart => &["restart"],
-        }
-    }
-
     /// Takes out of `notes` those that this command does not show: only
     /// `mxv up` shows an outdated extension here. `mxv run` says it itself,
     /// before the start, and `mxv restart` does not say it.
@@ -59,11 +50,10 @@ pub(super) fn not_started(status: &ProcessStatus) -> bool {
         .any(|note| matches!(note, ProcessNote::NotStarted { .. }))
 }
 
-/// Returns the batch of the command `command` in the workspace of
-/// `context`: the `row` of each of `statuses`, in order, then a failure for
-/// each unit of `withheld`, keyed by the units' names.
+/// Returns the batch of the units in `context`: the `row` of each of
+/// `statuses`, in order, then a failure for each unit of `withheld`, keyed by
+/// the units' names.
 pub(super) fn started<R: Row>(
-    command: &'static [&'static str],
     context: &Context,
     statuses: &[ProcessStatus],
     withheld: Vec<SecretFailure>,
@@ -74,7 +64,7 @@ pub(super) fn started<R: Row>(
         .map(|status| status.name.as_str())
         .chain(withheld.iter().map(|failure| failure.consumer.entry()))
         .collect();
-    let mut batch = Batch::new(command, "processes", &keys);
+    let mut batch = Batch::new(&keys);
     batch.extend(statuses.iter().map(|status| Ok(row(status))));
     let running = if withheld.is_empty() {
         Vec::new()

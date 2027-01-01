@@ -1,1 +1,0 @@
-The manifest of reading-list declares no secret, so no sign-in is needed.

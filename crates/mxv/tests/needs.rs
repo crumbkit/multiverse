@@ -1227,9 +1227,10 @@ fn the_document_of_needs_matches_its_committed_schema() {
         "--repo",
         "missing",
     ]);
-    let schema: Value = serde_json::from_str(include_str!("golden/schemas/mxv-needs-v1.json"))
-        .unwrap_or_else(|error| panic!("the committed schema does not parse: {error}"));
-    if let Err(error) = conforms(&schema, &schema, &document, "$") {
+    let (exit, shown, show_err) = setup.json(&["schemas", "show", "mxv/needs/v1"]);
+    assert_eq!(exit, 0, "{shown}{show_err}");
+    let schema = &shown["data"][0]["schema"];
+    if let Err(error) = conforms(schema, schema, &document, "$") {
         panic!("{error}: {document}{stderr}");
     }
 }

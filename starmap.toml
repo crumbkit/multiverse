@@ -150,14 +150,6 @@ unset = "optional"
 show = "shown"
 source = "inherited"
 
-[variables.MXV_OUTPUT_BUDGET]
-purpose = "The most bytes that one run of mxv prints, which lowers mxv's own limit and never raises it, and which crumbkit reads."
-effect = "A value that is not a whole number of bytes from 1 up to mxv's limit leaves the limit as it is."
-type = { integer = { min = 1, max = 4294967295 } }
-unset = "optional"
-show = "shown"
-source = "setting"
-
 [variables.MXV_PROGRAM]
 purpose = "The name of the program that runs mxv, such as a script or an agent, which crumbkit-usage records in the usage log."
 effect = "The usage log records no program name, and a value that is not a program name prints a warning on standard error and is ignored."
@@ -191,7 +183,7 @@ show = "shown"
 source = "inherited"
 
 [variables.COMPLETE]
-purpose = "Asks mxv to answer a shell's completion request, with the name of the shell as its value, as the registration that `mxv completion install` writes sets it."
+purpose = "Asks mxv to answer a shell's completion request, with the name of the shell as its value, as the registration that `mxv completion print` outputs sets it."
 effect = "mxv runs as a command, and answers no completion request."
 type = "string"
 unset = "optional"
@@ -199,25 +191,9 @@ show = "shown"
 source = "inherited"
 
 [variables.SHELL]
-purpose = "The person's shell, whose file name `mxv completion install`, `check` and `print` use when no `--shell` is given."
+purpose = "The person's shell, whose file name `mxv completion print` uses when no `--shell` is given."
 effect = "A completion command without `--shell` fails and asks for it."
 type = "path"
-unset = "optional"
-show = "shown"
-source = "inherited"
-
-[variables.FPATH]
-purpose = "The function search path of zsh, which `mxv completion install` reads to choose the directory of the zsh completion file: `~/.zfunc` when it is on the path, or else the first directory on the path that is inside the home directory and exists."
-effect = "The command writes the file in `~/.zfunc` and prints the line to add to `~/.zshrc`."
-type = "string"
-unset = "optional"
-show = "shown"
-source = "inherited"
-
-[variables.BASH_COMPLETION_USER_DIR]
-purpose = "A list of directories that bash-completion reads before `XDG_DATA_HOME`, of which `mxv completion install` uses the first absolute one to place bash's completion file."
-effect = "The command writes bash's completion file under `$XDG_DATA_HOME/bash-completion`."
-type = "string"
 unset = "optional"
 show = "shown"
 source = "inherited"
