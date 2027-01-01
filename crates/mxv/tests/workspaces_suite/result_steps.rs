@@ -4,11 +4,6 @@
 //! the state, takes the command from the result, runs it from outside the
 //! workspace as it prints, and goes on until it has done its work.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the tests write, move and delete the files that a person would"
-)]
-
 use std::fs;
 use std::path::Path;
 

@@ -4270,14 +4270,6 @@ impl Setup {
         serde_json::from_str(&fs::read_to_string(self.record_path(name)).unwrap()).unwrap()
     }
 
-    /// Returns the path of the archive record of `name`.
-    fn archive_path(&self, name: &str) -> PathBuf {
-        self.root()
-            .join("state/mxv/archives")
-            .join(name)
-            .join("archive.json")
-    }
-
     /// Rewrites the record of the workspace `name` without a stable id and
     /// a state, at version 2, as an older mxv wrote it.
     fn strip_id(&self, name: &str) {
