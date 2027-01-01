@@ -6,7 +6,8 @@ Arguments:
   <NAME>...  The names of the workspaces to show, separated by spaces
 
 Options:
-  -h, --help  Print help (see more with '--help')
+      --sizes  Measure each workspace's size on disk and its disposable size, which reads every file of each workspace
+  -h, --help   Print help (see more with '--help')
 
 Examples:
   mxv show reading-list

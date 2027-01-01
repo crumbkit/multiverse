@@ -245,6 +245,16 @@ must_use_candidate = "deny"              # LIB-3
 [profile.release]
 overflow-checks = true
 
+# Line tables keep backtraces readable in dev builds while shrinking debug info
+# and speeding up linking across the workspace.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+# Dependency crates do not need debug info during local development and test runs.
+[profile.dev.package."*"]
+debug = false
+
 # mxv takes the SHA-256 digest of Floci's 325 MB file; an unoptimised
 # sha2 takes several seconds for it in a debug build.
 [profile.dev.package.sha2]

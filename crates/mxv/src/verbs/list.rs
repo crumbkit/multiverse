@@ -1,6 +1,7 @@
 //! `mxv list` and `mxv show`, which print the workspaces and change nothing
 //! but the time that `mxv show` records for each workspace that it names.
 
+use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
 
 use crumbkit::{Batch, Call, Page, Recovery, Run};
@@ -66,59 +67,47 @@ pub(crate) fn finish_list(
 /// sizes, and only the workspaces on the page are measured.
 fn list(environment: &Environment, args: &ListArgs) -> Result<Listed, MxvFailure> {
     let records = store(environment)?.list()?;
-    let archived = crate::archive::archives(environment)?.list()?;
-    let broken = health::classify(&Git, &records, &archived).workspaces;
+    let archives = crate::archive::archives(environment)?;
+    let broken = health::classify_live(&Git, &records, &archives);
     let measure = if args.sizes {
         Some(configured(environment)?)
     } else {
         None
     };
     let shown = args.page.limit().unwrap_or(usize::MAX);
-    let live = |name: &str| {
-        records
-            .workspaces
-            .iter()
-            .find(|workspace| workspace.name.as_str() == name)
-    };
+    let live: HashMap<&str, &Workspace> = records
+        .workspaces
+        .iter()
+        .map(|workspace| (workspace.name.as_str(), workspace))
+        .collect();
+    let broken_names: HashSet<&str> = broken.iter().map(|found| found.name.as_str()).collect();
     let mut listed: Vec<(Option<&Workspace>, WorkspaceRow)> = broken
         .iter()
         .map(|broken| {
             if matches!(broken.problem, Problem::Unreadable { .. }) {
                 return (None, WorkspaceRow::broken(broken));
             }
-            if let Some(workspace) = live(&broken.name) {
+            if let Some(&workspace) = live.get(broken.name.as_str()) {
                 return (
                     Some(workspace),
                     WorkspaceRow::from(workspace).with_broken(broken),
                 );
             }
-            let row = archived
-                .archives
-                .iter()
-                .find(|archive| archive.name.as_str() == broken.name)
-                .map_or_else(
-                    || WorkspaceRow::broken(broken),
-                    |archive| crate::archive::row(archive).with_broken(broken),
-                );
-            (None, row)
+            (None, WorkspaceRow::broken(broken))
         })
         .collect();
     listed.extend(
         records
             .workspaces
             .iter()
-            .filter(|workspace| {
-                !broken
-                    .iter()
-                    .any(|found| found.name == workspace.name.as_str())
-            })
+            .filter(|workspace| !broken_names.contains(workspace.name.as_str()))
             .map(|workspace| (Some(workspace), WorkspaceRow::from(workspace))),
     );
     let shown = shown.min(listed.len());
     let mut steps: Vec<Next> = broken
         .iter()
         .take(shown)
-        .flat_map(|broken| next::of_broken(broken, &archived.archives))
+        .flat_map(|broken| next::of_broken(broken, &[]))
         .collect();
     if listed.is_empty() {
         steps.push(next::of_empty());
@@ -170,13 +159,17 @@ pub(crate) fn show(
                 name: name.to_string(),
             })?;
             processes::touch_named(environment, &workspace.name);
-            let usage = workspaces.disk_usage(&workspace)?;
-            // The disk usage already warns about a manifest file that
-            // cannot be read, so only a manifest that parses adds its own
-            // warnings. Two files of a merged manifest whose names clash
-            // each parse, so the disk usage cannot see the clash, and the
-            // merge's error is added here.
-            let row = ShowRow::new(&workspace, &root, &usage);
+            let row = if args.sizes {
+                let usage = workspaces.disk_usage(&workspace)?;
+                ShowRow::new(&workspace, &root).with_usage(&usage)
+            } else {
+                ShowRow::new(&workspace, &root)
+            };
+            // When `--sizes` is given, disk usage already warns about a
+            // manifest file that cannot be read, so only a manifest that
+            // parses adds its own warnings. Two files of a merged manifest
+            // whose names clash each parse, so the disk usage cannot see the
+            // clash, and the merge's error is added here.
             let (row, warnings) = match workspace.manifest() {
                 Ok(Some(manifest)) => {
                     let warnings = manifest.warnings.clone();
@@ -193,6 +186,7 @@ pub(crate) fn show(
                     );
                     (row, vec![warning])
                 }
+                Err(error) if !args.sizes => (row, vec![error.to_string()]),
                 Err(_) => (row, Vec::new()),
             };
             Ok(row.with_warnings(&warnings))

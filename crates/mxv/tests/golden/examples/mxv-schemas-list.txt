@@ -2,7 +2,7 @@ mxv/failure/v1
 mxv/new/v1
 mxv/add/v1
 mxv/list/v1
-mxv/show/v1
+mxv/show/v2
 mxv/cd/v1
 mxv/needs/v1
 mxv/definition/v1
