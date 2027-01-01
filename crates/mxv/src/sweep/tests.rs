@@ -101,7 +101,7 @@ fn a_dry_run_of_new_names_one_workspace_that_it_would_archive_as_one() {
     assert_eq!(
         lines,
         [
-            "mxv would first archive the merged workspace own, which frees 2.0 KiB and deletes its docker volumes with the data in them.",
+            "mxv would first archive the merged workspace own, which frees 2.0 KiB.",
             "mxv would archive 1 workspace and would free 2.0 KiB.",
             "With --no-sweep, mxv new leaves it as it is.",
         ]

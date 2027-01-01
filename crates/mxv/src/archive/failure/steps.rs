@@ -110,39 +110,12 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
                 &archive(name),
             )
         }
-        ArchiveFailure::VolumesInUse {
-            name,
-            workspace,
-            given,
-        } => {
-            let given = Given {
-                delete_volumes: false,
-                ..*given
-            };
-            let look = Steps::from(Recovery::Run(given.checking().call(&removal(name))));
-            if given.dry_run {
-                return look;
-            }
-            look.or(Recovery::after(
-                format!(
-                    "check that you need nothing that the archive holds, because the command deletes {ARCHIVE_GOES}; the docker volumes stay with the workspace {workspace}"
-                ),
-                given.lossy(&removal(name)),
-            ))
-        }
-        ArchiveFailure::Changed { name, given } => {
-            let volumes = if given.delete_volumes {
-                ", and its docker volumes with the data in them"
-            } else {
-                ""
-            };
-            after_a_look(
-                "look at the archive that has the name now",
-                &format!("{ARCHIVE_GOES}{volumes}"),
-                *given,
-                &removal(name),
-            )
-        }
+        ArchiveFailure::Changed { name, given } => after_a_look(
+            "look at the archive that has the name now",
+            ARCHIVE_GOES,
+            *given,
+            &removal(name),
+        ),
         ArchiveFailure::ExpiryChanged { name } => after_a_look(
             "look at the archive that has the name now",
             &expiry_goes(),
@@ -226,9 +199,6 @@ pub(crate) fn goes(given: Given, words: &[&str]) -> String {
     } else {
         if given.force {
             goes.push("each thing that the archive cannot keep and each path that only a repository's mxv.toml declares disposable, which the dry run lists as lost");
-        }
-        if given.delete_volumes {
-            goes.push("the docker volumes of the workspace with the data in them");
         }
         goes.push("the workspace's directory, whose work the archive keeps");
     }

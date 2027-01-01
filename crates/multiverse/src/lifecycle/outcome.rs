@@ -23,17 +23,14 @@ use crate::workspaces::{Removal, RemovalPlan};
 pub struct RemoveAsked {
     /// Whether `--force` allowed the removal to stop the running units.
     pub(super) force: bool,
-    /// The docker volumes that the question named, which the removal may
-    /// delete.
-    pub(super) volumes: Vec<String>,
 }
 
 impl RemoveAsked {
     /// Returns what a question allowed: stopping the running units when
-    /// `force` is set, and deleting the docker volumes `volumes`.
+    /// `force` is set.
     #[must_use]
-    pub const fn new(force: bool, volumes: Vec<String>) -> Self {
-        Self { force, volumes }
+    pub const fn new(force: bool) -> Self {
+        Self { force }
     }
 }
 
@@ -57,8 +54,7 @@ pub struct RemovalDone {
 /// How [`Lifecycle::remove`] ended without an error.
 #[derive(Debug)]
 pub enum Removed {
-    /// The workspace, its record, its run files, its volumes and its
-    /// service data are gone.
+    /// The workspace, its record, its run files and its service data are gone.
     Done(RemovalDone),
     /// The checkouts and the record are gone, and a later step failed, so
     /// what it names remains for `mxv repair --orphans`.
@@ -68,8 +64,8 @@ pub enum Removed {
     /// A new plan refuses the removal, or would lose more than the
     /// confirmed plan showed, and nothing was stopped or deleted before it.
     Refused(RemovalPlan),
-    /// The record differs from the confirmed one, or docker holds a volume
-    /// that the question did not name, and nothing was stopped or deleted.
+    /// The record differs from the confirmed one, and nothing was stopped or
+    /// deleted.
     Changed,
     /// Units run that the question did not allow the removal to stop, and
     /// nothing was stopped or deleted.
@@ -82,21 +78,16 @@ pub enum Removed {
     Unstoppable(Unstoppable),
 }
 
-/// The docker volumes, for an archive the running units, and for the
-/// deletion of an archive what a stopped restore left, that the question
-/// named, which the command may delete and stop.
+/// For an archive the running units, and for the deletion of an archive what
+/// a stopped restore left, that the question named, which the command may
+/// delete and stop.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VolumesAsked {
-    /// The volumes' docker names, or none when the question named none.
-    pub(super) volumes: Vec<String>,
     /// The units that the question of an archive said it stops.
     pub(super) units: Vec<String>,
     /// Whether an archive may only do what the confirmed plan holds, as
     /// [`VolumesAsked::as_planned`] says.
     pub(super) planned_only: bool,
-    /// Whether the caller asked for every docker volume to go, so one that
-    /// the caller did not see ends the archive, also when none was named.
-    pub(super) every_volume: bool,
     /// What the question of an archive's deletion said it deletes of a
     /// stopped restore.
     pub(super) stopped: StoppedRestore,
@@ -106,15 +97,13 @@ pub struct VolumesAsked {
 }
 
 impl VolumesAsked {
-    /// Returns what a question that named the docker volumes `volumes`
-    /// allowed. With none, the command reads and deletes no volume.
+    /// Returns an empty confirmation with no running units or stopped
+    /// restore confirmed.
     #[must_use]
-    pub const fn new(volumes: Vec<String>) -> Self {
+    pub const fn new() -> Self {
         Self {
-            volumes,
             units: Vec::new(),
             planned_only: false,
-            every_volume: false,
             stopped: StoppedRestore::nothing(),
             merged: None,
         }
@@ -135,13 +124,10 @@ impl VolumesAsked {
     /// to ask about. A path that only a repository's `mxv.toml` declares
     /// disposable, an item that `force` loses and a warning that the plan
     /// under the lock holds and the confirmed one does not each end the
-    /// archive with [`Archived::Changed`]. With `every_volume`, which says
-    /// that the caller asked for the docker volumes to go, a volume that was
-    /// not named does too, also when none was.
+    /// archive with [`Archived::Changed`].
     #[must_use]
-    pub const fn as_planned(mut self, every_volume: bool) -> Self {
+    pub const fn as_planned(mut self) -> Self {
         self.planned_only = true;
-        self.every_volume = every_volume;
         self
     }
 
@@ -171,30 +157,23 @@ impl VolumesAsked {
 /// How [`Lifecycle::delete_archive`] ended without an error.
 #[derive(Debug)]
 pub enum ArchiveDeleted {
-    /// The archive, its pins and the volumes that the question named are
-    /// gone.
+    /// The archive and its pins are gone.
     Done(Box<ArchivedRemoval>),
     /// No archive has the name, so nothing was deleted.
     Unchanged,
     /// The archive of the name is another one than the question was about,
-    /// is no longer finished, or docker holds a volume or a stopped restore
-    /// left a directory or a branch that the question did not name, and
-    /// nothing was deleted.
+    /// is no longer finished, or a stopped restore left a directory or a
+    /// branch that the question did not name, and nothing was deleted.
     Changed,
     /// The move of the archive to a dated name stopped, and this other
     /// record names the same pins and tar, so nothing was deleted.
     /// [`Workspaces::repair`] of either name finishes the move.
     HalfMoved(Box<Archive>),
-    /// The live workspace of this name has the stable id of the archive, so
-    /// the docker volumes are its own, and nothing was deleted.
-    VolumesInUse(WorkspaceName),
 }
 
 /// What the finish of an archive did.
 #[derive(Debug)]
 pub struct Finish {
-    /// The names of the docker volumes that the finish deleted.
-    pub volumes: Vec<String>,
     /// The sentences that say why phase kept the workspace's run record,
     /// which is empty when phase deleted it.
     pub held: Vec<String>,
@@ -212,15 +191,13 @@ pub struct FinishDone {
 /// How [`Lifecycle::finish`] ended without an error.
 #[derive(Debug)]
 pub enum Finished {
-    /// The archive's run files and the volumes that the question named are
-    /// gone, and the archive is marked finished.
+    /// The archive's run files are gone, and the archive is marked finished.
     Done(Box<FinishDone>),
     /// The archive of the name has finished already, so there is nothing to
     /// do.
     Unchanged(Box<Archive>),
-    /// The archive of the name is another one than the question was about,
-    /// the name has a workspace again, or docker holds a volume that the
-    /// question did not name, and nothing was deleted.
+    /// The archive of the name is another one than the question was about, or
+    /// the name has a workspace again, and nothing was deleted.
     Changed,
     /// The archive cannot be finished, and nothing was deleted.
     Refused(ArchiveRefusal),
@@ -246,8 +223,8 @@ pub struct RetireDone {
 /// How [`Lifecycle::archive`] ended without an error.
 #[derive(Debug)]
 pub enum Archived {
-    /// The workspace is retired, its run files and the volumes that the
-    /// question named are gone, and the archive is finished.
+    /// The workspace is retired, its run files are gone, and the archive is
+    /// finished.
     Done(Box<RetireDone>),
     /// An earlier run retired the workspace's checkouts and stopped, and
     /// this run finished that archive.
@@ -258,10 +235,10 @@ pub enum Archived {
     /// The new plan refuses the archive, and nothing was stopped or
     /// deleted.
     Refused(ArchiveRefusal),
-    /// A unit runs that the question did not name, docker holds a volume
-    /// that it did not name, the plan holds more than the caller saw, as
-    /// [`VolumesAsked::as_planned`] says, or the archive of the name belongs
-    /// to another workspace, and nothing was stopped or deleted.
+    /// A unit runs that the question did not name, the plan holds more than
+    /// the caller saw, as [`VolumesAsked::as_planned`] says, or the archive
+    /// of the name belongs to another workspace, and nothing was stopped or
+    /// deleted.
     Changed,
     /// The workspace changed after the check that found its change merged
     /// began, as [`VolumesAsked::while_merged`] says. No checkout was

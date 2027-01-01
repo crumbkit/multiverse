@@ -3,12 +3,12 @@
 //!
 //! The library in [`multiverse`] decides what an archive keeps and carries
 //! it out. The modules below hold what only a command can do: the
-//! workspace's lock, the question, stopping the workspace's processes, the
-//! check for outside processes, and the docker volumes.
+//! workspace's lock, the question, stopping the workspace's processes, and
+//! the check for outside processes.
 
 use clap::Args;
 use crumbkit::{Document, DryRun, Prose, Run, Yes};
-use multiverse::{Archives, in_quotes};
+use multiverse::Archives;
 
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -38,9 +38,9 @@ pub use failure::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
-    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
-    RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING,
-    RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
+    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, RESTORE_COMMIT_MISSING,
+    RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
+    RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
 };
 pub(crate) use listing::{list, row};
 pub(crate) use options::options;
@@ -82,10 +82,6 @@ pub(crate) struct ArchiveArgs {
     /// Lose what the archive cannot keep, such as a paused merge or a file over archive_max_file, and list it in the archive
     #[arg(long)]
     pub(crate) force: bool,
-
-    /// Delete the workspace's docker volumes and the data in them, which the question names; without this flag the volumes stay for the restore
-    #[arg(long)]
-    pub(crate) delete_volumes: bool,
 
     /// Print what the command would do, and change nothing.
     #[command(flatten)]
@@ -167,27 +163,6 @@ pub(crate) fn and_list(items: &[String]) -> String {
         [] => String::new(),
         [only] => only.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// Returns the sentence that ends the question of a command that deletes
-/// the docker volumes `names`, such as ` It deletes the docker volumes "a" and
-/// "b" and the data in them.`, or nothing when there is no volume. `mxv
-/// remove`, `mxv remove --archived` and `mxv archive` use it.
-pub(crate) fn volumes_clause(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => format!(
-            " It deletes the docker volume {} and the data in it.",
-            in_quotes(only)
-        ),
-        _ => {
-            let names: Vec<String> = names.iter().map(in_quotes).collect();
-            format!(
-                " It deletes the docker volumes {} and the data in them.",
-                and_list(&names)
-            )
-        }
     }
 }
 

@@ -184,7 +184,7 @@ fn a_unit_of_a_checkout_without_mxv_toml_says_the_checkout_has_none() {
     assert_eq!(document["code"], "mxv::definition::unknown_unit");
     assert_eq!(
         document["message"],
-        "the checkout has no mxv.toml, so it declares no process or container named `x`"
+        "the checkout has no mxv.toml, so it declares no process named `x`"
     );
     assert_eq!(document["fields"], json!({"unit": "x"}));
 }

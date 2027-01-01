@@ -1,16 +1,11 @@
-//! One recorded host process to stop and what its end means, and the stop of
-//! the recorded containers of one app.
+//! One recorded host process to stop and what its end means.
 
-use std::time::Instant;
-
-use crate::engine::containers::{ContainerStop, ContainerStopped};
 use crate::engine::host::{HostStop, HostStopped};
 use crate::engine::run::Engine;
 use crate::engine::run::ports::{LookupFailed, PortHolder, port_holder};
-use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
 use crate::plan::restart::Stop;
-use crate::record::run::{ContainerEntry, HostProcess, Listen, ObjectKey};
+use crate::record::run::{HostProcess, Listen, ObjectKey};
 use crate::record::store::Journal;
 use crate::report::Note;
 
@@ -109,75 +104,5 @@ impl Target {
                 Some(Note::listener_unknown(process, port, error.to_string()))
             }
         }
-    }
-}
-
-/// Stops the recorded `containers` of `app` through the engine's container
-/// runner, in reverse of their order in the record, which is dependency
-/// order, records each one that is gone, and reports whether all are. A
-/// container that Docker may still be creating stays recorded as stopping.
-///
-/// # Errors
-///
-/// Returns the container runner's first failure, after it records each
-/// container that is gone, and the errors of writing the record. Without
-/// such a failure, it returns [`PhaseError::Creating`] for the first
-/// container that Docker may still be creating.
-pub(in crate::engine::run) fn stop_containers(
-    engine: &Engine<'_>,
-    journal: &mut Journal<'_>,
-    app: &AppName,
-    containers: &[ContainerEntry],
-    deadline: Instant,
-) -> Result<bool, PhaseError> {
-    let workspace = containers
-        .first()
-        .and_then(|_| journal.record().map(|record| record.workspace.clone()));
-    let Some(workspace) = workspace else {
-        return Ok(true);
-    };
-    let creating: Vec<ProcessName> = containers
-        .iter()
-        .filter(|entry| journal.may_be_creating(entry))
-        .map(|entry| entry.process.clone())
-        .collect();
-    let keys: Vec<ObjectKey> = containers
-        .iter()
-        .map(|entry| ObjectKey::Container(app.clone(), entry.process.clone()))
-        .collect();
-    journal.stopping_all(&keys)?;
-    let stopped = engine.containers.stop(&ContainerStop {
-        workspace: &workspace,
-        app,
-        containers,
-        creating: &creating,
-        deadline,
-    });
-    let mut all = true;
-    let mut gone = Vec::new();
-    let mut failure = None;
-    let mut still_creating = None;
-    for (process, how) in stopped {
-        match how {
-            Ok(ContainerStopped::Stopped | ContainerStopped::AlreadyGone) => {
-                gone.push(ObjectKey::Container(app.clone(), process));
-            }
-            Ok(ContainerStopped::Unstoppable) => all = false,
-            Ok(ContainerStopped::Creating) => {
-                still_creating.get_or_insert(PhaseError::Creating {
-                    app: app.clone(),
-                    process,
-                });
-            }
-            Err(error) => {
-                all = false;
-                failure.get_or_insert(error);
-            }
-        }
-    }
-    journal.stopped_all(&gone)?;
-    match failure.or(still_creating) {
-        Some(error) => Err(error),
-        None => Ok(all),
     }
 }

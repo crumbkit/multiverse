@@ -23,7 +23,6 @@ fn row(state: Phase) -> StatusRow {
 fn a_process_is_ready_once_phase_has_seen_it_ready_since_its_last_start() {
     assert_eq!(ready_of(&row(Phase::Ready)), Some(true));
     assert_eq!(ready_of(&row(Phase::Running)), Some(false));
-    assert_eq!(ready_of(&row(Phase::Paused)), Some(false));
     assert_eq!(ready_of(&row(Phase::Starting)), Some(false));
     assert_eq!(ready_of(&row(Phase::Restarting)), Some(false));
 }
@@ -33,46 +32,6 @@ fn a_process_that_does_not_run_has_no_readiness() {
     assert_eq!(ready_of(&row(Phase::Stopped)), None);
     assert_eq!(ready_of(&row(Phase::Stopping)), None);
     assert_eq!(ready_of(&row(Phase::Completed)), None);
-}
-
-#[test]
-fn the_notes_of_a_report_are_the_secret_notes_of_each_app() {
-    let db = AppName::try_from("db".to_owned()).unwrap();
-    let api = AppName::try_from("api".to_owned()).unwrap();
-    let main = || ProcessName::try_from("main".to_owned()).unwrap();
-    let report = Report::new(vec![
-        AppReport::new(db.clone(), AppOutcome::AlreadyRunning).with_notes(vec![
-            Note::secrets_rewritten(&db, main(), 2, 0),
-            Note::not_ours(main()),
-        ]),
-        AppReport::new(api.clone(), AppOutcome::AlreadyRunning).with_notes(vec![
-            Note::secrets_kept(&api, main(), "the source could not supply TOKEN"),
-            Note::volume_owner_unchecked(&api, "the helper image cannot be pulled"),
-        ]),
-        AppReport::new(
-            AppName::try_from("web".to_owned()).unwrap(),
-            AppOutcome::Started,
-        ),
-    ]);
-    let notes = notes_of(&report);
-    assert_eq!(
-        notes.get("db"),
-        Some(&vec![ProcessNote::SecretsRewritten {
-            message: "rewrote 2 secret files of db/main".to_owned(),
-        }])
-    );
-    assert_eq!(
-        notes.get("api"),
-        Some(&vec![
-            ProcessNote::SecretsKept {
-                message: "api/main still runs with its earlier secret files: the source could not supply TOKEN".to_owned(),
-            },
-            ProcessNote::VolumeOwnerUnchecked {
-                message: "api is running and phase did not check the owner of its volumes: the helper image cannot be pulled".to_owned(),
-            },
-        ])
-    );
-    assert_eq!(notes.get("web"), None);
 }
 
 #[test]

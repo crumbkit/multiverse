@@ -9,7 +9,7 @@ use super::place::Place;
 use super::refusal::Unknown;
 use super::texts::port_list;
 use super::{LISTEN, NEED, QUALIFIERS};
-use crate::manifest::{Manifest, Process, ReadyCheck, Unit};
+use crate::manifest::{Manifest, Process, ReadyCheck};
 use crate::phase_plan::BindTarget;
 use crate::printable::{each_in_quotes, in_quotes};
 
@@ -156,12 +156,9 @@ pub(super) fn target(
                 port = in_quotes(&port)
             )));
         }
-        None => match unit {
-            Unit::Process(Process {
-                listen: Some(listen),
-                ..
-            }) => listen.clone(),
-            Unit::Process(_) | Unit::Container(_) => {
+        None => match &unit.listen {
+            Some(listen) => listen.clone(),
+            None => {
                 return Err(unknown(format!(
                     "{named} listens on no port, so the bind names one of its ports with `port`; its ports are {}",
                     port_list(&own_ports),
@@ -178,24 +175,14 @@ pub(super) fn target(
     })
 }
 
-/// Returns the ports that `unit` uses: a process's `ports`, its `listen`,
-/// the ports its `env` names and its readiness port, and a container's
-/// published ports.
-pub(crate) fn unit_ports(unit: Unit<'_>) -> BTreeSet<&str> {
-    match unit {
-        Unit::Process(process) => {
-            let mut ports: BTreeSet<&str> = process.ports.values().map(String::as_str).collect();
-            ports.extend(process.env.values().flat_map(|value| value.ports()));
-            ports.extend(process.listen.as_deref());
-            if let Some(ReadyCheck::Port(port)) = process.ready.as_ref().map(|ready| &ready.check) {
-                ports.insert(port);
-            }
-            ports
-        }
-        Unit::Container(container) => container
-            .ports
-            .iter()
-            .map(|published| published.port.as_str())
-            .collect(),
+/// Returns the ports that `process` uses: its `ports`, its `listen`,
+/// the ports its `env` names and its readiness port.
+pub(crate) fn unit_ports(process: &Process) -> BTreeSet<&str> {
+    let mut ports: BTreeSet<&str> = process.ports.values().map(String::as_str).collect();
+    ports.extend(process.env.values().flat_map(|value| value.ports()));
+    ports.extend(process.listen.as_deref());
+    if let Some(ReadyCheck::Port(port)) = process.ready.as_ref().map(|ready| &ready.check) {
+        ports.insert(port);
     }
+    ports
 }

@@ -54,12 +54,6 @@ impl From<Error> for MxvFailure {
             | Error::TemplateAmbiguous { .. }
             | Error::ManifestUntrusted { .. }
             | Error::NoFreePort { .. }
-            | Error::DockerMissing { .. }
-            | Error::DockerComposeMissing { .. }
-            | Error::DockerNoAddressPool { .. }
-            | Error::DockerUnavailable { .. }
-            | Error::DockerFailed { .. }
-            | Error::DockerForeign { .. }
             | Error::KeychainRefused { .. }
             | Error::Phase { .. } => Self::Library(error),
             _ => Self::Library(error),

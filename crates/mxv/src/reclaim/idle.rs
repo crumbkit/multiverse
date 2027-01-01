@@ -14,24 +14,6 @@ use crate::clock;
 use crate::failures::MxvFailure;
 use crate::units::Size;
 
-/// Whether stopping a container returns its resident memory to the host
-/// at once. On macOS containers run in Docker Desktop's virtual machine,
-/// which keeps the memory that they free for a while, so mxv reports
-/// their memory and does not count it towards a need.
-const CONTAINERS_RETURN_MEMORY: bool = !cfg!(target_os = "macos");
-
-/// Returns the bytes that stopping a workspace frees towards a need: the
-/// resident memory of its processes, `processes`, and of its containers,
-/// `containers`, when `containers_count` says that stopping a container
-/// returns its memory to the host.
-pub(crate) const fn counted(processes: u64, containers: u64, containers_count: bool) -> u64 {
-    if containers_count {
-        processes.saturating_add(containers)
-    } else {
-        processes
-    }
-}
-
 /// The facts about one running workspace that decide whether it is idle.
 #[derive(Debug)]
 pub(crate) struct Facts {
@@ -261,8 +243,6 @@ pub(super) struct Measured {
     /// The bytes that stopping it frees towards the need, measured for an
     /// idle one.
     pub(super) bytes: u64,
-    /// The resident memory of its containers, measured for an idle one.
-    pub(super) containers: u64,
 }
 
 impl Measured {
@@ -275,11 +255,6 @@ impl Measured {
         reason: String,
         now: SystemTime,
     ) -> ReclaimRow {
-        let containers = if matches!(state, ReclaimState::Stopped | ReclaimState::WouldStop) {
-            self.containers
-        } else {
-            0
-        };
         let active = match &self.verdict {
             Some(Verdict::Idle { active, .. }) => *active,
             _ => None,
@@ -288,7 +263,7 @@ impl Measured {
             name: self.workspace.name.to_string(),
             state,
             freed: Size(freed),
-            containers: Size(containers),
+            containers: Size(0),
             active: active.map(|time| Age::since(time, now)),
             reason: Some(reason),
         }
@@ -310,9 +285,8 @@ pub(super) struct Machine {
 }
 
 impl Machine {
-    /// Reads the facts that decide whether `workspace`, whose processes
-    /// and containers are `footprint`, is idle at `now`, from the process
-    /// table `table`.
+    /// Reads the facts that decide whether `workspace`, whose processes are
+    /// `footprint`, is idle at `now`, from the process table `table`.
     fn facts(
         &self,
         workspace: &Workspace,
@@ -338,7 +312,6 @@ impl Machine {
             touched: None,
             verdict: None,
             bytes: 0,
-            containers: 0,
             workspace,
         };
         let workspace = &measured.workspace;
@@ -349,9 +322,7 @@ impl Machine {
         let facts = self.facts(workspace, &footprint, &self.table, self.now)?;
         let verdict = idle(&facts, self.now, self.stop_idle);
         if matches!(verdict, Verdict::Idle { .. }) {
-            let processes = resident(&self.table, &footprint.pids);
-            measured.containers = self.runs.container_memory(&footprint)?;
-            measured.bytes = counted(processes, measured.containers, CONTAINERS_RETURN_MEMORY);
+            measured.bytes = resident(&self.table, &footprint.pids);
         }
         measured.touched = facts.touched;
         measured.verdict = Some(verdict);

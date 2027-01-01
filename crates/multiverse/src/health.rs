@@ -349,12 +349,6 @@ pub(crate) fn record_path(error: &Error) -> Option<&Path> {
         | Error::TemplateAmbiguous { .. }
         | Error::ManifestUntrusted { .. }
         | Error::NoFreePort { .. }
-        | Error::DockerMissing { .. }
-        | Error::DockerComposeMissing { .. }
-        | Error::DockerNoAddressPool { .. }
-        | Error::DockerUnavailable { .. }
-        | Error::DockerFailed { .. }
-        | Error::DockerForeign { .. }
         | Error::Phase { .. } => None,
     }
 }

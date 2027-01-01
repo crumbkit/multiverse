@@ -1,26 +1,19 @@
-//! Building a workspace's [`Status`] from its run record, the process
-//! table and Docker, as the status module's docs say.
+//! Building a workspace's [`Status`] from its run record and the process
+//! table, as the status module's docs say.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::time::SystemTime;
 
-use crate::clock::wall_now;
-use crate::engine::container::{ContainerState, Identity as WorkspaceIdentity};
 use crate::error::PhaseError;
 use crate::logs::log_path;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
 use crate::record::Handle;
-use crate::record::docker::{Docker, DockerId, DockerKind, DockerObject, SeenContainer};
-use crate::record::open::may_be_creating;
 use crate::record::process::{self, Processes};
-use crate::record::run::{ContainerEntry, EntryState, Exit, HostEntry};
-use crate::record::store::{RunStore, Written};
+use crate::record::run::{Exit, HostEntry, RunRecord};
+use crate::record::store::RunStore;
 use crate::sandbox;
-use crate::status::{
-    LastExit, ProcessState, SourceSummary, Status, StatusRow, UnknownReason, WorkspaceState,
-};
+use crate::status::{LastExit, ProcessState, SourceSummary, Status, StatusRow, WorkspaceState};
 
 mod host_state;
 
@@ -33,11 +26,6 @@ pub(crate) struct Sources<'a> {
     pub(crate) state_dir: &'a Path,
     /// The process table.
     pub(crate) processes: &'a dyn Processes,
-    /// Docker.
-    pub(crate) docker: &'a dyn Docker,
-    /// The prefix of the keys of the labels that a Docker object must
-    /// carry.
-    pub(crate) labels: &'a crate::engine::container::LabelPrefix,
 }
 
 /// Returns the status of the workspace whose stable id is `workspace`.
@@ -61,19 +49,14 @@ pub(crate) fn status(
     sources: Sources<'_>,
 ) -> Result<Status, PhaseError> {
     let plan = plan.filter(|plan| plan.id() == workspace);
-    let written = store.read_written(workspace)?;
-    let identity = WorkspaceIdentity {
-        id: workspace.clone(),
-        run_record: store.path(workspace),
-        labels: sources.labels.clone(),
-    };
+    let record = store.read(workspace)?;
     let mut rows = Vec::new();
     if let Some(plan) = plan {
         for app in plan.apps() {
             for planned in &app.processes {
                 rows.push(planned_row(
-                    &identity,
-                    written.as_ref(),
+                    workspace,
+                    record.as_ref(),
                     app,
                     planned,
                     sources,
@@ -81,7 +64,7 @@ pub(crate) fn status(
             }
         }
     }
-    if let Some(Written { record, at }) = &written {
+    if let Some(record) = &record {
         let planned = |app: &AppName, process: &ProcessName| {
             plan.is_some_and(|plan| {
                 plan.apps().iter().any(|found| {
@@ -115,17 +98,6 @@ pub(crate) fn status(
                 rows.push(row);
             }
         }
-        for entry in &record.containers {
-            if entry.state != EntryState::Stopped && !planned(&entry.app, &entry.process) {
-                let mut row = container_row(&identity, entry, *at, sources);
-                enrich(
-                    &mut row,
-                    plan.and_then(|plan| app_of(plan, &entry.app)),
-                    None,
-                );
-                rows.push(row);
-            }
-        }
     }
     let mut status = Status::new(workspace.clone(), workspace_state(&rows));
     status.name = plan.map(|plan| plan.workspace().clone());
@@ -141,43 +113,16 @@ fn app_of<'p>(plan: &'p Plan, name: &AppName) -> Option<&'p AppPlan> {
 /// Returns the row of the planned process `planned` of `app`, from its
 /// record entries when `record` names it.
 fn planned_row(
-    identity: &WorkspaceIdentity,
-    written: Option<&Written>,
+    workspace: &WorkspaceId,
+    record: Option<&RunRecord>,
     app: &AppPlan,
     planned: &ProcessPlan,
     sources: Sources<'_>,
 ) -> Result<StatusRow, PhaseError> {
-    let record = written.map(|written| &written.record);
-    let container = written.and_then(|Written { record, at }| {
-        record
-            .containers
-            .iter()
-            .find(|entry| entry.app == app.name && entry.process == planned.name)
-            .map(|entry| (entry, *at))
+    let (keeper, entry) = record.map_or((None, None), |record| {
+        record.host_pair(&app.name, &planned.name)
     });
-    let mut row = match (app.runner, container) {
-        (RunnerKind::Container, Some((entry, at))) => container_row(identity, entry, at, sources),
-        (RunnerKind::Container, None) => StatusRow::new(
-            app.name.clone(),
-            planned.name.clone(),
-            RunnerKind::Container,
-            None,
-            ProcessState::Stopped,
-        ),
-        (RunnerKind::Host, _) => {
-            let (keeper, entry) = record.map_or((None, None), |record| {
-                record.host_pair(&app.name, &planned.name)
-            });
-            host_row(
-                &identity.id,
-                keeper,
-                entry,
-                &app.name,
-                &planned.name,
-                sources,
-            )?
-        }
-    };
+    let mut row = host_row(workspace, keeper, entry, &app.name, &planned.name, sources)?;
     enrich(&mut row, Some(app), Some(planned));
     Ok(row)
 }
@@ -196,7 +141,7 @@ fn enrich(row: &mut StatusRow, app: Option<&AppPlan>, planned: Option<&ProcessPl
     if row.sandbox.is_none() {
         row.sandbox = sandbox::sandboxing(app, &sandbox::platform());
     }
-    if row.address.is_none() && app.runner == RunnerKind::Host {
+    if row.address.is_none() {
         let port = planned
             .and_then(|planned| planned.port.as_ref())
             .and_then(|port| app.ports.get(port));
@@ -227,7 +172,6 @@ fn host_row(
         | ProcessState::Ready
         | ProcessState::Running
         | ProcessState::Restarting
-        | ProcessState::Paused
         | ProcessState::Stopping
         | ProcessState::Stopped
         | ProcessState::Completed
@@ -254,83 +198,6 @@ fn host_row(
     }
     row.log = Some(log_path(sources.state_dir, workspace, app, process));
     Ok(row)
-}
-
-/// Returns the row of the container `entry`, whose state Docker gives. A
-/// Docker that does not answer makes the state unknown, never stopped.
-fn container_row(
-    identity: &WorkspaceIdentity,
-    entry: &ContainerEntry,
-    written: SystemTime,
-    sources: Sources<'_>,
-) -> StatusRow {
-    let seen = if entry.state == EntryState::Stopped {
-        Ok(None)
-    } else {
-        sources.docker.container_seen(&DockerObject {
-            identity,
-            kind: DockerKind::Container,
-            name: &entry.name,
-            id: entry.id.clone().map(DockerId::Container).as_ref(),
-        })
-    };
-    let planned = entry.state == EntryState::Planned;
-    let state = match seen {
-        Ok(Some(seen)) if seen.state == ContainerState::Running && observed(entry, &seen) => {
-            ProcessState::Ready
-        }
-        Ok(Some(seen)) => container_state(seen.state, planned),
-        // Docker lists a container only once it has created it.
-        Ok(None) if !planned && may_be_creating(entry, Some(written), wall_now()) => {
-            ProcessState::Stopping
-        }
-        Ok(None) => container_state(ContainerState::Created, planned),
-        Err(_) => ProcessState::unknown(UnknownReason::DockerUnavailable),
-    };
-    let mut row = StatusRow::new(
-        entry.app.clone(),
-        entry.process.clone(),
-        RunnerKind::Container,
-        None,
-        state,
-    );
-    if state.may_run() {
-        row.handle = entry.id.clone().map(Handle::container);
-    }
-    row
-}
-
-/// Reports whether phase observed the container of `entry` ready in the
-/// start that Docker reports now: the start that the readiness records is
-/// the one Docker printed. Every start changes Docker's start time,
-/// including a restart under the restart policy, `docker restart`, a
-/// `docker start` after a stop and a restart of the daemon, so any of them
-/// makes the container not ready. A start time that Docker did not print,
-/// or readiness that records none, counts as not ready.
-fn observed(entry: &ContainerEntry, seen: &SeenContainer) -> bool {
-    entry.ready.as_ref().is_some_and(|ready| {
-        ready.container_started_at.is_some() && ready.container_started_at == seen.started_at
-    })
-}
-
-/// Returns what a container in Docker's `state` is doing, when phase has
-/// not observed it ready since Docker last started it. A container that
-/// Docker does not have reads as [`ContainerState::Created`]. A container
-/// that the record plans, which `planned` reports, and that Docker has not
-/// started yet is starting, as a host process whose keeper has not started
-/// it is.
-const fn container_state(state: ContainerState, planned: bool) -> ProcessState {
-    match state {
-        ContainerState::Running => ProcessState::Running,
-        ContainerState::Paused => ProcessState::Paused,
-        // Docker restarts a container that exits under its restart policy,
-        // as a keeper restarts a host process.
-        ContainerState::Restarting => ProcessState::Restarting,
-        ContainerState::Exited(code) => ProcessState::exited(Some(code)),
-        ContainerState::Created if planned => ProcessState::Starting,
-        ContainerState::Created => ProcessState::Stopped,
-        ContainerState::Unknown => ProcessState::unknown(UnknownReason::UnrecognisedState),
-    }
 }
 
 /// Returns the state of a workspace whose processes are in `rows`. A

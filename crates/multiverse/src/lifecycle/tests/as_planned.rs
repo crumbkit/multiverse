@@ -45,7 +45,7 @@ fn changes_nothing(force: bool, change: impl FnOnce(&Path)) {
     assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
     change(&checkout);
 
-    let asked = VolumesAsked::default().as_planned(false);
+    let asked = VolumesAsked::default().as_planned();
     let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
 
     assert!(matches!(outcome, Archived::Changed), "{outcome:?}");
@@ -74,7 +74,7 @@ fn declared_browser_test_output_that_appears_after_the_plan_keeps_the_workspace(
     fs::create_dir_all(checkout.join("test-results")).unwrap();
     write(&trace, "token");
 
-    let asked = VolumesAsked::default().as_planned(false);
+    let asked = VolumesAsked::default().as_planned();
     let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
 
     assert!(matches!(outcome, Archived::Changed), "{outcome:?}");
@@ -110,7 +110,7 @@ fn a_plan_that_still_holds_what_the_caller_saw_is_archived() {
     // Work that an archive keeps is no reason to stop.
     write(checkout.join("notes.md"), "mine\n");
 
-    let asked = VolumesAsked::default().as_planned(true);
+    let asked = VolumesAsked::default().as_planned();
     let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
 
     assert!(matches!(outcome, Archived::Done(_)), "{outcome:?}");
@@ -141,7 +141,7 @@ fn a_declared_path_that_appears_after_the_comparison_under_the_lock_is_never_del
         Ok(None)
     });
 
-    let asked = VolumesAsked::default().as_planned(false);
+    let asked = VolumesAsked::default().as_planned();
     let outcome = lifecycle.archive(plan, &asked).unwrap();
 
     assert!(matches!(outcome, Archived::Refused(_)), "{outcome:?}");
@@ -206,7 +206,7 @@ fn what_a_restore_would_not_bring_back_and_that_appears_during_the_archive_keeps
             // With `--yes` and in a sweep the caller sees no plan, and the
             // archive stops here all the same.
             for asked in [
-                VolumesAsked::default().as_planned(false),
+                VolumesAsked::default().as_planned(),
                 VolumesAsked::default(),
             ] {
                 let (setup, checkout) = ready();
@@ -275,7 +275,7 @@ fn a_value_or_a_file_that_no_warning_shows_and_that_changes_after_the_plan_keeps
         assert!(plan.warnings.join("").contains("and 9 more"));
         change(&checkout);
 
-        let asked = VolumesAsked::default().as_planned(false);
+        let asked = VolumesAsked::default().as_planned();
         let outcome = setup.lifecycle().archive(plan, &asked).unwrap();
 
         assert!(matches!(outcome, Archived::Changed), "{outcome:?}");

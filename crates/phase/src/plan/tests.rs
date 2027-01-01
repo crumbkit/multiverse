@@ -2,12 +2,11 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::container::BindMount;
 use super::probe::{HttpStatus, JsonExpectation, JsonPointer, JsonScalar, Probe, ProbeCheck};
 use super::restart::{Restart, RestartLimits};
 use super::{
-    AppPlan, ContainerProblem, MOST_READY_TIMEOUT, PermissionProblem, Plan, PlanError, ProcessKind,
-    ProcessPlan, ProcessProblem, RunnerKind, SecretDelivery, SourceProblem,
+    AppPlan, MOST_READY_TIMEOUT, PermissionProblem, Plan, PlanError, ProcessKind, ProcessPlan,
+    ProcessProblem, RunnerKind, SourceProblem,
 };
 use crate::source::{BuildSpec, ReleaseSpec, Source, Verification};
 
@@ -32,28 +31,6 @@ fn host_app(name: &str) -> AppPlan {
     server.port = Some("http".parse().unwrap());
     server.ready = Some(Probe::new(ProbeCheck::http("/healthz".into())));
     server.restart = Restart::OnFailure(RestartLimits::default());
-    app.processes.push(server);
-    app
-}
-
-fn container_app(name: &str) -> AppPlan {
-    let mut app = AppPlan::new(
-        name.parse().unwrap(),
-        RunnerKind::Container,
-        Source::Image {
-            image: "postgres:17".parse().unwrap(),
-        },
-    );
-    app.ports
-        .insert("pg".parse().unwrap(), NonZeroU16::new(41_001).unwrap());
-    let mut server = ProcessPlan::new("server".parse().unwrap(), Vec::new());
-    server
-        .publish
-        .insert("pg".parse().unwrap(), NonZeroU16::new(5432).unwrap());
-    server.volumes.insert(
-        "data".parse().unwrap(),
-        PathBuf::from("/var/lib/postgresql/data"),
-    );
     app.processes.push(server);
     app
 }
@@ -162,33 +139,6 @@ fn a_plan_refuses_a_dependency_on_an_app_it_lacks() {
             depends: "auth".parse().unwrap(),
         })
     );
-}
-
-#[test]
-fn a_plan_refuses_a_container_app_that_runs_from_a_checkout() {
-    let mut api = host_app("api");
-    api.runner = RunnerKind::Container;
-
-    assert_eq!(
-        plan(vec![api]),
-        Err(PlanError::RunnerMismatch {
-            app: "api".parse().unwrap(),
-            runner: RunnerKind::Container,
-        })
-    );
-}
-
-#[test]
-fn a_plan_refuses_a_host_app_that_runs_from_an_image() {
-    let mut api = host_app("api");
-    api.source = Source::Image {
-        image: "postgres:17".parse().unwrap(),
-    };
-
-    assert!(matches!(
-        plan(vec![api]),
-        Err(PlanError::RunnerMismatch { .. })
-    ));
 }
 
 #[test]
@@ -328,18 +278,7 @@ fn a_plan_accepts_a_oneshot_without_a_probe_a_port_or_a_restart_policy() {
 }
 
 #[test]
-fn a_plan_with_every_container_and_environment_field_survives_a_trip_through_json() {
-    let mut db = container_app("db");
-    db.container.mounts.push(BindMount {
-        source: PathBuf::from("/workspaces/reading-list/api"),
-        target: PathBuf::from("/app"),
-        read_only: false,
-    });
-    db.container.caches.insert(
-        "cargo".parse().unwrap(),
-        PathBuf::from("/usr/local/cargo/registry"),
-    );
-    db.container.user = Some("1000:1000".into());
+fn a_plan_with_environment_and_probe_fields_survives_a_trip_through_json() {
     let mut api = host_app("api");
     api.overrides.insert("LOG_LEVEL".into());
     api.processes[0].cwd = Some(PathBuf::from("server"));
@@ -347,7 +286,7 @@ fn a_plan_with_every_container_and_environment_field_survives_a_trip_through_jso
     api.processes[0].ready = Some(Probe::new(ProbeCheck::Log {
         pattern: "listening on".into(),
     }));
-    let original = plan(vec![api, db]).unwrap();
+    let original = plan(vec![api]).unwrap();
 
     let json = serde_json::to_string(&original).unwrap();
 
@@ -392,7 +331,7 @@ fn a_plan_accepts_a_dependency_shared_by_two_apps() {
     auth.depends.push("db".parse().unwrap());
     auth.depends.push("api".parse().unwrap());
 
-    assert!(plan(vec![auth, api, container_app("db")]).is_ok());
+    assert!(plan(vec![auth, api, host_app("db")]).is_ok());
 }
 
 #[test]
@@ -438,24 +377,22 @@ fn a_variable_name_is_an_ascii_letter_or_underscore_then_letters_digits_and_unde
 #[test]
 fn a_plan_refuses_a_variable_name_that_starts_with_ld_or_dyld() {
     for name in ["LD_LIBRARY_PATH", "LD_", "DYLD_LIBRARY_PATH", "DYLD_"] {
-        for mut app in [host_app("api"), container_app("db")] {
-            app.processes[0].env.insert(name.into());
-            assert_eq!(
-                process_problem(app),
-                ProcessProblem::LoaderVariable(name.into()),
-                "{name}"
-            );
-        }
+        let mut app = host_app("api");
+        app.processes[0].env.insert(name.into());
+        assert_eq!(
+            process_problem(app),
+            ProcessProblem::LoaderVariable(name.into()),
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn a_plan_admits_a_variable_name_that_only_resembles_one_that_starts_with_ld_or_dyld() {
     for name in ["LOG_LEVEL", "LD", "LDFLAGS", "DYLD", "MY_LD_PATH"] {
-        for mut app in [host_app("api"), container_app("db")] {
-            app.processes[0].env.insert(name.into());
-            assert!(plan(vec![app]).is_ok(), "{name}");
-        }
+        let mut app = host_app("api");
+        app.processes[0].env.insert(name.into());
+        assert!(plan(vec![app]).is_ok(), "{name}");
     }
 }
 
@@ -520,153 +457,6 @@ fn a_plan_read_from_json_refuses_a_log_probe_whose_pattern_is_not_a_regular_expr
             .contains("its log probe's pattern is not a regular expression"),
         "{refused}"
     );
-}
-
-#[test]
-fn a_plan_refuses_a_published_port_on_a_host_process() {
-    let mut api = host_app("api");
-    api.processes[0]
-        .publish
-        .insert("http".parse().unwrap(), NonZeroU16::new(8080).unwrap());
-
-    assert_eq!(process_problem(api), ProcessProblem::ContainerFieldOnHost);
-}
-
-#[test]
-fn a_plan_refuses_a_published_port_the_app_lacks() {
-    let mut db = container_app("db");
-    db.processes[0]
-        .publish
-        .insert("admin".parse().unwrap(), NonZeroU16::new(8080).unwrap());
-
-    assert_eq!(
-        process_problem(db),
-        ProcessProblem::UnknownPort("admin".parse().unwrap())
-    );
-}
-
-#[test]
-fn a_plan_refuses_a_volume_mounted_at_a_relative_path() {
-    let mut db = container_app("db");
-    db.processes[0]
-        .volumes
-        .insert("data".parse().unwrap(), PathBuf::from("data"));
-
-    assert_eq!(
-        process_problem(db),
-        ProcessProblem::RelativeContainerPath(PathBuf::from("data"))
-    );
-}
-
-#[test]
-fn a_plan_refuses_container_options_on_a_host_app() {
-    let mut api = host_app("api");
-    api.container.user = Some("1000".into());
-
-    assert_eq!(
-        plan(vec![api]),
-        Err(PlanError::BadContainer {
-            app: "api".parse().unwrap(),
-            problem: ContainerProblem::OnHostApp,
-        })
-    );
-}
-
-#[test]
-fn a_plan_refuses_a_bind_mount_from_a_relative_host_path() {
-    let mut db = container_app("db");
-    db.container.mounts.push(BindMount {
-        source: PathBuf::from("api"),
-        target: PathBuf::from("/app"),
-        read_only: true,
-    });
-
-    assert_eq!(
-        plan(vec![db]),
-        Err(PlanError::BadContainer {
-            app: "db".parse().unwrap(),
-            problem: ContainerProblem::RelativeHostPath(PathBuf::from("api")),
-        })
-    );
-}
-
-#[test]
-fn a_plan_refuses_an_empty_run_as_user() {
-    let mut db = container_app("db");
-    db.container.user = Some(String::new());
-
-    assert_eq!(
-        plan(vec![db]),
-        Err(PlanError::BadContainer {
-            app: "db".parse().unwrap(),
-            problem: ContainerProblem::EmptyUser,
-        })
-    );
-}
-
-#[test]
-fn a_plan_accepts_a_volume_owner_that_is_a_number_a_pair_of_numbers_or_keep() {
-    for owner in ["1000", "1000:1000", "0:0", "keep"] {
-        let mut db = container_app("db");
-        db.container.owner = Some(owner.to_owned());
-
-        assert!(plan(vec![db]).is_ok(), "{owner}");
-    }
-}
-
-#[test]
-fn a_plan_refuses_a_volume_owner_that_names_a_user() {
-    for owner in [
-        "postgres",
-        "1000:staff",
-        "app:1000",
-        "",
-        ":",
-        "1000:",
-        "-1",
-        "+1000",
-        "4294967296",
-        "4294967295",
-        "1000:4294967295",
-        "4294967295:1000",
-        "1000:1000:1",
-    ] {
-        let mut db = container_app("db");
-        db.container.owner = Some(owner.to_owned());
-
-        assert_eq!(
-            plan(vec![db]),
-            Err(PlanError::BadContainer {
-                app: "db".parse().unwrap(),
-                problem: ContainerProblem::BadOwner(owner.to_owned()),
-            }),
-            "{owner}"
-        );
-    }
-}
-
-#[test]
-fn a_plan_refuses_a_volume_owner_on_a_host_app() {
-    let mut api = host_app("api");
-    api.container.owner = Some("1000".into());
-
-    assert_eq!(
-        plan(vec![api]),
-        Err(PlanError::BadContainer {
-            app: "api".parse().unwrap(),
-            problem: ContainerProblem::OnHostApp,
-        })
-    );
-}
-
-#[test]
-fn a_plan_without_a_volume_owner_writes_no_owner_field() {
-    let db = container_app("db");
-    let plan = plan(vec![db]).unwrap();
-
-    let json = serde_json::to_string(&plan).unwrap();
-
-    assert!(!json.contains("\"owner\""), "{json}");
 }
 
 fn release(spec: ReleaseSpec) -> Source {
@@ -971,48 +761,7 @@ fn a_oneshot_read_from_json_without_once_runs_on_every_up() {
 }
 
 #[test]
-fn a_plan_refuses_a_container_probe_on_a_port_the_process_does_not_publish() {
-    let mut db = container_app("db");
-    db.ports
-        .insert("admin".parse().unwrap(), NonZeroU16::new(41_002).unwrap());
-    db.processes[0].ready = Some(Probe::new(ProbeCheck::Tcp {
-        port: "admin".parse().unwrap(),
-    }));
-    assert_eq!(
-        process_problem(db.clone()),
-        ProcessProblem::ProbePortUnpublished("admin".parse().unwrap())
-    );
-
-    db.processes[0].port = Some("admin".parse().unwrap());
-    db.processes[0].ready = Some(Probe::new(ProbeCheck::http("/health".to_owned())));
-    assert_eq!(
-        process_problem(db.clone()),
-        ProcessProblem::ProbePortUnpublished("admin".parse().unwrap())
-    );
-
-    db.processes[0].ready = Some(Probe::new(ProbeCheck::Tcp {
-        port: "pg".parse().unwrap(),
-    }));
-    db.processes[0].port = None;
-    assert!(plan(vec![db]).is_ok());
-}
-
-#[test]
-fn a_plan_refuses_a_container_tcp_probe_whose_timeout_is_under_a_second() {
-    let mut db = container_app("db");
-    let mut probe = Probe::new(ProbeCheck::Tcp {
-        port: "pg".parse().unwrap(),
-    });
-    probe.timeout = Duration::from_millis(999);
-    db.processes[0].ready = Some(probe.clone());
-    assert_eq!(
-        process_problem(db.clone()),
-        ProcessProblem::PublishedProbeTimeoutTooShort
-    );
-    probe.timeout = Duration::from_secs(60);
-    db.processes[0].ready = Some(probe);
-    assert!(plan(vec![db]).is_ok());
-
+fn a_plan_accepts_a_host_tcp_probe_whose_timeout_is_under_a_second() {
     let mut api = host_app("api");
     let mut probe = Probe::new(ProbeCheck::Tcp {
         port: "http".parse().unwrap(),
@@ -1032,79 +781,6 @@ fn a_plan_refuses_a_stop_grace_longer_than_an_hour() {
     );
     api.processes[0].stop.grace = Duration::from_secs(3600);
     assert!(plan(vec![api]).is_ok());
-}
-
-#[test]
-fn a_process_receives_its_container_secrets_as_files_unless_it_opts_into_the_environment() {
-    let mut db = container_app("db");
-    assert_eq!(db.processes[0].secret_delivery, SecretDelivery::File);
-    db.processes[0].secret_delivery = SecretDelivery::Env;
-    let original = plan(vec![db, host_app("api")]).unwrap();
-
-    let json = serde_json::to_value(&original).unwrap();
-
-    assert_eq!(json["apps"][0]["processes"][0]["secret_delivery"], "env");
-    assert!(
-        json["apps"][1]["processes"][0]
-            .get("secret_delivery")
-            .is_none()
-    );
-    assert_eq!(serde_json::from_value::<Plan>(json).unwrap(), original);
-}
-
-#[test]
-fn a_plan_refuses_environment_secret_delivery_on_a_host_process() {
-    let mut api = host_app("api");
-    api.processes[0].secret_delivery = SecretDelivery::Env;
-
-    assert_eq!(process_problem(api), ProcessProblem::ContainerFieldOnHost);
-}
-
-#[test]
-fn a_process_names_the_owner_of_its_secret_files_as_numeric_uid_and_gid() {
-    let mut db = container_app("db");
-    db.processes[0].secret_owner = Some("999:999".to_owned());
-    let original = plan(vec![db, host_app("api")]).unwrap();
-
-    let json = serde_json::to_value(&original).unwrap();
-
-    assert_eq!(json["apps"][0]["processes"][0]["secret_owner"], "999:999");
-    assert!(
-        json["apps"][1]["processes"][0]
-            .get("secret_owner")
-            .is_none()
-    );
-    assert_eq!(serde_json::from_value::<Plan>(json).unwrap(), original);
-}
-
-#[test]
-fn a_plan_refuses_a_secret_owner_that_is_not_a_numeric_uid_and_gid() {
-    for owner in [
-        "postgres",
-        "999",
-        "999:",
-        ":999",
-        "999:999:1",
-        "-1:0",
-        " 1:1",
-    ] {
-        let mut db = container_app("db");
-        db.processes[0].secret_owner = Some(owner.to_owned());
-
-        assert_eq!(
-            process_problem(db),
-            ProcessProblem::BadSecretOwner(owner.to_owned()),
-            "{owner}"
-        );
-    }
-}
-
-#[test]
-fn a_plan_refuses_a_secret_owner_on_a_host_process() {
-    let mut api = host_app("api");
-    api.processes[0].secret_owner = Some("1000:1000".to_owned());
-
-    assert_eq!(process_problem(api), ProcessProblem::ContainerFieldOnHost);
 }
 
 #[test]
@@ -1383,17 +1059,6 @@ fn a_plan_refuses_an_absolute_write_path_outside_the_checkout() {
 }
 
 #[test]
-fn a_plan_leaves_the_permissions_of_a_container_app_to_docker() {
-    let mut db = container_app("db");
-    db.permissions
-        .get_or_insert_default()
-        .connect
-        .insert("api.stripe.com".into());
-
-    assert!(plan(vec![db]).is_ok());
-}
-
-#[test]
 fn a_plan_refuses_a_write_path_inside_another_write_path() {
     let mut api = sandboxed(host_app("api"));
     api.permissions.get_or_insert_default().write = ["target", "target/debug"]
@@ -1577,47 +1242,17 @@ fn a_process_with_inputs_writes_them_in_json_and_reads_them_back() {
     assert_eq!(read, api.processes[0]);
 }
 
-#[test]
-fn is_volume_owner_accepts_exactly_the_owners_that_a_plan_accepts() {
-    for owner in [
-        "keep",
-        "0",
-        "0:0",
-        "999",
-        "999:999",
-        "4294967294:4294967294",
-    ] {
-        assert!(crate::is_volume_owner(owner), "{owner}");
-    }
-    for owner in [
-        "",
-        "postgres",
-        "999:staff",
-        "999:",
-        ":999",
-        "+999",
-        "-1",
-        "1:2:3",
-        "KEEP",
-        "4294967295",
-        "0:4294967295",
-        "4294967296",
-    ] {
-        assert!(!crate::is_volume_owner(owner), "{owner:?}");
-    }
-}
+/// The JSON form for the process `server` of `host_app("api")`, whose probe
+/// is `http` with no expectations.
+const PROCESS_WITHOUT_EXPECTATIONS: &str = r#"{"name":"server","kind":"long-running","run":["{program}","serve"],"depends":[],"cwd":null,"env":[],"port":"http","ready":{"check":{"http":{"path":"/healthz"}},"period_ms":10000,"timeout_ms":1000,"success_threshold":1,"failure_threshold":3},"ready_timeout_ms":60000,"restart":{"policy":"on-failure","max":null,"backoff":{"first_ms":1000,"most_ms":30000},"resolve":"when-expired"},"stop":{"signal":"TERM","grace_ms":10000}}"#;
 
-/// The JSON form that phase 0.4.0 wrote for the process `server` of
-/// `host_app("api")`, whose probe is `http` with no expectations.
-const PROCESS_WITHOUT_EXPECTATIONS: &str = r#"{"name":"server","kind":"long-running","run":["{program}","serve"],"depends":[],"cwd":null,"env":[],"port":"http","publish":{},"volumes":{},"ready":{"check":{"http":{"path":"/healthz"}},"period_ms":10000,"timeout_ms":1000,"success_threshold":1,"failure_threshold":3},"ready_timeout_ms":60000,"restart":{"policy":"on-failure","max":null,"backoff":{"first_ms":1000,"most_ms":30000},"resolve":"when-expired"},"stop":{"signal":"TERM","grace_ms":10000}}"#;
-
-/// The process digest that phase 0.4.0 kept for that process.
+/// The process digest that phase keeps for that process.
 const PROCESS_DIGEST_WITHOUT_EXPECTATIONS: &str =
-    "989ea67dddb23d1ba2db7086d5d93f564eb3a5b5b941ad403cfd5a5d755eaad0";
+    "2fb2d60dcc460825cbc7443d3bc61fbc8e16eba54d659fe2329cf2b12693e572";
 
-/// The plan digest that phase 0.4.0 kept for `plan(vec![host_app("api")])`.
+/// The plan digest that phase keeps for `plan(vec![host_app("api")])`.
 const PLAN_DIGEST_WITHOUT_EXPECTATIONS: &str =
-    "257073ef40b73a2a9031ecd80180a255716065db1d28f4cb7a458261ef5da35b";
+    "6286cb48449ad4766d2367744f2d14610f77a275c509a4d7125b4dcda41c6d67";
 
 fn hex(digest: [u8; 32]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()

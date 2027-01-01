@@ -1077,7 +1077,6 @@ fn mxv_aws_runs_the_hosts_rustack_for_all_six_aws_kinds_on_its_ledger_port() {
         main.port.as_ref().map(|port| port.as_str()),
         Some("mxv-aws")
     );
-    assert!(main.publish.is_empty());
     assert!(matches!(
         &main.ready.as_ref().unwrap().check,
         ProbeCheck::Http { path, .. } if path == "/_localstack/health"
@@ -1170,20 +1169,6 @@ fn a_manifest_with_only_aws_kinds_plans_no_container_app() {
         "/rustack"
     );
     assert_eq!(input(&built, "mxv-aws", "version"), "0.12.2");
-}
-
-#[test]
-fn a_user_container_still_plans_one() {
-    let text = format!("{OBJECTS_AND_QUEUE}\n[containers.cache]\nimage = \"busybox:1.37.0\"\n");
-    let built = plan_of(&text, Native::default()).unwrap();
-    let containers: Vec<&str> = built
-        .plan
-        .apps()
-        .iter()
-        .filter(|app| app.runner == phase::RunnerKind::Container)
-        .map(|app| app.name.as_str())
-        .collect();
-    assert_eq!(containers, ["cache"]);
 }
 
 /// A manifest with the mysql service `db` that `web` needs.

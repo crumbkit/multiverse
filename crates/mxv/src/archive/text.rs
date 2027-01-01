@@ -201,9 +201,6 @@ impl fmt::Display for ArchiveResult {
                 "mxv deleted {entry}, which was written into a disposable directory after mxv measured it."
             )?;
         }
-        for volume in shown(&self.volumes) {
-            writeln!(formatter, "mxv {deletes} the docker volume {volume}.")?;
-        }
         for path in shown(&self.root_files) {
             writeln!(formatter, "mxv {keeps} the file {path} in the archive.")?;
         }

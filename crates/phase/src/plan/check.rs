@@ -5,7 +5,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use super::RunnerKind;
 use crate::name::{AppName, PortName, ProcessName};
 use crate::printable::in_quotes;
 
@@ -73,15 +72,6 @@ pub enum PlanError {
         /// What is wrong with it.
         problem: SourceProblem,
     },
-    /// The app's source does not suit its runner: a host app runs from an
-    /// image, or a container app runs from a release or a checkout.
-    #[non_exhaustive]
-    RunnerMismatch {
-        /// The app.
-        app: AppName,
-        /// The app's runner.
-        runner: RunnerKind,
-    },
     /// The app's permissions let it listen on a port it does not have.
     #[non_exhaustive]
     UnknownPort {
@@ -107,14 +97,6 @@ pub enum PlanError {
         app: AppName,
         /// The variable's name.
         name: String,
-    },
-    /// The app's container options cannot be used.
-    #[non_exhaustive]
-    BadContainer {
-        /// The app.
-        app: AppName,
-        /// What is wrong with them.
-        problem: ContainerProblem,
     },
     /// The app's permissions cannot be enforced as written.
     #[non_exhaustive]
@@ -151,28 +133,6 @@ pub enum SourceProblem {
     BinaryOutsideAsset(PathBuf),
 }
 
-/// What is wrong with an app's container options.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ContainerProblem {
-    /// A host app has container options.
-    OnHostApp,
-    /// A bind mount's host directory is a relative path.
-    #[non_exhaustive]
-    RelativeHostPath(PathBuf),
-    /// A bind mount or cache volume is mounted at a relative path inside the
-    /// container.
-    #[non_exhaustive]
-    RelativeContainerPath(PathBuf),
-    /// The run-as user is empty.
-    EmptyUser,
-    /// The volume owner is neither `keep` nor a numeric `uid` or
-    /// `uid:gid`. A user's name is refused, because an image's own
-    /// `/etc/passwd` could map it to root.
-    #[non_exhaustive]
-    BadOwner(String),
-}
-
 impl fmt::Display for PlanError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -203,16 +163,6 @@ impl fmt::Display for PlanError {
                     "the source of {app} cannot be used because {problem}"
                 )
             }
-            Self::RunnerMismatch { app, runner } => {
-                let runner = match runner {
-                    RunnerKind::Host => "host",
-                    RunnerKind::Container => "container",
-                };
-                write!(
-                    formatter,
-                    "{app} is a {runner} app with a source that does not suit it"
-                )
-            }
             Self::UnknownPort { app, port } => write!(
                 formatter,
                 "{app} may listen on {port}, which is not one of its ports"
@@ -226,12 +176,6 @@ impl fmt::Display for PlanError {
                 formatter,
                 "an override of {app} sets the secret {name}, and an override is never a secret"
             ),
-            Self::BadContainer { app, problem } => {
-                write!(
-                    formatter,
-                    "the container options of {app} cannot be used because {problem}"
-                )
-            }
             Self::BadPermissions { app, problem } => write!(
                 formatter,
                 "the permissions of {app} cannot be enforced because {problem}"

@@ -5,12 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Failure as _, Recovery, Then};
-use multiverse::{BoardMount, Operation, RenamedVolume, RepoUrlError};
+use crumbkit::Failure as _;
+use multiverse::{BoardMount, Operation, RepoUrlError};
 
 use super::testing::{
-    UNPRINTABLE, VALUES, advice, check_read_back, given, leaves_out, lines, program_line, run_line,
-    words,
+    UNPRINTABLE, VALUES, advice, check_read_back, given, leaves_out, program_line, run_line, words,
 };
 use crate::archive::failure::remedy;
 use crate::failures::add::{Given, Resume};
@@ -19,7 +18,6 @@ use crate::failures::{MxvFailure, RemoveFlags, Unpushed};
 use crate::needed::failures::{NeededFolder, SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::SharedTask;
-use crate::run_failures::hints::{volume_copy, volumes_renamed};
 use crate::run_failures::tests::call;
 
 #[test]
@@ -448,82 +446,6 @@ fn a_board_mount_that_failed_to_update_is_one_word_of_board_mount_update() {
     }
 }
 
-/// Returns the docker volume `old` that becomes `new` with `labels`.
-fn renamed(old: &str, new: &str, label: &str) -> RenamedVolume {
-    RenamedVolume::new(
-        "data".to_owned(),
-        old.to_owned(),
-        new.to_owned(),
-        vec![label.to_owned()],
-    )
-}
-
-#[test]
-fn a_renamed_volume_with_a_label_is_one_word_of_each_docker_command() {
-    let caller = given(&["--repo", "app"]);
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let data = renamed("triage_data", "triage_app_data", value);
-        let cache = renamed("triage_cache", "triage_app_cache", value);
-        let steps = volumes_renamed(&[data], &caller);
-        let text = advice(&steps.recovery);
-        let [person] = &steps.alternatives[..] else {
-            panic!("{steps:?}");
-        };
-        check_read_back(
-            &advice(person),
-            &[words(&["docker", "volume", "rm", "triage_data"])],
-        );
-        assert!(
-            matches!(
-                person,
-                Recovery::After {
-                    then: Then::Terminal(_),
-                    ..
-                }
-            ),
-            "{person:?}"
-        );
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "docker", value), "{text}");
-            // The words are there once, however many volumes need them.
-            let both = volumes_renamed(
-                &[renamed("triage_data", "triage_app_data", value), cache],
-                &caller,
-            );
-            assert_eq!(advice(&both.recovery), text);
-            continue;
-        }
-        check_read_back(
-            &text,
-            &[
-                words(&[
-                    "docker",
-                    "volume",
-                    "create",
-                    "--label",
-                    value,
-                    "--",
-                    "triage_app_data",
-                ]),
-                words(&[
-                    "docker",
-                    "run",
-                    "--rm",
-                    "-v",
-                    "triage_data:/from",
-                    "-v",
-                    "triage_app_data:/to",
-                    "busybox:1.37.0",
-                    "cp",
-                    "-a",
-                    "/from/.",
-                    "/to/",
-                ]),
-            ],
-        );
-    }
-}
-
 /// Values with a semicolon, a quote or a `#`, which each printed command
 /// line holds as one word.
 const PUNCTUATED: [&str; 2] = ["a;echo two", "a\\';echo two;#"];
@@ -593,22 +515,6 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
             &crate::sweep::retry(&BoardMount::new(PathBuf::from(&board), value.to_owned())),
             &[words(&["board", "-C", &board, "mount", "update", value])],
         );
-        let docker = volume_copy(&renamed("triage_data", "triage_app_data", value))
-            .expect("a punctuated label prints its commands");
-        let create = words(&[
-            "docker",
-            "volume",
-            "create",
-            "--label",
-            value,
-            "--",
-            "triage_app_data",
-        ]);
-        let found = lines(&docker, "docker");
-        crumbkit_test::check_shell_words(&[(
-            found[0],
-            &create.iter().map(String::as_str).collect::<Vec<_>>(),
-        )]);
     }
 }
 

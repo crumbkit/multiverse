@@ -26,8 +26,8 @@ mod verbs;
 
 use self::consequences::SWEEP_GOES;
 pub(crate) use self::consequences::{
-    CONTAINER_GOES, FORWARD_ALLOWS, REPAIR_GOES, SWEPT_FIRST, TRUST_ALLOWS, UNFORWARD_ALLOWS,
-    expiry_goes, grant_allows, orphans_goes,
+    FORWARD_ALLOWS, REPAIR_GOES, SWEPT_FIRST, TRUST_ALLOWS, UNFORWARD_ALLOWS, expiry_goes,
+    grant_allows, orphans_goes,
 };
 pub(crate) use self::told::Told;
 
@@ -37,8 +37,7 @@ pub(crate) enum Caller {
     /// A command that loses nothing, or its dry run.
     Safe,
     /// A command whose retry is always the caller's, beside the sentence that
-    /// says what it loses: `mxv up`, `down` and `restart`, and `mxv new`, which
-    /// sweeps first.
+    /// says what it loses: `mxv new`, which sweeps first.
     Tells(&'static str),
     /// A command that deletes `goes`.
     Deletes {
@@ -88,7 +87,6 @@ impl Caller {
             Verb::Proxy { command } => Self::proxy(command),
             Verb::Grant(args) if !args.list => Self::grant(args),
             _ if dry_run => Self::Safe,
-            Verb::Up(_) | Verb::Down(_) | Verb::Restart(_) => Self::Tells(CONTAINER_GOES),
             Verb::New(args) if !args.no_sweep => Self::Tells(SWEPT_FIRST),
             Verb::Remove(args) => Self::remove(args),
             Verb::Archive(args) => {
@@ -110,6 +108,9 @@ impl Caller {
             // is new does not compile until it stands here or above.
             Verb::New(_)
             | Verb::Add(_)
+            | Verb::Up(_)
+            | Verb::Down(_)
+            | Verb::Restart(_)
             | Verb::List(_)
             | Verb::Show(_)
             | Verb::Cd(_)

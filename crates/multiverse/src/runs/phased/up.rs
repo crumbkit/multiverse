@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use phase::{Note, Report, RunnerKind, Selection, UpDeadlines};
+use phase::{Note, Report, Selection, UpDeadlines};
 
 use super::build::{ReadSecrets, Reading, Starting};
 use super::selection::{blocked, selection, startable};
 use super::{BUILD_WAIT, BuildsPassed};
 use crate::clock;
 use crate::error::Error;
-use crate::manifest::{Manifest, Unit};
+use crate::manifest::Manifest;
 use crate::phase_plan;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::record::Workspace;
@@ -23,25 +23,15 @@ use crate::store::Store;
 /// timeouts, which covers pulling an image and starting each keeper.
 const START_MARGIN: Duration = Duration::from_secs(600);
 
-/// Returns the notes of `report` that mxv shows, by unit: the secret files
-/// that `up` rewrote or kept for each app, and the host processes that
-/// `up` restarted because their part of the plan or a value they use
-/// changed.
+/// Returns the notes of `report` that mxv shows, by unit: the host
+/// processes that `up` restarted because their part of the plan or a value
+/// they use changed.
 pub(super) fn notes_of(report: &Report) -> BTreeMap<String, Vec<ProcessNote>> {
     let mut notes: BTreeMap<String, Vec<ProcessNote>> = BTreeMap::new();
     for app in &report.apps {
         for note in &app.notes {
             let shown = match note {
-                Note::SecretsRewritten { message, .. } => ProcessNote::SecretsRewritten {
-                    message: message.clone(),
-                },
-                Note::SecretsKept { message, .. } => ProcessNote::SecretsKept {
-                    message: message.clone(),
-                },
                 Note::PlanChanged { message, .. } => ProcessNote::PlanChanged {
-                    message: message.clone(),
-                },
-                Note::VolumeOwnerUnchecked { message, .. } => ProcessNote::VolumeOwnerUnchecked {
                     message: message.clone(),
                 },
                 Note::ListenerUnknown { .. }
@@ -201,19 +191,14 @@ impl Runs {
             secrets: &secrets,
             unread: &unread,
         };
-        let containers = built
-            .plan
-            .apps()
-            .iter()
-            .any(|app| app.runner == RunnerKind::Container);
-        if containers {
-            // The lock no longer creates the run directory, so the note's
-            // write creates it.
-            self.remember_containers(&workspace.name)?;
-        }
         let ready_wait: Duration = starting
             .iter()
-            .filter_map(|name| manifest.unit(name.as_str()).and_then(Unit::ready))
+            .filter_map(|name| {
+                manifest
+                    .processes
+                    .get(name.as_str())
+                    .and_then(|process| process.ready.as_ref())
+            })
             .map(|ready| ready.timeout)
             .sum();
         let backends = u32::try_from(manifest.backends().len()).unwrap_or(u32::MAX);

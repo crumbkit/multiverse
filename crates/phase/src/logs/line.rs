@@ -87,17 +87,6 @@ pub trait LineSink {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LogNote {
-    /// The run record names a container that docker no longer has, such
-    /// as one that someone removed by hand, so the container has no log.
-    ContainerGone,
-    /// The run record names the container before docker created it, so it
-    /// has no log yet.
-    NotStarted,
-    /// phase stopped and removed the container, so its log is gone.
-    Stopped,
-    /// The run record names the container by a service name or container
-    /// id that phase cannot use, so phase did not ask docker for its log.
-    EntryUnusable,
     /// Something emptied a host process's log while phase read its last
     /// lines, so some of them are missing.
     Emptied,
@@ -111,14 +100,6 @@ impl LogNote {
     #[must_use]
     pub const fn message(self) -> &'static str {
         match self {
-            Self::ContainerGone => {
-                "docker no longer has the container that the run record names, so it has no log"
-            }
-            Self::NotStarted => "the container has not started yet, so it has no log",
-            Self::Stopped => "phase stopped and removed the container, so its log is gone",
-            Self::EntryUnusable => {
-                "the run record names the container by a name or id that phase cannot use, so phase read no log"
-            }
             Self::Emptied => {
                 "the log was emptied while phase read it, so some of its last lines are missing"
             }

@@ -27,7 +27,7 @@ fn several(dir: &Path, folders: &[&str]) -> Workspace {
 
 const AUTH: &str = "ports = [\"http\"]\n\n[processes.api]\nargv = [\"true\"]\nports = { PORT = \"http\" }\nlisten = \"http\"\n";
 
-const INBOX: &str = "[processes.server]\nargv = [\"true\"]\ndepends_on = [\"auth/api\"]\npermissions = { connect = [\"auth/api\"] }\n\n[processes.seed]\nargv = [\"true\"]\noneshot = true\ndepends_on = [\"auth/api\"]\n\n[containers.cache]\nimage = \"redis:7.4\"\ndepends_on = [\"auth/api\"]\n";
+const INBOX: &str = "[processes.server]\nargv = [\"true\"]\ndepends_on = [\"auth/api\"]\npermissions = { connect = [\"auth/api\"] }\n\n[processes.seed]\nargv = [\"true\"]\noneshot = true\ndepends_on = [\"auth/api\"]\n";
 
 #[test]
 fn a_unit_of_another_checkout_takes_its_merged_name_in_depends_on_and_connect() {
@@ -48,13 +48,9 @@ fn a_unit_of_another_checkout_takes_its_merged_name_in_depends_on_and_connect() 
     let seed = &manifest.processes["inbox-seed"];
     assert_eq!(texts(&seed.depends_on), ["auth-api"]);
     assert!(seed.oneshot);
-    assert_eq!(
-        texts(&manifest.containers["inbox-cache"].depends_on),
-        ["auth-api"]
-    );
     let order = manifest.units_in_order();
     let at = |name: &str| order.iter().position(|unit| unit.as_str() == name).unwrap();
-    for dependent in ["inbox-cache", "inbox-seed", "inbox-server"] {
+    for dependent in ["inbox-seed", "inbox-server"] {
         assert!(at("auth-api") < at(dependent), "{order:?}");
     }
 }
@@ -75,7 +71,6 @@ fn a_folder_that_the_workspace_manifest_marks_deployed_adds_no_order_and_no_gran
     assert!(server.depends_on.is_empty());
     assert!(server.other_units.is_empty());
     assert!(server.permissions.as_ref().unwrap().connect.is_empty());
-    assert!(manifest.containers["inbox-cache"].depends_on.is_empty());
 }
 
 #[test]

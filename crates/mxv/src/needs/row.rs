@@ -78,7 +78,7 @@ pub(super) enum ProvideKind {
     Port,
     /// A port that the proxy serves at a stable host name.
     Route,
-    /// A process or container.
+    /// A process.
     Unit,
     /// A socket of a `[provides.<name>]` table.
     Socket,

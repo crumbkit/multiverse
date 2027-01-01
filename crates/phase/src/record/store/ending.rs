@@ -4,20 +4,14 @@
 use std::slice;
 
 use super::journal::Journal;
-use crate::clock::wall_now;
 use crate::error::PhaseError;
-use crate::record::open::Creation;
 use crate::record::run::{Ended, EntryState, ObjectKey, RunRecord};
 
 impl Journal<'_> {
-    /// Records that phase is about to stop or remove the object `key`.
+    /// Records that phase is about to stop the object `key`.
     /// A stop request causes the end of a host process that phase stops,
     /// so its entry records the end as requested, as
-    /// [`RunRecord::mark_stop_requested`] says. A container that Docker may
-    /// still be creating and that is already recorded as stopping is not
-    /// written again, because the time of the record's last write says how
-    /// long phase has waited for it. A record written in the future is
-    /// written once more, so the wait starts now.
+    /// [`RunRecord::mark_stop_requested`] says.
     ///
     /// # Errors
     ///
@@ -26,9 +20,9 @@ impl Journal<'_> {
         self.stopping_all(slice::from_ref(key))
     }
 
-    /// Records in one write that phase is about to stop or remove each
-    /// object of `keys`, as [`Journal::stopping`] does for one. It writes
-    /// nothing when no entry is to be written.
+    /// Records in one write that phase is about to stop each object of
+    /// `keys`, as [`Journal::stopping`] does for one. It writes nothing
+    /// when `keys` is empty.
     ///
     /// # Errors
     ///
@@ -39,12 +33,7 @@ impl Journal<'_> {
             return Ok(());
         };
         let mut record = self.current(first)?;
-        let mut any = false;
         for key in keys {
-            if self.waits_for_creation(key, &record) {
-                continue;
-            }
-            any = true;
             if matches!(key, ObjectKey::Process(..)) {
                 record
                     .mark_stop_requested(key)
@@ -54,23 +43,7 @@ impl Journal<'_> {
                 .set_state(key, EntryState::Stopping)
                 .map_err(|unplanned| self.unplanned(&unplanned))?;
         }
-        if any { self.commit(record) } else { Ok(()) }
-    }
-
-    /// Reports whether `record` names the container `key` as stopping while
-    /// Docker may still be creating it, since a time that is not in the
-    /// future.
-    fn waits_for_creation(&self, key: &ObjectKey, record: &RunRecord) -> bool {
-        let ObjectKey::Container(app, process) = key else {
-            return false;
-        };
-        self.opened.is_some_and(|opened| opened <= wall_now())
-            && record.containers.iter().any(|entry| {
-                &entry.app == app
-                    && &entry.process == process
-                    && entry.state == EntryState::Stopping
-                    && entry.creation() == Creation::Asked
-            })
+        self.commit(record)
     }
 
     /// Records that the host process `key` ended as `ended`, and that its
@@ -159,8 +132,8 @@ impl Journal<'_> {
         self.finish()
     }
 
-    /// Deletes the record when every object in it is stopped, apart from
-    /// volumes that outlive the run, and reports whether it did.
+    /// Deletes the record when every object in it is stopped, and reports
+    /// whether it did.
     ///
     /// # Errors
     ///

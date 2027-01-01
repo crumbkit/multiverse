@@ -1,4 +1,4 @@
-Archive the workspaces whose change has merged, delete their build output and docker volumes, and report the disk space that this freed
+Archive the workspaces whose change has merged, delete their build output, and report the disk space that this freed
 
 Usage: mxv sweep [OPTIONS]
 

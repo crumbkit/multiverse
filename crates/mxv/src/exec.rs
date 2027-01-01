@@ -1,15 +1,13 @@
 //! `mxv exec`, which runs a one-off command in a workspace, or in the
-//! context of a running process or container of a workspace, as
-//! `docker compose exec` does for a compose service.
+//! context of a running process of a workspace.
 //!
 //! A command with no unit runs on the host through the path of a mise task
 //! of `mxv run`, so it receives the workspace's ports and every service's
 //! variables, and takes a place from deadband unless `--now` is given.
 //! A host process's command runs in the process's directory with its
 //! variables and its sandbox, and mxv says which secrets of the process it does
-//! not receive. A container's command runs inside the
-//! container through `docker exec`. mxv exits with the command's exit
-//! code, or with 128 plus the number of the signal that ended it.
+//! not receive. mxv exits with the command's exit code, or with 128 plus
+//! the number of the signal that ended it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -291,10 +289,6 @@ pub(crate) fn agent_marker() -> Option<AgentMarker> {
 /// command, and a signal that mxv takes resets to its default action in
 /// the command. After a `SIGTERM`, mxv ends as `SIGTERM` ends it once the
 /// command has ended.
-///
-/// A container's command gets a terminal only when mxv's standard input
-/// and output are both terminals, so piped output carries no terminal
-/// line endings.
 ///
 /// Returns how the command ended and whether a signal reached mxv while it
 /// ran.

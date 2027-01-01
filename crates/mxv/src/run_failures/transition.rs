@@ -1,10 +1,9 @@
 //! The message and the fields of the failures that stop a command before it
-//! starts a unit: a plan that phase cannot run, a build that did not pass,
-//! and volumes that `mxv add` would rename.
+//! starts a unit: a plan that phase cannot run, or a build that did not pass.
 
 use std::fmt;
 
-use crumbkit::{Field, FieldValue};
+use crumbkit::Field;
 use multiverse::{UnrunnableKind, in_quotes, printable};
 
 use super::RunFailure;
@@ -15,23 +14,6 @@ impl RunFailure {
     /// workspace's apps added.
     pub(super) fn transition_fields(&self) -> Vec<Field<'_>> {
         match self {
-            Self::VolumeRenamed {
-                workspace, volumes, ..
-            } => vec![
-                Field::new("workspace", workspace),
-                Field::new(
-                    "volumes",
-                    FieldValue::list(volumes.iter().map(|volume| &volume.volume)),
-                ),
-                Field::new(
-                    "old_volumes",
-                    FieldValue::list(volumes.iter().map(|volume| &volume.old)),
-                ),
-                Field::new(
-                    "new_volumes",
-                    FieldValue::list(volumes.iter().map(|volume| &volume.new)),
-                ),
-            ],
             Self::Unrunnable {
                 kind,
                 workspace,
@@ -89,8 +71,7 @@ impl RunFailure {
             | Self::Running { .. }
             | Self::PermissionsNotGranted { .. }
             | Self::StillNeeded { .. }
-            | Self::Secret { .. }
-            | Self::Volumes { .. } => Vec::new(),
+            | Self::Secret { .. } => Vec::new(),
         }
     }
 
@@ -98,22 +79,6 @@ impl RunFailure {
     /// workspace's apps added.
     pub(super) fn fmt_transition(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::VolumeRenamed {
-                workspace, volumes, ..
-            } => write!(
-                formatter,
-                "adding a checkout to the workspace {workspace} prefixes the names of its containers' volumes, and these hold data under the old names: {}; the containers would start on empty volumes",
-                volumes
-                    .iter()
-                    .map(|volume| format!(
-                        "{} in {}, which becomes {}",
-                        in_quotes(&volume.volume),
-                        in_quotes(&volume.old),
-                        in_quotes(&volume.new)
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
             Self::Unrunnable { kind, message, .. }
                 if matches!(
                     **kind,
@@ -177,8 +142,7 @@ impl RunFailure {
             | Self::Running { .. }
             | Self::PermissionsNotGranted { .. }
             | Self::StillNeeded { .. }
-            | Self::Secret { .. }
-            | Self::Volumes { .. } => Ok(()),
+            | Self::Secret { .. } => Ok(()),
         }
     }
 }

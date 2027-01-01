@@ -45,10 +45,6 @@ starmap = "server/starmap.toml"
 argv = ["./worker"]
 needs = ["store"]
 
-[containers.cache]
-image = "valkey/valkey:8.1"
-env = { VALKEY_EXTRA_FLAGS = "--save ''" }
-
 [needs.dispatcher-http]
 repo = "github.com/acme/dispatcher"
 from = "http"
@@ -200,7 +196,7 @@ fn the_starmap_file_is_named_relative_to_the_checkout_with_the_sha256_of_its_byt
 }
 
 #[test]
-fn a_process_without_a_starmap_file_has_its_services_templates_and_a_container_its_constants() {
+fn a_process_without_a_starmap_file_has_its_services_templates() {
     let (_dir, units) = read();
     let worker = &units["worker"];
     assert!(worker.starmap.is_none());
@@ -214,17 +210,6 @@ fn a_process_without_a_starmap_file_has_its_services_templates_and_a_container_i
         )]
     );
     assert_eq!(worker.needs, ["store"]);
-    let cache = &units["cache"];
-    assert_eq!(
-        cache.variables,
-        [variable(
-            "VALKEY_EXTRA_FLAGS",
-            false,
-            true,
-            &[FedBy::Constant]
-        )]
-    );
-    assert!(cache.needs.is_empty() && cache.starmap.is_none());
 }
 
 #[test]

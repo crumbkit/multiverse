@@ -33,10 +33,10 @@ pub enum Unexpired {
     /// at least one.
     Holds(Vec<Held>),
     /// The live workspace of this name has the archive's stable id, so the
-    /// docker volumes, the service data and the secrets are its own.
+    /// service data and the secrets are its own.
     UsedByWorkspace(WorkspaceName),
-    /// The archive of this name has the same stable id, so the docker
-    /// volumes, the service data and the secrets are its too.
+    /// The archive of this name has the same stable id, so the service data
+    /// and the secrets are its too.
     UsedByArchive(WorkspaceName),
     /// A record cannot be read, and it could be of a workspace or an archive
     /// that shares something with the archive.
@@ -118,8 +118,7 @@ impl<B: Backend + KnowsOrigin> Lifecycle<'_, B> {
 
     /// Returns the bytes on disk that the expiry of `archive` frees: its
     /// record with the copies of files in it, its private tar and its service
-    /// data. The docker volumes are docker's to measure, and a pin frees
-    /// nothing, because a mirror keeps every object.
+    /// data. A pin frees nothing, because a mirror keeps every object.
     #[must_use]
     pub fn archive_bytes(&self, archive: &Archive) -> u64 {
         let services = archive

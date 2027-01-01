@@ -27,7 +27,7 @@ use starmap::{ProvidedRef, Source, Spec, Unset};
 pub use starmap::Mode;
 
 use crate::canonical::sha256;
-use crate::manifest::{Manifest, Process, StarmapFound, Unit};
+use crate::manifest::{Manifest, Process, StarmapFound};
 use crate::paths::lexical;
 use crate::phase_plan::Unrunnable;
 use crate::phase_plan::provided::{
@@ -146,16 +146,6 @@ pub fn unit_variables(
         units.insert(
             name.to_string(),
             process_variables(manifest, checkout, name.as_str(), process, mode)?,
-        );
-    }
-    for (name, container) in &manifest.containers {
-        let mut found = Found::default();
-        for variable in container.env.keys() {
-            found.feed(variable, FedBy::Constant);
-        }
-        units.insert(
-            name.to_string(),
-            found.finish(None, BTreeSet::new(), BTreeMap::new()),
         );
     }
     Ok(units)
@@ -314,17 +304,11 @@ fn provided(manifest: &Manifest, reference: &ProvidedRef) -> Option<FedBy> {
     // A unit that this manifest does not declare belongs to another
     // checkout or to the workspace's manifest, and a port that the unit
     // does not have is one `mxv up` refuses, so the environment feeds both.
-    let unit = manifest.unit(unit)?;
+    let process = manifest.processes.get(unit)?;
     let port = match reference.qualifier(PORT_QUALIFIER) {
-        Some(port) if unit_ports(unit).contains(port) => port.to_owned(),
+        Some(port) if unit_ports(process).contains(port) => port.to_owned(),
         Some(_) => return None,
-        None => match unit {
-            Unit::Process(process) => process.listen.clone()?,
-            Unit::Container(container) => match container.ports.as_slice() {
-                [only] => only.port.clone(),
-                _ => return None,
-            },
-        },
+        None => process.listen.clone()?,
     };
     manifest.ports.contains(&port).then_some(FedBy::Port(port))
 }

@@ -5,7 +5,7 @@ use multiverse::{Archive, ArchiveDeleted, ArchiveState, Lifecycle, VolumesAsked,
 
 use super::delete::Deletion;
 use super::failure::{Asked, Given};
-use super::{ArchiveFailure, archives, stopped, volumes_clause};
+use super::{ArchiveFailure, archives, stopped};
 use crate::cli::RemoveArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -52,21 +52,13 @@ pub(crate) fn remove(
     // The plan refuses before the question and in a dry run, as the deletion
     // itself would.
     let Deletion {
-        volumes: names,
         services,
         stopped,
         mut warnings,
-    } = Deletion::plan(
-        environment,
-        &workspaces,
-        &lifecycle,
-        &archive,
-        args.delete_volumes,
-        given,
-    )?;
+    } = Deletion::plan(environment, &workspaces, &lifecycle, &archive)?;
     if output.is_dry_run() {
         return Ok(Prose::new(
-            RemovalResult::of_archive(&archive, names, warnings, true)
+            RemovalResult::of_archive(&archive, Vec::new(), warnings, true)
                 .with_services(services.as_deref())
                 .with_stopped(&stopped),
         ));
@@ -74,16 +66,13 @@ pub(crate) fn remove(
     let mut text = format!(
         "Delete the archive {name} and its pins? `mxv restore` cannot bring the workspace back afterwards."
     );
-    text.push_str(&volumes_clause(&names));
     text.push_str(&crate::verbs::services_clause(services.as_deref()));
     text.push_str(crate::failures::removal::SECRETS_CLAUSE);
     text.push_str(&stopped::removal_clause(&stopped));
     crate::question::confirm(output, args.yes, &text)?;
-    // The archive holds the only record of the volumes' stable id, so it
-    // stays until the volumes are gone, and a failure can be tried again.
     // Under the lock, the library reads the archive again and deletes only
     // the archive that the question was about.
-    let asked = VolumesAsked::new(names.clone()).with_stopped(stopped);
+    let asked = VolumesAsked::new().with_stopped(stopped);
     let outcome = lifecycle
         .delete_archive(&archive, &asked)
         .map_err(MxvFailure::from)?;
@@ -91,7 +80,7 @@ pub(crate) fn remove(
         ArchiveDeleted::Done(removed) => {
             warnings.extend(removed.warnings);
             Ok(Prose::new(
-                RemovalResult::of_archive(&removed.archive, names, warnings, false)
+                RemovalResult::of_archive(&removed.archive, Vec::new(), warnings, false)
                     .with_services(removed.services.as_deref())
                     .with_secrets(removed.secrets)
                     .with_stopped(&removed.stopped),
@@ -105,12 +94,6 @@ pub(crate) fn remove(
             )))
         }
         ArchiveDeleted::HalfMoved(other) => Err(half_moved(&name, &other).into()),
-        ArchiveDeleted::VolumesInUse(workspace) => Err(ArchiveFailure::VolumesInUse {
-            name: name.to_string(),
-            workspace: workspace.to_string(),
-            given,
-        }
-        .into()),
         ArchiveDeleted::Changed => Err(ArchiveFailure::Changed {
             given,
             name: name.to_string(),

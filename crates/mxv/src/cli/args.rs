@@ -50,10 +50,10 @@ pub(crate) struct NewArgs {
     #[arg(long, value_name = "MOUNT", value_parser = board_mount, action = clap::ArgAction::Append, value_delimiter = ',')]
     pub(crate) board_mount: Vec<multiverse::BoardMount>,
 
-    /// Without it, a real run archives merged workspaces and deletes docker volumes
+    /// Without it, a real run archives merged workspaces first
     #[arg(
         long,
-        long_help = "Archive no merged workspace first. Without the flag, the command archives each one and deletes its docker volumes, and a dry run only names them"
+        long_help = "Archive no merged workspace first. Without the flag, the command archives each one, and a dry run only names them"
     )]
     pub(crate) no_sweep: bool,
 
@@ -150,13 +150,9 @@ pub(crate) struct RemoveArgs {
     #[arg(long, conflicts_with_all = ["force", "delete_unmerged"])]
     pub(crate) archived: bool,
 
-    /// Discard uncommitted changes, untracked files, ignored files such as .env and a clone's stashes, also inside its submodules, and stop running units; a checkout's unmerged branch and the workspace's volumes are still kept
+    /// Discard uncommitted changes, untracked files, ignored files such as .env and a clone's stashes, also inside its submodules, and stop running units; a checkout's unmerged branch is still kept
     #[arg(long)]
     pub(crate) force: bool,
-
-    /// Delete the workspace's docker volumes and the data in them
-    #[arg(long)]
-    pub(crate) delete_volumes: bool,
 
     /// Delete branches with unmerged commits, commits on a detached HEAD, and commits of a clone, a submodule or an untracked repository that no remote holds
     #[arg(long)]

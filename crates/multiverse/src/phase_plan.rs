@@ -49,7 +49,7 @@ use std::time::Duration;
 
 use phase::{AppName, AppPlan, Plan, PortName, ProcessName, WorkspaceId};
 
-use crate::manifest::{Manifest, Process, Unit};
+use crate::manifest::{Manifest, Process};
 use crate::name::WorkspaceName;
 use crate::needs;
 use crate::paths::lexical;
@@ -57,11 +57,10 @@ use crate::record::Workspace;
 use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
 pub(crate) use names::app_name;
-use names::{port_name, texts};
+use names::port_name;
 
 mod caller;
 mod compared;
-mod container_app;
 mod digest;
 mod environment;
 mod finish;
@@ -83,7 +82,6 @@ mod unrunnable;
 mod urls;
 
 pub use caller::{CallerEnvironment, PASSED_THROUGH, PHASE_SETS};
-use container_app::container_app;
 #[cfg(test)]
 use digest::keyed_digest;
 pub(crate) use environment::ManifestEnvironment;
@@ -275,38 +273,25 @@ fn assemble(
     }
     for app in inputs.manifest.units_in_order() {
         let name = app.to_string();
-        let (plan, vars) = match inputs.manifest.unit(&name) {
-            Some(Unit::Process(process)) => {
-                let host = match host_app(inputs, &app, process) {
-                    Err(why) if extra.is_some() && why.kind.is_of_a_starmap_file() => {
-                        notes.insert(name, vec![processes::note(&app)]);
-                        left.push(app);
-                        continue;
-                    }
-                    host => host?,
-                };
-                if !host.notes.is_empty() {
-                    notes.insert(name.clone(), host.notes);
-                }
-                dependencies.units.insert(name, host.needs);
-                compared.insert(app.clone(), host.compared);
-                hidden.extend(host.hidden);
-                (host.plan, host.vars)
-            }
-            Some(Unit::Container(container)) => {
-                dependencies.units.insert(
-                    name,
-                    needs::UnitPlan {
-                        after: texts(&container.depends_on),
-                        ..needs::UnitPlan::default()
-                    },
-                );
-                container_app(inputs, &app, container)?
-            }
-            None => continue,
+        let Some(process) = inputs.manifest.processes.get(&app) else {
+            continue;
         };
-        apps.push(plan);
-        values.insert(app, vars);
+        let host = match host_app(inputs, &app, process) {
+            Err(why) if extra.is_some() && why.kind.is_of_a_starmap_file() => {
+                notes.insert(name, vec![processes::note(&app)]);
+                left.push(app);
+                continue;
+            }
+            host => host?,
+        };
+        if !host.notes.is_empty() {
+            notes.insert(name.clone(), host.notes);
+        }
+        dependencies.units.insert(name, host.needs);
+        compared.insert(app.clone(), host.compared);
+        hidden.extend(host.hidden);
+        apps.push(host.plan);
+        values.insert(app, host.vars);
     }
     processes::forget(&left, &mut apps, &mut dependencies);
     // The checks run before phase or any build sees the plan, so a plan

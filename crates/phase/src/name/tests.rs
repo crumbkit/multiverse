@@ -1,7 +1,6 @@
 use super::{
-    AppName, BadName, MOST_NAME_BYTES, PortName, ProcessName, VariableName, VolumeName,
-    WorkspaceId, WorkspaceName, check_unit_name, is_loader_variable, is_unit_name,
-    is_variable_name,
+    AppName, BadName, MOST_NAME_BYTES, PortName, ProcessName, VariableName, WorkspaceId,
+    WorkspaceName, check_unit_name, is_loader_variable, is_unit_name, is_variable_name,
 };
 
 #[test]
@@ -80,12 +79,6 @@ fn a_workspace_id_holds_no_underscore_or_dot() {
         "a.b".parse::<WorkspaceId>(),
         Err(BadName::BadCharacter('.'))
     );
-}
-
-#[test]
-fn a_volume_name_follows_the_rule_of_a_process_name() {
-    assert!("cargo-cache".parse::<VolumeName>().is_ok());
-    assert_eq!("a/b".parse::<VolumeName>(), Err(BadName::BadCharacter('/')));
 }
 
 #[test]

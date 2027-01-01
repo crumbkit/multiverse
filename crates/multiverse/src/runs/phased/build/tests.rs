@@ -368,23 +368,6 @@ fn routine_access_is_judged_again_under_the_lock() {
 }
 
 #[test]
-fn a_selection_of_containers_alone_asks_for_nothing() {
-    let mut world = World::new();
-    world.ungranted = true;
-    let mut admission = Recording::default();
-    let runs = world.runs();
-
-    let ended = world.build(
-        &runs,
-        "[containers.db]\nimage = \"postgres:17.2\"\n",
-        &mut admission,
-    );
-
-    assert_eq!(ended, BuildEnded::Passed);
-    assert!(!world.dir.path().join("phase").join("grants").exists());
-}
-
-#[test]
 fn a_build_asks_the_admission_with_the_workspaces_name() {
     let mut world = World::new();
     let mut admission = Recording::default();

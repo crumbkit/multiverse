@@ -889,7 +889,7 @@ fn an_archive_whose_branch_origin_lost_during_the_question_stays() {
 
 #[test]
 fn an_expiry_stopped_after_each_step_finishes_on_the_next_clean() {
-    for step in ["volumes", "unpinned"] {
+    for step in ["services", "unpinned"] {
         let setup = clones();
         let checkout = setup.merged();
         write(checkout.join(".git/info/exclude"), ".env\n");

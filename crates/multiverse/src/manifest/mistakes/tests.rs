@@ -86,18 +86,6 @@ fn the_variable_to_add_for_a_port_is_one_that_no_needed_service_sets() {
 }
 
 #[test]
-fn a_port_placeholder_in_the_env_of_a_container_warns_and_names_the_containers_own_port() {
-    let text = "ports = [\"web\", \"api\"]\n\n[containers.web]\nimage = \"nginx:1.27\"\nports = { 80 = \"web\" }\n\n[containers.web.env]\nSELF = \"http://127.0.0.1:{port.web}\"\nAPI = \"http://127.0.0.1:{port.api}\"\nTYPO = \"{port.nope}\"\n";
-    assert_eq!(
-        warnings(text),
-        [
-            "\"/repo/mxv.toml\":8: the variable `SELF` of the container `web` passes `{port.web}` on as text, because mxv replaces it only in the `env` of a process; write `80`, the port inside the container",
-            "\"/repo/mxv.toml\":9: the variable `API` of the container `web` passes `{port.api}` on as text, because mxv replaces it only in the `env` of a process; run the program that needs the port as a process",
-        ]
-    );
-}
-
-#[test]
 fn text_that_only_looks_like_a_placeholder_of_a_declared_port_gets_no_warning() {
     for argv in [
         // The port is not declared.
@@ -269,7 +257,7 @@ fn the_mistakes_of_a_file_are_every_kind_in_the_order_of_their_lines() {
     );
     assert_eq!(
         told[0].2,
-        "no unit of this file listens on, publishes or receives the port of the route `ghost`, so it leads nowhere unless the workspace manifest serves it; name the port in the `listen` of the process or the `ports` of the container that serves it"
+        "no unit of this file listens on or receives the port of the route `ghost`, so it leads nowhere unless the workspace manifest serves it; name the port in the `listen` of the process that serves it"
     );
     assert_eq!(
         told[1].2,
@@ -278,7 +266,7 @@ fn the_mistakes_of_a_file_are_every_kind_in_the_order_of_their_lines() {
 }
 
 #[test]
-fn a_route_that_a_unit_listens_on_publishes_or_receives_is_no_mistake() {
-    let text = "ports = [\"web\", \"second\", \"third\", \"db\", \"task-only\"]\nroutes = [\"web\", \"second\", \"third\", \"db\"]\n\n[processes.web]\nargv = [\"serve\"]\nports = { PORT = \"web\", SECOND = \"second\" }\nenv = { THIRD = \"127.0.0.1:{port.third}\" }\nlisten = \"web\"\n\n[containers.db]\nimage = \"nginx:1.27\"\nports = { 80 = \"db\" }\n";
+fn a_route_that_a_unit_listens_on_or_receives_is_no_mistake() {
+    let text = "ports = [\"web\", \"second\", \"third\", \"task-only\"]\nroutes = [\"web\", \"second\", \"third\"]\n\n[processes.web]\nargv = [\"serve\"]\nports = { PORT = \"web\", SECOND = \"second\" }\nenv = { THIRD = \"127.0.0.1:{port.third}\" }\nlisten = \"web\"\n";
     assert_eq!(found(text, Path::new("/nowhere")), []);
 }

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::process::port_placeholder;
-use super::raw::{RawContainer, RawManifest};
+use super::raw::RawManifest;
 use super::workspace_table;
 use super::{Errors, MANIFEST_FILE, Manifest, Process};
 use crate::name::{is_quotable, quoted};
@@ -135,16 +135,6 @@ pub(super) fn unread_words(
                 }),
         );
     }
-    for (name, container) in &raw.containers {
-        for (variable, value) in &container.env {
-            let ports: BTreeSet<&str> = named_ports(value, &manifest.ports).collect();
-            found.extend(ports.into_iter().map(|port| Mistake {
-                kind: MistakeKind::PortPlaceholder,
-                line: Some(errors.line(&variable.span())),
-                message: container_message(name.get_ref(), variable.get_ref(), port, container),
-            }));
-        }
-    }
     found.sort_by_key(|mistake| mistake.line);
     found
 }
@@ -162,14 +152,10 @@ fn ports_in<'a>(words: &'a [String], ports: &[String]) -> BTreeSet<&'a str> {
         .collect()
 }
 
-/// Returns each route of `manifest` whose port no unit listens on,
-/// publishes or receives.
+/// Returns each route of `manifest` whose port no process listens on or
+/// receives.
 fn unserved_routes(manifest: &Manifest) -> impl Iterator<Item = &String> {
-    let units = manifest.processes.keys().chain(manifest.containers.keys());
-    let used: BTreeSet<&str> = units
-        .filter_map(|name| manifest.unit(name.as_str()))
-        .flat_map(unit_ports)
-        .collect();
+    let used: BTreeSet<&str> = manifest.processes.values().flat_map(unit_ports).collect();
     manifest
         .routes
         .iter()
@@ -189,20 +175,20 @@ impl Manifest {
 }
 
 /// Returns the sentence of the route `route` of a workspace's merged
-/// manifest that no unit can serve. A checkout's port can have another name
-/// there than in the checkout's own file, which is the one to change.
+/// manifest that no process can serve. A checkout's port can have another
+/// name there than in the checkout's own file, which is the one to change.
 fn unserved_message(route: &str) -> String {
     format!(
-        "the route {} leads to no unit, because none listens on, publishes or receives its port; in the file that declares the port, name it in the `listen` of the process or the `ports` of the container that serves it",
+        "the route {} leads to no unit, because none listens on or receives its port; in the file that declares the port, name it in the `listen` of the process that serves it",
         quoted(route)
     )
 }
 
-/// Returns the sentence of the route `route` that no unit of its own file
-/// can serve. The workspace manifest can serve it all the same.
+/// Returns the sentence of the route `route` that no process of its own
+/// file can serve. The workspace manifest can serve it all the same.
 fn unserved_in_file_message(route: &str) -> String {
     format!(
-        "no unit of this file listens on, publishes or receives the port of the route {}, so it leads nowhere unless the workspace manifest serves it; name the port in the `listen` of the process or the `ports` of the container that serves it",
+        "no unit of this file listens on or receives the port of the route {}, so it leads nowhere unless the workspace manifest serves it; name the port in the `listen` of the process that serves it",
         quoted(route)
     )
 }
@@ -270,25 +256,4 @@ fn variable_message(unit: &str, variable: &str) -> String {
 /// Returns a command under `key` whose shell reads the variable `variable`.
 fn shell_example(key: &str, variable: &str) -> String {
     format!(r#"`{key} = ["sh", "-c", "exec <program> \"${variable}\""]`"#)
-}
-
-/// Returns the sentence of the placeholder of `port` in the variable
-/// `variable` of `container`, which is named `unit`.
-fn container_message(unit: &str, variable: &str, port: &str, container: &RawContainer) -> String {
-    // The manifest has parsed, so each key is a port number.
-    let own = container
-        .ports
-        .iter()
-        .find(|(_, published)| published.get_ref() == port)
-        .map(|(number, _)| number.get_ref());
-    let instead = own.map_or_else(
-        || "run the program that needs the port as a process".to_owned(),
-        |number| format!("write `{number}`, the port inside the container"),
-    );
-    format!(
-        "the variable {} of the container {} passes {} on as text, because mxv replaces it only in the `env` of a process; {instead}",
-        quoted(variable),
-        quoted(unit),
-        port_placeholder(port)
-    )
 }

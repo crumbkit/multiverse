@@ -117,15 +117,14 @@ pub(super) struct RawManifest {
     pub(super) routes: Vec<Spanned<String>>,
     /// The programs that `mxv up` runs on the host, by name. A name is 1 to
     /// 64 lowercase letters, digits, '-' and '_', starts with a letter or
-    /// digit and not with "mxv-", and no container has it.
+    /// digit and not with "mxv-".
     #[serde(default)]
     #[schemars(with = "BTreeMap<String, RawProcess>")]
     pub(super) processes: BTreeMap<Spanned<String>, RawProcess>,
-    /// The containers that `mxv up` runs with docker, by name, under the
-    /// name rule of `processes`.
+    /// Removed. mxv no longer runs Docker containers.
     #[serde(default)]
-    #[schemars(with = "BTreeMap<String, RawContainer>")]
-    pub(super) containers: BTreeMap<Spanned<String>, RawContainer>,
+    #[schemars(with = "Refused")]
+    pub(super) containers: Option<Spanned<IgnoredAny>>,
     /// Globs of directories that a build makes again, such as
     /// "web/test-results/", which mxv may delete when git ignores them. Each
     /// is relative to the repository, ends with '/', and has no '..' and no
@@ -313,64 +312,13 @@ pub(super) struct RawPermissions {
     pub(super) connect: Vec<Spanned<String>>,
 }
 
-/// One container as TOML holds it.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RawContainer {
-    /// The image, with a digest or a tag other than `latest`, such as
-    /// "redis:7.4".
-    #[schemars(with = "String")]
-    pub(super) image: Spanned<String>,
-    /// The arguments that replace the image's command, one string each.
-    pub(super) command: Option<Vec<String>>,
-    /// Variables that it receives, as they are written: a value takes no
-    /// `{port.<name>}`.
-    #[serde(default)]
-    #[schemars(with = "BTreeMap<String, String>")]
-    pub(super) env: BTreeMap<Spanned<String>, String>,
-    /// The ports that it publishes, such as `6379 = "cache"`: the key is the
-    /// port inside the container, from 1 to 65535, and the value is a name
-    /// in the top-level `ports`.
-    #[serde(default)]
-    #[schemars(with = "BTreeMap<String, String>")]
-    pub(super) ports: BTreeMap<Spanned<String>, Spanned<String>>,
-    /// The named volumes that keep its data, such as `data = "/data"`: the
-    /// key is a name of 1 to 64 letters, digits, '-' and '_', and the value
-    /// is an absolute path in the container without ':' or ','.
-    #[serde(default)]
-    #[schemars(with = "BTreeMap<String, String>")]
-    pub(super) volumes: BTreeMap<Spanned<String>, Spanned<String>>,
-    /// The owner of its volumes: a numeric uid or uid:gid, such as
-    /// "999:999", or "keep" to leave them as they are. It needs a volume. The
-    /// default is the user that the container runs as.
-    #[schemars(with = "Option<String>")]
-    pub(super) owner: Option<Spanned<String>>,
-    /// When the container counts as ready. It takes `port` and no `log`. The
-    /// default is when the one port that it publishes accepts a connection,
-    /// or, with none or several, once it has run for a short time.
-    pub(super) ready: Option<RawReady>,
-    /// As for a process.
-    #[serde(default)]
-    #[schemars(with = "Vec<String>")]
-    pub(super) depends_on: Vec<Spanned<String>>,
-    /// Only a process takes permissions. mxv refuses them here.
-    #[serde(default)]
-    #[schemars(with = "Refused")]
-    pub(super) permissions: Option<Spanned<IgnoredAny>>,
-    /// As for a process. Exactly one port that it publishes must be in
-    /// `routes`.
-    #[serde(default)]
-    #[schemars(with = "Vec<String>")]
-    pub(super) hosts: Vec<Spanned<String>>,
-}
-
 /// A readiness check as TOML holds it.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawReady {
     /// The name in the top-level `ports` that must accept a connection, one
-    /// that the unit listens on, receives or publishes. The default is the
-    /// one that it listens on or publishes. Not with `log`.
+    /// that the process listens on or receives. The default is the one that
+    /// it listens on. Not with `log`.
     #[schemars(with = "Option<String>")]
     pub(super) port: Option<Spanned<String>>,
     /// A regular expression that a line of its log must match. Not empty,

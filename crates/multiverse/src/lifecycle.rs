@@ -36,7 +36,7 @@ pub struct Lifecycle<'a, B> {
     workspaces: &'a Workspaces<B>,
     /// The archives and their records.
     archives: &'a Archives,
-    /// The run files, the docker volumes and the lock of each workspace.
+    /// The run files and the lock of each workspace.
     runs: &'a Runs,
     /// The check for a process outside phase that works in a workspace.
     in_use: InUse,
@@ -68,7 +68,7 @@ const fn nobody(_workspace: &Workspace) -> Result<Option<String>, Error> {
 
 impl<'a, B> Lifecycle<'a, B> {
     /// Returns the destructive commands of `workspaces` and `archives`,
-    /// whose run files, volumes and locks `runs` holds. An archive or a
+    /// whose run files and locks `runs` holds. An archive or a
     /// removal checks no process outside phase until
     /// [`Lifecycle::with_in_use`] gives it the check, and a removal deletes
     /// no secret until [`Lifecycle::with_forget`] gives it the deletion.
@@ -113,23 +113,23 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// the workspace's name, reads the record again, and compares it with
     /// `confirmed` before it stops or deletes anything. Then it stops the
     /// units, deletes the workspace's generated and saved secrets, deletes
-    /// the checkouts and the record, deletes the run files, deletes the
-    /// docker volumes, and deletes the directory of its service data, and
+    /// the checkouts and the record, deletes the run files, and deletes the
+    /// directory of its service data, and
     /// it holds the lock through the last deletion. A step that fails after
     /// the record is gone ends the removal with [`Removed::Unfinished`],
     /// which names what remains for `mxv repair --orphans`.
     ///
     /// The record that differs from the confirmed one, running units that
-    /// `asked` did not allow, a process outside phase that works in the
-    /// workspace when `asked` is not forced, and a docker volume that `asked` did not name
+    /// `asked` did not allow, and a process outside phase that works in the
+    /// workspace when `asked` is not forced
     /// each end the removal before the first stop.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Busy`] when another command holds the lock for the
     /// whole lock wait, the error of the deletion of the secrets, such as
-    /// [`Error::KeychainRefused`], and the errors of [`Workspaces::remove`],
-    /// of the listing of the docker volumes and of the stop. The steps
+    /// [`Error::KeychainRefused`], and the errors of [`Workspaces::remove`]
+    /// and of the stop. The steps
     /// before a failure stay done, the record stays, and the lock is
     /// released, so the command can run again.
     pub fn remove(&self, confirmed: Removal, asked: &RemoveAsked) -> Result<Removed, Error> {
@@ -149,14 +149,6 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             && let Some(reason) = (self.in_use)(&record)?
         {
             return Ok(Removed::InUse(reason));
-        }
-        let volumes = self.runs.volumes(&record)?;
-        if volumes
-            .names()
-            .iter()
-            .any(|volume| !asked.volumes.contains(volume))
-        {
-            return Ok(Removed::Changed);
         }
         if !running.is_empty() {
             let outcome = self.runs.down(&lock, &record, None, &[], Needed::Stop)?;
@@ -180,7 +172,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             RemovalOutcome::Changed(RemovalPlan::NotFound) => return Ok(Removed::Unchanged),
             RemovalOutcome::Changed(plan) => return Ok(Removed::Refused(plan)),
         };
-        Ok(self.delete_rest(removal, volumes, secrets))
+        Ok(self.delete_rest(removal, secrets))
     }
 
     /// Deletes the archive that `confirmed` is. It takes the lock of the
@@ -207,18 +199,17 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// while a move of the archive to a dated name is half done, and returns
     /// [`ArchiveDeleted::HalfMoved`].
     ///
-    /// When `asked` names docker volumes, it refuses while a live workspace
-    /// has the archive's stable id, and refuses when docker holds a volume of
-    /// the archive that `asked` did not name. Then it deletes those volumes,
-    /// the workspace's generated and saved secrets through the deletion that
-    /// [`Lifecycle::with_forget`] gave, the pins and the record, in that
-    /// order, so the record that holds the stable id stays until the
-    /// volumes and the secrets are gone, and a failure can be tried again.
-    /// The secrets stay when a live workspace has the archive's stable id,
-    /// as after a restore that left its archive's record, because they are
-    /// that workspace's. An archive that holds the mark of a restore that died,
-    /// with no workspace of the name, has what that restore made deleted
-    /// before its record goes, because the mark goes with the record.
+    /// Deletes the workspace's generated and saved secrets through the
+    /// deletion that [`Lifecycle::with_forget`] gave, its service data, the
+    /// pins and the record, in that order, so the record that holds the
+    /// stable id stays until the secrets and service data are gone, and a
+    /// failure can be tried again.
+    /// The secrets and service data stay when a live workspace has the
+    /// archive's stable id, as after a restore that left its archive's
+    /// record, because they are that workspace's. An archive that holds the
+    /// mark of a restore that died, with no workspace of the name, has what
+    /// that restore made deleted before its record goes, because the mark
+    /// goes with the record.
     /// [`Workspaces::stopped_restore`] decides what that is again here, and
     /// when it names a directory or a branch that `asked` did not, nothing is
     /// deleted.
@@ -231,7 +222,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// anything, when the archive holds the mark of a stopped restore whose
     /// directory holds an entry that the mark does not account for, as
     /// [`Workspaces::stopped_restore`] says. Returns the errors of the
-    /// archive's record, of docker, of the deletion of the secrets, such as
+    /// archive's record, of the deletion of the secrets, such as
     /// [`Error::KeychainRefused`], which keeps the archive, and of
     /// [`Workspaces::remove_archive`]; when one of those fails, the
     /// deletions before it stay done.
@@ -253,48 +244,23 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         }
         // A stopped restore whose directory holds the person's files, or
         // that left more than the question named, ends the deletion before
-        // the volumes go, so nothing is deleted.
+        // anything is deleted.
         let stopped = self.workspaces.stopped_restore(&archive)?;
         if !asked.stopped.covers(&stopped) {
             return Ok(ArchiveDeleted::Changed);
         }
-        if !asked.volumes.is_empty() {
-            if let Some(workspace) = self.volumes_in_use(&archive)? {
-                return Ok(ArchiveDeleted::VolumesInUse(workspace));
-            }
-            let volumes = match archive
-                .workspace_id
-                .as_ref()
-                .filter(|_| archive.containers_ran)
-            {
-                Some(id) => Some(self.runs.archived_volumes(id)?),
-                None => None,
-            };
-            if let Some(volumes) = volumes {
-                if volumes
-                    .names()
-                    .iter()
-                    .any(|volume| !asked.volumes.contains(volume))
-                {
-                    return Ok(ArchiveDeleted::Changed);
-                }
-                if !volumes.is_empty() {
-                    self.runs.delete_volumes(volumes)?;
-                }
-            }
-        }
-        (self.workspaces.checkpoint)("volumes")?;
         // The record holds the only copy of the stable id, so the secrets
         // and the service data go before it, and a Keychain that refuses
         // keeps the archive. An archive runs no unit, so nothing has its
         // cluster open.
         let (mut services, mut secrets) = (None, 0);
         if let Some(id) = &archive.workspace_id
-            && self.volumes_in_use(&archive)?.is_none()
+            && self.workspace_in_use(&archive)?.is_none()
         {
             secrets = (self.forget)(self.runs.keychain(), id)?;
             services = self.runs.delete_service_data(id)?;
         }
+        (self.workspaces.checkpoint)("services")?;
         // A restore that died leaves what its mark lists, and the mark goes
         // with the record, so it is undone first. A workspace that holds the
         // name means the restore finished, and the mark is stale.
@@ -318,15 +284,15 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     }
 
     /// Returns the name of the live workspace that has the stable id of
-    /// `archive`, because its docker volumes are then that workspace's. A
-    /// workspace whose directories are partly gone counts too, so its
-    /// volumes stay until `mxv remove` removes it.
+    /// `archive`, because its service data and secrets are then that
+    /// workspace's. A workspace whose directories are partly gone counts
+    /// too, so its data stays until `mxv remove` removes it.
     ///
     /// # Errors
     ///
     /// Returns [`Error::StateUnreadable`] when the workspace records cannot
     /// be read.
-    pub fn volumes_in_use(&self, archive: &Archive) -> Result<Option<WorkspaceName>, Error> {
+    pub fn workspace_in_use(&self, archive: &Archive) -> Result<Option<WorkspaceName>, Error> {
         let live = self.workspaces.store.list()?.workspaces;
         Ok(live
             .iter()

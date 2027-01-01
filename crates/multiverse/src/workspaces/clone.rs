@@ -228,12 +228,6 @@ impl<B: Backend> Workspaces<B> {
             | Error::TemplateAmbiguous { .. }
             | Error::ManifestUntrusted { .. }
             | Error::NoFreePort { .. }
-            | Error::DockerMissing { .. }
-            | Error::DockerComposeMissing { .. }
-            | Error::DockerNoAddressPool { .. }
-            | Error::DockerUnavailable { .. }
-            | Error::DockerFailed { .. }
-            | Error::DockerForeign { .. }
             | Error::Phase { .. }) => other,
         };
         match store::lock(Path::new(&lock), Duration::ZERO) {

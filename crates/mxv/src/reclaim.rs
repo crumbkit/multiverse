@@ -10,7 +10,7 @@
 //! age is `--idle`, or else the config file's `stop_idle`, or else
 //! [`DEFAULT_STOP_IDLE`]. Reclaim stops the idle workspaces that were
 //! active least recently, until the resident memory of their processes
-//! and containers covers the need, through the same stop as `mxv down`,
+//! covers the need, through the same stop as `mxv down`,
 //! and marks each one so that `mxv status` says so and `mxv up` starts the
 //! same processes again.
 //!
@@ -190,10 +190,9 @@ fn memory(
             Some(Verdict::Idle { .. }) => Ok(measured.row(
                 ReclaimState::Kept,
                 0,
-                if measured.bytes == 0 && measured.containers > 0 {
-                    "it is idle, and only its containers hold resident memory, which Docker Desktop's virtual machine does not return to macOS at once".to_owned()
-                } else if measured.bytes == 0 {
-                    "it is idle, and its units hold no resident memory that mxv can measure".to_owned()
+                if measured.bytes == 0 {
+                    "it is idle, and its units hold no resident memory that mxv can measure"
+                        .to_owned()
                 } else {
                     "it is idle, and stopping workspaces that were idle longer covers the need"
                         .to_owned()

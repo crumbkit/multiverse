@@ -18,8 +18,7 @@ use crate::failures::MxvFailure;
 use crate::units::Size;
 
 /// Returns the options of an archive of the workspace `name` with `args`,
-/// from the config file's `archive_max_file` and whether a container of the
-/// workspace ran.
+/// from the config file's `archive_max_file`.
 ///
 /// The question of `mxv archive` names each path that only a repository's
 /// `mxv.toml` declares disposable, so a yes deletes those and no
@@ -32,15 +31,14 @@ use crate::units::Size;
 /// keeps.
 pub(crate) fn options(
     environment: &Environment,
-    name: &WorkspaceName,
+    _name: &WorkspaceName,
     args: &ArchiveArgs,
 ) -> Result<ArchiveOptions, crumbkit::Error> {
     let max_file = environment
         .config()?
         .archive_max_file
         .unwrap_or(ARCHIVE_MAX_FILE);
-    let ran = environment.runs()?.containers_ran(name);
-    let options = ArchiveOptions::new(args.force, ran).with_max_file(max_file);
+    let options = ArchiveOptions::new(args.force, false).with_max_file(max_file);
     Ok(if args.answered() {
         unasked(options, args.keeps_test_output)
     } else {

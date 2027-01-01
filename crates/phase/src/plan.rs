@@ -18,7 +18,6 @@ use crate::sandbox::WorkspacePaths;
 use crate::source::Source;
 
 mod check;
-pub(crate) mod container;
 mod own_server;
 pub(crate) mod probe;
 mod process;
@@ -26,11 +25,10 @@ mod process_file;
 pub(crate) mod restart;
 
 use check::check_apps;
-pub use check::{ContainerProblem, PermissionProblem, PlanError, ProcessProblem, SourceProblem};
+pub use check::{PermissionProblem, PlanError, ProcessProblem, SourceProblem};
 pub(crate) use check::{STATE, write_paths};
-use container::ContainerOptions;
 pub use own_server::OwnServer;
-pub use process::{Permissions, ProcessKind, ProcessPlan, SecretDelivery};
+pub use process::{Permissions, ProcessKind, ProcessPlan};
 pub use process_file::OnceWithoutOneshot;
 
 #[cfg(test)]
@@ -78,12 +76,11 @@ impl Plan {
     /// # Errors
     ///
     /// Returns a [`PlanError`] when two apps share a name, two processes of
-    /// an app share a name, an app depends on an app the plan lacks, an
-    /// app's source does not suit its runner, the dependencies form a
-    /// cycle, a port is not one of its app's ports, a secret has a value in
-    /// the plan, or a process's command, environment, probe or container
-    /// fields are unusable, or the processes of an app depend on each other
-    /// in a cycle.
+    /// an app share a name, an app depends on an app the plan lacks, the
+    /// dependencies form a cycle, a port is not one of its app's ports, a
+    /// secret has a value in the plan, or a process's command, environment
+    /// or probe fields are unusable, or the processes of an app depend on
+    /// each other in a cycle.
     pub fn new(
         workspace: WorkspaceName,
         id: WorkspaceId,
@@ -222,9 +219,6 @@ impl From<Plan> for PlanFile {
 pub enum RunnerKind {
     /// Each process runs on the machine, under a keeper and the sandbox.
     Host,
-    /// The app is one Docker Compose project, and each process is one of
-    /// its services.
-    Container,
 }
 
 /// One app of a plan.
@@ -236,8 +230,7 @@ pub struct AppPlan {
     pub name: AppName,
     /// How the app's processes run.
     pub runner: RunnerKind,
-    /// Where the app's program comes from. A host app uses a release or a
-    /// checkout, and a container app uses an image.
+    /// Where the app's program comes from: a release or a checkout.
     pub source: Source,
     /// The app's named ports and the host port that multiverse's ledger
     /// gives each one. phase never allocates a port.
@@ -268,10 +261,6 @@ pub struct AppPlan {
     /// records only its name.
     #[serde(default)]
     pub overrides: BTreeSet<String>,
-    /// The bind mounts, cache volumes and run-as user of a container app. A
-    /// host app leaves them empty.
-    #[serde(default)]
-    pub container: ContainerOptions,
 }
 
 impl AppPlan {
@@ -289,7 +278,6 @@ impl AppPlan {
             permissions: None,
             own_server: None,
             overrides: BTreeSet::new(),
-            container: ContainerOptions::default(),
         }
     }
 

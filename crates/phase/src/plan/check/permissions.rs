@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::apps::write_paths;
 use crate::name::{AppName, PortName, ProcessName};
-use crate::plan::{AppPlan, RunnerKind};
+use crate::plan::AppPlan;
 use crate::printable::in_quotes;
 use crate::source::Source;
 
@@ -115,11 +115,6 @@ pub(super) fn check_permissions(
     let Some(permissions) = &app.permissions else {
         return Ok(());
     };
-    // phase's sandbox holds only host apps. A container app's network is
-    // Docker's, so its permissions are not enforced here yet.
-    if app.runner != RunnerKind::Host {
-        return Ok(());
-    }
     for target in &permissions.connect {
         match target.parse::<AppName>() {
             Ok(name) if planned(&name) => {
@@ -150,7 +145,7 @@ pub(super) fn check_permissions(
         Source::Checkout { dir, .. } => Some(crate::sandbox::canonical(
             &dir.components().collect::<PathBuf>(),
         )),
-        Source::Release { .. } | Source::Image { .. } => None,
+        Source::Release { .. } => None,
     };
     if let Some(path) = permissions.write.iter().find(|path| {
         let path = Path::new(path);

@@ -16,7 +16,6 @@ use crate::engine::run::stop::{self, Stopped, Target};
 use crate::engine::run::{Op, StopsByApp};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
-use crate::plan::RunnerKind;
 use crate::report::{AppOutcome, AppReport, Note, Report};
 
 impl Op<'_, '_> {
@@ -44,7 +43,7 @@ impl Op<'_, '_> {
                     .iter()
                     .position(|process| process.name == target.process)
             });
-            if targets.is_empty() && choice.app.runner == RunnerKind::Host {
+            if targets.is_empty() {
                 reports.push(AppReport::new(
                     choice.app.name.clone(),
                     AppOutcome::NotRunning,
@@ -128,9 +127,6 @@ impl Op<'_, '_> {
     ) -> Result<AppReport, PhaseError> {
         let name = choice.app.name.clone();
         let mut notes = Vec::new();
-        if choice.app.runner == RunnerKind::Container {
-            return self.restart_containers(choice);
-        }
         let deadline = self.deadlines.ready;
         for target in targets.iter().rev() {
             if target.keeper.is_none() && target.host.is_none() {
@@ -188,34 +184,5 @@ impl Op<'_, '_> {
             AppOutcome::Left
         };
         Ok(AppReport::new(app, outcome).with_notes(notes))
-    }
-
-    /// Stops the recorded containers of the container app `choice` and
-    /// starts them again through the container runner.
-    fn restart_containers(&mut self, choice: &Chosen<'_>) -> Result<AppReport, PhaseError> {
-        let name = choice.app.name.clone();
-        let only: BTreeSet<&ProcessName> = choice
-            .processes
-            .iter()
-            .map(|process| &process.name)
-            .collect();
-        let containers = self.recorded_containers(&name, Some(&only));
-        if containers.is_empty() {
-            return Ok(AppReport::new(name, AppOutcome::NotRunning));
-        }
-        let deadline = self.deadlines.ready;
-        match stop::stop_containers(self.engine, &mut self.journal, &name, &containers, deadline) {
-            Ok(true) => {}
-            Ok(false) => return Ok(AppReport::new(name, self.left_by_stop())),
-            Err(error) => return Ok(AppReport::new(name, AppOutcome::errored(&error))),
-        }
-        let mark = self.started.len();
-        Ok(match self.start_containers(choice)? {
-            AppStep::Done(AppOutcome::Started | AppOutcome::Restarted, notes) => {
-                AppReport::new(name, AppOutcome::Restarted).with_notes(notes)
-            }
-            AppStep::Done(outcome, notes) => AppReport::new(name, outcome).with_notes(notes),
-            AppStep::Cancelled(notes) => self.cancelled_restart(name, mark, notes)?,
-        })
     }
 }

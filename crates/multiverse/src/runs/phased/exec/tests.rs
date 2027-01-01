@@ -13,11 +13,10 @@ fn row(state: Phase) -> StatusRow {
 }
 
 #[test]
-fn a_command_can_run_in_the_context_of_a_unit_that_is_starting_running_ready_or_paused() {
+fn a_command_can_run_in_the_context_of_a_unit_that_is_starting_running_or_ready() {
     assert!(running(&row(Phase::Starting)));
     assert!(running(&row(Phase::Running)));
     assert!(running(&row(Phase::Ready)));
-    assert!(running(&row(Phase::Paused)));
 }
 
 #[test]

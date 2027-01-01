@@ -97,7 +97,7 @@ fn no_native_service_resolves_a_variable_that_phase_sets_itself() {
 
 /// The plan of `mxv-aws` on Rustack, with `{program}` in place of the path
 /// of `rustack`.
-const RUSTACK_PLAN: &str = r#"{"name":"mxv-aws","runner":"host","source":{"checkout":{"dir":"/work/triage/app","build":null}},"ports":{"mxv-aws":41006},"processes":[{"name":"main","kind":"long-running","run":["{program}"],"depends":[],"cwd":null,"env":["GATEWAY_LISTEN","SERVICES"],"inputs":{"services":"dynamodb,s3,sqs,kms,ses,sts","version":"0.12.2"},"port":"mxv-aws","publish":{},"volumes":{},"ready":{"check":{"http":{"path":"/_localstack/health"}},"period_ms":10000,"timeout_ms":1000,"success_threshold":1,"failure_threshold":3},"ready_timeout_ms":180000,"restart":{"policy":"no"},"stop":{"signal":"TERM","grace_ms":5000}}],"depends":[],"permissions":null,"overrides":[],"container":{"mounts":[],"caches":{},"user":null}}"#;
+const RUSTACK_PLAN: &str = r#"{"name":"mxv-aws","runner":"host","source":{"checkout":{"dir":"/work/triage/app","build":null}},"ports":{"mxv-aws":41006},"processes":[{"name":"main","kind":"long-running","run":["{program}"],"depends":[],"cwd":null,"env":["GATEWAY_LISTEN","SERVICES"],"inputs":{"services":"dynamodb,s3,sqs,kms,ses,sts","version":"0.12.2"},"port":"mxv-aws","ready":{"check":{"http":{"path":"/_localstack/health"}},"period_ms":10000,"timeout_ms":1000,"success_threshold":1,"failure_threshold":3},"ready_timeout_ms":180000,"restart":{"policy":"no"},"stop":{"signal":"TERM","grace_ms":5000}}],"depends":[],"permissions":null,"overrides":[]}"#;
 
 #[test]
 fn the_plan_of_rustack_stays_byte_for_byte_as_it_was_and_runs_outside_the_sandbox() {

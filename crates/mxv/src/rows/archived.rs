@@ -119,13 +119,6 @@ impl RemovalResult {
         for pin in &self.pins {
             writeln!(formatter, "mxv {deletes} the pin {}.", in_quotes(&pin))?;
         }
-        for volume in &self.volumes {
-            writeln!(
-                formatter,
-                "mxv {deletes} the docker volume {} and the data in it.",
-                in_quotes(&volume)
-            )?;
-        }
         if let Some(path) = &self.services {
             writeln!(
                 formatter,

@@ -711,7 +711,7 @@
           }
         },
         "volumes": {
-          "description": "The docker volumes that `--delete-volumes` deleted.",
+          "description": "Always empty; retained for schema compatibility.",
           "type": "array",
           "items": {
             "type": "string"

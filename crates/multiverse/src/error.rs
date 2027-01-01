@@ -11,7 +11,6 @@ use std::time::Duration;
 use crate::repo_url::{RepoUrl, RepoUrlError};
 
 mod archive_message;
-mod docker;
 mod message;
 mod origin;
 mod phase;
@@ -21,7 +20,7 @@ mod ssh;
 mod tests;
 mod texts;
 
-pub use self::{phase::STOP_CREATING, ssh::SshRefusal};
+pub use self::ssh::SshRefusal;
 
 /// A technical failure of a workspace operation.
 #[derive(Debug)]
@@ -328,64 +327,6 @@ pub enum Error {
     NoFreePort {
         /// Which range was searched.
         source: io::Error,
-    },
-    /// The manifest declares containers, and no `docker` program is on
-    /// `PATH`.
-    DockerMissing {
-        /// Why the program could not start.
-        source: io::Error,
-    },
-    /// The `docker` program runs, and its `compose` plugin, which starts
-    /// the containers, is not installed.
-    DockerComposeMissing {
-        /// docker's own line when docker printed one, and otherwise the whole
-        /// sentence of phase or mxv that says what failed.
-        message: String,
-        /// The line that docker printed for its own error, which
-        /// `message` then also holds, or `None`. Without it, `message` is
-        /// the whole sentence of phase or mxv, which the error prints alone.
-        docker_line: Option<String>,
-    },
-    /// docker has no free address pool for a network, so it cannot
-    /// connect a container.
-    DockerNoAddressPool {
-        /// As in [`Error::DockerComposeMissing`].
-        message: String,
-        /// As in [`Error::DockerComposeMissing`].
-        docker_line: Option<String>,
-    },
-    /// The `docker` program runs, and its daemon does not answer.
-    DockerUnavailable {
-        /// As in [`Error::DockerComposeMissing`].
-        message: String,
-        /// As in [`Error::DockerComposeMissing`].
-        docker_line: Option<String>,
-    },
-    /// A docker command failed or missed its deadline.
-    DockerFailed {
-        /// The docker command, such as `run`.
-        operation: String,
-        /// The compose service of the container that the command worked
-        /// on, which is the name of its process in the manifest, such as
-        /// `server`, when it worked on one. It is never a container's id
-        /// or Docker name.
-        container: Option<String>,
-        /// docker's own line when docker printed one, and otherwise the whole
-        /// sentence of phase or mxv that says what failed.
-        message: String,
-        /// The line that docker printed for its own error, which
-        /// `message` then also holds, or `None`. Without it, `message` is
-        /// the whole sentence of phase or mxv, which the error prints alone.
-        docker_line: Option<String>,
-    },
-    /// A docker container or volume has a name of mxv's, or is one that
-    /// mxv recorded, and its labels do not name this store, workspace and
-    /// object, so mxv leaves it alone.
-    DockerForeign {
-        /// `container` or `volume`.
-        kind: &'static str,
-        /// The object's docker name.
-        name: String,
     },
     /// phase could not start, stop or report the workspace's app, for a
     /// reason that no other variant names, such as a keeper that gave no

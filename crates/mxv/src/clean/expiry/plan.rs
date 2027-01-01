@@ -8,7 +8,6 @@ use multiverse::health::{self, Problem};
 use multiverse::{Archive, ArchiveState, Git};
 
 use super::{Due, Expiry, age, expired_age, words};
-use crate::archive::failure::Given;
 use crate::archive::{ArchiveFailure, Deletion};
 use crate::environment::Environment;
 use crate::rows::text_of_problem;
@@ -121,19 +120,11 @@ impl Expiry {
         let lifecycle = self.lifecycle();
         // Only a stopped restore leaves something else to delete, and an
         // archive with one stays.
-        let deletion = Deletion::plan(
-            environment,
-            &self.workspaces,
-            &lifecycle,
-            archive,
-            true,
-            Given::default(),
-        );
+        let deletion = Deletion::plan(environment, &self.workspaces, &lifecycle, archive);
         match deletion {
             Ok(deletion) => Planned::Delete(Box::new(Due {
                 archive: archive.clone(),
                 age,
-                volumes: deletion.volumes,
                 services: deletion.services,
                 bytes: lifecycle.archive_bytes(archive),
             })),

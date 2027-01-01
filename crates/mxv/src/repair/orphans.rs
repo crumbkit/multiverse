@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use super::RepairArgs;
 use super::result::{RepairResult, RepairState};
-use crate::archive::{and_list, archives, counted};
+use crate::archive::{archives, counted};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::units::Size;
@@ -28,8 +28,7 @@ use crate::verbs::configured;
 pub(crate) enum OrphanRowKind {
     /// The run files of a name that no workspace has.
     RunFiles,
-    /// phase's run record and logs of a workspace id that no record holds,
-    /// and with --delete-volumes its docker data volumes.
+    /// phase's run record and logs of a workspace id that no record holds.
     RunRecord,
     /// The service data of a workspace id that no record holds, such as
     /// its PostgreSQL cluster and the secret that its passwords derive
@@ -65,12 +64,10 @@ pub(crate) enum OrphanState {
 pub(crate) struct OrphanRow {
     /// What the item is.
     pub(super) kind: OrphanRowKind,
-    /// The directory, the first of a run record's paths, or the first
-    /// volume's name.
+    /// The directory or the first of a run record's paths.
     pub(super) path: String,
     /// Every path that the sweep deletes for the item, such as a run record
-    /// and its logs, or a moved-aside archive and its ignored files. Empty
-    /// for an item that is only docker volumes.
+    /// and its logs, or a moved-aside archive and its ignored files.
     pub(super) paths: Vec<String>,
     /// The workspace name of run files, or null.
     pub(super) name: Option<String>,
@@ -87,8 +84,7 @@ pub(crate) struct OrphanRow {
     /// The item's paths that a deletion that stopped deleted. Empty unless
     /// the state is `partly_deleted`.
     pub(super) deleted: Vec<String>,
-    /// The docker volumes of a run record that `--delete-volumes` lists,
-    /// or those that it deleted.
+    /// Always empty; retained for schema compatibility.
     pub(super) volumes: Vec<String>,
 }
 
@@ -123,7 +119,7 @@ impl OrphanRow {
             size: Size(orphan.bytes),
             reasons,
             deleted: Vec::new(),
-            volumes: orphan.volumes().to_vec(),
+            volumes: Vec::new(),
         }
     }
 
@@ -163,38 +159,22 @@ impl OrphanRow {
 }
 
 /// An item with one path is one sentence that names it. Any other item is a
-/// sentence that ends in a colon, and then each path and each docker volume
-/// on its own line, however many there are, because a person confirms the
-/// deletion by these lines.
+/// sentence that ends in a colon, and then each path on its own line,
+/// however many there are, because a person confirms the deletion by these
+/// lines.
 impl fmt::Display for OrphanRow {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let size = self.size;
         let (item, clause) = self.described();
-        let (volumes, data) = if self.volumes.len() == 1 {
-            ("docker volume", "the data in it")
-        } else {
-            ("docker volumes", "the data in them")
-        };
-        let (what, comma, end) = match (self.paths.as_slice(), self.volumes.as_slice()) {
-            ([path], []) => (
+        let (what, comma, end) = match self.paths.as_slice() {
+            [path] => (
                 format!("{} ({size}), {item}{clause}", in_quotes(&path)),
                 "",
                 ".".to_owned(),
             ),
-            (paths, names) => {
-                let what = if paths.is_empty() {
-                    let id = printable(self.id.as_deref().unwrap_or_default());
-                    format!("the {volumes} of the workspace id {id}{clause}, and {data}")
-                } else if names.is_empty() {
-                    format!("{item} ({size}){clause}")
-                } else {
-                    format!("{item} ({size}){clause}, with its {volumes} and {data}")
-                };
-                let lines = (paths.iter().map(|path| format!("\n  {}", in_quotes(path)))).chain(
-                    names
-                        .iter()
-                        .map(|name| format!("\n  docker volume {}", in_quotes(&name))),
-                );
+            paths => {
+                let what = format!("{item} ({size}){clause}");
+                let lines = paths.iter().map(|path| format!("\n  {}", in_quotes(path)));
                 (what, ",", format!(":{}", lines.collect::<String>()))
             }
         };
@@ -238,9 +218,8 @@ fn kept_without_sweep(kind: &OrphanKind, args: &RepairArgs) -> Option<&'static s
 }
 
 /// Returns the question that `mxv repair --orphans` asks before it deletes
-/// `swept`: the lines that a dry run prints for them, which name every path
-/// and every docker volume, and last the counts, which stay on the screen
-/// when a long list scrolls.
+/// `swept`: the lines that a dry run prints for them, which name every path,
+/// and last the counts, which stay on the screen when a long list scrolls.
 fn sweep_question(swept: &[&Orphan]) -> String {
     let mut lines: Vec<String> = swept
         .iter()
@@ -250,7 +229,8 @@ fn sweep_question(swept: &[&Orphan]) -> String {
         .iter()
         .any(|orphan| matches!(orphan.kind, OrphanKind::RunRecord { .. }))
     {
-        lines.push("phase's sweep first stops the processes and removes the containers, networks and run volumes that each run record names.".to_owned());
+        lines
+            .push("phase's sweep first stops the processes that each run record names.".to_owned());
     }
     let data: Vec<multiverse::ServiceData> = swept
         .iter()
@@ -266,16 +246,7 @@ fn sweep_question(swept: &[&Orphan]) -> String {
         ));
     }
     let paths = swept.iter().map(|orphan| orphan.paths().len()).sum();
-    let volumes = swept.iter().map(|orphan| orphan.volumes().len()).sum();
-    let counts: Vec<String> = [
-        (paths, "path", "paths"),
-        (volumes, "docker volume", "docker volumes"),
-    ]
-    .into_iter()
-    .filter(|(count, ..)| *count > 0)
-    .map(|(count, one, many)| counted(count, one, many))
-    .collect();
-    lines.push(format!("Delete {}?", and_list(&counts)));
+    lines.push(format!("Delete {}?", counted(paths, "path", "paths")));
     lines.join("\n")
 }
 
@@ -290,7 +261,7 @@ pub(super) fn orphans(
     let records = archives(environment)?;
     let runs = environment.runs()?;
     let found = workspaces
-        .orphans(&records, &runs, args.delete_volumes)
+        .orphans(&records, &runs)
         .map_err(MxvFailure::from)?;
     let mut result = RepairResult::sweep();
     let swept: Vec<&Orphan> = found
@@ -313,10 +284,7 @@ pub(super) fn orphans(
             OrphanRow::new(orphan, OrphanState::WouldDelete, Vec::new())
         } else {
             match workspaces.sweep_orphan(&records, &runs, orphan) {
-                Ok(Swept::Deleted { volumes }) => OrphanRow {
-                    volumes,
-                    ..OrphanRow::new(orphan, OrphanState::Deleted, Vec::new())
-                },
+                Ok(Swept::Deleted) => OrphanRow::new(orphan, OrphanState::Deleted, Vec::new()),
                 Ok(Swept::Kept(reasons)) => OrphanRow::new(orphan, OrphanState::Kept, reasons),
                 Ok(Swept::PartlyDeleted { deleted, error }) => {
                     let failure = MxvFailure::from(error);

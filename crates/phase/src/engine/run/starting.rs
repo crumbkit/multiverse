@@ -215,7 +215,7 @@ impl Op<'_, '_> {
             let mut notes = std::mem::take(&mut starting.notes);
             let (own, others) = std::mem::take(&mut self.started)
                 .into_iter()
-                .partition(|begun| *begun.app() == app.name);
+                .partition(|super::Begun::Host(target)| target.app == app.name);
             self.started = others;
             self.stop_each(own, &mut StopsByApp::new(), &mut notes)?;
             return Ok(Some(AppStep::Done(outcome, notes)));

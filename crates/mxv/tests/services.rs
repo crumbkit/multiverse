@@ -1,9 +1,8 @@
 //! End-to-end tests of a manifest's local AWS services: `up` starts
 //! `mxv-aws`, which runs the host's `rustack` for DynamoDB, S3, SQS, KMS,
 //! SES and STS on one port, provisions the declared resources, and gives a
-//! process that needs the services the AWS SDKs' variables. No test needs
-//! Docker. Each skips with a line that says so when the PATH holds no
-//! `rustack`, unless `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it
+//! process that needs the services the AWS SDKs' variables. Each skips
+//! with a line that says so when the PATH holds no `rustack`, unless `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it
 //! after it installs the server.
 
 #![cfg(test)]

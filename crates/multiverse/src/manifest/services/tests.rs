@@ -98,7 +98,7 @@ fn a_manifest_of_services_alone_is_valid() {
     let manifest =
         parse("[service.store]\nkind = \"dynamodb\"\ntables.inbox = { hash = \"pk:S\" }\n")
             .unwrap();
-    assert!(manifest.processes.is_empty() && manifest.containers.is_empty());
+    assert!(manifest.processes.is_empty());
     assert_eq!(manifest.services.len(), 1);
 }
 
@@ -948,7 +948,6 @@ fn a_unit_or_port_named_with_the_mxv_prefix_fails_with_its_line() {
     for text in [
         "ports = [\"mxv-aws\"]\n",
         "\n[processes.mxv-provision]\nargv = [\"x\"]\n",
-        "\n[containers.mxv-db]\nimage = \"busybox:1.37.0\"\n",
     ] {
         let (_, message) = invalid(text);
         assert!(message.contains("`mxv-`"), "{message}");

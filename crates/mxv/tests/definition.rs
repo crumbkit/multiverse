@@ -3,8 +3,7 @@
 //! origin of its own, in a temporary directory, and runs the built `mxv`
 //! binary with its own state directory there. The main repository is the
 //! made-up `github.com/acme/app` of the command's mockup: two processes,
-//! one container, three services, a need on another repository and one
-//! task.
+//! three services, a need on another repository and one task.
 
 #![cfg(test)]
 
@@ -37,7 +36,7 @@ use crate::support::{GIT_ENV, PATH, git};
 
 /// The manifest of `github.com/acme/app`.
 const APP: &str = r#"version = 1
-ports = ["http", "ddb"]
+ports = ["http"]
 routes = ["http"]
 
 [service.db]
@@ -53,10 +52,6 @@ env = { JOBS_QUEUE_URL = "{queue_url.jobs}" }
 kind = "s3"
 buckets = ["fixtures"]
 
-[containers.dynamodb]
-image = "amazon/dynamodb-local:2.5.2"
-ports = { 8000 = "ddb" }
-
 [processes.server]
 argv = ["./target/debug/server"]
 build = ["cargo", "build", "--bin", "server"]
@@ -64,7 +59,7 @@ ports = { PORT = "http" }
 listen = "http"
 env = { RUST_LOG = "info" }
 needs = ["db"]
-depends_on = ["dynamodb"]
+depends_on = ["worker"]
 starmap = "crates/server/starmap.toml"
 
 [processes.worker]
@@ -245,7 +240,7 @@ fn the_definition_of_a_checkout_prints_its_service_needs_units_and_tasks_in_text
     let digest = setup.definition(&[])["digest"].as_str().unwrap().to_owned();
     let commit = git(&setup.root().join("app"), &["rev-parse", "HEAD"]);
     let expected = format!(
-        "service    github.com/acme/app\ncommit     {short}\nmode       production\ndigest     {digest}\n\nwarnings\n  \"mxv.toml\":45: mxv::deployed::ignored: mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed\n\nunits\n  address                       form     ports  needs                variables\n  github.com/acme/app#dynamodb  image    ddb    -                    0\n  github.com/acme/app#server    command  http   db, dispatcher-http  5, 1 secret\n  github.com/acme/app#worker    command  -      db, queue            2\n\nneeds\n  name             kind            provider                    used by\n  db               mxv/postgres@1  -                           server, worker\n  dispatcher-http  -               github.com/acme/dispatcher  server\n  fixtures         mxv/s3@1        -                           tasks only\n  queue            mxv/sqs@1       -                           worker\n\nprovides\n  (none)\n\ntasks\n  name  needs\n  test  db, fixtures\n",
+        "service    github.com/acme/app\ncommit     {short}\nmode       production\ndigest     {digest}\n\nwarnings\n  \"mxv.toml\":41: mxv::deployed::ignored: mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed\n\nunits\n  address                     form     ports  needs                variables\n  github.com/acme/app#server  command  http   db, dispatcher-http  5, 1 secret\n  github.com/acme/app#worker  command  -      db, queue            2\n\nneeds\n  name             kind            provider                    used by\n  db               mxv/postgres@1  -                           server, worker\n  dispatcher-http  -               github.com/acme/dispatcher  server\n  fixtures         mxv/s3@1        -                           tasks only\n  queue            mxv/sqs@1       -                           worker\n\nprovides\n  (none)\n\ntasks\n  name  needs\n  test  db, fixtures\n",
         short = commit.get(..12).unwrap(),
     );
     assert_eq!(stdout, expected);
@@ -281,7 +276,7 @@ fn one_unit_prints_that_unit_with_the_needs_it_uses_and_no_tasks() {
 }
 
 #[test]
-fn the_json_of_a_process_and_a_container_holds_what_a_deployer_runs() {
+fn the_json_of_a_process_holds_what_a_deployer_runs() {
     let setup = Setup::new();
     let app = setup.app();
     let data = setup.definition(&[]);
@@ -293,26 +288,7 @@ fn the_json_of_a_process_and_a_container_holds_what_a_deployer_runs() {
     );
     assert_eq!(data["dirty"], false);
     let units = data["units"].as_array().unwrap();
-    assert_eq!(
-        units[0],
-        json!({
-            "address": "github.com/acme/app#dynamodb",
-            "form": "image",
-            "image": "amazon/dynamodb-local:2.5.2",
-            "command": null,
-            "volumes": {},
-            "owner": null,
-            "publishes": [{"container": 8000, "port": "ddb"}],
-            "ports": ["ddb"],
-            "routes": [],
-            "ready": {"port": "ddb", "timeout_seconds": 60},
-            "depends_on": [],
-            "needs": [],
-            "starmap": null,
-            "variables": []
-        })
-    );
-    let server = &units[1];
+    let server = &units[0];
     assert_eq!(server["form"], "command");
     assert_eq!(server["argv"], json!(["./target/debug/server"]));
     assert_eq!(
@@ -327,7 +303,7 @@ fn the_json_of_a_process_and_a_container_holds_what_a_deployer_runs() {
         server["ready"],
         json!({"port": "http", "timeout_seconds": 60})
     );
-    assert_eq!(server["depends_on"], json!(["dynamodb"]));
+    assert_eq!(server["depends_on"], json!(["worker"]));
     assert_eq!(server["needs"], json!(["db", "dispatcher-http"]));
     assert_eq!(server["starmap"]["path"], "crates/server/starmap.toml");
     assert_eq!(
@@ -340,7 +316,7 @@ fn the_json_of_a_process_and_a_container_holds_what_a_deployer_runs() {
             {"name": "RUST_LOG", "secret": false, "required": true, "fed_by": ["constant"]}
         ])
     );
-    let worker = &units[2];
+    let worker = &units[1];
     assert_eq!(worker["build"], Value::Null);
     assert_eq!(worker["listen"], Value::Null);
     assert_eq!(
@@ -472,7 +448,7 @@ fn an_undeclared_unit_fails_as_unknown_unit_and_names_the_declared_ones() {
     assert_eq!(document["code"], "mxv::definition::unknown_unit");
     assert_eq!(
         document["message"],
-        "mxv.toml declares no process or container named `web`; it declares `dynamodb`, `server` and `worker`"
+        "mxv.toml declares no process named `web`; it declares `server` and `worker`"
     );
     assert_eq!(document["fields"], json!({"unit": "web"}));
     assert_eq!(document["recovery"]["kind"], "run");
@@ -622,8 +598,8 @@ fn a_new_commit_reordered_keys_and_a_moved_warning_keep_the_digest_and_a_changed
     let before = setup.definition(&[]);
     let reordered = APP
         .replace(
-            "needs = [\"db\"]\ndepends_on = [\"dynamodb\"]\n",
-            "depends_on = [\"dynamodb\"]\nneeds = [\"db\"]\n",
+            "needs = [\"db\"]\ndepends_on = [\"worker\"]\n",
+            "depends_on = [\"worker\"]\nneeds = [\"db\"]\n",
         )
         .replace(
             "\n[deployed.dispatcher]\nurl = \"https://dispatcher.acme.example\"\n",

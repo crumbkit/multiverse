@@ -128,9 +128,8 @@ pub(crate) fn down(
     Ok(batch)
 }
 
-/// Marks `workspace` with the processes and containers that run, and
-/// then stops each of them through the stop of `mxv down`, for `mxv
-/// reclaim`. When the stop fails, or mxv dies during it, the mark stays
+/// Marks `workspace` with the processes that run, and then stops each of them
+/// through the stop of `mxv down`, for `mxv reclaim`. When the stop fails, or mxv dies during it, the mark stays
 /// and names what ran, so `mxv up` without names starts that set again.
 /// It holds the workspace's lock, reads the record again and the names of
 /// what still runs, and passes both to `check`, which returns why the

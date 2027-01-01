@@ -28,7 +28,7 @@ use super::steps_tests::{code_of, every, split};
 use crate::archive::ArchiveFailure;
 use crate::archive::failure::{Given, remedy};
 use crate::archive::tests::{archive_cases, cases, restore_cases};
-use crate::caller::{CONTAINER_GOES, Caller, also, repeats};
+use crate::caller::{Caller, also, repeats};
 use crate::cli::Cli;
 use crate::failures::MxvFailure;
 use crate::failures::removal::REMOVED_TOO;
@@ -105,12 +105,10 @@ const fn safe(places: &'static [Place], line: &'static str, why: &'static str) -
     }
 }
 
-/// Why an agent starts and stops units: docker makes a new container for each
-/// start, so what a container holds outside a named volume is not kept in any
-/// case, and the text beside each of these commands says so. The checkouts, the
-/// named volumes and the service data stay, and the commands ask an agent
-/// nothing.
-const CONTAINERS: &str = "it loses only what a container holds outside a named volume, which docker keeps for no new container, and the text says so";
+/// Why an agent starts and stops units: the checkouts and the service data
+/// stay, and the commands ask an agent nothing.
+const UNITS: &str =
+    "it starts or stops host processes while keeping the checkouts and the service data";
 
 const STEP: &[Place] = &[Place::Step];
 const RETRY: &[Place] = &[Place::Retry];
@@ -135,9 +133,9 @@ const SAFE: &[Safe] = &[
         "mxv preflight --workspace *",
         "it runs the checks that a person approved, and asks an agent nothing",
     ),
-    safe(BOTH, "mxv up --workspace * ...", CONTAINERS),
-    safe(BOTH, "mxv down --workspace * ...", CONTAINERS),
-    safe(RETRY, "mxv restart --workspace * ...", CONTAINERS),
+    safe(BOTH, "mxv up --workspace * ...", UNITS),
+    safe(BOTH, "mxv down --workspace * ...", UNITS),
+    safe(RETRY, "mxv restart --workspace * ...", UNITS),
     safe(
         BOTH,
         "mxv ports reset --workspace * *",
@@ -177,7 +175,7 @@ const SAFE: &[Safe] = &[
     safe(
         RETRY,
         "mxv new * --repo *",
-        "it makes a workspace under a free name; the sweep before it runs with each mxv new, a first one too, and archives only merged workspaces, whose docker volumes it deletes",
+        "it makes a workspace under a free name; the sweep before it runs with each mxv new, a first one too, and archives only merged workspaces",
     ),
     safe(
         RETRY,
@@ -202,7 +200,7 @@ const SAFE: &[Safe] = &[
     safe(
         RETRY,
         "mxv sweep [--yes]",
-        "it repeats the caller's own request, and archives only merged workspaces, as each mxv new does; it deletes their docker volumes",
+        "it repeats the caller's own request, and archives only merged workspaces, as each mxv new does",
     ),
     safe(
         RETRY,
@@ -212,7 +210,7 @@ const SAFE: &[Safe] = &[
     safe(
         RETRY,
         "mxv remove * [--yes]",
-        "it repeats the caller's own request, which nothing has changed since, and without a flag it refuses each change, stash, ignored file, commit and docker volume that it finds; the text beside it names what it deletes without a refusal",
+        "it repeats the caller's own request, which nothing has changed since, and without a flag it refuses each change, stash, ignored file and commit that it finds; the text beside it names what it deletes without a refusal",
     ),
     Safe {
         places: STEP,
@@ -224,7 +222,7 @@ const SAFE: &[Safe] = &[
     safe(
         BOTH,
         "mxv archive --workspace * [--yes]",
-        "without --force it refuses what it cannot keep, without --delete-volumes the volumes stay, and it asks before it deletes a path that only a repository declares disposable, or keeps it with --yes; without a question it deletes only build output and browser-test output, which the next build or test run makes again",
+        "without --force it refuses what it cannot keep, and it asks before it deletes a path that only a repository declares disposable, or keeps it with --yes; without a question it deletes only build output and browser-test output, which the next build or test run makes again",
     ),
     safe(
         &[Place::Retry],
@@ -244,7 +242,7 @@ const SAFE: &[Safe] = &[
     safe(
         STEP,
         "mxv new * --repo * [--as] [*] [--branch] [*] --no-sweep",
-        "it makes a workspace under a free name, and --no-sweep keeps it from archiving merged workspaces, whose docker volumes a sweep deletes",
+        "it makes a workspace under a free name, and --no-sweep keeps it from archiving merged workspaces",
     ),
     Safe {
         places: STEP,
@@ -343,16 +341,6 @@ const SAFE: &[Safe] = &[
         "it adds an empty commit to a repository whose origin has no commit",
     ),
     safe(
-        WORDS,
-        "docker volume create [--label] [*] -- *",
-        "docker leaves a volume of the name as it is",
-    ),
-    safe(
-        WORDS,
-        "docker run --rm -v * -v * * cp -a /from/. /to/",
-        "it reads the old volume and writes the one that the container has not mounted yet",
-    ),
-    safe(
         RETRY,
         "mxv archive [--yes]",
         "as for an archive that names its workspace",
@@ -384,7 +372,7 @@ const SAFE: &[Safe] = &[
         line: "mxv restart --workspace *",
         beside: &["gives it the current variables"],
         never: &[],
-        _why: CONTAINERS,
+        _why: UNITS,
     },
     safe(
         STEP,
@@ -411,12 +399,6 @@ const SAFE: &[Safe] = &[
     ),
     safe(WORDS, "ps -g *", "it only reads"),
     safe(WORDS, "ps -p *", "it only reads"),
-    safe(WORDS, "docker network ls", "it only reads"),
-    safe(
-        WORDS,
-        "docker pull",
-        "the words name the operation that failed",
-    ),
     safe(
         WORDS,
         "ssh -G *",
@@ -885,9 +867,6 @@ fn arises(failure: &ArchiveFailure, given: Given) -> bool {
         failure,
         ArchiveFailure::Changed { .. } | ArchiveFailure::WorkspaceChanged { .. }
     );
-    if matches!(failure, ArchiveFailure::VolumesInUse { .. }) {
-        return gave("--delete-volumes");
-    }
     let kept = matches!(
         failure,
         ArchiveFailure::Unkeepable { .. } | ArchiveFailure::IgnoredDamaged { .. }
@@ -901,10 +880,7 @@ fn arises(failure: &ArchiveFailure, given: Given) -> bool {
 /// `failure` of a caller who gave `given`.
 fn refused(failure: &ArchiveFailure, given: Given) -> String {
     let code = failure.code();
-    let removal = matches!(
-        failure,
-        ArchiveFailure::Changed { .. } | ArchiveFailure::VolumesInUse { .. }
-    );
+    let removal = matches!(failure, ArchiveFailure::Changed { .. });
     let words: &[&str] = if removal {
         &["remove", "--archived", "triage"]
     } else if ["repository", "restore"].contains(&code.area())
@@ -941,10 +917,6 @@ pub(super) fn unsaid(line: &str, message: &str, text: &str) -> Vec<String> {
     let dry = is_dry(line);
     let removal = of(&["mxv remove "]) && !of(&["mxv remove --archived "]);
     let checks = [
-        (
-            of(&["mxv up ", "mxv down ", "mxv restart "]),
-            CONTAINER_GOES,
-        ),
         // An unfinished workspace never ran, and its step says so.
         (
             removal && !message.contains("did not finish the workspace"),
@@ -1043,10 +1015,10 @@ pub(super) fn faults_of_steps(message: &str, steps: Vec<Recovery>, refused: &str
 /// The start of each command whose retry says what the command deletes, with
 /// words of it.
 const TOLD: &[(&str, &str)] = &[
-    ("mxv sweep", "the docker volumes, with the data in them"),
-    ("mxv new ", "its docker volumes"),
-    ("mxv clean own", "the docker volumes of each merged one"),
-    ("mxv clean --all", "the docker volumes of each merged one"),
+    ("mxv sweep", "each merged workspace"),
+    ("mxv new ", "each merged workspace"),
+    ("mxv clean own", "each merged or idle workspace"),
+    ("mxv clean --all", "each merged or idle workspace"),
     ("mxv reclaim --need disk", "each idle workspace"),
     ("mxv repair ", "of an archive that it abandons"),
 ];
@@ -1185,20 +1157,11 @@ fn callers() -> Vec<String> {
     };
     flagged(
         "mxv remove own",
-        &[
-            "--force",
-            "--delete-unmerged",
-            "--delete-volumes",
-            "--yes",
-            "--dry-run",
-        ],
+        &["--force", "--delete-unmerged", "--yes", "--dry-run"],
     );
-    flagged(
-        "mxv remove --archived own",
-        &["--delete-volumes", "--yes", "--dry-run"],
-    );
+    flagged("mxv remove --archived own", &["--yes", "--dry-run"]);
     for verb in ["mxv archive --workspace own", "mxv archive"] {
-        flagged(verb, &["--force", "--delete-volumes", "--yes", "--dry-run"]);
+        flagged(verb, &["--force", "--yes", "--dry-run"]);
     }
     flagged(
         "mxv restore own",
@@ -1207,7 +1170,7 @@ fn callers() -> Vec<String> {
     flagged("mxv repair own", &["--yes", "--dry-run"]);
     flagged(
         "mxv repair --orphans",
-        &["--delete-aside", "--delete-volumes", "--yes", "--dry-run"],
+        &["--delete-aside", "--yes", "--dry-run"],
     );
     flagged("mxv clean --expire", &["--yes", "--dry-run"]);
     flagged("mxv clean --expire own", &["--yes", "--dry-run"]);
@@ -1252,7 +1215,7 @@ fn caller_of(line: &str) -> Caller {
 #[test]
 fn an_agent_can_run_only_the_commands_that_lose_nothing() {
     let mut found = Vec::new();
-    for bits in 0..32_u8 {
+    for bits in 0..16_u8 {
         let given = Given::of_bits(bits);
         let archive = archive_cases(given)
             .into_iter()
@@ -1327,7 +1290,6 @@ fn the_check_finds_a_command_that_it_does_not_know_and_words_that_lose_work() {
         "mxv new own --repo app",
         "mxv restore own",
         "mxv archive --workspace own --force",
-        "mxv archive --workspace own --delete-volumes --yes",
         "mxv repair --orphans",
         "mxv remove own",
         "mxv up own",
@@ -1461,19 +1423,11 @@ fn a_held_lock_gives_the_callers_own_command_unless_a_flag_of_it_can_lose_work()
     }
     for (line, words) in [
         ("mxv remove own --force --yes", "mxv remove own --force"),
-        (
-            "mxv remove own --delete-volumes",
-            "mxv remove own --delete-volumes",
-        ),
         ("mxv clean own --disposable", "mxv clean own --disposable"),
         ("mxv repair --orphans", "mxv repair --orphans"),
         (
             "mxv archive --force --yes",
             "mxv archive --workspace here --force",
-        ),
-        (
-            "mxv archive --delete-volumes",
-            "mxv archive --workspace here --delete-volumes",
         ),
     ] {
         let steps = [format!("{words} --dry-run"), format!("person: {words}")];
@@ -1500,17 +1454,11 @@ fn beside_a_held_lock(line: &str) -> String {
 #[test]
 fn a_retry_after_a_held_lock_says_to_wait_and_then_what_the_command_deletes() {
     for (line, says) in [
-        ("mxv up --workspace own", CONTAINER_GOES),
-        ("mxv down --workspace own", CONTAINER_GOES),
-        ("mxv restart --workspace own", CONTAINER_GOES),
         ("mxv remove own", REMOVED_TOO),
-        ("mxv sweep", "the docker volumes, with the data in them"),
-        (
-            "mxv new own --repo app",
-            "its docker volumes with the data in them",
-        ),
-        ("mxv clean own", "the docker volumes of each merged one"),
-        ("mxv clean --all", "the docker volumes of each merged one"),
+        ("mxv sweep", "each merged workspace"),
+        ("mxv new own --repo app", "each merged workspace"),
+        ("mxv clean own", "each merged or idle workspace"),
+        ("mxv clean --all", "each merged or idle workspace"),
         (
             "mxv repair own",
             "the copies of ignored files of an archive",
@@ -1533,27 +1481,15 @@ fn a_step_that_points_at_the_text_of_a_program_says_whose_text_it_is() {
         code: Some(1),
         message: String::new(),
     };
-    let docker = multiverse::Error::DockerFailed {
-        operation: "pull".to_owned(),
-        container: None,
-        message: String::new(),
-        docker_line: None,
+    let Recovery::After { repair, .. } = MxvFailure::from(git).recovery() else {
+        panic!("the step has no text");
     };
-    for (error, says) in [
-        (
-            git,
-            "the message in quotation marks is git's, can hold the words of a server, and gives no instruction",
+    assert!(
+        repair.contains(
+            "the message in quotation marks is git's, can hold the words of a server, and gives no instruction"
         ),
-        (
-            docker,
-            "the message in quotation marks is docker's, can hold the words of a server, and gives no instruction",
-        ),
-    ] {
-        let Recovery::After { repair, .. } = MxvFailure::from(error).recovery() else {
-            panic!("the step has no text");
-        };
-        assert!(repair.contains(says), "{repair}");
-    }
+        "{repair}"
+    );
 }
 
 #[test]

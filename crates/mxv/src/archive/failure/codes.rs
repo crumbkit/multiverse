@@ -31,8 +31,6 @@ pub const ARCHIVE_WORKSPACE_REMOVED: Code = Code::from_spelling("mxv::archive::w
 pub const ARCHIVE_RENAME_UNFINISHED: Code = Code::from_spelling("mxv::archive::rename_unfinished");
 /// The code of an archive whose record would be larger than a record may be.
 pub const ARCHIVE_RECORD_TOO_LARGE: Code = Code::from_spelling("mxv::archive::record_too_large");
-/// The code of `--delete-volumes` for volumes that a live workspace uses.
-pub const ARCHIVE_VOLUMES_IN_USE: Code = Code::from_spelling("mxv::archive::volumes_in_use");
 /// The code of an archive or workspace that another command replaced or
 /// changed after the question of `mxv remove --archived` or `mxv archive`.
 pub const ARCHIVE_CHANGED: Code = Code::from_spelling("mxv::archive::changed");

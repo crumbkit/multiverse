@@ -12,16 +12,11 @@ pub(crate) const fn grant_allows(all: bool) -> &'static str {
     }
 }
 
-/// What each start and stop of units loses. docker makes a new container for
-/// each start, so an agent runs these commands and knows it.
-pub(crate) const CONTAINER_GOES: &str =
-    "a container that the command stops or starts loses what it holds outside a named volume";
-
 /// What a sweep of merged workspaces deletes.
-pub(super) const SWEEP_GOES: &str = "the directory, the build output and the docker volumes, with the data in them, of each merged workspace, whose commits and uncommitted work its archive keeps";
+pub(super) const SWEEP_GOES: &str = "the directory and the build output of each merged workspace, whose commits and uncommitted work its archive keeps";
 
 /// What `mxv new` deletes, which sweeps first.
-pub(crate) const SWEPT_FIRST: &str = "unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them";
+pub(crate) const SWEPT_FIRST: &str = "unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory and its build output";
 
 /// Returns what the expiry of archives deletes.
 pub(crate) fn expiry_goes() -> String {
@@ -42,20 +37,15 @@ pub(crate) const FORWARD_ALLOWS: &str = "the command asks that person for the pa
 pub(crate) const UNFORWARD_ALLOWS: &str = "the command asks that person for the password of sudo and removes mxv-forward, which passes ports 80 and 443 of this machine to mxv's proxy";
 
 /// Returns what `mxv repair --orphans` deletes, with `--delete-aside` when
-/// `aside` and with `--delete-volumes` when `volumes`.
-pub(crate) fn orphans_goes(aside: bool, volumes: bool) -> String {
-    let volumes = if volumes {
-        ", docker data volumes included"
-    } else {
-        ""
-    };
+/// `aside`.
+pub(crate) fn orphans_goes(aside: bool) -> String {
     let aside = if aside {
         ", and each archive that a repair moved aside, with the only copies of its files"
     } else {
         ""
     };
     format!(
-        "everything that no record names, service data and what other removed workspaces left included{volumes}{aside}"
+        "everything that no record names, service data and what other removed workspaces left included{aside}"
     )
 }
 

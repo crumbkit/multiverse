@@ -60,13 +60,7 @@ fn a_restore_whose_records_changed_after_the_question_offers_its_dry_run() {
     else {
         panic!("{failure:?} offers no call");
     };
-    let words = [
-        "restore",
-        "triage",
-        "--force",
-        "--from-origin",
-        "--delete-volumes",
-    ];
+    let words = ["restore", "triage", "--force", "--from-origin"];
     let words = |last: &[&str]| {
         Call::typed(
             words
@@ -388,7 +382,7 @@ fn a_removal_of_a_workspace_in_use_stops_the_process_first_and_leaves_force_to_a
     let failure = MxvFailure::RemoveInUse {
         name: "triage".to_owned(),
         reason: "the process 7 works in it".to_owned(),
-        flags: flags(false, true, false),
+        flags: flags(false, true),
     };
 
     assert_eq!(
@@ -526,13 +520,12 @@ fn shown_writes_bytes_of_a_path_that_are_not_utf_8_as_the_replacement_character(
 }
 
 /// Returns the flags of a removal.
-fn flags(force: bool, delete_unmerged: bool, delete_volumes: bool) -> RemoveFlags {
+fn flags(force: bool, delete_unmerged: bool) -> RemoveFlags {
     RemoveFlags {
         allow: Allow {
             discard_changes: force,
             delete_unmerged,
         },
-        delete_volumes,
         dry_run: false,
     }
 }
@@ -603,7 +596,7 @@ fn a_refused_removal_offers_the_archive_first_only_when_it_would_run() {
             name: "triage".to_owned(),
             paths: vec![".env".to_owned()],
             warnings: Vec::new(),
-            flags: flags(false, false, false),
+            flags: flags(false, false),
             archives: archives.clone(),
         };
         let archive = Recovery::Run(crate::calls::archive("triage"));
@@ -620,7 +613,7 @@ fn a_refused_removal_offers_the_archive_first_only_when_it_would_run() {
 
 #[test]
 fn a_refused_removal_runs_again_after_its_repair_and_a_person_loses_the_cause() {
-    for flags in [flags(false, false, false), flags(true, true, true)] {
+    for flags in [flags(false, false), flags(true, true)] {
         for (failure, starts, flag) in repairable_refusals(flags) {
             assert!(repair(&failure).contains(starts), "{failure:?}");
             let others = failure.alternatives();
@@ -631,11 +624,6 @@ fn a_refused_removal_runs_again_after_its_repair_and_a_person_loses_the_cause() 
             let [person] = others.try_into().unwrap();
             let line = person_line(&person);
             assert!(line.contains(flag), "{line}");
-            assert_eq!(
-                line.contains("--delete-volumes"),
-                flags.delete_volumes,
-                "{line}"
-            );
         }
     }
 }
@@ -677,14 +665,14 @@ fn a_refusal_for_changes_or_ignored_files_names_the_first_ten_and_counts_the_oth
             name: "triage".to_owned(),
             changes: items.clone(),
             uncounted_submodule: false,
-            flags: flags(false, false, false),
+            flags: flags(false, false),
             archives: None,
         };
         let ignored = MxvFailure::IgnoredFiles {
             name: "triage".to_owned(),
             paths: items,
             warnings: Vec::new(),
-            flags: flags(false, false, false),
+            flags: flags(false, false),
             archives: None,
         };
         [dirty.to_string(), ignored.to_string()]
@@ -709,7 +697,7 @@ fn a_refusal_for_unpushed_commits_names_a_linked_worktree_and_an_unread_submodul
             unread,
             ..Unpushed::default()
         }),
-        flags: flags(true, false, false),
+        flags: flags(true, false),
         archives: None,
     };
     let linked = refused(1, vec!["/w/linked".to_owned()], Vec::new()).to_string();
@@ -743,7 +731,7 @@ fn a_refusal_says_why_mxv_does_not_read_a_submodule_and_what_to_do() {
                 unread: vec![unread],
                 ..Unpushed::default()
             }),
-            flags: flags(true, false, false),
+            flags: flags(true, false),
             archives: None,
         };
         (failure.to_string(), repair(&failure))
@@ -790,7 +778,7 @@ fn a_refusal_for_unpushed_commits_names_the_first_ten_with_what_holds_each() {
             held: vec![held(HeldBy::Checkout, "", commits.collect())],
             ..Unpushed::default()
         }),
-        flags: flags(true, false, false),
+        flags: flags(true, false),
         archives: None,
     };
     let clone = failure.to_string();
@@ -828,7 +816,7 @@ fn repairs_of(held: Vec<HeldCommits>) -> Vec<String> {
             held,
             ..Unpushed::default()
         }),
-        flags: flags(true, false, false),
+        flags: flags(true, false),
         archives: None,
     };
     let mut steps = vec![failure.recovery()];
@@ -948,7 +936,7 @@ fn no_repair_runs_git_in_a_submodule_that_mxv_does_not_read_or_in_a_repository_i
             ],
             ..Unpushed::default()
         }),
-        flags: flags(true, false, false),
+        flags: flags(true, false),
         archives: None,
     };
     let steps = format!("{:?} {:?}", failure.recovery(), failure.alternatives());
@@ -968,7 +956,7 @@ fn a_refusal_for_changes_moves_out_a_submodule_that_mxv_does_not_read_before_any
             name: "fix".to_owned(),
             changes: vec!["app: notes.md".to_owned()],
             uncounted_submodule,
-            flags: flags(false, false, false),
+            flags: flags(false, false),
             archives: None,
         })
     };

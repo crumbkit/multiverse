@@ -55,7 +55,6 @@ pub(super) fn own_units(
                     manifest
                         .processes
                         .keys()
-                        .chain(manifest.containers.keys())
                         .map(|unit| file.merged(unit.as_str())),
                 );
         }
@@ -78,16 +77,8 @@ pub(super) fn check(
     path: &Path,
     others: &Others<'_>,
 ) -> Result<(), ManifestError> {
-    let processes = manifest
-        .processes
-        .iter()
-        .map(|(name, process)| (name, &process.other_units));
-    let containers = manifest
-        .containers
-        .iter()
-        .map(|(name, container)| (name, &container.other_units));
-    for (name, named) in processes.chain(containers) {
-        for other in named {
+    for (name, process) in &manifest.processes {
+        for other in &process.other_units {
             check_other(name.as_str(), other, path, others)?;
         }
     }
@@ -119,15 +110,6 @@ pub(super) fn resolve(manifest: &mut Manifest, others: &Others<'_>) {
             }
             if !process.depends_on.contains(&merged) {
                 process.depends_on.push(merged);
-            }
-        }
-    }
-    for container in manifest.containers.values_mut() {
-        for other in std::mem::take(&mut container.other_units) {
-            if let Some(merged) = merged(&other)
-                && !container.depends_on.contains(&merged)
-            {
-                container.depends_on.push(merged);
             }
         }
     }

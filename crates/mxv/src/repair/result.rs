@@ -266,6 +266,6 @@ fn aside_deletion() -> String {
     format!(
         "{} lists these paths, with everything else that no record names. Once nobody needs any of it, {}",
         calls::ticked(&calls::dry_run(call.clone())),
-        calls::left_to_person(&call, &orphans_goes(true, false))
+        calls::left_to_person(&call, &orphans_goes(true))
     )
 }

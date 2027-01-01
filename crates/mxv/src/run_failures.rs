@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use multiverse::phase::StartedBy;
 use multiverse::{ManifestError, UnrunnableKind, Waited, Workspace};
 
-use crate::failures::RemoveFlags;
-use crate::failures::add::Given;
 pub(crate) use codes::CODES;
 pub use codes::{
     BUILD_FAILED, BUILD_TIMED_OUT, BUILD_UNSTARTABLE, MANIFEST_INVALID, MANIFEST_NAME_CLASH,
@@ -24,7 +22,7 @@ pub use codes::{
     PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE, SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST,
     SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
     SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING, TASK_AMBIGUOUS, TASK_UNKNOWN,
-    VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
+    WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING,
 };
 pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure, Revokee};
 pub(crate) use lacking::{Asking, Lacking, Start};
@@ -222,17 +220,6 @@ pub(crate) enum RunFailure {
         /// The running processes.
         processes: Vec<String>,
     },
-    /// `mxv add` would prefix the names of volumes that hold the data of
-    /// the workspace's one checkout, so its containers would start on
-    /// empty volumes and the old ones would sit unused.
-    VolumeRenamed {
-        /// The workspace's name.
-        workspace: String,
-        /// The volumes, each with its old and new docker name.
-        volumes: Vec<multiverse::RenamedVolume>,
-        /// The `mxv add` that the caller ran.
-        given: Box<Given>,
-    },
     /// The workspace's plan cannot be run by phase.
     Unrunnable {
         /// What kind of problem it is, boxed so that the failure stays
@@ -293,16 +280,6 @@ pub(crate) enum RunFailure {
         workspace: String,
         /// The unit, the variable, why, and an approved `sign_in`.
         failure: Box<Withheld>,
-    },
-    /// The workspace has docker volumes, which may hold data, so `remove`
-    /// keeps the workspace unless `--delete-volumes` allows deleting them.
-    Volumes {
-        /// The workspace's name.
-        workspace: String,
-        /// The volumes.
-        volumes: Vec<String>,
-        /// What the caller gave.
-        flags: RemoveFlags,
     },
 }
 

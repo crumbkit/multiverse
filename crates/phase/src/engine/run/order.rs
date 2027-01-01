@@ -165,21 +165,16 @@ fn visit<'a, T, N: PartialEq>(
 
 /// Returns the apps that `record` names, in the reverse of their
 /// dependency order, so each app comes before the apps it depends on. An
-/// app with processes or containers that the record's list of apps lacks,
-/// as in a record of an earlier phase, comes first.
+/// app with processes that the record's list of apps lacks, as in a record
+/// of an earlier phase, comes first.
 pub(super) fn stopping_order(record: &RunRecord) -> Vec<AppName> {
     let mut order: Vec<AppName> = sorted(&record.apps, |app| &app.name, |app| &app.depends)
         .into_iter()
         .map(|app| app.name.clone())
         .collect();
-    let named = record
-        .processes
-        .iter()
-        .map(|entry| &entry.app)
-        .chain(record.containers.iter().map(|entry| &entry.app));
-    for app in named {
-        if !order.contains(app) {
-            order.push(app.clone());
+    for entry in &record.processes {
+        if !order.contains(&entry.app) {
+            order.push(entry.app.clone());
         }
     }
     order.reverse();

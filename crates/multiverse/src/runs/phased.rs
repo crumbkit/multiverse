@@ -10,7 +10,7 @@ use phase::{AppName, Note, PhaseError, ProcessName, StatusRow, WorkspaceId};
 use super::{LEGACY_LOCK_FILE, Runs, Unstoppable};
 use crate::archive::MintHeld;
 use crate::disk::service_data::ServiceData;
-use crate::error::{Error, STOP_CREATING};
+use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{self, Built, Inputs, MAIN};
@@ -43,7 +43,6 @@ mod task;
 mod tests;
 mod up;
 mod usage;
-mod volumes;
 
 pub use build::{
     Admission, Asked, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed, Place, SecretAsk,
@@ -60,7 +59,6 @@ pub(super) use long_waits::LongWaits;
 use status::pid;
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
 pub use usage::LogOutput;
-pub use volumes::Volumes;
 
 /// Returns the checkout that holds `workspace`'s manifest. A workspace
 /// holds one checkout for now.
@@ -113,13 +111,12 @@ fn id_of_record(store: &Store, mut record: Workspace) -> Result<WorkspaceId, Err
         .ok_or_else(|| no_workspace_id("the workspace's record holds no stable id"))
 }
 
-/// Returns the failure of a workspace whose containers mxv cannot name, because of `reason`.
+/// Returns the failure of a workspace whose stable id mxv cannot read,
+/// because of `reason`.
 fn no_workspace_id(reason: &str) -> Error {
-    Error::DockerFailed {
-        operation: "workspace id".to_owned(),
-        container: None,
-        message: format!("mxv cannot name the workspace's containers, because {reason}"),
-        docker_line: None,
+    Error::Phase {
+        code: "phase::record::unreadable",
+        message: format!("mxv cannot run the workspace, because {reason}"),
     }
 }
 
@@ -138,10 +135,7 @@ fn left(name: &str, app: &phase::AppReport, row: Option<&StatusRow>) -> Unstoppa
             Note::ListenerUnknown { .. }
             | Note::DetachedListener { .. }
             | Note::NotOurs { .. }
-            | Note::SecretsRewritten { .. }
-            | Note::SecretsKept { .. }
             | Note::PlanChanged { .. }
-            | Note::VolumeOwnerUnchecked { .. }
             | Note::Sandboxed { .. } => None,
             _ => None,
         })
@@ -229,27 +223,12 @@ impl Runs {
     }
 }
 
-/// Returns the error of the app `unit`, which phase reported as errored with
-/// `code`, `message`, and for a Docker failure its `cause` and `context`:
-/// the docker failure that they describe, and [`Error::Phase`] otherwise.
-fn errored(
-    unit: &str,
-    code: &str,
-    message: &str,
-    cause: Option<phase::DockerCause>,
-    context: Option<&phase::DockerContext>,
-) -> Error {
-    if code == STOP_CREATING {
-        return Error::still_creating(unit);
-    }
-    match (cause, context) {
-        (Some(cause), Some(context)) => {
-            Error::of_docker(phase_code(code), cause, context, message).naming(unit)
-        }
-        _ => Error::Phase {
-            code: phase_code(code),
-            message: message.to_owned(),
-        },
+/// Returns the error of an app that phase reported as errored with `code`
+/// and `message`.
+fn errored(code: &str, message: &str) -> Error {
+    Error::Phase {
+        code: phase_code(code),
+        message: message.to_owned(),
     }
 }
 
@@ -265,8 +244,6 @@ fn phase_code(code: &str) -> &'static str {
         "phase::state::unwritable",
         "phase::log::unreadable",
         "phase::process_table",
-        "phase::docker::refused",
-        "phase::docker::unavailable",
         "phase::keeper::unstartable",
         "phase::process::unstartable",
         "phase::app::not_runnable",
@@ -275,7 +252,6 @@ fn phase_code(code: &str) -> &'static str {
         "phase::exec::unstartable",
         "phase::exec::sandboxed_terminal",
         "phase::record::unplanned",
-        STOP_CREATING,
     ];
     CODES
         .iter()

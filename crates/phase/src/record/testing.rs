@@ -1,6 +1,5 @@
 //! Helpers for the tests of the run record and `sweep`: real processes that
-//! the tests start and record. The `fakes` module holds a fake process table
-//! and a fake Docker.
+//! the tests start and record. The `fakes` module holds a fake process table.
 
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::process::CommandExt as _;
@@ -14,7 +13,7 @@ use crate::record::run::{HostProcess, PlanHash, RunRecord};
 
 mod fakes;
 
-pub(crate) use fakes::{FakeDocker, FakeProcesses, Unreachable};
+pub(crate) use fakes::FakeProcesses;
 
 /// Returns the workspace id of the tests.
 pub(crate) fn workspace() -> WorkspaceId {

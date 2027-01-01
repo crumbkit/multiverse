@@ -1,8 +1,7 @@
 //! The archive pass of `mxv clean`: it archives each merged workspace as
-//! `mxv sweep` does, deleting its docker volumes, and then each workspace
-//! idle for longer than the config file's `archive_idle`, keeping its
-//! volumes. It never archives a pinned workspace. `mxv reclaim --need
-//! disk` runs only the idle half, oldest first, until the need is met,
+//! `mxv sweep` does, and then each workspace idle for longer than the config
+//! file's `archive_idle`. It never archives a pinned workspace. `mxv reclaim
+//! --need disk` runs only the idle half, oldest first, until the need is met,
 //! because the merged check fetches origin and asks `gh`. [`mod@plan`] chooses
 //! the workspaces before the run asks its question.
 
@@ -33,13 +32,11 @@ impl ArchiveArgs {
     /// Returns the arguments with which `mxv clean` archives the idle
     /// workspace `name`, or finishes the archive of `name` that stopped
     /// partway, without a question of its own, because the question of
-    /// `mxv clean` or its `--yes` covered it. The docker volumes stay for
-    /// the restore, as `mxv archive` keeps them by default, and the archive
-    /// stops no unit: it refuses when one runs. The archive of a `reclaim`,
-    /// whose run no person confirms, also keeps browser-test output.
+    /// `mxv clean` or its `--yes` covered it. The archive stops no unit: it
+    /// refuses when one runs. The archive of a `reclaim`, whose run no person
+    /// confirms, also keeps browser-test output.
     pub(crate) fn idle(name: &str, reclaim: bool) -> Self {
         Self {
-            delete_volumes: false,
             keeps_units: true,
             keeps_test_output: reclaim,
             ..Self::unattended(name)

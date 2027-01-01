@@ -5,21 +5,20 @@ use std::path::PathBuf;
 use multiverse::{ArchivePlan, DisposableSet, WorkspaceName, in_quotes, printable};
 
 use super::result::IgnoredRow;
-use super::{and_list, counted, volumes_clause};
+use super::{and_list, counted};
 use crate::calls;
 use crate::question::ending::{a_yes, declared_paths};
 
-/// Reports whether an archive of `plan`, which stops the units `running` and
-/// deletes the docker volumes `volumes`, does something that `mxv restore`
-/// does not undo or that the caller may not expect, so it asks first: it
-/// deletes a path that only a repository's `mxv.toml` declares disposable and
-/// that is not browser-test output, loses something with `--force`, deletes a
-/// volume, stops a unit, or has a warning. What an archive keeps, such as
-/// uncommitted work, ignored files and unpushed commits, needs no question,
-/// because a restore writes it back. Declared browser-test output, a directory
-/// that [`DisposableSet::test_output`] matches, needs none either, because the
-/// next test run writes it again.
-pub(super) fn must_ask(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> bool {
+/// Reports whether an archive of `plan`, which stops the units `running`,
+/// does something that `mxv restore` does not undo or that the caller may
+/// not expect, so it asks first: it deletes a path that only a repository's
+/// `mxv.toml` declares disposable and that is not browser-test output, loses
+/// something with `--force`, stops a unit, or has a warning. What an archive
+/// keeps, such as uncommitted work, ignored files and unpushed commits, needs
+/// no question, because a restore writes it back. Declared browser-test
+/// output, a directory that [`DisposableSet::test_output`] matches, needs
+/// none either, because the next test run writes it again.
+pub(super) fn must_ask(plan: &ArchivePlan, running: &[String]) -> bool {
     let output = DisposableSet::test_output();
     // An item is a checkout's folder and a path in it, such as `app: data/`.
     let asks_of = |item: &String| {
@@ -28,15 +27,12 @@ pub(super) fn must_ask(plan: &ArchivePlan, running: &[String], volumes: &[String
             .is_some_and(|(_, path)| output.matches(path))
     };
     plan.removal.manifest.iter().any(asks_of)
-        || !(plan.lost.is_empty()
-            && plan.warnings.is_empty()
-            && running.is_empty()
-            && volumes.is_empty())
+        || !(plan.lost.is_empty() && plan.warnings.is_empty() && running.is_empty())
 }
 
 /// Returns the question that an archive of `plan` asks, which stops the units
-/// `running` and deletes the docker volumes `volumes`.
-pub(super) fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> String {
+/// `running`.
+pub(super) fn question(plan: &ArchivePlan, running: &[String]) -> String {
     let ignored = IgnoredRow::planned(plan);
     let facts = Facts {
         path: plan.removal.workspace.path.clone(),
@@ -48,7 +44,6 @@ pub(super) fn question(plan: &ArchivePlan, running: &[String], volumes: &[String
             .filter(|item| !plan.removal.manifest.contains(item))
             .cloned()
             .collect(),
-        volumes: volumes.to_vec(),
         declared: plan.removal.manifest.clone(),
         warnings: plan.warnings.clone(),
         running: running.to_vec(),
@@ -71,8 +66,6 @@ struct Facts {
     /// What the archive loses with `--force` because no archive can keep it,
     /// such as a paused merge or a repository that git does not track.
     lost: Vec<String>,
-    /// The docker volumes that it deletes.
-    volumes: Vec<String>,
     /// The paths that it deletes and that only a repository's `mxv.toml`
     /// declares disposable.
     declared: Vec<String>,
@@ -128,14 +121,6 @@ impl Facts {
             let lost = all_in_quotes(&self.lost);
             items.push(format!("{lost}, which the archive cannot keep"));
         }
-        if !self.volumes.is_empty() {
-            let volumes = all_in_quotes(&self.volumes);
-            items.push(if self.volumes.len() == 1 {
-                format!("the docker volume {volumes}, with its data")
-            } else {
-                format!("the docker volumes {volumes}, with their data")
-            });
-        }
         if !self.declared.is_empty() {
             let declared = all_in_quotes(&self.declared);
             items.push(format!(
@@ -152,13 +137,6 @@ impl Facts {
         if !self.lost.is_empty() {
             let things = counted(self.lost.len(), "thing", "things");
             counts.push(format!("{things} that the archive cannot keep"));
-        }
-        if !self.volumes.is_empty() {
-            counts.push(counted(
-                self.volumes.len(),
-                "docker volume with its data",
-                "docker volumes with their data",
-            ));
         }
         counts.extend(declared_paths(self.declared.len()));
         counts
@@ -186,12 +164,6 @@ impl Facts {
 fn all_in_quotes(texts: &[String]) -> String {
     let texts: Vec<String> = texts.iter().map(in_quotes).collect();
     and_list(&texts)
-}
-
-/// Returns the question of the finish of the archive of the workspace
-/// `name`, which deletes the docker volumes `volumes`.
-pub(super) fn finish_question(name: &WorkspaceName, volumes: &[String]) -> String {
-    format!("Finish the archive of {name}?{}", volumes_clause(volumes))
 }
 
 #[cfg(test)]

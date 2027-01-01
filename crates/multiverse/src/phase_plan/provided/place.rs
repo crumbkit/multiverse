@@ -231,11 +231,10 @@ pub(in crate::phase_plan) fn known(inputs: &Inputs<'_>) -> Known {
             .collect(),
         ports: manifest
             .processes
-            .keys()
-            .chain(manifest.containers.keys())
-            .filter_map(|name| {
-                let ports = unit_ports(manifest.unit(name.as_str())?).into_iter();
-                Some((name.to_string(), ports.map(str::to_owned).collect()))
+            .iter()
+            .map(|(name, process)| {
+                let ports = unit_ports(process).into_iter();
+                (name.to_string(), ports.map(str::to_owned).collect())
             })
             .collect(),
         deployed: manifest.deployed.keys().cloned().collect(),

@@ -43,17 +43,13 @@ pub(crate) struct RepairArgs {
     #[arg(required_unless_present = "orphans", conflicts_with = "orphans")]
     pub(crate) name: Option<String>,
 
-    /// List what no record names and delete its run files and run records. phase's sweep first stops the processes and removes the containers, networks and run volumes that a run record names.
+    /// List what no record names and delete its run files and run records. phase's sweep first stops the processes that a run record names.
     #[arg(long)]
     pub(crate) orphans: bool,
 
     /// With --orphans, delete the archives that a repair moved aside and the ignored files that no archive names, which hold the only copies of their files.
     #[arg(long, requires = "orphans")]
     pub(crate) delete_aside: bool,
-
-    /// With --orphans, also delete the docker volumes that hold the data of each workspace id that no record holds.
-    #[arg(long, requires = "orphans")]
-    pub(crate) delete_volumes: bool,
 
     /// Print what the command would do, and change nothing.
     #[command(flatten)]

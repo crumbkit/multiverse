@@ -458,7 +458,6 @@ fn clean_all_archives_a_workspace_idle_longer_than_archive_idle_and_keeps_a_pinn
     assert_eq!(row(&document, "triage")["state"], "archived", "{document}");
     let why = reason(&document, "triage");
     assert!(why.contains("longer than archive_idle (1s)"), "{why}");
-    assert!(why.contains("volumes are kept"), "{why}");
     assert_eq!(row(&document, "pinned-one")["state"], "kept", "{document}");
     assert!(
         reason(&document, "pinned-one").contains("pinned"),
@@ -828,7 +827,7 @@ fn clean_all_archives_a_workspace_with_test_output_and_deletes_it() {
             .question(&["clean", "--all"])
             .replace(['\r', '\n'], "");
         assert!(
-            question.contains("; volumes are kept)? `mxv restore NAME` brings each one back."),
+            question.contains(")? `mxv restore NAME` brings each one back."),
             "{question}"
         );
         assert!(question.contains("Archive triage (idle for "), "{question}");

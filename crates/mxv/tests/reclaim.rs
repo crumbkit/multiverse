@@ -271,7 +271,7 @@ fn reclaim_stops_the_idle_workspace_and_marks_it_and_up_starts_it_again() {
     let step = &status_of_idle["next"][0];
     let text = step["text"].as_str().unwrap();
     assert!(
-        text.contains("a container that the command stops or starts loses"),
+        text.contains("mxv reclaim stopped units of the workspace idle"),
         "{step}"
     );
     let line = step["commands"][0]["call"].as_str().unwrap();

@@ -648,7 +648,7 @@
           "$ref": "#/$defs/CleanState"
         },
         "freed": {
-          "description": "The bytes that the run freed, measured before and after each\ndeletion, or the bytes that the disposable directories take on a dry\nrun, which is 0 for a workspace that the run kept. For an archived\nworkspace it is the bytes that its directory took, and for a deleted\narchive the bytes that its files and its service data took, without its\ndocker volumes. A file with a hard link outside the deleted directory\nfrees nothing.",
+          "description": "The bytes that the run freed, measured before and after each\ndeletion, or the bytes that the disposable directories take on a dry\nrun, which is 0 for a workspace that the run kept. For an archived\nworkspace it is the bytes that its directory took, and for a deleted\narchive the bytes that its files and its service data took. A file\nwith a hard link outside the deleted directory frees nothing.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -703,7 +703,7 @@
           }
         },
         "volumes": {
-          "description": "The docker volumes that the run deleted with an expired archive, or\nwould delete.",
+          "description": "Always empty; retained for schema compatibility.",
           "type": "array",
           "items": {
             "type": "string"

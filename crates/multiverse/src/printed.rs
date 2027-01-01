@@ -9,7 +9,7 @@ use crate::needs::{Check, CheckFailure};
 use crate::phase_plan::secrets::{
     Consumer, KeychainItem, SecretFailure, SecretProblem, SecretSource, TaskConsumer,
 };
-use crate::{ManifestError, ManifestProblem, RenamedVolume, TaskName};
+use crate::{ManifestError, ManifestProblem, TaskName};
 
 impl ManifestError {
     /// Returns the error of `problem` on the line `line` of the manifest at
@@ -79,21 +79,6 @@ impl CheckFailure {
             unit,
             variable,
             reason,
-        }
-    }
-}
-
-impl RenamedVolume {
-    /// Returns the volume `volume` of an `mxv.toml`, whose docker volume
-    /// `old` becomes `new` with `labels`.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn new(volume: String, old: String, new: String, labels: Vec<String>) -> Self {
-        Self {
-            volume,
-            old,
-            new,
-            labels,
         }
     }
 }

@@ -44,13 +44,9 @@
 //!   only once the connections succeed or fail, at most the probe's
 //!   timeout later.
 //! - `command` passes when the command exits with status 0 within the
-//!   timeout. A [`ProbeExec`] runs it with the process's environment:
-//!   [`HostExec`] for a host process, and `docker exec` in the container
-//!   module for a container process. The command's values are separate
-//!   arguments that no shell reads, and no environment value is ever an
-//!   argument. When a `docker exec` probe times out, phase kills the local
-//!   `docker` client, and the command inside the container may keep
-//!   running.
+//!   timeout. A [`ProbeExec`] runs it with the process's environment via
+//!   [`HostExec`]. The command's values are separate arguments that no shell
+//!   reads, and no environment value is ever an argument.
 //! - `log` passes once the process has written a line, after phase
 //!   started it, that the probe's regular expression matches. A match
 //!   counts for every later attempt, because the line stays written, so a
@@ -75,7 +71,9 @@ mod runner;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use command::{CommandEnd, HostExec, ProbeExec, run_bounded};
+#[cfg(test)]
+pub(crate) use command::{CommandEnd, run_bounded};
+pub(crate) use command::{HostExec, ProbeExec};
 pub(crate) use log::{FollowedLog, LogLines, LogWatch};
 pub(crate) use runner::{Goal, Outcome, Wait};
 #[cfg(test)]
@@ -113,18 +111,6 @@ pub(crate) enum Check<'a> {
     /// does not accept, succeeds.
     Tcp {
         /// The host port that the probe's port name stands for.
-        port: u16,
-    },
-    /// Something inside a container answers on the published host port
-    /// `port`. Docker's port proxy accepts a connection to a published port
-    /// before anything in the container listens, so a TCP probe of a
-    /// container process uses this check, which
-    /// [`answers_within`](crate::engine::container::answers_within) describes.
-    /// The proxy can also hold a connection open for a container that has
-    /// exited, so the container runner reads the container's state after a
-    /// pass.
-    Published {
-        /// The published host port that the probe's port name stands for.
         port: u16,
     },
     /// The command `run` exits with status 0.
@@ -166,10 +152,6 @@ impl fmt::Debug for Check<'_> {
                 )
                 .finish(),
             Self::Tcp { port } => formatter.debug_struct("Tcp").field("port", port).finish(),
-            Self::Published { port } => formatter
-                .debug_struct("Published")
-                .field("port", port)
-                .finish(),
             Self::Command { run, .. } => {
                 formatter.debug_struct("Command").field("run", run).finish()
             }
@@ -200,13 +182,6 @@ impl Check<'_> {
                 cancel,
             ),
             Self::Tcp { port } => http::connect(*port, timeout).map(drop).into(),
-            Self::Published { port } => {
-                if crate::engine::container::answers_within(*port, timeout, cancel) {
-                    Attempt::Passed
-                } else {
-                    Attempt::Failed(Failure::Connect(io::ErrorKind::ConnectionRefused))
-                }
-            }
             Self::Command { run, exec } => command::attempt(*exec, run, timeout, cancel),
             Self::Log { watch, lines } => watch.attempt(*lines),
         }
@@ -219,10 +194,7 @@ impl Check<'_> {
     pub(crate) fn poll(&mut self) -> bool {
         match self {
             Self::Log { watch, lines } => watch.poll(*lines),
-            Self::Http { .. }
-            | Self::Tcp { .. }
-            | Self::Published { .. }
-            | Self::Command { .. } => false,
+            Self::Http { .. } | Self::Tcp { .. } | Self::Command { .. } => false,
         }
     }
 }

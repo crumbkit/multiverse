@@ -1,34 +1,55 @@
 //! The run record `phase/run/v8`: what one workspace's run planned and
 //! started, and the state of each object. It names processes by pid, start
-//! time and process group, and Docker objects by id or name. It holds no
-//! environment value. This file holds the record, how a plan adds objects to
-//! it, and the reads of it.
+//! time and process group. It holds no environment value. This file holds
+//! the record, how a plan adds objects to it, and the reads of it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::restart::Stop;
-use crate::record::{BadHex, DockerName, hex_id};
+use crate::record::{BadHex, hex_id};
 
 mod changes;
-mod container_entry;
 mod host_entry;
 mod object_key;
 mod schema;
 mod values_digest;
 
 pub(crate) use changes::{Launching, Started, Unplanned};
-pub(crate) use container_entry::{
-    ContainerEntry, NetworkEntry, NetworkId, UNCHANGED_ID, VolumeEntry, VolumeLifetime, VolumeOwner,
-};
 pub(crate) use host_entry::{
     DependencyRun, Ended, Exit, HostEntry, HostProcess, Listen, OneshotLaunch, Ready,
 };
 pub(crate) use object_key::ObjectKey;
 pub(crate) use schema::{RUN_VERSION, RunSchema};
 pub(crate) use values_digest::ValuesDigest;
+
+/// A legacy container/network/volume list in `phase/run/v8`: writes as `[]`
+/// so older keepers can still read the record, and refuses non-empty lists
+/// from workspaces that still have Docker objects recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EmptyList;
+
+impl Serialize for EmptyList {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let empty: [(); 0] = [];
+        empty.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for EmptyList {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let items = Vec::<serde_json::Value>::deserialize(deserializer)?;
+        if items.is_empty() {
+            Ok(Self)
+        } else {
+            Err(serde::de::Error::custom(
+                "the run record names legacy Docker containers, networks or volumes, which this version no longer manages",
+            ))
+        }
+    }
+}
 
 /// The run record of one workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,12 +65,15 @@ pub(crate) struct RunRecord {
     pub(crate) keepers: Vec<HostEntry>,
     /// Each host process.
     pub(crate) processes: Vec<HostEntry>,
-    /// Each container process.
-    pub(crate) containers: Vec<ContainerEntry>,
-    /// Each Docker network.
-    pub(crate) networks: Vec<NetworkEntry>,
-    /// Each Docker volume.
-    pub(crate) volumes: Vec<VolumeEntry>,
+    /// Legacy empty container list kept for `phase/run/v8` compatibility.
+    #[serde(default)]
+    containers: EmptyList,
+    /// Legacy empty network list kept for `phase/run/v8` compatibility.
+    #[serde(default)]
+    networks: EmptyList,
+    /// Legacy empty volume list kept for `phase/run/v8` compatibility.
+    #[serde(default)]
+    volumes: EmptyList,
     /// Each app that a run planned, in the order phase starts apps, with
     /// the apps it depends on, so `down` stops them in the reverse order. A
     /// record that lacks it reads as empty.
@@ -121,9 +145,9 @@ impl RunRecord {
             plan_hash,
             keepers: Vec::new(),
             processes: Vec::new(),
-            containers: Vec::new(),
-            networks: Vec::new(),
-            volumes: Vec::new(),
+            containers: EmptyList,
+            networks: EmptyList,
+            volumes: EmptyList,
             apps: Vec::new(),
         }
     }
@@ -179,49 +203,6 @@ impl RunRecord {
         self
     }
 
-    /// Adds the container of `process` of `app`, named `name`, as planned.
-    #[must_use]
-    pub(crate) fn container(
-        mut self,
-        app: &AppName,
-        process: &ProcessName,
-        name: DockerName,
-    ) -> Self {
-        self.containers.push(ContainerEntry {
-            app: app.clone(),
-            process: process.clone(),
-            name,
-            state: EntryState::Planned,
-            id: None,
-            plan_hash: None,
-            ready: None,
-        });
-        self
-    }
-
-    /// Adds the network `name` as planned.
-    #[must_use]
-    pub(crate) fn network(mut self, name: DockerName) -> Self {
-        self.networks.push(NetworkEntry {
-            name,
-            state: EntryState::Planned,
-            id: None,
-        });
-        self
-    }
-
-    /// Adds the volume `name`, which lives for `lifetime`, as planned.
-    #[must_use]
-    pub(crate) fn volume(mut self, name: DockerName, lifetime: VolumeLifetime) -> Self {
-        self.volumes.push(VolumeEntry {
-            name,
-            lifetime,
-            state: EntryState::Planned,
-            owner: None,
-        });
-        self
-    }
-
     /// Adds each object of `planned` that this record does not name, as
     /// planned, and takes the plan hash of `planned` as the plan of the
     /// latest operation. An object that this record already names keeps
@@ -243,13 +224,6 @@ impl RunRecord {
         let host = |a: &HostEntry, b: &HostEntry| a.app == b.app && a.process == b.process;
         Self::add_missing(&mut self.keepers, planned.keepers, host);
         Self::add_missing(&mut self.processes, planned.processes, host);
-        Self::add_missing(&mut self.containers, planned.containers, |a, b| {
-            a.app == b.app && a.process == b.process
-        });
-        Self::add_missing(&mut self.networks, planned.networks, |a, b| {
-            a.name == b.name
-        });
-        Self::add_missing(&mut self.volumes, planned.volumes, |a, b| a.name == b.name);
         for (app, live) in planned.apps.into_iter().zip(live) {
             match self.apps.iter_mut().find(|known| known.name == app.name) {
                 Some(known) if live => {
@@ -324,21 +298,6 @@ impl RunRecord {
                     .find(|entry| &entry.app == app && &entry.process == process)
                     .map(|entry| entry.state)
             }
-            ObjectKey::Container(app, process) => self
-                .containers
-                .iter()
-                .find(|entry| &entry.app == app && &entry.process == process)
-                .map(|entry| entry.state),
-            ObjectKey::Network(name) => self
-                .networks
-                .iter()
-                .find(|entry| &entry.name == name)
-                .map(|entry| entry.state),
-            ObjectKey::Volume(name) => self
-                .volumes
-                .iter()
-                .find(|entry| &entry.name == name)
-                .map(|entry| entry.state),
         }
     }
 
@@ -370,17 +329,10 @@ impl RunRecord {
         })
     }
 
-    /// Reports whether every object is stopped, apart from volumes that
-    /// outlive the run.
+    /// Reports whether every object is stopped.
     pub(crate) fn all_stopped(&self) -> bool {
         let stopped = |state: EntryState| state == EntryState::Stopped;
         self.keepers.iter().all(|entry| stopped(entry.state))
             && self.processes.iter().all(|entry| stopped(entry.state))
-            && self.containers.iter().all(|entry| stopped(entry.state))
-            && self.networks.iter().all(|entry| stopped(entry.state))
-            && self
-                .volumes
-                .iter()
-                .all(|entry| entry.lifetime == VolumeLifetime::Workspace || stopped(entry.state))
     }
 }

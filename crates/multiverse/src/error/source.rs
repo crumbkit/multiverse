@@ -11,8 +11,7 @@ impl std::error::Error for Error {
             | Self::Unwritable { source, .. }
             | Self::ProcessUnstartable { source, .. }
             | Self::NoFreePort { source }
-            | Self::Inaccessible { source, .. }
-            | Self::DockerMissing { source } => Some(source),
+            | Self::Inaccessible { source, .. } => Some(source),
             Self::CorruptRecord { source, .. } => Some(source),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
@@ -43,11 +42,6 @@ impl std::error::Error for Error {
             | Self::TemplateInvalid { .. }
             | Self::TemplateAmbiguous { .. }
             | Self::ManifestUntrusted { .. }
-            | Self::DockerUnavailable { .. }
-            | Self::DockerComposeMissing { .. }
-            | Self::DockerNoAddressPool { .. }
-            | Self::DockerFailed { .. }
-            | Self::DockerForeign { .. }
             | Self::Phase { .. } => None,
         }
     }

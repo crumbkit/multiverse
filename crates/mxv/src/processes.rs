@@ -11,8 +11,7 @@ use std::time::Duration;
 
 use crumbkit::{Batch, Document, Listing, Stream};
 use multiverse::{
-    Approvals, Marker, Runs, Store, SyncMode, Volumes, Workspace, WorkspaceLock, WorkspaceName,
-    in_quotes,
+    Approvals, Marker, Runs, Store, SyncMode, Workspace, WorkspaceLock, WorkspaceName, in_quotes,
 };
 
 use crate::cli::StatusArgs;
@@ -315,24 +314,6 @@ pub(crate) fn held_sentences(name: &WorkspaceName, held: Vec<String>) -> Vec<Str
             format!("the run record of {name} stays, because {reason}; stop that process yourself")
         })
         .collect()
-}
-
-/// Returns the docker volumes of `workspace`, for the refusal of `mxv
-/// remove`.
-pub(crate) fn volumes(
-    environment: &Environment,
-    workspace: &Workspace,
-) -> Result<Volumes, MxvFailure> {
-    Ok(environment.runs()?.volumes(workspace)?)
-}
-
-/// Returns the docker containers of `workspace`, running or stopped, which
-/// `mxv remove` removes.
-pub(crate) fn containers(
-    environment: &Environment,
-    workspace: &Workspace,
-) -> Result<Vec<String>, MxvFailure> {
-    Ok(environment.runs()?.docker_containers(workspace)?)
 }
 
 /// Pins or unpins, as `pinned` says, the workspace that `workspace` names,

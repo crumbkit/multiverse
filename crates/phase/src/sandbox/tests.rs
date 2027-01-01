@@ -375,22 +375,6 @@ fn linux_reports_a_process_under_landlock_as_unsandboxed_and_says_why() {
 }
 
 #[test]
-fn a_container_app_has_no_sandbox_of_phase() {
-    let db = AppPlan::new(
-        app("db"),
-        RunnerKind::Container,
-        Source::Image {
-            image: "postgres:17".parse().unwrap(),
-        },
-    );
-
-    assert_eq!(
-        sandboxing(&db, &Platform::Available(Sandboxing::seatbelt())),
-        None
-    );
-}
-
-#[test]
 fn unsandboxed_status_says_why_in_json() {
     let row = Sandboxing::Unsandboxed {
         reason: UNDECLARED.to_owned(),

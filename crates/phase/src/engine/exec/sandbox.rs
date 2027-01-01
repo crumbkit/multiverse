@@ -10,7 +10,7 @@ use crate::engine::run::{
 };
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
-use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
+use crate::plan::{AppPlan, Plan, ProcessPlan};
 use crate::sandbox::grant_program;
 
 /// Reports whether `exec` runs a command in the context of `process` of
@@ -33,8 +33,7 @@ pub(crate) fn sandboxed(
 /// host app that declares permissions, on a machine that offers a sandbox.
 /// [`process_sandbox`] builds a sandbox for exactly these.
 pub(super) fn is_sandboxed(app: &AppPlan) -> bool {
-    app.runner == RunnerKind::Host
-        && app.permissions.is_some()
+    app.permissions.is_some()
         && matches!(
             crate::sandbox::platform(),
             crate::sandbox::Platform::Available(_)

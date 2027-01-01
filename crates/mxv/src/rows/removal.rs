@@ -68,19 +68,9 @@ impl fmt::Display for RemovalResult {
                 )?;
             }
         }
-        for container in &self.containers {
-            let container = in_quotes(container);
-            writeln!(formatter, "mxv {removes} the docker container {container}.")?;
-        }
         if let Some(path) = &self.manifest_deleted {
             let path = in_quotes(path);
             writeln!(formatter, "mxv {deletes} the workspace manifest {path}.")?;
-        }
-        for volume in self.volumes.iter().map(in_quotes) {
-            writeln!(
-                formatter,
-                "mxv {deletes} the docker volume {volume} and the data in it."
-            )?;
         }
         if let Some(path) = &self.services {
             let path = in_quotes(path);
@@ -181,14 +171,11 @@ impl RemovalResult {
     /// commits.
     fn deletion(&self, checkout: &CheckoutRemovalRow) -> String {
         if self.planned {
-            // mxv refuses a removal of a workspace with docker volumes
-            // unless the caller gave the flag, so volumes say that it did.
             let flags = RemoveFlags {
                 allow: Allow {
                     discard_changes: self.force,
                     delete_unmerged: true,
                 },
-                delete_volumes: !self.volumes.is_empty(),
                 dry_run: false,
             };
             return format!(
@@ -281,14 +268,6 @@ impl RemovalResult {
             secrets: 0,
             planned,
         }
-    }
-
-    /// Returns this result with the docker containers that the removal
-    /// removes and the volumes that it deletes.
-    pub(crate) fn with_docker(mut self, containers: Vec<String>, volumes: Vec<String>) -> Self {
-        self.containers = containers;
-        self.volumes = volumes;
-        self
     }
 
     /// Returns this result with `services`, the directory of the service

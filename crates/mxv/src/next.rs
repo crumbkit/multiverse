@@ -13,7 +13,6 @@ use multiverse::health::{self, Broken, Problem, Repair};
 use multiverse::{Archive, ArchiveRecords, Git, Records, Workspace, in_quotes};
 
 use crate::archive::failure::{abandoned, lost_holders, put_back, repaired};
-use crate::caller::CONTAINER_GOES;
 use crate::calls;
 use crate::environment::Environment;
 use crate::failures::RemoveFlags;
@@ -287,17 +286,18 @@ pub(crate) fn of_workspace(
 /// Returns the step that starts the units of the workspace `name` that `mxv
 /// reclaim` stopped, once its manifest is `usable`.
 fn reclaimed(name: &str, usable: bool) -> Next {
-    let first = if usable {
-        ""
+    let call = Call::new(&["up"]).value("workspace", name);
+    let step = if usable {
+        Recovery::Run(call)
     } else {
-        "make the workspace's manifest one that mxv can use, and then "
+        Recovery::after(
+            "make the workspace's manifest one that mxv can use, and then start them again",
+            Then::Run(call),
+        )
     };
     Next::new(
         format!("mxv reclaim stopped units of the workspace {name}"),
-        Recovery::after(
-            format!("{first}start them again; {CONTAINER_GOES}"),
-            Then::Run(Call::new(&["up"]).value("workspace", name)),
-        ),
+        step,
     )
 }
 

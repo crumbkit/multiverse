@@ -35,7 +35,7 @@ Put a workspace away
 
 Free disk space
   clean       Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones
-  sweep       Archive the workspaces whose change has merged, delete their build output and docker volumes, and report the disk space that this freed
+  sweep       Archive the workspaces whose change has merged, delete their build output, and report the disk space that this freed
 
 Free memory
   reclaim     Stop idle workspaces to free memory, or delete their build output and archive them to free disk, until the need is met

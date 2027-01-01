@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::{EntryState, PlanHash, ValuesDigest};
 use crate::name::{AppName, PortName, ProcessName};
 use crate::plan::restart::{Restart, Stop};
-use crate::record::ContainerId;
 use crate::sandbox::Sandboxing;
 
 /// The port that a host process listens on, by its app port's name and the
@@ -137,9 +136,8 @@ pub(crate) struct OneshotLaunch {
     pub(crate) depends: Option<Vec<DependencyRun>>,
 }
 
-/// One run of a process or container that a oneshot depends on. Another
-/// run of it, such as a new keeper or a container that Docker started
-/// again, compares unequal.
+/// One run of a process that a oneshot depends on. Another run of it, such
+/// as a new keeper, compares unequal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum DependencyRun {
@@ -156,28 +154,14 @@ pub(crate) enum DependencyRun {
         /// The process that the keeper runs.
         host: HostProcess,
     },
-    /// A container, by its id and when Docker last started it, exactly as
-    /// `docker container inspect` printed `State.StartedAt`.
-    Container {
-        /// The app.
-        app: AppName,
-        /// The process.
-        process: ProcessName,
-        /// The container's id.
-        id: ContainerId,
-        /// When Docker last started it.
-        started_at: String,
-    },
 }
 
 impl DependencyRun {
     /// Returns the app and process of the run, which order the runs that
     /// phase records.
-    pub(crate) fn key(&self) -> (&AppName, &ProcessName, bool) {
-        match self {
-            Self::Host { app, process, .. } => (app, process, false),
-            Self::Container { app, process, .. } => (app, process, true),
-        }
+    pub(crate) const fn key(&self) -> (&AppName, &ProcessName) {
+        let Self::Host { app, process, .. } = self;
+        (app, process)
     }
 }
 
@@ -190,40 +174,17 @@ pub(crate) struct Ready {
     /// the host's clock.
     pub(crate) at_ms: u64,
     /// How many times the process had been restarted when phase observed
-    /// it: by its keeper for a host process, and by Docker for a
-    /// container. `status` counts a host process's readiness only while
-    /// its keeper's count is the same, so a restart that the record did
-    /// not hear of makes the process count as not ready.
+    /// it. `status` counts a host process's readiness only while its
+    /// keeper's count is the same, so a restart that the record did not
+    /// hear of makes the process count as not ready.
     pub(crate) restarts: u32,
-    /// When Docker last started a container that phase observed ready,
-    /// exactly as `docker container inspect` printed its `State.StartedAt`,
-    /// or `None` for a host process. Every start of the container changes
-    /// it, including a restart under Docker's restart policy and one that
-    /// phase did not ask for, so `status` counts a container's readiness
-    /// only while Docker still reports this start. Comparing the two texts
-    /// uses no clock, so a Docker clock that differs from the host's
-    /// changes nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) container_started_at: Option<String>,
 }
 
 impl Ready {
     /// Returns the readiness that phase observed at `at_ms` after
     /// `restarts` restarts.
     pub(crate) const fn new(at_ms: u64, restarts: u32) -> Self {
-        Self {
-            at_ms,
-            restarts,
-            container_started_at: None,
-        }
-    }
-
-    /// Returns this readiness of a container whose last start Docker
-    /// printed as `started_at`.
-    #[must_use]
-    pub(crate) fn with_container_start(mut self, started_at: String) -> Self {
-        self.container_started_at = Some(started_at);
-        self
+        Self { at_ms, restarts }
     }
 
     /// Returns the readiness that phase observes now, after `restarts`

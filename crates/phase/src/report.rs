@@ -130,36 +130,6 @@ pub enum Note {
         /// The group that is left.
         group: u32,
     },
-    /// `up` rewrote the secret files of the process's running container
-    /// from a fresh environment, and the container kept running.
-    #[non_exhaustive]
-    SecretsRewritten {
-        /// The process.
-        process: ProcessName,
-        /// How many secret files `up` wrote.
-        files: usize,
-        /// How many files of optional secrets that lost their value `up`
-        /// removed.
-        removed: usize,
-        /// What happened, as a sentence that names the app and the process,
-        /// such as `rewrote 2 secret files of db/server`.
-        message: String,
-    },
-    /// `up` could not rewrite the secret files of the process's running
-    /// container, so the container still runs with its earlier files. A
-    /// failed rewrite leaves those files whole, apart from a file of a
-    /// lapsed optional secret whose removal failed, which the message
-    /// names. The next `up` tries again.
-    #[non_exhaustive]
-    SecretsKept {
-        /// The process.
-        process: ProcessName,
-        /// What happened and why, as a sentence that names the app and the
-        /// process and holds no value, such as `db/server still runs with
-        /// its earlier secret files: vault could not supply the variable
-        /// TOKEN`.
-        message: String,
-    },
     /// `up` stopped the running process and started it again from the
     /// current plan, because its part of the plan or a value that it uses
     /// changed since phase started it, or because the run record does not
@@ -176,15 +146,6 @@ pub enum Note {
         /// What happened and why, as a sentence that names the app and the
         /// process, such as `restarted api/server because its part of the
         /// plan changed`.
-        message: String,
-    },
-    /// `up` found the app's containers running and could not check the
-    /// owner of a volume that they mount, so it left the volume as it was.
-    /// The next `up` checks it again.
-    #[non_exhaustive]
-    VolumeOwnerUnchecked {
-        /// What happened and why, as a sentence that names the app and
-        /// holds no text from an image's `USER`.
         message: String,
     },
     /// The process ran under the sandbox and ended before it was ready, so
@@ -253,34 +214,6 @@ impl Note {
         Self::Unstoppable { process, group }
     }
 
-    /// Returns the note that `up` wrote `files` secret files of `process`
-    /// of `app` and removed `removed` files of lapsed optional secrets.
-    #[must_use]
-    pub fn secrets_rewritten(
-        app: &AppName,
-        process: ProcessName,
-        files: usize,
-        removed: usize,
-    ) -> Self {
-        let plural = |count: usize| if count == 1 { "" } else { "s" };
-        let mut message = format!(
-            "rewrote {files} secret file{} of {app}/{process}",
-            plural(files)
-        );
-        if removed > 0 {
-            message.push_str(&format!(
-                " and removed {removed} file{} of lapsed optional secrets",
-                plural(removed)
-            ));
-        }
-        Self::SecretsRewritten {
-            process,
-            files,
-            removed,
-            message,
-        }
-    }
-
     /// Returns the note that `up` restarted `process` of `app` because its
     /// part of the plan changed.
     #[must_use]
@@ -317,24 +250,5 @@ impl Note {
             "restarted {app}/{process} because the run record does not say which values it started with"
         );
         Self::PlanChanged { process, message }
-    }
-
-    /// Returns the note that `up` could not check the owner of a volume of
-    /// the running containers of `app`, because of `reason`.
-    #[must_use]
-    pub fn volume_owner_unchecked(app: &AppName, reason: &str) -> Self {
-        Self::VolumeOwnerUnchecked {
-            message: format!(
-                "{app} is running and phase did not check the owner of its volumes: {reason}"
-            ),
-        }
-    }
-
-    /// Returns the note that `process` of `app` still runs with its earlier
-    /// secret files, because of `reason`, which holds no value.
-    #[must_use]
-    pub fn secrets_kept(app: &AppName, process: ProcessName, reason: &str) -> Self {
-        let message = format!("{app}/{process} still runs with its earlier secret files: {reason}");
-        Self::SecretsKept { process, message }
     }
 }

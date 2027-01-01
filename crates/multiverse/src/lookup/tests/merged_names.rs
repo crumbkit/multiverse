@@ -23,11 +23,9 @@ fn workspace(dir: &std::path::Path, long: &str, web: &str) -> Workspace {
     workspace
 }
 
-/// Returns a file whose unit, port and volume are as given.
-fn declaring(unit: &str, port: &str, volume: &str) -> String {
-    format!(
-        "ports = [\"{port}\"]\n[containers.{unit}]\nimage = \"redis:7\"\nvolumes = {{ {volume} = \"/data\" }}\n"
-    )
+/// Returns a file whose unit and port are as given.
+fn declaring(unit: &str, port: &str) -> String {
+    format!("ports = [\"{port}\"]\n[processes.{unit}]\nargv = [\"true\"]\n")
 }
 
 const WEB: &str = "[processes.web]\nargv = [\"true\"]\n";
@@ -49,21 +47,17 @@ fn assert_too_long(error: &ManifestError, workspace: &Workspace, name: &str) {
 }
 
 #[test]
-fn a_merged_name_of_64_bytes_is_read_and_one_of_65_is_refused_for_a_unit_a_port_and_a_volume() {
+fn a_merged_name_of_64_bytes_is_read_and_one_of_65_is_refused_for_a_unit_and_a_port() {
     let (fits, long) = ("b".repeat(23), "b".repeat(24));
     let dir = tempfile::tempdir().unwrap();
-    let read = workspace(dir.path(), &declaring(&fits, &fits, &fits), WEB);
+    let read = workspace(dir.path(), &declaring(&fits, &fits), WEB);
     let manifest = read.manifest().unwrap().unwrap();
     assert!(
         manifest
-            .containers
+            .processes
             .contains_key(format!("{}-{fits}", long_folder()).as_str())
     );
-    for text in [
-        declaring(&long, "p", "v"),
-        declaring("u", &long, "v"),
-        declaring("u", "p", &long),
-    ] {
+    for text in [declaring(&long, "p"), declaring("u", &long)] {
         let dir = tempfile::tempdir().unwrap();
         let refused = workspace(dir.path(), &text, WEB);
         let error = refused.manifest().unwrap_err();
@@ -83,7 +77,7 @@ fn the_workspace_manifest_alone_is_read_beside_a_merged_name_that_is_too_long() 
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let workspace = workspace(dir.path(), &declaring(&long, "p", "v"), WEB);
+        let workspace = workspace(dir.path(), &declaring(&long, "p"), WEB);
         write(workspace.manifest_file(), &shared);
 
         assert!(workspace.workspace_manifest().unwrap().is_some());
@@ -99,7 +93,7 @@ fn a_unit_that_depends_on_another_checkouts_unit_with_a_long_merged_name_reports
     let dir = tempfile::tempdir().unwrap();
     let workspace = workspace(
         dir.path(),
-        &declaring(&long, "p", "v"),
+        &declaring(&long, "p"),
         &format!("{WEB}depends_on = [\"{}/{long}\"]\n", long_folder()),
     );
     let error = workspace.manifest().unwrap_err();
@@ -132,7 +126,7 @@ fn a_file_with_a_long_merged_name_and_an_unknown_checkout_reports_the_checkout_f
 #[test]
 fn an_invalid_workspace_manifest_is_reported_before_a_merged_name_that_is_too_long() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = workspace(dir.path(), &declaring(&"b".repeat(24), "p", "v"), WEB);
+    let workspace = workspace(dir.path(), &declaring(&"b".repeat(24), "p"), WEB);
     write(workspace.manifest_file(), "routes = [\"gone\"]\n");
     assert_eq!(
         workspace.manifest().unwrap_err().path,

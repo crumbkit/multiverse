@@ -7,7 +7,7 @@ use phase::{StartProblem, StartedBy};
 
 use super::status::{ended, pid};
 use crate::error::Error;
-use crate::manifest::{Manifest, ReadyCheck, Unit};
+use crate::manifest::{Manifest, ReadyCheck};
 use crate::record::Workspace;
 use crate::runs::{Runs, UpOutcome, Waited};
 use crate::service::PROVISION_APP;
@@ -79,7 +79,10 @@ impl Runs {
                 needed_by,
             },
             StartProblem::NotReady { waited, .. } => {
-                let ready = manifest.unit(unit).and_then(Unit::ready);
+                let ready = manifest
+                    .processes
+                    .get(unit)
+                    .and_then(|process| process.ready.as_ref());
                 UpOutcome::NotReady {
                     process: unit.to_owned(),
                     waited: waited_for(workspace, manifest, unit),
@@ -102,7 +105,10 @@ impl Runs {
 /// Returns what `up` waited for before the unit `unit` of `manifest` counted
 /// as ready.
 pub(super) fn waited_for(workspace: &Workspace, manifest: &Manifest, unit: &str) -> Waited {
-    let ready = manifest.unit(unit).and_then(Unit::ready);
+    let ready = manifest
+        .processes
+        .get(unit)
+        .and_then(|process| process.ready.as_ref());
     match ready.map(|ready| &ready.check) {
         Some(ReadyCheck::Log(pattern)) => Waited::Log {
             pattern: pattern.as_str().to_owned(),

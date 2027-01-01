@@ -46,12 +46,11 @@ fn a_call_holds_only_the_flags_that_the_caller_gave() {
     let all = words(Given {
         force: true,
         from_origin: true,
-        delete_volumes: true,
         yes: true,
         dry_run: true,
     });
     assert!(
-        all.contains(r#""--force", "--from-origin", "--delete-volumes", "--yes", "--dry-run""#),
+        all.contains(r#""--force", "--from-origin", "--yes", "--dry-run""#),
         "{all}"
     );
 }

@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::probe::Probe;
 use super::restart::{Restart, Stop};
-use super::{ProcessKind, ProcessPlan, SecretDelivery, default_ready_timeout};
-use crate::name::{PortName, ProcessName, VolumeName};
+use super::{ProcessKind, ProcessPlan, default_ready_timeout};
+use crate::name::{PortName, ProcessName};
 
 /// The name of a process's kind in JSON.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -60,12 +59,6 @@ pub(super) struct ProcessFile {
     /// The listen port.
     #[serde(default)]
     port: Option<PortName>,
-    /// The published ports.
-    #[serde(default)]
-    publish: BTreeMap<PortName, NonZeroU16>,
-    /// The volumes.
-    #[serde(default)]
-    volumes: BTreeMap<VolumeName, PathBuf>,
     /// The readiness probe.
     #[serde(default)]
     ready: Option<Probe>,
@@ -82,12 +75,6 @@ pub(super) struct ProcessFile {
     /// The stop handling.
     #[serde(default)]
     stop: Stop,
-    /// How a container process receives its secrets.
-    #[serde(default, skip_serializing_if = "SecretDelivery::is_file")]
-    secret_delivery: SecretDelivery,
-    /// The owner of the secret files.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    secret_owner: Option<String>,
 }
 
 /// A process that is not a oneshot states `once`.
@@ -124,14 +111,10 @@ impl TryFrom<ProcessFile> for ProcessPlan {
             compared: BTreeSet::new(),
             inputs: file.inputs,
             port: file.port,
-            publish: file.publish,
-            volumes: file.volumes,
             ready: file.ready,
             ready_timeout: file.ready_timeout,
             restart: file.restart,
             stop: file.stop,
-            secret_delivery: file.secret_delivery,
-            secret_owner: file.secret_owner,
         })
     }
 }
@@ -153,14 +136,10 @@ impl From<ProcessPlan> for ProcessFile {
             optional_env: process.optional_env,
             inputs: process.inputs,
             port: process.port,
-            publish: process.publish,
-            volumes: process.volumes,
             ready: process.ready,
             ready_timeout: process.ready_timeout,
             restart: process.restart,
             stop: process.stop,
-            secret_delivery: process.secret_delivery,
-            secret_owner: process.secret_owner,
         }
     }
 }

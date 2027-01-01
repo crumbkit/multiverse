@@ -1,7 +1,6 @@
 //! What is wrong with one process of a plan, and the text that says so.
 
 use std::fmt;
-use std::path::PathBuf;
 
 use crate::name::{PortName, ProcessName};
 use crate::plan::probe::{JsonPointer, MOST_EXPECTED_STRING_BYTES, MOST_JSON_EXPECTATIONS};
@@ -47,29 +46,11 @@ pub enum ProcessProblem {
     ReadyTimeoutOutOfRange,
     /// The stop grace is longer than [`MOST_STOP_GRACE`](crate::plan::MOST_STOP_GRACE).
     StopGraceOutOfRange,
-    /// A container process's `tcp` probe has a timeout shorter than
-    /// [`LEAST_PUBLISHED_PROBE_TIMEOUT`](crate::plan::probe::LEAST_PUBLISHED_PROBE_TIMEOUT), which leaves no time to tell the
-    /// container's listener from Docker's port proxy.
-    PublishedProbeTimeoutTooShort,
     /// The process, or its probe, names a port its app does not have.
     #[non_exhaustive]
     UnknownPort(PortName),
-    /// A host process publishes a port, mounts a volume, asks for its
-    /// secrets in its container's environment or names the owner of its
-    /// secret files, which only a container process does.
-    ContainerFieldOnHost,
-    /// A volume is mounted at a relative path inside the container.
-    #[non_exhaustive]
-    RelativeContainerPath(PathBuf),
-    /// The process's `secret_owner` is not a numeric `uid:gid`.
-    #[non_exhaustive]
-    BadSecretOwner(String),
     /// The process has an HTTP probe but no port.
     HttpProbeWithoutPort,
-    /// A container process's HTTP or TCP probe asks a port that the
-    /// process does not publish, so phase cannot reach it from the host.
-    #[non_exhaustive]
-    ProbePortUnpublished(PortName),
     /// The HTTP probe's path does not start with `/`.
     HttpPathWithoutSlash,
     /// The HTTP probe's path holds a space, a control character, a
@@ -131,55 +112,37 @@ impl fmt::Display for ProcessProblem {
             }
             Self::BadVariableName(name) => write!(
                 formatter,
-                "it receives the variable {name}, which a process cannot receive", name = in_quotes(&name)
+                "it receives the variable {name}, which a process cannot receive",
+                name = in_quotes(&name)
             ),
             Self::LoaderVariable(name) => write!(
                 formatter,
-                "it receives the variable {name}, which phase gives no process, because names that start with LD_ or DYLD_ configure the dynamic loader; remove it, or set it inside the command that the process runs", name = in_quotes(&name)
+                "it receives the variable {name}, which phase gives no process, because names that start with LD_ or DYLD_ configure the dynamic loader; remove it, or set it inside the command that the process runs",
+                name = in_quotes(&name)
             ),
             Self::UndeclaredOptional(name) => write!(
                 formatter,
-                "it marks the variable {name} optional, which it does not receive", name = in_quotes(&name)
+                "it marks the variable {name} optional, which it does not receive",
+                name = in_quotes(&name)
             ),
             Self::UndeclaredCompared(name) => write!(
                 formatter,
-                "it compares the value of the variable {name}, which it does not receive", name = in_quotes(&name)
+                "it compares the value of the variable {name}, which it does not receive",
+                name = in_quotes(&name)
             ),
             Self::SecretCompared(name) => write!(
                 formatter,
-                "it compares the value of the variable {name}, which its app's permissions name as a secret", name = in_quotes(&name)
+                "it compares the value of the variable {name}, which its app's permissions name as a secret",
+                name = in_quotes(&name)
             ),
             Self::StopGraceOutOfRange => {
                 formatter.write_str("its stop grace is longer than an hour")
             }
-            Self::PublishedProbeTimeoutTooShort => formatter.write_str(
-                "its container's tcp probe has a timeout shorter than one second",
-            ),
             Self::ReadyTimeoutOutOfRange => {
                 formatter.write_str("its ready timeout is zero or longer than an hour")
             }
             Self::UnknownPort(port) => write!(formatter, "it names the unknown port {port}"),
-            Self::ContainerFieldOnHost => {
-                formatter.write_str(
-                "it runs on the host but publishes a port, mounts a volume or sets secret_delivery or secret_owner",
-            )
-            }
-            Self::RelativeContainerPath(path) => {
-                write!(
-                    formatter,
-                    "it mounts a volume at the relative path {}",
-                    in_quotes(&path.display())
-                )
-            }
-            Self::BadSecretOwner(owner) => write!(
-                formatter,
-                "its secret_owner {owner} is not a numeric uid:gid such as 999:999", owner = in_quotes(&owner)
-            ),
             Self::HttpProbeWithoutPort => formatter.write_str("it has an http probe but no port"),
-            Self::ProbePortUnpublished(port) => write!(
-                formatter,
-                "its probe asks the port {port}, which its container does not publish"
-            ),
             Self::HttpPathWithoutSlash => {
                 formatter.write_str("its http probe's path does not start with `/`")
             }
@@ -201,12 +164,14 @@ impl fmt::Display for ProcessProblem {
             ),
             Self::JsonStringTooLong(pointer) => write!(
                 formatter,
-                "its http probe expects the JSON field {pointer} to equal a string longer than {MOST_EXPECTED_STRING_BYTES} bytes", pointer = in_quotes(&pointer)
+                "its http probe expects the JSON field {pointer} to equal a string longer than {MOST_EXPECTED_STRING_BYTES} bytes",
+                pointer = in_quotes(&pointer)
             ),
             Self::EmptyLogPattern => formatter.write_str("its log probe's pattern is empty"),
             Self::BadLogPattern { reason } => write!(
                 formatter,
-                "its log probe's pattern is not a regular expression: {reason}", reason = in_quotes(&reason)
+                "its log probe's pattern is not a regular expression: {reason}",
+                reason = in_quotes(&reason)
             ),
             Self::EmptyProbeCommand => formatter.write_str("its probe's command is empty"),
             Self::ZeroProbeTime => formatter.write_str("its probe's period or timeout is zero"),

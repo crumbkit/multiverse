@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use crate::env::EnvironmentError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
-use crate::record::{DockerError, DockerFailure};
 
 mod message;
 #[cfg(test)]
@@ -112,13 +111,6 @@ pub enum PhaseError {
         /// What failed.
         message: String,
     },
-    /// A Docker call failed: Docker did not answer, so phase cannot tell
-    /// what is running, or it answered and refused.
-    #[non_exhaustive]
-    Docker {
-        /// Docker's failure.
-        source: DockerError,
-    },
     /// The keeper of a host process could not start, refused its
     /// specification, or gave no handshake before the deadline, so the
     /// process did not start.
@@ -142,34 +134,6 @@ pub enum PhaseError {
         /// Why, which holds no environment value.
         reason: String,
     },
-    /// A container process that receives secrets as files would have them
-    /// owned by root, because neither its plan's `secret_owner`, its app's
-    /// run-as user nor its image names another user. An image that starts
-    /// as root often switches to another user before it reads its secrets,
-    /// and could not read them then.
-    #[non_exhaustive]
-    SecretOwnerUnknown {
-        /// The app.
-        app: AppName,
-        /// The process.
-        process: ProcessName,
-    },
-    /// phase could not choose a numeric owner for the workspace volumes
-    /// that a container app mounts, so it started none of the app's
-    /// containers. The user that the app's containers run as is a name,
-    /// and phase resolves a name to numbers by running `id` in the app's
-    /// image. The failure holds nothing that `id` printed.
-    #[non_exhaustive]
-    VolumeOwner {
-        /// The app.
-        app: AppName,
-        /// The plan's run-as user that the app's containers run as, or
-        /// `None` when the user came from the image's `USER`. The image's
-        /// author controls that text, so phase does not repeat it.
-        user: Option<String>,
-        /// What went wrong.
-        problem: VolumeOwnerProblem,
-    },
     /// phase cannot run the app yet, because what it needs is a later
     /// release's work.
     #[non_exhaustive]
@@ -184,16 +148,6 @@ pub enum PhaseError {
     UnknownTarget {
         /// The target as `APP` or `APP/PROCESS`.
         target: String,
-    },
-    /// `exec` into a container process found no running container of the
-    /// process that the app's labels name, so it ran nothing. `exec` never
-    /// starts a container: `up` does.
-    #[non_exhaustive]
-    NotRunning {
-        /// The app.
-        app: AppName,
-        /// The process.
-        process: ProcessName,
     },
     /// `exec` could not start the command in the context of a process, for
     /// example because its program does not exist or its sandbox cannot
@@ -219,18 +173,6 @@ pub enum PhaseError {
         /// The app.
         app: AppName,
         /// The process whose context the command would run in.
-        process: ProcessName,
-    },
-    /// A stop found no container of a process, and Docker may still be
-    /// creating it for an `up` that was interrupted. The run record keeps
-    /// the container, and a stop or a sweep after
-    /// [`CREATION_WAIT`](crate::CREATION_WAIT) removes it or counts it as
-    /// gone.
-    #[non_exhaustive]
-    Creating {
-        /// The app.
-        app: AppName,
-        /// The process.
         process: ProcessName,
     },
     /// phase tried to record a change to an object that the run record does
@@ -261,56 +203,15 @@ impl PhaseError {
             Self::StateUnwritable { .. } => "phase::state::unwritable",
             Self::LogUnreadable { .. } => "phase::log::unreadable",
             Self::ProcessTable { .. } => "phase::process_table",
-            Self::Docker { source } => match source.kind() {
-                DockerFailure::Refused => "phase::docker::refused",
-                DockerFailure::Unavailable => "phase::docker::unavailable",
-            },
             Self::KeeperUnstartable { .. } => "phase::keeper::unstartable",
             Self::ProcessUnstartable { .. } => "phase::process::unstartable",
-            Self::SecretOwnerUnknown { .. } => "phase::container::secret_owner_unknown",
-            Self::VolumeOwner {
-                problem: VolumeOwnerProblem::ResolvesToRoot,
-                ..
-            } => "phase::container::volume_owner_root",
-            Self::VolumeOwner { .. } => "phase::container::volume_owner_unresolved",
             Self::NotRunnable { .. } => "phase::app::not_runnable",
             Self::UnknownTarget { .. } => "phase::select::unknown",
-            Self::NotRunning { .. } => "phase::exec::not_running",
             Self::ExecUnstartable { .. } => "phase::exec::unstartable",
             Self::ExecNeedsTerminal { .. } => "phase::exec::sandboxed_terminal",
-            Self::Creating { .. } => "phase::stop::creating",
             Self::Unplanned { .. } => "phase::record::unplanned",
         }
     }
-}
-
-/// Why phase could not choose a numeric owner for an app's volumes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum VolumeOwnerProblem {
-    /// The user's name resolves to uid 0 in the app's image. A name that
-    /// means root may hide that the app runs as root, so phase gives a
-    /// volume to root only when the plan's volume owner says `0:0`.
-    ResolvesToRoot,
-    /// Docker refused to create or start the helper that runs `id` in the
-    /// app's image. An image with no `id` program or no such user is one
-    /// reason, and a full disk or a missing image is another.
-    #[non_exhaustive]
-    IdNotRun {
-        /// Docker's line, or `None` when the user came from the image's
-        /// `USER`, because that line can quote it.
-        docker_line: Option<String>,
-    },
-    /// `id` in the app's image exited with this status, so the name could
-    /// not be resolved.
-    #[non_exhaustive]
-    IdFailed {
-        /// The exit status of `id`.
-        status: i64,
-    },
-    /// `id` in the app's image exited with status 0 and printed something
-    /// other than one number. phase does not repeat what it printed.
-    IdUnreadable,
 }
 
 /// What an app needs that phase cannot do yet.
@@ -323,14 +224,6 @@ pub enum NotRunnable {
     /// The app's program is built from its checkout, which phase does not
     /// do yet.
     CheckoutBuild,
-    /// A process of the container app names a working directory, which
-    /// phase does not set for a container yet.
-    ContainerWorkingDirectory,
-    /// The container app does not run from an image.
-    ContainerWithoutImage,
-    /// A process of the container app is a oneshot, which phase runs only
-    /// on the host yet.
-    Oneshot,
 }
 
 /// One of [`Phase`](crate::Phase)'s operations.
@@ -368,17 +261,12 @@ impl std::error::Error for PhaseError {
             | Self::NewerGrants { .. }
             | Self::GrantsBusy { .. }
             | Self::ProcessTable { .. }
-            | Self::Docker { .. }
             | Self::KeeperUnstartable { .. }
             | Self::ProcessUnstartable { .. }
-            | Self::SecretOwnerUnknown { .. }
-            | Self::VolumeOwner { .. }
             | Self::NotRunnable { .. }
             | Self::UnknownTarget { .. }
-            | Self::NotRunning { .. }
             | Self::ExecUnstartable { .. }
             | Self::ExecNeedsTerminal { .. }
-            | Self::Creating { .. }
             | Self::Unplanned { .. } => None,
         }
     }

@@ -2,13 +2,11 @@
 //! each launch, start, restart, readiness, stop and end of an object.
 
 use super::{
-    Ended, EntryState, Exit, HostEntry, HostProcess, Listen, NetworkId, ObjectKey, OneshotLaunch,
-    PlanHash, Ready, RunRecord, ValuesDigest, VolumeOwner,
+    Ended, EntryState, Exit, HostEntry, HostProcess, Listen, ObjectKey, OneshotLaunch, PlanHash,
+    Ready, RunRecord, ValuesDigest,
 };
 use crate::name::{AppName, ProcessName};
 use crate::plan::restart::{Restart, Stop};
-use crate::record::ContainerId;
-use crate::record::open::Creation;
 use crate::sandbox::Sandboxing;
 
 /// What phase writes into a host process's entry before it launches the
@@ -29,7 +27,6 @@ pub(crate) struct Launching {
     /// The restart policy that its keeper follows.
     pub(crate) restart: Restart,
     /// How the process runs: under which sandbox, or unsandboxed and why.
-    /// It is `None` for a container.
     pub(crate) sandbox: Option<Sandboxing>,
     /// What a oneshot is launched from, or `None` for a process that is
     /// not a oneshot.
@@ -43,13 +40,6 @@ pub(crate) struct Launching {
 pub(crate) enum Started {
     /// A keeper or host process.
     Host(HostProcess),
-    /// A container, by its id, with the hash of its part of the plan.
-    Container(ContainerId, PlanHash),
-    /// A network, by its id.
-    Network(NetworkId),
-    /// A volume, which its name identifies, with the owner that phase
-    /// gave its root directory, or `None` when phase did not set it.
-    Volume(Option<VolumeOwner>),
 }
 
 /// The record has no object with the key, or `Started` describes another
@@ -62,21 +52,21 @@ impl RunRecord {
     ///
     /// # Errors
     ///
-    /// Returns [`Unplanned`] when the record does not name `key`, or
-    /// `started` describes another kind of object.
+    /// Returns [`Unplanned`] when the record does not name `key`.
     pub(crate) fn mark_started(
         &mut self,
         key: &ObjectKey,
         started: Started,
     ) -> Result<(), Unplanned> {
         let unplanned = || Unplanned(key.clone());
-        match (key, started) {
-            (ObjectKey::Keeper(app, process), Started::Host(host)) => {
+        let Started::Host(host) = started;
+        match key {
+            ObjectKey::Keeper(app, process) => {
                 let entry = find_host_mut(&mut self.keepers, app, process).ok_or_else(unplanned)?;
                 entry.host = Some(host);
                 entry.state = EntryState::Running;
             }
-            (ObjectKey::Process(app, process), Started::Host(host)) => {
+            ObjectKey::Process(app, process) => {
                 let entry =
                     find_host_mut(&mut self.processes, app, process).ok_or_else(unplanned)?;
                 entry.host = Some(host);
@@ -85,36 +75,6 @@ impl RunRecord {
                 entry.ended = None;
                 entry.ready = None;
             }
-            (ObjectKey::Container(app, process), Started::Container(id, plan_hash)) => {
-                let entry = self
-                    .containers
-                    .iter_mut()
-                    .find(|entry| &entry.app == app && &entry.process == process)
-                    .ok_or_else(unplanned)?;
-                entry.id = Some(id);
-                entry.plan_hash = Some(plan_hash);
-                entry.state = EntryState::Running;
-                entry.ready = None;
-            }
-            (ObjectKey::Network(name), Started::Network(id)) => {
-                let entry = self
-                    .networks
-                    .iter_mut()
-                    .find(|entry| &entry.name == name)
-                    .ok_or_else(unplanned)?;
-                entry.id = Some(id);
-                entry.state = EntryState::Running;
-            }
-            (ObjectKey::Volume(name), Started::Volume(owner)) => {
-                let entry = self
-                    .volumes
-                    .iter_mut()
-                    .find(|entry| &entry.name == name)
-                    .ok_or_else(unplanned)?;
-                entry.state = EntryState::Running;
-                entry.owner = owner;
-            }
-            _ => return Err(unplanned()),
         }
         Ok(())
     }
@@ -148,26 +108,20 @@ impl RunRecord {
         Ok(())
     }
 
-    /// Records that phase observed the host process or container `key`
-    /// ready, as `ready` says.
+    /// Records that phase observed the host process `key` ready, as `ready`
+    /// says.
     ///
     /// # Errors
     ///
     /// Returns [`Unplanned`] when the record does not name `key` as a host
-    /// process or a container.
+    /// process.
     pub(crate) fn mark_ready(&mut self, key: &ObjectKey, ready: Ready) -> Result<(), Unplanned> {
-        let slot = match key {
-            ObjectKey::Process(app, process) => {
-                find_host_mut(&mut self.processes, app, process).map(|entry| &mut entry.ready)
-            }
-            ObjectKey::Container(app, process) => self
-                .containers
-                .iter_mut()
-                .find(|entry| &entry.app == app && &entry.process == process)
-                .map(|entry| &mut entry.ready),
-            ObjectKey::Keeper(..) | ObjectKey::Network(_) | ObjectKey::Volume(_) => None,
+        let ObjectKey::Process(app, process) = key else {
+            return Err(Unplanned(key.clone()));
         };
-        *slot.ok_or_else(|| Unplanned(key.clone()))? = Some(ready);
+        let entry = find_host_mut(&mut self.processes, app, process)
+            .ok_or_else(|| Unplanned(key.clone()))?;
+        entry.ready = Some(ready);
         Ok(())
     }
 
@@ -231,10 +185,8 @@ impl RunRecord {
     }
 
     /// Removes the keeper and the entry of each host process of `apps`
-    /// that is planned and names no process, and the containers of `apps`
-    /// that are planned and that phase never asked Docker for. An entry
-    /// that an earlier `up` asked for stays, because Docker may still be
-    /// creating its container. An app with no entry left is removed too.
+    /// that is planned and names no process. An app with no entry left is
+    /// removed too.
     pub(crate) fn forget_unstarted(&mut self, apps: &[AppName]) {
         let unstarted = |entry: &HostEntry| {
             apps.contains(&entry.app) && entry.state == EntryState::Planned && entry.host.is_none()
@@ -257,31 +209,22 @@ impl RunRecord {
         };
         self.keepers.retain(|entry| !named(entry));
         self.processes.retain(|entry| !named(entry));
-        self.containers.retain(|entry| {
-            !(apps.contains(&entry.app)
-                && entry.state == EntryState::Planned
-                && entry.creation() == Creation::NeverAsked)
-        });
-        let (keepers, processes, containers) = (&self.keepers, &self.processes, &self.containers);
+        let (keepers, processes) = (&self.keepers, &self.processes);
         self.apps.retain(|app| {
             !apps.contains(&app.name)
                 || keepers.iter().any(|entry| entry.app == app.name)
                 || processes.iter().any(|entry| entry.app == app.name)
-                || containers.iter().any(|entry| entry.app == app.name)
         });
     }
 
-    /// Reports whether a process or a container of `app` other than those of
-    /// `except` may be running.
+    /// Reports whether a process of `app` other than those of `except` may
+    /// be running.
     pub(super) fn may_run(&self, app: &AppName, except: &[&ProcessName]) -> bool {
-        let hosts = self.keepers.iter().chain(&self.processes);
-        let containers = self.containers.iter();
-        hosts
-            .map(|entry| (&entry.app, &entry.process, entry.state))
-            .chain(containers.map(|entry| (&entry.app, &entry.process, entry.state)))
-            .any(|(of, process, state)| {
-                of == app && !except.contains(&process) && state != EntryState::Stopped
-            })
+        self.keepers.iter().chain(&self.processes).any(|entry| {
+            &entry.app == app
+                && !except.contains(&&entry.process)
+                && entry.state != EntryState::Stopped
+        })
     }
 
     /// Records that `app` depends on `depends` and on nothing else, once an
@@ -319,21 +262,6 @@ impl RunRecord {
             ObjectKey::Process(app, process) => {
                 find_host_mut(&mut self.processes, app, process).map(|entry| &mut entry.state)
             }
-            ObjectKey::Container(app, process) => self
-                .containers
-                .iter_mut()
-                .find(|entry| &entry.app == app && &entry.process == process)
-                .map(|entry| &mut entry.state),
-            ObjectKey::Network(name) => self
-                .networks
-                .iter_mut()
-                .find(|entry| &entry.name == name)
-                .map(|entry| &mut entry.state),
-            ObjectKey::Volume(name) => self
-                .volumes
-                .iter_mut()
-                .find(|entry| &entry.name == name)
-                .map(|entry| &mut entry.state),
         };
         *slot.ok_or_else(|| Unplanned(key.clone()))? = state;
         Ok(())

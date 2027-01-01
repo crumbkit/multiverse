@@ -190,12 +190,6 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the archive of {name} would need a record of {bytes} bytes, and a record holds at most {most} bytes"
             ),
-            Self::VolumesInUse {
-                name, workspace, ..
-            } => write!(
-                formatter,
-                "the docker volumes of the archive {name} belong to the live workspace {workspace}"
-            ),
             Self::Changed { name, .. } | Self::ExpiryChanged { name } => write!(
                 formatter,
                 "the archive of {name} changed after mxv asked, so mxv deleted nothing"

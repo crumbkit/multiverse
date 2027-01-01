@@ -2,10 +2,9 @@ use std::path::PathBuf;
 
 use multiverse::phase::host::TableEntry;
 
-use super::asking::finish_question;
+use super::ArchiveFailure;
 use super::failure::{Finisher, Given, Holder, Occupant, PinHolder, Repair, repair_texts};
 use super::outsider::ancestors;
-use super::{ArchiveFailure, volumes_clause};
 use crate::failures::rendered;
 
 fn entry(pid: u32, parent: u32) -> TableEntry {
@@ -149,11 +148,6 @@ pub(crate) fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
             most: 1_048_576,
             largest: Some(owned("app/.venv/")),
             given,
-        },
-        ArchiveFailure::VolumesInUse {
-            name: name(),
-            workspace: owned("triage-2"),
-            given: removal,
         },
         ArchiveFailure::Changed {
             name: name(),
@@ -368,18 +362,13 @@ mxv::archive::record_too_large exits 1
   field bytes = Text("2000000")
   field most = Text("1048576")
   field largest = Text("app/.venv/")
-mxv::archive::volumes_in_use exits 1
-  recovery Run(Call { target: Typed(["remove", "--archived", "triage", "--dry-run"]), slot: None, root: [] })
-  alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain; the docker volumes stay with the workspace triage-2", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
-  field name = Text("triage")
-  field workspace = Text("triage-2")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the archive that has the name now", then: Run(Call { target: Typed(["remove", "--archived", "triage", "--dry-run"]), slot: None, root: [] }) }
   alternative After { repair: "then check that you can do without what goes, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the archive that has the name now", then: Run(Call { target: Typed(["clean", "--expire", "triage", "--dry-run"]), slot: None, root: [] }) }
-  alternative After { repair: "then check that you can do without what goes, because the command deletes each archive that its dry run names, with its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain", then: Terminal(Call { target: Typed(["clean", "--expire", "triage"]), slot: None, root: [] }) }
+  alternative After { repair: "then check that you can do without what goes, because the command deletes each archive that its dry run names, with its pins, ignored files and service data, and the secrets saved for its workspace in the login Keychain", then: Terminal(Call { target: Typed(["clean", "--expire", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the workspace as it now stands", then: Retry }
@@ -468,35 +457,4 @@ fn archive_failures_give_their_code_exit_steps_and_fields() {
 
 pub(super) fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| owned(name)).collect()
-}
-
-#[test]
-fn a_question_that_deletes_volumes_names_them_whether_it_is_one_or_many() {
-    assert_eq!(
-        volumes_clause(&names(&["phase-3f9a.data"])),
-        " It deletes the docker volume \"phase-3f9a.data\" and the data in it."
-    );
-    assert_eq!(
-        volumes_clause(&names(&["phase-3f9a.data", "phase-3f9a.search"])),
-        " It deletes the docker volumes \"phase-3f9a.data\" and \"phase-3f9a.search\" and the data in them."
-    );
-    assert_eq!(
-        volumes_clause(&names(&["a", "b", "c"])),
-        " It deletes the docker volumes \"a\", \"b\" and \"c\" and the data in them."
-    );
-}
-
-#[test]
-fn a_question_that_deletes_no_volume_adds_nothing() {
-    assert_eq!(volumes_clause(&[]), "");
-}
-
-#[test]
-fn the_question_of_a_finish_that_deletes_volumes_ends_with_the_volumes_it_names() {
-    let name = "triage".parse().unwrap();
-
-    assert_eq!(
-        finish_question(&name, &names(&["phase-3f9a.data", "phase-3f9a.search"])),
-        "Finish the archive of triage? It deletes the docker volumes \"phase-3f9a.data\" and \"phase-3f9a.search\" and the data in them."
-    );
 }

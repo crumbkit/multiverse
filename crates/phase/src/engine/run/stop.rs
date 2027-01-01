@@ -26,7 +26,7 @@ use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::ProcessPlan;
 use crate::record::process::Identity;
-use crate::record::run::{EntryState, HostEntry, ObjectKey, RunRecord};
+use crate::record::run::{HostEntry, ObjectKey, RunRecord};
 use crate::record::store::{Journal, RunStore};
 use crate::report::{AppOutcome, AppReport, Report};
 use crate::select::Selection;
@@ -34,7 +34,7 @@ use crate::select::Selection;
 mod target;
 mod together;
 
-pub(super) use target::{Stopped, Target, stop_containers};
+pub(super) use target::{Stopped, Target};
 pub(super) use together::{AfterFailure, End, StopBy, Unit, stop_target, stop_together};
 
 /// Returns the target of the record's `keeper` and `process` entries of
@@ -169,10 +169,9 @@ pub(super) fn down(
     let mut stops: Vec<(&Unit, End)> = Vec::new();
     for (unit, end) in units.iter().zip(ends) {
         match end {
-            // A container that docker cannot stop fails its own app only.
             Some(End {
                 how: Err(error), ..
-            }) if !matches!(unit, Unit::Containers(..)) => {
+            }) => {
                 return Err(error);
             }
             Some(end) => stops.push((unit, end)),
@@ -237,8 +236,8 @@ fn completions(
 }
 
 /// Returns what stops the processes of `app` that `chosen` accepts, in
-/// order: its host processes, the last start first, the completions of its
-/// oneshots, and its containers.
+/// order: its host processes, the last start first, and the completions of
+/// its oneshots.
 fn app_units(
     record: &RunRecord,
     app: &AppName,
@@ -257,17 +256,6 @@ fn app_units(
     if !completed.is_empty() {
         units.push(Unit::Completions(app.clone(), completed));
     }
-    let containers: Vec<_> = record
-        .containers
-        .iter()
-        .filter(|entry| {
-            &entry.app == app && chosen(&entry.process) && entry.state != EntryState::Stopped
-        })
-        .cloned()
-        .collect();
-    if !containers.is_empty() {
-        units.push(Unit::Containers(app.clone(), containers));
-    }
     units
 }
 
@@ -282,7 +270,7 @@ fn app_report(app: &AppName, stops: Vec<(&Unit, End)>, deadline: Instant) -> App
         // A process that never started has nothing to stop.
         any |= match unit {
             Unit::Host(target) => target.keeper.is_some() || target.host.is_some(),
-            Unit::Completions(..) | Unit::Containers(..) => true,
+            Unit::Completions(..) => true,
         };
         late |= end.at >= deadline;
         notes.extend(end.notes);

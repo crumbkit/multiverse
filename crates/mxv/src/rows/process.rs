@@ -110,6 +110,7 @@ pub(crate) enum KindName {
     /// A process that mxv starts on the host.
     Process,
     /// A container that mxv runs with docker.
+    #[expect(dead_code, reason = "kept for released CLI JSON schema compatibility")]
     Container,
 }
 
@@ -122,6 +123,7 @@ pub(crate) enum StateName {
     /// The unit ended.
     Exited,
     /// docker created the container and did not start it.
+    #[expect(dead_code, reason = "kept for released CLI JSON schema compatibility")]
     Created,
     /// The unit is not started.
     Stopped,
@@ -231,7 +233,6 @@ impl From<&ProcessStatus> for ProcessRow {
                 signal,
                 reason.map(|reason| reason.describe()),
             ),
-            ProcessState::Created => (StateName::Created, None, None, None, None),
             ProcessState::Stopped => (StateName::Stopped, None, None, None, None),
             ProcessState::Starting { pid } => (StateName::Starting, pid, None, None, None),
             ProcessState::Stopping { pid } => (StateName::Stopping, pid, None, None, None),
@@ -244,7 +245,6 @@ impl From<&ProcessStatus> for ProcessRow {
             name: status.name.clone(),
             kind: match status.kind {
                 Kind::Process => KindName::Process,
-                Kind::Container => KindName::Container,
             },
             state,
             ready: status.ready,

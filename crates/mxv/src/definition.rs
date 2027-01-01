@@ -54,7 +54,7 @@ pub(crate) const DEFINITION: Document<Prose<Definition>> = Document::new(
     "mxv",
     "definition",
     1,
-    "One checkout's service definition: the service's origin key, its commit, the kinds of service and the needs it uses, its sockets, each process and container with its variables, its tasks, the tables that mxv ignores, and a digest of the definition.",
+    "One checkout's service definition: the service's origin key, its commit, the kinds of service and the needs it uses, its sockets, each process with its variables, its tasks, the tables that mxv ignores, and a digest of the definition.",
 );
 
 /// Returns the line that the text form of the definition that `args` ask for
@@ -94,7 +94,7 @@ pub(crate) struct DefinitionArgs {
     #[arg(long, value_name = "DIR")]
     pub(crate) repo: Option<String>,
 
-    /// A process or container to print, given once for each unit, which defaults to every unit
+    /// A process to print, given once for each unit, which defaults to every unit
     #[arg(
         long = "unit",
         value_name = "NAME",

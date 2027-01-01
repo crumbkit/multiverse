@@ -3,7 +3,7 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::num::NonZeroU16;
@@ -16,20 +16,13 @@ use tempfile::TempDir;
 
 use super::{Engine, Settings};
 
-mod creating;
 mod drift;
 mod oneshot;
 mod pending;
 mod stopping;
 mod together;
-mod together_containers;
 use crate::cancel::Cancel;
-use crate::clock::{now, skip};
-use crate::engine::containers::{
-    Advanced, Before, ContainerObjects, ContainerRewrite, ContainerRunner, ContainerStart,
-    ContainerStop, ContainerStopped, ContainersStart, ContainersStarted, Rewritten,
-    StartedContainer,
-};
+use crate::clock::now;
 use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped, HostStopping};
 use crate::engine::keeper::{AppEnd, BeforeGo, Failed, KeeperCommand, Kept, Launch};
 use crate::engine::probe::{FollowedLog, LogLines};
@@ -39,11 +32,7 @@ use crate::name::{AppName, ProcessName};
 use crate::phase::UpDeadlines;
 use crate::plan::probe::{Probe, ProbeCheck};
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
-use crate::record::DockerName;
-use crate::record::docker::DockerError;
 use crate::record::process::Identity;
-use crate::record::run::ContainerEntry;
-use crate::record::run::PlanHash;
 use crate::record::run::{EntryState, Exit, HostProcess, ObjectKey, RunRecord};
 use crate::record::store::RunStore;
 use crate::record::testing::workspace;
@@ -531,388 +520,9 @@ fn event(what: String) {
     EVENTS.with(|events| events.borrow_mut().push(what));
 }
 
-/// Returns what the fake runners did, in order, and forgets it.
+/// Returns what the fake runner did, in order, and forgets it.
 fn events() -> Vec<String> {
     EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()))
-}
-
-/// A fake container runner.
-#[derive(Default)]
-struct FakeContainers {
-    /// Each app started, in order.
-    started: RefCell<Vec<String>>,
-    /// Each app stopped, in order.
-    stopped: RefCell<Vec<String>>,
-    /// Whether a stop leaves each container in place.
-    stubborn: bool,
-    /// The state directory, whose run record each start reads.
-    state_dir: RefCell<Option<PathBuf>>,
-    /// The state and id of each process's container entry, as the run
-    /// record held them when the runner was asked to start it.
-    entries_at_start: RefCell<Vec<(EntryState, bool)>>,
-    /// The `app/process` containers that the runner reports as still
-    /// running.
-    running: RefCell<BTreeSet<String>>,
-    /// The processes of each start, as `app/process`, in order.
-    starts: RefCell<Vec<Vec<String>>>,
-    /// The process whose container stop fails with a Docker error.
-    stop_failing: Option<&'static str>,
-    /// Whether a start asks Docker for each container and then ends without
-    /// one, and whether Docker answered that it made none.
-    start_unmade: RefCell<Option<bool>>,
-    /// How a start ends after it creates every container, or `None` when
-    /// every container becomes ready.
-    start_ending: RefCell<Option<StartEnding>>,
-    /// How long each start takes on the clock of the test.
-    start_takes: Cell<Duration>,
-    /// The processes whose containers each stop was asked for, in order.
-    stop_order: RefCell<Vec<String>>,
-    /// How the rewrite of the secret files of each `app/process` container
-    /// ends, after it resolves the process's environment. A container that
-    /// it does not name has no secret files.
-    rewrite_ending: RefCell<BTreeMap<String, Rewritten>>,
-    /// Each `app/process` whose secret files a rewrite was asked for, in
-    /// order.
-    rewrites: RefCell<Vec<String>>,
-    /// The readiness that each container the runner starts reports.
-    ready: RefCell<Option<crate::record::run::Ready>>,
-    /// The `app/process` containers whose rewrite finds the Docker daemon
-    /// unavailable.
-    rewrite_unreachable: RefCell<BTreeSet<String>>,
-    /// The apps whose containers are ready only once a fake runner has
-    /// noted the given event. An event that never comes keeps them waiting.
-    waits_for: RefCell<BTreeMap<String, String>>,
-    /// The apps of `waits_for` whose container exits with the given code
-    /// where the others become ready.
-    exits_after_wait: RefCell<BTreeMap<String, i32>>,
-    /// The app whose start sets the flag.
-    cancels_at_start: RefCell<Option<(String, Cancel)>>,
-    /// How long the wait of each app was put off.
-    put_off: RefCell<BTreeMap<String, Duration>>,
-    /// The container entries of the run record at the first stop.
-    entries_at_stop: RefCell<Option<Vec<ContainerEntry>>>,
-}
-
-/// How a fake container start ends after it creates every container.
-#[derive(Clone, Copy)]
-enum StartEnding {
-    /// Docker fails, and the start removes the first container only.
-    Failure,
-    /// A deadline cuts the wait for the last container short.
-    Uncertain,
-}
-
-/// The plan hash that the fake container runner gives every container.
-fn fake_plan_hash() -> PlanHash {
-    PlanHash::new([1; 32])
-}
-
-/// Returns the Docker failure of the fake container runner.
-fn docker_refused() -> PhaseError {
-    PhaseError::Docker {
-        source: DockerError::refused("the fake daemon said no".to_owned()),
-    }
-}
-
-impl FakeContainers {
-    /// Starts every container of `start` at once.
-    fn launch(
-        &self,
-        start: &ContainerStart<'_>,
-        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
-    ) -> ContainersStarted {
-        assert_eq!(start.workspace, workspace());
-        assert!(start.deadline > now());
-        if start.cancel.is_cancelled() {
-            return ContainersStarted::default();
-        }
-        for process in &start.processes {
-            if let Err(source) = start.env.resolve(&start.app.name, process, start.deadline) {
-                return ContainersStarted {
-                    failure: Some(PhaseError::Environment {
-                        app: start.app.name.clone(),
-                        source,
-                    }),
-                    ..ContainersStarted::default()
-                };
-            }
-        }
-        for process in &start.processes {
-            if let Err(error) = before(Before::Container(process)) {
-                return ContainersStarted {
-                    failure: Some(error),
-                    ..ContainersStarted::default()
-                };
-            }
-            if let Some(state_dir) = self.state_dir.borrow().as_ref() {
-                let record = RunStore::new(state_dir)
-                    .read(&start.workspace)
-                    .unwrap()
-                    .unwrap();
-                let entry = record
-                    .containers
-                    .iter()
-                    .find(|entry| entry.app == start.app.name && &entry.process == process)
-                    .unwrap();
-                self.entries_at_start
-                    .borrow_mut()
-                    .push((entry.state, entry.id.is_some()));
-            }
-        }
-        if let Some(answered) = *self.start_unmade.borrow() {
-            let mut started = ContainersStarted::default();
-            for process in &start.processes {
-                before(Before::Create(process, &fake_plan_hash())).unwrap();
-                if answered {
-                    started.not_made.push(process.clone());
-                }
-            }
-            started.failure = Some(docker_refused());
-            return started;
-        }
-        skip(self.start_takes.get());
-        self.started.borrow_mut().push(start.app.name.to_string());
-        for process in &start.processes {
-            event(format!("container start {}/{process}", start.app.name));
-        }
-        self.starts.borrow_mut().push(
-            start
-                .processes
-                .iter()
-                .map(|process| format!("{}/{process}", start.app.name))
-                .collect(),
-        );
-        if let Some((app, cancel)) = self.cancels_at_start.borrow().as_ref()
-            && app == start.app.name.as_str()
-        {
-            cancel.cancel();
-        }
-        let mut started = ContainersStarted {
-            containers: start
-                .processes
-                .iter()
-                .map(|process| StartedContainer {
-                    process: process.clone(),
-                    id: "c0".repeat(32).try_into().unwrap(),
-                    plan_hash: fake_plan_hash(),
-                    ready: self.ready.borrow().clone(),
-                })
-                .collect(),
-            ..ContainersStarted::default()
-        };
-        match *self.start_ending.borrow() {
-            None => {}
-            Some(StartEnding::Failure) => {
-                started.failure = Some(docker_refused());
-                started.removed = start.processes.iter().take(1).cloned().collect();
-            }
-            Some(StartEnding::Uncertain) => started.uncertain = start.processes.last().cloned(),
-        }
-        started
-    }
-}
-
-/// A start of the fake container runner. It launches every container of the
-/// app on its first turn, and then waits when the test says so.
-struct FakeStart<'a> {
-    /// The runner.
-    fakes: &'a FakeContainers,
-    /// What it starts.
-    start: ContainerStart<'a>,
-    /// Whether it has had its first turn.
-    launched: bool,
-}
-
-impl ContainersStart for FakeStart<'_> {
-    fn advance(
-        &mut self,
-        before: &mut dyn FnMut(Before<'_>) -> Result<(), PhaseError>,
-        started: &mut ContainersStarted,
-    ) -> Advanced {
-        if !self.launched {
-            self.launched = true;
-            *started = self.fakes.launch(&self.start, before);
-        } else if self.start.cancel.is_cancelled() {
-            return Advanced::Ended;
-        }
-        let app = self.start.app.name.as_str();
-        let Some(awaited) = self.fakes.waits_for.borrow().get(app).cloned() else {
-            return Advanced::Ended;
-        };
-        if started.failure.is_some() || started.containers.is_empty() {
-            return Advanced::Ended;
-        }
-        if !EVENTS.with(|events| events.borrow().contains(&awaited)) {
-            return Advanced::Waits;
-        }
-        match self.fakes.exits_after_wait.borrow().get(app) {
-            Some(code) => {
-                let process = self.start.processes[0].clone();
-                started.problem = Some((process, StartProblem::exited(Some(*code), None)));
-            }
-            None => {
-                for process in &self.start.processes {
-                    started.ready(process, 0, "start-1");
-                }
-            }
-        }
-        Advanced::Ended
-    }
-
-    fn unreached(&self) -> usize {
-        if self.launched {
-            0
-        } else {
-            self.start.processes.len()
-        }
-    }
-
-    fn put_off(&mut self, time: Duration) {
-        *self
-            .fakes
-            .put_off
-            .borrow_mut()
-            .entry(self.start.app.name.to_string())
-            .or_default() += time;
-    }
-}
-
-impl ContainerRunner for FakeContainers {
-    fn objects(
-        &self,
-        workspace: &crate::name::WorkspaceId,
-        app: &AppPlan,
-    ) -> Result<ContainerObjects, PhaseError> {
-        Ok(ContainerObjects {
-            containers: app
-                .processes
-                .iter()
-                .map(|process| {
-                    let name: DockerName = format!("mxv-{workspace}-{}-{}", app.name, process.name)
-                        .parse()
-                        .unwrap();
-                    (process.name.clone(), name)
-                })
-                .collect(),
-            ..ContainerObjects::default()
-        })
-    }
-
-    fn start<'a>(&'a self, start: ContainerStart<'a>) -> Box<dyn ContainersStart + 'a> {
-        Box::new(FakeStart {
-            fakes: self,
-            start,
-            launched: false,
-        })
-    }
-
-    fn running(
-        &self,
-        workspace: &crate::name::WorkspaceId,
-        app: &AppPlan,
-        containers: &[ContainerEntry],
-    ) -> Result<Vec<ProcessName>, PhaseError> {
-        assert_eq!(workspace, &self::workspace());
-        assert!(containers.iter().all(|entry| entry.id.is_some()));
-        Ok(containers
-            .iter()
-            .filter(|entry| {
-                entry.plan_hash == Some(fake_plan_hash())
-                    && self
-                        .running
-                        .borrow()
-                        .contains(&format!("{}/{}", app.name, entry.process))
-            })
-            .map(|entry| entry.process.clone())
-            .collect())
-    }
-
-    fn started_at(
-        &self,
-        workspace: &crate::name::WorkspaceId,
-        app: &AppName,
-        containers: &[ContainerEntry],
-    ) -> Result<Vec<(ProcessName, String)>, PhaseError> {
-        assert_eq!(workspace, &self::workspace());
-        // Each start of the app's containers is a new run of them.
-        let starts = self
-            .starts
-            .borrow()
-            .iter()
-            .filter(|start| {
-                start
-                    .iter()
-                    .any(|process| process.starts_with(&format!("{app}/")))
-            })
-            .count();
-        Ok(containers
-            .iter()
-            .filter(|entry| entry.id.is_some())
-            .map(|entry| (entry.process.clone(), format!("start-{starts}")))
-            .collect())
-    }
-
-    fn rewrite(&self, rewrite: &ContainerRewrite<'_>) -> Result<Rewritten, PhaseError> {
-        assert_eq!(rewrite.workspace, &workspace());
-        assert!(rewrite.entry.id.is_some());
-        let process = format!("{}/{}", rewrite.app.name, rewrite.entry.process);
-        self.rewrites.borrow_mut().push(process.clone());
-        if self.rewrite_unreachable.borrow().contains(&process) {
-            return Err(PhaseError::Docker {
-                source: DockerError::unavailable("the fake daemon does not answer".to_owned()),
-            });
-        }
-        let Some(ending) = self.rewrite_ending.borrow().get(&process).cloned() else {
-            return Ok(Rewritten::NoFiles);
-        };
-        match rewrite
-            .env
-            .resolve(&rewrite.app.name, &rewrite.entry.process, rewrite.deadline)
-        {
-            Ok(_) => Ok(ending),
-            Err(source) => Ok(Rewritten::Kept {
-                reason: source.to_string(),
-            }),
-        }
-    }
-
-    fn stop(
-        &self,
-        stop: &ContainerStop<'_>,
-    ) -> Vec<(ProcessName, Result<ContainerStopped, PhaseError>)> {
-        assert_eq!(stop.workspace, &workspace());
-        assert!(stop.deadline > now());
-        self.stopped.borrow_mut().push(stop.app.to_string());
-        if let Some(state_dir) = &*self.state_dir.borrow() {
-            self.entries_at_stop.borrow_mut().get_or_insert_with(|| {
-                RunStore::new(state_dir)
-                    .read(stop.workspace)
-                    .unwrap()
-                    .unwrap()
-                    .containers
-            });
-        }
-        stop.containers
-            .iter()
-            .rev()
-            .map(|entry| {
-                self.stop_order
-                    .borrow_mut()
-                    .push(format!("{}/{}", stop.app, entry.process));
-                event(format!("container stop {}/{}", stop.app, entry.process));
-                let how = match (&entry.id, self.stubborn) {
-                    _ if self.stop_failing == Some(entry.process.as_str()) => Err(docker_refused()),
-                    (None, _) if stop.creating.contains(&entry.process) => {
-                        Ok(ContainerStopped::Creating)
-                    }
-                    (None, _) => Ok(ContainerStopped::AlreadyGone),
-                    (Some(_), true) => Ok(ContainerStopped::Unstoppable),
-                    (Some(_), false) => Ok(ContainerStopped::Stopped),
-                };
-                (entry.process.clone(), how)
-            })
-            .collect()
-    }
 }
 
 /// An environment source that gives every process `API_TOKEN`, and fails
@@ -1000,7 +610,6 @@ impl AppliedEnvironment for Secret {
 struct World {
     state: TempDir,
     host: FakeHost,
-    containers: FakeContainers,
     keeper: KeeperCommand,
     inherited: BTreeMap<String, String>,
 }
@@ -1033,12 +642,9 @@ impl World {
     fn in_state(state: TempDir) -> Self {
         let host = FakeHost::default();
         host.state.borrow_mut().state_dir = Some(state.path().to_path_buf());
-        let containers = FakeContainers::default();
-        *containers.state_dir.borrow_mut() = Some(state.path().to_path_buf());
         Self {
             state,
             host,
-            containers,
             keeper: KeeperCommand::new(PathBuf::from("/usr/local/bin/mxv"), vec!["keep".into()]),
             inherited: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
         }
@@ -1057,7 +663,6 @@ impl World {
                 wait_notice: None,
             },
             host: &self.host,
-            containers: &self.containers,
         }
     }
 
@@ -1377,28 +982,6 @@ fn a_process_whose_port_another_group_answers_after_readiness_records_no_readine
         world
             .record()
             .is_none_or(|record| record.processes.iter().all(|entry| entry.ready.is_none()))
-    );
-}
-
-#[test]
-fn up_records_the_readiness_that_the_container_runner_observed() {
-    let world = World::new();
-    world
-        .containers
-        .ready
-        .replace(Some(crate::record::run::Ready::new(1_793_000_000_123, 2)));
-
-    world
-        .up(
-            &plan(vec![container_app("db")]),
-            &Selection::All,
-            &Env::default(),
-        )
-        .unwrap();
-
-    assert_eq!(
-        world.record().unwrap().containers[0].ready,
-        Some(crate::record::run::Ready::new(1_793_000_000_123, 2))
     );
 }
 
@@ -1757,272 +1340,6 @@ fn no_environment_value_reaches_the_keepers_specification_the_record_or_the_repo
 }
 
 #[test]
-fn a_container_app_starts_through_the_container_runner_and_is_recorded() {
-    let world = World::new();
-    let mut db = AppPlan::new(
-        name("db"),
-        RunnerKind::Container,
-        Source::image(name("postgres:17")),
-    );
-    db.processes
-        .push(ProcessPlan::new(name("server"), Vec::new()));
-    let plan = plan(vec![host_app("api", None, &["db"]), db]);
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(*world.containers.started.borrow(), vec!["db"]);
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Started);
-    assert_eq!(outcome(&report, "api"), &AppOutcome::Started);
-    let record = world.record().unwrap();
-    assert_eq!(
-        record.state(&ObjectKey::Container(name("db"), name("server"))),
-        Some(EntryState::Running)
-    );
-}
-
-#[test]
-fn a_container_start_writes_its_entry_back_to_planned_without_an_id_before_the_runner_starts_it() {
-    let world = World::new();
-    let plan = plan(vec![container_app("db")]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .engine()
-        .restart(
-            &plan,
-            &Selection::All,
-            &Env::default(),
-            soon(),
-            &Cancel::new(),
-        )
-        .unwrap();
-
-    assert_eq!(
-        *world.containers.entries_at_start.borrow(),
-        vec![(EntryState::Planned, false); 3]
-    );
-    let record = world.record().unwrap();
-    assert_eq!(
-        record.state(&ObjectKey::Container(name("db"), name("server"))),
-        Some(EntryState::Running)
-    );
-}
-
-#[test]
-fn up_leaves_a_container_that_still_runs_alone_and_starts_only_the_others() {
-    let world = World::new();
-    let mut db = container_app("db");
-    db.processes
-        .push(ProcessPlan::new(name("worker"), Vec::new()));
-    let plan = plan(vec![db]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    let key = ObjectKey::Container(name("db"), name("server"));
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .extend(["db/server".to_owned(), "db/worker".to_owned()]);
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
-    assert_eq!(world.containers.starts.borrow().len(), 1);
-    let record = world.record().unwrap();
-    assert_eq!(record.state(&key), Some(EntryState::Running));
-    assert!(
-        record
-            .containers
-            .iter()
-            .all(|entry| entry.id.is_some() && entry.state == EntryState::Running)
-    );
-
-    world.containers.running.borrow_mut().remove("db/worker");
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Restarted);
-    assert_eq!(
-        world.containers.starts.borrow().last().unwrap(),
-        &vec!["db/worker".to_owned()]
-    );
-    assert_eq!(
-        world.record().unwrap().state(&key),
-        Some(EntryState::Running)
-    );
-}
-
-#[test]
-fn up_rewrites_the_secret_files_of_a_container_that_still_runs_and_leaves_it_running() {
-    let world = World::new();
-    let mut db = container_app("db");
-    db.processes
-        .push(ProcessPlan::new(name("worker"), Vec::new()));
-    let plan = plan(vec![db]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .extend(["db/server".to_owned(), "db/worker".to_owned()]);
-    world.containers.rewrite_ending.borrow_mut().insert(
-        "db/server".to_owned(),
-        Rewritten::Written {
-            files: 2,
-            removed: 0,
-        },
-    );
-    let env = Env::default();
-
-    let report = world.up(&plan, &Selection::All, &env).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
-    assert_eq!(
-        notes(&report, "db"),
-        [Note::secrets_rewritten(&name("db"), name("server"), 2, 0)]
-    );
-    let note = &notes(&report, "db")[0];
-    let Note::SecretsRewritten { message, .. } = note else {
-        panic!("{note:?}");
-    };
-    assert_eq!(message, "rewrote 2 secret files of db/server");
-    assert_eq!(world.containers.starts.borrow().len(), 1);
-    assert_eq!(
-        *world.containers.rewrites.borrow(),
-        vec!["db/server".to_owned(), "db/worker".to_owned()]
-    );
-    assert_eq!(*env.resolved.borrow(), vec!["db/server".to_owned()]);
-    assert!(world.containers.stopped.borrow().is_empty());
-    assert_eq!(
-        world
-            .record()
-            .unwrap()
-            .state(&ObjectKey::Container(name("db"), name("server"))),
-        Some(EntryState::Running)
-    );
-}
-
-#[test]
-fn a_secret_rewrite_that_cannot_reach_docker_fails_the_app_without_a_note_for_it() {
-    let world = World::new();
-    let plan = plan(vec![container_app("db"), host_app("api", None, &["db"])]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .insert("db/server".to_owned());
-    world
-        .containers
-        .rewrite_unreachable
-        .borrow_mut()
-        .insert("db/server".to_owned());
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    let reported = outcome(&report, "db");
-    let AppOutcome::Errored { code, cause, .. } = reported else {
-        panic!("{reported:?}");
-    };
-    assert_eq!(code, "phase::docker::unavailable");
-    assert_eq!(*cause, Some(crate::record::DockerCause::DaemonUnavailable));
-    assert!(notes(&report, "db").is_empty());
-    assert_ne!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
-    assert_eq!(world.containers.starts.borrow().len(), 1);
-    assert!(world.containers.stopped.borrow().is_empty());
-}
-
-#[test]
-fn up_replaces_a_running_container_that_cannot_receive_its_secret_files() {
-    let world = World::new();
-    let mut db = container_app("db");
-    db.processes
-        .push(ProcessPlan::new(name("worker"), Vec::new()));
-    let plan = plan(vec![db]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .extend(["db/server".to_owned(), "db/worker".to_owned()]);
-    world
-        .containers
-        .rewrite_ending
-        .borrow_mut()
-        .insert("db/server".to_owned(), Rewritten::Replace);
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Restarted);
-    assert_eq!(
-        world.containers.starts.borrow().last().unwrap(),
-        &vec!["db/server".to_owned()]
-    );
-}
-
-#[test]
-fn a_secret_rewrite_that_fails_keeps_the_container_running_with_a_note_and_rewrites_the_others() {
-    let world = World::new();
-    let mut db = container_app("db");
-    db.processes
-        .push(ProcessPlan::new(name("worker"), Vec::new()));
-    let plan = plan(vec![db, host_app("api", None, &["db"])]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .extend(["db/server".to_owned(), "db/worker".to_owned()]);
-    for process in ["db/server", "db/worker"] {
-        world.containers.rewrite_ending.borrow_mut().insert(
-            process.to_owned(),
-            Rewritten::Written {
-                files: 1,
-                removed: 1,
-            },
-        );
-    }
-    let locked = Env {
-        failing_processes: BTreeSet::from(["db/server".to_owned()]),
-        ..Env::default()
-    };
-
-    let report = world.up(&plan, &Selection::All, &locked).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
-    assert_eq!(outcome(&report, "api"), &AppOutcome::AlreadyRunning);
-    assert_eq!(
-        *world.containers.rewrites.borrow(),
-        vec!["db/server".to_owned(), "db/worker".to_owned()]
-    );
-    let messages: Vec<&str> = notes(&report, "db")
-        .iter()
-        .map(|note| {
-            let (Note::SecretsKept { message, .. } | Note::SecretsRewritten { message, .. }) = note
-            else {
-                panic!("{note:?}");
-            };
-            message.as_str()
-        })
-        .collect();
-    assert_eq!(
-        messages,
-        [
-            "db/server still runs with its earlier secret files: vault could not supply the variable API_TOKEN",
-            "rewrote 1 secret file of db/worker and removed 1 file of lapsed optional secrets",
-        ]
-    );
-    assert!(messages.iter().all(|message| !message.contains(SECRET)));
-    assert_eq!(world.containers.starts.borrow().len(), 1);
-    assert!(world.containers.stopped.borrow().is_empty());
-    assert_eq!(
-        world
-            .record()
-            .unwrap()
-            .state(&ObjectKey::Container(name("db"), name("server"))),
-        Some(EntryState::Running)
-    );
-}
-
-#[test]
 fn down_stops_the_apps_in_reverse_dependency_order_and_removes_the_record() {
     let world = World::new();
     let plan = plan(vec![
@@ -2152,26 +1469,6 @@ fn down_notes_a_port_still_held_after_the_app_is_gone_and_signals_nothing_more()
 }
 
 #[test]
-fn down_stops_a_container_app_through_the_container_runner() {
-    let world = World::new();
-    let mut db = AppPlan::new(
-        name("db"),
-        RunnerKind::Container,
-        Source::image(name("postgres:17")),
-    );
-    db.processes
-        .push(ProcessPlan::new(name("server"), Vec::new()));
-    world
-        .up(&plan(vec![db]), &Selection::All, &Env::default())
-        .unwrap();
-
-    let report = world.down(&Selection::All);
-
-    assert_eq!(*world.containers.stopped.borrow(), vec!["db"]);
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Stopped);
-}
-
-#[test]
 fn restart_resolves_the_environment_again_then_stops_and_starts_the_process() {
     let world = World::new();
     let plan = plan(vec![host_app("api", None, &[])]);
@@ -2260,38 +1557,6 @@ fn restart_of_an_app_that_is_not_running_starts_nothing() {
 
     assert_eq!(outcome(&report, "api"), &AppOutcome::NotRunning);
     assert!(world.host.launches().is_empty());
-}
-
-#[test]
-fn down_keeps_a_container_that_docker_left_in_place() {
-    let mut world = World::new();
-    world.containers.stubborn = true;
-    let mut db = AppPlan::new(
-        name("db"),
-        RunnerKind::Container,
-        Source::image(name("postgres:17")),
-    );
-    db.processes
-        .push(ProcessPlan::new(name("server"), Vec::new()));
-    world
-        .up(&plan(vec![db]), &Selection::All, &Env::default())
-        .unwrap();
-
-    let report = world.down(&Selection::All);
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Left);
-    assert!(world.record().is_some());
-}
-
-fn container_app(app: &str) -> AppPlan {
-    let mut plan = AppPlan::new(
-        name(app),
-        RunnerKind::Container,
-        Source::image(name("postgres:17")),
-    );
-    plan.processes
-        .push(ProcessPlan::new(name("server"), Vec::new()));
-    plan
 }
 
 #[test]
@@ -2752,30 +2017,6 @@ fn a_cancelled_up_keeps_the_notes_each_app_collected_while_starting() {
 }
 
 #[test]
-fn a_cancelled_up_stops_the_containers_it_started() {
-    let world = World::new();
-    let mut api = host_app("api", None, &["db"]);
-    api.processes[0].ready = Some(Probe::new(ProbeCheck::log("never".to_owned())));
-    let plan = plan(vec![api, container_app("db")]);
-    let cancel = Cancel::new();
-    world.host.cancels_at_launch("api/server", &cancel);
-
-    let report = world
-        .engine()
-        .up(
-            &plan,
-            &Selection::All,
-            &Env::default(),
-            deadlines(),
-            &cancel,
-        )
-        .unwrap();
-
-    assert_eq!(*world.containers.stopped.borrow(), vec!["db"]);
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Stopped);
-}
-
-#[test]
 fn up_forgets_the_entries_of_apps_it_never_tried_to_start() {
     let world = World::new();
     world.host.ends("api/server");
@@ -2850,192 +2091,6 @@ fn up_reports_a_running_keeper_as_already_running_even_when_its_process_entry_re
     assert_eq!(world.host.launches(), vec!["api/server"]);
 }
 
-/// Returns the container app `app` with the processes `server` and
-/// `worker`, where `worker` depends on `server`.
-fn two_container_app(app: &str) -> AppPlan {
-    let mut plan = container_app(app);
-    let mut worker = ProcessPlan::new(name("worker"), Vec::new());
-    worker.depends.push(name("server"));
-    plan.processes.push(worker);
-    plan
-}
-
-#[test]
-fn down_stops_the_other_containers_and_records_them_stopped_when_docker_fails_for_one() {
-    let mut world = World::new();
-    world.containers.stop_failing = Some("worker");
-    let plan = plan(vec![two_container_app("db")]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    let report = world.down(&Selection::All);
-
-    assert!(
-        matches!(outcome(&report, "db"), AppOutcome::Errored { .. }),
-        "{report:?}"
-    );
-    assert_eq!(
-        *world.containers.stop_order.borrow(),
-        ["db/worker", "db/server"]
-    );
-    let record = world.record().unwrap();
-    assert_eq!(
-        record.state(&ObjectKey::Container(name("db"), name("server"))),
-        Some(EntryState::Stopped)
-    );
-    assert_ne!(
-        record.state(&ObjectKey::Container(name("db"), name("worker"))),
-        Some(EntryState::Stopped)
-    );
-}
-
-#[test]
-fn a_failed_container_start_records_every_container_it_created_and_those_it_removed_as_stopped() {
-    let world = World::new();
-    *world.containers.start_ending.borrow_mut() = Some(StartEnding::Failure);
-    let plan = plan(vec![two_container_app("db")]);
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert!(
-        matches!(outcome(&report, "db"), AppOutcome::Errored { .. }),
-        "{report:?}"
-    );
-    let record = world.record().unwrap();
-    let entry = |process: &str| {
-        record
-            .containers
-            .iter()
-            .find(|entry| entry.process.as_str() == process)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(entry("server").state, EntryState::Stopped);
-    assert_eq!(entry("worker").state, EntryState::Running);
-    assert!(entry("worker").id.is_some());
-    assert_eq!(entry("worker").plan_hash, Some(fake_plan_hash()));
-}
-
-#[test]
-fn a_container_start_that_a_deadline_cuts_short_is_uncertain_and_its_containers_stay() {
-    let world = World::new();
-    *world.containers.start_ending.borrow_mut() = Some(StartEnding::Uncertain);
-    let plan = plan(vec![container_app("db")]);
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::StartUncertain);
-    assert!(world.containers.stopped.borrow().is_empty());
-    assert_eq!(
-        world
-            .record()
-            .unwrap()
-            .state(&ObjectKey::Container(name("db"), name("server"))),
-        Some(EntryState::Running)
-    );
-}
-
-#[test]
-fn up_replaces_a_running_container_that_phase_started_from_another_plan_of_its_process() {
-    let world = World::new();
-    let plan = plan(vec![container_app("db")]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    world
-        .containers
-        .running
-        .borrow_mut()
-        .insert("db/server".to_owned());
-    world.edit(|record| {
-        for entry in &mut record.containers {
-            entry.plan_hash = Some(PlanHash::new([9; 32]));
-        }
-    });
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Restarted);
-    assert_eq!(world.containers.starts.borrow().len(), 2);
-}
-
-#[test]
-fn a_container_start_that_fails_before_it_removes_anything_keeps_the_recorded_ids() {
-    let world = World::new();
-    let plan = plan(vec![container_app("db")]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    let failing = Env {
-        failing: BTreeSet::from(["db".to_owned()]),
-        ..Env::default()
-    };
-
-    let report = world.up(&plan, &Selection::All, &failing).unwrap();
-
-    assert!(
-        matches!(outcome(&report, "db"), AppOutcome::Errored { .. }),
-        "{report:?}"
-    );
-    let record = world.record().unwrap();
-    let entry = &record.containers[0];
-    assert_eq!(entry.state, EntryState::Running);
-    assert!(entry.id.is_some());
-    assert_eq!(entry.plan_hash, Some(fake_plan_hash()));
-}
-
-#[test]
-fn a_host_app_that_depends_on_two_container_apps_starts_after_both_and_stops_before_them() {
-    let world = World::new();
-    let plan = plan(vec![
-        host_app("api", None, &["db", "cache"]),
-        container_app("db"),
-        container_app("cache"),
-    ]);
-    events();
-
-    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
-
-    for app in ["api", "db", "cache"] {
-        assert_eq!(outcome(&report, app), &AppOutcome::Started, "{report:?}");
-    }
-    let started = events();
-    let at = |what: &str| started.iter().position(|event| event == what).unwrap();
-    assert!(
-        at("host start api/server") > at("container start db/server"),
-        "{started:?}"
-    );
-    assert!(
-        at("host start api/server") > at("container start cache/server"),
-        "{started:?}"
-    );
-
-    let report = world.down(&Selection::All);
-
-    for app in ["api", "db", "cache"] {
-        assert_eq!(outcome(&report, app), &AppOutcome::Stopped, "{report:?}");
-    }
-    let stopped = events();
-    let at = |what: &str| stopped.iter().position(|event| event == what).unwrap();
-    assert!(
-        at("host stop api/server") < at("container stop db/server"),
-        "{stopped:?}"
-    );
-    assert!(
-        at("host stop api/server") < at("container stop cache/server"),
-        "{stopped:?}"
-    );
-}
-
-#[test]
-fn a_container_process_with_literal_variables_is_runnable_and_reaches_its_runner() {
-    let world = World::new();
-    let mut db = container_app("db");
-    db.processes[0].env.insert("SERVICES".to_owned());
-    let plan = plan(vec![db]);
-    let env = Env::default();
-
-    let report = world.up(&plan, &Selection::All, &env).unwrap();
-
-    assert_eq!(outcome(&report, "db"), &AppOutcome::Started, "{report:?}");
-    assert_eq!(*env.resolved.borrow(), ["db/server"]);
-}
-
 #[test]
 fn a_process_that_ends_during_readiness_reports_the_code_or_signal_its_keeper_read() {
     for (exit, code, signal) in [
@@ -3099,7 +2154,6 @@ fn up_with_a_real_keeper(script: &str) -> Report {
         ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
         ("HOME".to_owned(), state.path().display().to_string()),
     ]);
-    let containers = FakeContainers::default();
     let engine = Engine {
         settings: Settings {
             state_dir: state.path(),
@@ -3112,7 +2166,6 @@ fn up_with_a_real_keeper(script: &str) -> Report {
             wait_notice: None,
         },
         host: &crate::record::process::System,
-        containers: &containers,
     };
     let mut api = AppPlan::new(
         name("api"),
@@ -3165,10 +2218,8 @@ fn a_failed_up_leaves_the_process_that_ended_exited_with_its_code_until_down() {
     world.up(&plan, &Selection::All, &Env::default()).unwrap();
 
     let sources = crate::status::Sources {
-        labels: &crate::engine::container::LabelPrefix::mxv(),
         state_dir: world.state.path(),
         processes: &crate::record::testing::FakeProcesses::default(),
-        docker: &crate::record::testing::Unreachable,
     };
     let store = RunStore::new(world.state.path());
     let status = crate::status::status(&store, &workspace(), Some(&plan), sources).unwrap();
@@ -3235,10 +2286,8 @@ fn a_down_of_other_apps_keeps_the_exit_of_a_process_it_did_not_select() {
     world.down(&only("web"));
 
     let sources = crate::status::Sources {
-        labels: &crate::engine::container::LabelPrefix::mxv(),
         state_dir: world.state.path(),
         processes: &crate::record::testing::FakeProcesses::default(),
-        docker: &crate::record::testing::Unreachable,
     };
     let store = RunStore::new(world.state.path());
     let status = crate::status::status(&store, &workspace(), None, sources).unwrap();
@@ -3277,8 +2326,6 @@ fn a_down_of_one_process_keeps_the_exit_of_another_process_of_its_app_until_a_sw
         &workspace(),
         false,
         crate::record::sweep::Reach {
-            labels: &crate::engine::container::LabelPrefix::mxv(),
-            docker: &crate::record::testing::Unreachable,
             processes: &processes,
             host: &processes,
         },

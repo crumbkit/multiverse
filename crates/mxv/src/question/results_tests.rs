@@ -123,10 +123,9 @@ fn the_check_finds_a_command_of_a_text_that_can_lose_work() {
         "`mxv list` shows it. Let a person run `mxv clean own --disposable`.",
         "Let a person run `mxv clean own`, because the command deletes all of it.",
         "`mxv list` shows it; let a person run `mxv clean own --yes`, because the command deletes it",
-        // A restore, a repair and a restart say what they do.
+        // A restore, a repair and a remove say what they do.
         "run `mxv restore own`",
         "`mxv repair own` repairs the records",
-        "`mxv restart --workspace own` gives it the current variables.",
         "`mxv archive -w` finishes it",
         "run \"mxv remove own\"",
         "delete the directory",
@@ -183,7 +182,6 @@ const WRITTEN: &[Prose] = &[
         "Archive {}? `mxv restore NAME`",
         ASKED,
     ),
-    prose("clean/archiving/plan.rs", "as mxv sweep does", TELLS),
     prose(
         "clean/archiving/plan.rs",
         "so mxv clean never archives it",

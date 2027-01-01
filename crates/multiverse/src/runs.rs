@@ -25,7 +25,7 @@ pub use lock::WorkspaceLock;
 pub use note::ProcessNote;
 pub use outcome::{
     DownOutcome, DownResult, ExitReason, Footprint, Kind, Needed, ProcessState, ProcessStatus,
-    RenamedVolume, StillNeeded, Unstoppable,
+    StillNeeded, Unstoppable,
 };
 pub use up_outcome::{Beside, FailedStart, UpOutcome, Waited};
 
@@ -45,8 +45,7 @@ pub use phased::{
     Access, Admission, AgentMarker, Asked, AskedUnit, AskedWrite, BeforeBuilds, BuildEnd,
     BuildStop, BuildsPassed, CommandEnd, Exec, ExecEnd, ExecTarget, GrantRepository, Granting,
     LogOutput, MiseListing, MiseTaskName, Outside, PermissionAsk, Place, PreparedTask, Routine,
-    SecretAsk, SecretAsks, Starting, TaskEnd, TaskServices, TaskStart, Unapproved, Volumes,
-    WriteReason,
+    SecretAsk, SecretAsks, Starting, TaskEnd, TaskServices, TaskStart, Unapproved, WriteReason,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.
@@ -289,18 +288,13 @@ impl Runs {
     }
 
     /// Returns these run files with `caller` as the environment that mxv's
-    /// `main` read. phase's keepers receive its `PATH` and `HOME`, host
-    /// processes receive its variables of [`PASSED_THROUGH`], and phase's
-    /// `docker exec`, which writes a container's secret file, receives
-    /// its `PATH`, `HOME` and `DOCKER_` variables.
+    /// `main` read. phase's keepers receive its `PATH` and `HOME`, and host
+    /// processes receive its variables of [`PASSED_THROUGH`].
     ///
     /// [`PASSED_THROUGH`]: crate::PASSED_THROUGH
     #[must_use]
     pub fn with_caller(mut self, caller: CallerEnvironment) -> Self {
-        self.phase = self
-            .phase
-            .with_inherited(caller.inherited())
-            .with_docker_environment(caller.docker_environment());
+        self.phase = self.phase.with_inherited(caller.inherited());
         self.caller = caller;
         // Another PATH can find other programs. A clone made before this
         // call keeps its own store.

@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use crate::cancel::Cancel;
-use crate::engine::container::DockerCli;
 use crate::engine::run::Pending;
+use crate::engine::wait_notice::Notices;
 use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
 use crate::logs::{LineSink, LogRequest};
@@ -28,13 +28,13 @@ impl Phase {
     /// started and returns.
     ///
     /// `up` takes the workspace's lifecycle lock, waiting up to the lock
-    /// wait, and writes every process and container it will start into the
-    /// run record before it starts any. For each host process it checks
-    /// that nothing holds the process's port, starts the process's keeper,
-    /// and waits until the readiness probe passes, before
-    /// `deadlines.ready` and the process's ready timeout. A process
-    /// without a probe is watched for the start grace instead. A process
-    /// that ends meanwhile fails to start.
+    /// wait, and writes every process it will start into the run record
+    /// before it starts any. For each host process it checks that nothing
+    /// holds the process's port, starts the process's keeper, and waits
+    /// until the readiness probe passes, before `deadlines.ready` and the
+    /// process's ready timeout. A process without a probe is watched for
+    /// the start grace instead. A process that ends meanwhile fails to
+    /// start.
     ///
     /// A process that the run record names as running and holds as ready is
     /// left alone. `up` waits in the same way for a running host process
@@ -46,26 +46,11 @@ impl Phase {
     /// releases the lock and waits until the process's keeper has recorded
     /// the end, so it can return up to 5 seconds after its deadlines.
     ///
-    /// Each container app is one Docker Compose project, and `up` starts
-    /// its processes one at a time through `docker compose up`, waits for
-    /// each to be ready, and records each container by its id. A process
-    /// receives its variables that are not secrets through private
-    /// references on its own `docker compose up` child, and no value
-    /// reaches the compose file, an argument or a label. After its
-    /// container starts, `up` writes each of its secrets to a file in the
-    /// container's `/run/secrets` tmpfs through `docker exec`, with the
-    /// value on standard input, before it waits for the process to be
-    /// ready. It refuses a process whose secret files would belong to root
-    /// with [`PhaseError::SecretOwnerUnknown`]. A process whose plan sets
-    /// [`SecretDelivery::Env`](crate::SecretDelivery::Env) receives its
-    /// secrets through private references instead.
-    ///
     /// When a process fails to start, `up` stops what it started of that
     /// app, starts no further app, and reports which apps started. An app
-    /// whose program comes from a release or a build, and a container app
-    /// whose process runs once or names a working directory, is reported
-    /// as errored with [`PhaseError::NotRunnable`]'s code, since a later
-    /// release does that work, and the apps that depend on it do not start.
+    /// whose program comes from a release or a build is reported as errored
+    /// with [`PhaseError::NotRunnable`]'s code, since a later release does
+    /// that work, and the apps that depend on it do not start.
     ///
     /// # Errors
     ///
@@ -84,7 +69,8 @@ impl Phase {
         deadlines: UpDeadlines,
         cancel: &Cancel,
     ) -> Result<Report, PhaseError> {
-        self.engine(&self.containers())
+        let notices = self.wait_notice.clone().map(Notices::new);
+        self.engine(notices.as_ref())
             .up(plan, select, env, deadlines, cancel)
     }
 
@@ -113,7 +99,7 @@ impl Phase {
         plan: &Plan,
         env: &dyn EnvironmentSource,
     ) -> Result<BTreeSet<AppName>, PhaseError> {
-        self.engine(&self.containers()).left_alone(plan, env)
+        self.engine(None).left_alone(plan, env)
     }
 
     /// Returns each of `apps` that an [`Phase::up`] of `plan` would start or
@@ -121,9 +107,7 @@ impl Phase {
     /// can say what will start, or start nothing when `up` would change
     /// nothing. It reads the run record and the process table, compares
     /// values as [`Phase::left_alone`] does, takes the lifecycle lock while
-    /// it reads, and starts nothing. A
-    /// container app is always named, because only Docker knows whether its
-    /// containers run as planned.
+    /// it reads, and starts nothing.
     ///
     /// # Errors
     ///
@@ -136,7 +120,7 @@ impl Phase {
         apps: &[AppName],
         env: &dyn EnvironmentSource,
     ) -> Result<Vec<Pending>, PhaseError> {
-        self.engine(&self.containers()).pending(plan, apps, env)
+        self.engine(None).pending(plan, apps, env)
     }
 
     /// Resolves the environment of the selected processes of `plan` that
@@ -161,7 +145,8 @@ impl Phase {
         deadline: Instant,
         cancel: &Cancel,
     ) -> Result<Report, PhaseError> {
-        self.engine(&self.containers())
+        let notices = self.wait_notice.clone().map(Notices::new);
+        self.engine(notices.as_ref())
             .restart(plan, select, env, deadline, cancel)
     }
 
@@ -187,8 +172,7 @@ impl Phase {
         select: &Selection,
         deadline: Instant,
     ) -> Result<Report, PhaseError> {
-        self.engine(&self.containers())
-            .down(workspace, select, deadline)
+        self.engine(None).down(workspace, select, deadline)
     }
 
     /// Forgets that the oneshots of `app` completed in the workspace whose
@@ -208,8 +192,7 @@ impl Phase {
         workspace: &WorkspaceId,
         app: &AppName,
     ) -> Result<bool, PhaseError> {
-        self.engine(&self.containers())
-            .forget_completion(workspace, app)
+        self.engine(None).forget_completion(workspace, app)
     }
 
     /// Returns, for each app of the run record of the workspace whose
@@ -266,8 +249,8 @@ impl Phase {
     /// sources, runners and addresses that only the plan gives. Without
     /// one, as when no plan can be built, the rows are the record's live
     /// entries. Either way `status` checks each live process with the
-    /// process table and each live container with Docker, and reports an
-    /// entry that the plan lacks. It takes no lock.
+    /// process table, and reports an entry that the plan lacks. It takes
+    /// no lock.
     ///
     /// # Errors
     ///
@@ -282,8 +265,6 @@ impl Phase {
         let sources = crate::status::Sources {
             state_dir: &self.state_dir,
             processes: &System,
-            docker: &DockerCli::new(),
-            labels: &self.labels,
         };
         crate::status::status(&RunStore::new(&self.state_dir), workspace, plan, sources)
     }
@@ -296,20 +277,14 @@ impl Phase {
     /// [`LineSink::room`] limits the last lines, and gives the sink
     /// [`crate::LogNote::Shortened`] when they do not fit and
     /// [`crate::LogNote::Emptied`] when the log is emptied before they are
-    /// all read. A container's log comes from
-    /// `docker logs`, after phase inspects the container with its app's
-    /// labels. A container that has not started, that phase stopped, that
-    /// docker no longer has, or that the record names by a name or id phase
-    /// cannot use passes no lines, even with `request.follow`, and gives
-    /// the sink the [`crate::LogNote`] that says which. It takes no lock.
+    /// all read. It takes no lock.
     ///
     /// # Errors
     ///
     /// Returns [`PhaseError::UnknownTarget`] when phase knows no log of the
     /// process, [`PhaseError::LogUnreadable`] when the log cannot be read,
-    /// [`PhaseError::Docker`] when `docker logs` fails, and
-    /// [`PhaseError::NotBuilt`] for `request.since`, which phase does not
-    /// carry out yet.
+    /// and [`PhaseError::NotBuilt`] for `request.since`, which phase does
+    /// not carry out yet.
     pub fn logs(
         &self,
         workspace: &WorkspaceId,
@@ -319,7 +294,6 @@ impl Phase {
         crate::logs::logs(
             &RunStore::new(&self.state_dir),
             &self.state_dir,
-            &self.labels,
             workspace,
             request,
             sink,
@@ -335,10 +309,10 @@ impl Phase {
     /// It reads at most [`MOST_TAIL_BYTES`](crate::MOST_TAIL_BYTES) bytes. When
     /// the process wrote more, it leaves out the line that this limit cuts, so
     /// one huge line gives an empty text. It returns `None` when the operation
-    /// of the report did not start the process, for a container, for a report
-    /// that was read from JSON, and when the log cannot be read. It follows no
-    /// symbolic link and no second hard link in place of the log, and waits for
-    /// no writer of a pipe. It takes no lock.
+    /// of the report did not start the process, for a report that was read
+    /// from JSON, and when the log cannot be read. It follows no symbolic
+    /// link and no second hard link in place of the log, and waits for no
+    /// writer of a pipe. It takes no lock.
     #[must_use]
     pub fn log_of_failed_start(
         &self,
@@ -362,22 +336,19 @@ impl Phase {
     /// and its record entry alone. It sends `TERM` to the process's group
     /// when the process leads its group, and to the process alone
     /// otherwise, waits up to the kill wait, then sends `KILL` and waits
-    /// again. It removes the record's containers, networks and run volumes,
-    /// and leaves volumes that hold the workspace's data.
+    /// again.
     ///
     /// With `dry_run`, `sweep` reads the record without the lock, reports
     /// what it would stop, and changes nothing.
     ///
     /// # Errors
     ///
-    /// Returns [`PhaseError::Busy`] when another operation holds the lock
-    /// for all of the lock wait, [`PhaseError::RecordUnreadable`] or
-    /// [`PhaseError::NewerRecord`] when the record cannot be used,
-    /// [`PhaseError::Docker`] when the record names a Docker object and
-    /// Docker does not answer or refuses, [`PhaseError::ProcessTable`] when
-    /// phase cannot read or signal processes, and [`PhaseError::StateUnwritable`] when the
-    /// record cannot be written. A failed sweep keeps the record, with each
-    /// object's state as far as the sweep got.
+    /// Returns [`PhaseError::Busy`] when another operation holds the lock,
+    /// [`PhaseError::RecordUnreadable`] or [`PhaseError::NewerRecord`] when
+    /// the record cannot be used, [`PhaseError::ProcessTable`] when phase
+    /// cannot read or signal processes, and [`PhaseError::StateUnwritable`]
+    /// when the record cannot be written. A failed sweep keeps the record,
+    /// with each object's state as far as the sweep got.
     ///
     /// [`SweepOutcome::PidReused`]: crate::SweepOutcome::PidReused
     /// [`SweepOutcome::Unknown`]: crate::SweepOutcome::Unknown
@@ -388,10 +359,8 @@ impl Phase {
             kill: self.kill_wait,
         };
         let reach = Reach {
-            docker: &DockerCli::new(),
             processes: &System,
             host: &System,
-            labels: &self.labels,
         };
         sweep::sweep(&store, workspace, dry_run, reach, waits)
     }

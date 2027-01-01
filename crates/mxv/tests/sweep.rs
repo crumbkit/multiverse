@@ -569,7 +569,7 @@ fn a_dry_run_of_mxv_new_names_the_workspaces_that_the_real_run_archives() {
 }
 
 #[test]
-fn a_dry_run_of_mxv_new_gives_the_space_the_volumes_the_total_and_the_flag_that_keeps_them() {
+fn a_dry_run_of_mxv_new_gives_the_space_the_total_and_the_flag_that_keeps_them() {
     let setup = Setup::new();
     setup.workspace("first", true, &[]);
     setup.workspace("second", true, &[]);
@@ -584,7 +584,7 @@ fn a_dry_run_of_mxv_new_gives_the_space_the_volumes_the_total_and_the_flag_that_
     assert_eq!(lines.len(), 4, "{stderr}");
     for name in ["first", "second"] {
         let start = format!("{WOULD_ARCHIVE}{name}, which frees ");
-        let end = " and deletes its docker volumes with the data in them.";
+        let end = ".";
         assert!(
             lines[..2]
                 .iter()
@@ -692,7 +692,7 @@ fn the_retry_of_a_failed_mxv_new_says_that_it_sweeps_first_and_what_goes() {
     let document = setup.json(&["new", "fresh", "--repo", "app"]);
     let step = retry(&document, "mxv::mirror::fetch_failed");
     assert!(step.contains(SWEEPS_FIRST), "{document}");
-    assert!(step.contains("docker volumes"), "{document}");
+    assert!(step.contains("build output"), "{document}");
 
     let document = setup.json(&["new", "fresh", "--repo", "app", "--no-sweep"]);
     assert!(!document.to_string().contains(SWEEPS_FIRST), "{document}");

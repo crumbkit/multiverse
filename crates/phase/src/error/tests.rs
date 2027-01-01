@@ -1,23 +1,15 @@
 use std::io;
 use std::time::Duration;
 
-use super::{PhaseError, VolumeOwnerProblem};
+use super::PhaseError;
 
 /// A value with a quotation mark, backticks, a line feed and a format character.
 const VALUE: &str = "x\"y `q` z\n\u{202e}";
 
-/// Returns each error that holds a path, a version or a user that phase did
-/// not write. A `reason` or a `message` is a sentence of phase, which puts the
-/// value or the text of docker in quotation marks where it builds the
-/// sentence, so this list cannot reach it.
+/// Returns each error that holds a path or a version that phase did not
+/// write.
 fn errors() -> Vec<PhaseError> {
-    let app = || "api".to_owned().try_into().unwrap();
     let workspace = || "ws-1".to_owned().try_into().unwrap();
-    let owner = |problem| PhaseError::VolumeOwner {
-        app: app(),
-        user: Some(VALUE.to_owned()),
-        problem,
-    };
     vec![
         PhaseError::RecordUnreadable {
             workspace: workspace(),
@@ -49,12 +41,6 @@ fn errors() -> Vec<PhaseError> {
             path: VALUE.into(),
             source: io::ErrorKind::PermissionDenied.into(),
         },
-        owner(VolumeOwnerProblem::ResolvesToRoot),
-        owner(VolumeOwnerProblem::IdNotRun {
-            docker_line: Some(VALUE.to_owned()),
-        }),
-        owner(VolumeOwnerProblem::IdFailed { status: 1 }),
-        owner(VolumeOwnerProblem::IdUnreadable),
     ]
 }
 

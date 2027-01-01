@@ -6,12 +6,11 @@
 //! resolved environment, checked as a start checks it, its working
 //! directory, `PATH` and `HOME`, and, when its app is sandboxed, the same
 //! sandbox through the same launcher that the process's keeper uses, with
-//! the environment that the keeper gives a sandboxed app. A container
-//! process's command is a `docker exec` into the process's running
-//! container. The second part, [`run`], runs a built command through
-//! `crumbkit_process::run` with the caller's streams, or with its output
-//! copied to a function that the caller gives, until it ends, the caller
-//! cancels or its deadline passes, and returns how it ended.
+//! the environment that the keeper gives a sandboxed app. The second part,
+//! [`run`], runs a built command through `crumbkit_process::run` with the
+//! caller's streams, or with its output copied to a function that the
+//! caller gives, until it ends, the caller cancels or its deadline passes,
+//! and returns how it ended.
 //!
 //! `child` holds [`run`], `request` what a caller asks for, `finished` how
 //! the command ended, `output` the joining of its output into lines, and
@@ -25,30 +24,28 @@
 //! `exec` is no lifecycle operation. It writes nothing to the run record,
 //! starts and stops no app, and does not hold the lifecycle lock while the
 //! command runs. It takes the lock once and releases it at once, so it
-//! waits for an `up`, `down`, `restart` or `sweep` in progress to finish
-//! and then sees the containers that operation left. A cancel ends that
-//! wait, and then nothing starts. Holding the lock
-//! while the command runs would block every `up` and `down` of the
-//! workspace, and every keeper's record of a restart, for as long as a
-//! test run or a shell lasts. A shared lock would block them the same way,
-//! since they all take it exclusively.
+//! waits for an `up`, `down`, `restart` or `sweep` in progress to finish. A
+//! cancel ends that wait, and then nothing starts. Holding the lock while
+//! the command runs would block every `up` and `down` of the workspace, and
+//! every keeper's record of a restart, for as long as a test run or a shell
+//! lasts. A shared lock would block them the same way, since they all take
+//! it exclusively.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
 use std::time::Instant;
 
-use crumbkit_process::{RunError, Status};
+use crumbkit_process::RunError;
 
 use crate::cancel::Cancel;
 use crate::clock::now;
-use crate::engine::container::exec::{ContainerExec, exec_command};
 use crate::engine::keeper::{check_inherited, check_resolved};
 use crate::engine::run::{Settings, process_dir};
 use crate::env::EnvironmentSource;
 use crate::error::{NotRunnable, PhaseError};
 use crate::name::{AppName, ProcessName, VariableName};
-use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
+use crate::plan::{AppPlan, Plan, ProcessPlan};
 use crate::record::store::RunStore;
 use crate::sandbox::{launcher_command, sandboxed_environment};
 use crate::source::Source;
@@ -70,18 +67,6 @@ pub use self::request::{ExecIo, ExecOutput, ExecRequest};
 pub(crate) use self::sandbox::sandboxed;
 use self::sandbox::{is_sandboxed, sandbox};
 
-/// What `exec` needs besides its request: the settings that a keeper's
-/// start also uses, and the environment of the `docker` program.
-pub(crate) struct ExecSettings<'a> {
-    /// The settings of the engine.
-    pub(crate) settings: Settings<'a>,
-    /// The only variables of the `docker` program's environment, or `None`
-    /// for the host program's whole environment.
-    pub(crate) docker_environment: Option<&'a BTreeMap<String, String>>,
-    /// The prefix of the keys of the labels of phase's docker objects.
-    pub(crate) labels: &'a crate::engine::container::LabelPrefix,
-}
-
 /// Runs `request` in its process's context, as the module docs say, and
 /// returns how the command ended. When `cancel` is set before the command
 /// starts, `exec` stops waiting for the lifecycle lock, starts nothing,
@@ -92,12 +77,11 @@ pub(crate) struct ExecSettings<'a> {
 ///
 /// Returns [`PhaseError::UnknownTarget`] when the plan lacks the app or the
 /// process, [`PhaseError::Busy`] when an operation holds the lifecycle lock
-/// until `deadline`, the errors of [`host_command`] and of
-/// [`exec_command`], and [`PhaseError::ExecUnstartable`] when the command
-/// cannot start, phase cannot wait for it or read its output, or the
-/// output function panics.
+/// until `deadline`, the errors of [`host_command`], and
+/// [`PhaseError::ExecUnstartable`] when the command cannot start, phase
+/// cannot wait for it or read its output, or the output function panics.
 pub(crate) fn exec(
-    exec: &ExecSettings<'_>,
+    settings: &Settings<'_>,
     plan: &Plan,
     request: ExecRequest,
     env: &dyn EnvironmentSource,
@@ -116,7 +100,7 @@ pub(crate) fn exec(
     }
     // The lock is taken and released at once, so `exec` runs after an
     // operation in progress and blocks none while its command runs.
-    let locked = RunStore::new(exec.settings.state_dir).lock_unless(
+    let locked = RunStore::new(settings.state_dir).lock_unless(
         plan.id(),
         deadline.saturating_duration_since(now()),
         &|| cancel.is_cancelled(),
@@ -129,58 +113,13 @@ pub(crate) fn exec(
     let failed = |error: RunError| unstartable(app, process, run_failure(&error));
     let stop = Stop {
         cancel,
-        kill_wait: exec.settings.kill_wait,
+        kill_wait: settings.kill_wait,
         deadline: request.deadline,
     };
-    match app.runner {
-        RunnerKind::Host => {
-            let (mut command, session) = host_command(
-                &exec.settings,
-                plan,
-                app,
-                process,
-                &request.run,
-                env,
-                deadline,
-            )?;
-            add_variables(&mut command, &request.variables);
-            run(command, session, request.io, &stop).map_err(failed)
-        }
-        RunnerKind::Container => {
-            // The plan names every variable that mxv's own side declares. A
-            // variable that only the image sets is unknown here, so a job
-            // variable of that name replaces the image's value. Reading the
-            // image's `Env` before each `exec` would close this.
-            let variables: Vec<&(VariableName, String)> = request
-                .variables
-                .iter()
-                .filter(|(name, _)| !process.env.contains(name.as_str()))
-                .collect();
-            let prepared = exec_command(&ContainerExec {
-                state_dir: exec.settings.state_dir,
-                workspace: plan.id(),
-                app: &app.name,
-                process: &process.name,
-                run: &request.run,
-                variables: &variables,
-                terminal: matches!(request.io, ExecIo::Inherit { terminal: true }),
-                docker_environment: exec.docker_environment,
-                labels: exec.labels,
-            })?;
-            let finished =
-                run(prepared.command, Session::Caller, request.io, &stop).map_err(failed)?;
-            // docker exits 125 when it fails itself, and 126 or 127 when it
-            // cannot run the command, which it also does when the
-            // container stopped or went since the inspection.
-            if matches!(finished.status, Status::Code(125..=127)) && !prepared.container.runs()? {
-                return Err(PhaseError::NotRunning {
-                    app: app.name.clone(),
-                    process: process.name.clone(),
-                });
-            }
-            Ok(finished)
-        }
-    }
+    let (mut command, session) =
+        host_command(settings, plan, app, process, &request.run, env, deadline)?;
+    add_variables(&mut command, &request.variables);
+    run(command, session, request.io, &stop).map_err(failed)
 }
 
 /// Returns why a run of a command failed, in words that hold no value of
@@ -270,7 +209,7 @@ pub(crate) fn host_command(
     match &app.source {
         Source::Release { .. } => return Err(refuse(NotRunnable::Release)),
         Source::Checkout { build: Some(_), .. } => return Err(refuse(NotRunnable::CheckoutBuild)),
-        Source::Checkout { build: None, .. } | Source::Image { .. } => {}
+        Source::Checkout { build: None, .. } => {}
     }
     check_inherited(settings.inherited)
         .map_err(|error| unstartable(app, process, error.to_string()))?;

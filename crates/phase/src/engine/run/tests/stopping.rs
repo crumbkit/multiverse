@@ -4,7 +4,7 @@
 //! The stop of one app ends only once the stop of another has begun, so each
 //! test fixes the order of events and depends on no timing.
 
-use super::{Env, World, container_app, deadlines, host_app, name, notes, outcome, plan, state_of};
+use super::{Env, World, deadlines, host_app, name, notes, outcome, plan, state_of};
 use crate::cancel::Cancel;
 use crate::error::PhaseError;
 use crate::plan::{AppPlan, Plan, ProcessPlan};
@@ -300,24 +300,6 @@ fn an_app_whose_dependencies_the_record_lacks_stops_alone() {
             "host stopped a/server"
         ]
     );
-}
-
-#[test]
-fn a_host_app_is_asked_to_stop_before_docker_blocks_on_an_independent_container() {
-    let world = running(&plan(vec![host_app("web", None, &[]), container_app("db")]));
-
-    let report = world.down(&Selection::All);
-
-    assert_eq!(
-        super::events(),
-        [
-            "host stop web/server",
-            "host stopped web/server",
-            "container stop db/server"
-        ]
-    );
-    assert_eq!(order(&report), ["db", "web"]);
-    assert_eq!(world.record(), None);
 }
 
 #[test]

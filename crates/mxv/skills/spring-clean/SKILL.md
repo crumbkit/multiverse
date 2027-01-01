@@ -23,18 +23,17 @@ Clean when one of these holds:
      and phase run records that no record names.
    - It deletes the disposable directories, such as `target/` and
      `node_modules/`, of idle workspaces.
-   - It archives each workspace whose branch has merged, and deletes its
-     docker volumes, as `mxv sweep` does. Then it archives each workspace that
-     has been idle for longer than the config file's `archive_idle`, which is
-     14 days unless the file sets it, and keeps its volumes. It never archives
-     a pinned workspace. `mxv restore NAME` brings an archived workspace back.
+   - It archives each workspace whose branch has merged, as `mxv sweep` does.
+     Then it archives each workspace that has been idle for longer than the
+     config file's `archive_idle`, which is 14 days unless the file sets it. It
+     never archives a pinned workspace. `mxv restore NAME` brings an archived
+     workspace back.
 
    `mxv clean --all` deletes no archive. Step 3 deals with archives older than
    retain, and asks the person first.
 3. Run `mxv clean --expire --dry-run` and show the person each archive it would
-   delete, with its age, its size, its docker volumes, its ignored files and its
-   service data, and each archive it keeps, with the reason. Say that the secrets
-   saved for the workspace of each archive go too. Run
+   delete, with its age, its size, its ignored files and its service data, and
+   each archive it keeps, with the reason. Say that the secrets saved for the workspace of each archive go too. Run
    `mxv clean --expire NAME... --yes` only when the person asked in this session
    to delete the archives the dry run showed. Otherwise, tell the person to run
    `mxv clean --expire` in their own terminal, where mxv asks them before it

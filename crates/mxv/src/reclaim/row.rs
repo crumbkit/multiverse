@@ -105,7 +105,7 @@ pub(crate) enum ReclaimState {
     Finished,
     /// A dry run would finish an archive that stopped partway.
     WouldFinish,
-    /// The run archived the idle workspace, keeping its docker volumes.
+    /// The run archived the idle workspace.
     Archived,
     /// A dry run would archive the idle workspace.
     WouldArchive,
@@ -127,15 +127,10 @@ pub(crate) struct ReclaimRow {
     pub(super) state: ReclaimState,
     /// The bytes that the run freed, or would free on a dry run, which is
     /// 0 for a workspace that it kept. For memory it is the resident
-    /// memory of the workspace's processes, measured before the stop, and
-    /// on Linux of its containers too.
+    /// memory of the workspace's processes, measured before the stop.
     #[row(column)]
     pub(super) freed: Size,
-    /// For memory, the resident memory of the workspace's containers,
-    /// measured before the stop, and 0 for a workspace that the run kept
-    /// or a disk need. On macOS Docker Desktop's virtual machine keeps the
-    /// memory that stopped containers free for a while, so freed leaves it
-    /// out there.
+    /// Always 0; retained for schema compatibility.
     #[row(column)]
     pub(super) containers: Size,
     /// How long ago the workspace was last active: its checkouts changed

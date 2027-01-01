@@ -148,12 +148,6 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
                 | Error::TemplateAmbiguous { .. }
                 | Error::ManifestUntrusted { .. }
                 | Error::NoFreePort { .. }
-                | Error::DockerMissing { .. }
-                | Error::DockerComposeMissing { .. }
-                | Error::DockerNoAddressPool { .. }
-                | Error::DockerUnavailable { .. }
-                | Error::DockerFailed { .. }
-                | Error::DockerForeign { .. }
                 | Error::Phase { .. }) => format!("mxv skipped a template: {other}"),
             }),
         }

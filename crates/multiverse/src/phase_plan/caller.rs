@@ -69,12 +69,6 @@ pub const PASSED_THROUGH: &[&str] = &[
 /// environment itself. A manifest may not set them.
 pub const PHASE_SETS: &[&str] = &["PATH", "HOME"];
 
-/// Reports whether `name` is a variable that chooses the docker program,
-/// its configuration or its daemon, which phase's `docker exec` receives.
-fn chooses_docker(name: &str) -> bool {
-    name.starts_with("DOCKER_")
-}
-
 /// Reports whether a host process receives the caller's variable `name`.
 fn passes(name: &str) -> bool {
     PASSED_THROUGH.contains(&name)
@@ -82,12 +76,11 @@ fn passes(name: &str) -> bool {
 
 /// The environment that mxv's `main` read, less any variable whose name or
 /// value is not UTF-8. Each reader takes its own part of it: a manifest's
-/// processes get [`PASSED_THROUGH`], `docker_environment` is what a
-/// `docker` command that clears its environment gets, an `env` source reads
-/// what the manifest's parser allows, and `for_source_program` is
-/// what a source's `gh` or `aws` gets. Programs mxv starts without clearing
-/// their environment, such as `op` and most `docker` commands, inherit
-/// mxv's whole environment, not this value.
+/// processes get [`PASSED_THROUGH`], an `env` source reads what the
+/// manifest's parser allows, and `for_source_program` is what a source's
+/// `gh` or `aws` gets. Programs mxv starts without clearing their
+/// environment, such as `op`, inherit mxv's whole environment, not this
+/// value.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallerEnvironment {
     /// The variables, by name.
@@ -138,16 +131,6 @@ impl CallerEnvironment {
                     .get(*name)
                     .map(|value| ((*name).to_owned(), value.expose_secret().to_owned()))
             })
-            .collect()
-    }
-
-    /// Returns `PATH`, `HOME` and the variables whose names start with
-    /// `DOCKER_`, as the only environment of phase's `docker exec`.
-    pub(crate) fn docker_environment(&self) -> BTreeMap<String, String> {
-        self.vars
-            .iter()
-            .filter(|(name, _)| chooses_docker(name) || PHASE_SETS.contains(&name.as_str()))
-            .map(|(name, value)| (name.clone(), value.expose_secret().to_owned()))
             .collect()
     }
 

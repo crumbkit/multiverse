@@ -27,9 +27,10 @@ mod quoted;
 const MERGED: &str = r#"
 ports = ["catalogue-http", "catalogue-admin", "catalogue-db", "shelf-http"]
 
-[containers.catalogue-store]
-image = "postgres:17.2"
-ports = { 5432 = "catalogue-db" }
+[processes.catalogue-store]
+argv = ["store"]
+cwd = "catalogue"
+ports = { DB_PORT = "catalogue-db" }
 
 [processes.catalogue-api]
 argv = ["catalogue"]
@@ -633,7 +634,7 @@ fn the_permissions_check_refuses_a_wrong_bind_with_no_ports_given() {
 }
 
 #[test]
-fn a_container_named_with_one_of_its_published_ports_gives_that_host_port() {
+fn a_unit_named_with_one_of_its_ports_gives_that_host_port() {
     let vars = shelf_variables(&variable(
         "STORE_PORT",
         r#"{ provided = "multiverse/port", app = "catalogue/store", port = "db" }"#,
@@ -643,7 +644,7 @@ fn a_container_named_with_one_of_its_published_ports_gives_that_host_port() {
 }
 
 #[test]
-fn a_container_named_without_a_port_fails_because_it_listens_on_no_port() {
+fn a_unit_named_without_a_port_fails_because_it_listens_on_no_port() {
     let failure = shelf_failure(&variable(
         "STORE_PORT",
         r#"{ provided = "multiverse/port", app = "catalogue/store" }"#,

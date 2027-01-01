@@ -4,8 +4,7 @@
 //! A step that starts units again is a `retry`, so it keeps the workspace,
 //! the units and the verb that the caller gave. What only a person can give,
 //! a grant, a saved secret or a sign-in that no person approved, is a step for
-//! a person in a terminal, and its text says what that person allows. A step
-//! that stops or starts units says what a container loses.
+//! a person in a terminal, and its text says what that person allows.
 
 use std::path::Path;
 
@@ -14,25 +13,19 @@ use multiverse::phase::StartedBy;
 use multiverse::{MANIFEST_FILE, SecretProblem, ServiceBackend, in_quotes};
 
 use super::RunFailure;
-use super::hints::volumes_renamed;
 use super::lacking::{Asking, all_of};
 use super::manifest::manifest_steps;
 use super::secrets::secret_recovery;
 use super::unfinished::list_left;
 use super::unrunnable::{start_call, unrunnable_steps};
-use crate::caller::CONTAINER_GOES;
 use crate::failures::steps::{Steps, retry_after};
-use crate::failures::volumes_kept;
 use crate::question::seen;
 
 /// Returns the next steps of `failure`.
 pub(super) fn steps(failure: &RunFailure) -> Steps {
     match failure {
         RunFailure::NotCurrent => Recovery::Run(Call::new(&["list"])).into(),
-        RunFailure::Running { workspace, .. } => {
-            down(workspace, &[]).into()
-        }
-        RunFailure::VolumeRenamed { volumes, given, .. } => volumes_renamed(volumes, given),
+        RunFailure::Running { workspace, .. } => down(workspace, &[]).into(),
         RunFailure::Unrunnable {
             kind,
             workspace,
@@ -51,9 +44,6 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             "find out why the `build` of {process} takes so long, and make it finish in time"
         ))
         .into(),
-        RunFailure::Volumes {
-            workspace, flags, ..
-        } => volumes_kept(workspace, *flags),
         RunFailure::ManifestMissing {
             checkout,
             workspace,
@@ -138,7 +128,7 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             workspace, holders, ..
         } if !holders.is_empty() => Steps::from(down_after(
             &format!(
-                "make {} listen on the port that it receives, when it listens on another one; ",
+                "make {} listen on the port that it receives, when it listens on another one",
                 holders.join(" and ")
             ),
             workspace,
@@ -185,11 +175,14 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
 /// Returns the `mxv down` that stops `units` of the workspace `workspace`,
 /// or all of them when it names none.
 fn down<'a>(workspace: &str, units: impl IntoIterator<Item = &'a String>) -> Recovery {
-    down_after("", workspace, units)
+    let call = Call::new(&["down"]).value("workspace", workspace);
+    let call = units
+        .into_iter()
+        .fold(call, |call, unit| call.value("processes", unit));
+    Recovery::Run(call)
 }
 
-/// Returns the `mxv down` of [`down`] after `repair`, which ends with `; `
-/// or is empty.
+/// Returns the `mxv down` of [`down`] after `repair`.
 fn down_after<'a>(
     repair: &str,
     workspace: &str,
@@ -199,7 +192,7 @@ fn down_after<'a>(
     let call = units
         .into_iter()
         .fold(call, |call, unit| call.value("processes", unit));
-    Recovery::after(format!("{repair}{CONTAINER_GOES}"), Then::Run(call))
+    Recovery::after(repair.to_owned(), Then::Run(call))
 }
 
 /// Returns the `mxv logs` that prints the log of `process` of `workspace`.
@@ -210,13 +203,12 @@ fn logs_call(workspace: &str, process: &str) -> Call {
 }
 
 /// Returns the steps of the unit `process` of `workspace`, which exited or
-/// was not ready. mxv removed a container that has no `log`, and docker
-/// deleted the log with it, so no command shows one. A Rustack built without
-/// a service that mxv names exits at once, so `mxv-aws` gets a step for it.
+/// was not ready. A Rustack built without a service that mxv names exits at
+/// once, so `mxv-aws` gets a step for it.
 fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
     if log.is_none() {
         return retry_after(format!(
-            "find out why the container {process} does not start, such as from its command, its variables and its readiness check in the manifest, and fix it; the container is gone, and its log went with it"
+            "find out why {process} does not start, such as from its command, its variables and its readiness check in the manifest, and fix it"
         ))
         .into();
     }
@@ -257,10 +249,7 @@ fn left_running(
         Call::new(&["down"]).value("workspace", workspace),
         |call, unit| call.value("processes", unit),
     );
-    steps.or(Recovery::after(
-        format!("{why}; {CONTAINER_GOES}"),
-        Then::Terminal(down),
-    ))
+    steps.or(Recovery::after(why, Then::Terminal(down)))
 }
 
 /// Returns the steps of the unit `process` of `workspace`, on whose port
@@ -344,7 +333,7 @@ fn not_granted(
         .fold(call, |call, unit| call.value("processes", unit));
     Steps::from(Recovery::after(
         format!(
-            "let a person at a terminal read and answer it, because the command asks that person to grant the units of {} the permissions that {} lists, and to let mxv read each secret that its question names, {covers}, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
+            "let a person at a terminal read and answer it, because the command asks that person to grant the units of {} the permissions that {} lists, and to let mxv read each secret that its question names, {covers}, and then starts the units in the workspace {workspace}",
             all_of(asking, &|asking| in_quotes(&asking.name)),
             if declined {
                 "its question"

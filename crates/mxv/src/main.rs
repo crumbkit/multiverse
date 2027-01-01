@@ -7,10 +7,9 @@ use std::process::ExitCode;
 /// (BASE-7).
 fn main() -> ExitCode {
     // BASE-6: main reads the whole environment once, before anything else
-    // does. phase's keeper receives it, the process verbs pass PATH, HOME
+    // does. phase's keeper receives it, and the process verbs pass PATH, HOME
     // and the variables of `multiverse::PASSED_THROUGH` to the host
-    // processes that phase starts, and phase's docker commands receive
-    // PATH, HOME and each DOCKER_* variable. The decision record
+    // processes that phase starts. The decision record
     // crates/mxv/docs/decisions/host-process-environment.md says why.
     #[expect(
         clippy::disallowed_methods,

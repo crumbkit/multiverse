@@ -29,7 +29,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::cancel::Cancel;
-use crate::engine::containers::ContainerRunner;
 use crate::engine::host::HostRunner;
 use crate::engine::keeper::KeeperCommand;
 use crate::engine::wait_notice::Notices;
@@ -55,9 +54,7 @@ mod ports;
 mod process_sandbox;
 mod recorded_end;
 mod restart;
-mod start_containers;
 mod start_process;
-mod started_containers;
 mod starting;
 mod stop;
 #[cfg(test)]
@@ -104,8 +101,6 @@ pub(crate) struct Engine<'a> {
     pub(crate) settings: Settings<'a>,
     /// The runner of host processes.
     pub(crate) host: &'a dyn HostRunner,
-    /// The runner of container apps.
-    pub(crate) containers: &'a dyn ContainerRunner,
 }
 
 impl Engine<'_> {
@@ -257,24 +252,12 @@ struct Op<'e, 's> {
 }
 
 /// Something that an operation started, which it stops again when the
-/// caller cancels or a failure ends the operation. A process or container
-/// that replaced a running one leaves this list once it is ready, so a
-/// later failure leaves it running.
+/// caller cancels or a failure ends the operation. A process that replaced
+/// a running one leaves this list once it is ready, so a later failure
+/// leaves it running.
 enum Begun {
     /// A host process and its keeper.
     Host(Target),
-    /// The containers of an app.
-    Containers(AppName),
-}
-
-impl Begun {
-    /// Returns the app that the started object belongs to.
-    const fn app(&self) -> &AppName {
-        match self {
-            Self::Host(target) => &target.app,
-            Self::Containers(app) => app,
-        }
-    }
 }
 
 /// The stops of one cancelled or failed operation, by app: the notes they
@@ -309,13 +292,7 @@ impl Op<'_, '_> {
         let units: Vec<Unit> = begun
             .into_iter()
             .rev()
-            .map(|begun| match begun {
-                Begun::Host(target) => Unit::Host(target),
-                Begun::Containers(app) => {
-                    let containers = self.recorded_containers(&app, None);
-                    Unit::Containers(app, containers)
-                }
-            })
+            .map(|Begun::Host(target)| Unit::Host(target))
             .collect();
         let ends = stop::stop_together(
             self.engine,

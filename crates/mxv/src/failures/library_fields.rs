@@ -17,21 +17,6 @@ fn lock_fields(error: &Error) -> Vec<Field<'_>> {
     }
 }
 
-/// Returns the values at fault in a docker command that failed: its
-/// operation, the container when it names one, and docker's message.
-fn docker_fields<'a>(
-    operation: &'a str,
-    container: Option<&'a str>,
-    message: &'a str,
-) -> Vec<Field<'a>> {
-    let mut fields = vec![Field::new("operation", operation)];
-    if let Some(container) = container {
-        fields.push(Field::new("container", container));
-    }
-    fields.push(Field::new("message", message));
-    fields
-}
-
 /// Returns the values at fault in a technical failure of the library.
 pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
     match error {
@@ -133,20 +118,6 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
             Field::new("version", *version),
         ],
         Error::ProcessUnstartable { process, .. } => vec![Field::new("process", process)],
-        Error::DockerUnavailable { message, .. }
-        | Error::DockerComposeMissing { message, .. }
-        | Error::DockerNoAddressPool { message, .. } => {
-            vec![Field::new("message", message)]
-        }
-        Error::DockerFailed {
-            operation,
-            container,
-            message,
-            ..
-        } => docker_fields(operation, container.as_deref(), message),
-        Error::DockerForeign { kind, name } => {
-            vec![Field::new("kind", *kind), Field::new("name", name)]
-        }
         Error::Phase { code, message } => vec![
             Field::new("phase_code", *code),
             Field::new("message", message),
@@ -156,7 +127,6 @@ pub(super) fn library_fields(error: &Error) -> Vec<Field<'_>> {
         | Error::ProcessTable { .. }
         | Error::UnsupportedOs { .. }
         | Error::NoFreePort { .. }
-        | Error::DockerMissing { .. }
         | _ => Vec::new(),
     }
 }

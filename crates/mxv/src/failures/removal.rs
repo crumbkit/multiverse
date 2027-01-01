@@ -50,8 +50,6 @@ pub(crate) const SECRETS_CLAUSE: &str = " It deletes the secrets that mxv saved 
 pub(crate) struct RemoveFlags {
     /// `--force` and `--delete-unmerged`.
     pub(crate) allow: Allow,
-    /// `--delete-volumes`.
-    pub(crate) delete_volumes: bool,
     /// `--dry-run`.
     pub(crate) dry_run: bool,
 }
@@ -65,7 +63,6 @@ impl RemoveFlags {
                 discard_changes: args.force,
                 delete_unmerged: args.delete_unmerged,
             },
-            delete_volumes: args.delete_volumes,
             dry_run,
         }
     }
@@ -82,25 +79,16 @@ impl RemoveFlags {
         self
     }
 
-    /// Returns these flags with `--delete-volumes`.
-    pub(crate) const fn with_volumes(mut self) -> Self {
-        self.delete_volumes = true;
-        self
-    }
-
     /// Reports whether a flag allows the removal to lose work or data that
     /// it otherwise refuses to delete.
     pub(crate) const fn loses(self) -> bool {
-        self.allow.discard_changes || self.allow.delete_unmerged || self.delete_volumes
+        self.allow.discard_changes || self.allow.delete_unmerged
     }
 
     /// Returns the words after `mxv` of the removal of the workspace `name`
     /// with these flags, such as `["remove", "notes", "--force"]`.
     pub(crate) fn words(self, name: &str) -> Vec<String> {
         let mut words = removal_words(name, self.allow);
-        if self.delete_volumes {
-            words.push("--delete-volumes".to_owned());
-        }
         if self.dry_run {
             words.push("--dry-run".to_owned());
         }
@@ -116,9 +104,6 @@ impl RemoveFlags {
         }
         if self.allow.delete_unmerged {
             goes.push("each commit that only the workspace holds");
-        }
-        if self.delete_volumes {
-            goes.push("its docker volumes with the data in them");
         }
         format!(
             "{}the workspace with its checkouts, {REMOVED_TOO}",
@@ -184,24 +169,5 @@ pub(super) fn manifest_disposable(name: &str, flags: RemoveFlags) -> Steps {
     .or(flags.person(
         name,
         "check that you need nothing in the paths that this error lists, which go too",
-    ))
-}
-
-/// Returns the steps of a removal of the workspace `name` that its docker
-/// volumes stop: the dry run that names what goes, and then the removal for a
-/// person who has copied the data out.
-pub(crate) fn volumes_kept(name: &str, flags: RemoveFlags) -> Steps {
-    let flags = flags.with_volumes();
-    let look = RemoveFlags {
-        dry_run: true,
-        ..flags
-    };
-    let steps = Steps::from(Recovery::Run(Call::typed(look.words(name))));
-    if flags.dry_run {
-        return steps;
-    }
-    steps.or(flags.person(
-        name,
-        "copy any data that you need out of the volumes that this error lists",
     ))
 }

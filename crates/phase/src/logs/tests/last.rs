@@ -191,7 +191,6 @@ fn changed(state: &Path, lines: usize, follow: bool, change: &dyn Fn()) -> Kept 
     logs(
         &RunStore::new(state),
         state,
-        &crate::engine::container::LabelPrefix::mxv(),
         &workspace(),
         &last(lines, follow),
         &mut sink,
@@ -332,7 +331,6 @@ fn small(text: &str, lines: usize, follow: bool, room: usize) -> Kept {
     logs(
         &RunStore::new(state.path()),
         state.path(),
-        &crate::engine::container::LabelPrefix::mxv(),
         &workspace(),
         &last(lines, follow),
         &mut sink,
@@ -460,7 +458,6 @@ fn rewritten(
     logs(
         &RunStore::new(state.path()),
         state.path(),
-        &crate::engine::container::LabelPrefix::mxv(),
         &workspace(),
         &last(lines, follow),
         &mut sink,
@@ -547,7 +544,6 @@ fn a_line_that_costs_more_than_was_counted_never_makes_the_count_negative() {
     logs(
         &RunStore::new(state.path()),
         state.path(),
-        &crate::engine::container::LabelPrefix::mxv(),
         &workspace(),
         &last(9, false),
         &mut sink,
