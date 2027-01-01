@@ -9,7 +9,6 @@ use std::io;
 use std::net::TcpListener;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
@@ -34,7 +33,6 @@ mod retiring;
 mod same_second;
 mod sparse;
 mod started;
-mod test_output;
 mod together;
 
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;
@@ -57,11 +55,6 @@ fn set_hook(run: impl FnMut(&str) -> Result<(), Error> + 'static) {
 
 fn clear_hook() {
     HOOK.with(|hook| *hook.borrow_mut() = None);
-}
-
-/// Returns the permission bits of `path` itself, without following a symlink.
-fn mode_of(path: &Path) -> u32 {
-    fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
 }
 
 /// Makes the run fail at `wanted`, as a run that stopped there would.
@@ -254,11 +247,6 @@ impl Setup {
         self.archives.read(&name()).unwrap()
     }
 
-    /// Returns the tar file of ignored entries of the archive `archive`.
-    fn ignored_tar(&self, archive: &Archive) -> PathBuf {
-        self.archives.data_of(&archive.id).join("ignored.tar")
-    }
-
     fn ignore_env(&self) {
         write(self.checkout().join(".gitignore"), ".env\n");
         git(&self.checkout(), &["add", ".gitignore"]);
@@ -395,10 +383,150 @@ fn the_workspace_manifest_comes_back_from_the_archive_with_its_bytes() {
     write(&manifest, text);
     let archive = setup.archive();
     assert!(archive.manifest.is_some());
-    assert!(archive.root.is_empty(), "{:?}", archive.root);
     assert!(!manifest.exists());
     setup.restore();
     assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
+}
+
+#[test]
+fn a_corrupted_saved_workspace_manifest_refuses_restore() {
+    let setup = setup();
+    setup.create();
+    let manifest = setup.root.join("triage/mxv.toml");
+    write(&manifest, "[processes.web]\nargv = [\"sleep\", \"600\"]\n");
+    setup.archive();
+    write(
+        setup.archives.dir_of(&name()).join(MANIFEST_COPY),
+        "tampered\n",
+    );
+    let err = setup
+        .workspaces
+        .restore(&setup.archives, setup.restore_plan(), &setup.runs)
+        .unwrap_err();
+    assert!(matches!(err, Error::StateUnreadable { .. }), "{err:?}");
+}
+
+#[test]
+fn a_legacy_archive_record_with_ignored_and_root_fields_refuses_until_forced_and_cleans_up_legacy_data()
+ {
+    let setup = setup();
+    setup.create();
+    let archive = setup.archive();
+    let record_path = setup.archives.dir_of(&name()).join(RECORD_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&record_path).unwrap()).unwrap();
+    json["root"] = serde_json::json!([
+        { "path": "notes.md", "kind": { "file": { "mode": 420, "digest": "abc" } } }
+    ]);
+    json["ignored"] = serde_json::json!([
+        { "path": "app/.env", "kind": "file", "size": 9, "mode": 384, "digest": "abc" }
+    ]);
+    write(&record_path, serde_json::to_string_pretty(&json).unwrap());
+    let legacy_root = setup.archives.dir_of(&name()).join("root");
+    fs::create_dir_all(&legacy_root).unwrap();
+    write(legacy_root.join("notes.md"), "legacy note");
+    let legacy_dir = setup.archives.data_of(&archive.id);
+    fs::create_dir_all(&legacy_dir).unwrap();
+    write(legacy_dir.join("ignored.tar"), "legacy tar bytes");
+    assert!(legacy_dir.is_dir());
+
+    let loaded = setup
+        .record()
+        .expect("legacy archive.json must deserialize");
+    assert_eq!(loaded.id, archive.id);
+
+    // Without --force, restore refuses so legacy root/ and ignored.tar are not silently lost.
+    let planned = setup
+        .workspaces
+        .plan_restore(&setup.archives, &name(), RestoreOptions::default())
+        .unwrap();
+    let RestorePlanned::Refused(RestoreRefusal::LegacyFiles { paths }) = planned else {
+        panic!("expected LegacyFiles refusal, got {planned:?}");
+    };
+    assert_eq!(paths, vec![legacy_root.clone(), legacy_dir.clone()]);
+    assert!(legacy_root.join("notes.md").is_file());
+    assert!(legacy_dir.join("ignored.tar").is_file());
+
+    // With --force, restore succeeds and cleans up the legacy directories.
+    let RestorePlanned::Ready(plan) = setup
+        .workspaces
+        .plan_restore(&setup.archives, &name(), RestoreOptions::new(true, false))
+        .unwrap()
+    else {
+        panic!("expected Ready with force=true");
+    };
+    let RestoreOutcome::Restored(_) = setup
+        .workspaces
+        .restore(&setup.archives, *plan, &setup.runs)
+        .unwrap()
+    else {
+        panic!("expected Restored with force=true");
+    };
+    assert!(
+        !legacy_dir.exists(),
+        "forced restore of a legacy archive must delete its legacy data directory"
+    );
+    assert!(
+        !legacy_root.exists(),
+        "forced restore of a legacy archive must delete its legacy root directory"
+    );
+}
+
+#[test]
+fn an_extra_workspace_root_file_is_kept_untouched_by_archive() {
+    let setup = setup();
+    let workspace = setup.create();
+    let note = workspace.path.join("notes.md");
+    write(&note, "keep me\n");
+
+    setup.archive();
+
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        "keep me\n",
+        "archiving must leave extra workspace-root files untouched on disk"
+    );
+}
+
+#[test]
+fn a_symlinked_saved_manifest_refuses_restore_and_special_mode_bits_are_stripped() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let setup = setup();
+    let workspace = setup.create();
+    let manifest = workspace.manifest_file();
+    write(&manifest, "# mode test\n");
+    fs::set_permissions(&manifest, fs::Permissions::from_mode(0o2644)).unwrap();
+
+    let archive = setup.archive();
+    assert_eq!(
+        archive.manifest_mode,
+        Some(0o644),
+        "special mode bits (setuid/setgid/sticky) must not be saved"
+    );
+
+    // Replace the saved manifest copy with a symlink and verify restore refuses.
+    let saved = setup.archives.dir_of(&name()).join("manifest");
+    let target = setup.root.join("outside.toml");
+    write(&target, "# mode test\n");
+    fs::remove_file(&saved).unwrap();
+    std::os::unix::fs::symlink(&target, &saved).unwrap();
+
+    let RestorePlanned::Ready(plan) = setup
+        .workspaces
+        .plan_restore(&setup.archives, &name(), RestoreOptions::default())
+        .unwrap()
+    else {
+        panic!("expected Ready");
+    };
+    let err = setup
+        .workspaces
+        .restore(&setup.archives, *plan, &setup.runs)
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::StateUnreadable { .. }),
+        "expected StateUnreadable for symlinked saved manifest, got {err:?}"
+    );
 }
 
 #[test]
@@ -436,316 +564,6 @@ fn a_detached_checkout_comes_back_detached_at_its_commit() {
     setup.restore();
     assert_eq!(setup.head(), commit);
     assert_eq!(branch(&setup.checkout()), "");
-}
-
-#[test]
-fn a_socket_in_the_workspace_root_refuses_the_archive_and_names_itself() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    let checkout = setup.checkout();
-    write(checkout.join("draft.txt"), "draft\n");
-    write(checkout.join(".env"), "SECRET=1\n");
-    let socket = UnixListener::bind(setup.root.join("triage/s")).unwrap();
-    let ArchiveRefusal::Unkeepable(found) = setup.refusal(ArchiveOptions::default()) else {
-        panic!("the archive was not refused for work it cannot keep");
-    };
-    let kinds: Vec<&UnkeptKind> = found.items.iter().map(|item| &item.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![&UnkeptKind::Root {
-            entry: "s".to_owned()
-        }],
-        "an archive keeps draft.txt and .env, so only the socket refuses"
-    );
-    assert_eq!(found.items[0].to_string(), "root: s");
-    assert!(checkout.join("draft.txt").exists());
-    assert!(
-        setup.record().is_none(),
-        "a refused archive writes no record"
-    );
-    drop(socket);
-    fs::remove_file(setup.root.join("triage/s")).unwrap();
-    assert_eq!(
-        setup.plan(ArchiveOptions::default()).ignored,
-        vec![IgnoredSource::new("app".to_owned(), ".env".to_owned(), 9)],
-        "without the socket the archive goes ahead and keeps .env"
-    );
-}
-
-/// Writes `text` at `path` with the permission bits `mode`.
-fn write_with_mode(path: &Path, text: &str, mode: u32) {
-    write(path, text);
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-}
-
-#[test]
-fn an_archive_keeps_a_dot_env_in_a_private_tarball_and_restore_writes_it_back_with_its_mode() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    let checkout = setup.checkout();
-    write_with_mode(&checkout.join(".env"), "SECRET=1\n", 0o640);
-    write(checkout.join("draft.txt"), "draft\n");
-    let digest = crate::store::file_digest(&checkout.join(".env")).unwrap();
-
-    let archive = setup.archive();
-
-    assert_eq!(
-        archive.ignored,
-        vec![IgnoredEntry {
-            path: "app/.env".to_owned(),
-            kind: IgnoredKind::File,
-            size: 9,
-            mode: 0o640,
-            digest,
-        }]
-    );
-    assert_eq!(archive.ignored[0].folder(), "app");
-    assert_eq!(
-        setup.record().as_ref().map(|record| &record.ignored),
-        Some(&archive.ignored),
-        "the record lists the entry"
-    );
-    assert!(setup.ignored_tar(&archive).is_file());
-    assert!(!setup.root.join("triage").exists());
-
-    let restored = setup.restore();
-
-    assert_eq!(
-        fs::read_to_string(checkout.join(".env")).unwrap(),
-        "SECRET=1\n"
-    );
-    assert_eq!(mode_of(&checkout.join(".env")), 0o640);
-    assert_eq!(
-        fs::read_to_string(checkout.join("draft.txt")).unwrap(),
-        "draft\n"
-    );
-    assert_eq!(restored.put_back[0].ignored, ["app/.env"]);
-    assert!(restored.lost.is_empty(), "{:?}", restored.lost);
-    assert!(
-        !setup.archives.data_of(&archive.id).exists(),
-        "the restore deletes the tar and its directory with the archive"
-    );
-    assert!(setup.record().is_none());
-}
-
-#[test]
-fn a_damaged_tarball_refuses_restore_and_names_the_entries() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    let checkout = setup.checkout();
-    write(checkout.join(".env"), "SECRET=1\n");
-    write(checkout.join("draft.txt"), "draft\n");
-    let archive = setup.archive();
-    let tar = setup.ignored_tar(&archive);
-    let mut bytes = fs::read(&tar).unwrap();
-    let secret = bytes
-        .windows(8)
-        .position(|window| window == b"SECRET=1")
-        .expect("the tar holds the bytes of .env");
-    bytes[secret + 7] = b'2';
-    write(&tar, &bytes);
-
-    assert_eq!(
-        refused(setup.restore_outcome(false)),
-        RestoreRefusal::IgnoredDamaged {
-            paths: vec!["app/.env".to_owned()]
-        }
-    );
-    assert!(
-        !setup.root.join("triage").exists(),
-        "the refused restore left its files"
-    );
-    assert_eq!(setup.record().as_ref(), Some(&archive));
-
-    let restored = setup.restore_with(true);
-
-    assert_eq!(restored.lost, ["app/.env"]);
-    assert!(restored.put_back[0].ignored.is_empty());
-    assert!(
-        !checkout.join(".env").exists(),
-        "the forced restore wrote the damaged entry"
-    );
-    assert_eq!(
-        fs::read_to_string(checkout.join("draft.txt")).unwrap(),
-        "draft\n"
-    );
-    assert!(!setup.archives.data_of(&archive.id).exists());
-}
-
-#[test]
-fn restore_refuses_to_overwrite_an_ignored_path_the_checkout_already_holds() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    let checkout = setup.checkout();
-    write(checkout.join(".env"), "SECRET=1\n");
-    let archive = setup.archive();
-    let planted = checkout.join(".env");
-    set_hook(move |step| {
-        if step == "apply" {
-            write(&planted, "PLANTED=1\n");
-        }
-        Ok(())
-    });
-    let outcome = setup.restore_outcome(false);
-    clear_hook();
-
-    assert_eq!(
-        refused(outcome),
-        RestoreRefusal::IgnoredTaken {
-            paths: vec!["app/.env".to_owned()]
-        }
-    );
-    assert_eq!(setup.record().as_ref(), Some(&archive), "the archive stays");
-    assert!(setup.ignored_tar(&archive).is_file());
-    assert!(
-        !setup.root.join("triage").exists(),
-        "the refused restore left its files"
-    );
-}
-
-/// Returns the refusal of `outcome`.
-fn refused(outcome: RestoreOutcome) -> RestoreRefusal {
-    match outcome {
-        RestoreOutcome::Refused(refusal) => refusal,
-        RestoreOutcome::Restored(restored) => panic!("{restored:?}"),
-    }
-}
-
-#[test]
-fn the_ignored_tarball_and_its_directory_are_readable_only_by_the_user() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    write(setup.checkout().join(".env"), "SECRET=1\n");
-
-    let archive = setup.archive();
-
-    assert_eq!(mode_of(&setup.archives.data_of(&archive.id)), 0o700);
-    assert_eq!(mode_of(&setup.ignored_tar(&archive)), 0o600);
-}
-
-#[test]
-fn an_ignored_file_over_archive_max_file_is_refused_and_named() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    let checkout = setup.checkout();
-    write(checkout.join(".env"), "x".repeat(2048));
-    write(checkout.join("draft.txt"), "draft\n");
-
-    let ArchiveRefusal::Unkeepable(found) =
-        setup.refusal(ArchiveOptions::default().with_max_file(1024))
-    else {
-        panic!("the archive was not refused for the large ignored file");
-    };
-    assert_eq!(
-        found.items.first().map(|item| &item.kind),
-        Some(&UnkeptKind::TooLarge {
-            path: ".env".to_owned(),
-            bytes: 2048,
-            most: 1024,
-            status: FileStatus::Ignored,
-        }),
-        "{:?}",
-        found.items
-    );
-    assert_eq!(
-        found.items[0].to_string(),
-        "app: the file .env is 2048 bytes, over the limit of 1024 bytes"
-    );
-
-    let archive = setup.archive_with(force().with_max_file(1024));
-
-    assert_eq!(
-        archive.lost,
-        vec!["app: the file .env is 2048 bytes, over the limit of 1024 bytes".to_owned()]
-    );
-    assert!(archive.ignored.is_empty(), "{:?}", archive.ignored);
-    setup.restore();
-    assert!(
-        !checkout.join(".env").exists(),
-        "the forced archive lost .env"
-    );
-    assert!(checkout.join("draft.txt").exists());
-}
-
-#[test]
-fn a_rerun_after_a_partial_tar_writes_it_again_and_finishes() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    write(setup.checkout().join(".env"), "SECRET=1\n");
-    stop_at("ignored");
-    let plan = setup.plan(ArchiveOptions::default());
-    let stopped = setup.workspaces.archive(&setup.archives, plan);
-    clear_hook();
-    assert!(stopped.is_err(), "the run did not stop after the tar");
-    let archive = setup.record().expect("the record stays");
-    let tar = setup.ignored_tar(&archive);
-    let whole = fs::read(&tar).unwrap();
-    write(&tar, &whole[..whole.len() / 2]);
-
-    let planned = setup.planned(ArchiveOptions::default());
-    let ArchivePlanned::Ready(plan) = planned else {
-        panic!("{planned:?}");
-    };
-    let mut archive = match setup.workspaces.archive(&setup.archives, *plan).unwrap() {
-        ArchiveOutcome::Retired { archive, .. } => *archive,
-        ArchiveOutcome::Refused(refusal) => panic!("{refusal:?}"),
-    };
-    setup
-        .workspaces
-        .finish_archive(&setup.archives, &mut archive)
-        .unwrap();
-
-    assert_eq!(
-        fs::read(&tar).unwrap(),
-        whole,
-        "the rerun writes the tar again"
-    );
-    assert_eq!(archive.ignored.len(), 1, "{:?}", archive.ignored);
-    assert!(!setup.root.join("triage").exists());
-}
-
-#[test]
-fn an_ignored_symbolic_link_is_kept_as_a_link() {
-    let setup = setup();
-    setup.create();
-    let checkout = setup.checkout();
-    write(checkout.join(".gitignore"), "link\n");
-    git(&checkout, &["add", ".gitignore"]);
-    git(&checkout, &["commit", "--quiet", "-m", "Ignore"]);
-    write(checkout.join("draft.txt"), "draft\n");
-    std::os::unix::fs::symlink("draft.txt", checkout.join("link")).unwrap();
-
-    let archive = setup.archive();
-
-    assert_eq!(
-        archive
-            .ignored
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry.kind))
-            .collect::<Vec<_>>(),
-        vec![("app/link", IgnoredKind::Link)]
-    );
-    assert!(setup.ignored_tar(&archive).is_file());
-
-    let restored = setup.restore();
-
-    assert_eq!(
-        fs::read_link(checkout.join("link")).unwrap(),
-        Path::new("draft.txt")
-    );
-    assert_eq!(
-        fs::read_to_string(checkout.join("link")).unwrap(),
-        "draft\n",
-        "the link reads through to the untracked file"
-    );
-    assert_eq!(restored.put_back[0].ignored, ["app/link"]);
 }
 
 /// Commits a `.gitignore` that names `target/` and `node_modules/` in the
@@ -794,15 +612,11 @@ fn an_archive_deletes_target_and_node_modules_and_names_each_directory_it_delete
         "{:?}",
         plan.disposable
     );
-    assert!(plan.ignored.is_empty(), "{:?}", plan.ignored);
 
     let outcome = setup.workspaces.archive(&setup.archives, plan).unwrap();
 
     let ArchiveOutcome::Retired {
-        archive,
-        disposable,
-        late,
-        ..
+        disposable, late, ..
     } = outcome
     else {
         panic!("{outcome:?}");
@@ -814,7 +628,6 @@ fn an_archive_deletes_target_and_node_modules_and_names_each_directory_it_delete
     );
     assert!(late.is_empty(), "{late:?}");
     assert!(disposable.iter().all(|path| path.bytes > 0));
-    assert!(archive.ignored.is_empty(), "{:?}", archive.ignored);
     assert!(!setup.root.join("triage").exists());
 }
 
@@ -886,60 +699,6 @@ fn a_disposable_directory_deleted_after_the_move_puts_the_checkout_back_and_refu
     );
     assert!(checkout.join("node_modules/x/index.js").is_file());
     assert_eq!(setup.record().unwrap().state, ArchiveState::Retiring);
-}
-
-#[test]
-fn an_ignored_file_edited_after_the_tar_puts_the_checkout_back_and_refuses() {
-    let setup = setup();
-    setup.create();
-    setup.ignore_env();
-    let checkout = setup.checkout();
-    write(checkout.join(".env"), "SECRET=1\n");
-    let edited = beside(&checkout, crate::workspaces::QUARANTINE_SUFFIX)
-        .unwrap()
-        .join(".env");
-    set_hook(move |step| {
-        if step == "moved:app" {
-            write(&edited, "SECRET=2\n");
-        }
-        Ok(())
-    });
-    let plan = setup.plan(ArchiveOptions::default());
-    let outcome = setup.workspaces.archive(&setup.archives, plan).unwrap();
-    clear_hook();
-
-    assert_eq!(
-        refusal_of(outcome),
-        ArchiveRefusal::SourceChanged {
-            folder: "app".to_owned(),
-            differences: vec![
-                "the ignored file \".env\" changed after the archive kept it".to_owned()
-            ],
-        }
-    );
-    assert_eq!(
-        fs::read_to_string(checkout.join(".env")).unwrap(),
-        "SECRET=2\n",
-        "the checkout is back with the edited file"
-    );
-    assert_eq!(setup.record().unwrap().state, ArchiveState::Retiring);
-
-    let archive = setup.archive();
-
-    assert_eq!(archive.ignored.len(), 1, "{:?}", archive.ignored);
-    setup.restore();
-    assert_eq!(
-        fs::read_to_string(checkout.join(".env")).unwrap(),
-        "SECRET=2\n"
-    );
-}
-
-/// Returns the refusal of `outcome`.
-fn refusal_of(outcome: ArchiveOutcome) -> ArchiveRefusal {
-    match outcome {
-        ArchiveOutcome::Refused(refusal) => refusal,
-        ArchiveOutcome::Retired { archive, .. } => panic!("{archive:?}"),
-    }
 }
 
 #[test]
@@ -1233,20 +992,16 @@ fn force_on_a_merge_that_stopped_on_a_conflict_keeps_the_conflicted_file_and_los
 fn force_loses_what_the_archive_cannot_keep_and_lists_it_in_the_record() {
     let setup = setup();
     setup.create();
-    setup.ignore_env();
-    write(setup.checkout().join(".env"), "SECRET=1\n");
     write(setup.checkout().join("draft.txt"), "draft\n");
-    let _socket = UnixListener::bind(setup.root.join("triage/s")).unwrap();
-    let archive = setup.archive_with(force());
+    write(setup.checkout().join("big.bin"), "x".repeat(2048));
+    let archive = setup.archive_with(force().with_max_file(1024));
     assert_eq!(
         archive.lost,
-        vec!["root: s".to_owned()],
-        "an archive keeps draft.txt and .env, so only the socket is lost"
+        vec!["app: the file big.bin is 2048 bytes, over the limit of 1024 bytes".to_owned()]
     );
     assert!(setup.record().unwrap().lost == archive.lost);
-    assert_eq!(archive.ignored.len(), 1, "{:?}", archive.ignored);
     setup.restore();
-    assert!(!setup.root.join("triage/s").exists());
+    assert!(!setup.checkout().join("big.bin").exists());
     assert!(setup.checkout().join("draft.txt").is_file());
 }
 
@@ -1315,9 +1070,7 @@ fn resumes_after(step: &'static str) {
     let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
-    setup.ignore_env();
-    write(setup.checkout().join(".env"), "SECRET=1\n");
-    write(setup.root.join("triage/notes.md"), "keep me\n");
+    write(setup.root.join("triage/mxv.toml"), "# keep me\n");
     leave_uncommitted_work(&setup.checkout());
     assert_ne!(setup.head(), commit);
     let commit = setup.head();
@@ -1342,19 +1095,12 @@ fn resumes_after(step: &'static str) {
         .finish_archive(&setup.archives, &mut archive)
         .unwrap();
     assert!(!setup.root.join("triage").exists(), "{step}");
-    assert_eq!(archive.ignored.len(), 1, "{step}: {:?}", archive.ignored);
-    assert!(setup.ignored_tar(&archive).is_file(), "{step}");
     setup.restore();
     assert_eq!(setup.head(), commit, "{step}");
     assert_eq!(status(&setup.checkout()), before, "{step}");
     assert_eq!(
-        fs::read_to_string(setup.checkout().join(".env")).unwrap(),
-        "SECRET=1\n",
-        "{step}"
-    );
-    assert_eq!(
-        fs::read_to_string(setup.root.join("triage/notes.md")).unwrap(),
-        "keep me\n",
+        fs::read_to_string(setup.root.join("triage/mxv.toml")).unwrap(),
+        "# keep me\n",
         "{step}"
     );
 }
@@ -1362,12 +1108,11 @@ fn resumes_after(step: &'static str) {
 /// Every checkpoint of an archive of one checkout `app`, in order. `state`
 /// follows the workspace's `retiring` write and `retired` the archive's
 /// `retired` write.
-pub(super) const ARCHIVE_STEPS: [&str; 13] = [
+pub(super) const ARCHIVE_STEPS: [&str; 12] = [
     "state",
     "record",
     "wip",
     "pins",
-    "ignored",
     "root",
     "before-move:app",
     "moved:app",
@@ -1438,9 +1183,7 @@ fn restore_stopped_leaves_the_archive_whole(step: &'static str) {
     let setup = setup();
     setup.create();
     let commit = setup.commit_locally();
-    setup.ignore_env();
-    write(setup.checkout().join(".env"), "SECRET=1\n");
-    write(setup.root.join("triage/notes.md"), "keep me\n");
+    write(setup.root.join("triage/mxv.toml"), "# keep me\n");
     let detached = leave_detached_commit(&setup.checkout());
     leave_uncommitted_work(&setup.checkout());
     assert_ne!(setup.head(), commit);
@@ -1448,7 +1191,6 @@ fn restore_stopped_leaves_the_archive_whole(step: &'static str) {
     let before = status(&setup.checkout());
     let archive = setup.archive();
     assert_eq!(archive.checkouts[0].kept.orphans, vec![detached.clone()]);
-    assert_eq!(archive.ignored.len(), 1, "{step}: {:?}", archive.ignored);
     let kept = format!("{KEPT_NAMESPACE}{detached}");
     stop_at(step);
     let result = setup
@@ -1457,10 +1199,6 @@ fn restore_stopped_leaves_the_archive_whole(step: &'static str) {
     clear_hook();
     assert!(result.is_err(), "{step}: the run did not stop");
     assert_eq!(setup.record().as_ref(), Some(&archive), "{step}");
-    assert!(
-        setup.ignored_tar(&archive).is_file(),
-        "{step}: the failed run took the tar"
-    );
     assert!(
         !setup.root.join("triage").exists(),
         "{step}: the failed run left its files"
@@ -1471,61 +1209,39 @@ fn restore_stopped_leaves_the_archive_whole(step: &'static str) {
         None,
         "{step}: the failed run left {kept} in the repository"
     );
-    let restored = setup.restore();
+    setup.restore();
     assert_eq!(setup.head(), commit, "{step}");
     assert_eq!(status(&setup.checkout()), before, "{step}");
     assert_eq!(
-        fs::read_to_string(setup.checkout().join(".env")).unwrap(),
-        "SECRET=1\n",
+        fs::read_to_string(setup.root.join("triage/mxv.toml")).unwrap(),
+        "# keep me\n",
         "{step}"
-    );
-    assert_eq!(restored.put_back[0].ignored, ["app/.env"], "{step}");
-    assert!(
-        !setup.archives.data_of(&archive.id).exists(),
-        "{step}: the restore left the tar"
     );
 }
 
-const RESTORE_STEPS: [&str; 8] = [
+const RESTORE_STEPS: [&str; 6] = [
     "mirrors",
     "directory",
     "checkout:app",
     "apply",
-    "ignored",
     "kept",
     "root",
-    "marker",
 ];
 
 #[test]
-fn archive_does_not_count_the_marker_as_an_extra_entry_and_restore_writes_it_again() {
+fn archive_writes_the_marker_again_on_restore() {
     let setup = setup();
     setup.create();
     let marker = setup.root.join("triage").join(crate::marker::MARKER_FILE);
     assert!(marker.is_file(), "new wrote no marker");
 
-    let archive = setup.archive();
+    setup.archive();
 
-    assert_eq!(archive.root, []);
     assert!(!setup.root.join("triage").exists());
     setup.restore();
     let metadata = fs::symlink_metadata(&marker).unwrap();
     assert!(metadata.is_file());
     assert_eq!(metadata.len(), 0);
-}
-
-#[test]
-fn a_marker_that_holds_bytes_is_archived_as_the_persons_file_and_comes_back() {
-    let setup = setup();
-    setup.create();
-    let marker = setup.root.join("triage").join(crate::marker::MARKER_FILE);
-    write(&marker, "a person's note\n");
-
-    let archive = setup.archive();
-
-    assert_eq!(archive.root.len(), 1, "{:?}", archive.root);
-    setup.restore();
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "a person's note\n");
 }
 
 #[test]
@@ -1637,37 +1353,6 @@ fn a_pin_keeps_a_commit_through_a_mirror_fetch_with_prune() {
 }
 
 #[test]
-fn the_files_of_the_workspace_root_come_back_with_their_modes_and_links() {
-    let setup = setup();
-    setup.create();
-    let root = setup.root.join("triage");
-    fs::create_dir_all(root.join("deep/er")).unwrap();
-    write(root.join("deep/er/notes.md"), "notes\n");
-    write(root.join("run.sh"), "#!/bin/sh\n");
-    fs::set_permissions(root.join("run.sh"), fs::Permissions::from_mode(0o750)).unwrap();
-    std::os::unix::fs::symlink("run.sh", root.join("link")).unwrap();
-    let archive = setup.archive();
-    assert_eq!(archive.root.len(), 5, "{:?}", archive.root);
-    setup.restore();
-    assert_eq!(
-        fs::read_to_string(root.join("deep/er/notes.md")).unwrap(),
-        "notes\n"
-    );
-    assert_eq!(
-        fs::metadata(root.join("run.sh"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o750
-    );
-    assert_eq!(
-        fs::read_link(root.join("link")).unwrap(),
-        Path::new("run.sh")
-    );
-}
-
-#[test]
 fn an_archive_is_private_to_the_person() {
     let setup = setup();
     setup.create();
@@ -1675,25 +1360,6 @@ fn an_archive_is_private_to_the_person() {
     let dir = setup.archives.dir_of(&name());
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&dir), 0o700);
-    assert_eq!(mode(&dir.join("root")), 0o700);
-}
-
-#[test]
-fn a_root_file_that_differs_from_its_digest_refuses_the_restore() {
-    let setup = setup();
-    setup.create();
-    write(setup.root.join("triage/notes.md"), "keep me\n");
-    setup.archive();
-    write(
-        setup.archives.dir_of(&name()).join("root/notes.md"),
-        "changed\n",
-    );
-    assert_eq!(
-        setup.restore_refusal(),
-        RestoreRefusal::RootFileChanged {
-            path: "notes.md".to_owned()
-        }
-    );
 }
 
 #[test]
@@ -2412,27 +2078,12 @@ fn a_skip_worktree_file_without_local_edits_does_not_refuse_the_archive() {
 }
 
 #[test]
-fn an_edited_agents_file_comes_back_from_the_archive() {
-    let setup = setup();
-    setup.create();
-    let agents = setup.root.join("triage/AGENTS.md");
-    let mut text = fs::read_to_string(&agents).unwrap();
-    text.push_str("\nMY NOTES\n");
-    write(&agents, &text);
-    let archive = setup.archive();
-    assert!(archive.root.iter().any(|entry| entry.path == "AGENTS.md"));
-    setup.restore();
-    assert_eq!(fs::read_to_string(&agents).unwrap(), text);
-}
-
-#[test]
-fn an_agents_file_that_mxv_wrote_is_generated_again_and_not_carried() {
+fn an_agents_file_that_mxv_wrote_is_generated_again_on_restore() {
     let setup = setup();
     setup.create();
     let agents = setup.root.join("triage/AGENTS.md");
     let text = fs::read_to_string(&agents).unwrap();
-    let archive = setup.archive();
-    assert!(archive.root.is_empty(), "{:?}", archive.root);
+    setup.archive();
     setup.restore();
     assert_eq!(fs::read_to_string(&agents).unwrap(), text);
 }
@@ -2460,49 +2111,8 @@ fn edit_during_retirement(path: &str, first: &'static str, second: &'static str)
 }
 
 #[test]
-fn a_root_file_edited_during_retirement_refuses_and_the_rerun_keeps_the_edit() {
-    edit_during_retirement("notes.md", "v1\n", "v2 edited\n");
-}
-
-#[test]
 fn a_manifest_edited_during_retirement_refuses_and_the_rerun_keeps_the_edit() {
     edit_during_retirement("mxv.toml", "# v1\n", "# v2\n");
-}
-
-#[test]
-fn a_root_file_that_appears_during_retirement_refuses_and_the_rerun_keeps_it() {
-    let setup = setup();
-    setup.create();
-    let file = setup.root.join("triage/late.md");
-    let at = file.clone();
-    let plan = setup.plan(ArchiveOptions::default());
-    set_hook(move |step| {
-        if step == "retired:app" {
-            write(&at, "late\n");
-        }
-        Ok(())
-    });
-    let refusal = outcome_refusal(&setup, plan);
-    clear_hook();
-    assert!(refusal.contains("late.md"), "{refusal}");
-    setup.archive();
-    setup.restore();
-    assert_eq!(fs::read_to_string(&file).unwrap(), "late\n");
-}
-
-#[test]
-fn a_record_over_the_size_limit_refuses_before_anything_changes() {
-    let setup = setup();
-    setup.create();
-    let dir = setup.root.join("triage/many");
-    fs::create_dir_all(&dir).unwrap();
-    for index in 0..12_000 {
-        write(dir.join(format!("file-{index:05}.txt")), "x");
-    }
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    assert!(text.contains("RecordTooLarge"), "{text}");
-    assert!(setup.record().is_none());
-    assert!(setup.checkout().is_dir());
 }
 
 #[test]
@@ -2578,33 +2188,6 @@ fn a_password_leaves_an_ssh_origin_and_its_user_name_stays() {
 }
 
 #[test]
-fn a_root_directory_that_mxv_cannot_empty_refuses_before_anything_changes() {
-    let setup = setup();
-    setup.create();
-    let dir = setup.root.join("triage/ro");
-    fs::create_dir_all(&dir).unwrap();
-    write(dir.join("a.txt"), "a\n");
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
-    let text = refusal_text(setup.planned(force()));
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(text.contains("ro"), "{text}");
-    assert!(setup.record().is_none());
-}
-
-#[test]
-fn a_root_file_that_mxv_cannot_read_refuses_before_anything_changes() {
-    let setup = setup();
-    setup.create();
-    let file = setup.root.join("triage/secret.txt");
-    write(&file, "a\n");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
-    let text = refusal_text(setup.planned(ArchiveOptions::default()));
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(text.contains("secret.txt"), "{text}");
-    assert!(setup.record().is_none());
-}
-
-#[test]
 fn a_workspace_manifest_that_mxv_cannot_read_refuses_before_anything_changes() {
     let setup = setup();
     setup.create();
@@ -2624,17 +2207,20 @@ fn a_workspace_manifest_that_mxv_cannot_read_refuses_before_anything_changes() {
 }
 
 #[test]
-fn a_root_directory_whose_name_is_not_utf8_refuses_before_anything_changes() {
+fn an_extra_root_directory_with_non_utf8_name_is_left_untouched_by_archive() {
     let setup = setup();
     setup.create();
     let name_bytes = std::ffi::OsStr::from_bytes(b"odd-\xFF");
+    let extra = setup.root.join("triage").join(name_bytes);
     // APFS refuses such a name, so only a Linux file system reaches the rest.
-    if fs::create_dir(setup.root.join("triage").join(name_bytes)).is_err() {
+    if fs::create_dir(&extra).is_err() {
         return;
     }
-    let text = refusal_text(setup.planned(force()));
-    assert!(text.contains("Unusable"), "{text}");
-    assert!(setup.record().is_none());
+    setup.archive();
+    assert!(
+        extra.is_dir(),
+        "archiving must leave extra non-UTF-8 root directories untouched on disk"
+    );
 }
 
 #[test]
@@ -2695,32 +2281,6 @@ fn a_manifest_with_a_second_hard_link_refuses_the_archive() {
     fs::hard_link(&manifest, setup.base.join("other.toml")).unwrap();
     let text = refusal_text(setup.planned(ArchiveOptions::default()));
     assert!(text.contains("mxv.toml"), "{text}");
-}
-
-#[test]
-fn force_deletes_a_socket_in_the_root_so_the_restore_finds_the_path_free() {
-    let setup = setup();
-    setup.create();
-    let _socket = UnixListener::bind(setup.root.join("triage/s")).unwrap();
-    let archive = setup.archive_with(force());
-    assert!(archive.lost.iter().any(|item| item.contains('s')));
-    assert!(!setup.root.join("triage").exists());
-    setup.restore();
-}
-
-#[test]
-fn a_record_whose_root_path_leaves_the_workspace_is_refused_as_corrupt() {
-    let setup = setup();
-    setup.create();
-    write(setup.root.join("triage/notes.md"), "keep\n");
-    setup.archive();
-    let path = setup.archives.dir_of(&name()).join("archive.json");
-    let text = fs::read_to_string(&path).unwrap();
-    write(&path, text.replace("\"notes.md\"", "\"../notes.md\""));
-    assert!(matches!(
-        setup.archives.read(&name()),
-        Err(Error::CorruptRecord { .. })
-    ));
 }
 
 #[test]

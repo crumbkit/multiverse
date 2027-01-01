@@ -19,7 +19,6 @@ const QUESTION: &str = "Archived more than 30 days ago, to be deleted for good:
 
   spike, archived 34 days ago
     service data, such as its local databases
-    ignored file \"app/.env\"
 
 Secrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.
 
@@ -27,7 +26,7 @@ Delete 1 archive?";
 
 /// The line of a dry run and of a run with `--yes` that names what goes with
 /// every archive.
-const WITH_EACH: &str = "With each archive go its pins, ignored files and service data, and the secrets saved for its workspace in the login Keychain.";
+const WITH_EACH: &str = "With each archive go its pins and service data, and the secrets saved for its workspace in the login Keychain.";
 
 /// A kind of work that only an archive holds: the workspace's name, what makes
 /// the work in its checkout, the reason of its row, and its `EXPIRES`.
@@ -166,7 +165,7 @@ fn clean_all_yes_never_deletes_an_archive() {
     );
     setup.expired(&[("spike", 400)]);
     let before = setup.kept();
-    assert!(before.0.len() > 1, "{before:?}");
+    assert!(!before.0.is_empty(), "{before:?}");
     assert!(!before.1.is_empty());
 
     for (args, code) in [
@@ -204,8 +203,6 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
         .as_str()
         .unwrap()
         .to_owned();
-    let tar = setup.root().join("data/mxv/archives").join(&id);
-    assert!(tar.join("ignored.tar").is_file());
     let before = setup.kept();
 
     let (question, rest) = setup.answered("n", &["clean", "--expire"], &[]);
@@ -221,10 +218,8 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
 
     assert!(rest.contains("deleted"), "{rest}");
     assert!(rest.contains("by deleting 1 archive"), "{rest}");
-    assert!(!rest.contains("ignored file"), "{rest}");
     assert_eq!(setup.archived(), ["young"]);
     assert!(!setup.record("spike").parent().unwrap().exists());
-    assert!(!tar.exists());
     assert!(!services.exists());
     assert!(!secrets.exists());
     assert!(rest.contains("mxv deleted 2 secrets"), "{rest}");
@@ -248,14 +243,12 @@ fn removing_an_archive_deletes_what_the_expiry_deletes() {
             .as_str()
             .unwrap()
             .to_owned();
-        let tar = setup.root().join("data/mxv/archives").join(&archive);
-        assert!(tar.join("ignored.tar").is_file());
 
         let (exit, printed) = setup.text(args);
 
         assert_eq!(exit, 0, "{args:?}: {printed}");
         assert_eq!(setup.archived(), ["young"], "{args:?}");
-        for gone in [&tar, &services, &secrets] {
+        for gone in [&services, &secrets] {
             assert!(!gone.exists(), "{args:?}: {}", gone.display());
         }
         assert!(!setup.pins().contains(&archive), "{args:?}");
@@ -297,9 +290,7 @@ fn clean_expire_dry_run_lists_would_delete_and_deletes_nothing() {
     );
     assert!(spike["freed"].as_u64().unwrap() > 0, "{spike}");
     assert_eq!(spike["volumes"], serde_json::json!([]));
-    assert_eq!(spike["ignored"], serde_json::json!(["app/.env"]));
     let (_, printed) = setup.text(&["clean", "--expire", "--dry-run"]);
-    assert!(printed.contains("  ignored file \"app/.env\""), "{printed}");
     assert!(printed.contains("mxv would free"), "{printed}");
     assert!(printed.contains("by deleting 1 archive."), "{printed}");
     assert_eq!(setup.kept(), before);
@@ -362,9 +353,14 @@ fn clean_expire_keeps_each_archive_that_holds_work_found_nowhere_else_also_with_
         ),
         (
             "noted",
-            |setup, _| write(&setup.workspace("noted").join("notes.md"), "what I found"),
-            "archived 52d ago, but it holds loose files from the workspace's folder that exist only on this machine; do not delete it unless you no longer need those files",
-            "never: it holds loose files",
+            |setup, _| {
+                write(
+                    &setup.workspace("noted").join("mxv.toml"),
+                    "disposable = []\n",
+                )
+            },
+            "archived 52d ago, but it holds the workspace's own mxv.toml that exists only on this machine; do not delete it unless you no longer need that file",
+            "never: it holds the workspace's own mxv.toml",
         ),
     ];
     for (name, make, ..) in work {
@@ -673,11 +669,8 @@ fn the_dry_run_and_yes_name_everything_that_goes_with_each_archive() {
     setup.expired(&[("spike", 34), ("billing", 41)]);
     let (services, secrets) = setup.data_and_secrets("spike");
     // This archive has nothing of its own to name, and still gets its line.
-    setup.change("billing", |record| {
-        record["ignored"] = serde_json::json!([])
-    });
     let whole = format!(
-        "billing: archived 41d ago, longer than retain (30d)\nspike: archived 34d ago, longer than retain (30d)\n  service data, such as its local databases\n  ignored file \"app/.env\"\n{WITH_EACH}\n"
+        "billing: archived 41d ago, longer than retain (30d)\nspike: archived 34d ago, longer than retain (30d)\n  service data, such as its local databases\n{WITH_EACH}\n"
     );
 
     let (_, printed) = setup.text(&["clean", "--expire", "--dry-run"]);
@@ -739,7 +732,6 @@ fn an_archive_that_a_restore_took_during_the_question_is_not_called_deleted() {
     assert!(setup.live().contains(&"spike".to_owned()));
     assert!(services.join("postgres/PG_VERSION").is_file());
     assert!(secrets.join("web/API_TOKEN").is_file());
-    assert!(setup.checkout("spike").join(".env").is_file());
 }
 
 #[test]

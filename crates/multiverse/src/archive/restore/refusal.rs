@@ -62,23 +62,6 @@ pub enum RestoreRefusal {
         /// The commit.
         commit: String,
     },
-    /// A file of the archive differs from its recorded digest.
-    RootFileChanged {
-        /// The file, relative to the workspace's directory.
-        path: String,
-    },
-    /// An entry of the archive's tar of ignored files is missing or differs
-    /// from its digest; `--force` restores without it.
-    IgnoredDamaged {
-        /// Each archived path, as `<folder>/<path>`.
-        paths: Vec<String>,
-    },
-    /// The rebuilt workspace already holds something at an ignored entry's
-    /// path.
-    IgnoredTaken {
-        /// Each archived path, as `<folder>/<path>`.
-        paths: Vec<String>,
-    },
     /// The archive records an origin that [`RepoUrl::parse`](crate::RepoUrl::parse)
     /// refuses, such as one with a query, which only an archive written
     /// before mxv read origins as a [`RepoUrl`](crate::RepoUrl) can hold.
@@ -88,5 +71,14 @@ pub enum RestoreRefusal {
         folder: String,
         /// Why the origin is refused.
         refusal: RepoUrlError,
+    },
+    /// A legacy archive still holds saved `root/` or
+    /// `$XDG_DATA_HOME/mxv/archives/<id>` files on disk that this version of
+    /// mxv no longer restores. Without `--force`, restore refuses before
+    /// deleting them so the person can copy or extract anything they still
+    /// need.
+    LegacyFiles {
+        /// Each legacy path still present on disk.
+        paths: Vec<PathBuf>,
     },
 }

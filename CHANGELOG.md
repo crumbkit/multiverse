@@ -32,6 +32,33 @@ workspace may need to act on.
 - `mxv remove --yes` now locks and plans the removal once (via
   `multiverse::Lifecycle::remove_yes`) instead of planning twice, and no longer
   refuses on paths that only `mxv.toml` declares disposable.
+- `mxv archive` no longer archives gitignored files (`ignored.tar`), extra
+  workspace-root files (`root/`), or special-cases browser-test output
+  (`test_output`). Archives continue to keep commits, uncommitted work (staged,
+  unstaged, and untracked files), stashes, local branches/tags, and the
+  workspace's own `mxv.toml`; extra files in the workspace root outside any
+  checkout are left untouched on disk (matching `mxv remove`). Legacy v1–v3
+  `archive.json` records containing `ignored` or `root` fields remain readable:
+  `mxv restore` refuses with `mxv::restore::legacy_files` when a legacy
+  archive still has `root/` or `$XDG_DATA_HOME/mxv/archives/<id>` on disk so
+  nothing is silently discarded, and `mxv restore --force` restores git state
+  and `mxv.toml` and deletes the legacy directory (`mxv remove --archived` also
+  deletes the legacy directory).
+  - Document schemas bumped: `mxv/archive/v3` (removed `ignored`, `root_files`,
+    `with_yes`, `volumes`), `mxv/restore/v2` (removed `put_back[].ignored` and
+    `lost`), `mxv/list/v2` (removed `ignored` and `ignored_bytes`),
+    `mxv/repair/v2` (removed `ignored_files` orphan kind and `volumes`), and
+    `mxv/clean/v2` (removed `ignored`).
+  - `mxv restore --force` now allows restoring a legacy archive whose `root/`
+    or `$XDG_DATA_HOME/mxv/archives/<id>` files will not be restored.
+  - multiverse: removed `tar` dependency, `DeclaredPaths`, `TestOutput`,
+    `TEST_OUTPUT`, `IgnoredEntry`, `IgnoredKind`, `IgnoredSource`, `RootEntry`,
+    `RootKind`, `Held::LooseFiles`, `FileStatus::Ignored`,
+    `UnkeptKind::{Ignored, Root}`,
+    `RestoreRefusal::{RootFileChanged, IgnoredDamaged, IgnoredTaken}`,
+    `OrphanKind::IgnoredFiles`, and `Repaired::MovedAside::ignored`.
+  - mxv: removed unreachable failure codes `mxv::restore::root_file_changed`,
+    `mxv::restore::ignored_damaged`, and `mxv::restore::ignored_taken`.
 
 ### Removed
 

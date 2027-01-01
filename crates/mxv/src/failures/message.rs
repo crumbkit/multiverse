@@ -133,7 +133,7 @@ impl fmt::Display for MxvFailure {
                     "changes"
                 },
                 crate::question::first_listed(changes),
-                kept_clause(archives.as_deref())
+                kept_clause(*archives)
             ),
             Self::IgnoredFiles { name, paths, archives, .. } => write!(
                 formatter,
@@ -141,7 +141,7 @@ impl fmt::Display for MxvFailure {
                 paths.len(),
                 if paths.len() == 1 { "path" } else { "paths" },
                 crate::question::first_listed(paths),
-                kept_clause(archives.as_deref())
+                kept_clause(*archives)
             ),
             Self::Changed { name } => write!(
                 formatter,
@@ -160,7 +160,7 @@ impl fmt::Display for MxvFailure {
             ),
             Self::Unpushed { name, path, work, archives, .. } => {
                 unpushed::text(formatter, name, path, work)?;
-                formatter.write_str(&kept_clause(archives.as_deref()))
+                formatter.write_str(kept_clause(*archives))
             }
             Self::Stashed {
                 name,
@@ -168,7 +168,7 @@ impl fmt::Display for MxvFailure {
                 stashes,
                 archives,
                 ..
-            } => stashed_text(formatter, name, path, *stashes, archives.as_deref()),
+            } => stashed_text(formatter, name, path, *stashes, *archives),
             Self::DirectoryTaken { path } => {
                 write!(formatter, "the directory {} already exists", seen(path))
             }

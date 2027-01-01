@@ -2,38 +2,57 @@
 
 use std::path::PathBuf;
 
-use multiverse::{ArchivePlan, DisposableSet, WorkspaceName, in_quotes, printable};
+use multiverse::{ArchivePlan, ArchivePlanned, Mode, WorkspaceName, in_quotes, printable};
 
-use super::result::IgnoredRow;
-use super::{and_list, counted};
+use super::options::options;
+use super::outsider::outside_reason;
+use super::{ArchiveArgs, and_list, archives, counted};
 use crate::calls;
+use crate::environment::Environment;
+use crate::processes;
 use crate::question::ending::{a_yes, declared_paths};
+use crate::verbs::configured;
+
+/// Reports whether `mxv archive --workspace NAME` would run now without a
+/// question, for a refused removal that offers archiving. It changes nothing
+/// and takes no lock.
+pub(crate) fn can_archive_unasked(environment: &Environment, name: &WorkspaceName) -> bool {
+    let check = || -> Result<bool, crumbkit::Error> {
+        let args = ArchiveArgs {
+            unattended: false,
+            ..ArchiveArgs::unattended(name.as_str())
+        };
+        let options = options(environment, name, &args)?;
+        let planned = configured(environment)?
+            .plan_archive(&archives(environment)?, name, options, Mode::DryRun)
+            .map_err(crate::failures::MxvFailure::from)?;
+        let ArchivePlanned::Ready(plan) = planned else {
+            return Ok(false);
+        };
+        let workspace = &plan.removal.workspace;
+        let running = processes::running(environment, workspace)?;
+        let outside = outside_reason(workspace).map_err(crate::failures::MxvFailure::from)?;
+        Ok(outside.is_none() && !must_ask(&plan, &running))
+    };
+    check().unwrap_or(false)
+}
 
 /// Reports whether an archive of `plan`, which stops the units `running`,
 /// does something that `mxv restore` does not undo or that the caller may
 /// not expect, so it asks first: it deletes a path that only a repository's
-/// `mxv.toml` declares disposable and that is not browser-test output, loses
-/// something with `--force`, stops a unit, or has a warning. What an archive
-/// keeps, such as uncommitted work, ignored files and unpushed commits, needs
-/// no question, because a restore writes it back. Declared browser-test
-/// output, a directory that [`DisposableSet::test_output`] matches, needs
-/// none either, because the next test run writes it again.
+/// `mxv.toml` declares disposable, loses something with `--force`, stops a
+/// unit, or has a warning. What an archive keeps, such as uncommitted work and
+/// unpushed commits, needs no question, because a restore writes it back.
 pub(super) fn must_ask(plan: &ArchivePlan, running: &[String]) -> bool {
-    let output = DisposableSet::test_output();
-    // An item is a checkout's folder and a path in it, such as `app: data/`.
-    let asks_of = |item: &String| {
-        !item
-            .split_once(": ")
-            .is_some_and(|(_, path)| output.matches(path))
-    };
-    plan.removal.manifest.iter().any(asks_of)
-        || !(plan.lost.is_empty() && plan.warnings.is_empty() && running.is_empty())
+    !(plan.removal.manifest.is_empty()
+        && plan.lost.is_empty()
+        && plan.warnings.is_empty()
+        && running.is_empty())
 }
 
 /// Returns the question that an archive of `plan` asks, which stops the units
 /// `running`.
 pub(super) fn question(plan: &ArchivePlan, running: &[String]) -> String {
-    let ignored = IgnoredRow::planned(plan);
     let facts = Facts {
         path: plan.removal.workspace.path.clone(),
         // With `--force`, `lost` holds the declared paths too, which an archive
@@ -53,8 +72,6 @@ pub(super) fn question(plan: &ArchivePlan, running: &[String]) -> String {
             .filter(|work| !work.changes.is_empty())
             .map(|work| work.folder.clone())
             .collect(),
-        ignored: ignored.iter().map(|row| row.paths.len()).sum(),
-        ignoring: ignored.into_iter().map(|row| row.folder).collect(),
     };
     facts.question(&plan.removal.workspace.name)
 }
@@ -76,10 +93,6 @@ struct Facts {
     running: Vec<String>,
     /// The folder of each checkout whose uncommitted work it keeps.
     uncommitted: Vec<String>,
-    /// How many ignored files it keeps.
-    ignored: usize,
-    /// The folder of each checkout that holds such a file.
-    ignoring: Vec<String>,
 }
 
 impl Facts {
@@ -100,7 +113,7 @@ impl Facts {
             (keeps.as_str(), self.kept()),
         ];
         let mut text = format!(
-            "Archive the workspace {name} and delete {}?\n",
+            "Archive the workspace {name} and delete {}? (Gitignored files are not archived.)\n",
             crate::question::seen(&self.path)
         );
         for (heading, items) in groups.iter().filter(|(_, items)| !items.is_empty()) {
@@ -148,13 +161,6 @@ impl Facts {
         if !self.uncommitted.is_empty() {
             let folders = all_in_quotes(&self.uncommitted);
             items.push(format!("the uncommitted work of {folders}"));
-        }
-        if self.ignored > 0 {
-            let folders = all_in_quotes(&self.ignoring);
-            items.push(format!(
-                "{} of {folders}, in a private file that only you can read",
-                counted(self.ignored, "ignored file", "ignored files")
-            ));
         }
         items
     }

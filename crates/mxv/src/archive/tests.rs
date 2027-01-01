@@ -213,23 +213,6 @@ pub(crate) fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
             holder: PinHolder::Mirror("/mirrors/app.git".into()),
             given,
         },
-        ArchiveFailure::RootFileChanged {
-            name: name(),
-            path: owned("mxv.toml"),
-            copy: "/archives/triage/manifest".into(),
-            given,
-        },
-        ArchiveFailure::IgnoredDamaged {
-            name: name(),
-            paths: vec![owned("app/.env")],
-            tar: "/archives/1f/ignored.tar".into(),
-            given,
-        },
-        ArchiveFailure::IgnoredTaken {
-            name: name(),
-            paths: vec![owned("app/.env")],
-            given,
-        },
         ArchiveFailure::RepositoryGone {
             name: name(),
             path: "/code/app".into(),
@@ -368,7 +351,7 @@ mxv::archive::changed exits 1
   field name = Text("triage")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the archive that has the name now", then: Run(Call { target: Typed(["clean", "--expire", "triage", "--dry-run"]), slot: None, root: [] }) }
-  alternative After { repair: "then check that you can do without what goes, because the command deletes each archive that its dry run names, with its pins, ignored files and service data, and the secrets saved for its workspace in the login Keychain", then: Terminal(Call { target: Typed(["clean", "--expire", "triage"]), slot: None, root: [] }) }
+  alternative After { repair: "then check that you can do without what goes, because the command deletes each archive that its dry run names, with its pins and service data, and the secrets saved for its workspace in the login Keychain", then: Terminal(Call { target: Typed(["clean", "--expire", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::changed exits 1
   recovery After { repair: "look at the workspace as it now stands", then: Retry }
@@ -422,20 +405,6 @@ mxv::restore::commit_missing exits 1
   field name = Text("triage")
   field folder = Text("app")
   field commit = Text("1111111")
-mxv::restore::root_file_changed exits 1
-  recovery After { repair: "put the archive's file \"/archives/triage/manifest\" back as it was", then: Retry }
-  alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
-  field name = Text("triage")
-  field path = Text("mxv.toml")
-mxv::restore::ignored_damaged exits 1
-  recovery After { repair: "put the archive's file \"/archives/1f/ignored.tar\" back as it was", then: Retry }
-  alternative After { repair: "when it is gone for good, check that you can do without the files that this error lists, because the workspace comes back without them and mxv then deletes the archive", then: Terminal(Call { target: Typed(["restore", "triage", "--force"]), slot: None, root: [] }) }
-  field name = Text("triage")
-  field paths = List([Text("app/.env")])
-mxv::restore::ignored_taken exits 1
-  recovery After { repair: "look at what writes these paths into a new checkout, such as a git hook, and stop it", then: Retry }
-  field name = Text("triage")
-  field paths = List([Text("app/.env")])
 mxv::repository::not_found exits 1
   recovery After { repair: "put the repository \"/code/app\" back, because the archived checkout is a worktree of it", then: Retry }
   field path = Text("/code/app")

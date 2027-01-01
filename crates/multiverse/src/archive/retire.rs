@@ -1,12 +1,12 @@
 //! Carrying out an archive in its fixed order: writing the record,
-//! committing the uncommitted work, pinning what the archive keeps, keeping
-//! the ignored files, copying the root files, and retiring each checkout.
+//! committing the uncommitted work, pinning what the archive keeps, copying
+//! the workspace manifest, and retiring each checkout.
 
 use std::path::Path;
 
 use crate::archive::admit::{ArchivePlan, ArchivePlanned, ArchiveRefusal};
+use crate::archive::record::manifest;
 use crate::archive::{ARCHIVE_VERSION, Archive, ArchiveState, ArchivedCheckout, Archives, KeptWip};
-use crate::archive::{IgnoredEntry, ignored, root};
 use crate::backend::Backend;
 use crate::disk::DisposablePath;
 use crate::error::Error;
@@ -172,26 +172,15 @@ impl<B: Backend> Workspaces<B> {
             self.pin(planned, archived)?;
         }
         (self.checkpoint)("pins")?;
-        // The record already carries the entries of the checkouts that an
-        // earlier run retired, which only the tar holds now; the standing
-        // checkouts' files are written again and the carried ones copied.
-        let sources = plan.ignored_sources();
-        if !sources.is_empty() {
-            let carried = archive.ignored.clone();
-            archive.ignored =
-                ignored::keep_carrying(&archives.data_of(&archive.id), &sources, &carried)?;
-            archives.write(&archive)?;
+        let had_workspace_dir = plan.removal.workspace.path.exists();
+        if had_workspace_dir {
+            manifest::copy_in(archives, &mut archive, &plan.removal.workspace)?;
         }
-        (self.checkpoint)("ignored")?;
-        let generated = self.written_agents(&plan.removal.workspace)?;
-        root::copy_in(archives, &mut archive, &plan.removal.workspace, &generated)?;
         archives.write(&archive)?;
         (self.checkpoint)("root")?;
         let mut late = Vec::new();
         for (planned, archived) in retiring_in(&plan, &archive) {
             let folder = planned.checkout.name.as_str();
-            let own = |entry: &&IgnoredEntry| entry.folder() == folder;
-            let kept: Vec<IgnoredEntry> = archive.ignored.iter().filter(own).cloned().collect();
             let Some(admitted) = admitted.get(folder) else {
                 continue;
             };
@@ -202,8 +191,6 @@ impl<B: Backend> Workspaces<B> {
                 admitted,
                 Retiring {
                     left_out: plan.left_out(folder),
-                    sources: &plan.ignored_in(folder),
-                    kept: &kept,
                     archives,
                     not_restored: confirmed.not_restored.get(folder),
                 },
@@ -214,14 +201,14 @@ impl<B: Backend> Workspaces<B> {
                 Err(refusal) => return Ok(ArchiveOutcome::Refused(refusal)),
             }
         }
-        let differences = root::differences(&archive, &plan.removal.workspace, &generated)?;
-        if !differences.is_empty() {
+        if had_workspace_dir && manifest::changed(&archive, &plan.removal.workspace)? {
             return Ok(ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
-                folder: "root".to_owned(),
-                differences,
+                folder: name.to_string(),
+                differences: vec![
+                    "the workspace manifest changed after the archive copied it".to_owned(),
+                ],
             }));
         }
-        root::delete_originals(&archive, &plan.removal.workspace, &generated)?;
         (self.checkpoint)("delete")?;
         self.finish_removal(archives, archive, plan.removal, plan.disposable, late)
     }

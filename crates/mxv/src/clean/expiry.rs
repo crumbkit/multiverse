@@ -88,7 +88,6 @@ impl Due {
         );
         row.freed = Size(bytes);
         row.services = shown(self.services.as_deref());
-        row.ignored = words::ignored(&self.archive);
         row
     }
 }

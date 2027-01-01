@@ -32,7 +32,7 @@ use self::result::{RepairResult, RepairState};
 pub(crate) const REPAIR: Document<Prose<RepairResult>> = Document::new(
     "mxv",
     "repair",
-    1,
+    2,
     "What the repair of one name's broken records, or the sweep of what no record names, did, or would do on a dry run.",
 );
 
@@ -47,7 +47,7 @@ pub(crate) struct RepairArgs {
     #[arg(long)]
     pub(crate) orphans: bool,
 
-    /// With --orphans, delete the archives that a repair moved aside and the ignored files that no archive names, which hold the only copies of their files.
+    /// With --orphans, delete the archives that a repair moved aside, which hold the only copies of their files.
     #[arg(long, requires = "orphans")]
     pub(crate) delete_aside: bool,
 
@@ -139,11 +139,8 @@ pub(crate) fn repair(
             other: repair,
             ..RepairResult::new(&name, RepairState::Unchanged)
         },
-        Repaired::MovedAside { kept, ignored, .. } => RepairResult {
-            kept: std::iter::once(kept)
-                .chain(ignored)
-                .map(|path| path.display().to_string())
-                .collect(),
+        Repaired::MovedAside { kept, .. } => RepairResult {
+            kept: vec![kept.display().to_string()],
             ..RepairResult::new(
                 &name,
                 if dry {

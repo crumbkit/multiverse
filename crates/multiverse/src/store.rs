@@ -45,14 +45,12 @@ mod replace;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use digest::{file_digest, hex_digest};
+pub(crate) use digest::{bytes_digest, hex_digest};
 pub(crate) use kept::Kept;
 pub(crate) use listing::{entries_if_present, relative_entry};
 pub use read_records::{MOST_RECORD_BYTES, Records};
 pub use records::{Created, Store};
-pub(crate) use replace::{
-    copy_file, copy_index, replace_file, replace_file_as, temp_of, write_file_with, write_from,
-};
+pub(crate) use replace::{copy_index, replace_file, replace_file_as, temp_of, write_file_with};
 
 /// Reads the whole file at `path`, as [`fs::read`] does.
 ///
@@ -111,6 +109,49 @@ pub(crate) fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
 )]
 pub(crate) fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
+}
+
+/// The result of opening and reading a regular file without following symlinks.
+pub(crate) enum RegularFile {
+    /// No entry exists at the path.
+    Missing,
+    /// The entry is a symbolic link, directory, FIFO, or other non-regular file.
+    NotRegular,
+    /// A regular file, with its bytes and ordinary permission bits (`mode & 0o0777`).
+    File { bytes: Vec<u8>, mode: u32 },
+}
+
+/// Opens `path` without following symbolic links and without blocking on
+/// special files such as FIFOs, verifies that the opened descriptor is a
+/// regular file, and reads its bytes and ordinary permission bits (`0o0777`)
+/// from that same descriptor.
+///
+/// # Errors
+///
+/// Returns an I/O error if opening, inspecting, or reading fails for a reason
+/// other than the path being absent or a symlink/directory.
+pub(crate) fn read_regular_nofollow(path: &Path) -> io::Result<RegularFile> {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let fd = match rustix::fs::open(path, flags, Mode::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) => return Ok(RegularFile::Missing),
+        Err(Errno::LOOP | Errno::ISDIR) => return Ok(RegularFile::NotRegular),
+        Err(errno) => return Err(io::Error::from_raw_os_error(errno.raw_os_error())),
+    };
+    let mut file = File::from(fd);
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(RegularFile::NotRegular);
+    }
+    let mode = metadata.permissions().mode() & 0o0777;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(RegularFile::File { bytes, mode })
 }
 
 /// Returns the bytes of the regular file at `path`, which something other than

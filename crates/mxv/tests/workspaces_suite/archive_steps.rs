@@ -306,7 +306,6 @@ fn a_checkout_that_is_a_link_or_has_no_commit_is_archived_after_its_repair() {
 
 #[test]
 fn a_workspace_directory_that_an_archive_cannot_read_is_archived_after_its_repair() {
-    use std::os::unix::fs::PermissionsExt as _;
     // The workspace's directory is a link.
     let setup = Setup::new();
     let aside = setup.moved(&setup.workspace());
@@ -318,16 +317,6 @@ fn a_workspace_directory_that_an_archive_cannot_read_is_archived_after_its_repai
     );
     fs::remove_file(setup.workspace()).unwrap();
     fs::rename(aside, setup.workspace()).unwrap();
-    setup.follow(&steps[0], ARCHIVE);
-
-    // An entry cannot be read.
-    let setup = Setup::new();
-    let locked = setup.workspace().join("locked");
-    write(&locked.join("file"), "x");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let steps = setup.refused(ARCHIVE, UNUSABLE);
-    assert!(repair(&steps[0]).contains("locked"), "{steps:?}");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     setup.follow(&steps[0], ARCHIVE);
 
     // The workspace manifest has a second name.
@@ -450,32 +439,6 @@ fn a_mirror_that_was_moved_is_put_back() {
     let steps = setup.refused(ARCHIVE, "mxv::archive::mirror_missing");
     fs::rename(aside, setup.mirrors()).unwrap();
     setup.follow(&steps[0], ARCHIVE);
-}
-
-#[test]
-fn a_record_over_the_limit_names_the_directory_with_the_most_files() {
-    for ignored in [false, true] {
-        let setup = Setup::new();
-        let many = if ignored {
-            write(&setup.checkout().join(".git/info/exclude"), "many/\n");
-            setup.checkout().join("many")
-        } else {
-            setup.workspace().join("many")
-        };
-        for index in 0..12_000 {
-            write(&many.join(format!("file-{index:05}.txt")), "x");
-        }
-        let steps = setup.refused(ARCHIVE, "mxv::archive::record_too_large");
-        assert_eq!(
-            repair(&steps[0]),
-            format!(
-                "move some of the workspace's extra or ignored files, most of which are in \"{}\", out of it",
-                if ignored { "app/many/" } else { "many/" }
-            )
-        );
-        setup.moved(&many);
-        setup.follow(&steps[0], ARCHIVE);
-    }
 }
 
 /// Leaves a merge paused in the checkout of `setup`.
@@ -700,8 +663,7 @@ fn an_archive_that_stopped_before_it_deleted_a_checkout_is_abandoned_only_by_a_p
     ] {
         for emptied in [false, true] {
             let setup = Setup::new();
-            write(&setup.checkout().join(".git/info/exclude"), ".env\n");
-            write(&setup.checkout().join(".env"), "SECRET=1\n");
+            write(&setup.checkout().join("draft.txt"), "draft\n");
             setup.commit();
             setup.stop_restore_before_its_deletion();
             setup.mark("retiring");
@@ -710,7 +672,7 @@ fn an_archive_that_stopped_before_it_deleted_a_checkout_is_abandoned_only_by_a_p
             live["state"] = json!({"retiring": {"archive": archive["id"]}});
             write(&setup.record(), &live.to_string());
             if emptied {
-                // Only the archive holds the commit and `.env` now.
+                // Only the archive holds the commit and `draft.txt` now.
                 fs::remove_dir_all(setup.checkout()).unwrap();
                 fs::create_dir(setup.checkout()).unwrap();
             }
@@ -724,12 +686,12 @@ fn an_archive_that_stopped_before_it_deleted_a_checkout_is_abandoned_only_by_a_p
             setup.looks(&steps[0]);
             for_a_person(&steps[1]);
             let check = repair(&steps[1]);
-            for part in ["every commit and file", "record", "pins", "ignored files"] {
+            for part in ["every commit and file", "record", "pins"] {
                 assert!(check.contains(part), "{check}");
             }
             if !emptied {
                 setup.follow(&steps[1], caller);
-                assert!(setup.checkout().join(".env").exists());
+                assert!(setup.checkout().join("draft.txt").exists());
             }
         }
     }
@@ -899,97 +861,6 @@ fn a_restore_whose_commit_is_gone_goes_on_once_the_mirror_is_back() {
     fs::rename(aside, setup.mirrors()).unwrap();
     setup.follow(&steps[0], RESTORE);
     assert_eq!(setup.head(), commit);
-}
-
-#[test]
-fn a_restore_whose_archived_file_changed_names_the_file_to_put_back() {
-    let code = "mxv::restore::root_file_changed";
-    for (file, copy) in [("mxv.toml", "manifest"), ("notes.txt", "root/notes.txt")] {
-        let setup = Setup::new();
-        let text = "disposable = [\"cache/\"]\n";
-        write(&setup.workspace().join(file), text);
-        setup.done(ARCHIVE);
-        let copy = setup.archive_record().with_file_name("").join(copy);
-        write(&copy, "changed\n");
-
-        let steps = setup.refused(RESTORE, code);
-
-        assert_eq!(lines(&steps), ["retry", REMOVE_ARCHIVE]);
-        assert_eq!(
-            repair(&steps[0]),
-            format!(
-                "put the archive's file \"{}\" back as it was",
-                copy.display()
-            )
-        );
-        write(&copy, text);
-        setup.follow(&steps[0], RESTORE);
-    }
-}
-
-#[test]
-fn a_restore_whose_ignored_files_are_damaged_says_first_to_put_their_tar_back() {
-    for back in [true, false] {
-        let setup = Setup::new();
-        write(&setup.checkout().join(".git/info/exclude"), ".env\n");
-        write(&setup.checkout().join(".env"), "SECRET=1\n");
-        setup.done(ARCHIVE);
-        let id = read_json(&setup.archive_record())["id"].clone();
-        let data = setup.root().join("data/mxv/archives");
-        let dir = data.join(id.as_str().unwrap());
-        let aside = setup.moved(&dir);
-
-        let steps = setup.refused(RESTORE, "mxv::restore::ignored_damaged");
-
-        assert_eq!(lines(&steps), ["retry", "mxv restore triage --force"]);
-        assert_eq!(
-            repair(&steps[0]),
-            format!(
-                "put the archive's file \"{}\" back as it was",
-                dir.join("ignored.tar").display()
-            )
-        );
-        for_a_person(&steps[1]);
-        assert!(repair(&steps[1]).contains("the workspace comes back without them"));
-        if back {
-            fs::rename(aside, &dir).unwrap();
-        }
-        setup.follow(&steps[usize::from(!back)], RESTORE);
-        assert_eq!(setup.checkout().join(".env").exists(), back);
-    }
-}
-
-#[test]
-fn a_restore_whose_new_checkout_already_holds_a_file_goes_on_once_nothing_writes_it() {
-    let setup = Setup::new();
-    write(&setup.checkout().join(".git/info/exclude"), ".env\n");
-    write(&setup.checkout().join(".env"), "SECRET=1\n");
-    setup.done(ARCHIVE);
-    // git runs this hook after each checkout that it makes.
-    let hook = setup.root().join("hooks/post-checkout");
-    write(&hook, "#!/bin/sh\necho hook > .env\n");
-    make_executable(&hook);
-    let config = setup.root().join("gitconfig");
-    let hooks = hook.parent().unwrap().display().to_string();
-    write(&config, &format!("[core]\n\thooksPath = {hooks}\n"));
-    let command = Command::new(env!("CARGO_BIN_EXE_mxv"))
-        .args(RESTORE)
-        .arg("--json");
-    let output = setup
-        .with_variables(command, PATH)
-        .env("GIT_CONFIG_GLOBAL", &config)
-        .output()
-        .unwrap();
-    let refusal: Value = serde_json::from_slice(&output.stdout).unwrap();
-
-    assert_eq!(refusal["code"], "mxv::restore::ignored_taken", "{refusal}");
-    let steps = steps(&refusal);
-    assert_eq!(lines(&steps), ["retry"]);
-    setup.follow(&steps[0], RESTORE);
-    assert_eq!(
-        fs::read_to_string(setup.checkout().join(".env")).unwrap(),
-        "SECRET=1\n"
-    );
 }
 
 #[test]

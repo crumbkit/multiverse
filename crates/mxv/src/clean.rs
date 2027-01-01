@@ -62,7 +62,7 @@ pub(crate) const DEFAULT_IDLE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(crate) const CLEAN: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
     "mxv",
     "clean",
-    1,
+    2,
     "Each archive that the run finished or deleted, and each workspace that it considered, with the disposable directories it deleted, or whether it archived the workspace, or would on a dry run, and the bytes that this freed, or why it kept the workspace, and a failure for each archive, leftover or workspace that it could not finish, delete or clean.",
 );
 

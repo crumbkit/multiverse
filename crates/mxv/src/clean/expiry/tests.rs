@@ -9,20 +9,8 @@ use crate::rows::Expires;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Returns an archive of the workspace `name` made at `time`, which keeps
-/// `ignored` files.
-fn archive(name: &str, time: u64, ignored: usize) -> Archive {
-    let entries: Vec<serde_json::Value> = (0..ignored)
-        .map(|index| {
-            serde_json::json!({
-                "path": format!("app/.env.{index}"),
-                "kind": "file",
-                "size": 1,
-                "mode": 0o600,
-                "digest": "0",
-            })
-        })
-        .collect();
+/// Returns an archive of the workspace `name` made at `time`.
+fn archive(name: &str, time: u64) -> Archive {
     serde_json::from_value(serde_json::json!({
         "version": 3,
         "id": "0123456789abcdef0123456789abcdef",
@@ -32,14 +20,13 @@ fn archive(name: &str, time: u64, ignored: usize) -> Archive {
         "kind": "clone",
         "path": format!("/mxv/{name}"),
         "checkouts": [],
-        "ignored": entries,
     }))
     .unwrap()
 }
 
-fn due(name: &str, days: u32, ignored: usize) -> Due {
+fn due(name: &str, days: u32) -> Due {
     Due {
-        archive: archive(name, 0, ignored),
+        archive: archive(name, 0),
         age: DAY * days,
         services: None,
         bytes: 0,
@@ -55,7 +42,7 @@ fn retain_defaults_to_thirty_days_and_zero_turns_expiry_off() {
 
 #[test]
 fn an_archive_from_the_future_and_one_exactly_retain_old_are_kept() {
-    let made = archive("triage", 1_000, 0);
+    let made = archive("triage", 1_000);
     let at = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
     let retain = Duration::from_secs(50);
     assert_eq!(age(&made, at(999)), None);
@@ -89,23 +76,23 @@ fn the_reasons_give_ages_in_days_so_the_age_and_retain_differ() {
 
 #[test]
 fn the_question_names_what_goes_with_each_archive_and_ends_with_their_number() {
-    let mut spike = due("spike", 34, 1);
+    let mut spike = due("spike", 34);
     spike.services = Some("/data/mxv/services/0123".into());
     assert_eq!(
         words::question(&[&spike], DAY * 30),
-        "Archived more than 30 days ago, to be deleted for good:\n\n  spike, archived 34 days ago\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 1 archive?"
+        "Archived more than 30 days ago, to be deleted for good:\n\n  spike, archived 34 days ago\n    service data, such as its local databases\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 1 archive?"
     );
-    let billing = due("billing", 41, 0);
+    let billing = due("billing", 41);
     assert_eq!(
         words::question(&[&billing, &spike], DAY * 30),
-        "Archived more than 30 days ago, to be deleted for good:\n\n  billing, archived 41 days ago\n\n  spike, archived 34 days ago\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 2 archives?"
+        "Archived more than 30 days ago, to be deleted for good:\n\n  billing, archived 41 days ago\n\n  spike, archived 34 days ago\n    service data, such as its local databases\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 2 archives?"
     );
 }
 
 #[test]
 fn the_question_writes_whole_days_out_and_other_lengths_in_the_form_of_retain() {
     let first_lines = |age, retain| {
-        let mut spike = due("spike", 0, 0);
+        let mut spike = due("spike", 0);
         spike.age = age;
         let question = words::question(&[&spike], retain);
         let lines: Vec<&str> = question.lines().collect();
@@ -128,20 +115,6 @@ fn the_question_writes_whole_days_out_and_other_lengths_in_the_form_of_retain() 
     }
 }
 
-#[test]
-fn of_many_ignored_files_the_question_names_the_first_few_and_counts_the_others() {
-    let spike = due("spike", 34, 66);
-    let lines = words::details(&[&spike], DAY * 30);
-    assert_eq!(lines.len(), 7, "{lines:?}");
-    assert_eq!(lines[5], "  ignored file \"app/.env.4\"");
-    assert_eq!(lines[6], "  and 61 more ignored files");
-    let question = words::question(&[&spike], DAY * 30);
-    let lines: Vec<&str> = question.lines().skip(3).take(6).collect();
-    assert_eq!(lines[0], "    ignored file \"app/.env.0\"");
-    assert_eq!(lines[4], "    ignored file \"app/.env.4\"");
-    assert_eq!(lines[5], "    and 61 more ignored files");
-}
-
 /// Returns one value of each [`Held`]. The `match` fails to compile when one
 /// is added, until this list holds it.
 fn every_held(count: usize) -> Vec<Held> {
@@ -154,7 +127,6 @@ fn every_held(count: usize) -> Vec<Held> {
         | Held::Branches(_)
         | Held::Tags(_)
         | Held::WorktreeReferences(_)
-        | Held::LooseFiles
         | Held::WorkspaceManifest => (),
     };
     vec![
@@ -166,7 +138,6 @@ fn every_held(count: usize) -> Vec<Held> {
         Held::Branches(count),
         Held::Tags(count),
         Held::WorktreeReferences(count),
-        Held::LooseFiles,
         Held::WorkspaceManifest,
     ]
 }
@@ -213,8 +184,12 @@ fn a_kept_archive_says_what_it_holds_in_the_approved_words() {
         "archived 52d ago, but it holds uncommitted work that exists only on this machine; do not delete it unless you no longer need that work"
     );
     assert_eq!(
-        kept(vec![Held::Commits(1), Held::Stashes(2), Held::LooseFiles]),
-        "archived 52d ago, but it holds 1 commit, 2 stashes and loose files from the workspace's folder that exist only on this machine; do not delete it unless you no longer need any of them"
+        kept(vec![
+            Held::Commits(1),
+            Held::Stashes(2),
+            Held::WorkspaceManifest
+        ]),
+        "archived 52d ago, but it holds 1 commit, 2 stashes and the workspace's own mxv.toml that exist only on this machine; do not delete it unless you no longer need any of them"
     );
     assert_eq!(
         kept(vec![Held::PushedCommits(3)]),

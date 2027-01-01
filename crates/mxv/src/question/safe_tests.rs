@@ -867,10 +867,7 @@ fn arises(failure: &ArchiveFailure, given: Given) -> bool {
         failure,
         ArchiveFailure::Changed { .. } | ArchiveFailure::WorkspaceChanged { .. }
     );
-    let kept = matches!(
-        failure,
-        ArchiveFailure::Unkeepable { .. } | ArchiveFailure::IgnoredDamaged { .. }
-    );
+    let kept = matches!(failure, ArchiveFailure::Unkeepable { .. });
     let mirror = matches!(failure, ArchiveFailure::RestoreMirrorMissing { .. });
     // A dry run asks nothing, so nothing changes after its question.
     !(changed && gave("--dry-run") || kept && gave("--force") || mirror && gave("--from-origin"))
@@ -1089,7 +1086,7 @@ fn kinds() -> Vec<UnkeptKind> {
             path: path(),
             bytes: 2,
             most: 1,
-            status: FileStatus::Ignored,
+            status: FileStatus::Untracked,
         },
         UnkeptKind::Hidden {
             at: String::new(),
@@ -1104,8 +1101,6 @@ fn kinds() -> Vec<UnkeptKind> {
             submodule: false,
         },
         UnkeptKind::Unlisted { path: path() },
-        UnkeptKind::Ignored { path: path() },
-        UnkeptKind::Root { entry: path() },
     ]);
     kinds
 }

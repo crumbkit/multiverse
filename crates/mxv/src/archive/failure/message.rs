@@ -58,7 +58,7 @@ fn fmt_unkeepable(
         )?;
     }
     formatter.write_str(
-        "\nEach archive deletes the build output that mxv knows, such as target/, and this one would keep everything else",
+        "\nEach archive deletes build output and gitignored files, and keeps git history, uncommitted work, stashes, and workspace mxv.toml",
     )
 }
 
@@ -210,21 +210,6 @@ impl fmt::Display for ArchiveFailure {
                 "the commit {commit} of {} is gone from every repository that mxv can read, so mxv cannot rebuild this checkout",
                 in_quotes(folder)
             ),
-            Self::RootFileChanged { path, .. } => write!(
-                formatter,
-                "the archive's copy of {} differs from its recorded digest",
-                in_quotes(path)
-            ),
-            Self::IgnoredDamaged { paths, .. } => write!(
-                formatter,
-                "the archive's copy of {} is missing or differs from its recorded digest",
-                crate::question::listed(paths)
-            ),
-            Self::IgnoredTaken { paths, .. } => write!(
-                formatter,
-                "the rebuilt workspace already holds {}",
-                crate::question::listed(paths)
-            ),
             Self::OriginRefused { name, refusal, .. } => {
                 fmt_origin_refused(formatter, name, *refusal)
             }
@@ -238,6 +223,16 @@ impl fmt::Display for ArchiveFailure {
             Self::RestoreMirrorMissing {
                 name, checkouts, ..
             } => fmt_mirrors_missing(formatter, name, checkouts),
+            Self::RestoreLegacyFiles { name, paths, .. } => {
+                write!(
+                    formatter,
+                    "mxv cannot restore {name} without --force, because this legacy archive holds saved files that this version of mxv no longer restores:"
+                )?;
+                for path in paths {
+                    write!(formatter, "\n- {}", seen(path))?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -270,7 +265,6 @@ pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
         } => {
             let what = match status {
                 FileStatus::Untracked => "the untracked file",
-                FileStatus::Ignored => "the ignored file",
                 FileStatus::Tracked => "the file",
                 _ => "the file",
             };
@@ -281,16 +275,12 @@ pub(super) fn item_line(item: &Unkept, items: &[Unkept]) -> String {
                 size(*most)
             )
         }
-        UnkeptKind::Root { entry } => {
-            format!("root: {entry} is an entry that mxv cannot copy, such as a socket. {remedy}")
-        }
         UnkeptKind::Paused { .. }
         | UnkeptKind::Nested { .. }
         | UnkeptKind::Unread(_)
         | UnkeptKind::Submodule { .. }
         | UnkeptKind::Hidden { .. }
         | UnkeptKind::Unlisted { .. }
-        | UnkeptKind::Ignored { .. }
         | _ => format!("{item}. {remedy}"),
     }
 }
@@ -317,9 +307,7 @@ fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
         }
         UnkeptKind::Paused { at: path, .. }
         | UnkeptKind::TooLarge { path, .. }
-        | UnkeptKind::Unlisted { path }
-        | UnkeptKind::Ignored { path }
-        | UnkeptKind::Root { entry: path } => *path = in_quotes(path),
+        | UnkeptKind::Unlisted { path } => *path = in_quotes(path),
         UnkeptKind::Unread(_) | _ => {}
     }
     kind

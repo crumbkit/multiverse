@@ -96,22 +96,12 @@ fn a_stash_is_applied_with_the_command_that_the_step_names() {
     assert_eq!(fs::read_to_string(notes).unwrap(), "mine\n");
 }
 
-/// Commits a `.gitignore` that ignores `.env`, pushes it and writes `.env`.
-fn ignore_env(setup: &Setup) {
-    write(&setup.checkout().join(".gitignore"), ".env\n");
-    git(&setup.checkout(), &["add", ".gitignore"]);
-    git(&setup.checkout(), &["commit", "--quiet", "-m", "Ignore"]);
-    git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
-    write(&setup.checkout().join(".env"), "TOKEN=1\n");
-}
-
 /// Leaves work of one kind in the workspace of `setup`.
 type Leave = fn(&Setup);
 
 /// Each kind of work that stops a removal and that an archive keeps, with the
 /// code of the refusal.
-const KEPT: [(&str, Leave); 4] = [
-    ("mxv::workspace::ignored_files", ignore_env),
+const KEPT: [(&str, Leave); 3] = [
     ("mxv::workspace::dirty", |setup| {
         write(&setup.checkout().join("notes.md"), "mine\n");
     }),
@@ -164,40 +154,6 @@ fn a_removal_that_work_stops_offers_the_archive_that_keeps_it_and_a_restore_brin
 }
 
 #[test]
-fn a_removal_names_the_declared_browser_test_output_that_the_offered_archive_deletes() {
-    let setup = Setup::new();
-    let checkout = setup.checkout();
-    write(&checkout.join(".gitignore"), "test-results/\n");
-    write(
-        &checkout.join("mxv.toml"),
-        "disposable = [\"test-results/\"]\n",
-    );
-    git(&checkout, &["add", ".gitignore", "mxv.toml"]);
-    git(&checkout, &["commit", "--quiet", "-m", "Manifest"]);
-    git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
-    write(&checkout.join("test-results/trace.zip"), "token");
-    write(&checkout.join("notes.md"), "mine\n");
-
-    let (_, refusal) = setup.run(REMOVE);
-
-    assert_eq!(refusal["code"], "mxv::workspace::dirty", "{refusal}");
-    let message = refusal["message"].as_str().unwrap();
-    let kept = "; an archive of the workspace keeps this work, and a restore brings it back, but the archive deletes the browser-test output \"app: test-results/\", which the repository's mxv.toml declares disposable";
-    assert!(message.ends_with(kept), "{message}");
-    assert!(!message.contains("all of it"), "{message}");
-    let steps = crate::driver::steps(&refusal);
-    assert_eq!(line(&steps[0]), ARCHIVE, "{refusal}");
-
-    let (exit, document) = setup.run(&["archive", "--workspace", "triage"]);
-
-    assert_eq!(exit, 0, "{document}");
-    setup.done(&["restore", "triage", "--yes"]);
-    let notes = fs::read_to_string(checkout.join("notes.md")).unwrap();
-    assert_eq!(notes, "mine\n");
-    assert!(!checkout.join("test-results").exists());
-}
-
-#[test]
 fn the_archive_step_keeps_the_work_of_every_checkout() {
     let setup = Setup::new();
     let web = setup.workspace().join("web");
@@ -225,13 +181,13 @@ fn the_archive_step_keeps_the_work_of_every_checkout() {
 #[test]
 fn a_dry_run_of_a_removal_that_work_stops_offers_the_dry_run_of_the_archive() {
     let setup = Setup::new();
-    ignore_env(&setup);
+    write(&setup.checkout().join("notes.md"), "mine\n");
     let dry = &["remove", "triage", "--dry-run"];
-    let steps = setup.refused(dry, "mxv::workspace::ignored_files");
+    let steps = setup.refused(dry, "mxv::workspace::dirty");
     assert_eq!(line(&steps[0]), format!("{ARCHIVE} --dry-run"));
     let (exit, document) = setup.take(&steps[0], dry, &[]);
     assert_eq!(exit, 0, "{document}");
-    assert!(setup.checkout().join(".env").is_file());
+    assert!(setup.checkout().join("notes.md").is_file());
 }
 
 #[test]

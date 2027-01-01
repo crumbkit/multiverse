@@ -4,9 +4,6 @@
 )]
 
 use std::os::unix::net::UnixListener;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
 
 use super::*;
 use crate::workspaces::{Allow, RemovalPlan};
@@ -445,15 +442,14 @@ fn what_an_earlier_forced_run_listed_and_the_rerun_kept_is_not_recorded_as_lost(
 fn what_a_forced_run_lost_with_a_checkout_it_retired_stays_recorded_as_lost() {
     let setup = setup();
     setup.create();
-    setup.ignore_env();
-    write(setup.checkout().join(".env"), "x".repeat(2048));
+    write(setup.checkout().join("big.bin"), "x".repeat(2048));
     let plan = setup.plan(force().with_max_file(1024));
     stop_at("retired:app");
     assert!(setup.workspaces.archive(&setup.archives, plan).is_err());
     clear_hook();
     let archive = setup.archive_with(ArchiveOptions::default().with_max_file(1024));
     assert!(
-        archive.lost.iter().any(|item| item.contains(".env")),
+        archive.lost.iter().any(|item| item.contains("big.bin")),
         "{:?}",
         archive.lost
     );
@@ -474,29 +470,6 @@ fn a_run_stopped_after_the_pins_leaves_no_second_pin_when_it_runs_again() {
         &["for-each-ref", "--format=%(refname)", "refs/mxv/archives"],
     );
     assert_eq!(pins.lines().count(), 1, "{pins}");
-}
-
-#[test]
-fn a_fifo_named_agents_md_refuses_the_archive_and_does_not_hang_it() {
-    let setup = setup();
-    setup.create();
-    let fifo = setup.root.join("triage/AGENTS.md");
-    fs::remove_file(&fifo).unwrap();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test makes a FIFO, which the standard library cannot"
-    )]
-    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
-    assert!(made.unwrap().success());
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let text = refusal_text(setup.planned(ArchiveOptions::default()));
-        sender.send(text).unwrap();
-    });
-    let text = receiver
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the archive hung on the FIFO");
-    assert!(text.contains("AGENTS.md"), "{text}");
 }
 
 #[test]
@@ -624,7 +597,7 @@ fn a_socket_or_a_named_pipe_of_a_checkout_does_not_stop_the_archive() {
     let checkout = setup.checkout();
     write(checkout.join(".git/info/exclude"), "*.sock\nrun/\n");
     fs::create_dir(checkout.join("run")).unwrap();
-    write(checkout.join("run/kept.txt"), "kept\n");
+    write(checkout.join("kept.txt"), "kept\n");
     let mut open = Vec::new();
     // The path of a socket has a short limit, so each one is bound outside.
     for (index, path) in ["dev.sock", "plain", "run/inner"].into_iter().enumerate() {
@@ -637,7 +610,7 @@ fn a_socket_or_a_named_pipe_of_a_checkout_does_not_stop_the_archive() {
     let archive = setup.archive();
     assert!(archive.lost.is_empty(), "{:?}", archive.lost);
     setup.restore();
-    let kept = fs::read_to_string(checkout.join("run/kept.txt"));
+    let kept = fs::read_to_string(checkout.join("kept.txt"));
     assert_eq!(kept.unwrap(), "kept\n");
 }
 

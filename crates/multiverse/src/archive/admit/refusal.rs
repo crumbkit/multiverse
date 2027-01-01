@@ -16,8 +16,6 @@ pub enum FileStatus {
     Tracked,
     /// Git neither tracks nor ignores the file.
     Untracked,
-    /// Git ignores the file.
-    Ignored,
 }
 
 /// What a checkout or the workspace's directory holds that an archive
@@ -88,19 +86,6 @@ pub enum UnkeptKind {
     Unlisted {
         /// The file, relative to the checkout.
         path: String,
-    },
-    /// An ignored path outside the disposable set that the archive cannot
-    /// keep: one that holds a repository, or that is neither a file, a link
-    /// nor a directory, such as a device.
-    Ignored {
-        /// The path, relative to the checkout.
-        path: String,
-    },
-    /// An entry of the workspace's directory that mxv cannot copy, such as
-    /// a socket.
-    Root {
-        /// The entry, relative to the workspace's directory.
-        entry: String,
     },
 }
 
@@ -189,8 +174,6 @@ impl fmt::Display for Unkept {
             UnkeptKind::Unlisted { path } => {
                 write!(formatter, "git does not list the file {path}")
             }
-            UnkeptKind::Ignored { path } => write!(formatter, "the ignored path {path}"),
-            UnkeptKind::Root { entry } => write!(formatter, "{entry}"),
         }
     }
 }

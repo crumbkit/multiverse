@@ -16,13 +16,13 @@ fn made_again(setup: &Setup) {
 /// again with other work, and returns both commits, the earlier first.
 fn reused(setup: &Setup) -> [String; 2] {
     let earlier = setup.commit_locally();
-    write(&setup.workspace().join("notes.md"), "earlier\n");
-    write(&setup.checkout().join("draft.md"), "earlier\n");
+    write(&setup.workspace().join("mxv.toml"), "# earlier\n");
+    write(&setup.checkout().join("draft.md"), "# earlier\n");
     setup.archive();
     made_again(setup);
     let newer = setup.commit_locally_again();
-    write(&setup.workspace().join("notes.md"), "newer\n");
-    write(&setup.checkout().join("draft.md"), "newer\n");
+    write(&setup.workspace().join("mxv.toml"), "# newer\n");
+    write(&setup.checkout().join("draft.md"), "# newer\n");
     [earlier, newer]
 }
 
@@ -54,7 +54,7 @@ fn assert_restores(setup: &Setup, name: &str, commit: &str, text: &str) {
     let workspace = setup.root().join("mxv").join(name);
     let checkout = workspace.join("app");
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]).trim(), commit);
-    for file in [workspace.join("notes.md"), checkout.join("draft.md")] {
+    for file in [workspace.join("mxv.toml"), checkout.join("draft.md")] {
         assert_eq!(fs::read_to_string(&file).unwrap(), text, "{file:?}");
     }
 }
@@ -76,8 +76,8 @@ fn archiving_a_reused_name_moves_the_older_archive_to_a_dated_name_and_both_rest
     let (exit, listed) = setup.run(&["list", "--archived"]);
     assert_eq!(exit, 0, "{listed}");
     assert_eq!(listed["total"], 2, "{listed}");
-    assert_restores(&setup, "triage", &newer, "newer\n");
-    assert_restores(&setup, &to, &earlier, "earlier\n");
+    assert_restores(&setup, "triage", &newer, "# newer\n");
+    assert_restores(&setup, &to, &earlier, "# earlier\n");
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn the_question_of_an_archive_does_not_name_the_move() {
     let setup = Setup::new();
     reused(&setup);
     let to = dated(&setup, "");
-    unasked::install_hook(&setup);
+    setup.install_hook();
     let prompted = Prompted::start(&setup, &[]);
     assert!(!prompted.question.contains(&to), "{}", prompted.question);
     assert!(!prompted.question.contains("earlier archive"));
@@ -195,7 +195,7 @@ fn an_archive_that_refuses_after_the_move_says_what_the_earlier_archive_is_calle
     let setup = Setup::new();
     let [earlier, _] = reused(&setup);
     let to = dated(&setup, "");
-    unasked::install_hook(&setup);
+    setup.install_hook();
     let prompted = Prompted::start(&setup, &[]);
     #[expect(
         clippy::disallowed_methods,
@@ -217,7 +217,7 @@ fn an_archive_that_refuses_after_the_move_says_what_the_earlier_archive_is_calle
         "{shown}"
     );
     assert!(setup.checkout().is_dir(), "{shown}");
-    assert_restores(&setup, &to, &earlier, "earlier\n");
+    assert_restores(&setup, &to, &earlier, "# earlier\n");
 }
 
 #[test]
@@ -248,5 +248,5 @@ fn the_removal_of_either_half_of_a_stopped_move_refuses_and_names_the_repair() {
     setup.archive();
     let (exit, document) = setup.run(&["remove", "--archived", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    assert_restores(&setup, &to, &earlier, "earlier\n");
+    assert_restores(&setup, &to, &earlier, "# earlier\n");
 }

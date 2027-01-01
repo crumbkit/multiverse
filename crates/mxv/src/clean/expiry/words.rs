@@ -5,17 +5,17 @@
 use std::time::Duration;
 
 use multiverse::health::Problem;
-use multiverse::{Archive, Held, Unexpired, in_quotes};
+use multiverse::{Held, Unexpired};
 
 use super::Due;
 use crate::archive::{and_list, counted};
 use crate::calls;
-use crate::question::ending::most_of;
 use crate::rows::text_of_problem;
 
 /// What goes with each archive, after `with ` or `go `, for the note and for a
 /// failure's next step.
-pub(crate) const WITH_EACH: &str = "its pins, ignored files and service data, and the secrets saved for its workspace in the login Keychain";
+pub(crate) const WITH_EACH: &str =
+    "its pins and service data, and the secrets saved for its workspace in the login Keychain";
 
 /// The line of an archive that has service data.
 const SERVICE_DATA: &str = "service data, such as its local databases";
@@ -221,7 +221,6 @@ const fn one_need(held: Held) -> (&'static str, &'static str) {
         Held::WorktreeReferences(1) => ("exists", "that reference"),
         Held::WorktreeReferences(_) => ("exist", "those references"),
         Held::WorkspaceManifest => ("exists", "that file"),
-        Held::LooseFiles => ("exist", "those files"),
     }
 }
 
@@ -239,7 +238,6 @@ fn counted_held(held: &Held) -> String {
             "reference of a single worktree",
             "references of a single worktree",
         ),
-        Held::LooseFiles => "loose files from the workspace's folder".to_owned(),
         Held::WorkspaceManifest => "the workspace's own mxv.toml".to_owned(),
     }
 }
@@ -265,7 +263,6 @@ pub(super) fn never(why: &Unexpired) -> String {
                         Held::Branches(_) => "local branches",
                         Held::Tags(_) => "local tags",
                         Held::WorktreeReferences(_) => "references of a single worktree",
-                        Held::LooseFiles => "loose files",
                         Held::WorkspaceManifest => "the workspace's own mxv.toml",
                     }
                     .to_owned()
@@ -312,33 +309,12 @@ pub(super) fn due(count: usize, retain: Duration) -> String {
     }
 }
 
-/// Returns the ignored files of `archive` that its deletion deletes.
-pub(super) fn ignored(archive: &Archive) -> Vec<String> {
-    archive
-        .ignored
-        .iter()
-        .map(|entry| entry.path.clone())
-        .collect()
-}
-
 /// Returns a line for each thing that goes with `one`: its service data when
-/// it has some, and the ignored files. Of many ignored files it names the
-/// first few and counts the others.
+/// it has some.
 fn goes_with(one: &Due) -> Vec<String> {
-    let ignored = ignored(&one.archive);
     let mut lines = Vec::new();
     if one.services.is_some() {
         lines.push(SERVICE_DATA.to_owned());
-    }
-    let shown = most_of(ignored.len());
-    lines.extend(
-        ignored
-            .iter()
-            .take(shown)
-            .map(|path| format!("ignored file {}", in_quotes(path))),
-    );
-    if ignored.len() > shown {
-        lines.push(format!("and {} more ignored files", ignored.len() - shown));
     }
     lines
 }

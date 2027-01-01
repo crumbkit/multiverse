@@ -1,8 +1,7 @@
 use multiverse::printable;
 
-use super::super::options::WithYes;
 use super::super::restore_result::{LostPinRow, PutBackRow, RestoreResult, RestoredCheckout};
-use super::super::result::{ArchiveResult, DisposableRow, IgnoredRow, KeptRow, PinRow};
+use super::super::result::{ArchiveResult, DisposableRow, KeptRow, PinRow};
 use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, leaves_out, words};
 use crate::question::results_tests::check_text;
 use crate::rows::LifecycleState;
@@ -47,11 +46,6 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
             worktree: named(),
             orphans: named(),
         }],
-        ignored: vec![IgnoredRow {
-            folder: "app".to_owned(),
-            paths: named(),
-            bytes: 1,
-        }],
         lost: named(),
         stopped: named(),
         disposable: vec![DisposableRow {
@@ -60,22 +54,11 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
             bytes: 1,
         }],
         late: named(),
-        root_files: named(),
-        volumes: named(),
         warnings: named(),
         restore: "mxv restore triage".to_owned(),
         cd: Some(NAME.to_owned()),
         would_ask: Some(true),
         earlier_archive: Some("triage-2026-12-23".to_owned()),
-        with_yes: Some(WithYes {
-            deletes: vec![DisposableRow {
-                folder: "app".to_owned(),
-                path: NAME.to_owned(),
-                bytes: 1,
-            }],
-            keeps: named(),
-            refuses: None,
-        }),
         planned: true,
         marked: false,
     };
@@ -83,7 +66,7 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
-    assert_eq!(text.lines().count(), 23, "{text}");
+    assert_eq!(text.lines().count(), 19, "{text}");
 }
 
 #[test]
@@ -101,17 +84,13 @@ fn an_archive_names_the_restore_as_a_persons_only_where_it_first_deletes_somethi
                 pins: Vec::new(),
                 local_only: Vec::new(),
                 kept: Vec::new(),
-                ignored: Vec::new(),
                 lost: Vec::new(),
                 stopped: Vec::new(),
                 disposable: Vec::new(),
                 late: Vec::new(),
-                root_files: Vec::new(),
-                volumes: Vec::new(),
                 warnings: Vec::new(),
                 restore: "mxv restore own".to_owned(),
                 cd: None,
-                with_yes: None,
                 would_ask: None,
                 earlier_archive: None,
                 planned: state == LifecycleState::Planned,
@@ -157,9 +136,7 @@ fn a_restore_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
             worktree: named(),
             kept: named(),
             submodules: named(),
-            ignored: named(),
         }],
-        lost: named(),
         lost_pins: vec![LostPinRow {
             folder: "app".to_owned(),
             what: NAME.to_owned(),
@@ -173,7 +150,7 @@ fn a_restore_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
-    assert_eq!(text.lines().count(), 12, "{text}");
+    assert_eq!(text.lines().count(), 10, "{text}");
 }
 
 #[test]
@@ -193,7 +170,6 @@ fn a_submodule_that_a_restore_leaves_uninitialised_names_its_checkout_as_one_wor
             worktree: Vec::new(),
             kept: Vec::new(),
             submodules: vec!["vendor".to_owned()],
-            ignored: Vec::new(),
         };
         let text = super::super::text::Submodules(&row).to_string();
         if UNPRINTABLE.contains(&value) {
@@ -231,7 +207,6 @@ fn a_punctuated_checkout_path_is_one_word_of_the_submodule_command_of_a_restore(
             worktree: Vec::new(),
             kept: Vec::new(),
             submodules: vec!["vendor".to_owned()],
-            ignored: Vec::new(),
         };
         check_read_back(
             &super::super::text::Submodules(&row).to_string(),

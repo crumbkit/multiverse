@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use crate::archive::root::{self, Scanned};
 use crate::archive::{Archive, ArchiveId, Archives, UnusableReason};
 use crate::backend::Backend;
 use crate::error::Error;
@@ -17,13 +16,10 @@ use crate::workspaces::{Mode, Removal, RemovalPlan, Workspaces};
 
 mod checkout;
 mod earlier;
-mod ignored_files;
-mod largest;
 mod not_restored;
 mod plan;
 mod reads;
 mod refusal;
-mod settle;
 mod submodules;
 
 pub use earlier::EarlierArchive;
@@ -35,7 +31,6 @@ pub(super) use plan::record_start;
 pub use plan::{ArchiveOptions, ArchivePlan, ArchivePlanned, Uncommitted};
 use reads::{Read, Reading};
 pub use refusal::{ArchiveRefusal, FileStatus, Unkeepable, Unkept, UnkeptKind};
-pub use settle::{DeclaredPaths, TestOutput};
 pub(super) use submodules::submodule_items;
 
 /// What the records say about an archive of one name.
@@ -148,14 +143,11 @@ impl<B: Backend> Workspaces<B> {
         }
         let mut warnings = Vec::new();
         let mut not_restored = BTreeMap::new();
-        let mut removal = match self.classify(name)? {
+        let removal = match self.classify(name)? {
             Ok(removal) => removal,
             Err(refused) => return Ok(refused),
         };
-        // A refusal offers an archive with `--force`, which deletes each of
-        // these whatever this archive does with them.
         let declared = removal.manifest.clone();
-        settle::settle(&mut removal, options);
         // The archive record's id comes first, because the pins that an
         // earlier run made carry it, and then the id that the workspace's
         // state names, which a run that stopped before it wrote the record
@@ -178,7 +170,14 @@ impl<B: Backend> Workspaces<B> {
         // The removal plans the disposable directories again once the checkouts
         // are gone and finds none, so the result takes what this plan measures.
         let (disposable, read) = both(
-            || self.measured(&workspace, &removal),
+            || {
+                let mut disposable = self.disk_usage(&workspace)?.disposable;
+                disposable.retain(|found| {
+                    let item = format!("{}: {}", found.checkout, found.path);
+                    removal.disposable.contains(&item)
+                });
+                Ok(disposable)
+            },
             || {
                 each(&removal.checkouts, |_, planned| {
                     match self.read_for_plan(&reading, planned) {
@@ -196,12 +195,10 @@ impl<B: Backend> Workspaces<B> {
         };
         let mut unkeepable = Unkeepable::default();
         let mut uncommitted = Vec::new();
-        let mut ignored = Vec::new();
         let mut checkouts = Vec::new();
         for Read { archived, standing } in read {
             if let Some(standing) = standing {
                 uncommitted.push(standing.uncommitted);
-                ignored.extend(standing.ignored);
                 unkeepable.items.extend(standing.unkeepable.items);
                 if let Some(lacks) = standing.not_restored {
                     warnings.extend(lacks.warnings(&archived.folder));
@@ -210,19 +207,8 @@ impl<B: Backend> Workspaces<B> {
             }
             checkouts.push(archived);
         }
-        let generated = self.written_agents(&workspace)?;
-        let scanned = root::scan(&workspace, &generated)?;
-        if let Some(refused) = refuse_root(&workspace, &scanned) {
+        if let Some(refused) = refuse_manifest(&workspace)? {
             return Ok(refused);
-        }
-        for special in &scanned.special {
-            unkeepable.push(
-                "root",
-                &workspace.path,
-                UnkeptKind::Root {
-                    entry: special.name.clone(),
-                },
-            );
         }
         if !options.force && !unkeepable.is_empty() {
             unkeepable.manifest = declared;
@@ -246,20 +232,17 @@ impl<B: Backend> Workspaces<B> {
             checkouts,
             lost,
             uncommitted,
-            ignored,
             disposable,
-            root: scanned.paths(),
             warnings,
             not_restored,
             start,
         };
-        let largest = largest::largest(&plan, &scanned);
-        let bytes = plan.predicted_bytes(name, scanned)?;
+        let bytes = plan.predicted_bytes(name)?;
         if bytes > MOST_RECORD_BYTES {
             return Ok(ArchivePlanned::Refused(ArchiveRefusal::RecordTooLarge {
                 bytes,
                 most: MOST_RECORD_BYTES,
-                largest,
+                largest: None,
             }));
         }
         Ok(ArchivePlanned::Ready(Box::new(plan)))
@@ -352,19 +335,34 @@ impl<B: Backend> Workspaces<B> {
     }
 }
 
-/// Returns the refusal of a directory of `workspace` that an archive could
-/// not finish on: an entry that `scanned` could not read or empty, or a
-/// workspace manifest that has another hard link. A restored manifest would
-/// be a file of its own, which mxv trusts as the person's.
-fn refuse_root(workspace: &Workspace, scanned: &Scanned) -> Option<ArchivePlanned> {
-    if !scanned.blocked.is_empty() {
-        return Some(unusable(
-            "root",
-            UnusableReason::Blocked(scanned.blocked.clone()),
-        ));
-    }
+/// Returns the refusal when a workspace manifest has another hard link, or an
+/// error when it exists as a regular file that mxv cannot read. A restored
+/// manifest would be a file of its own, which mxv trusts as the person's.
+fn refuse_manifest(workspace: &Workspace) -> Result<Option<ArchivePlanned>, Error> {
     let manifest = workspace.manifest_file();
-    let hard_linked = fs::symlink_metadata(&manifest)
-        .is_ok_and(|metadata| metadata.is_file() && crate::disk::links(&metadata) > 1);
-    hard_linked.then(|| unusable("root", UnusableReason::ManifestLinked(manifest.clone())))
+    if manifest == workspace.path {
+        return Ok(None);
+    }
+    let metadata = match fs::symlink_metadata(&manifest) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(Error::StateUnreadable {
+                path: manifest,
+                source,
+            });
+        }
+    };
+    if crate::disk::links(&metadata) > 1 {
+        return Ok(Some(unusable(
+            "root",
+            UnusableReason::ManifestLinked(manifest),
+        )));
+    }
+    crate::store::open(&manifest).map_err(|source| Error::StateUnreadable {
+        path: manifest,
+        source,
+    })?;
+    Ok(None)
 }

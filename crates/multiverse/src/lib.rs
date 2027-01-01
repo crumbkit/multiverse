@@ -66,12 +66,11 @@ pub use crate::address::{Address, ChosenBy};
 pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveId, ArchiveOptions, ArchiveOutcome,
     ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState, ArchivedCheckout,
-    ArchivedOrigin, ArchivedRemoval, Archives, DeclaredPaths, EarlierArchive, FileStatus, Held,
-    IgnoredEntry, IgnoredKind, IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash, KeptWip, LostPin,
-    MirrorLoss, OLDER_ARCHIVE_VERSION, OtherFiles, PortChange, PutBack, RestoreMark,
-    RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored,
-    RootEntry, RootKind, StoppedBranch, StoppedRestore, TestOutput, Uncommitted, Unkeepable,
-    Unkept, UnkeptKind, Unrestored, UnusableReason, WIP_MESSAGE, path_is_free,
+    ArchivedOrigin, ArchivedRemoval, Archives, EarlierArchive, FileStatus, Held, KEPT_NAMESPACE,
+    Kept, KeptStash, KeptWip, LostPin, MirrorLoss, OLDER_ARCHIVE_VERSION, OtherFiles, PortChange,
+    PutBack, RestoreMark, RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned,
+    RestoreRefusal, Restored, StoppedBranch, StoppedRestore, Uncommitted, Unkeepable, Unkept,
+    UnkeptKind, Unrestored, UnusableReason, WIP_MESSAGE, path_is_free,
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits,
@@ -86,7 +85,6 @@ pub use crate::disk::service_data::{ServiceData, ServiceSecret};
 pub use crate::disk::{Cleaned, DiskUsage, DisposablePath, FailedPath, KeptPath};
 pub use crate::disposable::{
     BadGlob, CLONE_NEVER, DEFAULT_CLONE_ON_NEW, DisposableSet, DisposableSource, PathGlob,
-    TEST_OUTPUT,
 };
 pub use crate::error::{Error, SshRefusal};
 pub use crate::file_schema::file_schema;

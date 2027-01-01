@@ -1,12 +1,9 @@
 //! What an archive kept, deleted and left out, as `mxv archive` prints it.
 
-use multiverse::{
-    Archive, ArchivePlan, ArchivedCheckout, DisposablePath, IgnoredKind, Uncommitted,
-};
+use multiverse::{Archive, ArchivePlan, ArchivedCheckout, DisposablePath, Uncommitted};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::options::WithYes;
 use crate::calls;
 use crate::rows::LifecycleState;
 
@@ -85,63 +82,6 @@ impl KeptRow {
     }
 }
 
-/// The ignored files and links of one checkout that an archive keeps in
-/// its private tar.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct IgnoredRow {
-    /// The checkout's folder.
-    pub(super) folder: String,
-    /// Each file or link, relative to the workspace's directory, such as
-    /// `app/.env`.
-    pub(super) paths: Vec<String>,
-    /// The bytes of the files, which leaves out the links.
-    pub(super) bytes: u64,
-}
-
-impl IgnoredRow {
-    /// Returns one row for each folder of `entries`, each a folder, a path
-    /// relative to the workspace's directory and a number of bytes, in the
-    /// order that the folders first appear.
-    fn grouped(entries: impl IntoIterator<Item = (String, String, u64)>) -> Vec<Self> {
-        let mut rows: Vec<Self> = Vec::new();
-        for (folder, path, bytes) in entries {
-            match rows.iter_mut().find(|row| row.folder == folder) {
-                Some(row) => {
-                    row.paths.push(path);
-                    row.bytes += bytes;
-                }
-                None => rows.push(Self {
-                    folder,
-                    paths: vec![path],
-                    bytes,
-                }),
-            }
-        }
-        rows
-    }
-
-    /// Returns the rows of what `plan` would keep.
-    pub(super) fn planned(plan: &ArchivePlan) -> Vec<Self> {
-        Self::grouped(
-            plan.ignored
-                .iter()
-                .map(|source| (source.folder.clone(), source.archived(), source.bytes)),
-        )
-    }
-
-    /// Returns the rows of what `archive` keeps.
-    fn kept(archive: &Archive) -> Vec<Self> {
-        Self::grouped(archive.ignored.iter().map(|entry| {
-            let bytes = if matches!(entry.kind, IgnoredKind::File) {
-                entry.size
-            } else {
-                0
-            };
-            (entry.folder().to_owned(), entry.path.clone(), bytes)
-        }))
-    }
-}
-
 /// One disposable directory that an archive deletes, because a build makes
 /// it again.
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -194,10 +134,6 @@ pub(crate) struct ArchiveResult {
     /// What the archive kept of each checkout besides its commit, or would
     /// keep, for each checkout that keeps something.
     pub(super) kept: Vec<KeptRow>,
-    /// The ignored files and links that the archive kept in a private tar,
-    /// or would keep, for each checkout that has some. Restore writes them
-    /// back.
-    pub(super) ignored: Vec<IgnoredRow>,
     /// What `--force` lost, or would lose.
     pub(super) lost: Vec<String>,
     /// The workspace's units that the run stopped, or would stop.
@@ -210,11 +146,6 @@ pub(crate) struct ArchiveResult {
     /// front, such as `app: target/late.o`. The run deleted it with the
     /// directory.
     pub(super) late: Vec<String>,
-    /// The extra entries of the workspace's directory that the archive
-    /// holds.
-    pub(super) root_files: Vec<String>,
-    /// Always empty; retained for schema compatibility.
-    pub(super) volumes: Vec<String>,
     /// What the run could not read or finish, one sentence for each.
     pub(super) warnings: Vec<String>,
     /// The command that brings the workspace back.
@@ -222,9 +153,6 @@ pub(crate) struct ArchiveResult {
     /// The directory to change to, when the current directory was inside
     /// the workspace, or null.
     pub(super) cd: Option<String>,
-    /// What an archive with `--yes` would do otherwise, on a dry run without
-    /// it, or null when nothing differs.
-    pub(super) with_yes: Option<WithYes>,
     /// Whether the same command without `--dry-run` asks a question before
     /// it archives the workspace, which needs `--yes` where no person can
     /// answer, or null when the run is no dry run.
@@ -315,21 +243,13 @@ pub(super) fn result_of(
         pins: pin_rows(&archive.checkouts),
         local_only: local_only(&archive.checkouts),
         kept: kept_rows(&archive.checkouts, uncommitted),
-        ignored: IgnoredRow::kept(archive),
         lost: archive.lost.clone(),
         stopped: done.stopped,
         disposable: done.disposable,
         late: done.late,
-        root_files: archive
-            .root
-            .iter()
-            .map(|entry| entry.path.clone())
-            .collect(),
-        volumes: Vec::new(),
         warnings: done.warnings,
         restore: calls::line(&calls::restore(archive.name.as_str())),
         cd: done.cd,
-        with_yes: None,
         would_ask: planned.then_some(false),
         earlier_archive: done.earlier,
         planned,
@@ -361,17 +281,13 @@ pub(super) fn dry_result(
         pins: pin_rows(&plan.checkouts),
         local_only: local_only(&plan.checkouts),
         kept: kept_rows(&plan.checkouts, &plan.uncommitted),
-        ignored: IgnoredRow::planned(plan),
         lost: plan.lost.clone(),
         stopped: running,
         disposable: DisposableRow::of(&plan.disposable),
         late: Vec::new(),
-        root_files: plan.root.clone(),
-        volumes: Vec::new(),
         warnings: plan.warnings.clone(),
         restore: calls::line(&calls::restore(workspace.name.as_str())),
         cd,
-        with_yes: None,
         would_ask: Some(false),
         earlier_archive: (plan.earlier.as_ref()).map(|earlier| earlier.to.to_string()),
         planned: true,

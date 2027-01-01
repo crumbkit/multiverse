@@ -301,7 +301,7 @@ fn removal_refusals(_repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<S
                     ..Unpushed::default()
                 }),
                 flags,
-                archives: None,
+                archives: false,
             },
             vec![words(&["git", "-C", path, "push", "origin", "HEAD"])],
         ),
@@ -311,7 +311,7 @@ fn removal_refusals(_repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<S
                 path: at,
                 stashes: 1,
                 flags,
-                archives: None,
+                archives: false,
             },
             vec![words(&["git", "-C", path, "stash", "pop", "--index"])],
         ),

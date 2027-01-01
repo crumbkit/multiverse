@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::archive::{Archive, RestoreMark, RootKind};
+use crate::archive::{Archive, RestoreMark};
 use crate::error::Error;
 use crate::marker::MARKER_FILE;
 use crate::store;
@@ -58,28 +58,22 @@ impl fmt::Display for OtherFiles {
 /// Refuses with [`Error::StoppedRestoreHoldsOtherFiles`] when the mark of
 /// `archive` says that its stopped restore made the workspace's directory,
 /// and a symbolic link is at its path now or the directory holds an entry
-/// that the mark does not account for. A directory that the restore made
-/// holds only what the run wrote, so a link or any other entry is the
-/// person's, and deleting the directory would lose it or what it points to.
-///
-/// # Errors
-///
-/// Returns the refusal, [`Error::Inaccessible`] when mxv cannot tell what is
-/// at the path, and [`Error::StateUnreadable`] when a directory cannot be
-/// read.
-pub(in crate::archive::restore) fn refuse_other_files(archive: &Archive) -> Result<(), Error> {
+/// that the mark does not account for, returning the exact accounted
+/// temporary files observed during the scan so cleanup deletes only those
+/// entries rather than re-scanning.
+pub(super) fn refuse_other_files_and_temps(archive: &Archive) -> Result<Vec<PathBuf>, Error> {
     let Some(RestoreMark(made)) = &archive.restoring else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if !made.directory {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let found = if Entry::at(&archive.path)? == Entry::Link {
         OtherFiles::Link
     } else {
-        let paths = other_files(archive, made)?;
+        let (paths, temps) = other_files_and_temps(archive, made)?;
         if paths.is_empty() {
-            return Ok(());
+            return Ok(temps);
         }
         OtherFiles::Entries(paths)
     };
@@ -90,6 +84,22 @@ pub(in crate::archive::restore) fn refuse_other_files(archive: &Archive) -> Resu
     })
 }
 
+/// Refuses with [`Error::StoppedRestoreHoldsOtherFiles`] when the mark of
+/// `archive` says that its stopped restore made the workspace's directory,
+/// and a symbolic link is at its path now or the directory holds an entry
+/// that the mark does not account for. A directory that the restore made
+/// holds only what the run wrote, so a link or any other entry is the
+/// person's, and deleting the directory would lose it or what it points to.
+///
+/// # Errors
+///
+/// Returns the refusal, [`Error::Inaccessible`] when mxv cannot tell what is
+/// at the path, and [`Error::StateUnreadable`] when a directory cannot be
+/// read.
+pub(in crate::archive::restore) fn refuse_other_files(archive: &Archive) -> Result<(), Error> {
+    refuse_other_files_and_temps(archive).map(|_| ())
+}
+
 /// What the mark of a stopped restore accounts for in the workspace's
 /// directory.
 struct Accounted {
@@ -97,28 +107,56 @@ struct Accounted {
     /// stopped partway moved it aside to. Everything inside belongs to the
     /// run.
     whole: Vec<PathBuf>,
-    /// Each file or link that the run wrote at the root: `AGENTS.md`, the
-    /// manifest, the marker and the archive's root files.
+    /// Each file that the run wrote at the root: `AGENTS.md`, the manifest,
+    /// and the marker.
     files: Vec<PathBuf>,
-    /// Each directory among the archive's root entries, whose own entries
-    /// are checked against the archive's list.
-    dirs: Vec<PathBuf>,
 }
 
 /// Returns each entry of the directory of `archive` that `made` does not
-/// account for, relative to the directory and sorted. The mark accounts
-/// for each checkout that the run started, `AGENTS.md`, the archive's root
-/// entries and the manifest once the run marked them as written, the
-/// marker once it did, and the temporary file `.<name>.<pid>.<n>.tmp` or
-/// `.<name>.<pid>.tmp` that a write of one of those files leaves when it
-/// stops.
-fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error> {
+/// account for, relative to the directory and sorted, together with the exact
+/// accounted temporary files observed during the scan. The mark accounts
+/// for each checkout that the run started, `AGENTS.md` and the manifest
+/// once the run marked them as written, the marker once it did, and the
+/// temporary file `.<name>.<pid>.<n>.tmp` or `.<name>.<pid>.tmp` that a
+/// write of one of those files leaves when it stops.
+fn other_files_and_temps(
+    archive: &Archive,
+    made: &MadeSoFar,
+) -> Result<(Vec<String>, Vec<PathBuf>), Error> {
+    let accounted = accounted_entries(archive, made);
+    let mut found = Vec::new();
+    let mut temps = Vec::new();
+    find_other_files(&archive.path, "", &accounted, &mut found, &mut temps)?;
+    found.sort();
+    Ok((found, temps))
+}
+
+/// Removes only the exact temporary file paths captured by
+/// [`refuse_other_files_and_temps`] before `unmake`, without re-scanning the
+/// directory.
+pub(super) fn remove_temps(temps: &[PathBuf]) -> Result<(), Error> {
+    for path in temps {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(Error::Unwritable {
+                    path: path.clone(),
+                    source,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Returns the accounted checkouts and root files for `archive` and `made`.
+fn accounted_entries(archive: &Archive, made: &MadeSoFar) -> Accounted {
     let workspace = archive.workspace();
     let started = made.clones;
     let mut accounted = Accounted {
         whole: Vec::new(),
         files: Vec::new(),
-        dirs: Vec::new(),
     };
     for checkout in workspace.checkouts.iter().take(started) {
         accounted.whole.push(checkout.path.clone());
@@ -126,17 +164,8 @@ fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error
             .whole
             .extend(beside(&checkout.path, crate::workspaces::ASIDE_SUFFIX));
     }
-    // The run marks `AGENTS.md`, the manifest and the root files as written
-    // in one step, before it writes any of them.
     if made.agents {
         accounted.files.push(workspace.agents_file());
-        for entry in &archive.root {
-            let path = archive.path.join(&entry.path);
-            match entry.kind {
-                RootKind::Directory { .. } => accounted.dirs.push(path),
-                RootKind::File { .. } | RootKind::Link { .. } => accounted.files.push(path),
-            }
-        }
     }
     if made.manifest {
         accounted.files.push(workspace.manifest_file());
@@ -144,20 +173,17 @@ fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error
     if made.marker {
         accounted.files.push(archive.path.join(MARKER_FILE));
     }
-    let mut found = Vec::new();
-    find_other_files(&archive.path, "", &accounted, &mut found)?;
-    found.sort();
-    Ok(found)
+    accounted
 }
 
 /// Adds each entry of `dir` that `accounted` does not account for to
-/// `found`, as `prefix` followed by its name, and looks inside each
-/// directory of the archive's root entries.
+/// `found`, as `prefix` followed by its name.
 fn find_other_files(
     dir: &Path,
     prefix: &str,
     accounted: &Accounted,
     found: &mut Vec<String>,
+    temps: &mut Vec<PathBuf>,
 ) -> Result<(), Error> {
     let unreadable = |source| Error::StateUnreadable {
         path: dir.to_path_buf(),
@@ -174,9 +200,8 @@ fn find_other_files(
         if accounted.files.contains(&path) {
             continue;
         }
-        // A checkout and a root directory entry are directories that the
-        // run made. Anything else at their path, such as a regular file or
-        // a link, is the person's.
+        // A checkout is a directory that the run made. Anything else at its
+        // path, such as a regular file or a link, is the person's.
         let directory = || std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
         if accounted.whole.contains(&path) {
             if !directory() {
@@ -184,17 +209,11 @@ fn find_other_files(
             }
             continue;
         }
-        if accounted.dirs.contains(&path) {
-            if directory() {
-                find_other_files(&path, &shown, accounted, found)?;
-            } else {
-                found.push(shown);
-            }
-            continue;
-        }
         let half_written =
             store::temp_of(&name).any(|target| accounted.files.contains(&dir.join(target)));
-        if !half_written {
+        if half_written {
+            temps.push(path);
+        } else {
             found.push(shown);
         }
     }

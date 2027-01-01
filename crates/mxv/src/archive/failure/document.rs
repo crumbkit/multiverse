@@ -10,8 +10,8 @@ use super::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, ArchiveFailure,
-    RESTORE_COMMIT_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING,
-    RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED, steps,
+    RESTORE_COMMIT_MISSING, RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
+    RESTORE_NOT_FOUND, RESTORE_UNFINISHED, steps,
 };
 use crate::failures::{REPOSITORY_NOT_FOUND, shown};
 
@@ -36,9 +36,7 @@ impl ArchiveFailure {
         RESTORE_UNFINISHED,
         RESTORE_NAME_TAKEN,
         RESTORE_COMMIT_MISSING,
-        RESTORE_ROOT_FILE_CHANGED,
-        RESTORE_IGNORED_DAMAGED,
-        RESTORE_IGNORED_TAKEN,
+        RESTORE_LEGACY_FILES,
         ARCHIVE_ORIGIN_REFUSED,
     ];
 }
@@ -66,10 +64,8 @@ impl Failure for ArchiveFailure {
             Self::RestoreUnfinished { .. } => RESTORE_UNFINISHED,
             Self::RestoreNameTaken { .. } => RESTORE_NAME_TAKEN,
             Self::CommitMissing { .. } => RESTORE_COMMIT_MISSING,
-            Self::RootFileChanged { .. } => RESTORE_ROOT_FILE_CHANGED,
-            Self::IgnoredDamaged { .. } => RESTORE_IGNORED_DAMAGED,
-            Self::IgnoredTaken { .. } => RESTORE_IGNORED_TAKEN,
             Self::OriginRefused { .. } => ARCHIVE_ORIGIN_REFUSED,
+            Self::RestoreLegacyFiles { .. } => RESTORE_LEGACY_FILES,
             Self::RepositoryGone { .. } => REPOSITORY_NOT_FOUND,
         }
     }
@@ -135,17 +131,6 @@ impl Failure for ArchiveFailure {
             Self::RenameUnfinished { name: of, other } => {
                 vec![name(of), Field::new("other", other)]
             }
-            Self::IgnoredDamaged {
-                name: of, paths, ..
-            }
-            | Self::IgnoredTaken {
-                name: of, paths, ..
-            } => {
-                vec![
-                    name(of),
-                    Field::new("paths", FieldValue::list(paths.iter())),
-                ]
-            }
             Self::RecordTooLarge {
                 name: of,
                 bytes,
@@ -161,8 +146,7 @@ impl Failure for ArchiveFailure {
                 fields.extend(largest.iter().map(|largest| Field::new("largest", largest)));
                 fields
             }
-            Self::RestoreNameTaken { name: of, path, .. }
-            | Self::RootFileChanged { name: of, path, .. } => {
+            Self::RestoreNameTaken { name: of, path, .. } => {
                 vec![name(of), Field::new("path", path)]
             }
             Self::CommitMissing {
@@ -178,6 +162,15 @@ impl Failure for ArchiveFailure {
             Self::OriginRefused {
                 name: of, folder, ..
             } => vec![name(of), Field::new("folder", folder)],
+            Self::RestoreLegacyFiles {
+                name: of, paths, ..
+            } => vec![
+                name(of),
+                Field::new(
+                    "paths",
+                    FieldValue::list(paths.iter().map(|path| shown(path))),
+                ),
+            ],
             Self::RepositoryGone { path, .. } => vec![Field::new("path", shown(path))],
         }
     }

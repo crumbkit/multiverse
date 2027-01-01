@@ -1,6 +1,6 @@
 //! What a restore put back, as `mxv restore` prints it.
 
-use multiverse::{Archive, ArchivedCheckout, IgnoredEntry, KEPT_NAMESPACE, PutBack};
+use multiverse::{Archive, ArchivedCheckout, KEPT_NAMESPACE, PutBack};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -71,10 +71,6 @@ pub(crate) struct PutBackRow {
     /// Each submodule that comes back uninitialised, which a dry run does
     /// not list.
     pub(super) submodules: Vec<String>,
-    /// Each ignored file or link that the restore wrote back from the
-    /// archive's private tar, relative to the workspace's directory, such
-    /// as `app/.env`.
-    pub(super) ignored: Vec<String>,
 }
 
 impl PutBackRow {
@@ -94,13 +90,11 @@ impl PutBackRow {
             worktree: put_back.worktree,
             kept: put_back.kept,
             submodules: put_back.submodules,
-            ignored: put_back.ignored,
         }
     }
 
-    /// Returns the row of what a restore of `checkout` would put back,
-    /// with the entries of `ignored` that belong to it.
-    pub(super) fn planned(checkout: &ArchivedCheckout, ignored: &[IgnoredEntry]) -> Self {
+    /// Returns the row of what a restore of `checkout` would put back.
+    pub(super) fn planned(checkout: &ArchivedCheckout) -> Self {
         let kept = &checkout.kept;
         Self {
             folder: checkout.folder.clone(),
@@ -119,11 +113,6 @@ impl PutBackRow {
                 .map(|commit| format!("{KEPT_NAMESPACE}{commit}"))
                 .collect(),
             submodules: Vec::new(),
-            ignored: ignored
-                .iter()
-                .filter(|entry| entry.folder() == checkout.folder)
-                .map(|entry| entry.path.clone())
-                .collect(),
         }
     }
 
@@ -136,7 +125,6 @@ impl PutBackRow {
             && self.worktree.is_empty()
             && self.kept.is_empty()
             && self.submodules.is_empty()
-            && self.ignored.is_empty()
     }
 }
 
@@ -168,11 +156,6 @@ pub(crate) struct RestoreResult {
     /// What the restore put back into each checkout besides its commit, or
     /// would put back, for each checkout that has something.
     pub(super) put_back: Vec<PutBackRow>,
-    /// Each ignored file or link that `--force` left out, because the
-    /// archive's copy of it is missing or differs from its digest, relative
-    /// to the workspace's directory. A dry run does not read the copies, so
-    /// it lists none.
-    pub(super) lost: Vec<String>,
     /// Each pin of a lost mirror that origin did not hold, so the restore
     /// could not put it back.
     pub(super) lost_pins: Vec<LostPinRow>,

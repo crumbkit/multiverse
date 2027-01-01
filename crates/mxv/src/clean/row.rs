@@ -101,10 +101,6 @@ pub(crate) struct CleanRow {
     /// is 0 on a dry run, because mxv reads no Keychain before it deletes.
     #[row(long)]
     pub(super) secrets: usize,
-    /// The ignored files, such as `app/.env`, that the run deleted with an
-    /// expired archive, or would delete.
-    #[row(long)]
-    pub(super) ignored: Vec<String>,
 }
 
 impl CleanRow {
@@ -125,7 +121,6 @@ impl CleanRow {
             volumes: Vec::new(),
             services: None,
             secrets: 0,
-            ignored: Vec::new(),
         }
     }
 }

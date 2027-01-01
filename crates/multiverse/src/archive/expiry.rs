@@ -36,9 +36,6 @@ pub enum Held {
     /// This many references of a worktree that name what `origin` does not
     /// hold.
     WorktreeReferences(usize),
-    /// Extra entries of the workspace's directory, such as notes that lay
-    /// beside the checkouts.
-    LooseFiles,
     /// A manifest of the workspace itself, which a person may have edited.
     WorkspaceManifest,
 }
@@ -89,11 +86,8 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         containers_ran: _,
         // What `--force` lost is in no archive.
         lost: _,
-        // The ignored files go with the archive, and its question names them.
-        ignored: _,
         manifest_mode: _,
         checkouts,
-        root,
         manifest,
         restoring,
     } = archive;
@@ -119,7 +113,6 @@ pub(crate) fn held<B: KnowsOrigin>(backend: &B, archive: &Archive) -> Result<Vec
         (branches > 0, Held::Branches(branches)),
         (tags > 0, Held::Tags(tags)),
         (worktree > 0, Held::WorktreeReferences(worktree)),
-        (!root.is_empty(), Held::LooseFiles),
         (manifest.is_some(), Held::WorkspaceManifest),
     ]
     .into_iter()

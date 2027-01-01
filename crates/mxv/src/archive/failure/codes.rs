@@ -45,14 +45,10 @@ pub const RESTORE_NAME_TAKEN: Code = Code::from_spelling("mxv::restore::name_tak
 pub const RESTORE_COMMIT_MISSING: Code = Code::from_spelling("mxv::restore::commit_missing");
 /// The code of a restore of an archive that has not finished.
 pub const RESTORE_UNFINISHED: Code = Code::from_spelling("mxv::restore::unfinished");
-/// The code of a file of an archive that differs from its digest.
-pub const RESTORE_ROOT_FILE_CHANGED: Code = Code::from_spelling("mxv::restore::root_file_changed");
-/// The code of an ignored file whose copy in the archive is missing or
-/// differs from its digest.
-pub const RESTORE_IGNORED_DAMAGED: Code = Code::from_spelling("mxv::restore::ignored_damaged");
 /// The code of a restore of a clone whose mirror is gone, which only
 /// `--from-origin` rebuilds.
 pub const RESTORE_MIRROR_MISSING: Code = Code::from_spelling("mxv::restore::mirror_missing");
-/// The code of an ignored file whose path the rebuilt workspace already
-/// holds.
-pub const RESTORE_IGNORED_TAKEN: Code = Code::from_spelling("mxv::restore::ignored_taken");
+/// The code of a restore of a legacy archive that still holds saved `root/`
+/// or `$XDG_DATA_HOME/mxv/archives/<id>` files on disk that this version of
+/// mxv no longer restores.
+pub const RESTORE_LEGACY_FILES: Code = Code::from_spelling("mxv::restore::legacy_files");

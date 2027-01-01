@@ -4,10 +4,10 @@
 use std::path::Path;
 
 use crate::address::{Address, ChosenBy};
-use crate::archive::ignored::{self, IgnoredRefusal};
+use crate::archive::record::manifest;
 use crate::archive::{
     Archive, ArchivedCheckout, Archives, Kept, KeptRef, PortChange, PutBack, RECORD_FILE,
-    RestoreRefusal, root,
+    RestoreRefusal,
 };
 use crate::backend::{Backend, WipCommits};
 use crate::error::Error;
@@ -18,26 +18,18 @@ use crate::store::Created;
 use crate::workspaces::{CloneStart, MadeSoFar, Workspaces};
 
 impl<B: Backend> Workspaces<B> {
-    /// Makes the workspace's directory and checkouts, writes the ignored
-    /// files back, puts back what the archive kept of each checkout into
-    /// `put_back`, writes the root files and the workspace's record, and
-    /// returns the ports that changed. It returns the refusal when an
-    /// ignored entry is damaged, and `force` is not set, or its path is
-    /// taken, and [`RestoreRefusal::NameTaken`] when another record took the
-    /// name first. A forced restore adds each damaged entry to `lost`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the rebuild fills the three lists that the outcome reports"
-    )]
+    /// Makes the workspace's directory and checkouts, puts back what the
+    /// archive kept of each checkout into `put_back`, writes `AGENTS.md`, the
+    /// saved workspace `mxv.toml`, and the workspace's record, and returns the
+    /// ports that changed. It returns [`RestoreRefusal::NameTaken`] when
+    /// another record took the name first.
     pub(super) fn rebuild(
         &self,
         archives: &Archives,
         archive: &Archive,
-        force: bool,
         workspace: &mut Workspace,
         made: &mut MadeSoFar,
         put_back: &mut Vec<PutBack>,
-        lost: &mut Vec<String>,
         runs: &Runs,
     ) -> Result<Result<Vec<PortChange>, RestoreRefusal>, Error> {
         let unwritable = |path: &Path| {
@@ -72,39 +64,9 @@ impl<B: Backend> Workspaces<B> {
             }
         }
         (self.checkpoint)("apply")?;
-        // The ignored files come after the checkouts and the uncommitted
-        // work, so a path that the rebuilt checkout holds is found and
-        // refused rather than written over.
-        let mut written = Vec::new();
-        if !archive.ignored.is_empty() {
-            let data = archives.data_of(&archive.id);
-            let checkouts: Vec<(&str, &Path)> = workspace
-                .checkouts
-                .iter()
-                .map(|checkout| (checkout.name.as_str(), checkout.path.as_path()))
-                .collect();
-            match ignored::restore(&data, &archive.ignored, &checkouts, force)? {
-                Ok(restored) => {
-                    written = restored.written;
-                    lost.extend(restored.lost);
-                }
-                Err(IgnoredRefusal::Damaged(paths)) => {
-                    return Ok(Err(RestoreRefusal::IgnoredDamaged { paths }));
-                }
-                Err(IgnoredRefusal::Taken(paths)) => {
-                    return Ok(Err(RestoreRefusal::IgnoredTaken { paths }));
-                }
-            }
-        }
-        (self.checkpoint)("ignored")?;
         for (checkout, archived) in workspace.checkouts.iter().zip(&archive.checkouts) {
             let record = archives.dir_of(&archive.name).join(RECORD_FILE);
-            let mut kept = self.put_back_kept(&record, checkout, &archived.kept)?;
-            kept.ignored = written
-                .iter()
-                .filter(|path| folder_of(path) == checkout.name)
-                .cloned()
-                .collect();
+            let kept = self.put_back_kept(&record, checkout, &archived.kept)?;
             put_back.push(kept);
         }
         (self.checkpoint)("kept")?;
@@ -113,7 +75,7 @@ impl<B: Backend> Workspaces<B> {
         made.marker = true;
         self.mark(archives, &archive.name, Some(made))?;
         self.write_agents(workspace)?;
-        root::write_back(archives, archive, &archive.path, &workspace.manifest_file())?;
+        manifest::write_back(archives, archive, &workspace.manifest_file())?;
         (self.checkpoint)("root")?;
         // The archive leaves the marker out, so the run writes it again,
         // after the root entries in case an older archive holds one.
@@ -230,10 +192,4 @@ impl<B: Backend> Workspaces<B> {
         put_back.submodules = self.backend.submodule_paths(path)?;
         Ok(put_back)
     }
-}
-
-/// Returns the checkout's folder of the archived path `path`, such as `app`
-/// of `app/.env`.
-fn folder_of(path: &str) -> &str {
-    path.split('/').next().unwrap_or(path)
 }

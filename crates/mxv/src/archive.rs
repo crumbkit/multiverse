@@ -29,8 +29,8 @@ mod stopped;
 #[cfg(test)]
 pub(crate) mod tests;
 mod text;
-mod unasked;
 
+pub(crate) use asking::can_archive_unasked;
 pub(crate) use delete::Deletion;
 pub(crate) use earlier::moved;
 pub(crate) use failure::ArchiveFailure;
@@ -39,8 +39,8 @@ pub use failure::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, RESTORE_COMMIT_MISSING,
-    RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
-    RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
+    RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
+    RESTORE_UNFINISHED,
 };
 pub(crate) use listing::{list, row};
 pub(crate) use options::options;
@@ -50,13 +50,12 @@ pub(crate) use restore::restore;
 use restore_result::RestoreResult;
 use result::ArchiveResult;
 pub(crate) use run::{Ended, archive, archive_while_merged};
-pub(crate) use unasked::unasked_deletes;
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
     "mxv",
     "archive",
-    2,
+    3,
     "What the archive kept and where each checkout's commit is pinned, or what it would do on a dry run.",
 );
 
@@ -64,7 +63,7 @@ pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
 pub(crate) const RESTORE: Document<Prose<RestoreResult>> = Document::new(
     "mxv",
     "restore",
-    1,
+    2,
     "The workspace that the restore rebuilt and each port that changed, or what it would do on a dry run.",
 );
 
@@ -100,11 +99,6 @@ pub(crate) struct ArchiveArgs {
     /// stopping the units, as `mxv clean` archives an idle workspace.
     #[arg(skip)]
     pub(crate) keeps_units: bool,
-
-    /// Whether the archive keeps browser-test output that no question names,
-    /// as `mxv reclaim` does, whose run no person confirms.
-    #[arg(skip)]
-    pub(crate) keeps_test_output: bool,
 }
 
 impl ArchiveArgs {
@@ -135,7 +129,7 @@ pub(crate) struct RestoreArgs {
     /// The name of the archived workspace
     pub(crate) name: String,
 
-    /// Restore without the ignored files whose copy in the archive is missing or damaged, and list them as lost
+    /// Restore a legacy archive even when it still holds saved root/ or ignored.tar files on disk that this version of mxv does not restore, discarding them after restoring git state and mxv.toml
     #[arg(long)]
     pub(crate) force: bool,
 

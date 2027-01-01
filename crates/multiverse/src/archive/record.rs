@@ -10,8 +10,6 @@ use phase::WorkspaceId;
 use phase::random::RANDOM_DEVICE;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::archive::ignored::IgnoredEntry;
-use crate::archive::root::RootEntry;
 use crate::archive::{ARCHIVE_VERSION, RECORD_FILE};
 use crate::clock;
 use crate::error::Error;
@@ -24,6 +22,7 @@ use read::read_record;
 mod archives;
 mod half;
 mod kept;
+pub(in crate::archive) mod manifest;
 mod read;
 mod wip_index;
 
@@ -154,10 +153,6 @@ pub struct Archive {
     /// Each thing that `--force` lost, with the checkout's folder in front.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lost: Vec<String>,
-    /// The extra entries of the workspace's directory, parents before their
-    /// children.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub root: Vec<RootEntry>,
     /// The SHA-256 digest of the workspace manifest's bytes, or `None` when
     /// the workspace has no workspace manifest of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,10 +160,6 @@ pub struct Archive {
     /// The permission bits of the workspace manifest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_mode: Option<u32>,
-    /// Each ignored file or link that the archive keeps in its private tar,
-    /// in the order it was written.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ignored: Vec<IgnoredEntry>,
     /// What a restore of this archive has made so far, written before each
     /// step creates something, so a restore that died leaves the list of
     /// what to delete. It is absent unless a restore is running or died,
@@ -199,14 +190,10 @@ struct WrittenArchive<'a> {
     checkouts: &'a [ArchivedCheckout],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     lost: &'a Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    root: &'a Vec<RootEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     manifest: &'a Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     manifest_mode: Option<u32>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    ignored: &'a Vec<IgnoredEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     restoring: &'a Option<RestoreMark>,
 }
@@ -227,10 +214,8 @@ impl Serialize for Archive {
             containers_ran: self.containers_ran,
             checkouts: &self.checkouts,
             lost: &self.lost,
-            root: &self.root,
             manifest: &self.manifest,
             manifest_mode: self.manifest_mode,
-            ignored: &self.ignored,
             restoring: &self.restoring,
         }
         .serialize(serializer)

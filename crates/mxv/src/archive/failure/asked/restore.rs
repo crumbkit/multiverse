@@ -1,12 +1,9 @@
 //! The failure that a refused restore gets.
 
-use std::path::PathBuf;
-
 use multiverse::RestoreRefusal;
 
 use super::super::{ArchiveFailure, Occupant};
 use super::Asked;
-use crate::archive::archives;
 use crate::failures::MxvFailure;
 
 impl Asked<'_> {
@@ -65,21 +62,6 @@ impl Asked<'_> {
                 commit,
                 given,
             },
-            RestoreRefusal::RootFileChanged { path } => ArchiveFailure::RootFileChanged {
-                name,
-                copy: self.copy_of(&path),
-                path,
-                given,
-            },
-            RestoreRefusal::IgnoredDamaged { paths } => ArchiveFailure::IgnoredDamaged {
-                name,
-                paths,
-                given,
-                tar: self.tar(),
-            },
-            RestoreRefusal::IgnoredTaken { paths } => {
-                ArchiveFailure::IgnoredTaken { name, paths, given }
-            }
             RestoreRefusal::OriginRefused { folder, refusal } => ArchiveFailure::OriginRefused {
                 name,
                 folder,
@@ -92,28 +74,11 @@ impl Asked<'_> {
                     .join("archive.json"),
                 given,
             },
+            RestoreRefusal::LegacyFiles { paths } => {
+                ArchiveFailure::RestoreLegacyFiles { name, paths, given }
+            }
             RestoreRefusal::NotFound => ArchiveFailure::RestoreNotFound { name },
             _ => ArchiveFailure::RestoreNotFound { name },
         }
-    }
-
-    /// Returns the archive's tar of the ignored files.
-    fn tar(&self) -> PathBuf {
-        archives(self.environment)
-            .ok()
-            .zip(self.archived())
-            .map(|(archives, archive)| archives.tar_of(&archive))
-            .unwrap_or_default()
-    }
-
-    /// Returns the archive's copy of the file `path`.
-    fn copy_of(&self, path: &str) -> PathBuf {
-        archives(self.environment)
-            .ok()
-            .zip(self.archived())
-            .map_or_else(
-                || PathBuf::from(path),
-                |(archives, archive)| archives.copy_of(&archive, path),
-            )
     }
 }
