@@ -20,16 +20,13 @@ impl<B: Backend> Workspaces<B> {
     /// one checkout of the repository at `repository`, on a new branch
     /// `name` from the freshly fetched default branch of `origin`.
     ///
-    /// With [`Workspaces::with_mirrors`], the checkout is a clone. `create`
-    /// takes the lock of the origin's mirror, makes the mirror when it does
-    /// not exist, fetches it from the origin, and clones it with
-    /// `--shared`, all under the lock, and then sets the clone's `origin`
-    /// to the origin itself and checks out the branch. The default branch
-    /// is the one that the person's repository names as `origin/HEAD`, and
-    /// the person's repository is only read. Without mirrors, the checkout
-    /// is a git worktree of the person's repository, as mxv made them
-    /// before clones. [`Workspaces::create_repos`] says how several
-    /// repositories are fetched.
+    /// Each checkout is a clone. `create` takes the lock of the origin's
+    /// mirror, makes the mirror when it does not exist, fetches it from the
+    /// origin, and clones it with `--shared`, all under the lock, and then
+    /// sets the clone's `origin` to the origin itself and checks out the
+    /// branch. The default branch is the one that the person's repository
+    /// names as `origin/HEAD`, and the person's repository is only read.
+    /// [`Workspaces::create_repos`] says how several repositories are fetched.
     ///
     /// It writes the record before it makes the checkout, so a run that
     /// stops partway leaves a record that [`Workspaces::remove`] can clean

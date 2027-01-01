@@ -111,12 +111,9 @@ impl<B: Backend> Workspaces<B> {
     /// returns [`RemovalOutcome::Changed`] without removing anything when
     /// the new plan refuses the removal, or would lose commits that no
     /// branch holds or discard changes that `confirmed` did not show.
-    /// Otherwise it removes each checkout, deletes each branch that the
-    /// plan deletes while the branch still points at the commit that the
-    /// plan saw, removes the workspace's `AGENTS.md` and directory, and
-    /// deletes the record. A branch that moved since the plan stays, as
-    /// [`BranchFate::KeptMoved`]. The workspace's directory stays when it
-    /// still holds other files. It returns what it did.
+    /// Otherwise it removes each checkout, removes the workspace's `AGENTS.md`
+    /// and directory, and deletes the record. The workspace's directory stays
+    /// when it still holds other files. It returns what it did.
     ///
     /// # Errors
     ///
@@ -127,16 +124,12 @@ impl<B: Backend> Workspaces<B> {
     /// caller can run the removal again.
     ///
     /// Each checkout's [`CheckoutRemoval::disposable`] directories are
-    /// deleted first, by file descriptor and with no deadline, so a large
-    /// `target/` never runs into the deadline of `git worktree remove`. A
-    /// clone is moved aside before it is deleted, and what an earlier
-    /// removal left aside is deleted first, so a removal that stopped
-    /// partway is finished by the next one. A worktree whose `.git` file is
-    /// gone, as [`CheckoutRemoval::partial_worktree`] reports, is deleted by
-    /// file descriptor and then pruned from its repository.
+    /// deleted first, by file descriptor and with no deadline. A clone is
+    /// moved aside before it is deleted, and what an earlier removal left
+    /// aside is deleted first, so a removal that stopped partway is finished
+    /// by the next one.
     ///
     /// [`CheckoutRemoval::disposable`]: crate::CheckoutRemoval::disposable
-    /// [`CheckoutRemoval::partial_worktree`]: crate::CheckoutRemoval::partial_worktree
     pub fn remove(&self, confirmed: Removal) -> Result<RemovalOutcome, Error> {
         let mut removal = match self.plan_removal(&confirmed.workspace.name, confirmed.allow)? {
             RemovalPlan::Ready(fresh) if !loses_more(&fresh, &confirmed) => fresh,
