@@ -1,18 +1,16 @@
 //! Copying and restoring a workspace's own `mxv.toml` file beside `archive.json`.
 
-use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use crate::archive::{Archive, Archives, MANIFEST_COPY};
 use crate::error::Error;
 use crate::record::Workspace;
-use crate::store;
+use crate::store::{self, RegularFile};
 
 /// Copies the workspace's own `mxv.toml` (when it is a regular file, not a
-/// symlink) into the archive directory and records its SHA-256 digest and mode
-/// on `archive`.
+/// symlink) into the archive directory and records its SHA-256 digest and
+/// ordinary permission bits (`0o0777`) on `archive`.
 pub(in crate::archive) fn copy_in(
     archives: &Archives,
     archive: &mut Archive,
@@ -22,10 +20,9 @@ pub(in crate::archive) fn copy_in(
     if manifest == workspace.path {
         return Ok(());
     }
-    let metadata = match fs::symlink_metadata(&manifest) {
-        Ok(metadata) if metadata.file_type().is_file() => metadata,
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+    let (bytes, mode) = match store::read_regular_nofollow(&manifest) {
+        Ok(RegularFile::File { bytes, mode }) => (bytes, mode),
+        Ok(RegularFile::Missing | RegularFile::NotRegular) => return Ok(()),
         Err(source) => {
             return Err(Error::StateUnreadable {
                 path: manifest,
@@ -33,15 +30,11 @@ pub(in crate::archive) fn copy_in(
             });
         }
     };
-    let bytes = store::read(&manifest).map_err(|source| Error::StateUnreadable {
-        path: manifest,
-        source,
-    })?;
     let digest = store::bytes_digest(&bytes);
     let target = archives.dir_of(&archive.name).join(MANIFEST_COPY);
-    store::replace_file(&target, &bytes)?;
+    store::replace_file_as(&target, &bytes, 0o600)?;
     archive.manifest = Some(digest);
-    archive.manifest_mode = Some(metadata.permissions().mode() & 0o7777);
+    archive.manifest_mode = Some(mode & 0o0777);
     Ok(())
 }
 
@@ -51,10 +44,9 @@ pub(in crate::archive) fn changed(archive: &Archive, workspace: &Workspace) -> R
     if manifest == workspace.path {
         return Ok(false);
     }
-    let metadata = match fs::symlink_metadata(&manifest) {
-        Ok(metadata) if metadata.file_type().is_file() => Some(metadata),
-        Ok(_) => None,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+    let found = match store::read_regular_nofollow(&manifest) {
+        Ok(RegularFile::File { bytes, mode }) => Some((bytes, mode)),
+        Ok(RegularFile::Missing | RegularFile::NotRegular) => None,
         Err(source) => {
             return Err(Error::StateUnreadable {
                 path: manifest,
@@ -62,25 +54,22 @@ pub(in crate::archive) fn changed(archive: &Archive, workspace: &Workspace) -> R
             });
         }
     };
-    let Some(metadata) = metadata else {
+    let Some((bytes, mode)) = found else {
         return Ok(archive.manifest.is_some());
     };
     let Some(expected) = &archive.manifest else {
         return Ok(true);
     };
-    let mode = metadata.permissions().mode() & 0o7777;
-    if archive.manifest_mode != Some(mode) {
+    if archive.manifest_mode.map(|saved| saved & 0o0777) != Some(mode & 0o0777) {
         return Ok(true);
     }
-    let bytes = store::read(&manifest).map_err(|source| Error::StateUnreadable {
-        path: manifest,
-        source,
-    })?;
     Ok(store::bytes_digest(&bytes) != *expected)
 }
 
-/// Writes the saved workspace manifest back to `target`, verifying its digest
-/// against `archive.manifest`.
+/// Writes the saved workspace manifest back to `target`, verifying that the
+/// saved copy is a regular file matching `archive.manifest` and setting its
+/// ordinary permission bits (`0o0777`) on the temporary file before atomic
+/// replacement.
 pub(in crate::archive) fn write_back(
     archives: &Archives,
     archive: &Archive,
@@ -90,10 +79,33 @@ pub(in crate::archive) fn write_back(
         return Ok(());
     };
     let saved = archives.dir_of(&archive.name).join(MANIFEST_COPY);
-    let bytes = store::read(&saved).map_err(|source| Error::StateUnreadable {
-        path: saved.clone(),
-        source,
-    })?;
+    let bytes = match store::read_regular_nofollow(&saved) {
+        Ok(RegularFile::File { bytes, .. }) => bytes,
+        Ok(RegularFile::Missing) => {
+            return Err(Error::StateUnreadable {
+                path: saved,
+                source: io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "saved workspace manifest is missing",
+                ),
+            });
+        }
+        Ok(RegularFile::NotRegular) => {
+            return Err(Error::StateUnreadable {
+                path: saved,
+                source: io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "saved workspace manifest is not a regular file",
+                ),
+            });
+        }
+        Err(source) => {
+            return Err(Error::StateUnreadable {
+                path: saved,
+                source,
+            });
+        }
+    };
     if store::bytes_digest(&bytes) != *expected {
         return Err(Error::StateUnreadable {
             path: saved,
@@ -103,14 +115,6 @@ pub(in crate::archive) fn write_back(
             ),
         });
     }
-    store::replace_file(target, &bytes)?;
-    if let Some(mode) = archive.manifest_mode {
-        fs::set_permissions(target, fs::Permissions::from_mode(mode & 0o7777)).map_err(
-            |source| Error::Unwritable {
-                path: target.to_path_buf(),
-                source,
-            },
-        )?;
-    }
-    Ok(())
+    let mode = archive.manifest_mode.map_or(0o644, |saved| saved & 0o0777);
+    store::replace_file_as(target, &bytes, mode)
 }

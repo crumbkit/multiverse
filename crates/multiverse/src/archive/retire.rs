@@ -1,6 +1,6 @@
 //! Carrying out an archive in its fixed order: writing the record,
-//! committing the uncommitted work, pinning what the archive keeps, keeping
-//! the ignored files, copying the root files, and retiring each checkout.
+//! committing the uncommitted work, pinning what the archive keeps, copying
+//! the workspace manifest, and retiring each checkout.
 
 use std::path::Path;
 
@@ -13,7 +13,7 @@ use crate::error::Error;
 use crate::printable::in_quotes;
 use crate::record::WorkspaceState;
 use crate::workspaces::{
-    BranchFate, CheckoutRemoval, Fate, Mode, Removal, RemovalOutcome, Workspaces, delete_directory,
+    BranchFate, CheckoutRemoval, Fate, Mode, Removal, RemovalOutcome, Workspaces,
 };
 
 mod checkout;
@@ -209,7 +209,6 @@ impl<B: Backend> Workspaces<B> {
                 ],
             }));
         }
-        delete_directory(&plan.removal.workspace.path)?;
         (self.checkpoint)("delete")?;
         self.finish_removal(archives, archive, plan.removal, plan.disposable, late)
     }

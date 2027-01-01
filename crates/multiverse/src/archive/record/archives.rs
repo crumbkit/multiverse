@@ -182,14 +182,14 @@ impl Archives {
 
     /// Gives `archive` the name `to`, with the workspace's directory and
     /// each checkout's directory moved to the directory of that name
-    /// beside the old one, and returns it. The pins and the private tar
-    /// are named by the archive's id, so they stay. It writes the renamed
-    /// record first, then moves each other entry of the old directory,
-    /// such as the copies of the root files and of the workspace manifest,
-    /// into the new one with one rename each, then deletes the old
-    /// directory. A run that stops partway leaves a record of the same id
-    /// under the new name, and the next run moves the entries that are
-    /// left. It calls `checkpoint` after the record and after the entries.
+    /// beside the old one, and returns it. The pins and any legacy data
+    /// directory are named by the archive's id, so they stay. It writes the
+    /// renamed record first, then moves each other entry of the old directory,
+    /// such as the saved workspace manifest, into the new one with one rename
+    /// each, then deletes the old directory. A run that stops partway leaves a
+    /// record of the same id under the new name, and the next run moves the
+    /// entries that are left. It calls `checkpoint` after the record and after
+    /// the entries.
     ///
     /// # Errors
     ///
@@ -226,8 +226,32 @@ impl Archives {
         Ok(renamed)
     }
 
-    /// Deletes the data directory of `archive`, which holds its ignored
-    /// files, then the directory of its record, and everything in them.
+    /// Returns any legacy files on disk for `archive` that this version of mxv
+    /// does not restore: a `root` directory inside the archive's state
+    /// directory or a legacy `$XDG_DATA_HOME/mxv/archives/<id>` directory
+    /// written by an older mxv.
+    pub(in crate::archive) fn legacy_files(
+        &self,
+        archive: &Archive,
+    ) -> Result<Vec<PathBuf>, Error> {
+        let mut found = Vec::new();
+        for path in [
+            self.dir_of(&archive.name).join("root"),
+            self.data_of(&archive.id),
+        ] {
+            match std::fs::symlink_metadata(&path) {
+                Ok(_) => found.push(path),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(Error::StateUnreadable { path, source });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Deletes any legacy data directory of `archive`, then the directory of
+    /// its record, and everything in them.
     pub(in crate::archive) fn delete(&self, archive: &Archive) -> Result<(), Error> {
         delete_directory(&self.data_of(&archive.id))?;
         store::sync_dir(&self.data);

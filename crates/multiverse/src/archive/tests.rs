@@ -407,7 +407,8 @@ fn a_corrupted_saved_workspace_manifest_refuses_restore() {
 }
 
 #[test]
-fn a_legacy_archive_record_with_ignored_and_root_fields_deserializes_and_cleans_up_legacy_data() {
+fn a_legacy_archive_record_with_ignored_and_root_fields_refuses_until_forced_and_cleans_up_legacy_data()
+ {
     let setup = setup();
     setup.create();
     let archive = setup.archive();
@@ -421,6 +422,9 @@ fn a_legacy_archive_record_with_ignored_and_root_fields_deserializes_and_cleans_
         { "path": "app/.env", "kind": "file", "size": 9, "mode": 384, "digest": "abc" }
     ]);
     write(&record_path, serde_json::to_string_pretty(&json).unwrap());
+    let legacy_root = setup.archives.dir_of(&name()).join("root");
+    fs::create_dir_all(&legacy_root).unwrap();
+    write(legacy_root.join("notes.md"), "legacy note");
     let legacy_dir = setup.archives.data_of(&archive.id);
     fs::create_dir_all(&legacy_dir).unwrap();
     write(legacy_dir.join("ignored.tar"), "legacy tar bytes");
@@ -430,10 +434,98 @@ fn a_legacy_archive_record_with_ignored_and_root_fields_deserializes_and_cleans_
         .record()
         .expect("legacy archive.json must deserialize");
     assert_eq!(loaded.id, archive.id);
-    setup.restore();
+
+    // Without --force, restore refuses so legacy root/ and ignored.tar are not silently lost.
+    let planned = setup
+        .workspaces
+        .plan_restore(&setup.archives, &name(), RestoreOptions::default())
+        .unwrap();
+    let RestorePlanned::Refused(RestoreRefusal::LegacyFiles { paths }) = planned else {
+        panic!("expected LegacyFiles refusal, got {planned:?}");
+    };
+    assert_eq!(paths, vec![legacy_root.clone(), legacy_dir.clone()]);
+    assert!(legacy_root.join("notes.md").is_file());
+    assert!(legacy_dir.join("ignored.tar").is_file());
+
+    // With --force, restore succeeds and cleans up the legacy directories.
+    let RestorePlanned::Ready(plan) = setup
+        .workspaces
+        .plan_restore(&setup.archives, &name(), RestoreOptions::new(true, false))
+        .unwrap()
+    else {
+        panic!("expected Ready with force=true");
+    };
+    let RestoreOutcome::Restored(_) = setup
+        .workspaces
+        .restore(&setup.archives, *plan, &setup.runs)
+        .unwrap()
+    else {
+        panic!("expected Restored with force=true");
+    };
     assert!(
         !legacy_dir.exists(),
-        "restoring a legacy archive must delete its legacy data directory"
+        "forced restore of a legacy archive must delete its legacy data directory"
+    );
+    assert!(
+        !legacy_root.exists(),
+        "forced restore of a legacy archive must delete its legacy root directory"
+    );
+}
+
+#[test]
+fn an_extra_workspace_root_file_is_kept_untouched_by_archive() {
+    let setup = setup();
+    let workspace = setup.create();
+    let note = workspace.path.join("notes.md");
+    write(&note, "keep me\n");
+
+    setup.archive();
+
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        "keep me\n",
+        "archiving must leave extra workspace-root files untouched on disk"
+    );
+}
+
+#[test]
+fn a_symlinked_saved_manifest_refuses_restore_and_special_mode_bits_are_stripped() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let setup = setup();
+    let workspace = setup.create();
+    let manifest = workspace.manifest_file();
+    write(&manifest, "# mode test\n");
+    fs::set_permissions(&manifest, fs::Permissions::from_mode(0o2644)).unwrap();
+
+    let archive = setup.archive();
+    assert_eq!(
+        archive.manifest_mode,
+        Some(0o644),
+        "special mode bits (setuid/setgid/sticky) must not be saved"
+    );
+
+    // Replace the saved manifest copy with a symlink and verify restore refuses.
+    let saved = setup.archives.dir_of(&name()).join("manifest");
+    let target = setup.root.join("outside.toml");
+    write(&target, "# mode test\n");
+    fs::remove_file(&saved).unwrap();
+    std::os::unix::fs::symlink(&target, &saved).unwrap();
+
+    let RestorePlanned::Ready(plan) = setup
+        .workspaces
+        .plan_restore(&setup.archives, &name(), RestoreOptions::default())
+        .unwrap()
+    else {
+        panic!("expected Ready");
+    };
+    let err = setup
+        .workspaces
+        .restore(&setup.archives, *plan, &setup.runs)
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::StateUnreadable { .. }),
+        "expected StateUnreadable for symlinked saved manifest, got {err:?}"
     );
 }
 

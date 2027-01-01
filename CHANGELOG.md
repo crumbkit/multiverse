@@ -36,15 +36,21 @@ workspace may need to act on.
   workspace-root files (`root/`), or special-cases browser-test output
   (`test_output`). Archives continue to keep commits, uncommitted work (staged,
   unstaged, and untracked files), stashes, local branches/tags, and the
-  workspace's own `mxv.toml`. Legacy v1–v3 `archive.json` records containing
-  `ignored` or `root` fields remain readable, and restoring or deleting a
-  legacy archive still deletes its `$XDG_DATA_HOME/mxv/archives/<id>` directory.
+  workspace's own `mxv.toml`; extra files in the workspace root outside any
+  checkout are left untouched on disk (matching `mxv remove`). Legacy v1–v3
+  `archive.json` records containing `ignored` or `root` fields remain readable:
+  `mxv restore` refuses with `mxv::restore::legacy_files` when a legacy
+  archive still has `root/` or `$XDG_DATA_HOME/mxv/archives/<id>` on disk so
+  nothing is silently discarded, and `mxv restore --force` restores git state
+  and `mxv.toml` and deletes the legacy directory (`mxv remove --archived` also
+  deletes the legacy directory).
   - Document schemas bumped: `mxv/archive/v3` (removed `ignored`, `root_files`,
     `with_yes`, `volumes`), `mxv/restore/v2` (removed `put_back[].ignored` and
     `lost`), `mxv/list/v2` (removed `ignored` and `ignored_bytes`),
     `mxv/repair/v2` (removed `ignored_files` orphan kind and `volumes`), and
     `mxv/clean/v2` (removed `ignored`).
-  - `mxv restore --force` is retained as a hidden compatibility no-op.
+  - `mxv restore --force` now allows restoring a legacy archive whose `root/`
+    or `$XDG_DATA_HOME/mxv/archives/<id>` files will not be restored.
   - multiverse: removed `tar` dependency, `DeclaredPaths`, `TestOutput`,
     `TEST_OUTPUT`, `IgnoredEntry`, `IgnoredKind`, `IgnoredSource`, `RootEntry`,
     `RootKind`, `Held::LooseFiles`, `FileStatus::Ignored`,

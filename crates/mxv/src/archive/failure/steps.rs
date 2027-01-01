@@ -131,7 +131,8 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
         | ArchiveFailure::RestoreNameTaken { .. }
         | ArchiveFailure::CommitMissing { .. }
         | ArchiveFailure::RepositoryGone { .. }
-        | ArchiveFailure::OriginRefused { .. } => restore_steps(failure),
+        | ArchiveFailure::OriginRefused { .. }
+        | ArchiveFailure::RestoreLegacyFiles { .. } => restore_steps(failure),
     }
 }
 

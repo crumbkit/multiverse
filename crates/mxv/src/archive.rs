@@ -39,7 +39,8 @@ pub use failure::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, RESTORE_COMMIT_MISSING,
-    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_UNFINISHED,
+    RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
+    RESTORE_UNFINISHED,
 };
 pub(crate) use listing::{list, row};
 pub(crate) use options::options;
@@ -128,8 +129,8 @@ pub(crate) struct RestoreArgs {
     /// The name of the archived workspace
     pub(crate) name: String,
 
-    /// Deprecated no-op retained for compatibility.
-    #[arg(long, hide = true)]
+    /// Restore a legacy archive even when it still holds saved root/ or ignored.tar files on disk that this version of mxv does not restore, discarding them after restoring git state and mxv.toml
+    #[arg(long)]
     pub(crate) force: bool,
 
     /// Fetch origin into each clone's mirror, making the mirror again when it is gone or has lost its pins, and restore only what origin holds; this is the only option that opens a network connection

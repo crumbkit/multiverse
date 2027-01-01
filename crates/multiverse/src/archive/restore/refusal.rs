@@ -72,4 +72,13 @@ pub enum RestoreRefusal {
         /// Why the origin is refused.
         refusal: RepoUrlError,
     },
+    /// A legacy archive still holds saved `root/` or
+    /// `$XDG_DATA_HOME/mxv/archives/<id>` files on disk that this version of
+    /// mxv no longer restores. Without `--force`, restore refuses before
+    /// deleting them so the person can copy or extract anything they still
+    /// need.
+    LegacyFiles {
+        /// Each legacy path still present on disk.
+        paths: Vec<PathBuf>,
+    },
 }

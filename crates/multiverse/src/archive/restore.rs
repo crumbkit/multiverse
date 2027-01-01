@@ -29,10 +29,12 @@ pub use stopped::{OtherFiles, StoppedBranch, StoppedRestore, Unrestored, path_is
 
 impl<B: Backend> Workspaces<B> {
     /// Returns whether the archive `name` can be restored, and changes
-    /// nothing. With `options.force`, the restore leaves out an ignored
-    /// entry whose tar entry is damaged instead of refusing. It reads only
-    /// local state: a clone whose mirror is gone refuses with
-    /// [`RestoreRefusal::MirrorMissing`] unless `options.from_origin`.
+    /// nothing. Without `options.force`, a legacy archive that still holds
+    /// `root/` or `$XDG_DATA_HOME/mxv/archives/<id>` files on disk refuses
+    /// with [`RestoreRefusal::LegacyFiles`] so those files are not silently
+    /// discarded. It reads only local state: a clone whose mirror is gone
+    /// refuses with [`RestoreRefusal::MirrorMissing`] unless
+    /// `options.from_origin`.
     ///
     /// # Errors
     ///
@@ -84,6 +86,12 @@ impl<B: Backend> Workspaces<B> {
             });
         }
         refuse_other_files(&archive)?;
+        if !options.force {
+            let paths = archives.legacy_files(&archive)?;
+            if !paths.is_empty() {
+                return refused(RestoreRefusal::LegacyFiles { paths });
+            }
+        }
         let mut missing_mirrors = Vec::new();
         let mut gone = Vec::new();
         for checkout in &archive.checkouts {

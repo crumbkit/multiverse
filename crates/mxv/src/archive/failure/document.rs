@@ -10,8 +10,8 @@ use super::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, ArchiveFailure,
-    RESTORE_COMMIT_MISSING, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
-    RESTORE_UNFINISHED, steps,
+    RESTORE_COMMIT_MISSING, RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
+    RESTORE_NOT_FOUND, RESTORE_UNFINISHED, steps,
 };
 use crate::failures::{REPOSITORY_NOT_FOUND, shown};
 
@@ -36,6 +36,7 @@ impl ArchiveFailure {
         RESTORE_UNFINISHED,
         RESTORE_NAME_TAKEN,
         RESTORE_COMMIT_MISSING,
+        RESTORE_LEGACY_FILES,
         ARCHIVE_ORIGIN_REFUSED,
     ];
 }
@@ -64,6 +65,7 @@ impl Failure for ArchiveFailure {
             Self::RestoreNameTaken { .. } => RESTORE_NAME_TAKEN,
             Self::CommitMissing { .. } => RESTORE_COMMIT_MISSING,
             Self::OriginRefused { .. } => ARCHIVE_ORIGIN_REFUSED,
+            Self::RestoreLegacyFiles { .. } => RESTORE_LEGACY_FILES,
             Self::RepositoryGone { .. } => REPOSITORY_NOT_FOUND,
         }
     }
@@ -160,6 +162,15 @@ impl Failure for ArchiveFailure {
             Self::OriginRefused {
                 name: of, folder, ..
             } => vec![name(of), Field::new("folder", folder)],
+            Self::RestoreLegacyFiles {
+                name: of, paths, ..
+            } => vec![
+                name(of),
+                Field::new(
+                    "paths",
+                    FieldValue::list(paths.iter().map(|path| shown(path))),
+                ),
+            ],
             Self::RepositoryGone { path, .. } => vec![Field::new("path", shown(path))],
         }
     }

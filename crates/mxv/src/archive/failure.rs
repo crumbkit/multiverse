@@ -21,7 +21,8 @@ pub use codes::{
     ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
     ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_WORKSPACE_REMOVED, RESTORE_COMMIT_MISSING,
-    RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND, RESTORE_UNFINISHED,
+    RESTORE_LEGACY_FILES, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
+    RESTORE_UNFINISHED,
 };
 pub(crate) use holders::{Finisher, Holder, Occupant, PinHolder, Repair};
 pub(crate) use steps::{ARCHIVE_GOES, abandoned, goes, put_back, repaired, restore_changed};
@@ -236,6 +237,17 @@ pub(crate) enum ArchiveFailure {
         refusal: RepoUrlError,
         /// The file of the archive's record.
         record: PathBuf,
+        /// What the caller gave.
+        given: Given,
+    },
+    /// A legacy archive still holds saved `root/` or
+    /// `$XDG_DATA_HOME/mxv/archives/<id>` files on disk that this version of
+    /// mxv no longer restores.
+    RestoreLegacyFiles {
+        /// The archive's name.
+        name: String,
+        /// Each legacy path still present on disk.
+        paths: Vec<PathBuf>,
         /// What the caller gave.
         given: Given,
     },

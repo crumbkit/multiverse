@@ -18,13 +18,11 @@ use crate::store::Created;
 use crate::workspaces::{CloneStart, MadeSoFar, Workspaces};
 
 impl<B: Backend> Workspaces<B> {
-    /// Makes the workspace's directory and checkouts, writes the ignored
-    /// files back, puts back what the archive kept of each checkout into
-    /// `put_back`, writes the root files and the workspace's record, and
-    /// returns the ports that changed. It returns the refusal when an
-    /// ignored entry is damaged, and `force` is not set, or its path is
-    /// taken, and [`RestoreRefusal::NameTaken`] when another record took the
-    /// name first. A forced restore adds each damaged entry to `lost`.
+    /// Makes the workspace's directory and checkouts, puts back what the
+    /// archive kept of each checkout into `put_back`, writes `AGENTS.md`, the
+    /// saved workspace `mxv.toml`, and the workspace's record, and returns the
+    /// ports that changed. It returns [`RestoreRefusal::NameTaken`] when
+    /// another record took the name first.
     pub(super) fn rebuild(
         &self,
         archives: &Archives,

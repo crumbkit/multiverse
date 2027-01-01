@@ -75,6 +75,20 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
         ArchiveFailure::RepositoryGone { name, path, given } => {
             again(repository_back(path), *given, &restore(name))
         }
+        ArchiveFailure::RestoreLegacyFiles { name, given, .. } => again(
+            "move the legacy paths listed above out of the way",
+            *given,
+            &restore(name),
+        )
+        .or(Recovery::after(
+            "when you do not need those legacy files, check that you can do without them, because the command restores git state and mxv.toml and deletes the legacy archive files",
+            Given {
+                force: true,
+                ..*given
+            }
+            .lossy(&restore(name)),
+        ))
+        .or(delete_archive(name)),
         ArchiveFailure::NotFound { .. }
         | ArchiveFailure::NameTaken { .. }
         | ArchiveFailure::SourceChanged { .. }

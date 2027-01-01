@@ -902,7 +902,7 @@ mxv/src/archive/failure/document.rs | item | 1 | item
 mxv/src/archive/failure/message.rs | item | 1 | item
 mxv/src/archive/failure/message.rs | name | 1 | commit
 mxv/src/archive/failure/message.rs | name | 1 | other
-mxv/src/archive/failure/message.rs | name | 16 | name
+mxv/src/archive/failure/message.rs | name | 17 | name
 mxv/src/archive/failure/message.rs | number | 1 | bytes / unit
 mxv/src/archive/failure/message.rs | number | 1 | most
 mxv/src/archive/failure/message.rs | number | 1 | size(*bytes)

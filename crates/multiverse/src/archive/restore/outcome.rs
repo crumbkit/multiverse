@@ -7,9 +7,10 @@ use crate::record::Workspace;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RestoreOptions {
-    /// Whether the restore goes ahead without an ignored entry that is
-    /// missing from the tar or differs from its digest, and lists it as
-    /// lost.
+    /// Whether the restore goes ahead when a legacy archive still holds saved
+    /// `root/` or `$XDG_DATA_HOME/mxv/archives/<id>` files on disk that this
+    /// version of mxv no longer restores, discarding them after restoring git
+    /// state and `mxv.toml`.
     pub force: bool,
     /// Whether the restore may open a network connection to each clone's
     /// origin. Without it, a restore reads only local state and refuses

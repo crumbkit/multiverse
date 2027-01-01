@@ -67,9 +67,9 @@ pub const ARCHIVE_VERSION: u32 = 3;
 /// The message of the commits that keep a checkout's uncommitted work.
 pub const WIP_MESSAGE: &str = "wip: archived by mxv";
 
-/// The largest file of a checkout's uncommitted work, and the largest
-/// ignored file, that an archive keeps unless the person sets another
-/// limit, in bytes: 100 MiB. A larger file refuses the archive.
+/// The largest file of a checkout's uncommitted work that an archive keeps
+/// unless the person sets another limit, in bytes: 100 MiB. A larger file
+/// refuses the archive.
 pub const ARCHIVE_MAX_FILE: u64 = 100 * 1024 * 1024;
 
 /// The name of an archive's record in its directory.

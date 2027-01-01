@@ -6,12 +6,13 @@ use crate::archive::{Archive, Archives, RestoreMark, RestoreRefusal};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::store;
-use crate::workspaces::{Entry, MadeSoFar, Workspaces, delete_directory};
+use crate::workspaces::{Entry, MadeSoFar, Workspaces};
 
 mod other_files;
 
 pub use other_files::OtherFiles;
 pub(super) use other_files::refuse_other_files;
+use other_files::remove_accounted_temps;
 
 /// The directory and the branches that undoing a stopped restore deletes,
 /// or deleted. [`Workspaces::stopped_restore`] decides it, the question of
@@ -181,10 +182,27 @@ impl<B: Backend> Workspaces<B> {
         let workspace = archive.workspace().finished();
         let mut clean = self.unmake(archive, &workspace, &made);
         if made.directory {
-            // What the run left beside what the mark lists, such as a
-            // half-written temporary file, goes with the directory it made,
-            // and the directory is then empty for a second pass.
-            delete_directory(&archive.path)?;
+            // Remove only temporary files that the mark accounts for, then
+            // `remove_dir` so any entry created after `refuse_other_files`
+            // causes `DirectoryNotEmpty` instead of being silently deleted.
+            remove_accounted_temps(archive, &made)?;
+            match std::fs::remove_dir(&archive.path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                    refuse_other_files(archive)?;
+                    return Err(Error::Unwritable {
+                        path: archive.path.clone(),
+                        source: error,
+                    });
+                }
+                Err(source) => {
+                    return Err(Error::Unwritable {
+                        path: archive.path.clone(),
+                        source,
+                    });
+                }
+            }
         } else if decided.directory.is_some() {
             let _ = std::fs::remove_dir(&archive.path);
         }

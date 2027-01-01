@@ -541,7 +541,7 @@ pins of the archive were there and it is gone.
 | mxv new did not finish it | `mxv remove NAME` | Deletes what `mxv new` made and the record. |
 | every checkout directory is gone | `mxv remove NAME` | Deletes the record and what is left of the workspace. |
 | the archive stopped before it finished | `mxv archive --workspace NAME` | Carries the archive on from where it stopped, and finishes it. |
-| the archive stopped before it deleted any checkout; `mxv archive --workspace NAME` carries it on instead | `mxv repair NAME` | Abandons the archive: deletes its record, its pins and its tar of ignored files, and moves the workspace back to `live` with every checkout as it was. |
+| the archive stopped before it deleted any checkout; `mxv archive --workspace NAME` carries it on instead | `mxv repair NAME` | Abandons the archive: deletes its record, its pins, and any legacy data directory, and moves the workspace back to `live` with every checkout as it was. |
 | the archive stopped before it finished, and its workspace was removed | `mxv repair NAME` | Moves the archive aside to `.NAME.<ID>`, because nothing says that every checkout was retired. `mxv repair --orphans --delete-aside` deletes it later. |
 | the archive stopped before it finished, and its pins are gone | `mxv repair NAME` | Moves the archive aside, because a restore could not bring back the commits. |
 | an older archive beside a newer workspace NAME | `mxv repair NAME` | Moves the older archive to the name `NAME-YYYY-MM-DD` and finishes it, or moves it aside when it had not retired every checkout or its pins are gone. |
@@ -3925,15 +3925,14 @@ value of the configuration:
   such as 0600.
 
 Otherwise it archives the workspace at once, for a person at a terminal and for
-an agent. Uncommitted work, ignored files, stashes and unpushed commits need no
-question, because the archive keeps them and `mxv restore NAME` puts them back.
-An archive that asked nothing deletes the browser-test output that `mxv.toml`
-declares disposable. It keeps other browser-test output, unless a glob of your
-config file or of a trusted workspace manifest declares it. Every archive deletes
-what such a glob matches, as build output. The result of an archive that finishes in one run names each
-directory that it deleted. An archive that stops partway may have deleted some
-already, and neither its failure nor the result of the run that finishes it
-names those.
+an agent. Uncommitted work, stashes, unpushed commits, and the workspace's own
+`mxv.toml` need no question, because the archive keeps them and
+`mxv restore NAME` puts them back. Gitignored files inside checkouts are not
+archived and are deleted with the checkouts; extra files in the workspace root
+outside any checkout are left untouched on disk. The result of an archive that
+finishes in one run names each disposable directory that it deleted. An archive
+that stops partway may have deleted some already, and neither its failure nor
+the result of the run that finishes it names those.
 
 mxv compares each checkout with its plan again once it has moved it aside, also
 with `--yes`, and puts it back and refuses with `mxv::archive::source_changed`
@@ -4010,7 +4009,7 @@ The question of an archive has a group of lines for each kind of thing that it
 does, and leaves out a group that would be empty:
 
 ```text
-Archive the workspace triage and delete "/Users/sam/mxv/triage"?
+Archive the workspace triage and delete "/Users/sam/mxv/triage"? (Gitignored files are not archived.)
 
 Deletes for good
   "app: fixtures", which only the repository's mxv.toml declares disposable
@@ -4239,8 +4238,8 @@ it. mxv deletes a directory at the workspace's path,
 with everything in it, only when the mark says the restore made it and the mark
 accounts for every entry in it. The mark accounts for each checkout folder that
 the restore started, with everything inside it, and for `AGENTS.md`,
-`mxv.toml`, `.deadband-workspace` and the archive's root files once the restore
-marked them as written. When the directory holds any other entry, such as a
+`mxv.toml`, and `.deadband-workspace` once the restore marked them as written.
+When the directory holds any other entry, such as a
 file that you put there after the restore stopped, `mxv repair`, `mxv restore`
 and `mxv remove --archived` delete nothing, keep the mark and fail with
 `mxv::restore::stopped_holds_other_files`, which names each such entry. Move or
@@ -4262,6 +4261,7 @@ A restore refuses, and builds nothing, with these codes:
 | `mxv::restore::commit_missing` | No repository that mxv can read holds the pinned commit. |
 | `mxv::restore::unfinished` | The archive stopped partway. `mxv archive -w NAME` finishes it, or `mxv repair NAME` moves it aside or finishes it under a dated name, as the next step says. When the archive stopped before it deleted a checkout, the repair abandons it and deletes its pins and files, so a person runs it after its dry run. |
 | `mxv::restore::mirror_missing` | A clone's mirror is gone or has lost its pins, and the result lists what only the mirror held. Put the mirror back, or `mxv restore NAME --from-origin` fetches origin and restores only what origin holds, and `mxv remove --archived NAME` deletes the archive. |
+| `mxv::restore::legacy_files` | A legacy archive still holds saved `root/` or `$XDG_DATA_HOME/mxv/archives/<id>` files on disk that this version of mxv no longer restores. Copy or extract anything you still need from the listed paths, then run `mxv restore NAME --force` to restore git state and `mxv.toml` and discard the legacy files. |
 | `mxv::restore::stopped_holds_other_files` | A restore of the name stopped after it made the workspace's directory, and the directory holds entries that the restore's mark does not account for. mxv deleted nothing and kept the mark. `mxv repair NAME` and `mxv remove --archived NAME` fail with the same code, and also when a symbolic link is at the directory's path. Move or delete the listed entries or the link and run the command again. |
 
 ## Archiving merged workspaces

@@ -463,7 +463,7 @@ impl Stopped {
         setup.create();
         setup.ignore_env();
         write(setup.checkout().join(".env"), "SECRET=1\n");
-        write(setup.root.join("triage/notes.md"), "keep me\n");
+        write(setup.root.join("triage/mxv.toml"), "# keep me\n");
         leave_uncommitted_work(&setup.checkout());
         let before = status(&setup.checkout());
         let head = setup.head();
@@ -528,8 +528,8 @@ impl Stopped {
             "{what}"
         );
         assert_eq!(
-            fs::read_to_string(self.setup.root.join("triage/notes.md")).unwrap(),
-            "keep me\n",
+            fs::read_to_string(self.setup.root.join("triage/mxv.toml")).unwrap(),
+            "# keep me\n",
             "{what}"
         );
     }

@@ -228,6 +228,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(unusual()), given = none() }
             RepositoryGone { name: WorkspaceName, path, given = none() }
             OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
+            RestoreLegacyFiles { name: WorkspaceName, paths = vec![unusual()], given = none() }
         }
         GrantFailure {
             NeedsPerson { repositories = vec![unusual()], call = GrantCall::All }

@@ -58,7 +58,7 @@ fn fmt_unkeepable(
         )?;
     }
     formatter.write_str(
-        "\nEach archive deletes the build output that mxv knows, such as target/, and this one would keep everything else",
+        "\nEach archive deletes build output and gitignored files, and keeps git history, uncommitted work, stashes, and workspace mxv.toml",
     )
 }
 
@@ -223,6 +223,16 @@ impl fmt::Display for ArchiveFailure {
             Self::RestoreMirrorMissing {
                 name, checkouts, ..
             } => fmt_mirrors_missing(formatter, name, checkouts),
+            Self::RestoreLegacyFiles { name, paths, .. } => {
+                write!(
+                    formatter,
+                    "mxv cannot restore {name} without --force, because this legacy archive holds saved files that this version of mxv no longer restores:"
+                )?;
+                for path in paths {
+                    write!(formatter, "\n- {}", seen(path))?;
+                }
+                Ok(())
+            }
         }
     }
 }

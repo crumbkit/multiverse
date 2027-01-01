@@ -48,3 +48,7 @@ pub const RESTORE_UNFINISHED: Code = Code::from_spelling("mxv::restore::unfinish
 /// The code of a restore of a clone whose mirror is gone, which only
 /// `--from-origin` rebuilds.
 pub const RESTORE_MIRROR_MISSING: Code = Code::from_spelling("mxv::restore::mirror_missing");
+/// The code of a restore of a legacy archive that still holds saved `root/`
+/// or `$XDG_DATA_HOME/mxv/archives/<id>` files on disk that this version of
+/// mxv no longer restores.
+pub const RESTORE_LEGACY_FILES: Code = Code::from_spelling("mxv::restore::legacy_files");

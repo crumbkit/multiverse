@@ -109,6 +109,41 @@ struct Accounted {
 /// temporary file `.<name>.<pid>.<n>.tmp` or `.<name>.<pid>.tmp` that a
 /// write of one of those files leaves when it stops.
 fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error> {
+    let accounted = accounted_entries(archive, made);
+    let mut found = Vec::new();
+    find_other_files(&archive.path, "", &accounted, &mut found)?;
+    found.sort();
+    Ok(found)
+}
+
+/// Removes only the temporary files in `archive.path` that `made` accounts for
+/// (such as half-written `.AGENTS.md.<pid>.tmp` files), leaving any entry that
+/// appeared after [`refuse_other_files`] untouched so `fs::remove_dir` refuses
+/// rather than deleting it.
+pub(super) fn remove_accounted_temps(archive: &Archive, made: &MadeSoFar) -> Result<(), Error> {
+    let accounted = accounted_entries(archive, made);
+    let unreadable = |source| Error::StateUnreadable {
+        path: archive.path.clone(),
+        source,
+    };
+    for entry in store::entries_if_present(&archive.path).map_err(unreadable)? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let half_written = store::temp_of(&name)
+            .any(|target| accounted.files.contains(&archive.path.join(target)));
+        if half_written {
+            let path = entry.path();
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => return Err(Error::Unwritable { path, source }),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Returns the accounted checkouts and root files for `archive` and `made`.
+fn accounted_entries(archive: &Archive, made: &MadeSoFar) -> Accounted {
     let workspace = archive.workspace();
     let started = made.clones;
     let mut accounted = Accounted {
@@ -130,10 +165,7 @@ fn other_files(archive: &Archive, made: &MadeSoFar) -> Result<Vec<String>, Error
     if made.marker {
         accounted.files.push(archive.path.join(MARKER_FILE));
     }
-    let mut found = Vec::new();
-    find_other_files(&archive.path, "", &accounted, &mut found)?;
-    found.sort();
-    Ok(found)
+    accounted
 }
 
 /// Adds each entry of `dir` that `accounted` does not account for to

@@ -74,6 +74,9 @@ impl Asked<'_> {
                     .join("archive.json"),
                 given,
             },
+            RestoreRefusal::LegacyFiles { paths } => {
+                ArchiveFailure::RestoreLegacyFiles { name, paths, given }
+            }
             RestoreRefusal::NotFound => ArchiveFailure::RestoreNotFound { name },
             _ => ArchiveFailure::RestoreNotFound { name },
         }

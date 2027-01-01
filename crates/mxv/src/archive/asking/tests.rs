@@ -31,7 +31,7 @@ fn the_question_names_first_what_no_restore_brings_back_and_last_what_it_puts_ba
 
     assert_eq!(
         asked(&facts),
-        r#"Archive the workspace triage and delete "/Users/sam/mxv/triage"?
+        r#"Archive the workspace triage and delete "/Users/sam/mxv/triage"? (Gitignored files are not archived.)
 
 Deletes for good
   "app: fixtures", which only the repository's mxv.toml declares disposable
@@ -107,7 +107,7 @@ fn what_force_loses_stands_first_and_the_warnings_follow_what_goes_for_good() {
 
     assert_eq!(
         asked(&facts),
-        r#"Archive the workspace triage and delete "/Users/sam/mxv/triage"?
+        r#"Archive the workspace triage and delete "/Users/sam/mxv/triage"? (Gitignored files are not archived.)
 
 Deletes for good
   "app: a merge is paused" and "app: the repository nested/, which git does not track", which the archive cannot keep

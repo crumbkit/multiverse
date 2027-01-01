@@ -113,7 +113,7 @@ impl Facts {
             (keeps.as_str(), self.kept()),
         ];
         let mut text = format!(
-            "Archive the workspace {name} and delete {}?\n",
+            "Archive the workspace {name} and delete {}? (Gitignored files are not archived.)\n",
             crate::question::seen(&self.path)
         );
         for (heading, items) in groups.iter().filter(|(_, items)| !items.is_empty()) {
