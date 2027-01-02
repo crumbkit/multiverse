@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use super::{ArchiveIdle, Config, Retain, parse};
+use super::{ArchiveIdle, Config, parse};
 use crate::failures::MxvFailure;
 
 fn parsed(text: &str) -> Result<Config, MxvFailure> {
@@ -166,13 +165,12 @@ fn a_disposable_list_that_is_not_an_array_of_strings_is_refused() {
 }
 
 #[test]
-fn the_idle_age_and_the_disposable_limit_read_their_units() {
-    let config = parsed("clean_idle = \"3d\"\nmax_disposable = \"50GiB\"\n").unwrap();
+fn the_idle_age_reads_its_unit() {
+    let config = parsed("clean_idle = \"3d\"\n").unwrap();
     assert_eq!(
         config.clean_idle,
         Some(std::time::Duration::from_secs(3 * 24 * 60 * 60))
     );
-    assert_eq!(config.max_disposable, Some(50 * 1024 * 1024 * 1024));
 }
 
 #[test]
@@ -182,23 +180,6 @@ fn the_largest_file_an_archive_keeps_reads_its_unit() {
     let (line, reason) = invalid("\narchive_max_file = 100\n");
     assert_eq!(line, Some(2));
     assert!(reason.contains("archive_max_file"), "{reason}");
-}
-
-#[test]
-fn retain_reads_an_age_and_0_turns_the_expiry_off() {
-    let day = Duration::from_secs(24 * 60 * 60);
-    assert_eq!(parsed("").unwrap().retain, None);
-    let config = parsed("retain = \"10d\"\n").unwrap();
-    assert_eq!(config.retain, Some(Retain::After(day * 10)));
-    for off in ["0", "0d", "0s"] {
-        let config = parsed(&format!("retain = \"{off}\"\n")).unwrap();
-        assert_eq!(config.retain, Some(Retain::Off), "{off}");
-    }
-    for bad in ["\"30\"", "\"-1d\"", "\"\"", "30"] {
-        let (line, reason) = invalid(&format!("\nretain = {bad}\n"));
-        assert_eq!(line, Some(2), "{bad}");
-        assert!(reason.contains("retain"), "{reason}");
-    }
 }
 
 #[test]
@@ -220,13 +201,10 @@ fn archive_idle_reads_an_age_and_0_turns_the_idle_archive_off() {
 }
 
 #[test]
-fn an_idle_age_or_a_limit_without_a_unit_is_refused_with_its_line() {
+fn an_idle_age_without_a_unit_is_refused_with_its_line() {
     let (line, reason) = invalid("clean_idle = \"7\"\n");
     assert_eq!(line, Some(1));
     assert!(reason.contains("clean_idle"), "{reason}");
-    let (line, reason) = invalid("\nmax_disposable = 50\n");
-    assert_eq!(line, Some(2));
-    assert!(reason.contains("max_disposable"), "{reason}");
 }
 
 #[test]

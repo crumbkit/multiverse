@@ -54,24 +54,16 @@ struct Keys {
     /// How long a checkout goes unmodified before `mxv clean` cleans it: a
     /// whole number and w, d, h, m or s, such as "7d", the default.
     clean_idle: Option<String>,
-    /// The size that `mxv clean --over-limit` keeps all disposable
-    /// directories under: a whole number and B, KiB, MiB, GiB, TiB, KB, MB,
-    /// GB or TB, such as "50GiB". It has no default.
-    max_disposable: Option<String>,
-    /// How long a workspace goes unmodified before `mxv clean --all` archives
-    /// it, in the form of `clean_idle`. The default is "14d", and "0" turns it
-    /// off.
+    /// How long a workspace goes unmodified before `mxv reclaim --need disk`
+    /// archives it, in the form of `clean_idle`. The default is "14d", and
+    /// "0" turns it off.
     archive_idle: Option<String>,
-    /// The age from which `mxv clean --expire` deletes a finished archive for
-    /// good, in the form of `clean_idle`. The default is "30d", and "0" turns
-    /// expiry off.
-    retain: Option<String>,
     /// How long a running workspace goes unused before `mxv reclaim` may stop
     /// it, in the form of `clean_idle`. The default is "2h".
     stop_idle: Option<String>,
-    /// The largest uncommitted file that `mxv archive` keeps, in the form of
-    /// `max_disposable`. A larger one refuses the archive. The default is
-    /// "100MiB".
+    /// The largest uncommitted file that `mxv archive` keeps: a whole number
+    /// and B, KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as "100MiB". A larger
+    /// one refuses the archive. The default is "100MiB".
     archive_max_file: Option<String>,
     /// The loopback address and port where the proxy serves HTTP. The default
     /// is "127.0.0.1:80".

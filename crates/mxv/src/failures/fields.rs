@@ -7,7 +7,7 @@ use multiverse::{Error, SshRefusal};
 use super::codes::{
     BRANCH_EXISTS, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_NAME_TAKEN,
     CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES, CHECKOUT_UNOWNED,
-    CHECKOUT_UNPUSHED_COMMITS, CONFIG_INVALID, CONFIG_NO_LIMIT, CONFIG_UNREADABLE, DIRECTORY_TAKEN,
+    CHECKOUT_UNPUSHED_COMMITS, CONFIG_INVALID, CONFIG_UNREADABLE, DIRECTORY_TAKEN,
     ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT, FILE_UNWRITABLE, GIT_FAILED,
     GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_NEEDED,
     MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, ORIGIN_NO_DEFAULT_BRANCH,
@@ -52,7 +52,6 @@ impl Failure for MxvFailure {
             Self::RelativeRoot { .. } => ENVIRONMENT_RELATIVE_ROOT,
             Self::BadConfig { .. } => CONFIG_INVALID,
             Self::ConfigUnreadable { .. } => CONFIG_UNREADABLE,
-            Self::NoLimit { .. } => CONFIG_NO_LIMIT,
             Self::PartlyCleaned { .. } => FILE_UNWRITABLE,
             Self::Library(error) => match error {
                 Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND,
@@ -191,7 +190,7 @@ impl Failure for MxvFailure {
                 }
                 fields
             }
-            Self::ConfigUnreadable { path, .. } | Self::NoLimit { path, .. } => {
+            Self::ConfigUnreadable { path, .. } => {
                 vec![Field::new("path", shown(path))]
             }
             Self::PartlyCleaned {
@@ -273,7 +272,6 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
         | MxvFailure::RelativeRoot { .. }
         | MxvFailure::BadConfig { .. }
         | MxvFailure::ConfigUnreadable { .. }
-        | MxvFailure::NoLimit { .. }
         | MxvFailure::PartlyCleaned { .. }
         | MxvFailure::Library(_) => Vec::new(),
     }

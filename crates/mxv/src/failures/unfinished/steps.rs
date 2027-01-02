@@ -7,9 +7,9 @@ use super::super::steps::Steps;
 use super::{HoldingArchive, RemoveUnfinished};
 
 impl RemoveUnfinished {
-    /// Returns `mxv repair --orphans`.
+    /// Returns `mxv clean orphans`.
     fn sweep(&self) -> Call {
-        Call::new(&["repair"]).flag("orphans")
+        Call::new(&["clean", "orphans"])
     }
 
     /// Returns the dry run of [`RemoveUnfinished::sweep`], which lists what
@@ -47,7 +47,7 @@ impl RemoveUnfinished {
 
     /// Returns the check of a finished archive that a person keeps, and then
     /// the commands that delete the archive and what remains.
-    /// `mxv remove --archived` deletes no run files, so `mxv repair --orphans`
+    /// `mxv remove --archived` deletes no run files, so `mxv clean orphans`
     /// deletes those once the archive is gone.
     fn finished_steps(&self, in_the_way: bool) -> Steps {
         let name = &self.name;
@@ -91,7 +91,7 @@ impl RemoveUnfinished {
         }
         steps.or(Recovery::after(
             check_rest("once the archive is deleted", true),
-            Then::Terminal(Call::new(&["repair"]).flag("orphans")),
+            Then::Terminal(Call::new(&["clean", "orphans"])),
         ))
     }
 
@@ -116,8 +116,8 @@ impl RemoveUnfinished {
     }
 }
 
-/// Returns the check, `when` it is time for it, before a run of `mxv repair
-/// --orphans`, which says what the run deletes, service data included, and
+/// Returns the check, `when` it is time for it, before a run of `mxv clean
+/// orphans`, which says what the run deletes, service data included, and
 /// the archives that a repair moved aside unless `keeps_aside`.
 fn check_rest(when: &str, keeps_aside: bool) -> String {
     let kept = if keeps_aside {

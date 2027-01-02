@@ -404,30 +404,6 @@ fn a_file_that_mxv_cannot_use_is_repaired_or_moved_away_and_never_deleted() {
 }
 
 #[test]
-fn a_clean_without_a_limit_offers_a_dry_run_of_every_workspace_with_the_flags_given() {
-    for (idle, disposable, runs) in [
-        (None, false, "`mxv clean --all --dry-run`"),
-        (
-            Some(std::time::Duration::from_secs(7200)),
-            true,
-            "`mxv clean --all --idle 7200s --disposable --dry-run`",
-        ),
-    ] {
-        let failure = MxvFailure::NoLimit {
-            path: "/c/config.toml".into(),
-            idle,
-            disposable,
-        };
-        assert_eq!(
-            repair(&failure),
-            "set `max_disposable = \"50GiB\"` in \"/c/config.toml\""
-        );
-        let [shows] = failure.alternatives().try_into().unwrap();
-        assert_eq!(run_line(&shows), runs);
-    }
-}
-
-#[test]
 fn a_lock_of_another_workspace_reads_as_a_defect_of_mxv_to_report() {
     let failure = MxvFailure::from(multiverse::Error::WrongLock {
         locked: "other".parse().unwrap(),

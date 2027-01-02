@@ -113,7 +113,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
     );
     assert_eq!(
         failure.recovery(),
-        Recovery::Run(Call::new(&["repair"]).flag("orphans").flag(super::DRY_RUN))
+        Recovery::Run(Call::new(&["clean", "orphans"]).flag(super::DRY_RUN))
     );
 }
 
@@ -123,7 +123,7 @@ fn an_unfinished_removal_of_service_data_names_service_data() {
 
     assert_eq!(
         failure.recovery(),
-        Recovery::Run(Call::new(&["repair"]).flag("orphans").flag(super::DRY_RUN))
+        Recovery::Run(Call::new(&["clean", "orphans"]).flag(super::DRY_RUN))
     );
     let text = failure.to_string();
     assert!(
@@ -168,7 +168,7 @@ fn an_unfinished_removal_beside_a_stopped_archive_offers_archive_removal_then_sw
         "{text}"
     );
     assert!(text.contains("remove --archived reading-list"), "{text}");
-    assert!(text.contains("repair --orphans"), "{text}");
+    assert!(text.contains("clean orphans"), "{text}");
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_ar
         ..beside
     };
     let text = printed(&run_files, false);
-    assert!(text.contains("repair --orphans"), "{text}");
+    assert!(text.contains("clean orphans"), "{text}");
 }
 
 #[test]

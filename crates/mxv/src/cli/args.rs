@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use clap::{ArgGroup, Args};
+use clap::Args;
 use crumbkit::{DryRun, Page, Yes};
 
 use super::repos::{Repos, StartArg};
@@ -176,51 +176,40 @@ pub(crate) struct ListArgs {
     pub(crate) sizes: bool,
 
     /// List the archived workspaces instead
-    ///
-    /// EXPIRES is the date from which mxv clean --expire deletes the archive. For an archive that holds work found nowhere else, it says never and gives the reason, and mxv clean --expire keeps that archive.
     #[arg(long, conflicts_with = "sizes")]
     pub(crate) archived: bool,
 }
 
-/// The arguments of `mxv sweep`.
+/// The arguments of `mxv clean all`.
 #[derive(Debug, Args)]
-pub(crate) struct SweepArgs {
-    /// Print the workspaces that the command would archive, and archive nothing.
+pub(crate) struct CleanAllArgs {
+    /// How long an idle checkout has been unmodified
+    ///
+    /// It is an age such as 7d, 36h or 0s, and defaults to the config file's clean_idle, or else 7d.
+    #[arg(long, value_name = "AGE", value_parser = parse_age)]
+    pub(crate) idle: Option<std::time::Duration>,
+
+    /// With --yes, also delete the paths that only mxv.toml declares disposable
+    ///
+    /// --yes alone keeps each path that only a repository's own mxv.toml declares disposable, because no person confirmed it.
+    #[arg(long)]
+    pub(crate) disposable: bool,
+
+    /// Print what the command would do, and change nothing.
     #[command(flatten)]
     pub(crate) dry_run: DryRun,
 
-    /// Archive the merged workspaces without asking.
+    /// Proceed without asking.
     #[command(flatten)]
     pub(crate) yes: Yes,
 }
 
-/// The arguments of `mxv clean`.
+/// The arguments of `mxv clean disposable`.
 #[derive(Debug, Args)]
-#[command(group(
-    ArgGroup::new("selection")
-        .required(true)
-        // `--expire` takes names. Each other pair conflicts below.
-        .multiple(true)
-        .args(["names", "all", "over_limit", "expire"])
-))]
-pub(crate) struct CleanArgs {
-    /// The workspaces, or with --expire the archives, separated by spaces
-    #[arg(value_name = "NAME", num_args = 1..=100)]
+pub(crate) struct CleanDisposableArgs {
+    /// The workspaces to clean disposable directories from, separated by spaces; omit to clean all idle workspaces
+    #[arg(value_name = "NAME", num_args = 0..=100)]
     pub(crate) names: Vec<String>,
-
-    /// Run every pass for every workspace
-    #[arg(long, conflicts_with_all = ["names", "over_limit"])]
-    pub(crate) all: bool,
-
-    /// Clean idle workspaces, oldest first, down to the config file's max_disposable
-    ///
-    /// It stops once the disposable directories of every workspace take no more than that.
-    #[arg(long, conflicts_with = "names")]
-    pub(crate) over_limit: bool,
-
-    /// Delete archives, all or named, older than retain in the config file (30d by default), after one question; --all deletes none
-    #[arg(long, conflicts_with_all = ["all", "over_limit", "idle", "disposable"])]
-    pub(crate) expire: bool,
 
     /// How long an idle checkout has been unmodified
     ///
@@ -239,6 +228,34 @@ pub(crate) struct CleanArgs {
     pub(crate) dry_run: DryRun,
 
     /// Delete without asking.
+    #[command(flatten)]
+    pub(crate) yes: Yes,
+}
+
+/// The arguments of `mxv clean merged`.
+#[derive(Debug, Args)]
+pub(crate) struct CleanMergedArgs {
+    /// Print the workspaces that the command would archive, and archive nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+
+    /// Archive the merged workspaces without asking.
+    #[command(flatten)]
+    pub(crate) yes: Yes,
+}
+
+/// The arguments of `mxv clean orphans`.
+#[derive(Debug, Args)]
+pub(crate) struct CleanOrphansArgs {
+    /// Also delete legacy archives moved aside by an earlier version of mxv, which hold the only copies of their files
+    #[arg(long)]
+    pub(crate) delete_aside: bool,
+
+    /// Print what the command would delete, and delete nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+
+    /// Delete what orphans lists without asking.
     #[command(flatten)]
     pub(crate) yes: Yes,
 }

@@ -53,7 +53,7 @@ pub enum Removed {
     /// The workspace, its record, its run files and its service data are gone.
     Done(RemovalDone),
     /// The checkouts and the record are gone, and a later step failed, so
-    /// what it names remains for `mxv repair --orphans`.
+    /// what it names remains for `mxv clean orphans`.
     Unfinished(Box<UnfinishedRemoval>),
     /// No record has the name, so nothing was stopped or deleted.
     Unchanged,

@@ -59,7 +59,7 @@ impl Given {
     }
 
     /// Returns the flags of `args`, in a run that is a dry run when
-    /// `dry_run`. A caller of `mxv sweep` or `mxv clean` gave none of the
+    /// `dry_run`. A caller of `mxv clean merged` or `mxv reclaim --need disk` gave none of the
     /// flags with which those archive a workspace.
     pub(crate) fn archive(args: &ArchiveArgs, dry_run: bool) -> Self {
         if args.unattended {

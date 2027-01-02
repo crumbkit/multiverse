@@ -164,17 +164,9 @@ fn assert_rows(output: &Output) {
 }
 
 #[test]
-fn a_sweep_keeps_each_workspace_that_changed_after_its_check() {
+fn a_clean_merged_keeps_each_workspace_that_changed_after_its_check() {
     let setup = setup();
-    let output = run(&setup, &["sweep", "--yes", "--json"]);
-    assert_rows(&output);
-    assert_kept(&setup, &[]);
-}
-
-#[test]
-fn a_clean_keeps_each_workspace_that_changed_after_its_check() {
-    let setup = setup();
-    let output = run(&setup, &["clean", "--all", "--yes", "--json", "--full"]);
+    let output = run(&setup, &["clean", "merged", "--yes", "--json"]);
     assert_rows(&output);
     assert_kept(&setup, &[]);
 }
@@ -210,7 +202,7 @@ fn a_unit_runs_on_when_the_change_came_first_and_is_named_when_it_made_the_chang
 
     let output = run_while(
         &setup,
-        &["sweep", "--yes", "--json"],
+        &["clean", "merged", "--yes", "--json"],
         &["a-early", "b-stop"],
         || write(&setup.checkout("a-early").join("late.md"), "late"),
     );

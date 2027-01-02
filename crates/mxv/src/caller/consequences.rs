@@ -12,16 +12,8 @@ pub(crate) const fn grant_allows(all: bool) -> &'static str {
     }
 }
 
-/// What a sweep of merged workspaces deletes.
-pub(super) const SWEEP_GOES: &str = "the directory and the build output of each merged workspace, whose commits and uncommitted work its archive keeps";
-
-/// Returns what the expiry of archives deletes.
-pub(crate) fn expiry_goes() -> String {
-    format!(
-        "each archive that its dry run names, with {}",
-        crate::clean::WITH_EACH
-    )
-}
+/// What `mxv clean merged` deletes.
+pub(super) const MERGED_GOES: &str = "the directory and the build output of each merged workspace, whose commits and uncommitted work its archive keeps";
 
 /// What a person allows with `mxv proxy trust`.
 pub(crate) const TRUST_ALLOWS: &str = "the command asks that person to let this machine trust the certificate authority of mxv's proxy, for every app";
@@ -30,7 +22,7 @@ pub(crate) const FORWARD_ALLOWS: &str = "the command asks that person for the pa
 /// What a person allows with `mxv proxy forward remove`.
 pub(crate) const UNFORWARD_ALLOWS: &str = "the command asks that person for the password of sudo and removes mxv-forward, which passes ports 80 and 443 of this machine to mxv's proxy";
 
-/// Returns what `mxv repair --orphans` deletes, with `--delete-aside` when
+/// Returns what `mxv clean orphans` deletes, with `--delete-aside` when
 /// `aside`.
 pub(crate) fn orphans_goes(aside: bool) -> String {
     let aside = if aside {

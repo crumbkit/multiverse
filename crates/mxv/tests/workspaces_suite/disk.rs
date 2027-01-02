@@ -215,7 +215,14 @@ fn clean_deletes_the_disposable_directories_of_an_idle_workspace_and_keeps_every
     write_bytes(&checkout.join("web/node_modules/left-pad/index.js"), 4096);
     write_text(&checkout.join(".env"), "TOKEN=x");
     write_text(&checkout.join("notes.md"), "notes");
-    let (exit, document) = setup.json(&["clean", "reading-list", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&[
+        "clean",
+        "disposable",
+        "reading-list",
+        "--idle",
+        "0s",
+        "--yes",
+    ]);
     assert_eq!(exit, 0, "{document}");
     let row = &document["data"][0];
     assert_eq!(row["state"], "cleaned", "{document}");
@@ -235,13 +242,13 @@ fn clean_keeps_a_workspace_that_changed_within_the_idle_age() {
     let setup = Setup::new();
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 1024);
-    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"][0]["state"], "kept");
     let reason = document["data"][0]["reason"].as_str().unwrap();
     assert!(reason.contains("within the idle age of 1w"), "{reason}");
     assert!(checkout.join("target").exists());
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"][0]["state"], "cleaned");
     assert!(!checkout.join("target").exists());
@@ -253,9 +260,9 @@ fn the_config_file_sets_the_idle_age_and_idle_overrides_it() {
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 1024);
     setup.config("clean_idle = \"0s\"\n");
-    let (_, document) = setup.json(&["clean", "--all", "--idle", "4d", "--dry-run"]);
+    let (_, document) = setup.json(&["clean", "disposable", "--idle", "4d", "--dry-run"]);
     assert_eq!(document["data"][0]["state"], "kept", "{document}");
-    let (_, document) = setup.json(&["clean", "--all", "--dry-run"]);
+    let (_, document) = setup.json(&["clean", "disposable", "--dry-run"]);
     assert_eq!(document["data"][0]["state"], "would_clean", "{document}");
 }
 
@@ -264,7 +271,7 @@ fn a_dry_run_of_clean_deletes_nothing_and_reports_what_it_would_free() {
     let setup = Setup::new();
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 64 * 1024);
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--dry-run"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--dry-run"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["dry_run"], true);
     assert_eq!(document["data"][0]["state"], "would_clean");
@@ -277,7 +284,7 @@ fn clean_without_yes_and_without_a_terminal_asks_for_yes() {
     let setup = Setup::new();
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 1024);
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::confirmation::needs_yes");
     assert!(checkout.join("target").exists());
@@ -288,8 +295,15 @@ fn clean_of_a_name_that_no_workspace_has_fails_for_that_name_and_cleans_the_othe
     let setup = Setup::new();
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 1024);
-    let (exit, document) =
-        setup.json(&["clean", "missing", "reading-list", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&[
+        "clean",
+        "disposable",
+        "missing",
+        "reading-list",
+        "--idle",
+        "0s",
+        "--yes",
+    ]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["data"][0]["name"], "reading-list", "{document}");
     assert_eq!(document["data"][0]["state"], "cleaned", "{document}");
@@ -311,7 +325,7 @@ fn clean_all_goes_on_past_a_workspace_that_it_cannot_measure() {
     break_checkout(&setup, "broken");
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 1024);
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["data"][0]["name"], "reading-list", "{document}");
     assert_eq!(document["data"][0]["state"], "cleaned", "{document}");
@@ -363,7 +377,7 @@ fn a_manifest_that_declares_every_path_disposable_is_refused_and_nothing_else_is
     let (_, shown) = setup.json(&["show", "reading-list", "--sizes"]);
     let warning = shown["data"][0]["warnings"].as_str().unwrap();
     assert!(warning.contains("mxv.toml"), "{shown}");
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(
         document["data"][0]["paths"][0], "app: target/",
@@ -383,7 +397,7 @@ fn clean_keeps_a_disposable_directory_that_holds_a_nested_repository() {
     let checkout = setup.created("reading-list");
     write_bytes(&checkout.join("target/debug/app"), 1024);
     git(&checkout, &["init", "--quiet", "node_modules/fork"]);
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     let row = &document["data"][0];
     assert_eq!(row["paths"][0], "app: target/", "{document}");
@@ -397,81 +411,34 @@ fn clean_keeps_a_disposable_directory_that_holds_a_nested_repository() {
 }
 
 #[test]
-fn clean_needs_names_all_or_over_limit() {
+fn clean_requires_a_subcommand_and_rejects_foreign_flags() {
     let setup = Setup::new();
-    assert_eq!(setup.exit(&["clean", "--yes"]), 2);
-    assert_eq!(setup.exit(&["clean", "reading-list", "--all"]), 2);
-}
-
-#[test]
-fn over_limit_cleans_the_oldest_idle_workspaces_until_the_total_is_under_the_limit() {
-    let setup = Setup::new();
-    for name in ["older", "newer", "newest"] {
-        let checkout = setup.created(name);
-        write_bytes(&checkout.join("target/debug/app"), 100 * 1024);
+    let output = setup.command(&["clean"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let help = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for subcommand in ["all", "disposable", "merged", "orphans"] {
+        assert!(help.contains(subcommand), "{help}");
     }
-    setup.config("max_disposable = \"250KiB\"\nclean_idle = \"0s\"\n");
-    let (exit, document) = setup.json(&["clean", "--over-limit", "--yes"]);
-    assert_eq!(exit, 0, "{document}");
-    let row = |name: &str| {
-        document["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == name)
-            .cloned()
-            .unwrap()
-    };
-    assert_eq!(row("older")["state"], "cleaned", "{document}");
-    assert_eq!(row("newer")["state"], "kept", "{document}");
-    let reason = row("newer")["reason"].as_str().unwrap().to_owned();
-    assert!(reason.contains("unchanged longer"), "{reason}");
-    assert!(!setup.checkout("older").join("target").exists());
-    assert!(setup.checkout("newer").join("target").exists());
-    let (_, document) = setup.json(&["clean", "--over-limit", "--yes"]);
-    let rows = document["data"].as_array().unwrap();
-    assert!(rows.iter().all(|row| row["state"] == "kept"), "{document}");
-    let reason = rows.iter().find(|row| row["name"] == "newer").unwrap()["reason"]
-        .as_str()
-        .unwrap();
-    assert!(reason.contains("within the limit"), "{reason}");
-}
-
-#[test]
-fn over_limit_without_a_limit_in_the_config_file_fails_with_no_limit() {
-    let setup = Setup::new();
-    setup.created("reading-list");
-    let (exit, document) = setup.json(&["clean", "--over-limit", "--yes"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::config::no_limit");
-    assert!(
-        document["recovery"].to_string().contains("max_disposable"),
-        "{document}"
-    );
-    let (_, document) = setup.json(&["clean", "--over-limit", "--idle", "2h", "--disposable"]);
-    // The clean that the caller asked for deletes what only a repository
-    // declares disposable, so a person takes it.
-    assert_eq!(
-        document["recovery"]["then"]["call"],
-        "mxv clean --over-limit --idle 7200s --disposable --dry-run",
-        "{document}"
-    );
-    assert_eq!(
-        document["alternatives"][0]["then"],
-        serde_json::json!({
-            "kind": "terminal",
-            "call": "mxv clean --over-limit --idle 7200s --disposable",
-        }),
-        "{document}"
-    );
-    let call = document["alternatives"][1]["call"].as_str().unwrap();
-    assert_eq!(
-        call, "mxv clean --all --idle 7200s --disposable --dry-run",
-        "{document}"
-    );
-    let words: Vec<&str> = call.split(' ').skip(1).collect();
-    let (exit, document) = setup.json(&words);
-    assert_eq!(exit, 0, "{document}");
+    for args in [
+        &["clean", "--yes"][..],
+        &["clean", "reading-list"],
+        &["clean", "all", "reading-list"],
+        &["clean", "all", "--delete-aside"],
+        &["clean", "disposable", "--delete-aside"],
+        &["clean", "merged", "reading-list"],
+        &["clean", "merged", "--idle", "1d"],
+        &["clean", "merged", "--disposable"],
+        &["clean", "merged", "--delete-aside"],
+        &["clean", "orphans", "reading-list"],
+        &["clean", "orphans", "--idle", "1d"],
+        &["clean", "orphans", "--disposable"],
+    ] {
+        assert_eq!(setup.exit(args), 2, "{args:?}");
+    }
 }
 
 /// Writes an ignored `node_modules/` and `target/` into the clone, as an
@@ -585,7 +552,7 @@ fn a_path_that_cannot_be_deleted_in_full_fails_its_workspace_and_names_the_entry
     write_bytes(&checkout.join("web/node_modules/left-pad/index.js"), 1024);
     let locked = checkout.join("target/locked");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(exit, 1, "{document}");
     let failure = &document["failures"][0];
@@ -612,7 +579,7 @@ fn the_refusal_of_clean_escapes_the_path_that_it_cannot_delete() {
     let locked = checkout.join("target/li\u{2028}ne co\u{200b}py re\u{202e}verse");
     write_bytes(&locked.join("app"), 1024);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(exit, 1, "{document}");
     let failure = &document["failures"][0];
@@ -681,13 +648,13 @@ fn show_and_clean_mark_a_path_that_only_the_manifest_declares_disposable() {
     };
     assert_eq!(source("data/"), "manifest", "{shown}");
     assert_eq!(source("target/"), "built_in", "{shown}");
-    let (_, document) = setup.json(&["clean", "--all", "--idle", "0s", "--dry-run"]);
+    let (_, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--dry-run"]);
     assert_eq!(
         document["data"][0]["manifest_paths"][0], "app: data/",
         "{document}"
     );
     let output = setup
-        .command(&["clean", "--all", "--idle", "0s"])
+        .command(&["clean", "disposable", "--idle", "0s"])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -705,7 +672,7 @@ fn clean_with_yes_keeps_a_manifest_only_disposable_path_and_deletes_it_with_disp
     );
     write_text(&checkout.join("data/pg.db"), "rows");
     write_bytes(&checkout.join("target/debug/app"), 1024);
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     let row = &document["data"][0];
     assert_eq!(row["state"], "cleaned", "{document}");
@@ -717,13 +684,20 @@ fn clean_with_yes_keeps_a_manifest_only_disposable_path_and_deletes_it_with_disp
     let skipped = row["skipped"][0].as_str().unwrap();
     assert!(skipped.contains("\"app\": \"data/\""), "{skipped}");
     assert!(
-        skipped.contains("let a person run `mxv clean reading-list --idle 0s`"),
+        skipped.contains("let a person run `mxv clean disposable reading-list --idle 0s`"),
         "{skipped}"
     );
     assert!(checkout.join("data/pg.db").exists());
     assert!(!checkout.join("target").exists());
 
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes", "--disposable"]);
+    let (exit, document) = setup.json(&[
+        "clean",
+        "disposable",
+        "--idle",
+        "0s",
+        "--yes",
+        "--disposable",
+    ]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(
         document["data"][0]["manifest_paths"][0], "app: data/",
@@ -742,7 +716,7 @@ fn a_workspace_whose_every_disposable_path_is_kept_names_them_in_its_reason() {
         ".env\ntarget/\nnode_modules/\ndata/\nmxv.toml\n",
     );
     write_text(&checkout.join("data/pg.db"), "rows");
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     let row = &document["data"][0];
     assert_eq!(row["state"], "kept", "{document}");
@@ -773,7 +747,14 @@ fn clean_and_reclaim_of_a_live_workspace_leave_undeclared_test_output() {
         "{document}"
     );
     for args in [
-        &["clean", "--all", "--idle", "0s", "--yes", "--disposable"][..],
+        &[
+            "clean",
+            "disposable",
+            "--idle",
+            "0s",
+            "--yes",
+            "--disposable",
+        ][..],
         &["reclaim", "--need", "disk=1GiB", "--disposable"],
     ] {
         let (_, document) = setup.json(args);

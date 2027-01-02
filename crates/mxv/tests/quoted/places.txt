@@ -901,40 +901,34 @@ mxv/src/caller.rs | words | 1 | check(goes)
 mxv/src/caller.rs | words | 2 | goes
 mxv/src/caller/consequences.rs | words | 1 | aside
 mxv/src/caller/consequences.rs | words | 1 | declared
-mxv/src/caller/verbs.rs | value | 1 | archived
 mxv/src/caller/verbs.rs | value | 1 | bytes
 mxv/src/caller/verbs.rs | words | 2 | disposable_goes(args.disposable)
 mxv/src/calls.rs | value | 1 | path.join(" ")
 mxv/src/calls.rs | value | 1 | words.first().map_or("", String::as_str)
 mxv/src/calls.rs | words | 1 | goes
 mxv/src/clean.rs | name | 1 | candidate.workspace.name
-mxv/src/clean.rs | number | 1 | workspaces_text(picked.len())
-mxv/src/clean.rs | words | 1 | &line
+mxv/src/clean.rs | name | 1 | names.join(", ")
+mxv/src/clean.rs | name | 2 | one.workspace.name
+mxv/src/clean.rs | number | 1 | workspaces_text(many.len())
 mxv/src/clean.rs | words | 1 | declared.join(", ")
-mxv/src/clean/archiving.rs | name | 1 | candidate.workspace.name
-mxv/src/clean/archiving.rs | name | 1 | names.join(", ")
+mxv/src/clean.rs | words | 1 | named
+mxv/src/clean.rs | words | 1 | whose
+mxv/src/clean.rs | words | 3 | paths
 mxv/src/clean/archiving.rs | number | 1 | Size(derived)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.archived_bytes)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.cleaned)
-mxv/src/clean/archiving.rs | number | 1 | Size(self.deleted_bytes)
 mxv/src/clean/archiving.rs | number | 1 | Size(total)
-mxv/src/clean/archiving.rs | number | 1 | crate::archive::counted(self.deleted, "archive", "archives")
-mxv/src/clean/archiving.rs | number | 1 | line
 mxv/src/clean/archiving.rs | number | 1 | super::workspaces_text(self.archived)
 mxv/src/clean/archiving.rs | words | 1 | failure
-mxv/src/clean/archiving.rs | words | 1 | fallback
 mxv/src/clean/archiving.rs | words | 1 | first.join(", ")
 mxv/src/clean/archiving.rs | words | 1 | frees
 mxv/src/clean/archiving.rs | words | 1 | last
 mxv/src/clean/archiving.rs | words | 1 | one
 mxv/src/clean/archiving.rs | words | 1 | reason
-mxv/src/clean/archiving.rs | words | 1 | why
-mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*after)
-mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*age)
+mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(self.after)
+mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(self.age)
 mxv/src/clean/archiving/plan.rs | system | 1 | one_line(error)
 mxv/src/clean/archiving/plan.rs | system | 1 | text.strip_suffix('.').unwrap_or(text)
-mxv/src/clean/archiving/plan.rs | words | 1 | &self.short()
-mxv/src/clean/archiving/plan.rs | words | 1 | bases
 mxv/src/clean/archiving/plan.rs | words | 1 | joint
 mxv/src/clean/archiving/plan.rs | words | 1 | self.short()
 mxv/src/clean/archiving/plan.rs | words | 1 | why.short()
@@ -946,47 +940,44 @@ mxv/src/clean/candidate.rs | number | 2 | Size(limit)
 mxv/src/clean/candidate.rs | words | 1 | failed.error
 mxv/src/clean/candidate.rs | words | 1 | reason
 mxv/src/clean/candidate.rs | words | 1 | repair
-mxv/src/clean/ending.rs | name | 1 | name
-mxv/src/clean/ending.rs | words | 2 | whose
-mxv/src/clean/ending.rs | words | 4 | paths
-mxv/src/clean/expiry/words.rs | name | 2 | one.archive.name
-mxv/src/clean/expiry/words.rs | name | 2 | other
-mxv/src/clean/expiry/words.rs | number | 1 | age_in_words(one.age)
-mxv/src/clean/expiry/words.rs | number | 1 | count
-mxv/src/clean/expiry/words.rs | number | 1 | counted(count, "secret", "secrets")
-mxv/src/clean/expiry/words.rs | number | 1 | counted(due.len(), "archive", "archives")
-mxv/src/clean/expiry/words.rs | number | 1 | days
-mxv/src/clean/expiry/words.rs | number | 1 | in_words(retain)
-mxv/src/clean/expiry/words.rs | number | 2 | retain
-mxv/src/clean/expiry/words.rs | number | 2 | seconds / unit
-mxv/src/clean/expiry/words.rs | number | 3 | age_text(age)
-mxv/src/clean/expiry/words.rs | number | 3 | length(retain)
-mxv/src/clean/expiry/words.rs | words | 1 | error
-mxv/src/clean/expiry/words.rs | words | 1 | exist
-mxv/src/clean/expiry/words.rs | words | 1 | expired(one.age, retain)
-mxv/src/clean/expiry/words.rs | words | 1 | failure
-mxv/src/clean/expiry/words.rs | words | 1 | if days == 1 { "day" } else { "days" }
-mxv/src/clean/expiry/words.rs | words | 1 | problem
-mxv/src/clean/expiry/words.rs | words | 1 | reason
-mxv/src/clean/expiry/words.rs | words | 1 | why
-mxv/src/clean/expiry/words.rs | words | 2 | here
-mxv/src/clean/expiry/words.rs | words | 2 | line
-mxv/src/clean/expiry/words.rs | words | 2 | name
-mxv/src/clean/expiry/words.rs | words | 2 | pushed
-mxv/src/clean/expiry/words.rs | words | 3 | and_list(&what)
-mxv/src/clean/expiry/words.rs | words | 3 | need
-mxv/src/clean/repair.rs | number | 1 | Size(bytes)
-mxv/src/clean/repair.rs | number | 2 | Size(self.derived_bytes())
-mxv/src/clean/repair.rs | words | 1 | archive::and_list(&parts)
-mxv/src/clean/repair.rs | words | 1 | archive::counted(self.broken.len(), "broken record", "broken records")
+mxv/src/clean/merged.rs | name | 1 | many.join(", ")
+mxv/src/clean/merged.rs | name | 1 | one
+mxv/src/clean/merged.rs | name | 5 | name
+mxv/src/clean/merged.rs | number | 1 | Size(*bytes)
+mxv/src/clean/merged.rs | number | 1 | Size(freed)
+mxv/src/clean/merged.rs | number | 1 | workspaces_text(archived)
+mxv/src/clean/merged.rs | system | 3 | error
+mxv/src/clean/merged.rs | words | 1 | declared.join(", ")
+mxv/src/clean/merged.rs | words | 1 | noun
+mxv/src/clean/merged.rs | words | 1 | reason
+mxv/src/clean/merged.rs | words | 1 | retry(mount)
+mxv/src/clean/merged.rs | words | 1 | text
+mxv/src/clean/merged.rs | words | 1 | verb
+mxv/src/clean/merged.rs | words | 1 | warning
+mxv/src/clean/merged.rs | words | 1 | why
+mxv/src/clean/merged.rs | words | 2 | paths
+mxv/src/clean/merged.rs | words | 2 | whose
+mxv/src/clean/orphans.rs | name | 1 | name
+mxv/src/clean/orphans.rs | name | 2 | id
+mxv/src/clean/orphans.rs | number | 1 | Size(freed)
+mxv/src/clean/orphans.rs | number | 1 | counted(deleted_count, "orphan item", "orphan items")
+mxv/src/clean/orphans.rs | number | 1 | counted(paths, "path", "paths")
+mxv/src/clean/orphans.rs | number | 2 | size
+mxv/src/clean/orphans.rs | value | 1 | lines
+mxv/src/clean/orphans.rs | words | 1 | reasons.join("; ")
+mxv/src/clean/orphans.rs | words | 1 | servers
+mxv/src/clean/orphans.rs | words | 1 | tail
+mxv/src/clean/orphans.rs | words | 1 | verb
+mxv/src/clean/orphans.rs | words | 1 | why
+mxv/src/clean/orphans.rs | words | 2 | base_desc
+mxv/src/clean/orphans.rs | words | 2 | failure
+mxv/src/clean/orphans.rs | words | 2 | item
+mxv/src/clean/orphans.rs | words | 2 | kind_desc
+mxv/src/clean/orphans.rs | words | 4 | clause
+mxv/src/clean/repair.rs | number | 4 | size
 mxv/src/clean/row.rs | item | 1 | found.checkout
 mxv/src/clean/row.rs | item | 1 | found.path
 mxv/src/clean/row.rs | number | 1 | count
-mxv/src/clean/row.rs | number | 1 | self.disposable
-mxv/src/clean/row.rs | number | 1 | self.freed
-mxv/src/clean/row.rs | number | 2 | limit
-mxv/src/clean/row.rs | words | 1 | deletes
-mxv/src/clean/row.rs | words | 1 | frees
 mxv/src/clean/row.rs | words | 1 | kept.reason
 mxv/src/clean/row.rs | words | 1 | texts.join("; ")
 mxv/src/cli/repos.rs | number | 1 | number
@@ -1400,27 +1391,8 @@ mxv/src/reclaim/row.rs | number | 1 | self.count
 mxv/src/reclaim/row.rs | words | 1 | frees
 mxv/src/reclaim/row.rs | words | 1 | verb
 mxv/src/reclaim/row.rs | words | 1 | what
-mxv/src/repair/orphans.rs | name | 1 | self.name.as_deref().unwrap_or_default()
-mxv/src/repair/orphans.rs | name | 2 | id
-mxv/src/repair/orphans.rs | number | 2 | size
-mxv/src/repair/orphans.rs | value | 1 | lines.collect::<String>()
-mxv/src/repair/orphans.rs | words | 1 | counted(paths, "path", "paths")
-mxv/src/repair/orphans.rs | words | 1 | servers
-mxv/src/repair/orphans.rs | words | 2 | clause
-mxv/src/repair/orphans.rs | words | 2 | comma
-mxv/src/repair/orphans.rs | words | 2 | item
-mxv/src/repair/orphans.rs | words | 3 | reasons
-mxv/src/repair/orphans.rs | words | 5 | end
-mxv/src/repair/orphans.rs | words | 5 | what
-mxv/src/repair/result.rs | value | 1 | lines.join("\n")
-mxv/src/repair/result.rs | words | 1 | printable(warning)
 mxv/src/rows/archived.rs | name | 1 | printable(&self.name)
 mxv/src/rows/archived.rs | words | 5 | deletes
-mxv/src/rows/expires.rs | number | 1 | day
-mxv/src/rows/expires.rs | number | 1 | month
-mxv/src/rows/expires.rs | number | 1 | year
-mxv/src/rows/expires.rs | value | 1 | self.0.date.as_deref().unwrap_or_default()
-mxv/src/rows/expires.rs | words | 1 | reason
 mxv/src/rows/placed.rs | words | 1 | match self { Self::Workspace => "workspace", Self::Repository => "repository", Self::Merged => "merged", Self::None => "none", }
 mxv/src/rows/process.rs | name | 1 | variable
 mxv/src/rows/process.rs | number | 1 | code
@@ -1557,22 +1529,6 @@ mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( ||
 mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( || "the starmap file".to_owned(), |file| multiverse::quoted_path(file).to_string() )
 mxv/src/run_failures/unrunnable.rs | words | 1 | program
 mxv/src/run_failures/unrunnable.rs | words | 1 | server
-mxv/src/sweep.rs | name | 1 | merged.join(", ")
-mxv/src/sweep.rs | name | 3 | name
-mxv/src/sweep.rs | system | 3 | error
-mxv/src/sweep.rs | words | 1 | reason
-mxv/src/sweep.rs | words | 1 | warning
-mxv/src/sweep/row.rs | name | 1 | name
-mxv/src/sweep/row.rs | name | 1 | row.name
-mxv/src/sweep/row.rs | number | 1 | Size(*bytes)
-mxv/src/sweep/row.rs | number | 1 | Size(self.freed)
-mxv/src/sweep/row.rs | number | 1 | count
-mxv/src/sweep/row.rs | words | 1 | counted(self.archived)
-mxv/src/sweep/row.rs | words | 1 | noun
-mxv/src/sweep/row.rs | words | 1 | retry(mount)
-mxv/src/sweep/row.rs | words | 1 | text
-mxv/src/sweep/row.rs | words | 1 | verb
-mxv/src/sweep/row.rs | words | 1 | why
 mxv/src/terminal.rs | number | 3 | line
 mxv/src/terminal.rs | value | 1 | warning_line(warning)
 mxv/src/terminal.rs | words | 1 | multiverse::printable(warning)

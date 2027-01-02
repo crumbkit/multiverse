@@ -36,14 +36,12 @@ mod processes;
 mod proxy;
 mod question;
 mod reclaim;
-mod repair;
 mod rows;
 mod run;
 mod run_failures;
 mod signals;
 mod skills;
 mod source;
-mod sweep;
 mod terminal;
 #[cfg(test)]
 mod testing;
@@ -99,7 +97,7 @@ pub use crate::failures::{
     BRANCH_EXISTS, BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
     CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_NAME_TAKEN, CHECKOUT_NOT_FOUND,
     CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES, CHECKOUT_UNOWNED, CHECKOUT_UNPUSHED_COMMITS,
-    CONFIG_INVALID, CONFIG_NO_LIMIT, CONFIG_UNREADABLE, DIRECTORY_TAKEN, ENVIRONMENT_NO_DIRECTORY,
+    CONFIG_INVALID, CONFIG_UNREADABLE, DIRECTORY_TAKEN, ENVIRONMENT_NO_DIRECTORY,
     ENVIRONMENT_RELATIVE_ROOT, FILE_UNWRITABLE, GIT_FAILED, GIT_NOT_FOUND, GIT_TIMED_OUT,
     GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_NEEDED, MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED,
     MIRROR_LOCKED, ORIGIN_NO_DEFAULT_BRANCH, ORIGIN_REFUSED, PATH_INACCESSIBLE, PHASE_FAILED,
@@ -207,8 +205,11 @@ where
     // The steps of a failure repeat the command only as its caller can.
     let caller = caller::Caller::new(&cli.verb, output.is_dry_run(), environment);
     match cli.verb {
-        Verb::New(args) => sweep::new(output, environment, &args, &caller),
-        Verb::Sweep(args) => sweep::run(output, environment, &args, &caller),
+        Verb::New(args) => proxy::serving(
+            output,
+            |output, _served| caller.told(verbs::new(output, environment, &args)),
+            |output, result| crumbkit::finish(output, verbs::NEW, result),
+        ),
         Verb::Add(args) if args.needed => needed::finish(output, environment, &args),
         Verb::Add(args) => {
             let result = verbs::add(&output, environment, &args);
@@ -236,11 +237,16 @@ where
         // `clean` and `reclaim` archive workspaces, so the proxy loses
         // their routes, and they read `--dry-run` through `&mut output`, so
         // they run before `finish`.
-        Verb::Clean(args) => proxy::serving(
-            output,
-            |output, served| caller.told(clean::clean(output, environment, &args, &caller, served)),
-            |output, result| crumbkit::finish(output, clean::CLEAN, result),
-        ),
+        Verb::Clean { command } => {
+            let document = clean::document(&command);
+            proxy::serving(
+                output,
+                |output, served| {
+                    caller.told(clean::clean(output, environment, &command, &caller, served))
+                },
+                |output, result| crumbkit::finish(output, document, result),
+            )
+        }
         Verb::Reclaim(args) => proxy::serving(
             output,
             |output, served| {
@@ -313,12 +319,6 @@ where
             |output, served| caller.told(archive::restore(output, environment, &args, served)),
             |output, result| crumbkit::finish(output, archive::RESTORE, result),
         ),
-        // `repair` reads `--dry-run` and asks for confirmation through
-        // `&mut output`, so it runs before `finish`.
-        Verb::Repair(args) => {
-            let result = caller.told(repair::repair(&mut output, environment, &args));
-            crumbkit::finish(output, repair::REPAIR, result)
-        }
         // crumbkit's own commands read the command tree through
         // `&mut output`, so each runs before `finish` takes `output`.
         Verb::Commands {

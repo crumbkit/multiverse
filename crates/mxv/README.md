@@ -378,9 +378,7 @@ ports_range = [20000, 29999]
 disposable = ["coverage/"]          # more disposable globs for every repository
 clone_on_new = ["node_modules/"]    # the ignored directories that `mxv new` clones
 clean_idle = "7d"                   # the idle age that `mxv clean` waits for
-max_disposable = "50GiB"            # the limit that `mxv clean --over-limit` cleans down to
-archive_idle = "14d"                # the idle age after which `mxv clean --all` archives a workspace; "0" turns it off
-retain = "30d"                      # the age after which `mxv clean --expire` deletes an archive for good; "0" turns it off
+archive_idle = "14d"                # the idle age after which `mxv reclaim --need disk` archives a workspace; "0" turns it off
 stop_idle = "2h"                    # the idle age that `mxv reclaim` waits for before it stops a workspace
 archive_max_file = "100MiB"         # the largest uncommitted file that `mxv archive` keeps
 ```
@@ -400,8 +398,7 @@ every port of the range is held by a workspace or taken, `mxv up` fails
 with `mxv::port::exhausted`; a wider range fixes it.
 
 [Disk space](#disk-space) describes `disposable`, `clone_on_new`,
-`clean_idle`, `max_disposable` and `archive_idle`,
-[The expiry of archives](#the-expiry-of-archives) describes `retain`,
+`clean_idle` and `archive_idle`,
 [Freeing memory](#freeing-memory) describes `stop_idle`, and
 [What refuses an archive](#what-refuses-an-archive) describes
 `archive_max_file`.
@@ -2629,8 +2626,8 @@ A workspace's service data, in
 `$XDG_DATA_HOME/mxv/services/<workspace id>/`, holds its cluster and secret. `mxv archive` and `mxv restore` keep
 it, because the restored workspace keeps its stable id. `mxv remove`
 deletes it after every unit stops, and so does `mxv remove --archived`,
-and each names the directory in its question and its result. `mxv repair
---orphans` lists the service data of an id that no workspace or archive
+and each names the directory in its question and its result. `mxv clean
+orphans` lists the service data of an id that no workspace or archive
 holds and deletes it after you confirm. Its question names every path that a yes
 deletes.
 
@@ -3689,28 +3686,28 @@ record, so `mxv remove` can run again:
 mxv deletes the run files and the service data after
 the record. A removal that fails at one of them fails with
 `mxv::remove::unfinished`, which names what remains, and a second
-`mxv remove` has nothing to do. Its recovery runs `mxv repair --orphans
+`mxv remove` has nothing to do. Its recovery runs `mxv clean orphans
 --dry-run`, and a person
-then runs it in a terminal without `--dry-run`. That repair lists
+then runs it in a terminal without `--dry-run`. That sweep lists
 everything that no record names, including what other removed workspaces
 left, and deletes it after you confirm. Its question names every path
 that it deletes, and with `--dry-run` it only lists them.
-Without `--delete-aside` it keeps each archive that a repair moved aside and what
+Without `--delete-aside` it keeps each archive that an earlier repair moved aside and what
 that archive holds.
 
-`mxv repair --orphans` skips what an archive holds: the service data of its
+`mxv clean orphans` skips what an archive holds: the service data of its
 workspace, and for a legacy archive that stopped partway, the run files of its
 name. When such an archive holds what remains, the failure names the commands
 that delete what remains, in order, and its recovery runs the first:
 
 - For a legacy archive that stopped partway (`retiring` or `retired`):
   `mxv remove --archived NAME` deletes the archive and its service data, and
-  `mxv repair --orphans` deletes any remaining run files.
+  `mxv clean orphans` deletes any remaining run files.
 - For a finished archive holding the workspace's stable id (for example after
   a restore stopped before deleting its archive): `mxv restore NAME --dry-run`
   checks whether the commits that a restore needs are still there, and
   `mxv remove --archived NAME` deletes the archive and the service data
-  (followed by `mxv repair --orphans` when run files remain).
+  (followed by `mxv clean orphans` when run files remain).
 
 ## Archiving a workspace
 
@@ -3861,10 +3858,8 @@ checkouts and before deleting the live workspace record is finished by running
 `mxv archive -w NAME` again (while any remaining checkout refuses with
 `mxv::archive::name_taken`), and a finished archive reports `unchanged`.
 
-An archive stays until you delete it. `mxv clean --all` never deletes an
-archive; only `mxv clean --expire` deletes archives by their age, as
-[The expiry of archives](#the-expiry-of-archives) describes. `mxv list
---archived` lists them with each one's age, the date from which it expires and
+An archive stays until you delete it. `mxv clean` never deletes an
+archive. `mxv list --archived` lists them with each one's age and
 the number of commits that exist only on this machine. `mxv remove --archived
 NAME` deletes an archive (including any legacy unfinished archive left by an
 earlier version of mxv), any legacy data directory, its service data, its saved
@@ -3975,7 +3970,7 @@ A restore refuses, and builds nothing, with these codes:
 
 | Code | Cause |
 | --- | --- |
-| `mxv::restore::not_found` | No archive and no workspace has the name, or for `mxv clean --expire NAME`, no archive has it. |
+| `mxv::restore::not_found` | No archive and no workspace has the name. |
 | `mxv::restore::name_taken` | A workspace of another stable id holds the name, a workspace of the archive's stable id has lost its directory or a checkout's directory, or something exists at the recorded path. |
 | `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
 | `mxv::restore::commit_missing` | No repository that mxv can read holds the pinned commit. |
@@ -3985,11 +3980,11 @@ A restore refuses, and builds nothing, with these codes:
 
 ## Archiving merged workspaces
 
-`mxv sweep` archives each workspace whose change has merged and reports the
+`mxv clean merged` archives each workspace whose change has merged and reports the
 disk space that this freed. The archive is the one that `mxv archive` makes, so
 `mxv restore NAME` can rebuild the workspace from
-the commits it kept. A sweep that is not a dry run asks before it archives,
-unless `--yes` is given. `mxv sweep --dry-run` lists what it would archive.
+the commits it kept. A run that is not a dry run asks before it archives,
+unless `--yes` is given. `mxv clean merged --dry-run` lists what it would archive.
 
 A workspace counts as merged when all of these hold:
 
@@ -4021,23 +4016,21 @@ deleted it.
 
 `mxv new --board-mount BOARD:PATH` records that the workspace belongs to the
 board mount PATH in the board at the directory BOARD, and repeating the flag or
-separating the values with commas records several. After the sweep archives
+separating the values with commas records several. After `mxv clean merged` archives
 the workspace it runs `board -C BOARD mount update PATH` for each one. A
 failed update does not undo the archive. It prints a warning that names the
-command to run again, and the row's `mount_failures` lists the mounts.
+command to run again, and records it in the row's `warnings`.
 
-The sweep decides up to four workspaces at the same time, and the others wait
+The merged check decides up to four workspaces at the same time, and the others wait
 until one of these is decided. The archives follow one at a time, once every
-workspace is decided. `mxv clean` decides in the same way which workspaces have
-merged.
+workspace is decided.
 
-The sweep decides every workspace before the first archive, so a workspace can
+`mxv clean merged` decides every workspace before the first archive, so a workspace can
 change between its decision and its archive. The archive contacts neither origin
 nor GitHub again. Under the workspace's lock, it compares each checkout with
 the branch and commit that it had checked out when the decision began, and looks
 for uncommitted changes and stashes. It does so before it stops the units, and
-again right before it deletes the checkouts. The archives of merged workspaces
-by `mxv new` and `mxv clean` compare in the same way. Each row reports what the
+again right before it deletes the checkouts. Each row reports what the
 archive did:
 
 - A workspace that changed since its decision began stays, and the row's reason
@@ -4047,24 +4040,21 @@ archive did:
   holds them and `mxv restore NAME` brings them back. Gitignored files inside
   checkouts are discarded when the checkouts are removed.
 - A change made while the archive already deletes the checkouts goes into the
-  archive's work-in-progress commits, or ends the archive. The row's
-  `uncommitted` lists the checkouts that hold such work, the sweep prints a
-  warning, and `mxv restore NAME` puts the work back uncommitted.
-- The row's `warnings` lists what the archive could not read or finish, and
-  the sweep prints each one.
-- A workspace that another run archived first has the state
-  `already_archived`, and the sweep counts no freed space for it.
+  archive's work-in-progress commits, or ends the archive. `mxv clean merged`
+  prints a warning naming the checkouts that hold such work, and
+  `mxv restore NAME` puts the work back uncommitted.
+- The row's `warnings` lists what the archive could not read or finish (and any
+  failed board-mount updates), and `mxv clean merged` prints each one.
+- A workspace that another run archived first has the state `kept` with the
+  reason that an earlier run archived it already, and counts no freed space.
 - An archive that fails while the workspace's directory exists keeps the
   workspace, and the row's reason names the failure.
 - An archive that fails after it deleted the workspace's directory counts as
-  archived. The sweep still updates the board mounts, and the row's reason
-  names the failure. The next step, `mxv archive --workspace NAME`, finishes
-  the archive.
+  archived. `mxv clean merged` still updates the board mounts, and the row's
+  reason names the failure and `mxv archive --workspace NAME` to finish it.
 
-The sweep prints at most ten such steps, and when more archives failed, a last
-step gives `mxv list --archived --all`. `--json` holds the steps in `next`. A
-workspace that the sweep archived needs nothing more, so it has no step, and
-the line about it names the `mxv restore NAME` that brings it back.
+For each workspace it archives cleanly, the note after the rows names
+`mxv restore NAME` to bring it back.
 
 A kill or a failed write leaves these states, and each has a recovery:
 
@@ -4181,149 +4171,39 @@ When a repository's `mxv.toml` is invalid, `show`, `clean` and `remove` use
 the built-in set and the config file's globs for that checkout, and print
 why in `warnings`.
 
-### The spring clean
+### Cleaning workspaces and orphans
 
-`mxv clean --all` runs three passes, in this order:
+`mxv clean` has four subcommands (`mxv/clean-all/v1`,
+`mxv/clean-disposable/v1`, `mxv/clean-merged/v1`, and `mxv/clean-orphans/v1`):
 
-1. The repair pass deletes the derived state that `mxv repair --orphans`
-   deletes without data loss: the run files of a name that no workspace has,
-   and phase's run record and logs of a workspace id that no record holds. It
-   leaves the service data of removed workspaces, legacy archives moved aside,
-   and broken records to a person. The note after the rows names the space that
-   `mxv repair --orphans --dry-run` lists, and the broken records, whose next
-   steps `mxv list` and `mxv list --archived` give.
-2. The disposable pass deletes the disposable paths of idle workspaces, as
-   [Cleaning idle workspaces](#cleaning-idle-workspaces) describes.
-3. The archive pass archives each merged workspace as `mxv sweep` archives
-   it, updating its board mounts. Then it
-   archives each workspace that has been idle for longer than the config
-   file's `archive_idle`, which is 14 days by default, as `mxv archive`
-   archives it by default. `archive_idle = "0"`
-   turns the idle half off. A pinned workspace is never archived. An idle
-   workspace is checked again just before its archive, and the archive
-   checks under the workspace's lock that no process outside phase works in
-   it. A workspace that the archive pass archives skips the disposable pass,
-   because the archive deletes its disposable paths. A workspace whose
-   archive refuses stays and gets the disposable pass, and its row's
-   `reason` names the refusal and `mxv archive --workspace NAME --dry-run`,
-   which says what an archive of it does or what stops it.
+1. `mxv clean all` runs all three safe passes in one step: derived orphan state
+   (run files and phase run records, leaving orphan service data and legacy
+   moved-aside archives to `mxv clean orphans`), archiving merged live
+   workspaces, and deleting disposable directories of remaining idle
+   workspaces.
+2. `mxv clean disposable [NAME...]` deletes disposable build and dependency
+   directories of the named workspaces, or of all idle workspaces when no name
+   is given, as [Cleaning idle workspaces](#cleaning-idle-workspaces) describes.
+   It deletes no archives, runs no merged check, and touches no orphans.
+3. `mxv clean merged` archives live workspaces whose branch has merged and
+   updates their board mounts, as
+   [Archiving merged workspaces](#archiving-merged-workspaces) describes.
+4. `mxv clean orphans` lists and deletes orphaned run files, phase run
+   records/logs, and service data that no workspace or archive record names
+   (keeping legacy moved-aside archives unless `--delete-aside` is passed).
 
-`mxv clean <workspace>...` runs the disposable and archive passes for the
-named workspaces, and `mxv clean --over-limit` runs only the disposable
-pass. The run plans every pass and asks one question before it changes
-anything, and `--yes` answers it; archiving is reversible with
-`mxv restore NAME`, so `--yes` allows it. None of these commands deletes an
-archive. When archives are older than the config file's `retain`,
-`mxv clean --all` prints a last line that counts those that
-`mxv clean --expire` would delete. A dry run prints every pass's rows,
-`would_clean` and `would_archive`, and deletes and archives
-nothing. Its merged check still runs `git fetch` of origin, which updates each
-checkout's remote-tracking branches. The rows come in the order of the passes,
-and the kept workspaces last. This dry run leaves out the columns
-`disposable`, `modified` and `warnings`:
-
-```
-$ mxv clean --all --dry-run
-NAME          STATE          FREED    REASON
-reading-list  would_clean    2.7 GiB
-fix-login     would_archive  1.4 GiB  its branch merged into main
-triage        would_archive  1.1 GiB  idle for 21d, longer than archive_idle (2w)
-pinned-one    kept           0 B      it is pinned, so mxv clean never archives it
-```
-
-A script that ran `mxv clean --all --yes` before this pass existed now
-archives idle and merged workspaces too. `archive_idle = "0"` keeps idle
-workspaces, `mxv pin -w NAME` keeps one workspace, and `mxv clean
---over-limit --yes` deletes only disposable paths.
-
-### The expiry of archives
-
-`mxv clean --expire` deletes each finished archive older than the config file's
-`retain`, for good. `retain` is 30 days unless the file sets it, and
-`retain = "0"` turns the expiry off. The command runs no other pass, and no other
-command deletes an archive by its age.
-
-`mxv clean --expire NAME...` considers only the archives of those names, so an
-archive that expired since you looked stays. A name is no way round a check: a
-named archive that is not older than `retain`, or that something below keeps, has
-a `kept` row that says why. A name that no archive has fails with
-`mxv::restore::not_found`, and the others go on.
-
-An archive goes as `mxv remove --archived NAME` deletes it: its
-record, its pins, the workspace's
-service data, and the secrets that mxv saved for it. `mxv restore`
-cannot bring it back. One question names every archive with its age, and below it
-the service data when there is some:
-
-```
-Archived more than 30 days ago, to be deleted for good:
-
-  spike, archived 34 days ago
-    service data, such as its local databases
-
-Secrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.
-
-Delete 1 archive? [y/N]
-```
-
-mxv reads no Keychain before it deletes, so it cannot say beforehand whether an
-archive has saved secrets; afterwards the result counts those that it deleted.
-`--yes` answers the question. With it, and with `--dry-run`, which deletes
-nothing, mxv prints a line for each archive and the same things below it. The
-rows are `deleted` or `would_delete`, with the bytes that the archive's files and
-service data take, and `kept` with the reason.
-
-An archive never expires while it holds work found nowhere else:
-
-- a commit that no branch or tag of origin reaches: of `HEAD`, of another
-  branch, of a tag, of a `refs/worktree/` reference, or one that only a reflog or
-  another reference held;
-- a commit that origin did not hold when the workspace was archived;
-- a tag that names something other than a commit, such as an annotated tag, and
-  that origin does not have;
-- uncommitted work or a stash;
-- the workspace's own `mxv.toml`, because a person may have edited it.
-
-An archive also stays when a live workspace or another archive has its stable
-id, and so uses its service data, and when mxv cannot read a record or a
-mirror that it needs to decide. Its row says why. mxv checks all of this again
-under the archive's lock just before it deletes anything, and an archive that
-changed after the question stays.
-
-mxv contacts no remote for the decision. It asks the repository's mirror, which
-is mxv's own copy of origin and holds origin's branches and tags as of its last
-fetch; `mxv new` fetches it, and `mxv sweep` does not. An archive of a branch
-that merged therefore stays until the mirror has fetched the merge. Its row says
-that mxv's own copy of origin does not hold the commits, so the archive can hold
-the last copy. The row says the same when origin has lost the commits, and when
-the mirror shows them only under heads or tags whose names, or the folders in
-them, differ only in letter case or in their Unicode form, such as `Fix` and
-`fix`, because such names hold nothing for the expiry. Some
-pushed work keeps the words `exists only on this machine`: a tag, a branch that
-was not checked out, and a commit that the
-clone did not know to be pushed. A branch that was squashed into another commit
-and then deleted on origin leaves its commits only in the archive, which then
-never expires. In the other direction, commits that origin lost after the
-mirror's last fetch still count as held by origin, so their last copy can go
-with the archive. Origin loses them when somebody deletes a branch without a
-merge, and when somebody force-pushes one, such as after a rebase.
-
-The name of a local branch, or of a tag that names a commit directly, goes with
-the archive when origin holds the commit.
-
-The age comes from the machine's clock. An archive whose time lies ahead of the
-clock does not expire, and a clock that is set ahead makes archives expire
-early, so read the ages in the question.
-
-`mxv list --archived` shows the date in UTC from which an archive expires in
-`EXPIRES`, or `never` and the reason. When mxv cannot read the config file, it
-lists the archives without that date and a note names the failure.
+Each subcommand asks before it changes anything, and `--yes` answers the prompt;
+`--dry-run` prints `would_clean`, `would_archive`, or `would_delete` rows
+without changing anything (`mxv clean merged --dry-run` and
+`mxv clean all --dry-run` still run `git fetch` of origin to check whether
+branches have merged). None of these subcommands deletes an archive; use
+`mxv remove --archived NAME` to delete an archive.
 
 ### Cleaning idle workspaces
 
-The disposable pass of `mxv clean <workspace>...` deletes the disposable
-paths of the named workspaces that are idle, and `mxv clean --all` does so
-for every workspace. It deletes nothing else. A workspace is idle when none of its units
+`mxv clean disposable <workspace>...` deletes the disposable
+paths of the named workspaces that are idle, and `mxv clean disposable` does so
+for every idle workspace. It deletes nothing else. A workspace is idle when none of its units
 run, no other process has its working directory inside the
 workspace, and no file or directory of its checkouts outside the
 disposable paths and `.git` has changed for the idle age. mxv sees only
@@ -4344,20 +4224,16 @@ workspace changes none of its times, because mxv runs `git status` with
 `--no-optional-locks`, which keeps git from rewriting the index.
 
 `clean` prints a row for each workspace it considered: `cleaned` with the
-bytes it freed in `freed`, `archived` with the bytes that its directory took,
-or `kept` with the reason in `reason`, such as a running process or a recent
-change. Each archive that the repair pass finished has a row of its own,
-`finished`. A dry run prints `would_clean`, and deletes and archives nothing.
-Its merged check still runs `git fetch` of origin, which updates each
-checkout's remote-tracking branches. `skipped` lists each matched path that
+bytes it freed in `freed`, or `kept` with the reason in `reason`, such as a
+running process or a recent change. A dry run prints `would_clean`, and
+deletes nothing. `skipped` lists each matched path that
 the run kept, such as a directory that holds a `.git` entry, and `reason`
 names them too. A workspace whose every disposable path was kept has the state
 `kept`, and its `reason` names the kept paths and why. The note after the rows
 gives the total freed. `clean` asks before it deletes, and `--yes` answers for
 a script. With `--yes`, `clean` keeps each path that only the repository's
 `mxv.toml` declares disposable, because no person confirmed it, and
-`--disposable` deletes those paths too. `--over-limit --yes` keeps them in the
-same way, so they do not count toward the bytes that the run frees.
+`--disposable` deletes those paths too.
 
 Before it deletes anything in a workspace, `clean` takes the workspace's
 lock, which `mxv up` and `mxv down` also take, so neither runs while mxv
@@ -4398,20 +4274,6 @@ nothing, so a `node_modules/` that a package manager filled with hard links
 to its shared store frees little space, and `freed` says so. A dry run
 reports the paths' sizes, which can be more than a run frees.
 
-`mxv clean --over-limit` reads `max_disposable` from the config file, a
-size such as `"50GiB"` or `"40GB"`. It adds up the disposable bytes of every
-workspace, and when the total exceeds the limit, it cleans idle workspaces,
-the one unchanged longest first, until the total is within the limit. The
-reason of each idle workspace it keeps says whether the total was within
-the limit or whether cleaning the workspaces unchanged longer brought it
-there. When the config file sets no `max_disposable`, it fails with
-`mxv::config::no_limit`. `--over-limit` is meant for a cron job or a git
-hook, such as this daily crontab line:
-
-```sh
-17 3 * * * mxv clean --over-limit --yes
-```
-
 `clean` measures every workspace it considers, up to four at the same time, and
 measures each workspace it cleans a second time right before it deletes there,
 one workspace after another. When the limit of open files, which `ulimit -n`
@@ -4423,9 +4285,9 @@ workspace's row says so.
 
 `mxv reclaim --need memory=<SIZE>` stops idle workspaces until the memory
 they held covers the need. A load manager runs it when the machine runs
-short of memory; nothing runs it in the background. A size takes the units
-of `max_disposable`, and also `K`, `M`, `G` and `T`, which count in powers
-of 1024, such as `memory=512M`.
+short of memory; nothing runs it in the background. A size takes units such
+as `KiB`, `MiB`, `GiB`, `TiB`, `KB`, `MB`, `GB`, `TB`, and also `K`, `M`,
+`G` and `T`, which count in powers of 1024, such as `memory=512M`.
 
 A running workspace is idle when all of these hold:
 
@@ -4486,20 +4348,20 @@ the document `mxv/reclaim/v2`. A workspace that mxv cannot read or measure
 fails alone, the other workspaces are still considered, and `reclaim`
 exits with 1.
 
-`mxv reclaim --need disk=<SIZE>` runs the passes of `mxv clean --all` and
-stops after the pass that meets the need. The repair pass comes first. Then
-it deletes the disposable paths of idle workspaces as
-`mxv clean --over-limit --yes` does, the workspace unchanged longest first,
-until the bytes it frees cover the need, and then it archives the
-workspaces idle for longer than `archive_idle`, unchanged longest first.
-It skips the merged check, which fetches
+`mxv reclaim --need disk=<SIZE>` runs three passes in order and
+stops after the pass that meets the need: first deleting derived orphan state
+(orphaned run files and phase run records/logs), then deleting disposable
+paths of idle workspaces (unchanged longest first) until the bytes it frees
+cover the need, and finally archiving workspaces idle for longer than
+`archive_idle` (14 days by default; `"0"` turns it off), unchanged longest
+first. It skips the merged check, which fetches
 origin and asks `gh`, so a load manager gets its answer without waiting on
 the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,
 and idle age, and keeps each path that only a repository's own
 `mxv.toml` declares disposable, because no person confirms it. The row's
-`reason` names each kept path, `mxv clean NAME --dry-run --long`, which lists
-those paths too, and for a person `mxv clean NAME`, which names them again and
+`reason` names each kept path, `mxv clean disposable NAME --dry-run --long`, which lists
+those paths too, and for a person `mxv clean disposable NAME`, which names them again and
 asks before it deletes them. Its rows read `cleaned`, `archived`,
 or on a dry run `would_clean` or `would_archive`.
 
@@ -4599,7 +4461,7 @@ passphrase or whether to trust a new host key, to the program `false`, which
 refuses it, and ssh fails at once. The SSH command that you set in
 `GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH` runs as you wrote it.
 mxv's git commands in a workspace's clone, including the fetch of the
-merged check of `mxv sweep` and `mxv sweep --dry-run`, follow the clone's
+merged check of `mxv clean merged` and `mxv clean merged --dry-run`, follow the clone's
 own `.git/config` and hooks, as every git command there does, with one
 exception: when the clone's own config names a proxy (`remote.origin.proxy`,
 `http.proxy` or `http.<url>.proxy`), or mxv cannot read that config, that

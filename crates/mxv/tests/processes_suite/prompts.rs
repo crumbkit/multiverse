@@ -288,8 +288,7 @@ fn with_build_output(setup: &Setup) {
     write(&setup.checkout().join("target/debug/app"), "built");
 }
 
-/// Commits in the checkout and pushes the commit to origin's `main`, so
-/// `mxv sweep` finds the workspace merged.
+/// Gives the workspace `triage` a merged commit, so `mxv clean merged` asks.
 fn merged(setup: &Setup) {
     let checkout = setup.checkout();
     write(&checkout.join("notes.md"), "notes\n");
@@ -302,7 +301,7 @@ fn merged(setup: &Setup) {
 }
 
 /// Leaves the run files of a name that no workspace has, which
-/// `mxv repair --orphans` deletes.
+/// `mxv clean orphans` deletes.
 fn orphaned_run_files(setup: &Setup) {
     write(&orphan(setup).join("notes"), "left behind");
 }
@@ -374,20 +373,26 @@ const ANSWERED: &[Answered] = &[
         kept: Setup::archive_record,
     },
     Answered {
-        command: "sweep",
-        args: &["sweep"],
-        prepare: merged,
-        kept: Setup::workspace,
-    },
-    Answered {
-        command: "clean",
-        args: &["clean", "--all", "--idle", "0s"],
+        command: "clean all",
+        args: &["clean", "all", "--idle", "0s"],
         prepare: with_build_output,
         kept: |setup| setup.checkout().join("target/debug/app"),
     },
     Answered {
-        command: "repair",
-        args: &["repair", "--orphans"],
+        command: "clean disposable",
+        args: &["clean", "disposable", "--idle", "0s"],
+        prepare: with_build_output,
+        kept: |setup| setup.checkout().join("target/debug/app"),
+    },
+    Answered {
+        command: "clean merged",
+        args: &["clean", "merged"],
+        prepare: merged,
+        kept: Setup::workspace,
+    },
+    Answered {
+        command: "clean orphans",
+        args: &["clean", "orphans"],
         prepare: orphaned_run_files,
         kept: orphan,
     },
@@ -840,7 +845,7 @@ fn the_question_of_clean_ends_with_the_name_and_the_number_of_declared_paths() {
         let expected = format!(
             "A yes deletes the disposable directories of the workspace triage{paths}. Delete them?"
         );
-        let args = ["clean", "triage", "--idle", "0s"];
+        let args = ["clean", "disposable", "triage", "--idle", "0s"];
         assert_eq!(last_line(&setup, &args), expected);
     }
     let setup = Setup::new();
@@ -848,33 +853,9 @@ fn the_question_of_clean_ends_with_the_name_and_the_number_of_declared_paths() {
     write(&setup.checkout().join(".git/info/exclude"), "target/\n");
     write(&setup.checkout().join("target/output"), "built");
     assert_eq!(
-        last_line(&setup, &["clean", "triage", "--idle", "0s"]),
+        last_line(&setup, &["clean", "disposable", "triage", "--idle", "0s"]),
         "A yes deletes the disposable directories of the workspace triage. Delete them?"
     );
-}
-
-#[test]
-fn the_question_of_clean_counts_paths_that_the_archive_of_a_merged_workspace_deletes() {
-    let setup = Setup::new();
-    with_declared(&setup, 3, true);
-    let args = ["clean", "triage", "--idle", "0s"];
-
-    let question = setup.question(&args);
-
-    assert!(!question.contains("three/"), "{question}");
-    let last = question.lines().last().unwrap();
-    assert_eq!(
-        last.trim_end(),
-        "A yes archives the workspace triage and deletes 3 paths that only a mxv.toml declares disposable. Archive it?"
-    );
-    // Archiving drops ignored files rather than keeping them in the archive.
-    let (exit, shown) = setup.typed_yes(&args, None);
-    assert_eq!(exit, 0, "{shown}");
-    let (exit, document) = setup.piped(&["restore", "triage", "--yes"]);
-    assert_eq!(exit, 0, "{document}");
-    for name in ["one", "two", "three"] {
-        assert!(!setup.checkout().join(name).join("output").exists());
-    }
 }
 
 #[test]
@@ -1046,7 +1027,7 @@ fn the_question_of_clean_shows_each_path_it_deletes_without_a_raw_control_or_for
     git(&checkout, &["add", "notes.md"]);
     git(&checkout, &["commit", "--quiet", "-m", "Notes"]);
 
-    let question = setup.question(&["clean", "triage", "--idle", "0s"]);
+    let question = setup.question(&["clean", "disposable", "triage", "--idle", "0s"]);
 
     assert_escaped(&question);
     assert_eq!(question.lines().count(), 2, "{question:?}");

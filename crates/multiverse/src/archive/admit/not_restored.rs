@@ -32,7 +32,7 @@ pub(crate) struct NotRestored {
 }
 
 /// A private directory below the archives' data, deleted when it drops. One
-/// that a killed run leaves is a leftover that `mxv repair --orphans` lists.
+/// that a killed run leaves is a leftover that `mxv clean orphans` lists.
 struct Scratch(PathBuf);
 
 impl Scratch {

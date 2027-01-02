@@ -11,14 +11,12 @@ use crate::runs::{DownOutcome, DownResult, Needed, Runs, WorkspaceLock};
 use crate::workspaces::{Allow, Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 
 mod archive;
-mod expiry;
 mod merged;
 mod outcome;
 #[cfg(test)]
 mod tests;
 mod unfinished;
 
-pub use expiry::{Expired, ExpiryRecords, Unexpired};
 pub use outcome::{
     ArchiveDeleted, Archived, Finish, FinishDone, RemovalDone, RemoveAsked, Removed, Restoration,
     RetireDone, VolumesAsked,
@@ -114,7 +112,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// directory of its service data, and
     /// it holds the lock through the last deletion. A step that fails after
     /// the record is gone ends the removal with [`Removed::Unfinished`],
-    /// which names what remains for `mxv repair --orphans`.
+    /// which names what remains for `mxv clean orphans`.
     ///
     /// The record that differs from the confirmed one, running units that
     /// `asked` did not allow, and a process outside phase that works in the

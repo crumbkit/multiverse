@@ -7,22 +7,12 @@ use multiverse::health::{self, Broken, Problem};
 use multiverse::{Archive, ArchiveRecords, ArchiveState, Git};
 
 use super::archives;
-use crate::clean::{Expiry, unknown};
 use crate::cli::ListArgs;
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::next::{self, Next};
-use crate::rows::{Expires, WorkspaceRow};
-use crate::together::together;
-
-#[cfg(test)]
-mod tests;
-
-/// How many archives one listing asks git about at the same time. Each one
-/// runs one git command at a time, so this is also the most git commands at
-/// once. The other archives wait until one of these is answered.
-const MOST_AT_ONCE: usize = 8;
+use crate::rows::WorkspaceRow;
 
 /// Returns each archive as a row, the broken ones first with their repair. The
 /// next steps are those of each broken row on the page, and then the restore
@@ -53,18 +43,11 @@ pub(crate) fn list(
             .map(|archive| (Some(archive), row(archive))),
     );
     let shown = args.page.limit().unwrap_or(usize::MAX).min(found.len());
-    // Each answer asks git what origin holds, so only the page gets one.
-    // The archives do not depend on what decides their expiry, such as the
-    // config file, so a failure there leaves them listed.
     let has_restorable = found
         .iter()
         .take(shown)
         .any(|(archive, _)| archive.is_some_and(|a| a.state == ArchiveState::Archived));
-    let expiry = Expiry::read(environment);
-    let rows = match &expiry {
-        Ok(expiry) => expiring(found, shown, |archive| expiry.expires(archive)),
-        Err(_) => found.into_iter().map(|(_, row)| row).collect(),
-    };
+    let rows: Vec<WorkspaceRow> = found.into_iter().map(|(_, row)| row).collect();
     let mut steps: Vec<Next> = broken
         .iter()
         .take(shown)
@@ -76,32 +59,8 @@ pub(crate) fn list(
             Recovery::Run(Call::new(&["restore"]).arg("name")),
         ));
     }
-    let mut listing = args.page.first_of(rows).described("archives");
-    if let Err(failure) = &expiry {
-        listing = listing.note(crate::question::lines(&unknown(failure)));
-    }
+    let listing = args.page.first_of(rows).described("archives");
     Ok(next::with(listing, steps))
-}
-
-/// Returns the rows of `found` in their order. Each of the first `shown` that
-/// belongs to a finished archive also says when it expires, as `expires`
-/// answers.
-fn expiring(
-    found: Vec<(Option<&Archive>, WorkspaceRow)>,
-    shown: usize,
-    expires: impl Fn(&Archive) -> Expires + Sync,
-) -> Vec<WorkspaceRow> {
-    let found = found.into_iter().enumerate().collect();
-    together(
-        found,
-        MOST_AT_ONCE,
-        |(place, (archive, row))| match archive {
-            Some(archive) if place < shown && archive.state == ArchiveState::Archived => {
-                row.expiring(expires(archive))
-            }
-            _ => row,
-        },
-    )
 }
 
 /// Returns the age of `archive`.

@@ -205,7 +205,7 @@ fn mxv_accepts_each_command_line_that_its_skills_and_readmes_show() {
             "skills/mxv/SKILL.md",
             "mxv status --json --fields checkout,name,state,ready,endpoints,log",
         ),
-        ("skills/spring-clean/SKILL.md", "mxv clean --all --dry-run"),
+        ("skills/spring-clean/SKILL.md", "mxv clean all --dry-run"),
         ("README.md", "mxv archive --workspace NAME"),
         (
             "../../README.md",

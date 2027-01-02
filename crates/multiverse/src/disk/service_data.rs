@@ -17,7 +17,7 @@
 //! The directory survives `mxv down`, archive and restore, because it is
 //! keyed by the workspace's stable id. `mxv remove` and the deletion of an
 //! archive delete it with [`ServiceData::delete`] once every unit has
-//! stopped, and `mxv repair --orphans` deletes one whose id no record
+//! stopped, and `mxv clean orphans` deletes one whose id no record
 //! holds.
 
 use std::fmt;

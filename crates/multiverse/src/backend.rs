@@ -14,7 +14,7 @@ mod rewritten;
 mod state;
 
 pub use held::{Files, HeldBy, HeldCommit, HeldCommits, SubmoduleStashes};
-pub use listing::{KnowsOrigin, ListsCheckouts, SkipsSubmodules};
+pub use listing::{ListsCheckouts, SkipsSubmodules};
 pub use reported::{OriginReport, ReportedBranch};
 pub use rewritten::{FindsRewritten, Rewritten};
 pub use state::{

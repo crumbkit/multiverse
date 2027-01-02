@@ -91,9 +91,7 @@ ports_range = [21000, 21999]
 disposable = ["coverage/"]
 clone_on_new = ["node_modules/", ".venv/"]
 clean_idle = "3d"
-max_disposable = "50GiB"
 archive_idle = "0"
-retain = "10d"
 stop_idle = "90m"
 archive_max_file = "1GB"
 proxy_http = "127.0.0.1:8080"
@@ -176,11 +174,11 @@ fn a_config_file_written_from_the_schema_alone_loads() {
     assert_eq!(faults(&printed(CONFIG), WRITTEN_CONFIG), [""; 0]);
     let home = tempfile::tempdir().unwrap();
     config(home.path(), WRITTEN_CONFIG);
-    let (exit, document) = json(mxv(home.path()).args(["clean", "--all", "--dry-run"]));
+    let (exit, document) = json(mxv(home.path()).args(["clean", "disposable", "--dry-run"]));
     assert_eq!(exit, 0, "{document}");
     // The command reads the file: one with an unknown key stops it.
     config(home.path(), "roots = 1\n");
-    let (exit, document) = json(mxv(home.path()).args(["clean", "--all", "--dry-run"]));
+    let (exit, document) = json(mxv(home.path()).args(["clean", "disposable", "--dry-run"]));
     assert_eq!(exit, 1, "{document}");
 }
 
@@ -188,11 +186,11 @@ fn a_config_file_written_from_the_schema_alone_loads() {
 fn an_unknown_setting_gives_the_schema_as_a_step_that_runs_while_the_file_is_refused() {
     let home = tempfile::tempdir().unwrap();
     config(home.path(), "roots = \"/srv\"\n");
-    let (exit, document) = json(mxv(home.path()).args(["clean", "--all", "--dry-run"]));
+    let (exit, document) = json(mxv(home.path()).args(["clean", "disposable", "--dry-run"]));
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::config::invalid");
     let output = mxv(home.path())
-        .args(["clean", "--all", "--dry-run"])
+        .args(["clean", "disposable", "--dry-run"])
         .output()
         .unwrap();
     let told = String::from_utf8(output.stderr).unwrap();
@@ -204,7 +202,7 @@ fn an_unknown_setting_gives_the_schema_as_a_step_that_runs_while_the_file_is_ref
     // A value that a setting refuses is no question of keys.
     config(home.path(), "root = \"work\"\n");
     let output = mxv(home.path())
-        .args(["clean", "--all", "--dry-run"])
+        .args(["clean", "disposable", "--dry-run"])
         .output()
         .unwrap();
     let told = String::from_utf8(output.stderr).unwrap();

@@ -24,7 +24,7 @@ pub(crate) mod tests;
 /// and then failed, so what its message names remains.
 pub(crate) const REMOVE_UNFINISHED: Code = Code::from_spelling("mxv::remove::unfinished");
 
-/// An archive of the workspace's name that keeps `mxv repair --orphans`
+/// An archive of the workspace's name that keeps `mxv clean orphans`
 /// from something that the removal left.
 #[derive(Clone, Copy, Debug)]
 enum HoldingArchive {
@@ -42,7 +42,7 @@ enum HoldingArchive {
 
 impl HoldingArchive {
     /// Returns how `archive` holds back what remains of `workspace`, or
-    /// `None` when `mxv repair --orphans` deletes all of it. A finished
+    /// `None` when `mxv clean orphans` deletes all of it. A finished
     /// archive holds only what that repair finds by the stable id, so it
     /// does not hold the directory of the run files.
     fn holding(archive: &Archive, workspace: &Workspace, left: &Leftovers) -> Option<Self> {
@@ -60,7 +60,7 @@ impl HoldingArchive {
 
 /// A removal that deleted the workspace's record and checkouts and then
 /// failed. `mxv remove` finds no record of the name any more, so
-/// `mxv repair --orphans` deletes what remains, once no archive holds it.
+/// `mxv clean orphans` deletes what remains, once no archive holds it.
 #[derive(Debug)]
 pub(crate) struct RemoveUnfinished {
     /// The workspace's name.
@@ -71,7 +71,7 @@ pub(crate) struct RemoveUnfinished {
     left: Leftovers,
     /// Why the step failed.
     error: Error,
-    /// The archive that keeps `mxv repair --orphans` from what remains, and
+    /// The archive that keeps `mxv clean orphans` from what remains, and
     /// the workspace's directory, as the archive's record names it.
     archive: Option<(HoldingArchive, PathBuf)>,
 }
@@ -79,7 +79,7 @@ pub(crate) struct RemoveUnfinished {
 impl RemoveUnfinished {
     /// Returns the failure of `unfinished`, with the archive of `archives`
     /// that holds back what remains. An archive record that mxv cannot read
-    /// counts as none, and `mxv repair --orphans` then names that record.
+    /// counts as none, and `mxv clean orphans` then names that record.
     pub(crate) fn new(unfinished: UnfinishedRemoval, archives: &Archives) -> Self {
         let workspace = &unfinished.removal.workspace;
         let found = archives.list().ok().and_then(|records| {
@@ -147,13 +147,13 @@ impl RemoveUnfinished {
     }
 }
 
-/// What a run of `mxv repair --orphans` without `--delete-aside` keeps, for
+/// What a run of `mxv clean orphans` without `--delete-aside` keeps, for
 /// [`sweeps`].
 const KEEPS_ASIDE: &str =
     ", except that it keeps each archive that a repair moved aside and what that archive holds";
 
 /// Returns the sentence that says what `repair`, the sentence's subject and
-/// a run of `mxv repair --orphans`, lists and deletes, with `except` after
+/// a run of `mxv clean orphans`, lists and deletes, with `except` after
 /// it.
 fn sweeps(repair: &str, except: &str) -> String {
     format!(

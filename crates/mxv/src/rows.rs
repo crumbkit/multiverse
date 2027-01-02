@@ -13,7 +13,6 @@ use crate::calls;
 use crate::units::Size;
 
 mod archived;
-mod expires;
 mod new;
 mod placed;
 mod process;
@@ -26,7 +25,6 @@ pub(crate) mod tests;
 mod text;
 mod unit;
 
-pub(crate) use expires::Expires;
 pub(crate) use new::NewRow;
 use placed::{KindRow, ManifestRow, PlacedRow};
 pub(crate) use process::{LogLine, PortRow, ProcessRow};
@@ -99,11 +97,6 @@ pub(crate) struct WorkspaceRow {
     /// How long ago the workspace was archived, or null in a row of a
     /// workspace that is not archived.
     archived: Option<Age>,
-    /// The date from which `mxv clean --expire` deletes the archive, or never
-    /// with the reason, or null in a row of a workspace that is not archived
-    /// and of an archive that has not finished, and when mxv cannot read the
-    /// config file.
-    expires: Option<Expires>,
     /// The number of commits of an archived workspace that exist only on
     /// this machine, or null in a row of a workspace that is not archived.
     local_only: Option<u32>,
@@ -145,7 +138,6 @@ impl Row for WorkspaceRow {
         "size",
         "disposable",
         "archived",
-        "expires",
         "local_only",
         "ports",
         "problem",
@@ -159,7 +151,6 @@ impl Row for WorkspaceRow {
         "size",
         "disposable",
         "archived",
-        "expires",
         "local_only",
         "problem",
     ];
@@ -254,7 +245,6 @@ impl From<&Workspace> for WorkspaceRow {
             ports: workspace.ports.clone(),
             size: None,
             archived: None,
-            expires: None,
             local_only: None,
             disposable: None,
         }
@@ -282,7 +272,6 @@ impl WorkspaceRow {
             ports: BTreeMap::new(),
             size: None,
             archived: None,
-            expires: None,
             local_only: None,
             disposable: None,
         }
@@ -308,12 +297,6 @@ impl WorkspaceRow {
     pub(crate) fn archived(mut self, age: Age, local_only: usize) -> Self {
         self.archived = Some(age);
         self.local_only = Some(u32::try_from(local_only).unwrap_or(u32::MAX));
-        self
-    }
-
-    /// Returns the row of an archive that expires as `expires` says.
-    pub(crate) fn expiring(mut self, expires: Expires) -> Self {
-        self.expires = Some(expires);
         self
     }
 

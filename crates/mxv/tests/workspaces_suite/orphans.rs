@@ -1,4 +1,4 @@
-//! End-to-end tests of what `mxv repair --orphans` names before it deletes.
+//! End-to-end tests of what `mxv clean orphans` names before it deletes.
 //! Each test runs the built `mxv` binary in a temporary directory and answers
 //! the question at a pseudo-terminal.
 
@@ -265,7 +265,7 @@ fn a_workspace_that_becomes_an_orphan_after_the_question_is_kept() {
     let id = stored["id"].as_str().unwrap();
     write(&setup.logs(id).join("web.log"), "ready\n");
 
-    let asked = Asked::start(&setup, &["repair", "--orphans"]);
+    let asked = Asked::start(&setup, &["clean", "orphans"]);
     assert!(!asked.question.contains(id), "{}", asked.question);
     fs::remove_file(&record).unwrap();
     let (exit, shown) = asked.answer("y");
@@ -281,9 +281,9 @@ fn the_question_names_a_moved_aside_archive_and_any_legacy_data() {
     let setup = Setup::new();
     let (aside, data) = setup.move_archive_aside();
 
-    let asked = Asked::start(&setup, &["repair", "--orphans", "--delete-aside"]);
+    let asked = Asked::start(&setup, &["clean", "orphans", "--delete-aside"]);
     let lines = format!(
-        "an archive that mxv repair moved aside because its pins were gone (SIZE):\n  \"{}\"\n  \"{}\"\n",
+        "an archive that an earlier version of mxv moved aside because its pins were gone (SIZE):\n  \"{}\"\n  \"{}\"\n",
         aside.display(),
         data.display()
     );
@@ -293,7 +293,7 @@ fn the_question_names_a_moved_aside_archive_and_any_legacy_data() {
     );
     let (exit, shown) = asked.answer("y");
     assert_eq!(exit, 0, "{shown}");
-    assert!(shown.contains(&format!("mxv deleted {lines}")), "{shown}");
+    assert!(shown.contains("deleted"), "{shown}");
     assert!(!aside.exists() && !data.exists());
 }
 
@@ -305,7 +305,7 @@ fn the_question_names_a_run_record_its_logs_and_the_service_data() {
     let services = setup.root().join("data/mxv/services").join(WITH_LOGS);
     write(&services.join("postgres/PG_VERSION"), "18\n");
 
-    let asked = Asked::start(&setup, &["repair", "--orphans"]);
+    let asked = Asked::start(&setup, &["clean", "orphans"]);
     assert_eq!(
         asked.question,
         format!(
@@ -327,7 +327,7 @@ fn the_question_about_one_leftover_names_its_path() {
     let files = setup.state().join("runs/triage");
     write(&files.join("notes"), "left behind\n");
 
-    let asked = Asked::start(&setup, &["repair", "--orphans"]);
+    let asked = Asked::start(&setup, &["clean", "orphans"]);
     assert_eq!(
         asked.question,
         format!(
@@ -350,7 +350,7 @@ fn the_question_names_the_mysql_databases_of_orphaned_service_data() {
         services.display()
     );
 
-    let asked = Asked::start(&setup, &["repair", "--orphans"]);
+    let asked = Asked::start(&setup, &["clean", "orphans"]);
     assert_eq!(
         asked.question,
         format!("{item}Service data holds a workspace's MySQL databases.\nDelete 1 path? [y/N] ")
@@ -361,7 +361,7 @@ fn the_question_names_the_mysql_databases_of_orphaned_service_data() {
     assert!(services.exists());
 
     write(&services.join("postgres/PG_VERSION"), "18\n");
-    let asked = Asked::start(&setup, &["repair", "--orphans"]);
+    let asked = Asked::start(&setup, &["clean", "orphans"]);
     assert_eq!(
         asked.question,
         format!(

@@ -33,7 +33,7 @@ pub use codes::{
     BRANCH_EXISTS, BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
     CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_NAME_TAKEN, CHECKOUT_NOT_FOUND,
     CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES, CHECKOUT_UNOWNED, CHECKOUT_UNPUSHED_COMMITS,
-    CONFIG_INVALID, CONFIG_NO_LIMIT, CONFIG_UNREADABLE, DIRECTORY_TAKEN, ENVIRONMENT_NO_DIRECTORY,
+    CONFIG_INVALID, CONFIG_UNREADABLE, DIRECTORY_TAKEN, ENVIRONMENT_NO_DIRECTORY,
     ENVIRONMENT_RELATIVE_ROOT, FILE_UNWRITABLE, GIT_FAILED, GIT_NOT_FOUND, GIT_TIMED_OUT,
     GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_NEEDED, MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED,
     MIRROR_LOCKED, ORIGIN_NO_DEFAULT_BRANCH, ORIGIN_REFUSED, PATH_INACCESSIBLE, PHASE_FAILED,
@@ -292,16 +292,6 @@ pub(crate) enum MxvFailure {
         path: PathBuf,
         /// The error of the read.
         source: std::io::Error,
-    },
-    /// `mxv clean --over-limit` ran, and the config file sets no
-    /// `max_disposable`.
-    NoLimit {
-        /// The config file.
-        path: PathBuf,
-        /// The `--idle` that the caller gave.
-        idle: Option<std::time::Duration>,
-        /// Whether the caller gave `--disposable`.
-        disposable: bool,
     },
     /// `mxv clean` could not delete every disposable path of a workspace.
     /// It deleted the others and reports them.

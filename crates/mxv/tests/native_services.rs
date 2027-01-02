@@ -3010,7 +3010,8 @@ fn remove_deletes_the_cluster_and_archive_keeps_it() {
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["services"], shown.as_str(), "{document}");
     assert!(!services.exists(), "{document}");
-    let (_, listed) = setup.json(&["repair", "--orphans", "--dry-run"]);
+    let (exit, listed) = setup.json(&["clean", "orphans", "--dry-run"]);
+    assert_eq!(exit, 0, "{listed}");
     assert!(
         !listed.to_string().contains(&shown),
         "the removal left no orphan: {listed}"

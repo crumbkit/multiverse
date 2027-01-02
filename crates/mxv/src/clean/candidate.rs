@@ -98,9 +98,6 @@ impl Candidate {
             } else {
                 Vec::new()
             },
-            volumes: Vec::new(),
-            services: None,
-            secrets: 0,
         }
     }
 }
@@ -136,7 +133,7 @@ pub(crate) fn busy(
     })
 }
 
-/// Returns the indexes of the idle `candidates` that `--over-limit`
+/// Returns the indexes of the idle `candidates` that `mxv reclaim --need disk`
 /// cleans: the oldest first, one by one, until the disposable bytes of
 /// every workspace, `total`, minus the bytes of those picked, are no more
 /// than `limit`.
@@ -167,7 +164,7 @@ pub(crate) fn over_limit(
     picked
 }
 
-/// Returns why `--over-limit` kept an idle workspace with disposable
+/// Returns why `mxv reclaim --need disk` kept an idle workspace with disposable
 /// directories: the total was within `limit`, or cleaning workspaces that
 /// were unchanged longer brought it there.
 pub(crate) fn within_limit_reason(total: u64, limit: u64) -> String {
@@ -313,7 +310,7 @@ impl Holder {
     /// that keeps a path names them too, because `mxv reclaim --disposable`
     /// asks nothing and its rows name no path.
     pub(super) fn repair(self, name: &str) -> String {
-        let mut words = vec!["clean".to_owned(), name.to_owned()];
+        let mut words = vec!["clean".to_owned(), "disposable".to_owned(), name.to_owned()];
         add_age(&mut words, self.0, false);
         let mut look = words.clone();
         look.extend(["--dry-run".to_owned(), "--long".to_owned()]);

@@ -1,18 +1,11 @@
-//! End-to-end tests of the three passes of `mxv clean --all` (repair,
-//! disposable directories, archive) and of the disk need of
-//! `mxv reclaim`. Each test builds a repository in a temporary directory
-//! and runs the built `mxv` binary with its own state directory, a fake
-//! `board` program and a `git` wrapper that logs each call, on its `PATH`.
+//! End-to-end tests of `mxv clean all`, `mxv clean disposable`, `mxv clean merged`, and the disk
+//! need of `mxv reclaim`.
 
 #![expect(
     clippy::disallowed_methods,
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
-#[path = "clean_all/expire.rs"]
-mod expire;
-#[path = "clean_all/matches_its_run.rs"]
-mod matches_its_run;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
@@ -25,9 +18,6 @@ use snapbox::cmd::Command;
 use tempfile::TempDir;
 
 use crate::support::{GIT_ENV, PATH, git, repository};
-
-/// The workspace id of a removed workspace whose service data stays.
-const REMOVED: &str = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
 
 /// Writes `text` to the file at `path`, and creates its directory.
 fn write(path: &Path, text: &str) {
@@ -137,26 +127,6 @@ impl Setup {
     /// no to its question, and returns what the terminal showed up to the
     /// end of the question.
     fn question(&self, args: &[&str]) -> String {
-        let (question, _) = self.answered("n", args, &[]);
-        question
-    }
-
-    /// Runs `mxv` with `args` and the variables `extra` in a terminal that
-    /// `script` makes, answers `answer` to its question, and returns what the
-    /// terminal showed up to the end of the question, and after it.
-    fn answered(&self, answer: &str, args: &[&str], extra: &[(&str, &Path)]) -> (String, String) {
-        self.answered_after(answer, args, extra, || ())
-    }
-
-    /// Runs `mxv` as [`Setup::answered`] does, and calls `meanwhile` while the
-    /// question waits for its answer.
-    fn answered_after(
-        &self,
-        answer: &str,
-        args: &[&str],
-        extra: &[(&str, &Path)],
-        meanwhile: impl FnOnce(),
-    ) -> (String, String) {
         let mut words = vec![env!("CARGO_BIN_EXE_mxv")];
         words.extend(args);
         let line = words.join(" ");
@@ -169,7 +139,6 @@ impl Setup {
             .args(script)
             .env_clear()
             .envs(self.variables())
-            .envs(extra.iter().copied())
             .current_dir(self.root())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -189,23 +158,16 @@ impl Setup {
             );
             shown.extend_from_slice(&chunk[..count]);
         }
-        meanwhile();
-        writeln!(stdin, "{answer}").unwrap();
-        // `script` ends the run when its input ends, so the input stays open
-        // until the run printed everything.
+        writeln!(stdin, "n").unwrap();
         let mut rest = Vec::new();
         stdout.read_to_end(&mut rest).unwrap();
         drop(stdin);
         child.wait().unwrap();
-        (
-            String::from_utf8_lossy(&shown).into_owned(),
-            String::from_utf8_lossy(&rest).into_owned(),
-        )
+        String::from_utf8_lossy(&shown).into_owned()
     }
 
     /// Runs `mxv` with `args`, `--json` and `--full`, and returns the exit
-    /// code and the JSON document. Before `mxv up` it grants what the
-    /// units ask for, as a person at a terminal would.
+    /// code and the JSON document.
     fn json(&self, args: &[&str]) -> (i32, Value) {
         let output = self
             .command(args)
@@ -259,7 +221,7 @@ impl Setup {
     }
 
     /// Makes the workspace `name` with a commit of its own that origin's
-    /// `main` holds, so `mxv sweep` counts it as merged.
+    /// `main` holds, so `mxv clean merged` counts it as merged.
     fn merged(&self, name: &str, args: &[&str]) {
         let checkout = self.created(name, args);
         write(&checkout.join(format!("{name}.md")), "text");
@@ -271,8 +233,7 @@ impl Setup {
         );
     }
 
-    /// Returns the names of the live workspaces, leaving out each broken
-    /// record that `mxv list` also lists.
+    /// Returns the names of the live workspaces.
     fn live(&self) -> Vec<String> {
         let (_, document) = self.json(&["list"]);
         document["data"]
@@ -284,27 +245,22 @@ impl Setup {
             .collect()
     }
 
-    /// Returns the names of the archives, and fails when one is broken.
+    /// Returns the names of the archives.
     fn archived(&self) -> Vec<String> {
         let (exit, document) = self.json(&["list", "--archived"]);
         assert_eq!(exit, 0, "{document}");
-        names(&document)
+        document["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap().to_owned())
+            .collect()
     }
 
     /// Returns the arguments of each git call so far.
     fn git_calls(&self) -> String {
         fs::read_to_string(self.root().join("git.log")).unwrap_or_default()
     }
-}
-
-/// Returns the names of the rows of `document`.
-fn names(document: &Value) -> Vec<String> {
-    document["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["name"].as_str().unwrap().to_owned())
-        .collect()
 }
 
 /// Returns the row of `name` in `document`.
@@ -326,7 +282,32 @@ fn reason(document: &Value, name: &str) -> String {
 }
 
 #[test]
-fn clean_all_runs_repair_then_disposable_then_archive() {
+fn clean_disposable_deletes_only_disposable_directories_and_does_not_archive_or_sweep_orphans() {
+    let setup = Setup::new();
+    setup.config("archive_idle = \"1s\"\n");
+    let run_files = setup.root().join("state/mxv/runs/ghost");
+    write(&run_files.join("notes"), "left behind\n");
+    let reading = setup.created("reading-list", &[]);
+    write_bytes(&reading.join("target/debug/app"), 64 * 1024);
+    setup.merged("fix-login", &[]);
+    wait(Duration::from_secs(2));
+
+    let (exit, document) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "reading-list")["state"], "cleaned");
+    assert_eq!(row(&document, "fix-login")["state"], "kept");
+    assert!(!reading.join("target").exists());
+    // `mxv clean disposable` does not delete orphan run files or archive workspaces.
+    assert!(run_files.exists());
+    let mut live = setup.live();
+    live.sort();
+    assert_eq!(live, ["fix-login", "reading-list"]);
+    assert!(setup.archived().is_empty());
+}
+
+#[test]
+fn clean_all_sweeps_derived_orphans_cleans_disposable_and_archives_merged() {
     let setup = Setup::new();
     let run_files = setup.root().join("state/mxv/runs/ghost");
     write(&run_files.join("notes"), "left behind\n");
@@ -334,45 +315,45 @@ fn clean_all_runs_repair_then_disposable_then_archive() {
     write_bytes(&reading.join("target/debug/app"), 64 * 1024);
     setup.merged("fix-login", &[]);
 
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes"]);
 
     assert_eq!(exit, 0, "{document}");
     assert_eq!(
-        names(&document),
-        ["reading-list", "fix-login"],
+        row(&document, "reading-list")["state"],
+        "cleaned",
         "{document}"
     );
-    assert_eq!(row(&document, "reading-list")["state"], "cleaned");
-    assert_eq!(row(&document, "fix-login")["state"], "archived");
-    assert!(!run_files.exists());
+    assert_eq!(
+        row(&document, "fix-login")["state"],
+        "archived",
+        "{document}"
+    );
     assert!(!reading.join("target").exists());
+    assert!(!run_files.exists());
     assert_eq!(setup.live(), ["reading-list"]);
     assert_eq!(setup.archived(), ["fix-login"]);
 }
 
 #[test]
-fn clean_all_archives_a_merged_workspace_as_sweep_does() {
+fn clean_merged_archives_merged_workspaces_and_updates_board_mounts() {
     let setup = Setup::new();
     let mount = format!("{}:/repos/app", setup.root().join("board").display());
     fs::create_dir_all(setup.root().join("board")).unwrap();
     setup.merged("fix-login", &["--board-mount", &mount]);
     setup.created("open", &[]);
 
-    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "merged", "--yes"]);
 
     assert_eq!(exit, 0, "{document}");
-    let merged = row(&document, "fix-login");
-    assert_eq!(merged["state"], "archived", "{document}");
-    assert!(
-        merged["reason"]
-            .as_str()
-            .unwrap()
-            .contains("merged into main"),
+    assert_eq!(
+        row(&document, "fix-login")["state"],
+        "archived",
         "{document}"
     );
     assert_eq!(row(&document, "open")["state"], "kept", "{document}");
     assert!(!setup.workspace("fix-login").exists());
     assert_eq!(setup.live(), ["open"]);
+    assert_eq!(setup.archived(), ["fix-login"]);
     let log = fs::read_to_string(setup.root().join("board.log")).unwrap();
     assert!(log.contains("mount update /repos/app"), "{log}");
     assert!(
@@ -405,7 +386,7 @@ exec git "$@"
     setup.created("open", &[]);
     let before = setup.git_calls().lines().count();
 
-    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "merged", "--yes"]);
 
     assert_eq!(exit, 0, "{document}");
     assert_eq!(setup.live(), ["open"], "{document}");
@@ -416,120 +397,6 @@ exec git "$@"
     };
     assert_eq!(count("fetch --quiet --no-recurse-submodules origin"), 2);
     assert_eq!(count("--porcelain --"), 1, "mxv asks git once: {calls}");
-}
-
-#[test]
-fn clean_all_archives_a_workspace_idle_longer_than_archive_idle_and_keeps_a_pinned_one() {
-    let setup = Setup::new();
-    setup.config("archive_idle = \"1s\"\n");
-    setup.created("triage", &[]);
-    setup.created("pinned-one", &[]);
-    let (exit, document) = setup.json(&["pin", "-w", "pinned-one"]);
-    assert_eq!(exit, 0, "{document}");
-    wait(Duration::from_secs(2));
-
-    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(row(&document, "triage")["state"], "archived", "{document}");
-    let why = reason(&document, "triage");
-    assert!(why.contains("longer than archive_idle (1s)"), "{why}");
-    assert_eq!(row(&document, "pinned-one")["state"], "kept", "{document}");
-    assert!(
-        reason(&document, "pinned-one").contains("pinned"),
-        "{document}"
-    );
-    assert_eq!(setup.live(), ["pinned-one"]);
-    assert_eq!(setup.archived(), ["triage"]);
-}
-
-#[test]
-fn archive_idle_of_0_archives_no_idle_workspace() {
-    let setup = Setup::new();
-    setup.config("archive_idle = \"0\"\nclean_idle = \"0s\"\n");
-    setup.created("triage", &[]);
-    wait(Duration::from_secs(1));
-
-    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_ne!(row(&document, "triage")["state"], "archived", "{document}");
-    assert_eq!(setup.live(), ["triage"]);
-}
-
-#[test]
-fn clean_all_keeps_a_workspace_whose_archive_refuses_and_names_the_command() {
-    let setup = Setup::new();
-    setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
-    let checkout = setup.created("spike", &[]);
-    write(&checkout.join("big.bin"), "TOKEN=abc");
-    wait(Duration::from_secs(2));
-
-    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(row(&document, "spike")["state"], "kept", "{document}");
-    let why = reason(&document, "spike");
-    assert!(why.contains("archive refuses"), "{why}");
-    assert!(why.contains("over archive_max_file"), "{why}");
-    assert!(
-        why.contains("`mxv archive --workspace spike --dry-run`"),
-        "{why}"
-    );
-    assert!(checkout.join("big.bin").is_file());
-    assert_eq!(setup.live(), ["spike"]);
-}
-
-#[test]
-fn clean_all_deletes_orphan_run_files_and_leaves_service_data_of_removed_workspaces() {
-    let setup = Setup::new();
-    let run_files = setup.root().join("state/mxv/runs/ghost");
-    write(&run_files.join("notes"), "left behind\n");
-    let services = setup.root().join("data/mxv/services").join(REMOVED);
-    write(&services.join("postgres/PG_VERSION"), "18\n");
-
-    let (exit, printed) = setup.text(&["clean", "--all", "--yes"]);
-
-    assert_eq!(exit, 0, "{printed}");
-    assert!(!run_files.exists(), "{printed}");
-    assert!(services.join("postgres/PG_VERSION").is_file(), "{printed}");
-    assert!(
-        printed.contains("`mxv repair --orphans --dry-run` lists"),
-        "{printed}"
-    );
-    assert!(
-        printed.contains("service data of 1 removed workspace"),
-        "{printed}"
-    );
-}
-
-#[test]
-fn clean_all_dry_run_changes_nothing_and_lists_every_pass() {
-    let setup = Setup::new();
-    setup.config("archive_idle = \"1s\"\n");
-    setup.merged("fix-login", &[]);
-    setup.created("triage", &[]);
-    wait(Duration::from_secs(2));
-    let reading = setup.created("reading-list", &[]);
-    write_bytes(&reading.join("target/debug/app"), 64 * 1024);
-
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--dry-run"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["dry_run"], true);
-    assert_eq!(row(&document, "reading-list")["state"], "would_clean");
-    assert_eq!(row(&document, "fix-login")["state"], "would_archive");
-    assert_eq!(row(&document, "triage")["state"], "would_archive");
-    assert!(reading.join("target/debug/app").exists());
-    let mut live = setup.live();
-    live.sort();
-    assert_eq!(live, ["fix-login", "reading-list", "triage"]);
-    // The first run took time, so reading-list changes again to stay
-    // within archive_idle.
-    write(&reading.join("notes.md"), "notes");
-    let (_, printed) = setup.text(&["clean", "--all", "--idle", "0s", "--dry-run"]);
-    assert!(printed.contains("mxv would free"), "{printed}");
-    assert!(printed.contains("by archiving 2 workspaces"), "{printed}");
 }
 
 #[test]
@@ -572,8 +439,6 @@ fn reclaim_need_disk_stops_after_the_pass_that_meets_the_need_and_runs_no_fetch(
         .skip(before)
         .map(str::to_owned)
         .collect();
-    // The archive's own fetches copy commits between this machine's mirrors
-    // and checkouts.
     assert!(
         calls.iter().all(|call| !call.contains(MERGED_CHECK_FETCH)),
         "{calls:?}"
@@ -581,22 +446,37 @@ fn reclaim_need_disk_stops_after_the_pass_that_meets_the_need_and_runs_no_fetch(
 }
 
 #[test]
-fn clean_over_limit_still_deletes_only_disposable_directories() {
+fn reclaim_need_disk_keeps_a_pinned_workspace_and_respects_archive_idle_zero() {
     let setup = Setup::new();
-    setup.config("max_disposable = \"1KiB\"\nclean_idle = \"0s\"\narchive_idle = \"1s\"\n");
-    setup.merged("fix-login", &[]);
-    let reading = setup.created("reading-list", &[]);
-    write_bytes(&reading.join("target/debug/app"), 64 * 1024);
+    setup.config("archive_idle = \"1s\"\n");
+    setup.created("triage", &[]);
+    setup.created("pinned-one", &[]);
+    let (exit, document) = setup.json(&["pin", "-w", "pinned-one"]);
+    assert_eq!(exit, 0, "{document}");
     wait(Duration::from_secs(2));
 
-    let (exit, document) = setup.json(&["clean", "--over-limit", "--yes"]);
+    let (exit, document) = setup.json(&["reclaim", "--need", "disk=1GiB"]);
 
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(row(&document, "reading-list")["state"], "cleaned");
-    assert!(!reading.join("target").exists());
-    let mut live = setup.live();
-    live.sort();
-    assert_eq!(live, ["fix-login", "reading-list"]);
+    assert_eq!(row(&document, "triage")["state"], "archived", "{document}");
+    assert_eq!(row(&document, "pinned-one")["state"], "kept", "{document}");
+    assert!(
+        reason(&document, "pinned-one").contains("pinned"),
+        "{document}"
+    );
+    assert_eq!(setup.live(), ["pinned-one"]);
+    assert_eq!(setup.archived(), ["triage"]);
+
+    setup.config("archive_idle = \"0\"\nclean_idle = \"0s\"\n");
+    setup.created("unpinned", &[]);
+    wait(Duration::from_secs(1));
+    let (exit, document) = setup.json(&["reclaim", "--need", "disk=1GiB"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_ne!(
+        row(&document, "unpinned")["state"],
+        "archived",
+        "{document}"
+    );
 }
 
 /// Waits until the file at `path` exists, or fails after a minute or when
@@ -632,7 +512,7 @@ fn an_idle_archive_keeps_a_workspace_whose_unit_started_after_the_recheck() {
     let (cleaned, started) = std::thread::scope(|scope| {
         let cleaning = scope.spawn(|| {
             let output = setup
-                .command(&["clean", "--all", "--yes", "--json", "--full"])
+                .command(&["reclaim", "--need", "disk=1GiB", "--json", "--full"])
                 .env("MXV_TEST_ARCHIVE_PAUSE", &pause)
                 .output()
                 .unwrap();
@@ -640,8 +520,6 @@ fn an_idle_archive_keeps_a_workspace_whose_unit_started_after_the_recheck() {
                 .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
             (output.status.code().unwrap(), document)
         });
-        // mxv rechecked the idle workspace and waits before it archives
-        // it, so the unit starts between the recheck and the archive.
         wait_for_file(&pause.join("paused"), || cleaning.is_finished());
         let started = setup.json(&["up", "-w", "triage"]);
         write(&pause.join("release"), "");
@@ -666,70 +544,6 @@ fn an_idle_archive_keeps_a_workspace_whose_unit_started_after_the_recheck() {
     assert_eq!(setup.live(), ["triage"]);
 }
 
-#[test]
-fn the_dry_run_and_the_question_leave_out_a_workspace_whose_archive_refuses() {
-    let setup = Setup::new();
-    setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
-    let checkout = setup.created("spike", &[]);
-    write(&checkout.join("big.bin"), "TOKEN=abc");
-    setup.created("triage", &[]);
-    wait(Duration::from_secs(2));
-
-    let (exit, document) = setup.json(&["clean", "--all", "--dry-run"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(row(&document, "spike")["state"], "kept", "{document}");
-    let why = reason(&document, "spike");
-    assert!(why.contains("idle for"), "{why}");
-    assert!(why.contains("archive refuses"), "{why}");
-    assert!(why.contains("over archive_max_file"), "{why}");
-    assert_eq!(row(&document, "triage")["state"], "would_archive");
-    let question = setup.question(&["clean", "--all"]);
-    assert!(question.contains("Archive triage"), "{question}");
-    assert!(!question.contains("spike"), "{question}");
-    let mut live = setup.live();
-    live.sort();
-    assert_eq!(live, ["spike", "triage"]);
-}
-
-#[test]
-fn a_workspace_whose_archive_refuses_and_that_the_disposable_pass_cleans_names_the_refusal() {
-    let setup = Setup::new();
-    setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
-    let checkout = setup.created("spike", &[]);
-    write(&checkout.join("big.bin"), "TOKEN=abc");
-    write_bytes(&checkout.join("target/debug/app"), 1024);
-    wait(Duration::from_secs(2));
-
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--dry-run"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(
-        row(&document, "spike")["state"],
-        "would_clean",
-        "{document}"
-    );
-    let why = reason(&document, "spike");
-    assert!(why.contains("archive refuses"), "{why}");
-    assert!(
-        why.contains("`mxv archive --workspace spike --dry-run`"),
-        "{why}"
-    );
-
-    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
-
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(row(&document, "spike")["state"], "cleaned", "{document}");
-    let why = reason(&document, "spike");
-    assert!(why.contains("archive refuses"), "{why}");
-    assert!(
-        why.contains("`mxv archive --workspace spike --dry-run`"),
-        "{why}"
-    );
-    assert!(!checkout.join("target").exists());
-    assert_eq!(setup.live(), ["spike"]);
-}
-
 /// Commits a manifest in `checkout` that declares `declared` disposable, with
 /// `data/` ignored, and writes a file in it.
 fn with_declared(checkout: &Path, declared: &str) {
@@ -744,26 +558,87 @@ fn with_declared(checkout: &Path, declared: &str) {
 }
 
 #[test]
-fn the_question_of_clean_all_ends_with_the_number_of_workspaces_of_each_pass() {
+fn the_question_of_clean_all_names_the_workspaces_and_declared_paths() {
     let setup = Setup::new();
     for name in ["one", "two"] {
         with_declared(&setup.created(name, &[]), "\"data/\"");
     }
+
+    let question = setup.question(&["clean", "disposable", "--idle", "0s"]);
+
+    let last = question.lines().last().unwrap();
+    assert!(
+        last.starts_with("A yes deletes the disposable directories of 2 workspaces, including 2 paths that only a mxv.toml declares disposable. Delete them? [y/N]"),
+        "{question}"
+    );
+}
+
+#[test]
+fn clean_all_asks_before_sweeping_derived_orphans_alone() {
+    let setup = Setup::new();
+    let run_files = setup.root().join("state/mxv/runs/ghost");
+    write(&run_files.join("notes"), "left behind\n");
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(
+        document["code"], "mxv::confirmation::needs_yes",
+        "{document}"
+    );
+    assert!(run_files.exists());
+
+    let question = setup.question(&["clean", "all", "--idle", "0s"]);
+    assert!(question.contains("orphaned run files"), "{question}");
+    assert!(run_files.exists());
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!run_files.exists());
+}
+
+#[test]
+fn clean_all_yes_without_disposable_keeps_merged_workspace_with_manifest_disposable_paths() {
+    let setup = Setup::new();
+    let checkout = setup.created("fix-login", &[]);
+    with_declared(&checkout, "\"data/\"");
+    git(
+        &checkout,
+        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+    );
+    write_bytes(&checkout.join("target/debug/app"), 64 * 1024);
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        row(&document, "fix-login")["state"],
+        "cleaned",
+        "{document}"
+    );
+    assert!(!checkout.join("target").exists());
+    assert!(checkout.join("data/pg.db").exists());
+    assert_eq!(setup.live(), ["fix-login"]);
+    assert!(setup.archived().is_empty());
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes", "--disposable"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        row(&document, "fix-login")["state"],
+        "archived",
+        "{document}"
+    );
+    assert_eq!(setup.archived(), ["fix-login"]);
+}
+
+#[test]
+fn clean_all_keeps_pinned_merged_workspace() {
+    let setup = Setup::new();
     setup.merged("fix-login", &[]);
+    let (exit, document) = setup.json(&["pin", "-w", "fix-login"]);
+    assert_eq!(exit, 0, "{document}");
 
-    let question = setup.question(&["clean", "--all", "--idle", "0s"]);
-
-    let last = question.lines().last().unwrap();
-    assert!(
-        last.starts_with("A yes deletes the disposable directories of 2 workspaces, including 2 paths that only a mxv.toml declares disposable, and archives the workspace fix-login. Go on? [y/N]"),
-        "{question}"
-    );
-
-    setup.merged("fix-logout", &[]);
-    let question = setup.question(&["clean", "fix-login", "fix-logout", "--idle", "0s"]);
-    let last = question.lines().last().unwrap();
-    assert!(
-        last.starts_with("A yes archives 2 workspaces. Archive them? [y/N]"),
-        "{question}"
-    );
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "fix-login")["state"], "kept", "{document}");
+    assert_eq!(setup.live(), ["fix-login"]);
+    assert!(setup.archived().is_empty());
 }

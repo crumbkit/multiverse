@@ -432,8 +432,8 @@ fn a_disk_need_keeps_a_manifest_only_path_and_names_the_clean_that_asks_about_it
     assert!(checkout.join("data/pg.db").exists());
     let reason = row(&document, "built")["reason"].as_str().unwrap();
     assert!(
-        reason.contains("`mxv clean built --dry-run --long` names")
-            && reason.contains("let a person run `mxv clean built`, because"),
+        reason.contains("`mxv clean disposable built --dry-run --long` names")
+            && reason.contains("let a person run `mxv clean disposable built`, because"),
         "{reason}"
     );
 }

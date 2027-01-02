@@ -1,7 +1,6 @@
 //! What `origin` holds, as the count of the commits that only a clone holds
 //! takes it: the heads and tags of the clone's mirror, and the branches of
-//! `origin` that the clone last fetched. The expiry of an archive reads a
-//! mirror with [`names`] too.
+//! `origin` that the clone last fetched.
 //!
 //! mxv gives git the mirror's objects by their ids, and writes nothing into the
 //! clone.
@@ -110,13 +109,13 @@ fn shared_mirror(checkout: &Path) -> Result<Option<PathBuf>, Error> {
 
 /// Returns each of `ids` on a line of its own after `sign`, for the standard
 /// input of a git command with `--stdin`.
-pub(super) fn input_of(ids: &BTreeSet<String>, sign: &str) -> Vec<u8> {
+fn input_of(ids: &BTreeSet<String>, sign: &str) -> Vec<u8> {
     let input: String = ids.iter().map(|id| format!("{sign}{id}\n")).collect();
     input.into_bytes()
 }
 
 /// Returns the id of each object that `held` names.
-pub(super) fn ids_of(held: Vec<Held>) -> BTreeSet<String> {
+fn ids_of(held: Vec<Held>) -> BTreeSet<String> {
     held.into_iter().map(|held| held.object).collect()
 }
 
@@ -128,7 +127,7 @@ pub(super) fn ids_of(held: Vec<Held>) -> BTreeSet<String> {
 ///
 /// Returns the failure to read a name, or a place where the mirror keeps its
 /// names.
-pub(super) fn names(mirror: &Path) -> Result<Vec<Held>, Error> {
+fn names(mirror: &Path) -> Result<Vec<Held>, Error> {
     const OPERATION: &str = "for-each-ref";
     let mut args = RAW_NAMES.to_vec();
     args.extend([OPERATION, "--format=%(objectname) %(refname)"]);

@@ -177,9 +177,6 @@ pub const ENVIRONMENT_RELATIVE_ROOT: Code = Code::from_spelling("mxv::environmen
 pub const CONFIG_INVALID: Code = Code::from_spelling("mxv::config::invalid");
 /// The code of a config file that is there but cannot be read.
 pub const CONFIG_UNREADABLE: Code = Code::from_spelling("mxv::config::unreadable");
-/// The code of `mxv clean --over-limit` when the config file sets no
-/// `max_disposable`.
-pub const CONFIG_NO_LIMIT: Code = Code::from_spelling("mxv::config::no_limit");
 
 /// Every code that an [`MxvFailure`](super::MxvFailure), an
 /// [`unfinished::RemoveUnfinished`], a
@@ -240,7 +237,6 @@ pub(crate) const CODES: &[Code<'static>] = &[
     ENVIRONMENT_RELATIVE_ROOT,
     CONFIG_INVALID,
     CONFIG_UNREADABLE,
-    CONFIG_NO_LIMIT,
     PROCESS_UNSTARTABLE,
     PROCESS_TABLE_UNREADABLE,
     PROCESS_UNSUPPORTED_OS,

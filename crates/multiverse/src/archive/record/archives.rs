@@ -157,7 +157,7 @@ impl Archives {
     }
 
     /// Returns the legacy hidden path `.<name>.<id>` used by older mxv versions
-    /// when moving an archive aside, so `mxv repair --orphans --delete-aside`
+    /// when moving an archive aside, so `mxv clean orphans --delete-aside`
     /// can still recognize and clean up any legacy moved-aside directories.
     #[must_use]
     pub fn aside_of(&self, archive: &Archive) -> PathBuf {

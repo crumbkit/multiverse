@@ -5,9 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use super::DEFAULT_IDLE;
 use super::candidate::{Holder, busy, over_limit, within_limit_reason};
-use super::row::CleanSummary;
 use crate::question::results_tests::check_text;
-use crate::units::Size;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -96,19 +94,6 @@ fn a_workspace_kept_under_the_limit_says_whether_the_total_was_within_it() {
 }
 
 #[test]
-fn a_dry_run_within_the_limit_says_that_mxv_would_delete_nothing() {
-    let summary = CleanSummary {
-        freed: Size(0),
-        disposable: Size(10),
-        limit: Some(Size(20)),
-        planned: true,
-    };
-    let text = summary.to_string();
-    assert!(text.contains("would delete nothing"), "{text}");
-    assert!(!text.contains("deleted nothing"), "{text}");
-}
-
-#[test]
 fn the_clean_row_keeps_only_its_name_uncut() {
     assert_eq!(<super::CleanRow as crumbkit::Row>::UNCUT_COLUMNS, &["name"]);
 }
@@ -117,8 +102,8 @@ fn the_clean_row_keeps_only_its_name_uncut() {
 fn a_path_that_no_person_confirmed_names_the_look_and_the_persons_command_with_the_age_given() {
     let hour = Some(Duration::from_secs(3600));
     for (holder, command) in [
-        (Holder(None), "mxv clean own"),
-        (Holder(hour), "mxv clean own --idle 3600s"),
+        (Holder(None), "mxv clean disposable own"),
+        (Holder(hour), "mxv clean disposable own --idle 3600s"),
     ] {
         let text = holder.repair("own");
         check_text(&text);

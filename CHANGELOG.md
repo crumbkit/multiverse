@@ -5,6 +5,42 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- Consolidated cleanup commands into `mxv clean` subcommands and removed
+  `mxv sweep`, `mxv repair`, `mxv clean --over-limit`, and
+  `mxv clean --expire`:
+  - `mxv clean` now has four subcommands (`mxv/clean-all/v1`,
+    `mxv/clean-disposable/v1`, `mxv/clean-merged/v1`, and
+    `mxv/clean-orphans/v1`, sharing the same `CleanRow` batch shape):
+    - `mxv clean all`: runs all three safe cleanup passes (derived orphan
+      state, idle disposable directories, and merged workspaces).
+    - `mxv clean disposable [NAME...]`: deletes disposable build and
+      dependency directories (`target/`, `node_modules/`, `dist/`, `build/`,
+      `.cache/`, and configured `disposable` globs) from named workspaces, or
+      all idle workspaces when no name is given.
+    - `mxv clean merged`: archives merged live workspaces and updates their
+      board mounts (replacing `mxv sweep`).
+    - `mxv clean orphans`: lists and deletes orphaned run files, phase run
+      records/logs, and service data, plus legacy moved-aside archives with
+      `--delete-aside` (replacing `mxv repair --orphans`).
+  - `mxv reclaim` (`--need memory=SIZE|disk=SIZE`) and `mxv pin`/`mxv unpin`
+    remain unchanged (with `mxv reclaim --need disk` still sweeping derived
+    orphans, cleaning disposable paths, and archiving workspaces idle longer
+    than `archive_idle`).
+  - Config keys `max_disposable` and `retain` have been removed from
+    `mxv/config/v1` (strict config parsing rejects them as unknown keys).
+  - Document schemas added/bumped/retired: added `mxv/clean-all/v1`,
+    `mxv/clean-disposable/v1`, `mxv/clean-merged/v1`, and
+    `mxv/clean-orphans/v1`; bumped `mxv/list/v3` (removed `expires` from
+    `mxv list --archived` rows); retired `mxv/clean/v3`, `mxv/sweep/v1`, and
+    `mxv/repair/v3`.
+  - multiverse: removed `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,
+    `KnowsOrigin`, and
+    `Lifecycle::{unexpired, expiry_records, archive_bytes, expire_archive}`.
+  - mxv: removed `mxv::config::no_limit` (`CONFIG_NO_LIMIT`) and
+    `ArchiveFailure::ExpiryChanged`.
+
 ## [0.34.0] - 2027-01-02
 
 ### Changed

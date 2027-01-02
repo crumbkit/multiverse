@@ -1,208 +1,129 @@
-//! The repair pass of `mxv clean --all`. It deletes the derived state that
-//! `mxv repair --orphans` deletes without data loss: the run files of a name
-//! that no workspace has, and phase's run record and logs of a workspace id
-//! that no record holds. It leaves what only a person can decide about, such
-//! as the service data of a removed workspace, a legacy archive moved aside,
-//! and broken records, and the summary names their space and the command that
-//! frees it.
+//! Derived-state orphan cleanup used by `mxv clean all` and
+//! `mxv reclaim --need disk=<SIZE>`.
+//!
+//! Deletes only derived state without data loss: run files of a name that no
+//! workspace has, and phase's run record and logs of a workspace id that no
+//! record holds. Leaves service data, legacy moved-aside archives, and
+//! unrecorded directories to `mxv clean orphans`.
 
-use crumbkit::Call;
-use multiverse::each_in_quotes;
-use multiverse::health::{self, Orphan, OrphanKind, Swept};
+use multiverse::health::{Orphan, OrphanKind, Swept};
 use multiverse::{Git, Workspaces};
 
 use super::CleanRow;
 use crate::archive;
-use crate::calls;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::proxy::Served;
 use crate::units::Size;
 
-#[cfg(test)]
-mod tests;
-
-/// What the repair pass plans.
+/// Derived-state leftovers planned for deletion during `mxv clean all` and
+/// `mxv reclaim --need disk`.
 #[derive(Default)]
-pub(crate) struct Repairs {
-    /// The leftovers that are mxv's or phase's derived state.
+pub(super) struct DerivedOrphans {
+    /// Leftovers that are mxv's or phase's derived state.
     derived: Vec<Orphan>,
-    /// The leftovers that only a person may delete.
-    person: Vec<Orphan>,
-    /// The name of each broken record, whose next steps `mxv list` or
-    /// `mxv list --archived` gives.
-    broken: Vec<String>,
 }
 
-impl Repairs {
-    /// Returns whether the pass finishes the archive of `name` (always false
-    /// since archives no longer have a separate finish step).
-    pub(super) const fn finishes(&self, _name: &str) -> bool {
-        false
+impl DerivedOrphans {
+    /// Returns whether there are no derived-state leftovers to delete.
+    pub(super) const fn is_empty(&self) -> bool {
+        self.derived.is_empty()
     }
 
-    /// Returns the bytes that the derived state takes, which the pass
-    /// deletes.
-    pub(super) fn derived_bytes(&self) -> u64 {
+    /// Returns whether any planned leftover is a phase run record whose sweep
+    /// stops the processes it names.
+    pub(super) fn has_run_records(&self) -> bool {
+        self.derived
+            .iter()
+            .any(|orphan| matches!(orphan.kind, OrphanKind::RunRecord { .. }))
+    }
+
+    /// Returns the bytes that the derived state takes.
+    pub(super) fn bytes(&self) -> u64 {
         self.derived
             .iter()
             .fold(0_u64, |sum, orphan| sum.saturating_add(orphan.bytes))
     }
 
-    /// Returns the sentences of the question of `mxv clean` about what the
-    /// pass changes.
-    pub(super) fn question_lines(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if !self.derived.is_empty() {
-            lines.push(format!(
-                "Delete {} of run files and phase run records that no record names.",
-                Size(self.derived_bytes())
-            ));
+    /// Returns the question sentence for deleting these derived-state
+    /// leftovers, or `None` when there are none.
+    pub(super) fn question_line(&self) -> Option<String> {
+        if self.derived.is_empty() {
+            return None;
         }
-        lines
+        let size = Size(self.bytes());
+        Some(if self.has_run_records() {
+            format!(
+                "Delete {size} of orphaned run files and phase run records that no record names (stopping any processes they name)."
+            )
+        } else {
+            format!("Delete {size} of orphaned run files that no record names.")
+        })
     }
 
-    /// Returns what a yes to the question of `mxv clean` does in this pass, as
-    /// the clauses of its last line, each with the words that ask about it
-    /// alone.
-    pub(super) fn yes_clauses(&self) -> Vec<(String, &'static str)> {
-        let mut clauses = Vec::new();
-        if !self.derived.is_empty() {
-            clauses.push((
-                format!(
-                    "deletes {} of run files and phase run records",
-                    Size(self.derived_bytes())
-                ),
-                "Delete them?",
-            ));
+    /// Returns the `a_yes` clause and prompt question for deleting these
+    /// derived-state leftovers, or `None` when there are none.
+    pub(super) fn yes_clause(&self) -> Option<(String, &'static str)> {
+        if self.derived.is_empty() {
+            return None;
         }
-        clauses
-    }
-
-    /// Returns the lines of the summary about what waits on a person: the
-    /// leftovers that `mxv repair --orphans` lists and does not delete
-    /// without a person, and the broken records that another command
-    /// repairs.
-    pub(super) fn person_lines(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if !self.person.is_empty() {
-            let bytes = self
-                .person
-                .iter()
-                .fold(0_u64, |sum, orphan| sum.saturating_add(orphan.bytes));
-            let count = |wanted: fn(&OrphanKind) -> bool| {
-                self.person
-                    .iter()
-                    .filter(|orphan| wanted(&orphan.kind))
-                    .count()
-            };
-            let parts: Vec<String> = [
-                (
-                    count(|kind| matches!(kind, OrphanKind::ServiceData { .. })),
-                    "service data of 1 removed workspace",
-                    "service data of {} removed workspaces",
-                ),
-                (
-                    count(|kind| matches!(kind, OrphanKind::MovedAside { .. })),
-                    "1 archive moved aside",
-                    "{} archives moved aside",
-                ),
-                (
-                    count(|kind| matches!(kind, OrphanKind::Unrecorded)),
-                    "1 directory without a record of its own",
-                    "{} directories without a record of their own",
-                ),
-            ]
-            .into_iter()
-            .filter(|(count, ..)| *count > 0)
-            .map(|(count, one, many)| {
-                if count == 1 {
-                    one.to_owned()
-                } else {
-                    many.replace("{}", &count.to_string())
-                }
-            })
-            .collect();
-            lines.push(format!(
-                "{} lists {} more that only a person can approve deleting: {}.",
-                calls::ticked(&calls::dry_run(Call::new(&["repair"]).flag("orphans"))),
-                Size(bytes),
-                archive::and_list(&parts)
-            ));
-        }
-        if !self.broken.is_empty() {
-            let list = Call::new(&["list"]);
-            lines.push(format!(
-                "mxv clean leaves {} to a person: {}. {} and {} give the next steps of each.",
-                archive::counted(self.broken.len(), "broken record", "broken records"),
-                each_in_quotes(&self.broken, ", "),
-                calls::ticked(&list),
-                calls::ticked(&list.clone().flag("archived"))
-            ));
-        }
-        lines
+        let size = Size(self.bytes());
+        let clause = if self.has_run_records() {
+            format!(
+                "deletes {size} of orphaned run files and phase run records and stops their processes"
+            )
+        } else {
+            format!("deletes {size} of orphaned run files")
+        };
+        Some((clause, "Delete them?"))
     }
 }
 
-/// Returns what the repair pass would do: the archives that stopped
-/// partway, from the broken records that `mxv list` shows, and the
-/// leftovers that `mxv repair --orphans` lists.
+/// Plans derived-state orphan cleanup. If any record is unreadable, returns an
+/// empty plan so nothing is deleted while records are broken.
 pub(super) fn plan(
     environment: &Environment,
     workspaces: &Workspaces<Git>,
-) -> Result<Repairs, crumbkit::Error> {
-    let records = workspaces.list().map_err(MxvFailure::from)?;
+) -> Result<DerivedOrphans, crumbkit::Error> {
     let archives = archive::archives(environment)?;
-    let archived = archives.list().map_err(MxvFailure::from)?;
-    let found = health::classify(&Git, &records, &archived);
-    let mut repairs = Repairs::default();
-    for broken in found.workspaces.iter().chain(&found.archives) {
-        if !repairs.broken.contains(&broken.name) {
-            repairs.broken.push(broken.name.clone());
-        }
-    }
-    // The listing refuses while a record cannot be read, because that
-    // record may name what looks orphaned. The broken record then stands
-    // in the summary, and the pass deletes nothing.
     let runs = environment.runs()?;
+    let mut plan = DerivedOrphans::default();
     if let Ok(orphans) = workspaces.orphans(&archives, &runs) {
         for orphan in orphans {
-            match orphan.kind {
-                OrphanKind::RunFiles { .. } | OrphanKind::RunRecord { .. } => {
-                    repairs.derived.push(orphan);
-                }
-                OrphanKind::ServiceData { .. }
-                | OrphanKind::MovedAside { .. }
-                | OrphanKind::Unrecorded => repairs.person.push(orphan),
+            if matches!(
+                orphan.kind,
+                OrphanKind::RunFiles { .. } | OrphanKind::RunRecord { .. }
+            ) {
+                plan.derived.push(orphan);
             }
         }
     }
-    Ok(repairs)
+    Ok(plan)
 }
 
-/// The rows of the repair pass, each with its key, and the bytes that its
-/// deletions freed.
-type Repaired = (Vec<(String, Result<CleanRow, crumbkit::Error>)>, u64);
+/// Outcome of sweeping derived-state orphans in [`run`].
+pub(super) struct DerivedSwept {
+    /// Per-item failure rows to emit in the batch.
+    pub(super) rows: Vec<(String, Result<CleanRow, crumbkit::Error>)>,
+    /// Total bytes freed (or that would be freed on a dry run).
+    pub(super) freed: u64,
+}
 
-/// Runs the repair pass that `repairs` planned, or reports it on a dry
-/// run, and returns a row for each archive that it finished, a failure for
-/// each archive or leftover that it could not finish or delete, and the
-/// bytes that the deletions freed. The archives of a `reclaim` keep
-/// browser-test output.
+/// Deletes the derived-state orphans in `plan`, returning any per-item
+/// failures and the total bytes freed.
 pub(super) fn run(
-    _output: &mut crumbkit::Run,
     environment: &Environment,
     workspaces: &Workspaces<Git>,
-    repairs: &Repairs,
+    plan: &DerivedOrphans,
     planned: bool,
-    _reclaim: bool,
-    _served: &mut Served,
-) -> Repaired {
+) -> DerivedSwept {
     let mut rows = Vec::new();
     if planned {
-        return (rows, repairs.derived_bytes());
+        return DerivedSwept {
+            rows,
+            freed: plan.bytes(),
+        };
     }
-    let mut freed: u64 = 0;
+    let mut freed = 0_u64;
     let swept = archive::archives(environment).and_then(|archives| {
         let runs = environment.runs()?;
         Ok((archives, runs))
@@ -210,13 +131,13 @@ pub(super) fn run(
     let (archives, runs) = match swept {
         Ok(found) => found,
         Err(failure) => {
-            if !repairs.derived.is_empty() {
-                rows.push(("repair --orphans".to_owned(), Err(failure.into())));
+            if !plan.derived.is_empty() {
+                rows.push(("clean orphans".to_owned(), Err(failure.into())));
             }
-            return (rows, freed);
+            return DerivedSwept { rows, freed };
         }
     };
-    for orphan in &repairs.derived {
+    for orphan in &plan.derived {
         let failure = match workspaces.sweep_orphan(&archives, &runs, orphan) {
             Ok(Swept::Deleted) => {
                 freed = freed.saturating_add(orphan.bytes);
@@ -227,5 +148,5 @@ pub(super) fn run(
         };
         rows.push((orphan.path.display().to_string(), Err(failure.into())));
     }
-    (rows, freed)
+    DerivedSwept { rows, freed }
 }

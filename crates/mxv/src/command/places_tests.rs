@@ -410,7 +410,7 @@ fn an_ambiguous_task_keeps_its_name_and_its_words_in_each_checkouts_run() {
 fn a_board_mount_that_failed_to_update_is_one_word_of_board_mount_update() {
     for value in VALUES.into_iter().chain(UNPRINTABLE) {
         let board = format!("/b/{value}");
-        let text = crate::sweep::retry(&BoardMount::new(PathBuf::from(&board), value.to_owned()));
+        let text = crate::clean::retry(&BoardMount::new(PathBuf::from(&board), value.to_owned()));
         if UNPRINTABLE.contains(&value) {
             assert!(leaves_out(&text, "board", value), "{text}");
             continue;
@@ -476,7 +476,7 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
         );
         let board = format!("/b/{value}");
         check_read_back(
-            &crate::sweep::retry(&BoardMount::new(PathBuf::from(&board), value.to_owned())),
+            &crate::clean::retry(&BoardMount::new(PathBuf::from(&board), value.to_owned())),
             &[words(&["board", "-C", &board, "mount", "update", value])],
         );
     }
