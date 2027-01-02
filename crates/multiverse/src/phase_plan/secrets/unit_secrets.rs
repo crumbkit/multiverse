@@ -567,6 +567,11 @@ pub struct TaskSecrets {
 impl TaskSecrets {
     /// Returns the task `name` of `home`, one of the task homes of
     /// `workspace`, or `None` when it lists no secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unrunnable`] when phase refuses the name of its entries, which
+    /// never happens for a task's name.
     pub fn of(
         workspace: &Workspace,
         home: &TaskHome,
@@ -589,6 +594,10 @@ impl TaskSecrets {
 
     /// Returns each task of `homes`, the task homes of `workspace`, that lists
     /// a secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`TaskSecrets::of`].
     pub fn declared(workspace: &Workspace, homes: &[TaskHome]) -> Result<Vec<Self>, Unrunnable> {
         let tasks = homes.iter().flat_map(|home| {
             home.tasks

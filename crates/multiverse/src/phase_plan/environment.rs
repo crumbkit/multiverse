@@ -170,7 +170,7 @@ pub(crate) struct ManifestEnvironment {
     /// The variables of each app's process, in name order.
     pub(super) values: BTreeMap<AppName, Vec<(String, Redacted)>>,
     /// The values that phase compares for each host process, in name order,
-    /// as the `compared` module returns them. An app that this map lacks
+    /// as `host_app::compared` returns them. An app that this map lacks
     /// compares none.
     pub(super) compared: BTreeMap<AppName, Vec<(String, Redacted)>>,
     /// Each value that mxv knows to be secret, of any app: the workspace's

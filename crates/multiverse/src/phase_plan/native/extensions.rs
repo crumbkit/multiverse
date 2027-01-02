@@ -5,8 +5,9 @@
 //! mxv asks the `initdb` beside `postgres` where that PostgreSQL keeps its
 //! files, and looks for the extension's control file there. A lookup that
 //! fails refuses nothing and warns of nothing: `mxv-provision` then creates
-//! the extension or fails, before any process of the app starts. The
-//! `outdated` module reads the version and words the warning.
+//! the extension or fails, before any process of the app starts. This module
+//! also reads the installed version from the control file and words the
+//! warning about one with a known fault.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
