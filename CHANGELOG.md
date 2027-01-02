@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.34.0] - 2027-01-02
+
 ### Changed
 
 - Local `dynamodb` services now run in `mxv-aws` (the host's `rustack`
@@ -169,8 +171,7 @@ workspace may need to act on.
 - Removed Docker Compose container and volume support across `mxv-phase`,
   `multiverse`, and `mxv`; workspaces now run host processes and native local
   services only.
-  - Manifest `[containers.*]` tables are refused with `mxv::manifest::invalid`
-    (breaking `mxv/manifest/v1`, documented in `released-breaks.json`).
+  - Manifest `[containers.*]` tables are refused with `mxv::manifest::invalid`.
   - Removed `--delete-volumes` from `mxv remove`, `mxv archive`, and
     `mxv repair --orphans`.
   - mxv: removed the unreachable failure codes `mxv::docker::not_found`,
@@ -218,6 +219,9 @@ workspace may need to act on.
     `Granting`, `PermissionAsk`, `RoutineAccess`, `Access`, `UnitOutside`,
     `BuildEnd::NotGranted`, `Runs::granting`, `Runs::access`, `Runs::grant`,
     and `Runs::outside`.
+- mxv: migrated to `crumbkit 0.12.0` and removed `mxv self` (`usage`, `runs`,
+  `figures`) and `mxv completion install` / `mxv completion check` (`mxv
+  completion print` and `usage.jsonl` recording remain).
 
 ## [0.33.0] - 2027-01-01
 
