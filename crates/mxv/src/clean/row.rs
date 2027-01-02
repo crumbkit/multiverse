@@ -1,7 +1,4 @@
-//! The rows of a clean, the words that they say of a path, and the summary
-//! of a run that cleans down to a limit.
-
-use std::fmt;
+//! The rows of `mxv clean` and the words they print for disposable paths.
 
 use crumbkit::{Age, Row};
 use multiverse::{DisposablePath, DisposableSource, KeptPath, in_quotes};
@@ -10,7 +7,7 @@ use serde::Serialize;
 
 use crate::units::Size;
 
-/// What `mxv clean` does with one workspace.
+/// What `mxv clean` does with one workspace or orphan item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CleanState {
@@ -22,39 +19,34 @@ pub(crate) enum CleanState {
     Archived,
     /// A dry run would archive the workspace.
     WouldArchive,
-    /// The run deleted the archive for good, because it had expired.
+    /// The run deleted an orphaned item (`--orphans`).
     Deleted,
-    /// A dry run would delete the archive for good.
+    /// A dry run would delete an orphaned item (`--orphans`).
     WouldDelete,
-    /// The run keeps the workspace's disposable directories, or an archive
-    /// that is older than `retain` or that the caller named, for the reason
-    /// that the row gives.
+    /// The run kept the workspace or orphaned item, for the reason that the
+    /// row gives.
     Kept,
 }
 
-/// One workspace, as `mxv clean` prints it.
+/// One workspace or orphan item, as `mxv clean` prints it.
 #[derive(Debug, Serialize, JsonSchema, Row)]
 pub(crate) struct CleanRow {
-    /// The workspace's name.
+    /// The workspace's name, or the orphan's path for `--orphans`.
     // A person copies the name into the next command.
     #[row(column, uncut)]
     pub(crate) name: String,
-    /// `cleaned` when it deleted the workspace's disposable directories,
-    /// `archived` when it archived the workspace, `deleted` when it deleted an
-    /// expired archive for good, `would_clean`, `would_archive` or
-    /// `would_delete` on a dry run, or `kept`.
+    /// `cleaned` when it deleted disposable directories, `archived` when it
+    /// archived a merged workspace, `deleted` when it deleted an orphan,
+    /// `would_clean`, `would_archive` or `would_delete` on a dry run, or
+    /// `kept`.
     #[row(column)]
     pub(crate) state: CleanState,
-    /// The bytes that the run freed, measured before and after each
-    /// deletion, or the bytes that the disposable directories take on a dry
-    /// run, which is 0 for a workspace that the run kept. For an archived
-    /// workspace it is the bytes that its directory took, and for a deleted
-    /// archive the bytes that its files and its service data took. A file
-    /// with a hard link outside the deleted directory frees nothing.
+    /// The bytes that the run freed, or would free on a dry run, and 0 for an
+    /// item that the run kept.
     #[row(column)]
     pub(crate) freed: Size,
     /// The bytes that the workspace's disposable directories took on disk
-    /// before the run.
+    /// before the run (0 for `--merged` and `--orphans`).
     #[row(column)]
     pub(super) disposable: Size,
     /// When a file or directory of the workspace's checkouts outside the
@@ -62,17 +54,14 @@ pub(crate) struct CleanRow {
     /// or null when none exists.
     #[row(column)]
     pub(crate) modified: Option<Age>,
-    /// Why the run kept the workspace's disposable directories, or some of
-    /// them, or why it archived the workspace or deleted or kept the archive,
-    /// or null.
+    /// Why the run kept the item, why it archived or deleted it, or null.
     #[row(column)]
     pub(crate) reason: Option<String>,
-    /// Why a checkout's disposable set holds fewer globs than its
-    /// `mxv.toml` declares, such as an invalid manifest, or null.
+    /// Warnings from the run (such as invalid manifest globs or failed board
+    /// mount updates), or null.
     #[row(column)]
     pub(super) warnings: Option<String>,
-    /// Each disposable path that the run deleted, or would delete, with its
-    /// checkout's name in front, such as `app: target/`.
+    /// Each disposable or orphan path that the run deleted, or would delete.
     #[row(long)]
     pub(super) paths: Vec<String>,
     /// Each path that the disposable set matches and that the run kept,
@@ -83,80 +72,28 @@ pub(crate) struct CleanRow {
     /// declares disposable, which the prompt named.
     #[row(long)]
     pub(super) manifest_paths: Vec<String>,
-    /// Always empty; retained for schema compatibility.
-    #[row(long)]
-    pub(super) volumes: Vec<String>,
-    /// The directory of the workspace's service data, such as its local
-    /// databases, that the run deleted with an expired archive, or would
-    /// delete, or null when it has none.
-    #[row(long)]
-    pub(super) services: Option<String>,
-    /// How many Keychain items the run deleted with an expired archive, which
-    /// is 0 on a dry run, because mxv reads no Keychain before it deletes.
-    #[row(long)]
-    pub(super) secrets: usize,
 }
 
 impl CleanRow {
-    /// Returns the row of the archive `name` in `state`, with `reason`, which
-    /// frees nothing.
-    pub(super) const fn of_archive(name: String, state: CleanState, reason: String) -> Self {
+    /// Returns a row for `name` in `state` that freed `freed` bytes, with
+    /// optional `reason`.
+    pub(super) const fn plain(
+        name: String,
+        state: CleanState,
+        freed: u64,
+        reason: Option<String>,
+    ) -> Self {
         Self {
             name,
             state,
-            freed: Size(0),
+            freed: Size(freed),
             disposable: Size(0),
             modified: None,
-            reason: Some(reason),
+            reason,
             warnings: None,
             paths: Vec::new(),
             skipped: Vec::new(),
             manifest_paths: Vec::new(),
-            volumes: Vec::new(),
-            services: None,
-            secrets: 0,
-        }
-    }
-}
-
-/// The note that `mxv clean` prints after its rows: the bytes freed and
-/// how the total compares with the limit.
-pub(super) struct CleanSummary {
-    /// The bytes that the run freed, or would free on a dry run.
-    pub(super) freed: Size,
-    /// The bytes that the disposable directories of the workspaces that the
-    /// run considered took before it.
-    pub(super) disposable: Size,
-    /// The config file's `max_disposable`, which `--over-limit` cleans
-    /// down to, or `None` without `--over-limit`.
-    pub(super) limit: Option<Size>,
-    /// Whether the run is a dry run, which deleted nothing.
-    pub(super) planned: bool,
-}
-
-/// Prints how many bytes the run freed, and how the total compares with
-/// the limit.
-impl fmt::Display for CleanSummary {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (frees, deletes) = if self.planned {
-            ("would free", "would delete")
-        } else {
-            ("freed", "deleted")
-        };
-        write!(
-            formatter,
-            "mxv {frees} {}. The disposable directories took {} before the run",
-            self.freed, self.disposable
-        )?;
-        match self.limit {
-            Some(limit) if self.disposable > limit => {
-                write!(formatter, ", over the limit of {limit}.")
-            }
-            Some(limit) => write!(
-                formatter,
-                ", within the limit of {limit}, so mxv {deletes} nothing."
-            ),
-            None => formatter.write_str("."),
         }
     }
 }

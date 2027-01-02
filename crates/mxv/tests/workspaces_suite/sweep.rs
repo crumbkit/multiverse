@@ -1,4 +1,4 @@
-//! End-to-end tests of `mxv sweep`, and of the sweep that `mxv new` runs
+//! End-to-end tests of `mxv clean merged`.
 //! first. Each test builds a repository in a temporary directory, merges a
 //! workspace's branch into origin's `main`, and runs the built `mxv`
 //! binary with a fake `board` program on its `PATH`.
@@ -218,7 +218,7 @@ fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
     setup.empty_gh();
     setup.workspace("merged", true, &[]);
     setup.workspace("open", false, &[]);
-    let document = setup.json(&["sweep", "--dry-run"]);
+    let document = setup.json(&["clean", "merged", "--dry-run"]);
     assert_eq!(document["next"], Value::Null, "{document}");
     assert_eq!(row(&document, "merged")["state"], "would_archive");
     assert_eq!(row(&document, "open")["state"], "kept");
@@ -227,7 +227,7 @@ fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
         "the branch \"open\" of \"app\" is not merged"
     );
     assert_eq!(setup.live().len(), 2);
-    let (exit, stdout, stderr) = setup.text(&["sweep", "--dry-run"]);
+    let (exit, stdout, stderr) = setup.text(&["clean", "merged", "--dry-run"]);
     assert_eq!(exit, 0, "{stderr}");
     let printed = format!("{stdout}{stderr}");
     assert!(
@@ -241,7 +241,7 @@ fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
 fn new_with_a_repository_as_a_word_never_sweeps() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
-    let planned = setup.json(&["sweep", "--dry-run"]);
+    let planned = setup.json(&["clean", "merged", "--dry-run"]);
     assert_eq!(row(&planned, "merged")["state"], "would_archive");
 
     let (exit, _, stderr) = setup.text(&["new", "fresh", "app"]);
@@ -259,7 +259,7 @@ fn sweep_without_gh_says_it_could_not_check_the_merge_and_why() {
     let output = setup
         .command()
         .env("PATH", path)
-        .args(["sweep", "--dry-run", "--json"])
+        .args(["clean", "merged", "--dry-run", "--json"])
         .output()
         .unwrap();
     let document: Value = serde_json::from_slice(&output.stdout)
@@ -276,7 +276,7 @@ fn sweep_with_a_failing_gh_says_gh_pr_list_exited_with_an_error() {
     let setup = Setup::new();
     setup.failing_gh();
     setup.workspace("open", false, &[]);
-    let document = setup.json(&["sweep", "--dry-run"]);
+    let document = setup.json(&["clean", "merged", "--dry-run"]);
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
         row(&document, "open")["reason"],
@@ -300,7 +300,7 @@ fn archived_line<'a>(printed: &'a str, name: &str, end: &str) -> &'a str {
 fn sweep_names_the_restore_of_each_archived_workspace_and_gives_no_step_that_undoes_it() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
-    let (exit, stdout, stderr) = setup.text(&["sweep", "--yes"]);
+    let (exit, stdout, stderr) = setup.text(&["clean", "merged", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     let printed = format!("{stdout}{stderr}");
     archived_line(&printed, "merged", "; `mxv restore merged` brings it back.");
@@ -320,7 +320,7 @@ fn sweep_names_the_restore_of_each_archived_workspace_and_gives_no_step_that_und
 fn the_json_of_a_sweep_that_archived_a_workspace_holds_no_step() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
-    let document = setup.json(&["sweep", "--yes"]);
+    let document = setup.json(&["clean", "merged", "--yes"]);
     assert_eq!(row(&document, "merged")["state"], "archived");
     let steps = document["next"].as_array().map_or(0, Vec::len);
     assert_eq!(steps, 0, "{document}");
@@ -331,7 +331,7 @@ fn sweep_archives_the_merged_workspace_and_reports_the_space_it_freed() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
     setup.workspace("open", false, &[]);
-    let (exit, stdout, stderr) = setup.text(&["sweep", "--yes"]);
+    let (exit, stdout, stderr) = setup.text(&["clean", "merged", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     let printed = format!("{stdout}{stderr}");
     assert!(
@@ -352,7 +352,7 @@ fn sweep_of_many_workspaces_archives_exactly_the_merged_ones_and_keeps_their_ord
         setup.workspace(name, merged(name), &[]);
     }
 
-    let document = setup.json(&["sweep", "--yes"]);
+    let document = setup.json(&["clean", "merged", "--yes"]);
 
     let rows: Vec<(&str, &str)> = document["data"]
         .as_array()
@@ -383,7 +383,7 @@ fn a_workspace_with_uncommitted_changes_is_kept() {
         reason = "the test writes a file that a person would edit"
     )]
     fs::write(setup.checkout("merged").join("scratch.md"), "more").unwrap();
-    let document = setup.json(&["sweep", "--yes"]);
+    let document = setup.json(&["clean", "merged", "--yes"]);
     assert_eq!(row(&document, "merged")["state"], "kept");
     assert!(setup.root().join("mxv/merged").exists());
 }
@@ -394,7 +394,7 @@ fn sweep_updates_the_board_mount_that_mxv_new_recorded() {
     setup.fake_board(0);
     let mount = format!("{}:/repos/app", setup.root().join("board").display());
     setup.workspace("merged", true, &["--board-mount", &mount]);
-    let (exit, _, stderr) = setup.text(&["sweep", "--yes"]);
+    let (exit, _, stderr) = setup.text(&["clean", "merged", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     let board = setup.root().join("board");
     assert_eq!(
@@ -409,7 +409,7 @@ fn a_failed_board_mount_update_warns_and_names_the_command_to_run_again() {
     setup.fake_board(1);
     let mount = format!("{}:/repos/app", setup.root().join("board").display());
     setup.workspace("merged", true, &["--board-mount", &mount]);
-    let (exit, _, stderr) = setup.text(&["sweep", "--yes"]);
+    let (exit, _, stderr) = setup.text(&["clean", "merged", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     assert!(stderr.contains("mount update /repos/app"), "{stderr}");
     assert!(stderr.contains("to retry"), "{stderr}");
@@ -507,7 +507,7 @@ fn sweep_prints_no_part_of_an_origins_password_when_the_fetch_fails() {
             let output = setup
                 .command()
                 .env("GIT_SSH_COMMAND", ssh.command("told"))
-                .args(["sweep", "--dry-run"])
+                .args(["clean", "merged", "--dry-run"])
                 .args(format)
                 .output()
                 .unwrap();

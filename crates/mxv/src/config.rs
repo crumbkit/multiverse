@@ -17,13 +17,9 @@
 //!   replaces the default `["node_modules/"]`, so `[]` clones nothing.
 //! - `clean_idle` is how long a checkout must go unmodified before
 //!   `mxv clean` treats it as idle, such as `"7d"`.
-//! - `max_disposable` is the size that `mxv clean --over-limit` keeps the
-//!   disposable directories of every workspace under, such as `"50GiB"`.
 //! - `archive_idle` is how long a workspace must go unmodified before
-//!   `mxv clean --all` archives it, such as `"14d"`, which is the default.
-//!   `"0"` turns the idle archive off.
-//! - `retain` is the age from which `mxv clean --expire` deletes a finished
-//!   archive, such as `"30d"`, which is the default. `"0"` turns expiry off.
+//!   `mxv reclaim --need disk` archives it, such as `"14d"`, which is the
+//!   default. `"0"` turns the idle archive off.
 //! - `stop_idle` is how long a running workspace must go unused before
 //!   `mxv reclaim` may stop it, such as `"2h"`.
 //! - `archive_max_file` is the largest file of a checkout's uncommitted
@@ -64,9 +60,7 @@ mod tests;
 mod values;
 
 pub(crate) use self::format::ConfigFile;
-use self::values::{
-    caddy, globs, line, loopback, parse_archive_idle, parse_retain, ports_range, root, unit,
-};
+use self::values::{caddy, globs, line, loopback, parse_archive_idle, ports_range, root, unit};
 
 /// The settings that the config file holds.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -86,16 +80,9 @@ pub(crate) struct Config {
     /// How long a checkout must go unmodified before `mxv clean` treats it
     /// as idle, or `None` for the default.
     pub(crate) clean_idle: Option<Duration>,
-    /// The bytes that `mxv clean --over-limit` keeps the disposable
-    /// directories of every workspace under, or `None` when the file sets
-    /// no limit.
-    pub(crate) max_disposable: Option<u64>,
-    /// How long a workspace must go unmodified before `mxv clean --all`
+    /// How long a workspace must go unmodified before `mxv reclaim --need disk`
     /// archives it, or `None` for the default.
     pub(crate) archive_idle: Option<ArchiveIdle>,
-    /// The age from which `mxv clean --expire` deletes a finished archive, or
-    /// `None` for the default.
-    pub(crate) retain: Option<Retain>,
     /// How long a running workspace must go unused before `mxv reclaim`
     /// may stop it, or `None` for the default.
     pub(crate) stop_idle: Option<Duration>,
@@ -112,24 +99,14 @@ pub(crate) struct Config {
     pub(crate) caddy: Option<PathBuf>,
 }
 
-/// Whether `mxv clean --all` archives idle workspaces, as the config file's
-/// `archive_idle` says.
+/// Whether `mxv reclaim --need disk` archives idle workspaces, as the config
+/// file's `archive_idle` says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ArchiveIdle {
     /// The file sets `archive_idle` to zero, such as `"0"`, so no
     /// workspace is archived for being idle.
     Off,
     /// A workspace unmodified for longer than this is archived.
-    After(Duration),
-}
-
-/// Whether `mxv clean --expire` deletes old archives, as the config file's
-/// `retain` says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Retain {
-    /// The file sets `retain` to zero, such as `"0"`, so no archive expires.
-    Off,
-    /// An archive older than this expires.
     After(Duration),
 }
 
@@ -227,20 +204,10 @@ pub(crate) fn parse(path: &Path, text: &str, home: &Path) -> Result<Config, MxvF
                 config.clean_idle =
                     Some(unit(name, value.get_ref(), parse_age).map_err(|reason| bad(at, reason))?);
             }
-            "max_disposable" => {
-                config.max_disposable = Some(
-                    unit(name, value.get_ref(), parse_size).map_err(|reason| bad(at, reason))?,
-                );
-            }
             "archive_idle" => {
                 config.archive_idle = Some(
                     unit(name, value.get_ref(), parse_archive_idle)
                         .map_err(|reason| bad(at, reason))?,
-                );
-            }
-            "retain" => {
-                config.retain = Some(
-                    unit(name, value.get_ref(), parse_retain).map_err(|reason| bad(at, reason))?,
                 );
             }
             "stop_idle" => {
@@ -285,9 +252,7 @@ const SETTINGS: &[&str] = &[
     "disposable",
     "clone_on_new",
     "clean_idle",
-    "max_disposable",
     "archive_idle",
-    "retain",
     "stop_idle",
     "archive_max_file",
     "proxy_http",

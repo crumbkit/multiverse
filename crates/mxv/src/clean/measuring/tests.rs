@@ -1,7 +1,19 @@
 use super::{at_once_under, measured};
 use crate::failures::MxvFailure;
-use crate::sweep::tests::live;
 use crate::together::tests::Open;
+
+fn live(name: &str) -> multiverse::Workspace {
+    serde_json::from_value(serde_json::json!({
+        "version": 4,
+        "id": "0123456789abcdef0123456789abcdef",
+        "name": name,
+        "kind": "clone",
+        "path": format!("/mxv/{name}"),
+        "state": "live",
+        "checkouts": [],
+    }))
+    .unwrap()
+}
 
 fn not_found(name: &str) -> MxvFailure {
     MxvFailure::NotFound {

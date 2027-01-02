@@ -29,7 +29,6 @@ pub(crate) mod tests;
 mod text;
 
 pub(crate) use asking::can_archive_unasked;
-pub(crate) use delete::Deletion;
 pub(crate) use failure::ArchiveFailure;
 pub use failure::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
@@ -85,7 +84,7 @@ pub(crate) struct ArchiveArgs {
     #[command(flatten)]
     pub(crate) yes: Yes,
 
-    /// Whether `mxv sweep` or `mxv clean` archives the workspace, which
+    /// Whether `mxv clean merged` or `mxv reclaim --need disk` archives the workspace, which
     /// asks nothing, because the sweep proved the change merged or clean asked.
     #[arg(skip)]
     pub(crate) unattended: bool,

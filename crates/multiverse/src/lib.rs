@@ -66,16 +66,16 @@ pub use crate::address::{Address, ChosenBy};
 pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveId, ArchiveOptions, ArchiveOutcome,
     ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState, ArchivedCheckout,
-    ArchivedOrigin, ArchivedRemoval, Archives, FileStatus, Held, KEPT_NAMESPACE, Kept, KeptStash,
+    ArchivedOrigin, ArchivedRemoval, Archives, FileStatus, KEPT_NAMESPACE, Kept, KeptStash,
     KeptWip, LostPin, MirrorLoss, OLDER_ARCHIVE_VERSION, PortChange, PutBack, RestoreOptions,
     RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, Uncommitted, Unkeepable,
     Unkept, UnkeptKind, UnusableReason, WIP_MESSAGE, path_is_free,
 };
 pub use crate::backend::{
-    Backend, Changes, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits, KnowsOrigin,
-    LargeFile, LinkedWorktree, ListsCheckouts, LocalNames, Operation, OriginHeads, OriginReport,
-    RefHolder, ReportedBranch, Repository, Rewritten, SkipsSubmodules, StashEntry,
-    SubmoduleStashes, WipCommits, WipTrees,
+    Backend, Changes, Files, FindsRewritten, Head, HeldBy, HeldCommit, HeldCommits, LargeFile,
+    LinkedWorktree, ListsCheckouts, LocalNames, Operation, OriginHeads, OriginReport, RefHolder,
+    ReportedBranch, Repository, Rewritten, SkipsSubmodules, StashEntry, SubmoduleStashes,
+    WipCommits, WipTrees,
 };
 pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
 pub use crate::clone::{Cloned, UNSUPPORTED};
@@ -90,9 +90,8 @@ pub use crate::git::{
     CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, InnerRepository, LOCAL_DEADLINE, MOST_OUTPUT_BYTES,
 };
 pub use crate::lifecycle::{
-    ArchiveDeleted, Archived, Expired, ExpiryRecords, Finish, FinishDone, Forget, InUse, Leftovers,
-    Lifecycle, RemovalDone, RemovalStep, RemoveAsked, Removed, Restoration, RetireDone, Unexpired,
-    UnfinishedRemoval, VolumesAsked,
+    ArchiveDeleted, Archived, Finish, FinishDone, Forget, InUse, Leftovers, Lifecycle, RemovalDone,
+    RemovalStep, RemoveAsked, Removed, Restoration, RetireDone, UnfinishedRemoval, VolumesAsked,
 };
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};

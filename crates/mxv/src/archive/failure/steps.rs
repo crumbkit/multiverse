@@ -13,7 +13,6 @@ use crumbkit::{Call, Recovery, Then};
 use multiverse::in_quotes;
 
 use super::{ArchiveFailure, Given, NameHolder};
-use crate::caller::expiry_goes;
 use crate::failures::steps::{Steps, retry_after};
 use crate::question::seen;
 
@@ -92,12 +91,6 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
             ARCHIVE_GOES,
             *given,
             &removal(name),
-        ),
-        ArchiveFailure::ExpiryChanged { name } => after_a_look(
-            "look at the archive that has the name now",
-            &expiry_goes(),
-            Given::default(),
-            &["clean", "--expire", name],
         ),
         ArchiveFailure::WorkspaceChanged { name, given } => again(
             "look at the workspace as it now stands",

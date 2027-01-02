@@ -9,8 +9,8 @@ use std::time::Duration;
 use crate::address::Address;
 use crate::archive::WIP_MESSAGE;
 use crate::backend::{
-    Backend, Changes, Head, KnowsOrigin, LargeFile, LinkedWorktree, ListsCheckouts, LocalNames,
-    Operation, OriginHeads, OriginReport, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Head, LargeFile, LinkedWorktree, ListsCheckouts, LocalNames, Operation,
+    OriginHeads, OriginReport, RefHolder, Repository, StashEntry, WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::repo_url::GitRemote;
@@ -38,7 +38,6 @@ mod status;
 mod stderr;
 #[cfg(test)]
 mod tests;
-mod unheld;
 mod unpushed;
 
 pub use inner::InnerRepository;
@@ -92,16 +91,6 @@ impl ListsCheckouts for Git {
 
     fn superproject(&self, repository: &Path) -> Result<Option<PathBuf>, Error> {
         checkouts::superproject(repository)
-    }
-}
-
-impl KnowsOrigin for Git {
-    fn unheld(&self, holder: RefHolder<'_>, objects: &[String]) -> Result<Vec<String>, Error> {
-        unheld::unheld(holder, objects)
-    }
-
-    fn count_unheld(&self, holder: RefHolder<'_>, commits: &[String]) -> Result<usize, Error> {
-        unheld::count_unheld(holder, commits)
     }
 }
 

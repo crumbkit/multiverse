@@ -48,9 +48,7 @@ impl Failure for ArchiveFailure {
             Self::InUse { .. } => ARCHIVE_IN_USE,
             Self::Unusable { .. } => ARCHIVE_CHECKOUT_UNUSABLE,
             Self::RecordTooLarge { .. } => ARCHIVE_RECORD_TOO_LARGE,
-            Self::Changed { .. } | Self::ExpiryChanged { .. } | Self::WorkspaceChanged { .. } => {
-                ARCHIVE_CHANGED
-            }
+            Self::Changed { .. } | Self::WorkspaceChanged { .. } => ARCHIVE_CHANGED,
             Self::RestoreNotFound { .. } => RESTORE_NOT_FOUND,
             Self::RestoreUnfinished { .. } => RESTORE_UNFINISHED,
             Self::RestoreNameTaken { .. } => RESTORE_NAME_TAKEN,
@@ -75,7 +73,6 @@ impl Failure for ArchiveFailure {
             Self::NotFound { name: of }
             | Self::NameTaken { name: of, .. }
             | Self::Changed { name: of, .. }
-            | Self::ExpiryChanged { name: of }
             | Self::WorkspaceChanged { name: of, .. }
             | Self::RestoreNotFound { name: of }
             | Self::RestoreUnfinished { name: of } => vec![name(of)],

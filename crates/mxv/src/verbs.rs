@@ -51,7 +51,7 @@ pub(crate) const ADD: Document<NewRow> = Document::new(
 pub(crate) const LIST: Document<Listing<WorkspaceRow>> = Document::new(
     "mxv",
     "list",
-    2,
+    3,
     "One page of the workspaces, in name order, and the number of workspaces.",
 )
 .when_empty("no workspace exists yet");

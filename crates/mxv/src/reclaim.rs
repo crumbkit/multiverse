@@ -14,8 +14,9 @@
 //! and marks each one so that `mxv status` says so and `mxv up` starts the
 //! same processes again.
 //!
-//! `mxv reclaim --need disk=<SIZE>` runs the clean of `mxv clean
-//! --over-limit` with a target of freeing the need, and keeps each path
+//! `mxv reclaim --need disk=<SIZE>` sweeps derived orphans, cleans disposable
+//! paths down to the target need, and archives idle workspaces older than
+//! `archive_idle`, keeping each path
 //! that only a repository's own `mxv.toml` declares disposable, because no
 //! person confirms it. `--disposable` deletes those paths too, as it does
 //! for `mxv clean --yes`.
@@ -26,7 +27,7 @@ use crumbkit::{Batch, Document, Run};
 use multiverse::Workspace;
 
 use crate::caller::Caller;
-use crate::clean::{self, Archiving, CleanState, Holder, Limit, Selection};
+use crate::clean::{self, CleanState, Holder, Selection};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -229,11 +230,10 @@ fn stop(
     Ok(measured.row(ReclaimState::Stopped, measured.bytes, why.to_owned(), now))
 }
 
-/// Frees `need` bytes on disk through the passes of `mxv clean`, and
-/// stops after the pass that meets the need: it finishes the archives
-/// that stopped partway and deletes the derived state that no record
-/// names, then cleans the build output of idle workspaces as
-/// `mxv clean --over-limit` does, and then archives the workspaces idle
+/// Frees `need` bytes on disk and stops after the pass that meets the need:
+/// it deletes derived orphan state (orphaned run files and phase run
+/// records/logs), then cleans the build output of idle workspaces as
+/// `mxv clean` does (oldest first until the need is met), and then archives the workspaces idle
 /// for longer than `archive_idle`, those unchanged longest first. With
 /// `--disposable` it also deletes the paths that only a repository's own
 /// `mxv.toml` declares disposable. It skips the merged check, which
@@ -252,12 +252,12 @@ fn disk(
         environment,
         &Selection {
             names: &[],
-            limit: Limit::Free(need),
+            need: Some(need),
             idle: args.idle,
             hold: (!args.disposable).then_some(Holder(args.idle)),
             ask: None,
-            repair: true,
-            archive: Archiving::Idle,
+            derived_orphans: true,
+            archive_idle: true,
         },
         served,
     )?;

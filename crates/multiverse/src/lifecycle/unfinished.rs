@@ -21,7 +21,7 @@ pub enum RemovalStep {
 
 /// What a removal left because a step failed after the workspace's record
 /// was deleted: what the failed step and the steps after it would have
-/// deleted. `mxv repair --orphans` finds each by the workspace's name or
+/// deleted. `mxv clean orphans` finds each by the workspace's name or
 /// stable id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leftovers {
@@ -30,7 +30,7 @@ pub struct Leftovers {
     pub run_files: Option<PathBuf>,
     /// Phase's run record and directory of logs of the workspace's stable
     /// id, those that exist, when the deletion of the run files failed.
-    /// Unlike `run_files`, `mxv repair --orphans` finds them by the id.
+    /// Unlike `run_files`, `mxv clean orphans` finds them by the id.
     pub phase: Vec<PathBuf>,
     /// The directory of the service data, such as the PostgreSQL cluster
     /// and its secret, or `None` when the workspace had none.

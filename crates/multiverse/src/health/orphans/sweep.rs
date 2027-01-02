@@ -16,7 +16,7 @@ use crate::workspaces::{Workspaces, delete_directory};
 pub(super) const CHANGED: &str = "another command changed it after mxv listed it";
 
 /// Why [`Workspaces::sweep_orphan`] keeps service data of a recorded id.
-pub const RUN_RECORD_REMAINS: &str = "phase still keeps a run record of its workspace id, which may name a server that has the data open, so `mxv repair --orphans` deletes it after it sweeps that run record";
+pub const RUN_RECORD_REMAINS: &str = "phase still keeps a run record of its workspace id, which may name a server that has the data open, so `mxv clean orphans` deletes it after it sweeps that run record";
 
 /// The reason that [`Workspaces::sweep_orphan`] gives for a directory of
 /// the archives without its own record, which it never deletes.

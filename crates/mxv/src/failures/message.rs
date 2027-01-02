@@ -70,7 +70,6 @@ fn add_message(failure: &MxvFailure) -> String {
         | MxvFailure::RelativeRoot { .. }
         | MxvFailure::BadConfig { .. }
         | MxvFailure::ConfigUnreadable { .. }
-        | MxvFailure::NoLimit { .. }
         | MxvFailure::PartlyCleaned { .. }
         | MxvFailure::Library(_) => String::new(),
     }
@@ -198,11 +197,6 @@ impl fmt::Display for MxvFailure {
             Self::ConfigUnreadable { path, source } => write!(
                 formatter,
                 "mxv cannot read the config file {}: {source}",
-                seen(path)
-            ),
-            Self::NoLimit { path, .. } => write!(
-                formatter,
-                "--over-limit needs a limit, and the config file {} sets no `max_disposable`",
                 seen(path)
             ),
             Self::PartlyCleaned { name, path, .. } => write!(

@@ -128,7 +128,7 @@ fn skills_install_writes_the_mxv_and_spring_clean_skills() {
 }
 
 /// Returns each command in backquotes in `text` that starts with `mxv `,
-/// such as `mxv clean --all --dry-run`.
+/// such as `mxv clean all --dry-run`.
 fn commands(text: &str) -> Vec<String> {
     text.split('`')
         .skip(1)
@@ -167,48 +167,26 @@ fn the_spring_clean_skill_names_only_commands_mxv_accepts() {
 }
 
 #[test]
-fn the_spring_clean_skill_passes_expire_only_in_the_step_that_needs_the_persons_request() {
+fn the_spring_clean_skill_guides_clean_all_disposable_merged_orphans_and_reclaim() {
     let text = include_str!("../../skills/spring-clean/SKILL.md");
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (before, third) = joined.split_once(" 3. ").unwrap();
-    let (third, after) = third.split_once("## Report").unwrap();
-    assert!(!before.contains("--expire"), "{before}");
-    assert!(!after.contains("--expire"), "{after}");
-    assert!(
-        before.ends_with("`mxv clean --all` deletes no archive. Step 3 deals with archives older than retain, and asks the person first."),
-        "{before}"
-    );
-    for line in [
-        "Run `mxv clean --expire --dry-run` and show the person each archive it would delete, with its age, its size, its ignored files and its service data, and each archive it keeps, with the reason.",
-        "Say that the secrets saved for the workspace of each archive go too.",
-        "Run `mxv clean --expire NAME... --yes` only when the person asked in this session to delete the archives the dry run showed.",
-        "Otherwise, tell the person to run `mxv clean --expire` in their own terminal, where mxv asks them before it deletes the archives.",
-        "Once the person has agreed, run `mxv clean --expire NAME... --yes` with exactly the names of the archives that the person agreed to. Do not ask again.",
-        "Write each name out in the command, and do not run it when the person agreed to no archive, because without a name it deletes every archive that has expired.",
-        "An archive that the person did not see is not named, so it stays until the next clean-up.",
-        "When a row says `kept`, that archive stays: report its reason, and delete it in no other way.",
+    for expected in [
+        "mxv reclaim --need memory=4GiB",
+        "mxv clean all --dry-run",
+        "mxv clean all --yes",
+        "mxv clean merged --dry-run",
+        "mxv clean merged --yes",
+        "mxv clean disposable --dry-run",
+        "mxv clean disposable --yes",
+        "mxv clean orphans --dry-run",
+        "mxv clean orphans",
+        "mxv remove --archived NAME",
     ] {
-        assert!(third.contains(line), "{line}: {third}");
+        assert!(text.contains(expected), "{expected}: {text}");
     }
-    // Each `--yes` stands behind names, so it deletes nothing that the person
-    // did not see.
-    assert!(!joined.contains("--expire --yes"), "{joined}");
-    assert_eq!(
-        joined.matches("--expire NAME... --yes").count(),
-        2,
-        "{joined}"
-    );
-    let (_, agreed) = third.split_once("Once the person has agreed").unwrap();
-    let (agreed, _) = agreed.split_once("Delete another archive").unwrap();
-    for other in ["--dry-run", "mxv remove"] {
-        assert!(!agreed.contains(other), "{other}: {agreed}");
-    }
-    assert!(
-        after.contains(
-            "name the archives older than retain that wait for the person's yes, and their size"
-        ),
-        "{after}"
-    );
+    assert!(!text.contains("--expire"), "{text}");
+    assert!(!text.contains("mxv sweep"), "{text}");
+    assert!(!text.contains("mxv repair"), "{text}");
+    assert!(!text.contains("orphans --yes"), "{text}");
 }
 
 #[test]

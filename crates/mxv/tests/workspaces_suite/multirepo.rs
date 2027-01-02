@@ -530,7 +530,7 @@ fn an_add_that_stopped_partway_is_resumed_by_the_same_add_and_refuses_any_other(
     for args in [
         &["up", "-w", "triage"][..],
         &["restart", "-w", "triage"][..],
-        &["clean", "triage", "--dry-run"][..],
+        &["clean", "disposable", "triage", "--dry-run"][..],
     ] {
         let (exit, document) = setup.json(args);
         assert_eq!(exit, 1, "{args:?}: {document}");
@@ -956,7 +956,7 @@ fn add_and_clean_refuse_a_workspace_that_mxv_new_did_not_finish() {
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::workspace::creating", "{document}");
     assert!(!workspace.join("web").exists());
-    let (exit, document) = setup.json(&["clean", "triage", "--dry-run"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "triage", "--dry-run"]);
     assert_eq!(exit, 1, "{document}");
     assert!(
         document.to_string().contains("mxv::workspace::creating"),
@@ -987,7 +987,7 @@ fn add_and_clean_run_on_a_live_workspace() {
     let setup = Setup::new();
     let workspace = setup.created("triage", &["api"]);
     set_state(&setup, "triage", "live");
-    let (exit, document) = setup.json(&["clean", "triage", "--dry-run"]);
+    let (exit, document) = setup.json(&["clean", "disposable", "triage", "--dry-run"]);
     assert_eq!(exit, 0, "{document}");
     let (exit, document) = setup.json(&["add", "-w", "triage", "--repo", "web"]);
     assert_eq!(exit, 0, "{document}");

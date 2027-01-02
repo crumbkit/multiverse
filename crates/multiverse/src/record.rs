@@ -72,7 +72,7 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reclaimed: Option<Reclaimed>,
     /// The board mounts that `mxv new --board-mount` registered for the
-    /// workspace, which `mxv sweep` advances once the workspace's change
+    /// workspace, which `mxv clean merged` advances once the workspace's change
     /// has merged. A record without mounts leaves the key out, and an older
     /// mxv that rewrites the record drops the key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

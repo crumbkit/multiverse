@@ -180,15 +180,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
                     move_away(path)
                 )))
         }
-        MxvFailure::NoLimit {
-            path,
-            idle,
-            disposable,
-        } => Steps::from(retry_after(format!(
-            "set `max_disposable = \"50GiB\"` in {}",
-            seen(path)
-        )))
-        .or(Recovery::Run(clean_all_dry_run(*idle, *disposable))),
         // Deleting an entry needs write permission on the directory that
         // holds it, so the repair names that directory.
         MxvFailure::PartlyCleaned { .. } => Steps::from(retry_after(
@@ -205,21 +196,6 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
 /// taken. No command takes it, because the caller alone knows the name.
 fn another_name() -> Steps {
     Recovery::hint("choose another name for the workspace").into()
-}
-
-/// Returns the dry run of `mxv clean --all` with the `--idle` and
-/// `--disposable` that the caller gave, which shows what the clean would
-/// free and deletes nothing.
-fn clean_all_dry_run(idle: Option<std::time::Duration>, disposable: bool) -> Call {
-    let mut words = vec!["clean".to_owned(), "--all".to_owned()];
-    if let Some(idle) = idle {
-        words.extend(["--idle".to_owned(), format!("{}s", idle.as_secs())]);
-    }
-    if disposable {
-        words.push("--disposable".to_owned());
-    }
-    words.push("--dry-run".to_owned());
-    Call::typed(words)
 }
 
 /// Returns the steps of a refused removal of the workspace `name`: the same

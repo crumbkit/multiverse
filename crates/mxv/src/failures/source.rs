@@ -87,7 +87,6 @@ impl std::error::Error for MxvFailure {
             | Self::Stashed { .. }
             | Self::NoHome
             | Self::RelativeRoot { .. }
-            | Self::NoLimit { .. }
             | Self::PartlyCleaned { .. }
             | Self::BadConfig { .. } => None,
         }

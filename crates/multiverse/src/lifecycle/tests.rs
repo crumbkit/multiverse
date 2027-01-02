@@ -26,7 +26,6 @@ use crate::workspaces::{Allow, Mode, NewOutcome};
 
 mod as_planned;
 mod changed_since_merged;
-mod expiry;
 
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;
 

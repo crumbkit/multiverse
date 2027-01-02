@@ -20,9 +20,7 @@ use crate::proxy::{
     START as PROXY_START, STATUS as PROXY_STATUS, STOP as PROXY_STOP, TRUST as PROXY_TRUST,
 };
 use crate::reclaim::{PIN, RECLAIM, UNPIN};
-use crate::repair::REPAIR;
 use crate::run::RUN;
-use crate::sweep::SWEEP;
 use crate::verbs::{ADD, CD, LIST, NEW, REMOVE, SHOW};
 
 /// The help record of the `mxv` command.
@@ -30,7 +28,7 @@ pub(super) const HELP: Help = Help::new()
     .root_verbs(
         &[
             "new", "add", "list", "show", "cd", "preflight", "up", "down", "restart", "status", "logs",
-            "exec", "run", "grant", "revoke", "archive", "restore", "repair", "remove", "clean", "sweep",
+            "exec", "run", "grant", "revoke", "archive", "restore", "remove",
             "reclaim", "pin", "unpin", "needs", "definition",
         ],
         "Workspaces are mxv's everyday resource, and people type these verbs many times a day.",
@@ -47,11 +45,8 @@ pub(super) const HELP: Help = Help::new()
                 &["up", "down", "restart", "status", "logs", "exec", "run", "ports", "grant", "revoke"],
             ),
             Goal::new("Serve a workspace at a stable name", &["proxy"]),
-            Goal::new(
-                "Put a workspace away",
-                &["archive", "restore", "repair", "remove"],
-            ),
-            Goal::new("Free disk space", &["clean", "sweep"]),
+            Goal::new("Put a workspace away", &["archive", "restore", "remove"]),
+            Goal::new("Free disk space", &["clean"]),
             Goal::new("Free memory", &["reclaim", "pin", "unpin"]),
             Goal::new("Explore the commands", &["commands", "schemas"]),
             Goal::new("Install mxv's skills", &["skills"]),
@@ -237,13 +232,6 @@ pub(super) const HELP: Help = Help::new()
             )])
             .effects(Effects::additive().idempotent().open_world())
             .document(RESTORE),
-        Leaf::new(&["repair"])
-            .examples(&[Example::new(
-                &["--orphans", "--delete-aside", "--dry-run"],
-                "Print what deleting the archive leftovers that no record names would delete",
-            )])
-            .effects(Effects::destructive().idempotent())
-            .document(REPAIR),
         Leaf::new(&["remove"])
             .examples(&[Example::new(
                 &["reading-list", "--dry-run"],
@@ -251,20 +239,34 @@ pub(super) const HELP: Help = Help::new()
             )])
             .effects(Effects::destructive().idempotent())
             .document(REMOVE),
-        Leaf::new(&["clean"])
+        Leaf::new(&["clean", "all"])
             .examples(&[Example::new(
-                &["--all", "--dry-run"],
-                "Print what cleaning every idle workspace would delete",
+                &["--dry-run"],
+                "Print what running all cleanup passes (derived orphans, idle disposable directories, and merged workspaces) would do",
             )])
             .effects(Effects::destructive().idempotent().per_item())
             .document(CLEAN),
-        Leaf::new(&["sweep"])
+        Leaf::new(&["clean", "disposable"])
             .examples(&[Example::new(
                 &["--dry-run"],
-                "Print which merged workspaces sweeping would archive and the space that this frees",
+                "Print what cleaning disposable directories of every idle workspace would delete",
             )])
-            .effects(Effects::destructive().idempotent())
-            .document(SWEEP),
+            .effects(Effects::destructive().idempotent().per_item())
+            .document(CLEAN),
+        Leaf::new(&["clean", "merged"])
+            .examples(&[Example::new(
+                &["--dry-run"],
+                "Print which merged workspaces would be archived",
+            )])
+            .effects(Effects::destructive().idempotent().per_item())
+            .document(CLEAN),
+        Leaf::new(&["clean", "orphans"])
+            .examples(&[Example::new(
+                &["--dry-run"],
+                "Print orphaned run files, run records, and service data that no record names",
+            )])
+            .effects(Effects::destructive().idempotent().per_item())
+            .document(CLEAN),
         Leaf::new(&["reclaim"])
             .examples(&[Example::new(
                 &["--need", "memory=2GiB", "--dry-run"],

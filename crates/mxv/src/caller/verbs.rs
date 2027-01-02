@@ -3,18 +3,17 @@
 //! gave, and what the command deletes or allows.
 
 use super::consequences::{
-    FORWARD_ALLOWS, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes, expiry_goes, grant_allows,
+    FORWARD_ALLOWS, MERGED_GOES, TRUST_ALLOWS, UNFORWARD_ALLOWS, disposable_goes, grant_allows,
     orphans_goes,
 };
 use super::{Caller, add_age, chosen};
 use crate::archive::failure::ARCHIVE_GOES;
-use crate::cli::{CleanArgs, RemoveArgs};
+use crate::cli::{CleanCommand, RemoveArgs};
 use crate::failures::RemoveFlags;
 use crate::failures::removal::REMOVED_TOO;
 use crate::grants::GrantArgs;
 use crate::proxy::{ForwardCommand, ProxyCommand};
 use crate::reclaim::{Need, ReclaimArgs};
-use crate::repair::RepairArgs;
 
 impl Caller {
     /// Returns the caller of the removal that `args` name.
@@ -36,49 +35,41 @@ impl Caller {
         }
     }
 
-    /// Returns the caller of the repair that `args` name.
-    pub(super) fn repair(args: &RepairArgs) -> Self {
-        Self::Deletes {
-            words: chosen(&[
-                (true, "repair"),
-                (true, "--orphans"),
-                (args.delete_aside, "--delete-aside"),
-            ]),
-            goes: orphans_goes(args.delete_aside),
-            loses: true,
-            always: None,
-        }
-    }
-
-    /// Returns the caller of the clean that `args` name.
-    pub(super) fn clean(args: &CleanArgs) -> Self {
-        if args.expire {
-            let mut words = chosen(&[(true, "clean"), (true, "--expire")]);
-            words.extend(args.names.iter().cloned());
-            return Self::Deletes {
-                words,
-                goes: expiry_goes(),
+    /// Returns the caller of the clean that `command` names.
+    pub(super) fn clean(command: &CleanCommand) -> Self {
+        match command {
+            CleanCommand::All(args) => {
+                let mut words = vec!["clean".to_owned(), "all".to_owned()];
+                add_age(&mut words, args.idle, args.disposable);
+                let goes = format!(
+                    "{}, and the directory and build output of each merged workspace that it archives, whose commits and uncommitted work its archive keeps",
+                    disposable_goes(args.disposable)
+                );
+                Self::asked(words, goes, args.disposable)
+            }
+            CleanCommand::Disposable(args) => {
+                let mut words = vec!["clean".to_owned(), "disposable".to_owned()];
+                words.extend(args.names.iter().cloned());
+                add_age(&mut words, args.idle, args.disposable);
+                let goes = disposable_goes(args.disposable);
+                Self::asked(words, goes, args.disposable)
+            }
+            CleanCommand::Merged(_) => Self::asked(
+                vec!["clean".to_owned(), "merged".to_owned()],
+                MERGED_GOES.to_owned(),
+                false,
+            ),
+            CleanCommand::Orphans(args) => Self::Deletes {
+                words: chosen(&[
+                    (true, "clean"),
+                    (true, "orphans"),
+                    (args.delete_aside, "--delete-aside"),
+                ]),
+                goes: orphans_goes(args.delete_aside),
                 loses: true,
                 always: None,
-            };
+            },
         }
-        if args.over_limit && !args.disposable {
-            return Self::Safe;
-        }
-        let mut words = chosen(&[
-            (true, "clean"),
-            (args.all, "--all"),
-            (args.over_limit, "--over-limit"),
-        ]);
-        words.extend(args.names.iter().cloned());
-        add_age(&mut words, args.idle, args.disposable);
-        let archived = if args.over_limit {
-            ""
-        } else {
-            ", and the directory of each merged or idle workspace that it archives, whose work the archive keeps"
-        };
-        let goes = format!("{}{archived}", disposable_goes(args.disposable));
-        Self::asked(words, goes, args.disposable)
     }
 
     /// Returns the caller of the reclaim that `args` name. One of memory

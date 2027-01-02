@@ -179,33 +179,23 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         RETRY,
-        "mxv clean --over-limit [--idle] [*] [--yes]",
+        "mxv clean disposable [*] [--idle] [*] [--yes]",
         "without --disposable it keeps each path that only a repository declares disposable, so it deletes only build output that a build makes again",
     ),
     safe(
         RETRY,
-        "mxv clean * [--idle] [*] [--yes]",
-        "as for --over-limit; a workspace whose work is merged goes into an archive, which keeps its commits and uncommitted work",
+        "mxv clean all [--idle] [*] [--yes]",
+        "without --disposable it deletes only derived orphans and build output, and archives merged workspaces",
     ),
     safe(
         RETRY,
-        "mxv clean --all [--idle] [*] [--yes]",
-        "as for a clean of one workspace",
+        "mxv clean merged [--yes]",
+        "it repeats the caller's own request, and archives only merged workspaces",
     ),
     safe(
         RETRY,
         "mxv reclaim --need * [--idle] [*]",
         "as for a clean without --disposable",
-    ),
-    safe(
-        RETRY,
-        "mxv sweep [--yes]",
-        "it repeats the caller's own request, and archives only merged workspaces",
-    ),
-    safe(
-        RETRY,
-        "mxv repair * [--yes]",
-        "it repeats the caller's own request about one name, and a failure that says that the records changed has other steps",
     ),
     safe(
         RETRY,
@@ -244,17 +234,6 @@ const SAFE: &[Safe] = &[
         "mxv new * --repo * [--as] [*] [--branch] [*]",
         "it makes a workspace under a free name without archiving or deleting anything",
     ),
-    Safe {
-        places: STEP,
-        line: "mxv repair *",
-        beside: &[
-            "moves it aside",
-            "moves the archive aside",
-            "finishes the move",
-        ],
-        never: &["abandon"],
-        _why: "a repair that moves the archive aside, or finishes it, deletes no commit and no file; one that abandons the archive deletes its pins and files, so the text must say which it is",
-    },
     safe(
         WORDS,
         "git -C * worktree repair",
@@ -479,7 +458,6 @@ const LOSSES: &[&str] = &[
 /// Each text between backticks that holds a space and is no command: what a
 /// person writes in a file or adds to a command line, with `*` for one word.
 const QUOTED: &[&str] = &[
-    "max_disposable = \"50GiB\"",
     "cwd = \"<FOLDER>\"",
     "--as <FOLDER>",
     "--manifest <FILE>",
@@ -1012,11 +990,10 @@ pub(super) fn faults_of_steps(message: &str, steps: Vec<Recovery>, refused: &str
 /// The start of each command whose retry says what the command deletes, with
 /// words of it.
 const TOLD: &[(&str, &str)] = &[
-    ("mxv sweep", "each merged workspace"),
-    ("mxv clean own", "each merged or idle workspace"),
-    ("mxv clean --all", "each merged or idle workspace"),
+    ("mxv clean merged", "each merged workspace"),
+    ("mxv clean disposable", "disposable directories"),
+    ("mxv clean all", "disposable directories"),
     ("mxv reclaim --need disk", "each idle workspace"),
-    ("mxv repair ", "of an archive that it abandons"),
 ];
 
 /// Returns the fault of `text`, the words beside a retry of `line`, when it
@@ -1118,18 +1095,16 @@ fn callers() -> Vec<String> {
         &["--force", "--from-origin", "--yes", "--dry-run"],
     );
     flagged(
-        "mxv repair --orphans",
+        "mxv clean orphans",
         &["--delete-aside", "--yes", "--dry-run"],
     );
-    flagged("mxv clean --expire", &["--yes", "--dry-run"]);
-    flagged("mxv clean --expire own", &["--yes", "--dry-run"]);
-    for selection in ["own", "--all", "--over-limit"] {
+    flagged("mxv clean merged", &["--yes", "--dry-run"]);
+    for selection in ["all", "disposable", "disposable own"] {
         flagged(
             &format!("mxv clean {selection}"),
             &["--idle 60s", "--disposable", "--yes", "--dry-run"],
         );
     }
-    flagged("mxv sweep", &["--yes", "--dry-run"]);
     flagged(
         "mxv reclaim --need disk=1GiB",
         &["--idle 3600s", "--disposable", "--dry-run"],
@@ -1236,7 +1211,7 @@ fn the_check_finds_a_command_that_it_does_not_know_and_words_that_lose_work() {
     for line in [
         "mxv restore own",
         "mxv archive --workspace own --force",
-        "mxv repair --orphans",
+        "mxv clean orphans",
         "mxv remove own",
         "mxv up own",
     ] {
@@ -1281,7 +1256,7 @@ fn the_check_finds_a_command_that_it_does_not_know_and_words_that_lose_work() {
         "finish it, and let a person abort it with `git merge --abort`",
         "drop no entry without asking a person",
         r#"move the path "drop\"it\u{60}" away"#,
-        "set `max_disposable = \"50GiB\"` in the file",
+        "set `cwd = \"<FOLDER>\"` in the file",
     ] {
         assert!(faults(text).is_empty(), "{text}: {:?}", faults(text));
     }
@@ -1352,9 +1327,10 @@ fn a_held_lock_gives_the_callers_own_command_unless_a_flag_of_it_can_lose_work()
     let held = || MxvFailure::from(multiverse::Error::Busy { path: "/l".into() });
     for line in [
         "mxv remove own --yes",
-        "mxv sweep --yes",
-        "mxv clean own --yes",
-        "mxv clean --all --idle 60s",
+        "mxv clean merged --yes",
+        "mxv clean disposable own --yes",
+        "mxv clean disposable --idle 60s",
+        "mxv clean all --idle 60s",
         "mxv new own --repo app",
         "mxv archive --yes",
         "mxv restart --workspace own",
@@ -1363,8 +1339,12 @@ fn a_held_lock_gives_the_callers_own_command_unless_a_flag_of_it_can_lose_work()
     }
     for (line, words) in [
         ("mxv remove own --force --yes", "mxv remove own --force"),
-        ("mxv clean own --disposable", "mxv clean own --disposable"),
-        ("mxv repair --orphans", "mxv repair --orphans"),
+        (
+            "mxv clean disposable own --disposable",
+            "mxv clean disposable own --disposable",
+        ),
+        ("mxv clean all --disposable", "mxv clean all --disposable"),
+        ("mxv clean orphans", "mxv clean orphans"),
         (
             "mxv archive --force --yes",
             "mxv archive --workspace here --force",
@@ -1395,9 +1375,10 @@ fn beside_a_held_lock(line: &str) -> String {
 fn a_retry_after_a_held_lock_says_to_wait_and_then_what_the_command_deletes() {
     for (line, says) in [
         ("mxv remove own", REMOVED_TOO),
-        ("mxv sweep", "each merged workspace"),
-        ("mxv clean own", "each merged or idle workspace"),
-        ("mxv clean --all", "each merged or idle workspace"),
+        ("mxv clean merged", "each merged workspace"),
+        ("mxv clean disposable own", "disposable directories"),
+        ("mxv clean disposable", "disposable directories"),
+        ("mxv clean all", "disposable directories"),
     ] {
         let text = beside_a_held_lock(line);
         let rest = text.strip_prefix("wait until the other command has finished; ");

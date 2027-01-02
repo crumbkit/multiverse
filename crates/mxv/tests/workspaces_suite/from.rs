@@ -612,7 +612,7 @@ fn a_path_that_only_a_listed_repository_declares_disposable_stays_after_clean_ye
     let data = setup.workspace().join("auth/data");
     fs::create_dir(&data).unwrap();
     fs::write(data.join("kept"), "mine\n").unwrap();
-    let cleaned = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let cleaned = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(cleaned.exit, 0, "{}", cleaned.document);
     assert!(data.join("kept").is_file());
     let ran = setup.json(&["remove", "triage", "--yes"]);

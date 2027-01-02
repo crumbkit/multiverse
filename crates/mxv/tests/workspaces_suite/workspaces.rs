@@ -339,19 +339,19 @@ fn a_removal_that_cannot_delete_the_run_files_is_unfinished_and_its_recovery_del
     assert_eq!(document["code"], "mxv::remove::unfinished", "{document}");
     assert_eq!(
         document["recovery"],
-        serde_json::json!({"kind": "run", "call": "mxv repair --orphans --dry-run"}),
+        serde_json::json!({"kind": "run", "call": "mxv clean orphans --dry-run"}),
         "{document}"
     );
     assert_eq!(
         document["alternatives"][0]["then"],
-        serde_json::json!({"kind": "terminal", "call": "mxv repair --orphans"}),
+        serde_json::json!({"kind": "terminal", "call": "mxv clean orphans"}),
         "{document}"
     );
     assert!(!workspace.exists());
     assert_eq!(setup.json(&["list"]).1["total"], 0);
     assert!(run_files.is_dir());
 
-    let (exit, document) = setup.json(&["repair", "--orphans", "--yes"]);
+    let (exit, document) = setup.json(&["clean", "orphans", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert!(!run_files.exists(), "{document}");
 }
@@ -530,7 +530,7 @@ impl Leftover {
         document
     }
 
-    /// Runs each of `commands`, such as `mxv repair triage`, with `--yes`.
+    /// Runs each of `commands`, such as `mxv clean orphans`, with `--yes`.
     fn run_each(&self, commands: &[String]) {
         for command in commands {
             let args: Vec<&str> = command.split(' ').skip(1).chain(["--yes"]).collect();
@@ -550,13 +550,13 @@ impl Leftover {
         assert!(!self.logs(id).exists(), "{case}: the logs remain");
     }
 
-    /// Checks that `mxv repair --orphans` finds nothing that no record
+    /// Checks that `mxv clean orphans` finds nothing that no record
     /// names.
     fn assert_no_orphans(&self, case: &str) {
-        let (exit, document) = self.json(&["repair", "--orphans", "--dry-run"]);
+        let (exit, document) = self.json(&["clean", "orphans", "--dry-run"]);
         assert_eq!(exit, 0, "{case}: {document}");
         assert_eq!(
-            document["data"]["orphans"],
+            document["data"],
             serde_json::json!([]),
             "{case}: {document}"
         );
@@ -594,7 +594,7 @@ fn an_unfinished_removal_beside_its_stopped_archive_names_the_commands_that_dele
     let expected = &[
         "mxv remove --archived triage --dry-run",
         "mxv remove --archived triage",
-        "mxv repair --orphans",
+        "mxv clean orphans",
     ][..];
     for (state, pinned) in [("retiring", true), ("retired", false), ("retired", true)] {
         for blocked in [Blocked::RunFiles, Blocked::ServiceData] {
@@ -614,13 +614,7 @@ fn an_unfinished_removal_beside_its_stopped_archive_names_the_commands_that_dele
             leftover.run_each(&commands);
             leftover.assert_gone(&id, &case);
             assert!(!leftover.archive_record().exists(), "{case}");
-            let (exit, document) = leftover.json(&["repair", "--orphans", "--dry-run"]);
-            assert_eq!(exit, 0, "{case}: {document}");
-            assert_eq!(
-                document["data"]["orphans"],
-                serde_json::json!([]),
-                "{case}: {document}"
-            );
+            leftover.assert_no_orphans(&case);
         }
     }
 }
@@ -631,7 +625,7 @@ fn an_unfinished_removal_beside_its_finished_archive_names_the_commands_that_del
     // files or phase logs.
     let archived = "mxv remove --archived triage";
     let kept = "mxv restore triage --dry-run";
-    let orphans = "mxv repair --orphans";
+    let orphans = "mxv clean orphans";
     for (blocked, expected) in [
         (Blocked::RunFiles, &[kept, archived, orphans][..]),
         (Blocked::Logs, &[kept, archived, orphans]),
@@ -695,7 +689,7 @@ fn an_unfinished_removal_without_an_archive_names_only_the_repair_that_deletes_e
             )),
             "{case}: {message}"
         );
-        let command = "mxv repair --orphans";
+        let command = "mxv clean orphans";
         assert_eq!(
             in_order(&failure),
             [&format!("{command} --dry-run"), command],
@@ -717,7 +711,7 @@ fn an_unfinished_removal_that_left_only_its_run_directory_keeps_the_finished_arc
 
     let failure = leftover.unfinished(Blocked::RunFiles);
 
-    let command = "mxv repair --orphans";
+    let command = "mxv clean orphans";
     assert_eq!(
         in_order(&failure),
         [&format!("{command} --dry-run"), command],
@@ -749,7 +743,7 @@ fn an_unfinished_removal_whose_finished_archive_holds_only_the_logs_names_the_ar
         [
             "mxv restore triage --dry-run",
             "mxv remove --archived triage",
-            "mxv repair --orphans"
+            "mxv clean orphans"
         ]
     );
     leftover.run_each(&commands);
@@ -778,7 +772,7 @@ fn the_finished_archive_that_an_unfinished_removal_names_can_be_kept_and_a_dry_r
         leftover.pin(&read_json(&leftover.archive_record()), pinned);
 
         // While the archive stays, so does what it holds.
-        leftover.run_each(&["mxv repair --orphans".to_owned()]);
+        leftover.run_each(&["mxv clean orphans".to_owned()]);
         assert!(leftover.services(&id).join("locked/file").exists());
 
         let expected = i32::from(!pinned);
@@ -807,7 +801,7 @@ fn an_unfinished_removal_whose_run_files_an_older_stopped_archive_holds_names_th
             [
                 "mxv remove --archived triage --dry-run",
                 "mxv remove --archived triage",
-                "mxv repair --orphans"
+                "mxv clean orphans"
             ],
             "{state}"
         );
@@ -840,7 +834,7 @@ fn an_unfinished_removal_that_no_stopped_archive_holds_back_runs_repair_orphans(
 
         let failure = leftover.unfinished(blocked);
 
-        let command = "mxv repair --orphans";
+        let command = "mxv clean orphans";
         assert_eq!(
             in_order(&failure),
             [&format!("{command} --dry-run"), command],
@@ -1957,7 +1951,7 @@ fn a_workspace_manifest_that_links_to_the_repositorys_never_deletes_without_a_co
     let paths = &shown["data"][0]["disposable_paths"];
     assert_eq!(paths[0]["path"], "data/", "{shown}");
     assert_eq!(paths[0]["source"], "manifest", "{shown}");
-    let (exit, cleaned) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    let (exit, cleaned) = setup.json(&["clean", "disposable", "--idle", "0s", "--yes"]);
     assert_eq!(exit, 0, "{cleaned}");
     assert!(workspace.join("app/data/file").exists());
     let (exit, document) = setup.json(&["remove", "s", "--yes"]);

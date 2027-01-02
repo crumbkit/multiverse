@@ -167,7 +167,7 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the archive of {name} would need a record of {bytes} bytes, and a record holds at most {most} bytes"
             ),
-            Self::Changed { name, .. } | Self::ExpiryChanged { name } => write!(
+            Self::Changed { name, .. } => write!(
                 formatter,
                 "the archive of {name} changed after mxv asked, so mxv deleted nothing"
             ),

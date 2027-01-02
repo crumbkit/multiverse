@@ -25,7 +25,6 @@ use crate::error::Error;
 use crate::mirror::directory;
 
 mod admit;
-mod expiry;
 mod origin;
 mod record;
 mod restore;
@@ -39,8 +38,6 @@ pub use admit::{
     ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, FileStatus, Uncommitted,
     Unkeepable, Unkept, UnkeptKind,
 };
-pub use expiry::Held;
-pub(crate) use expiry::held;
 pub use origin::ArchivedOrigin;
 pub(crate) use record::KeptRef;
 pub use record::{

@@ -16,7 +16,8 @@ fn two_sweeps_at_the_same_time_both_find_every_merged_workspace() {
     }
 
     let documents = thread::scope(|scope| {
-        let sweeps = [(); 2].map(|()| scope.spawn(|| setup.json(&["sweep", "--dry-run"])));
+        let sweeps =
+            [(); 2].map(|()| scope.spawn(|| setup.json(&["clean", "merged", "--dry-run"])));
         sweeps.map(|sweep| sweep.join().unwrap())
     });
 

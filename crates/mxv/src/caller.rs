@@ -24,10 +24,7 @@ mod consequences;
 mod told;
 mod verbs;
 
-use self::consequences::SWEEP_GOES;
-pub(crate) use self::consequences::{
-    FORWARD_ALLOWS, TRUST_ALLOWS, UNFORWARD_ALLOWS, expiry_goes, grant_allows,
-};
+pub(crate) use self::consequences::{FORWARD_ALLOWS, TRUST_ALLOWS, UNFORWARD_ALLOWS, grant_allows};
 pub(crate) use self::told::Told;
 
 /// The command that the caller typed, without `--yes`.
@@ -95,10 +92,8 @@ impl Caller {
             Verb::Restore(args) => {
                 Self::with(Given::restore(args, false), &["restore", &args.name])
             }
-            Verb::Repair(args) => Self::repair(args),
-            Verb::Clean(args) => Self::clean(args),
+            Verb::Clean { command } => Self::clean(command),
             Verb::Reclaim(args) => Self::reclaim(args),
-            Verb::Sweep(_) => Self::asked(vec!["sweep".to_owned()], SWEEP_GOES.to_owned(), false),
             // Each other verb deletes no work, or asks no person. A verb that
             // is new does not compile until it stands here or above.
             Verb::New(_)

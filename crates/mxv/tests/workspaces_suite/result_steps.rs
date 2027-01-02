@@ -210,13 +210,13 @@ fn a_clean_names_the_look_and_the_persons_clean_for_a_path_that_only_a_repositor
     write(&checkout.join("mxv.toml"), "disposable = [\"data/\"]\n");
     write(&checkout.join("data/pg.db"), "rows");
 
-    let clean = &["clean", "triage", "--idle", "0s", "--yes"];
+    let clean = &["clean", "disposable", "triage", "--idle", "0s", "--yes"];
     let (exit, document) = setup.run(clean);
 
     assert_eq!(exit, 0, "{document}");
     let reason = document["data"][0]["reason"].as_str().unwrap();
-    let look = "mxv clean triage --idle 0s --dry-run --long";
-    let delete = "mxv clean triage --idle 0s";
+    let look = "mxv clean disposable triage --idle 0s --dry-run --long";
+    let delete = "mxv clean disposable triage --idle 0s";
     assert_eq!(commands(reason), [look, delete], "{reason}");
     assert!(reason.contains(&format!("let a person run `{delete}`, because the command")));
     let looked = setup.takes_line(look);
@@ -252,8 +252,8 @@ fn a_reclaim_names_the_look_and_the_persons_clean_for_a_path_that_only_a_reposit
 
     assert_eq!(exit, 0, "{document}");
     let reason = document["data"][0]["reason"].as_str().unwrap();
-    let look = "mxv clean triage --dry-run --long";
-    let delete = "mxv clean triage";
+    let look = "mxv clean disposable triage --dry-run --long";
+    let delete = "mxv clean disposable triage";
     assert_eq!(commands(reason), [look, delete], "{reason}");
     assert!(reason.contains(&format!("let a person run `{delete}`, because the command")));
     let looked = setup.takes_line(look);
@@ -266,31 +266,6 @@ fn a_reclaim_names_the_look_and_the_persons_clean_for_a_path_that_only_a_reposit
     assert!(checkout.join("data/pg.db").exists());
     setup.person_takes(delete);
     assert!(!checkout.join("data").exists());
-}
-
-#[test]
-fn a_clean_of_every_workspace_leaves_the_broken_records_to_the_steps_of_the_lists() {
-    let setup = Setup::new();
-    setup.done(&["new", "docs", "--repo", "app"]);
-    fs::remove_dir_all(setup.checkout()).unwrap();
-
-    let (exit, text) = printed(&setup, &["clean", "--all", "--yes"]);
-
-    assert_eq!(exit, 0, "{text}");
-    assert!(
-        text.contains("\nmxv clean leaves 1 broken record to a person: \"triage\"."),
-        "{text}"
-    );
-    assert_eq!(
-        commands(&text),
-        ["mxv list", "mxv list --archived"],
-        "{text}"
-    );
-    assert_eq!(
-        lines(&setup.next(LIST))[..2],
-        ["mxv remove triage --dry-run", "person: mxv remove triage"]
-    );
-    assert!(setup.record().exists());
 }
 
 #[test]

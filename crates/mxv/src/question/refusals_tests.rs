@@ -186,7 +186,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![unusual()] }
             ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", UNUSUAL])) } Incomplete { name: WorkspaceName, folder, repository, resume = none() }
             ExistingFolderInvalid { name: WorkspaceName, folder, reason = told() } ResumeBlocked { name: WorkspaceName, path, reason = told() }
-            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), unknown_key = true, reason = told() } NoLimit { path, idle = none(), disposable = none() }
+            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), unknown_key = true, reason = told() }
             ConfigUnreadable { path, source = std::io::Error::other("own") }
             PartlyCleaned { name: WorkspaceName, path, deleted = vec![unusual()], failed = vec![unusual()], freed = 1 }
             ; Library { 0 }
@@ -216,7 +216,6 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unusable { folder, reason = told(), name: WorkspaceName, repairs = none(), given = none() }
             RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, largest = Some(unusual()), given = none() }
             Changed { name: WorkspaceName, given = none() }
-            ExpiryChanged { name: WorkspaceName }
             WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
             RestoreUnfinished { name: WorkspaceName }
             RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(unusual()), given = none() }

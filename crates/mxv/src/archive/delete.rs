@@ -1,5 +1,5 @@
 //! What the deletion of an archive deletes besides its record and its pins,
-//! read before the question. `mxv remove --archived` and `mxv clean --expire`
+//! read before the question. `mxv remove --archived` uses this plan.
 //! both plan with it.
 
 use std::path::PathBuf;

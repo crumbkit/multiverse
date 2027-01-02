@@ -311,7 +311,7 @@ fn a_dry_run_of_each_verb_changes_nothing() {
 fn removing_an_archive_clears_it_and_clean_never_touches_it() {
     let setup = Setup::new();
     setup.archive();
-    let (exit, document) = setup.run(&["clean", "--all", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "disposable", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     let (_, listed) = setup.run(&["list", "--archived"]);
     assert_eq!(listed["data"].as_array().unwrap().len(), 1);
@@ -1261,19 +1261,23 @@ impl Setup {
     }
 }
 
-/// Returns the rows of `mxv repair --orphans` in `document`.
+/// Returns the rows of `mxv clean orphans` in `document`.
 fn orphan_rows(document: &Value) -> &Vec<Value> {
-    document["data"]["orphans"]
+    document["data"]
         .as_array()
         .unwrap_or_else(|| panic!("{document}"))
 }
 
-/// Returns the row of `document` whose kind is `kind`.
-fn orphan_row<'a>(document: &'a Value, kind: &str) -> &'a Value {
+/// Returns the row of `document` whose reason contains `needle`.
+fn orphan_row<'a>(document: &'a Value, needle: &str) -> &'a Value {
     orphan_rows(document)
         .iter()
-        .find(|row| row["kind"] == kind)
-        .unwrap_or_else(|| panic!("no {kind} row: {document}"))
+        .find(|row| {
+            row["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains(needle))
+        })
+        .unwrap_or_else(|| panic!("no {needle:?} row: {document}"))
 }
 
 /// Returns every path below `dir` with its contents, in path order.
@@ -1300,55 +1304,41 @@ fn an_archive_moved_aside_by_repair_is_kept_by_orphans_until_delete_aside() {
     let setup = Setup::new();
     let aside = setup.move_archive_aside();
 
-    for args in [
-        &["repair", "--orphans"][..],
-        &["repair", "--orphans", "--yes"],
-    ] {
+    for args in [&["clean", "orphans"][..], &["clean", "orphans", "--yes"]] {
         let (exit, document) = setup.run(args);
         assert_eq!(exit, 0, "{document}");
-        assert_eq!(document["data"]["state"], "unchanged", "{document}");
-        let row = orphan_row(&document, "moved_aside");
+        let row = orphan_row(&document, "moved aside");
         assert_eq!(row["state"], "kept", "{document}");
-        assert_eq!(row["path"], aside.display().to_string());
-        assert!(row["size"].as_u64().unwrap() > 0, "{document}");
+        assert_eq!(row["name"], aside.display().to_string());
         assert!(
-            row["reasons"].to_string().contains("--delete-aside"),
+            row["reason"].as_str().unwrap().contains("--delete-aside"),
             "{document}"
         );
         assert!(aside.exists());
     }
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["state"], "swept", "{document}");
-    assert_eq!(orphan_row(&document, "moved_aside")["state"], "deleted");
+    assert_eq!(orphan_row(&document, "moved aside")["state"], "deleted");
     assert!(!aside.exists(), "{document}");
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["state"], "unchanged", "{document}");
     assert!(orphan_rows(&document).is_empty(), "{document}");
 }
 
 #[test]
-fn repair_orphans_lists_and_dry_runs_without_writing_anything() {
+fn clean_orphans_lists_and_dry_runs_without_writing_anything() {
     let setup = Setup::new();
     setup.move_archive_aside();
     let archives = setup.root().join("state/mxv/archives");
     let before = tree(&archives);
 
-    let (exit, document) = setup.run(&["repair", "--orphans"]);
+    let (exit, document) = setup.run(&["clean", "orphans"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(orphan_rows(&document).len(), 1, "{document}");
-    let (exit, document) = setup.run(&[
-        "repair",
-        "--orphans",
-        "--delete-aside",
-        "--dry-run",
-        "--yes",
-    ]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--delete-aside", "--dry-run", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["state"], "would_sweep", "{document}");
     assert_eq!(orphan_rows(&document).len(), 1, "{document}");
     for row in orphan_rows(&document) {
         assert_eq!(row["state"], "would_delete", "{document}");
@@ -1357,24 +1347,24 @@ fn repair_orphans_lists_and_dry_runs_without_writing_anything() {
 }
 
 #[test]
-fn repair_orphans_refuses_and_deletes_nothing_while_an_archive_record_cannot_be_read() {
+fn clean_orphans_refuses_and_deletes_nothing_while_an_archive_record_cannot_be_read() {
     let setup = Setup::new();
     let aside = setup.move_archive_aside();
     write(&setup.archive_record("other"), "not a record\n");
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::record::corrupt", "{document}");
     assert!(aside.exists());
 }
 
 #[test]
-fn repair_orphans_refuses_while_a_moved_aside_record_cannot_be_read() {
+fn clean_orphans_refuses_while_a_moved_aside_record_cannot_be_read() {
     let setup = Setup::new();
     let aside = setup.move_archive_aside();
     write(&aside.join("archive.json"), "not a record\n");
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::record::corrupt", "{document}");
     assert!(aside.exists());
@@ -1393,20 +1383,24 @@ fn a_hidden_directory_without_its_own_record_is_kept_by_orphans_and_never_delete
         &fs::read_to_string(aside.join("archive.json")).unwrap(),
     );
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--delete-aside", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(orphan_rows(&document).len(), 3, "{document}");
     assert_eq!(
-        orphan_row(&document, "moved_aside")["path"],
+        orphan_row(&document, "moved aside")["name"],
         aside.display().to_string()
     );
     let unrecorded: Vec<&Value> = orphan_rows(&document)
         .iter()
-        .filter(|row| row["kind"] == "unrecorded")
+        .filter(|row| {
+            row["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("without its own record"))
+        })
         .collect();
     let paths: Vec<&str> = unrecorded
         .iter()
-        .map(|row| row["path"].as_str().unwrap())
+        .map(|row| row["name"].as_str().unwrap())
         .collect();
     assert_eq!(
         paths,
@@ -1415,7 +1409,7 @@ fn a_hidden_directory_without_its_own_record_is_kept_by_orphans_and_never_delete
     );
     for row in unrecorded {
         assert_eq!(row["state"], "kept", "{document}");
-        let reason = row["reasons"][0].as_str().unwrap();
+        let reason = row["reason"].as_str().unwrap();
         assert!(reason.contains("mxv never deletes it"), "{document}");
     }
     assert!(!aside.exists(), "{document}");
@@ -1424,7 +1418,7 @@ fn a_hidden_directory_without_its_own_record_is_kept_by_orphans_and_never_delete
 }
 
 #[test]
-fn a_moved_aside_archive_whose_legacy_data_cannot_be_deleted_names_its_deleted_directory() {
+fn a_moved_aside_archive_whose_legacy_data_cannot_be_deleted_reports_the_failure() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let setup = Setup::new();
@@ -1438,18 +1432,21 @@ fn a_moved_aside_archive_whose_legacy_data_cannot_be_deleted_names_its_deleted_d
     // directory, which keeps its file.
     fs::set_permissions(&data, fs::Permissions::from_mode(0o555)).unwrap();
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--delete-aside", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--delete-aside", "--yes"]);
     fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(exit, 1, "{document}");
-    let row = orphan_row(&document, "moved_aside");
-    assert_eq!(row["state"], "partly_deleted", "{document}");
     assert_eq!(
-        row["deleted"],
-        serde_json::json!([aside.display().to_string()]),
+        document["failures"][0]["code"], "mxv::file::unwritable",
         "{document}"
     );
     assert_eq!(
-        document["failures"][0]["code"], "mxv::file::unwritable",
+        document["failures"][0]["recovery"]["then"],
+        serde_json::json!({"kind": "run", "call": "mxv clean orphans --delete-aside --dry-run"}),
+        "{document}"
+    );
+    assert_eq!(
+        document["failures"][0]["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv clean orphans --delete-aside"}),
         "{document}"
     );
     assert!(!aside.exists() && data.exists(), "{document}");
@@ -1486,7 +1483,7 @@ fn runs(pid: &str) -> bool {
 }
 
 #[test]
-fn run_files_left_by_a_stopped_remove_are_forgotten_by_mxv_repair_orphans() {
+fn run_files_left_by_a_stopped_remove_are_forgotten_by_mxv_clean_orphans() {
     let setup = Setup::new();
     let id = setup.start_process();
     let pid = fs::read_to_string(setup.checkout().join("pid"))
@@ -1506,24 +1503,33 @@ fn run_files_left_by_a_stopped_remove_are_forgotten_by_mxv_repair_orphans() {
     // them.
     fs::remove_file(setup.workspace_record()).unwrap();
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--dry-run"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--dry-run"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["state"], "would_sweep", "{document}");
-    assert_eq!(orphan_row(&document, "run_files")["name"], "triage");
-    assert_eq!(orphan_row(&document, "run_record")["id"], id.as_str());
+    assert_eq!(
+        orphan_row(&document, "run files of triage")["state"],
+        "would_delete"
+    );
+    assert_eq!(
+        orphan_row(&document, &format!("workspace id {id}"))["state"],
+        "would_delete"
+    );
     assert!(runs(&pid) && record.exists() && logs.exists() && files.exists());
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["state"], "swept", "{document}");
-    assert_eq!(orphan_row(&document, "run_files")["state"], "deleted");
-    assert_eq!(orphan_row(&document, "run_record")["state"], "deleted");
+    assert_eq!(
+        orphan_row(&document, "run files of triage")["state"],
+        "deleted"
+    );
+    assert_eq!(
+        orphan_row(&document, &format!("workspace id {id}"))["state"],
+        "deleted"
+    );
     assert!(!runs(&pid), "{document}");
     assert!(!record.exists() && !logs.exists() && !files.exists());
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["state"], "unchanged", "{document}");
     assert!(orphan_rows(&document).is_empty(), "{document}");
 }
 
@@ -1548,21 +1554,21 @@ fn a_run_record_that_phase_keeps_is_kept_by_orphans_with_its_reason() {
     write(&record, &serde_json::to_string_pretty(&planted).unwrap());
     fs::remove_file(setup.workspace_record()).unwrap();
 
-    let (exit, document) = setup.run(&["repair", "--orphans", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    let row = orphan_row(&document, "run_record");
+    let row = orphan_row(&document, "run record");
     assert_eq!(row["state"], "kept", "{document}");
-    let reasons = row["reasons"].to_string();
-    assert!(reasons.contains("phase cannot tell whether"), "{document}");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.contains("phase cannot tell whether"), "{document}");
     assert!(record.exists() && logs.exists(), "{document}");
     assert!(runs(&pid), "{document}");
 
     // The person stops the process, here by putting the record back so
     // that phase can, and the next sweep deletes the record and the logs.
     write(&record, &original);
-    let (exit, document) = setup.run(&["repair", "--orphans", "--yes"]);
+    let (exit, document) = setup.run(&["clean", "orphans", "--yes"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(orphan_row(&document, "run_record")["state"], "deleted");
+    assert_eq!(orphan_row(&document, "run record")["state"], "deleted");
     assert!(
         !runs(&pid) && !record.exists() && !logs.exists(),
         "{document}"
