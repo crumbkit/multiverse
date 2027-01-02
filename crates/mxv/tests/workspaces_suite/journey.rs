@@ -195,8 +195,7 @@ fn exercise_processes_and_tasks(journey: &Journey) {
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|item| item.as_str()?.strip_prefix("PORT="))
-        .next()
+        .find_map(|item| item.as_str()?.strip_prefix("PORT="))
         .unwrap_or_else(|| panic!("no PORT binding in {status_doc}"));
 
     let (exit, logs_out, logs_err) = journey.output(&["logs", "-w", "journey", "app-api"]);

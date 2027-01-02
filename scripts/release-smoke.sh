@@ -24,6 +24,7 @@ if [ ! -x "$MXV_BIN" ]; then
   echo "error: mxv binary is not executable: $MXV_BIN" >&2
   exit 1
 fi
+MXV_BIN="$(cd "$(dirname "$MXV_BIN")" && pwd -P)/$(basename "$MXV_BIN")"
 
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/mxv-release-smoke.XXXXXX")"
 TMP_ROOT="$(cd "$TMP_ROOT" && pwd -P)"
@@ -34,7 +35,7 @@ export XDG_CONFIG_HOME="$TMP_ROOT/config"
 export XDG_STATE_HOME="$TMP_ROOT/state"
 export XDG_DATA_HOME="$TMP_ROOT/data"
 export XDG_CACHE_HOME="$TMP_ROOT/cache"
-export MXV_USAGE_LOG="/dev/null"
+export MXV_USAGE_LOG="off"
 export DEADBAND_SOCKET="/nonexistent/deadband.sock"
 export GIT_CONFIG_GLOBAL="/dev/null"
 export GIT_CONFIG_NOSYSTEM="1"
@@ -75,7 +76,7 @@ if [ "$printed" != "mxv $EXPECTED_VERSION" ]; then
   exit 1
 fi
 
-schemas_json="$(run_json schemas list)"
+schemas_json="$(run_json schemas list --all)"
 assert_py '
 import json, sys
 doc = json.loads(sys.argv[1])
