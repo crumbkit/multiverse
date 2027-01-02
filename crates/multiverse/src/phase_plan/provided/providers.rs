@@ -8,10 +8,9 @@ use std::time::Instant;
 use starmap::{Name, ProvidedRef, ProviderKind};
 use starmap_resolve::{Provider, ProviderError};
 
-use super::need::deployed_target;
 use super::place::Place;
 use super::refusal::{Unknown, port_phrase};
-use super::target::{Found, Target, target};
+use super::target::{Found, Target, deployed_target, target};
 use super::{PORT_KIND, URL_KIND};
 use crate::manifest::Manifest;
 use crate::name::quoted;

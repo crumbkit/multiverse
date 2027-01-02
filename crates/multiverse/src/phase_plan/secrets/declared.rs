@@ -1,13 +1,15 @@
 //! Reads which variables of a starmap file are secret or generated, where
-//! the value of each comes from, and which file chose its reference.
+//! the value of each comes from, which file chose its reference, and edits
+//! and reparses starmap specs when workspace manifests override binds or drop
+//! host-sourced variables.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use phase::SecretRead;
-use starmap::{Mode, Name, Secret, SecretRef, Source, Spec, Unset};
+use starmap::{Mode, Name, Secret, SecretRef, Source, Spec, SpecError, Unset};
 
 use super::problem::sign_in_table;
-use super::reparsed::with_chosen;
 use super::sources::SourceTables;
 use super::{
     Consumer, ONE_PASSWORD, SecretFailure, SecretProblem, SecretSource, UnitSecrets, sources,
@@ -16,6 +18,7 @@ use crate::manifest::deployed::{ConsumerValue, consumer_shown, table_name};
 use crate::manifest::{Manifest, Process};
 use crate::name::quoted;
 use crate::phase_plan::{Inputs, PHASE_SETS, Unrunnable, UnrunnableKind, placed, provided};
+use crate::printable::in_quotes;
 
 /// What a declared variable falls back to when its value cannot be read.
 #[derive(Debug)]
@@ -318,4 +321,112 @@ pub(crate) fn set_in_manifest(
                 missing: Vec::new(),
             })
         })
+}
+
+/// Returns `spec` with the reference of the bind of each variable of
+/// `chosen` replaced by its chosen 1Password reference. Every other key of
+/// the bind, such as `cache`, stays.
+pub(super) fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunnable> {
+    if chosen.is_empty() {
+        return Ok(spec);
+    }
+    let mut manifests: Vec<String> = Vec::new();
+    for chosen in chosen {
+        let shown = chosen.file.display().to_string();
+        if !manifests.contains(&shown) {
+            manifests.push(shown);
+        }
+    }
+    let manifests = manifests.join(" and ");
+    let failed = |reason: String| Unrunnable {
+        kind: UnrunnableKind::Plan,
+        unit: Some(name.to_owned()),
+        message: format!(
+            "the secret references that {manifests} chooses for `{name}` cannot be applied to its starmap file: {reason}"
+        ),
+    };
+    let mut table: toml::Table = spec
+        .to_toml()
+        .parse()
+        .map_err(|error: toml::de::Error| failed(in_quotes(error.message())))?;
+    for chosen in chosen {
+        let entry = table
+            .get_mut("variables")
+            .and_then(|variables| variables.get_mut(chosen.variable.as_str()))
+            .and_then(toml::Value::as_table_mut)
+            .ok_or_else(|| failed(format!("it has no entry {}", chosen.variable.as_str())))?;
+        // Only the reference changes, so a `cache = false` that the file
+        // wrote on its bind still keeps the value out of every cache.
+        let bind = entry
+            .entry("bind")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| {
+                failed(format!(
+                    "the bind of {} is not a table",
+                    chosen.variable.as_str()
+                ))
+            })?;
+        bind.insert(
+            "one-password".to_owned(),
+            toml::Value::String(chosen.reference.as_str().to_owned()),
+        );
+    }
+    let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
+    // starmap's own message may quote the reference, so only its codes
+    // reach the failure.
+    Spec::parse(&text).map_err(|error| {
+        failed(format!(
+            "starmap rejected a reference ({}); check the manifest's secret references",
+            refused_codes(&error)
+        ))
+    })
+}
+
+/// Returns `spec` with only the variables that `keep` holds for, so starmap
+/// reads no store for another one. Drops `[mode]` and `[groups]` entries
+/// referencing dropped variables so the reparsed spec remains valid.
+pub(super) fn keeping(spec: Spec, keep: impl Fn(&str) -> bool) -> Result<Spec, String> {
+    let mut table: toml::Table = spec
+        .to_toml()
+        .parse()
+        .map_err(|error: toml::de::Error| in_quotes(error.message()))?;
+    if let Some(declared) = table
+        .get_mut("variables")
+        .and_then(toml::Value::as_table_mut)
+    {
+        declared.retain(|variable, _| keep(variable));
+    }
+    let kept = |name: Option<&toml::Value>| name.and_then(toml::Value::as_str).is_some_and(&keep);
+    if let Some(mode) = table.get("mode")
+        && !kept(mode.get("variable"))
+    {
+        table.remove("mode");
+    }
+    if let Some(groups) = table.get_mut("groups").and_then(toml::Value::as_table_mut) {
+        groups.retain(|_, group| {
+            let members = group.get("variables").and_then(toml::Value::as_array);
+            members.is_some_and(|members| members.iter().all(|member| kept(Some(member))))
+        });
+    }
+    let text = toml::to_string(&table).map_err(|error| error.to_string())?;
+    Spec::parse(&text).map_err(|error| {
+        format!(
+            "starmap rejected the result ({}); check the manifest's secret sources and the starmap binds",
+            refused_codes(&error)
+        )
+    })
+}
+
+/// Returns the code of each problem that `error` names, each once, joined
+/// with ", ". Names no line and no problem's own message.
+fn refused_codes(error: &SpecError) -> String {
+    let mut seen = BTreeSet::new();
+    let codes: Vec<&str> = error
+        .problems()
+        .iter()
+        .map(|problem| problem.kind().code())
+        .filter(|code| seen.insert(*code))
+        .collect();
+    codes.join(", ")
 }

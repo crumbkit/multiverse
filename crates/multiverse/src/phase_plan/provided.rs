@@ -11,24 +11,21 @@
 //! `port` may name one of that unit's ports by the name its own manifest
 //! gives it. Without `port` it names the port the unit listens on. The
 //! names stay the same whatever the workspace's other checkouts, because
-//! [`Place`] turns them into the merged manifest's prefixed names. [`PortProvider`] gives the host port
-//! that the workspace holds for that port. [`UrlProvider`] gives the URL of
-//! the proxy's route of that port, or `http://127.0.0.1:<port>` when the
-//! proxy serves no route of it.
+//! [`Place`] turns them into the merged manifest's prefixed names.
+//! [`PortProvider`] gives the host port that the workspace holds for that
+//! port. [`UrlProvider`] gives the URL of the proxy's route of that port, or
+//! `http://127.0.0.1:<port>` when the proxy serves no route of it.
 //!
 //! A bind can name a need in place of a unit, with `need` alone, such as
 //! `{ provided = "multiverse/url", need = "dispatcher-http" }`. The need
 //! is a `[needs.<name>]` table of the manifest file that declares the
 //! process, which [`crate::needs`] parsed. Its `repo` chooses the checkout
-//! whose mirror's key below the mirror directory is the origin's key, or,
-//! for a worktree checkout, which has no mirror, the checkout whose folder
-//! is the origin's last name. That worktree case is the only one where a
-//! folder satisfies a need bind. Its `from` names a
-//! port of that checkout, or a unit whose listen port the bind names. A
-//! required bind to a need whose repository has no checkout is refused
-//! with the repository's origin, and an optional one is left unset. Every
-//! origin that reaches a message, a field or a recovery is redacted, so a
-//! password in a need's URL never reaches mxv's output.
+//! whose mirror's key below the mirror directory is the origin's key. Its
+//! `from` names a port of that checkout, or a unit whose listen port the
+//! bind names. A required bind to a need whose repository has no checkout is
+//! refused with the repository's origin, and an optional one is left unset.
+//! Every origin that reaches a message, a field or a recovery is redacted,
+//! so a password in a need's URL never reaches mxv's output.
 //!
 //! A bind to a provider that the workspace manifest marks as deployed,
 //! with a `[deployed.<folder>]` table that [`crate::manifest::deployed`]
@@ -48,36 +45,35 @@
 //! [`PortProvider`]: providers::PortProvider
 //! [`UrlProvider`]: providers::UrlProvider
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use starmap::{Name, ProvidedRef, Source, Spec};
-use starmap_resolve::check_binds;
+use starmap::{
+    Bindings, Bound, Mode, Name, ProvidedRef, Source, Spec, SpecError, SpecProblemKind, Unset,
+};
+use starmap_resolve::{Context, Places, ResolveProblem, check_binds, resolve};
 
 use super::{BindTarget, Inputs, RefusedBind, Unrunnable, UnrunnableKind, placed};
 use crate::manifest::{Process, StarmapFound};
 use crate::name::{quoted, quoted_path};
+use crate::needs::{Met, ProvidedVariable};
 
-mod need;
 mod place;
 mod providers;
 mod refusal;
-mod skipped;
 mod target;
 #[cfg(test)]
 mod tests;
-mod texts;
-mod values;
 
 use place::Place;
 pub(super) use place::{consumers, known};
 use providers::{Neighbours, providers};
+pub(crate) use refusal::Skipped;
 pub(super) use refusal::refusal;
-use refusal::{Unknown, refused_bind};
-pub(crate) use skipped::Skipped;
-use skipped::skipped;
+use refusal::{Unknown, refused_bind, skipped, unassigned};
+use target::Found;
 pub(crate) use target::unit_ports;
-pub(crate) use texts::not_parsed;
-pub(super) use values::{Provided, values};
 
 /// The kind of a bind whose value is a host port.
 pub(crate) const PORT_KIND: &str = "multiverse/port";
@@ -100,10 +96,25 @@ pub(crate) const NEED: &str = "need";
 /// asks for the port the unit listens on.
 const LISTEN: &str = "listen";
 
-/// Returns the starmap file of `process`, as an absolute path when the
-/// plan's checkout is one, and whether its `starmap` key names it.
-fn file_of(inputs: &Inputs<'_>, process: &Process) -> (PathBuf, bool) {
-    starmap_file(inputs.checkout, process)
+/// How long the resolution of one process's provided variables may take.
+/// No provider waits on anything, so it ends well within it.
+const RESOLVE_WAIT: Duration = Duration::from_secs(5);
+
+/// The provided variables of a process: the value of each by variable
+/// name, those that the plan leaves unset, and how the plan met each.
+#[derive(Debug, Default)]
+pub(in crate::phase_plan) struct Provided {
+    /// The value of each variable that resolved, by variable name.
+    pub(in crate::phase_plan) values: BTreeMap<String, String>,
+    /// The names in `values` whose value starmap holds as a secret, such as
+    /// one that the starmap file does not let mxv show.
+    pub(in crate::phase_plan) secret: BTreeSet<String>,
+    /// The variables that the plan leaves unset, because each is optional
+    /// and its bind names a checkout that the workspace does not have.
+    pub(in crate::phase_plan) skipped: Vec<Skipped>,
+    /// Each provided variable of the starmap file, in name order, with the
+    /// unit and port that met it or [`Met::Unset`], for the needs plan.
+    pub(in crate::phase_plan) met: Vec<ProvidedVariable>,
 }
 
 /// Returns the starmap file of `process`, below `checkout`, the directory
@@ -131,7 +142,7 @@ pub(super) fn spec_of(
     if !inputs.read_starmaps {
         return Ok(None);
     }
-    let (file, named) = file_of(inputs, process);
+    let (file, named) = starmap_file(inputs.checkout, process);
     // A failure names the file relative to the process's checkout, whose
     // path has the form of the process's `cwd`, or else relative to the
     // directory that the manifest's paths start from, when the process
@@ -173,11 +184,7 @@ pub(crate) fn read_spec(file: &Path, root: &Path, name: &str) -> Result<Spec, Un
 }
 
 /// Returns the failure of the starmap file `file` of the process `name`,
-/// whose checkout is `root`, which `reason` says. The failure
-/// names the file by its path relative to `root`, as [`quoted_path`]
-/// quotes it, and as `(not quoted)` when the file lies outside `root`, so
-/// the absolute path and any text that the manifest wrote where a path
-/// belongs, such as a secret reference, stay out of the message.
+/// whose checkout is `root`, which `reason` says.
 pub(crate) fn starmap_invalid(file: &Path, root: &Path, name: &str, reason: &str) -> Unrunnable {
     let (relative, shown) = file_shown(file, root);
     Unrunnable {
@@ -187,10 +194,8 @@ pub(crate) fn starmap_invalid(file: &Path, root: &Path, name: &str, reason: &str
     }
 }
 
-/// Returns the path of the starmap file `file` relative to `root`, the
-/// checkout that [`spec_of`] names it from, or `None` when it lies outside
-/// `root`, with the path as a message names it: through [`quoted_path`],
-/// or as `(not quoted)` when it lies outside `root`.
+/// Returns the path of the starmap file `file` relative to `root`, or `None`
+/// when it lies outside `root`, with the path as a message names it.
 pub(super) fn file_shown(file: &Path, root: &Path) -> (Option<PathBuf>, String) {
     let relative = super::lexical(file)
         .strip_prefix(super::lexical(root))
@@ -215,6 +220,49 @@ pub(crate) fn found_reason(found: StarmapFound) -> &'static str {
     }
 }
 
+/// Returns `ports` as a list of names in backticks, or `none`.
+fn port_list(ports: &BTreeSet<&str>) -> String {
+    if ports.is_empty() {
+        return "none".to_owned();
+    }
+    ports
+        .iter()
+        .map(|port| format!("`{port}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Returns why the starmap file `text` does not parse, as `error` says,
+/// with each problem named by its line and its kind's code.
+///
+/// The text holds no problem's own message, because starmap quotes the
+/// value that a problem is about, which may be a secret's reference.
+pub(crate) fn not_parsed(text: &str, error: &SpecError) -> String {
+    let mut seen = BTreeSet::new();
+    let problems: Vec<String> = error
+        .problems()
+        .iter()
+        .map(|problem| {
+            let span = problem.span();
+            let kind = problem.kind();
+            let code = kind.code();
+            if kind == SpecProblemKind::TooLarge || span == (0..0) {
+                code.to_owned()
+            } else {
+                format!("line {} ({code})", line_of(text, span.start))
+            }
+        })
+        .filter(|named| seen.insert(named.clone()))
+        .collect();
+    format!("does not parse: {}", problems.join(", "))
+}
+
+/// Returns the line, counted from 1, that holds the byte `at` of `text`.
+fn line_of(text: &str, at: usize) -> usize {
+    let before = text.as_bytes().get(..at).unwrap_or(text.as_bytes());
+    before.iter().filter(|byte| **byte == b'\n').count() + 1
+}
+
 /// Returns the provided variables of `spec` whose kind is one of the two
 /// providers', with their binds.
 fn provided_variables(spec: &Spec) -> impl Iterator<Item = (&Name, &ProvidedRef)> {
@@ -229,29 +277,24 @@ fn provided_variables(spec: &Spec) -> impl Iterator<Item = (&Name, &ProvidedRef)
     })
 }
 
-/// What [`check_spec`] found: the variables that the plan leaves unset,
-/// and the binds that it refuses.
-struct Checked {
-    /// The variables that the plan leaves unset, which the check admits.
-    skipped: Vec<Skipped>,
-    /// Each bind that names no port of the workspace, in the order of
-    /// its variable.
-    refused: Vec<RefusedBind>,
+/// Reports whether `spec` requires the variable `name` in local mode.
+fn is_required(spec: &Spec, name: &Name) -> bool {
+    spec.variables().any(|(variable, declared)| {
+        variable == name && matches!(declared.unset().in_mode(Mode::Local), Unset::Required)
+    })
 }
 
-/// Checks the binds of `spec`, the starmap file `file` of `process`,
-/// named `name`, through [`check_binds`], and returns the variables that
-/// the plan leaves unset and every bind that it refuses.
+/// Checks the binds of `spec` at `place` and returns the variables that the
+/// plan leaves unset and every bind that it refuses.
 fn check_spec(
     inputs: &Inputs<'_>,
     name: &str,
-    process: &Process,
+    place: &Place,
     spec: &Spec,
     file: &Path,
-) -> Result<Checked, Unrunnable> {
-    let place = Place::of(inputs, name, process)?;
-    let skipped = skipped(spec, &place);
-    let neighbours = Neighbours::new(inputs, &place);
+) -> Result<(Vec<Skipped>, Vec<RefusedBind>), Unrunnable> {
+    let skipped = skipped(spec, place);
+    let neighbours = Neighbours::new(inputs, place);
     let (port, url) = providers(neighbours)?;
     let refused = check_binds(spec, &[&port, &url])
         .into_iter()
@@ -271,5 +314,147 @@ fn check_spec(
             refused_bind(name, file, &failure.name, unknown)
         })
         .collect();
-    Ok(Checked { skipped, refused })
+    Ok((skipped, refused))
+}
+
+/// Returns the value of each provided variable of `process`, named `name`,
+/// reading its starmap file if present.
+#[cfg(test)]
+pub(in crate::phase_plan) fn values(
+    inputs: &Inputs<'_>,
+    name: &str,
+    process: &Process,
+) -> Result<Provided, Unrunnable> {
+    let Some((spec, file)) = spec_of(inputs, name, process)? else {
+        return Ok(Provided::default());
+    };
+    values_of_spec(inputs, name, process, &spec, &file)
+}
+
+/// Returns the value of each provided variable of the already-parsed `spec`
+/// (from `file`) of `process`, named `name`, by variable name, and the
+/// variables that `skipped` leaves unset.
+pub(in crate::phase_plan) fn values_of_spec(
+    inputs: &Inputs<'_>,
+    name: &str,
+    process: &Process,
+    spec: &Spec,
+    file: &Path,
+) -> Result<Provided, Unrunnable> {
+    let (source, _) = placed(inputs, name, process)?;
+    let place = Place::of(inputs, name, process)?;
+    let (skipped, refused) = check_spec(inputs, name, &place, spec, file)?;
+    if let Some(failure) = refusal(refused) {
+        return Err(failure);
+    }
+    let wanted: BTreeMap<&Name, &ProvidedRef> = provided_variables(spec).collect();
+    if wanted.is_empty() {
+        return Ok(Provided::default());
+    }
+    let neighbours = Neighbours::new(inputs, &place);
+    let (port, url) = providers(neighbours)?;
+    // No caller value is passed, because a provider of each kind is
+    // registered and a provided variable never takes the caller's value
+    // then.
+    let caller = Bindings::new();
+    let context = Context::new(
+        Places::new(source),
+        &caller,
+        crate::clock::now() + RESOLVE_WAIT,
+    )
+    .provider(&port)
+    .provider(&url);
+    let resolution = resolve(spec, Mode::Local, &context);
+    let mut wrong = Vec::new();
+    let mut unassigned_first = None;
+    for failure in &resolution.failures {
+        let Some(reference) = wanted.get(&failure.name) else {
+            continue;
+        };
+        if !is_required(spec, &failure.name) {
+            continue;
+        }
+        let reason = if let ResolveProblem::Provider(error) = &failure.problem {
+            error.to_string()
+        } else {
+            "starmap could not resolve it".to_owned()
+        };
+        match neighbours.found(&failure.name, reference) {
+            Err(unknown) => wrong.push(refused_bind(name, file, &failure.name, unknown)),
+            Ok(Found::Local(found)) => {
+                unassigned_first
+                    .get_or_insert_with(|| unassigned(name, file, &failure.name, found, &reason));
+            }
+            Ok(Found::Deployed(deployed)) => wrong.push(refused_bind(
+                name,
+                file,
+                &failure.name,
+                Unknown {
+                    target: BindTarget::Deployed {
+                        folder: deployed.folder,
+                    },
+                    reason,
+                },
+            )),
+        }
+    }
+    if let Some(failure) = refusal(wrong).or(unassigned_first) {
+        return Err(failure);
+    }
+    let values: BTreeMap<String, String> = resolution
+        .bindings
+        .iter()
+        .filter(|(variable, _)| wanted.contains_key(variable))
+        .filter_map(|(variable, bound)| {
+            let value = if let Bound::Plain(raw) = bound {
+                raw.clone().into_string().ok()?
+            } else if let Bound::Secret(secret) = bound {
+                secret.expose().to_owned()
+            } else {
+                return None;
+            };
+            Some((variable.as_str().to_owned(), value))
+        })
+        .collect();
+    let secret = resolution
+        .bindings
+        .iter()
+        .filter(|(_, bound)| matches!(bound, Bound::Secret(_)))
+        .map(|(variable, _)| variable.as_str().to_owned())
+        .filter(|variable| values.contains_key(variable))
+        .collect();
+    let met = wanted
+        .iter()
+        .map(|(variable, reference)| {
+            let met = match neighbours.found(variable, reference) {
+                Ok(Found::Local(found)) if values.contains_key(variable.as_str()) => Met::Port {
+                    checkout: found
+                        .app
+                        .split_once('/')
+                        .map(|(checkout, _)| checkout.to_owned()),
+                    unit: found.unit,
+                    port: found.port,
+                },
+                Ok(Found::Deployed(deployed)) if values.contains_key(variable.as_str()) => {
+                    Met::Deployed {
+                        folder: deployed.folder,
+                        repo: deployed.repo,
+                        url: deployed.url,
+                    }
+                }
+                Ok(_) | Err(_) => Met::Unset,
+            };
+            ProvidedVariable {
+                variable: variable.as_str().to_owned(),
+                required: is_required(spec, variable),
+                met,
+            }
+        })
+        .collect();
+    Ok(Provided {
+        values,
+        secret,
+        skipped,
+        met,
+    })
 }

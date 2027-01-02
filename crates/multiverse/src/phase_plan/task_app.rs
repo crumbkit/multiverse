@@ -7,7 +7,7 @@ use std::path::Path;
 
 use phase::{AppName, AppPlan, ProcessName, ProcessPlan, RunnerKind, Source};
 
-use super::environment::name_variables;
+use super::environment::{name_variables, port_suffix};
 use super::left_out::{LeftOut, left_out, narrowed};
 use super::{Built, Inputs, TASK_APP, Unrunnable, app_name, assemble, main_process};
 use crate::redacted::Redacted;
@@ -92,22 +92,9 @@ fn port_variable(port: &str) -> String {
     format!("{PORT_VARIABLE_PREFIX}{}", port_suffix(port))
 }
 
-/// Returns the part of a port's variable that follows the prefix:
-/// `web-ui` is `WEB_UI`. `MXV_HOST_` and `MXV_URL_` spell a route's name
-/// the same way.
-pub(super) fn port_suffix(port: &str) -> String {
-    port.chars()
-        .map(|character| match character {
-            '-' => '_',
-            other => other.to_ascii_uppercase(),
-        })
-        .collect()
-}
-
 /// Returns the app of `task` and the values of its variables: those that
 /// pass through from the caller, one for each of the workspace's ports,
-/// and those of its services. The app declares no permissions, so it has no
-/// sandbox.
+/// and those of its services.
 ///
 /// A port's variable is named after its name in the merged manifest. In a
 /// workspace with several checkouts that name holds the checkout's prefix,

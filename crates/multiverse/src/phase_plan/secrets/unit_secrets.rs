@@ -1,22 +1,28 @@
 //! The secrets of one unit or task: what a person is asked to grant, what fails
-//! when no one did, and the values once they are read.
+//! when no one did, what was read for change/revocation checks, AWS credential
+//! renewal after builds, and the values once they are read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use phase::{SecretRead, SecretRequest, WorkspaceId};
-use starmap::{Bindings, Bound, Mode, Secret, Spec};
+use starmap::{Bindings, Bound, Mode, Secret, Source, Spec};
 use starmap_resolve::{Context, Places, Resolver, resolve};
 
-use super::declared::{Declared, Fallback};
+use super::declared::{Declared, Fallback, keeping};
 use super::problem::{describe, sign_in_table};
 use super::stores::{Guarded, keychain_app, keychain_workspace};
 use super::{
-    Allowed, Consumer, HostReader, KeychainItem, SECRET_WAIT, SecretFailure, SecretProblem,
-    SecretSource, Unlock, sources,
+    Consumer, HostReader, KeychainItem, SECRET_WAIT, SecretFailure, SecretProblem, SecretSource,
+    TaskConsumer, Unlock, sources,
 };
 use crate::clock;
-use crate::manifest::Manifest;
+use crate::lookup::TaskHome;
+use crate::manifest::{HostSource, Manifest, Process, Task, TaskName};
+use crate::name::quoted;
+use crate::phase_plan::{Inputs, Unrunnable, UnrunnableKind, placed, provided};
+use crate::record::Workspace;
 use crate::runs::ProcessNote;
 
 /// One secret that a person is asked to let mxv read: the unit or task that
@@ -354,4 +360,362 @@ pub(crate) enum Resolved {
     },
     /// A required variable has no value, so the unit does not start.
     Failed(SecretFailure),
+}
+
+impl UnitSecrets {
+    /// Returns the failure `problem` of the first required variable of `reads`,
+    /// or else of the first one, for a task whose values must not reach it any
+    /// more. `missing` are the secrets whose approval is gone. It always returns
+    /// one, also for a read that the unit does not declare, so that no caller can
+    /// take a mismatch for an approval.
+    pub(crate) fn withdrawn(
+        &self,
+        reads: &[SecretRead],
+        missing: Vec<AskedSecret>,
+        problem: SecretProblem,
+    ) -> SecretFailure {
+        let read = |declared: &&Declared| {
+            let name = declared.name.as_str();
+            reads.iter().any(|read| read.variable() == name)
+        };
+        let mut found = self.declared.iter().filter(read).collect::<Vec<_>>();
+        found.sort_by_key(|declared| !matches!(declared.fallback, Fallback::Required));
+        if let Some(declared) = found.first() {
+            // The sign-in of a store repairs no approval, so none is named.
+            return SecretFailure {
+                missing,
+                ..self.failure(declared, problem, &Manifest::default())
+            };
+        }
+        let first = reads.first();
+        let text = |part: fn(&SecretRead) -> &str| first.map_or("", part).to_owned();
+        SecretFailure {
+            consumer: self.consumer.clone(),
+            variable: text(SecretRead::variable),
+            source: SecretSource::Reference {
+                store: text(SecretRead::store),
+                reference: text(SecretRead::reference),
+            },
+            file: self.source.clone(),
+            problem,
+            sign_in_table: None,
+            keychain: None,
+            missing,
+        }
+    }
+}
+
+/// What a unit declared and what a person had granted when its secrets were
+/// read. It holds no value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReadAs {
+    /// Each secret or generated variable, where its value comes from, and
+    /// whether the unit needs it.
+    declared: BTreeMap<String, (SecretSource, bool)>,
+    /// The reads of the unit that a person had granted.
+    granted: Vec<SecretRead>,
+}
+
+impl ReadAs {
+    /// Returns what `unit` declares, of which `granted` is granted.
+    pub(crate) fn of(unit: &UnitSecrets, granted: &[SecretRead]) -> Self {
+        let declared = unit.declared.iter().map(|declared| {
+            let required = matches!(declared.fallback, Fallback::Required);
+            let name = declared.name.as_str().to_owned();
+            (name, (declared.source.clone(), required))
+        });
+        Self {
+            declared: declared.collect(),
+            granted: granted.to_vec(),
+        }
+    }
+
+    /// Reports whether values that were read for this may go to a unit that is
+    /// `now`: it declares the same, and no approval is gone.
+    pub(crate) fn covers(&self, now: &Self) -> bool {
+        self.declared == now.declared && self.granted.iter().all(|read| now.granted.contains(read))
+    }
+
+    /// Returns those of `values`, which were read for this, that still hold for
+    /// a unit that is `now`: the variable has the same source, and its approval
+    /// was there and still is. The credentials of an AWS profile belong
+    /// together and expire, so none of them is among the result.
+    pub(crate) fn still_held(&self, now: &Self, values: &[(String, Secret)]) -> Held {
+        let granted = |variable: &str| {
+            let read = |granted: &[SecretRead]| {
+                granted
+                    .iter()
+                    .find(|read| read.variable() == variable)
+                    .cloned()
+            };
+            read(&self.granted) == read(&now.granted)
+        };
+        let holds = |variable: &str| {
+            let (Some((before, _)), Some((source, _))) =
+                (self.declared.get(variable), now.declared.get(variable))
+            else {
+                return false;
+            };
+            let expires = matches!(source, SecretSource::Host(HostSource::AwsProfile { .. }));
+            before == source && !expires && granted(variable)
+        };
+        values
+            .iter()
+            .filter(|(variable, _)| holds(variable))
+            .map(|(variable, value)| (variable.clone(), value.duplicate()))
+            .collect()
+    }
+}
+
+/// The values of a unit that need no second read, by variable.
+pub(crate) type Held = BTreeMap<String, Secret>;
+
+/// What a unit may read, and what mxv holds of it already.
+#[derive(Debug, Default)]
+pub(crate) struct Allowed {
+    /// The reads of the unit that a person granted.
+    pub(crate) granted: Vec<SecretRead>,
+    /// The values that an earlier read of the command gave and that still hold.
+    pub(crate) held: Held,
+}
+
+impl Allowed {
+    /// Returns the granted reads whose value mxv does not hold.
+    pub(super) fn to_read(&self) -> Vec<SecretRead> {
+        let missing = |read: &&SecretRead| !self.held.contains_key(read.variable());
+        self.granted.iter().filter(missing).cloned().collect()
+    }
+}
+
+/// What one AWS profile gives a unit now.
+struct Profile<'a> {
+    /// A source of the profile, whose words name it.
+    source: &'a HostSource,
+    /// Each variable that reads a field of it, with the field's value, or
+    /// `None` when the profile gives none.
+    variables: Vec<(&'a str, Option<Secret>)>,
+}
+
+/// Replaces in `values`, the values of `unit`, those of each AWS profile with
+/// what the profile gives `reader` by `deadline`. The credentials of one
+/// profile belong together, so they are replaced only when the profile gives
+/// every variable that has a value and no other.
+pub(crate) fn renew(
+    unit: &UnitSecrets,
+    reader: &HostReader<'_>,
+    granted: &[SecretRead],
+    values: &mut [(String, Secret)],
+    deadline: Instant,
+) -> Vec<ProcessNote> {
+    let mut profiles: BTreeMap<&str, Profile<'_>> = BTreeMap::new();
+    for declared in &unit.declared {
+        let SecretSource::Host(source @ HostSource::AwsProfile { profile, .. }) = &declared.source
+        else {
+            continue;
+        };
+        if declared.read().is_some_and(|read| granted.contains(&read)) {
+            let fresh = reader.read(source, deadline).ok();
+            let profile = profiles.entry(profile).or_insert_with(|| Profile {
+                source,
+                variables: Vec::new(),
+            });
+            profile.variables.push((declared.name.as_str(), fresh));
+        }
+    }
+    let mut notes = Vec::new();
+    for Profile { source, variables } in profiles.into_values() {
+        let held = |variable: &str| values.iter().any(|(name, _)| name == variable);
+        if !variables.iter().any(|(variable, _)| held(variable)) {
+            continue;
+        }
+        if !variables
+            .iter()
+            .all(|(variable, fresh)| fresh.is_some() == held(variable))
+        {
+            let described = source.described();
+            let sign_in = source.sign_in().unwrap_or_default();
+            notes.push(ProcessNote::CredentialsKept {
+                profile: source.reads().to_owned(),
+                message: format!(
+                    "could not read {described} again after the builds, so {} starts with the credentials read before the builds, which may have expired; `{sign_in}` signs in again",
+                    unit.unit()
+                ),
+            });
+            continue;
+        }
+        for (variable, fresh) in variables {
+            let held = values.iter_mut().find(|(name, _)| name == variable);
+            if let (Some((_, value)), Some(fresh)) = (held, fresh) {
+                *value = fresh;
+            }
+        }
+    }
+    notes
+}
+
+/// A declared task that lists secrets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSecrets {
+    /// The task, as a question and its grant entries name it.
+    consumer: TaskConsumer,
+    /// The directory that the paths of `task` are relative to.
+    root: PathBuf,
+    /// The task.
+    task: Task,
+}
+
+impl TaskSecrets {
+    /// Returns the task `name` of `home`, one of the task homes of
+    /// `workspace`, or `None` when it lists no secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unrunnable`] when phase refuses the name of its entries, which
+    /// never happens for a task's name.
+    pub fn of(
+        workspace: &Workspace,
+        home: &TaskHome,
+        name: &TaskName,
+        task: &Task,
+    ) -> Result<Option<Self>, Unrunnable> {
+        if task.secrets.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            consumer: TaskConsumer::new(
+                name.clone(),
+                home.checkout.clone(),
+                workspace.has_several_checkouts(),
+            )?,
+            root: home.root.clone(),
+            task: task.clone(),
+        }))
+    }
+
+    /// Returns each task of `homes`, the task homes of `workspace`, that lists
+    /// a secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`TaskSecrets::of`].
+    pub fn declared(workspace: &Workspace, homes: &[TaskHome]) -> Result<Vec<Self>, Unrunnable> {
+        let tasks = homes.iter().flat_map(|home| {
+            home.tasks
+                .iter()
+                .map(move |(name, task)| (home, name, task))
+        });
+        tasks
+            .filter_map(|(home, name, task)| Self::of(workspace, home, name, task).transpose())
+            .collect()
+    }
+
+    /// Returns the task, whose text names it, such as `the task report`.
+    #[must_use]
+    pub const fn consumer(&self) -> &TaskConsumer {
+        &self.consumer
+    }
+
+    /// Returns the directory that the task runs in.
+    pub(crate) fn directory(&self) -> PathBuf {
+        self.root.join(&self.task.dir)
+    }
+
+    /// Returns the variables that the task lists.
+    pub(crate) fn names(&self) -> &[String] {
+        &self.task.secrets
+    }
+
+    /// Returns a process that runs where the task runs and has its starmap
+    /// file, so that the file is found and checked as a process's is.
+    fn as_process(&self) -> Process {
+        Process {
+            argv: self.task.argv.clone(),
+            cwd: self.directory(),
+            env: BTreeMap::new(),
+            ports: BTreeMap::new(),
+            listen: None,
+            ready: None,
+            depends_on: Vec::new(),
+            other_units: Vec::new(),
+            oneshot: false,
+            needs: Vec::new(),
+            build: None,
+            gate: true,
+            hosts: Vec::new(),
+            starmap: self.task.starmap.as_ref().map(|file| self.root.join(file)),
+        }
+    }
+}
+
+/// Returns the secrets that `task` lists, from one read of its starmap file.
+pub(crate) fn of_task(inputs: &Inputs<'_>, task: &TaskSecrets) -> Result<UnitSecrets, Unrunnable> {
+    let name = task.consumer.name().as_str();
+    let task_q = quoted(name);
+    let process = task.as_process();
+    let of_the_task = |failure: Unrunnable| Unrunnable {
+        unit: None,
+        message: format!("the secrets of the task {task_q}: {}", failure.message),
+        kind: failure.kind,
+    };
+    let (source, _) = placed(inputs, name, &process).map_err(of_the_task)?;
+    let found = provided::spec_of(inputs, name, &process).map_err(of_the_task)?;
+    let file = provided::starmap_file(inputs.checkout, &process).0;
+    let (relative, shown) = provided::file_shown(&file, &source);
+    let refused = |variable: &str, why: &str| Unrunnable {
+        kind: UnrunnableKind::TaskSecret {
+            variable: variable.to_owned(),
+            file: relative.clone(),
+        },
+        unit: None,
+        message: format!(
+            "the task {task_q} lists {} in `secrets`, and the starmap file {shown} {why}",
+            quoted(variable)
+        ),
+    };
+    let Some((spec, file)) = found else {
+        let first = task.names().first().map_or("", String::as_str);
+        return Err(refused(first, "does not exist"));
+    };
+    let tables = sources::tables(inputs, &source);
+    let mut declared = Vec::new();
+    for variable in task.names() {
+        let found = spec
+            .variables()
+            .find(|(name, _)| name.as_str() == variable.as_str());
+        let Some((name, found)) = found else {
+            return Err(refused(variable, "does not declare it"));
+        };
+        if !matches!(found.source(), Source::Secret { .. }) {
+            return Err(refused(
+                variable,
+                "does not declare it with source = \"secret\"",
+            ));
+        }
+        let secret = Declared::of(name, found, &tables, &[], &file);
+        let Some(secret) = secret.filter(|secret| secret.source.reference().is_some()) else {
+            return Err(refused(variable, "declares it without a reference"));
+        };
+        declared.push(secret);
+    }
+    let read_by_starmap: Vec<&str> = declared
+        .iter()
+        .filter(|declared| !matches!(declared.source, SecretSource::Host(_)))
+        .map(|declared| declared.name.as_str())
+        .collect();
+    let spec = keeping(spec, |variable| read_by_starmap.contains(&variable)).map_err(|reason| {
+        Unrunnable {
+            kind: UnrunnableKind::Plan,
+            unit: None,
+            message: format!(
+                "mxv cannot read the secrets of the task {task_q} from the starmap file {shown}: {reason}"
+            ),
+        }
+    })?;
+    Ok(UnitSecrets {
+        consumer: Consumer::Task(Box::new(task.consumer.clone())),
+        spec,
+        source,
+        declared,
+        notes: Vec::new(),
+    })
 }

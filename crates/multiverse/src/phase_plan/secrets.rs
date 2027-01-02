@@ -41,11 +41,12 @@
 //! unit's plan before any build.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
-use starmap::Source;
+use starmap::{Source, Spec};
 
-use super::{Inputs, Unrunnable, provided};
+use super::{Inputs, Unrunnable};
 use crate::manifest::Process;
 use crate::needs::{SecretKind, SecretVariable};
 
@@ -53,45 +54,29 @@ mod applied;
 mod consumer;
 mod declared;
 mod problem;
-mod read_as;
-mod renewed;
-mod reparsed;
-mod scratch;
 mod sources;
 mod stores;
-mod task;
 #[cfg(test)]
 mod tests;
 mod unit_secrets;
-mod unlock;
-mod withdrawn;
 
 pub(crate) use applied::{SecretValues, WithSecrets};
 pub use consumer::{Consumer, TaskConsumer};
 use declared::of_spec;
 #[cfg(test)]
-use declared::{Chosen, Declared, Fallback};
+use declared::{Chosen, Declared, Fallback, with_chosen};
 pub(crate) use declared::{of_unit, set_in_manifest};
 #[cfg(test)]
 use problem::describe;
 pub use problem::{KeychainItem, SecretFailure, SecretProblem};
-pub(crate) use read_as::{Allowed, ReadAs};
-pub(crate) use renewed::renew;
-#[cfg(test)]
-use reparsed::with_chosen;
-pub use scratch::KeychainPlace;
 pub(crate) use sources::HostReader;
 pub use sources::{SecretSource, SourceFailure};
-pub(crate) use stores::{SecretStores, reads_one_password};
-pub use stores::{forget_keychain, keychain_service};
+pub use stores::{KeychainPlace, forget_keychain, keychain_service, spoken};
+pub(crate) use stores::{SecretStores, Unlock, reads_one_password};
 #[cfg(test)]
 use stores::{op_program, reference_text};
-pub use task::TaskSecrets;
-pub(crate) use task::of_task;
-pub use unit_secrets::AskedSecret;
-pub(crate) use unit_secrets::{Resolved, UnitSecrets};
-pub(crate) use unlock::Unlock;
-pub use unlock::spoken;
+pub(crate) use unit_secrets::{Allowed, ReadAs, Resolved, UnitSecrets, of_task, renew};
+pub use unit_secrets::{AskedSecret, TaskSecrets};
 
 /// How long `gh` and `aws` together may take to give one unit its secrets,
 /// and then how long the other stores may take, once 1Password answered the
@@ -129,22 +114,19 @@ pub(crate) struct PlannedSecrets {
     pub(crate) declared: BTreeMap<String, SecretKind>,
 }
 
-/// Returns the secrets of the starmap file of `process`, named `name`, as
-/// the plan and the needs plan record them, or none when the plan reads no
-/// starmap file or the process has none. It reads the file once, so the
-/// names, the received secrets and the declared ones describe one text.
+/// Returns the secrets of the already-parsed starmap `spec` (from `file`)
+/// of `process`, named `name`, as the plan and the needs plan record them.
 ///
 /// # Errors
 ///
 /// Returns the errors of [`of_unit`].
-pub(crate) fn planned(
+pub(crate) fn planned_of_spec(
     inputs: &Inputs<'_>,
     name: &str,
     process: &Process,
+    spec: Spec,
+    file: PathBuf,
 ) -> Result<PlannedSecrets, Unrunnable> {
-    let Some((spec, file)) = provided::spec_of(inputs, name, process)? else {
-        return Ok(PlannedSecrets::default());
-    };
     let declared = spec
         .variables()
         .filter_map(|(variable, declared)| {
