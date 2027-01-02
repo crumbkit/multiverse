@@ -4,8 +4,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-use super::listing::{listing, listing_within};
-use super::{MiseListing, MiseTaskName};
+use super::{MiseListing, MiseTaskName, listing, listing_within};
 
 fn passed() -> ExitStatus {
     ExitStatus::from_raw(0)

@@ -1,7 +1,7 @@
-//! `mxv run`: prepares one task and runs it under one place from the
-//! machine's job limiter. The `listing` module lists a checkout's mise tasks,
-//! the `services` module says what the task's services need, and the `secrets`
-//! module compares the approvals of its secrets and reads them.
+//! `mxv run`: prepares one task, checks its services, lists a checkout's mise
+//! tasks, and runs the task under one place from the machine's job limiter.
+//! The `secrets` module compares the approvals of a task's secrets and reads
+//! them.
 //!
 //! [`Runs::prepare_task`] adds the task to the workspace's plan under the
 //! reserved app [`TASK_APP`](crate::phase_plan::TASK_APP), while the caller
@@ -13,6 +13,11 @@
 //!
 //! A task has no sandbox and no timer, and it holds the caller's standard
 //! streams, as `mxv exec` gives them to a command.
+//!
+//! mxv never trusts a mise config on the person's behalf. It gives mise no
+//! `MISE_YES` and no `MISE_TRUSTED_CONFIG_PATHS`, and its standard input is
+//! empty, so mise cannot ask. A config that mise refuses leaves its tasks
+//! unknown to mxv, and mise's message reaches the person.
 //!
 //! These are the limits that this design accepts. Each says what it misses
 //! and what would replace it.
@@ -46,36 +51,188 @@
 //!   by the limiter, and no record names the task. A record of the running
 //!   task, which a later mxv could end, would replace this. The task keeps
 //!   the secrets that it received.
+//! - `mise tasks ls --json` also lists the person's global tasks and those
+//!   of parent directories, so a global task of a workspace with several
+//!   checkouts needs `--repo`, because it is found in each of them. Reading
+//!   each entry's `global` field would replace this, and mxv reads only
+//!   `name`.
+//! - A process that a mise config starts in the background and that keeps
+//!   mise's pipes open outlives the listing. mxv reads mise's pipes for at
+//!   most one second (`crumbkit_process::DRAIN_GRACE`) after mise exits,
+//!   and reads the listing that mise printed by then. mxv does not end that
+//!   process, because it did not start it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::time::Duration;
 
+use crumbkit_process::{Capture, OverLimit, RunError, RunOptions, Scope};
 use phase::{
-    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, PhaseError, ProcessName, WorkspaceId,
+    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, Pending, PendingWhy, PhaseError,
+    ProcessName, WorkspaceId,
 };
+use secrecy::ExposeSecret;
+use serde::Deserialize;
 
 use super::exec::{AgentMarker, CommandEnd, EXEC_WAIT};
-use crate::clock;
+use crate::clock::{self, deadline_in};
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::{SecretFailure, TaskSecrets, WithSecrets, of_task};
-use crate::phase_plan::{self, Built, BuiltTask, TaskEntry, Unrunnable};
+use crate::phase_plan::{self, Built, BuiltTask, LeftOut, TaskEntry, Unrunnable};
+use crate::printable::in_quotes;
+use crate::process::ran_to_its_end;
 use crate::record::Workspace;
 use crate::runs::{Admission, Asked, ProcessNote, Runs, WorkspaceLock};
-use crate::service::Service;
+use crate::service::{Backend, POSTGRES_APP, Service};
 use crate::store::Store;
 
-mod listing;
 mod secrets;
-mod services;
 #[cfg(test)]
 mod tests;
 
-use listing::MISE;
-pub use listing::{MiseListing, MiseTaskName};
 use secrets::ReceivedSecrets;
-use services::ReceivedServices;
+
+/// The program that lists and runs a checkout's mise tasks.
+const MISE: &str = "mise";
+
+/// How long mise may take to list a checkout's tasks. When it passes, mxv
+/// ends mise and treats the listing as refused.
+const LIST_WAIT: Duration = Duration::from_secs(30);
+
+/// The most bytes of mise's listing that mxv reads. A longer listing does
+/// not parse and counts as refused.
+const MOST_LISTING_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The most bytes of mise's refusal that mxv keeps.
+const MOST_MESSAGE_BYTES: u64 = 4 * 1024;
+
+/// The name of a mise task, which may hold `:`, as `lint:fix` does. It is
+/// one that mise listed, or one that a person typed to compare with those.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MiseTaskName(String);
+
+impl MiseTaskName {
+    /// Returns the name `text`, or `None` when it is empty, holds a space
+    /// or a control character, or starts with `-`, which `mise run` would
+    /// read as a flag.
+    #[must_use]
+    pub fn new(text: &str) -> Option<Self> {
+        let usable = !text.is_empty()
+            && !text.starts_with('-')
+            && !text
+                .chars()
+                .any(|character| character.is_whitespace() || character.is_control());
+        usable.then(|| Self(text.to_owned()))
+    }
+
+    /// Returns the name as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for MiseTaskName {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// What `mise tasks ls --json` answered in a checkout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MiseListing {
+    /// mise listed these tasks.
+    Listed(Vec<MiseTaskName>),
+    /// mise is not installed, or the checkout's directory is gone.
+    Missing,
+    /// mise refused, or answered something that mxv cannot read.
+    Refused {
+        /// What mise wrote, or why mxv could not read its answer.
+        message: String,
+    },
+}
+
+/// One entry of mise's listing. mxv reads only the name, and ignores every
+/// other field.
+#[derive(Deserialize)]
+struct Listed {
+    /// The task's name.
+    name: String,
+}
+
+/// Returns the listing that mise answered with the exit status `status`,
+/// standard output `stdout` and standard error `stderr`.
+fn listing(status: ExitStatus, stdout: &[u8], stderr: &[u8]) -> MiseListing {
+    if !status.success() {
+        return MiseListing::Refused {
+            message: in_quotes(String::from_utf8_lossy(stderr).trim()),
+        };
+    }
+    match serde_json::from_slice::<Vec<Listed>>(stdout) {
+        Ok(listed) => MiseListing::Listed(
+            listed
+                .iter()
+                .filter_map(|entry| MiseTaskName::new(&entry.name))
+                .collect(),
+        ),
+        Err(error) => MiseListing::Refused {
+            message: format!(
+                "mxv cannot read what `mise tasks ls --json` printed: {}",
+                in_quotes(&error)
+            ),
+        },
+    }
+}
+
+/// Returns what `command`, a `mise tasks ls --json`, answers within `wait`.
+///
+/// mise stays in mxv's process group and is killed alone when `wait`
+/// passes. Each stream keeps its first bytes and reads the rest into
+/// nothing, so mise never blocks on a full pipe. Once mise exits, a process
+/// that holds its pipes open holds mxv for at most
+/// [`crumbkit_process::DRAIN_GRACE`], and mxv reads what mise printed.
+fn listing_within(command: std::process::Command, wait: Duration) -> MiseListing {
+    let kept = |most: u64| {
+        Capture::whole(usize::try_from(most).unwrap_or(usize::MAX)).over(OverLimit::Sink)
+    };
+    let options = RunOptions::new()
+        .stdout(kept(MOST_LISTING_BYTES))
+        .stderr(kept(MOST_MESSAGE_BYTES))
+        .scope(Scope::Child)
+        .deadline(deadline_in(wait));
+    let late = || MiseListing::Refused {
+        message: format!(
+            "mise did not list the tasks within {} seconds",
+            wait.as_secs()
+        ),
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/runs/phased/task.rs starts mise to list a checkout's tasks, and owns its deadline and cleanup (PROC-1)"
+    )]
+    let ran = crumbkit_process::run(command, &options);
+    let finished = match ran {
+        Ok(finished) => finished,
+        Err(RunError::Start(error)) if error.kind() == io::ErrorKind::NotFound => {
+            return MiseListing::Missing;
+        }
+        Err(RunError::Start(error)) => {
+            return MiseListing::Refused {
+                message: format!("mxv cannot start mise: {error}"),
+            };
+        }
+        Err(_) => return late(),
+    };
+    let Some(status) = ran_to_its_end(&finished) else {
+        return late();
+    };
+    let (stdout, stderr) = finished.into_output();
+    listing(status, stdout.bytes(), stderr.bytes())
+}
 
 /// Which services' variables a task receives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,6 +337,50 @@ pub enum TaskEnd {
     Withheld(Box<SecretFailure>),
 }
 
+/// The services whose variables a task receives.
+struct ReceivedServices {
+    /// The apps of the manifest's services in the plan when the task
+    /// receives the variables of at least one service, and none otherwise.
+    apps: Vec<AppName>,
+    /// The backends of the services that the task receives.
+    backends: Vec<AppName>,
+    /// One sentence for each backend of those services that the plan leaves
+    /// out and that does not run.
+    left_out: Vec<String>,
+}
+
+impl ReceivedServices {
+    /// Returns the services of a task that receives those of `backends`, of
+    /// `manifest`, planned in `built`. `left` are the backends that the plan
+    /// leaves out and that do not run.
+    fn of(
+        manifest: &Manifest,
+        backends: &BTreeSet<Backend>,
+        built: &Built,
+        left: impl Iterator<Item = LeftOut>,
+    ) -> Result<Self, Unrunnable> {
+        let apps = if backends.is_empty() {
+            Vec::new()
+        } else {
+            phase_plan::service_app_names(manifest)?
+        };
+        Ok(Self {
+            apps: apps
+                .into_iter()
+                .filter(|app| built.plan.app(app).is_some())
+                .collect(),
+            backends: backends
+                .iter()
+                .map(|backend| phase_plan::app_name(backend.app()))
+                .collect::<Result<_, _>>()?,
+            left_out: left
+                .filter(|left| backends.contains(&left.backend))
+                .map(|left| left.message())
+                .collect(),
+        })
+    }
+}
+
 /// A task in the workspace's plan, ready to run.
 pub struct PreparedTask<'a> {
     /// The run files and the phase that run the task.
@@ -226,6 +427,84 @@ impl PreparedTask<'_> {
     #[must_use]
     pub const fn notes(&self) -> &BTreeMap<String, Vec<ProcessNote>> {
         &self.notes
+    }
+
+    /// Returns what [`Runs::up`](crate::Runs::up) would start or restart of
+    /// the services before the task can use them, in start order, and nothing
+    /// when it would change nothing or the task receives no service's
+    /// variables. The provisioning needs every backend of the workspace, so a
+    /// task that receives one service waits for all of them, but for a backend
+    /// that the plan leaves out. It reads phase's run record and the process
+    /// table, and starts nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Busy`] when another command holds phase's lock, and
+    /// [`Error::Phase`] for another failure of phase.
+    pub fn pending(&self) -> Result<Vec<Pending>, Error> {
+        if self.services.apps.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.runs
+            .phase
+            .pending(
+                &self.built.plan,
+                &self.services.apps,
+                &self.built.environment,
+            )
+            .map_err(|error| self.runs.phase_error(&self.id, error))
+    }
+
+    /// Returns the sentences of a [`ProcessNote::ExtensionOutdated`] for each
+    /// extension of the host's PostgreSQL that has a known fault, when the
+    /// start of `pending`, from [`PreparedTask::pending`], starts or restarts
+    /// that server. A server that runs, or that another command is starting,
+    /// gives none.
+    #[must_use]
+    pub fn outdated_extensions(&self, pending: &[Pending]) -> Vec<String> {
+        let starts = pending
+            .iter()
+            .any(|pending| pending.app.as_str() == POSTGRES_APP && pending.why != PendingWhy::Wait);
+        let notes = self.built.extension_notes.iter().filter(|_| starts);
+        notes.map(|note| note.message().to_owned()).collect()
+    }
+
+    /// Returns the backends that are not running among those of the services
+    /// whose variables the task receives, in start order, for a caller that
+    /// names them and starts nothing. It leaves out a backend that runs from
+    /// older settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`PreparedTask::pending`].
+    pub fn stopped(&self) -> Result<Vec<AppName>, Error> {
+        Ok(self
+            .pending()?
+            .into_iter()
+            .filter(|pending| pending.why == PendingWhy::Start)
+            .map(|pending| pending.app)
+            .filter(|app| self.services.backends.contains(app))
+            .collect())
+    }
+
+    /// Returns the backends of the services whose variables the task
+    /// receives, in start order.
+    #[must_use]
+    pub fn backends(&self) -> &[AppName] {
+        &self.services.backends
+    }
+
+    /// Returns one sentence for each backend of the services whose variables
+    /// the task receives that this machine cannot start and that does not
+    /// run, such as one whose program is not on `PATH`. It names the backend
+    /// and why. Only a task from [`TaskStart::without_starting_services`] has
+    /// any, because [`Runs::prepare_task`] refuses another one.
+    ///
+    /// [`TaskStart::without_starting_services`]: crate::TaskStart::without_starting_services
+    /// [`Runs::prepare_task`]: crate::Runs::prepare_task
+    #[must_use]
+    pub fn left_out(&self) -> &[String] {
+        &self.services.left_out
     }
 
     /// Waits for a place from `admission`, runs the task with the caller's
@@ -309,6 +588,28 @@ impl PreparedTask<'_> {
 }
 
 impl Runs {
+    /// Asks mise for the tasks of `checkout`, with the variables that a
+    /// task receives from mxv's own environment and no terminal.
+    #[must_use]
+    pub fn mise_tasks(&self, checkout: &Path) -> MiseListing {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "crates/multiverse/src/runs/phased/task.rs starts mise to list a checkout's tasks, and owns its deadline and cleanup (PROC-1)"
+        )]
+        let mut command = std::process::Command::new(MISE);
+        command
+            .args(["tasks", "ls", "--json"])
+            .current_dir(checkout)
+            .env_clear()
+            .envs(self.caller.inherited())
+            .envs(
+                self.caller
+                    .passed()
+                    .map(|(name, value)| (name.as_str(), value.expose_secret())),
+            );
+        listing_within(command, LIST_WAIT)
+    }
+
     /// Adds `task` to the plan of `workspace`'s `manifest`, after giving
     /// the workspace its ports as `up` does. The caller holds the
     /// workspace's lock until this returns, and may release it before it

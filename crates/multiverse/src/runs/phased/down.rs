@@ -1,27 +1,161 @@
-//! Stops the units of a workspace through phase, and says which it keeps
-//! running because a running unit still needs them.
+//! Stops the units of a workspace through phase, tracks running dependants,
+//! and selects which units verbs hand to phase.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use phase::{AppOutcome, StatusRow, WorkspaceId};
+use phase::{AppName, AppOutcome, Selection, StatusRow, Target, WorkspaceId};
 
-use super::selection::{apps, blocked, selection, startable};
 use super::{BuildsPassed, app, errored, left};
 use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
+use crate::phase_plan;
+use crate::phase_plan::secrets::SecretFailure;
 use crate::record::Workspace;
 use crate::runs::{DownOutcome, DownResult, Needed, Runs, StillNeeded, WorkspaceLock};
 
 /// How long `down` gives phase for each unit beyond its grace and kill wait.
 const STOP_MARGIN: Duration = Duration::from_secs(30);
 
+/// Returns the selection of the units `names`, or of every unit when
+/// `names` is empty.
+pub(super) fn selection(names: &[AppName]) -> Selection {
+    if names.is_empty() {
+        return Selection::All;
+    }
+    let targets = names.iter().cloned();
+    Selection::only(targets.map(|app| Target { app, process: None }).collect())
+}
+
+/// Returns the app of each of `names`. It leaves none out, because
+/// [`selection`] of no unit is one of every unit.
+///
+/// # Errors
+///
+/// Returns the first name that is no app's.
+fn apps<'a>(names: impl Iterator<Item = &'a String>) -> Result<Vec<AppName>, String> {
+    names
+        .map(|name| phase_plan::app_name(name).map_err(|_| name.clone()))
+        .collect()
+}
+
+/// Returns each unit of `order` that does not start because a unit it
+/// depends on, directly or through others, is one of `withheld`, with the
+/// withheld unit it needs. A unit of `withheld` is never in the result.
+/// `order` is a start order, so a unit comes after the units it depends on.
+pub(super) fn blocked(
+    manifest: &Manifest,
+    order: &[AppName],
+    withheld: &[SecretFailure],
+) -> BTreeMap<AppName, AppName> {
+    let lacks = |unit: &AppName| {
+        withheld
+            .iter()
+            .any(|failure| failure.consumer.is_unit(unit.as_str()))
+    };
+    let mut blocked: BTreeMap<AppName, AppName> = BTreeMap::new();
+    for name in order {
+        // A unit that lacks a secret of its own fails as itself.
+        let Some(unit) = manifest.unit(name.as_str()).filter(|_| !lacks(name)) else {
+            continue;
+        };
+        let needs = unit.depends_on.iter().find_map(|dependency| {
+            if lacks(dependency) {
+                Some(dependency.clone())
+            } else {
+                blocked.get(dependency).cloned()
+            }
+        });
+        if let Some(needs) = needs {
+            blocked.insert(name.clone(), needs);
+        }
+    }
+    blocked
+}
+
+/// Returns the units that a command builds and starts, in the order of
+/// `order`, the start order of the units `names` and their dependencies: each
+/// selected unit that is not one of `withheld` and depends on none, with its
+/// dependencies. Empty `names` select every unit, so only a withheld unit and
+/// what depends on it are left out. With names, a dependency that only units
+/// left out need is left out too.
+pub(super) fn startable(
+    manifest: &Manifest,
+    names: &[String],
+    order: &[AppName],
+    withheld: &[SecretFailure],
+) -> Vec<AppName> {
+    let blocked = blocked(manifest, order, withheld);
+    let selected: Vec<String> = order
+        .iter()
+        .filter(|unit| names.is_empty() || names.iter().any(|name| name == unit.as_str()))
+        .filter(|unit| !blocked.contains_key(*unit))
+        .filter(|unit| {
+            !withheld
+                .iter()
+                .any(|failure| failure.consumer.is_unit(unit.as_str()))
+        })
+        .map(ToString::to_string)
+        .collect();
+    // An empty list of names would select every unit.
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    let needed = manifest.start_order(&selected).unwrap_or_default();
+    order
+        .iter()
+        .filter(|unit| needed.contains(unit))
+        .cloned()
+        .collect()
+}
+
 impl Runs {
     /// Returns how long phase may take to stop `count` units.
     pub(super) fn stop_wait(&self, count: usize) -> Duration {
         let each = self.grace + self.phase.kill_wait() + STOP_MARGIN;
         each.saturating_mul(u32::try_from(count.max(1)).unwrap_or(u32::MAX))
+    }
+
+    /// Returns, for each app of the run record of the workspace whose stable
+    /// id is `id`, the apps that may run, as phase's status rows `rows` say,
+    /// and that depend on it, directly or through other apps, in name order.
+    fn needed_by_running(
+        &self,
+        id: &WorkspaceId,
+        rows: &BTreeMap<String, StatusRow>,
+    ) -> Result<BTreeMap<AppName, Vec<AppName>>, Error> {
+        let running: BTreeSet<AppName> = rows
+            .iter()
+            .filter(|(_, row)| row.state.may_run())
+            .filter_map(|(name, _)| app(name))
+            .collect();
+        self.phase
+            .needed_by(id, &running)
+            .map_err(|error| self.phase_error(id, error))
+    }
+
+    /// Returns the units of `workspace` that a `mxv down` of `unit` has to
+    /// name too, in the order in which its refusal names them: those that may
+    /// run and depend on `unit`. The answer goes into the text of a failure,
+    /// so a record that cannot be read names none.
+    pub(super) fn dependants(
+        &self,
+        workspace: &Workspace,
+        manifest: &Manifest,
+        id: &WorkspaceId,
+        unit: &str,
+    ) -> Vec<String> {
+        let needed = self
+            .phase_rows(workspace, Some(manifest))
+            .and_then(|rows| self.needed_by_running(id, &rows))
+            .unwrap_or_default();
+        app(unit)
+            .and_then(|app| needed.get(&app))
+            .into_iter()
+            .flatten()
+            .map(|dependant| dependant.as_str().to_owned())
+            .collect()
     }
 
     /// Stops the processes and containers `names` of `workspace`, or every
@@ -274,3 +408,7 @@ impl Runs {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "selection/tests.rs"]
+mod selection_tests;

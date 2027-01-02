@@ -3,9 +3,8 @@ use phase::{
     StatusRow,
 };
 
-use super::rollback::{started_from_nothing, unstopped};
 use super::status::ready_of;
-use super::up::notes_of;
+use super::up::{notes_of, started_from_nothing, unstopped};
 use crate::name::WorkspaceName;
 use crate::runs::ProcessNote;
 
