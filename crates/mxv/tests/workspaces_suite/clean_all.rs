@@ -572,3 +572,73 @@ fn the_question_of_clean_all_names_the_workspaces_and_declared_paths() {
         "{question}"
     );
 }
+
+#[test]
+fn clean_all_asks_before_sweeping_derived_orphans_alone() {
+    let setup = Setup::new();
+    let run_files = setup.root().join("state/mxv/runs/ghost");
+    write(&run_files.join("notes"), "left behind\n");
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(
+        document["code"], "mxv::confirmation::needs_yes",
+        "{document}"
+    );
+    assert!(run_files.exists());
+
+    let question = setup.question(&["clean", "all", "--idle", "0s"]);
+    assert!(question.contains("orphaned run files"), "{question}");
+    assert!(run_files.exists());
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!run_files.exists());
+}
+
+#[test]
+fn clean_all_yes_without_disposable_keeps_merged_workspace_with_manifest_disposable_paths() {
+    let setup = Setup::new();
+    let checkout = setup.created("fix-login", &[]);
+    with_declared(&checkout, "\"data/\"");
+    git(
+        &checkout,
+        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+    );
+    write_bytes(&checkout.join("target/debug/app"), 64 * 1024);
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        row(&document, "fix-login")["state"],
+        "cleaned",
+        "{document}"
+    );
+    assert!(!checkout.join("target").exists());
+    assert!(checkout.join("data/pg.db").exists());
+    assert_eq!(setup.live(), ["fix-login"]);
+    assert!(setup.archived().is_empty());
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes", "--disposable"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        row(&document, "fix-login")["state"],
+        "archived",
+        "{document}"
+    );
+    assert_eq!(setup.archived(), ["fix-login"]);
+}
+
+#[test]
+fn clean_all_keeps_pinned_merged_workspace() {
+    let setup = Setup::new();
+    setup.merged("fix-login", &[]);
+    let (exit, document) = setup.json(&["pin", "-w", "fix-login"]);
+    assert_eq!(exit, 0, "{document}");
+
+    let (exit, document) = setup.json(&["clean", "all", "--idle", "0s", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "fix-login")["state"], "kept", "{document}");
+    assert_eq!(setup.live(), ["fix-login"]);
+    assert!(setup.archived().is_empty());
+}

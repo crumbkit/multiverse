@@ -237,13 +237,16 @@ where
         // `clean` and `reclaim` archive workspaces, so the proxy loses
         // their routes, and they read `--dry-run` through `&mut output`, so
         // they run before `finish`.
-        Verb::Clean { command } => proxy::serving(
-            output,
-            |output, served| {
-                caller.told(clean::clean(output, environment, &command, &caller, served))
-            },
-            |output, result| crumbkit::finish(output, clean::CLEAN, result),
-        ),
+        Verb::Clean { command } => {
+            let document = clean::document(&command);
+            proxy::serving(
+                output,
+                |output, served| {
+                    caller.told(clean::clean(output, environment, &command, &caller, served))
+                },
+                |output, result| crumbkit::finish(output, document, result),
+            )
+        }
         Verb::Reclaim(args) => proxy::serving(
             output,
             |output, served| {

@@ -413,9 +413,18 @@ fn clean_keeps_a_disposable_directory_that_holds_a_nested_repository() {
 #[test]
 fn clean_requires_a_subcommand_and_rejects_foreign_flags() {
     let setup = Setup::new();
+    let output = setup.command(&["clean"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let help = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for subcommand in ["all", "disposable", "merged", "orphans"] {
+        assert!(help.contains(subcommand), "{help}");
+    }
     for args in [
-        &["clean"][..],
-        &["clean", "--yes"],
+        &["clean", "--yes"][..],
         &["clean", "reading-list"],
         &["clean", "all", "reading-list"],
         &["clean", "all", "--delete-aside"],

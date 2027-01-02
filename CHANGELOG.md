@@ -10,7 +10,9 @@ workspace may need to act on.
 - Consolidated cleanup commands into `mxv clean` subcommands and removed
   `mxv sweep`, `mxv repair`, `mxv clean --over-limit`, and
   `mxv clean --expire`:
-  - `mxv clean` now has four subcommands, all returning `mxv/clean/v4`:
+  - `mxv clean` now has four subcommands (`mxv/clean-all/v1`,
+    `mxv/clean-disposable/v1`, `mxv/clean-merged/v1`, and
+    `mxv/clean-orphans/v1`, sharing the same `CleanRow` batch shape):
     - `mxv clean all`: runs all three safe cleanup passes (derived orphan
       state, idle disposable directories, and merged workspaces).
     - `mxv clean disposable [NAME...]`: deletes disposable build and
@@ -28,9 +30,10 @@ workspace may need to act on.
     than `archive_idle`).
   - Config keys `max_disposable` and `retain` have been removed from
     `mxv/config/v1` (strict config parsing rejects them as unknown keys).
-  - Document schemas bumped/retired: `mxv/clean/v4` (unified rows across
-    `all`, `disposable`, `merged`, and `orphans`), `mxv/list/v3` (removed
-    `expires` from `mxv list --archived` rows), and retired `mxv/sweep/v1` and
+  - Document schemas added/bumped/retired: added `mxv/clean-all/v1`,
+    `mxv/clean-disposable/v1`, `mxv/clean-merged/v1`, and
+    `mxv/clean-orphans/v1`; bumped `mxv/list/v3` (removed `expires` from
+    `mxv list --archived` rows); retired `mxv/clean/v3`, `mxv/sweep/v1`, and
     `mxv/repair/v3`.
   - multiverse: removed `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,
     `KnowsOrigin`, and

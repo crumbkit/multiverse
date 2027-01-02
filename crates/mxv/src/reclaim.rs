@@ -19,7 +19,7 @@
 //! `archive_idle`, keeping each path
 //! that only a repository's own `mxv.toml` declares disposable, because no
 //! person confirms it. `--disposable` deletes those paths too, as it does
-//! for `mxv clean --yes`.
+//! for `mxv clean disposable --yes` and `mxv clean all --yes`.
 
 use std::time::{Duration, SystemTime};
 

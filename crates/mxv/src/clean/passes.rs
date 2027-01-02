@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use crumbkit::Run;
-use multiverse::{Git, Workspaces};
+use multiverse::{Git, Workspace, WorkspaceState, Workspaces};
 
 use super::archiving;
 use super::candidate::{Candidate, clean_one, measure, picked, within_limit_reason};
@@ -28,7 +28,8 @@ pub(super) struct Passes {
     idle: Duration,
     /// The time that the run measured the workspaces at.
     now: SystemTime,
-    /// Derived-state orphans to delete (only populated for `reclaim --need disk`).
+    /// Derived-state orphans to delete (populated for `clean all` and
+    /// `reclaim --need disk`).
     pub(super) derived: DerivedOrphans,
     /// The key of each measured workspace, in the order of `entries`.
     keys: Vec<String>,
@@ -124,6 +125,33 @@ pub(super) fn plan(
 }
 
 impl Passes {
+    /// Returns the live, unpinned workspaces from the measured snapshot, so
+    /// `mxv clean all` checks merged status on the same workspace list without
+    /// archiving pinned workspaces.
+    pub(super) fn live_unpinned_workspaces(&self) -> Vec<Workspace> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.as_ref().ok())
+            .filter(|candidate| {
+                candidate.workspace.state() == WorkspaceState::Live && !candidate.workspace.pinned
+            })
+            .map(|candidate| candidate.workspace.clone())
+            .collect()
+    }
+
+    /// Returns the measured candidate for `name`, if present.
+    pub(super) fn candidate_for(&self, name: &str) -> Option<&Candidate> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.as_ref().ok())
+            .find(|candidate| candidate.workspace.name.as_str() == name)
+    }
+
+    /// Returns the time that the run measured the workspaces at.
+    pub(super) const fn measured_at(&self) -> SystemTime {
+        self.now
+    }
+
     /// Returns the measured workspaces that the disposable pass cleans.
     pub(super) fn picked_candidates(&self) -> Vec<&Candidate> {
         self.picked

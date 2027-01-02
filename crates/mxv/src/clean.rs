@@ -1,17 +1,19 @@
 //! The verb `clean`, with subcommands `all`, `disposable`, `merged`, and
 //! `orphans`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crumbkit::{Batch, Document, Run};
 use multiverse::in_quotes;
 
 use crate::caller::Caller;
+use crate::calls;
 use crate::cli::{CleanAllArgs, CleanCommand};
 use crate::environment::Environment;
 use crate::proxy::Served;
 use crate::question::ending::{a_yes, declared_paths};
+use crate::units::Size;
 
 mod archiving;
 mod candidate;
@@ -37,17 +39,51 @@ pub(crate) use selected::record_name;
 /// sets one: seven days.
 pub(crate) const DEFAULT_IDLE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The document that `mxv clean` subcommands print.
-pub(crate) const CLEAN: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
+/// The document that `mxv clean all` prints.
+pub(crate) const CLEAN_ALL: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
     "mxv",
-    "clean",
-    4,
-    "Each workspace or orphan item that the run considered, with what it cleaned, archived or deleted, or would on a dry run, and the bytes that this freed, or why it kept the item, and a failure for each item that could not be cleaned or deleted.",
+    "clean-all",
+    1,
+    "Each workspace or derived-orphan failure that `mxv clean all` considered, with what it cleaned or archived, or would on a dry run, and the bytes that this freed, or why it kept the workspace.",
 );
 
-/// Returns the optional manifest-declared sentence and `a_yes` clause for
-/// deleting disposable directories of `picked`.
-fn disposable_details(picked: &[&Candidate]) -> (Option<String>, String) {
+/// The document that `mxv clean disposable` prints.
+pub(crate) const CLEAN_DISPOSABLE: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
+    "mxv",
+    "clean-disposable",
+    1,
+    "Each workspace that `mxv clean disposable` considered, with the disposable directories it deleted, or would delete on a dry run, and the bytes that this freed, or why it kept the workspace.",
+);
+
+/// The document that `mxv clean merged` prints.
+pub(crate) const CLEAN_MERGED: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
+    "mxv",
+    "clean-merged",
+    1,
+    "Each live workspace that `mxv clean merged` considered, whether it archived the workspace, would archive it on a dry run, or kept it for the reason that the row gives, and the bytes that this freed.",
+);
+
+/// The document that `mxv clean orphans` prints.
+pub(crate) const CLEAN_ORPHANS: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
+    "mxv",
+    "clean-orphans",
+    1,
+    "Each orphaned item that `mxv clean orphans` found, whether it deleted it, would delete it on a dry run, or kept it for the reason that the row gives, and the bytes that this freed.",
+);
+
+/// Returns the document definition for `command`.
+pub(crate) const fn document(command: &CleanCommand) -> Document<Batch<CleanRow, crumbkit::Error>> {
+    match command {
+        CleanCommand::All(_) => CLEAN_ALL,
+        CleanCommand::Disposable(_) => CLEAN_DISPOSABLE,
+        CleanCommand::Merged(_) => CLEAN_MERGED,
+        CleanCommand::Orphans(_) => CLEAN_ORPHANS,
+    }
+}
+
+/// Returns the question line and `a_yes` clause for deleting disposable
+/// directories of `picked`.
+fn disposable_details(picked: &[&Candidate]) -> (String, String) {
     let declared: Vec<String> = picked
         .iter()
         .flat_map(|candidate| {
@@ -56,16 +92,27 @@ fn disposable_details(picked: &[&Candidate]) -> (Option<String>, String) {
                 .map(|path| format!("{} in {}", in_quotes(&path), candidate.workspace.name))
         })
         .collect();
-    let sentence = (!declared.is_empty()).then(|| {
-        format!(
-            " This deletes {}, which only the repository's mxv.toml declares disposable.",
-            declared.join(", ")
-        )
-    });
     let whose = match picked {
         [one] => format!("the workspace {}", one.workspace.name),
         many => workspaces_text(many.len()),
     };
+    let named = match picked {
+        [one] => format!("the workspace {}", one.workspace.name),
+        many => {
+            let names: Vec<&str> = many
+                .iter()
+                .map(|candidate| candidate.workspace.name.as_str())
+                .collect();
+            format!("{} ({})", workspaces_text(many.len()), names.join(", "))
+        }
+    };
+    let mut line = format!("Delete the disposable directories of {named}?");
+    if !declared.is_empty() {
+        line.push_str(&format!(
+            " This deletes {}, which only the repository's mxv.toml declares disposable.",
+            declared.join(", ")
+        ));
+    }
     let count: usize = picked
         .iter()
         .map(|candidate| from_manifest(&candidate.paths).len())
@@ -73,46 +120,55 @@ fn disposable_details(picked: &[&Candidate]) -> (Option<String>, String) {
     let paths =
         declared_paths(count).map_or_else(String::new, |paths| format!(", including {paths}"));
     let clause = format!("deletes the disposable directories of {whose}{paths}");
-    (sentence, clause)
+    (line, clause)
 }
 
 /// Returns the question that `mxv clean disposable` asks before deleting
 /// disposable directories of `picked`.
 fn disposable_question(picked: &[&Candidate]) -> String {
-    let (sentence, clause) = disposable_details(picked);
-    let mut line = format!(
-        "Delete the disposable directories of {}?",
-        workspaces_text(picked.len())
-    );
-    if let Some(sentence) = sentence {
-        line.push_str(&sentence);
-    }
+    let (line, clause) = disposable_details(picked);
     [line, a_yes(&[clause], "Delete them?")].join("\n")
 }
 
-/// Returns the combined question that `mxv clean all` asks when cleaning
-/// disposable directories and/or archiving merged workspaces.
-fn all_question(picked: &[&Candidate], merged: &[&str]) -> String {
-    if merged.is_empty() {
+/// Returns the combined question that `mxv clean all` asks when sweeping
+/// derived orphans, cleaning disposable directories, and/or archiving merged
+/// workspaces.
+fn all_question(
+    derived: &repair::DerivedOrphans,
+    picked: &[&Candidate],
+    merged: &[(&str, &[String])],
+) -> String {
+    if derived.is_empty() && merged.is_empty() {
         return disposable_question(picked);
     }
-    if picked.is_empty() {
+    if derived.is_empty() && picked.is_empty() {
         return merged::merged_question(merged);
     }
-    let (sentence, clause) = disposable_details(picked);
-    let mut line = format!(
-        "Delete the disposable directories of {} and archive the merged workspaces {}?",
-        workspaces_text(picked.len()),
-        merged.join(", ")
-    );
-    if let Some(sentence) = sentence {
-        line.push_str(&sentence);
+    if picked.is_empty() && merged.is_empty() {
+        let line = derived.question_line().unwrap_or_default();
+        let (clause, asks) = derived
+            .yes_clause()
+            .unwrap_or_else(|| (String::new(), "Delete them?"));
+        return [line, a_yes(&[clause], asks)].join("\n");
     }
-    let clauses = [
-        clause,
-        format!("archives the merged workspaces {}", merged.join(", ")),
-    ];
-    [line, a_yes(&clauses, "Proceed?")].join("\n")
+    let mut lines = Vec::new();
+    let mut clauses = Vec::new();
+    if let (Some(line), Some((clause, _))) = (derived.question_line(), derived.yes_clause()) {
+        lines.push(line);
+        clauses.push(clause);
+    }
+    if !picked.is_empty() {
+        let (line, clause) = disposable_details(picked);
+        lines.push(line);
+        clauses.push(clause);
+    }
+    if !merged.is_empty() {
+        let (line, clause, _) = merged::merged_details(merged);
+        lines.push(line);
+        clauses.push(clause);
+    }
+    lines.push(a_yes(&clauses, "Proceed?"));
+    lines.join("\n")
 }
 
 /// What a run of [`run`] cleans, and how it asks.
@@ -192,6 +248,137 @@ pub(crate) fn clean(
     }
 }
 
+/// Planned merged-workspace outcomes for [`run_all`].
+struct PlannedMerged {
+    /// Merged workspaces ready to archive, with their merge tips and
+    /// manifest-declared disposable paths.
+    ready: Vec<(multiverse::Workspace, multiverse::MergeTips, Vec<String>)>,
+    /// Merged workspaces already archived on disk.
+    already: Vec<String>,
+    /// Merged workspaces kept from archiving (either refused at plan time or
+    /// held back under `--yes` without `--disposable`), with their reason.
+    refused: BTreeMap<String, String>,
+    /// Names of workspaces handled by the merged pass (`ready` + `already`).
+    handled: BTreeSet<String>,
+}
+
+/// Evaluates merge verdicts and plan-time archive checks for `mxv clean all`.
+fn plan_merged_for_all(
+    environment: &Environment,
+    passes: &passes::Passes,
+    hold: Option<Holder>,
+) -> PlannedMerged {
+    let live_unpinned = passes.live_unpinned_workspaces();
+    let verdicts = merged::plan_verdicts_for(environment, &passes.workspaces, live_unpinned);
+    let mut planned = PlannedMerged {
+        ready: Vec::new(),
+        already: Vec::new(),
+        refused: BTreeMap::new(),
+        handled: BTreeSet::new(),
+    };
+    for (workspace, decision) in verdicts {
+        let merged::Decision::Merged(tips) = decision else {
+            continue;
+        };
+        let name = workspace.name.to_string();
+        match merged::plan_archive(environment, &passes.workspaces, &workspace) {
+            merged::PlannedArchive::Ready { manifest } => {
+                if hold.is_some() && !manifest.is_empty() {
+                    let paths = declared_paths(manifest.len()).unwrap_or_default();
+                    planned.refused.insert(
+                        name,
+                        format!(
+                            "its branch merged, but archiving would delete {paths}; run {} or pass --disposable",
+                            calls::ticked(&calls::archive(workspace.name.as_str()))
+                        ),
+                    );
+                } else {
+                    planned.handled.insert(name);
+                    planned.ready.push((workspace, tips, manifest));
+                }
+            }
+            merged::PlannedArchive::AlreadyArchived => {
+                planned.handled.insert(name.clone());
+                planned.already.push(name);
+            }
+            merged::PlannedArchive::Refused(reason) => {
+                planned.refused.insert(name, reason);
+            }
+        }
+    }
+    planned
+}
+
+/// Rows and restore hints produced by [`execute_merged_for_all`].
+struct MergedExecuted {
+    /// Per-workspace rows for merged workspaces.
+    rows: Vec<(String, Result<CleanRow, crumbkit::Error>)>,
+    /// `(name, bytes)` restore hints for newly archived workspaces.
+    restorable: Vec<(String, u64)>,
+}
+
+/// Archives (or dry-run plans) the merged workspaces in `merged`, returning
+/// their rows and restore hints.
+fn execute_merged_for_all(
+    output: &mut Run,
+    environment: &Environment,
+    passes: &passes::Passes,
+    merged: &PlannedMerged,
+    planned: bool,
+    served: &mut Served,
+) -> MergedExecuted {
+    let mut rows = Vec::new();
+    let mut restorable = Vec::new();
+    let measured_at = passes.measured_at();
+    for (workspace, tips, manifest) in &merged.ready {
+        let key = workspace.name.to_string();
+        let (mut row, restore) = if planned {
+            let row = passes.candidate_for(&key).map_or_else(
+                || {
+                    let bytes = passes
+                        .workspaces
+                        .disk_usage(workspace)
+                        .map_or(0, |usage| usage.bytes);
+                    CleanRow::plain(key.clone(), CleanState::WouldArchive, bytes, None)
+                },
+                |candidate| {
+                    let mut row = candidate.row(CleanState::WouldArchive, None, measured_at);
+                    row.freed = Size(candidate.bytes);
+                    row
+                },
+            );
+            (row, None)
+        } else {
+            merged::archive_merged(
+                output,
+                environment,
+                &passes.workspaces,
+                workspace,
+                tips,
+                false,
+                served,
+            )
+        };
+        if planned {
+            row.manifest_paths.clone_from(manifest);
+        }
+        restorable.extend(restore);
+        rows.push((key, Ok(row)));
+    }
+    for key in &merged.already {
+        rows.push((
+            key.clone(),
+            Ok(CleanRow::plain(
+                key.clone(),
+                CleanState::Kept,
+                0,
+                Some("an earlier run archived it already".to_owned()),
+            )),
+        ));
+    }
+    MergedExecuted { rows, restorable }
+}
+
 /// Runs all three safe cleanup passes for `mxv clean all`: derived-state
 /// orphans, merged workspaces, and disposable directories of remaining idle
 /// workspaces.
@@ -217,29 +404,23 @@ fn run_all(
             archive_idle: false,
         },
     )?;
-    let verdicts = merged::plan_verdicts(environment, &passes.workspaces)?;
-    let merged_workspaces: Vec<_> = verdicts
-        .into_iter()
-        .filter_map(|(workspace, decision)| match decision {
-            merged::Decision::Merged(tips) => Some((workspace, tips)),
-            merged::Decision::Kept(_) | merged::Decision::Unchecked(_) => None,
-        })
-        .collect();
-    let merged_set: BTreeSet<String> = merged_workspaces
-        .iter()
-        .map(|(workspace, _)| workspace.name.to_string())
-        .collect();
+    let mut merged = plan_merged_for_all(environment, &passes, hold);
     let picked: Vec<&Candidate> = passes
         .picked_candidates()
         .into_iter()
-        .filter(|candidate| !merged_set.contains(candidate.workspace.name.as_str()))
+        .filter(|candidate| !merged.handled.contains(candidate.workspace.name.as_str()))
         .collect();
-    let merged_names: Vec<&str> = merged_workspaces
+    let merged_prompt: Vec<(&str, &[String])> = merged
+        .ready
         .iter()
-        .map(|(workspace, _)| workspace.name.as_str())
+        .map(|(workspace, _, manifest)| (workspace.name.as_str(), manifest.as_slice()))
         .collect();
-    if !planned && (!picked.is_empty() || !merged_names.is_empty()) {
-        crate::question::confirm(output, args.yes, &all_question(&picked, &merged_names))?;
+    if !planned && (!passes.derived.is_empty() || !picked.is_empty() || !merged.ready.is_empty()) {
+        crate::question::confirm(
+            output,
+            args.yes,
+            &all_question(&passes.derived, &picked, &merged_prompt),
+        )?;
     }
     let derived_swept = repair::run(environment, &passes.workspaces, &passes.derived, planned);
     let mut ordered: Vec<(String, Result<CleanRow, crumbkit::Error>)> = derived_swept
@@ -248,23 +429,20 @@ fn run_all(
         .map(|(key, result)| (key, caller.told(result)))
         .collect();
     let derived = derived_swept.freed;
-    let mut workspace_rows = Vec::new();
-    let mut restorable: Vec<(String, u64)> = Vec::new();
-    for (workspace, tips) in &merged_workspaces {
-        let key = workspace.name.to_string();
-        let (row, restore) = merged::archive_merged(
-            output,
-            environment,
-            &passes.workspaces,
-            workspace,
-            tips,
-            planned,
-            served,
-        );
-        restorable.extend(restore);
-        workspace_rows.push((key, Ok(row)));
-    }
-    for (key, result) in passes.run_except(output, environment, planned, served, &merged_set) {
+    let MergedExecuted {
+        rows: mut workspace_rows,
+        restorable,
+    } = execute_merged_for_all(output, environment, &passes, &merged, planned, served);
+    for (key, result) in passes.run_except(output, environment, planned, served, &merged.handled) {
+        let result = match (result, merged.refused.remove(&key)) {
+            (Ok(mut row), Some(refusal)) => {
+                if row.state == CleanState::Kept || row.reason.is_none() {
+                    row.reason = Some(refusal);
+                }
+                Ok(row)
+            }
+            (result, _) => result,
+        };
         workspace_rows.push((key, caller.told(result)));
     }
     workspace_rows.sort_by_key(|(_, result)| rank(result));

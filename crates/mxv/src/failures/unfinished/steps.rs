@@ -117,7 +117,7 @@ impl RemoveUnfinished {
 }
 
 /// Returns the check, `when` it is time for it, before a run of `mxv clean
-/// --orphans`, which says what the run deletes, service data included, and
+/// orphans`, which says what the run deletes, service data included, and
 /// the archives that a repair moved aside unless `keeps_aside`.
 fn check_rest(when: &str, keeps_aside: bool) -> String {
     let kept = if keeps_aside {

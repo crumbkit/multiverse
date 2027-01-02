@@ -907,12 +907,13 @@ mxv/src/calls.rs | value | 1 | path.join(" ")
 mxv/src/calls.rs | value | 1 | words.first().map_or("", String::as_str)
 mxv/src/calls.rs | words | 1 | goes
 mxv/src/clean.rs | name | 1 | candidate.workspace.name
-mxv/src/clean.rs | name | 1 | one.workspace.name
-mxv/src/clean.rs | name | 2 | merged.join(", ")
-mxv/src/clean.rs | number | 2 | workspaces_text(picked.len())
+mxv/src/clean.rs | name | 1 | names.join(", ")
+mxv/src/clean.rs | name | 2 | one.workspace.name
+mxv/src/clean.rs | number | 1 | workspaces_text(many.len())
 mxv/src/clean.rs | words | 1 | declared.join(", ")
+mxv/src/clean.rs | words | 1 | named
 mxv/src/clean.rs | words | 1 | whose
-mxv/src/clean.rs | words | 2 | paths
+mxv/src/clean.rs | words | 3 | paths
 mxv/src/clean/archiving.rs | number | 1 | Size(derived)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.archived_bytes)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.cleaned)
@@ -939,12 +940,14 @@ mxv/src/clean/candidate.rs | number | 2 | Size(limit)
 mxv/src/clean/candidate.rs | words | 1 | failed.error
 mxv/src/clean/candidate.rs | words | 1 | reason
 mxv/src/clean/candidate.rs | words | 1 | repair
-mxv/src/clean/merged.rs | name | 1 | merged.join(", ")
-mxv/src/clean/merged.rs | name | 4 | name
+mxv/src/clean/merged.rs | name | 1 | many.join(", ")
+mxv/src/clean/merged.rs | name | 1 | one
+mxv/src/clean/merged.rs | name | 5 | name
 mxv/src/clean/merged.rs | number | 1 | Size(*bytes)
 mxv/src/clean/merged.rs | number | 1 | Size(freed)
 mxv/src/clean/merged.rs | number | 1 | workspaces_text(archived)
 mxv/src/clean/merged.rs | system | 3 | error
+mxv/src/clean/merged.rs | words | 1 | declared.join(", ")
 mxv/src/clean/merged.rs | words | 1 | noun
 mxv/src/clean/merged.rs | words | 1 | reason
 mxv/src/clean/merged.rs | words | 1 | retry(mount)
@@ -952,6 +955,8 @@ mxv/src/clean/merged.rs | words | 1 | text
 mxv/src/clean/merged.rs | words | 1 | verb
 mxv/src/clean/merged.rs | words | 1 | warning
 mxv/src/clean/merged.rs | words | 1 | why
+mxv/src/clean/merged.rs | words | 2 | paths
+mxv/src/clean/merged.rs | words | 2 | whose
 mxv/src/clean/orphans.rs | name | 1 | name
 mxv/src/clean/orphans.rs | name | 2 | id
 mxv/src/clean/orphans.rs | number | 1 | Size(freed)
@@ -969,6 +974,7 @@ mxv/src/clean/orphans.rs | words | 2 | failure
 mxv/src/clean/orphans.rs | words | 2 | item
 mxv/src/clean/orphans.rs | words | 2 | kind_desc
 mxv/src/clean/orphans.rs | words | 4 | clause
+mxv/src/clean/repair.rs | number | 4 | size
 mxv/src/clean/row.rs | item | 1 | found.checkout
 mxv/src/clean/row.rs | item | 1 | found.path
 mxv/src/clean/row.rs | number | 1 | count

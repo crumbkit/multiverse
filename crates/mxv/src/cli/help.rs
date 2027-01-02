@@ -8,7 +8,7 @@ use crumbkit::schemas::{SCHEMAS_LIST, SCHEMAS_SHOW};
 
 use super::SkillsCommand;
 use crate::archive::{ARCHIVE, RESTORE};
-use crate::clean::CLEAN;
+use crate::clean::{CLEAN_ALL, CLEAN_DISPOSABLE, CLEAN_MERGED, CLEAN_ORPHANS};
 use crate::definition::DEFINITION;
 use crate::grants::{GRANT, REVOKE};
 use crate::misplaced;
@@ -245,28 +245,28 @@ pub(super) const HELP: Help = Help::new()
                 "Print what running all cleanup passes (derived orphans, idle disposable directories, and merged workspaces) would do",
             )])
             .effects(Effects::destructive().idempotent().per_item())
-            .document(CLEAN),
+            .document(CLEAN_ALL),
         Leaf::new(&["clean", "disposable"])
             .examples(&[Example::new(
                 &["--dry-run"],
                 "Print what cleaning disposable directories of every idle workspace would delete",
             )])
             .effects(Effects::destructive().idempotent().per_item())
-            .document(CLEAN),
+            .document(CLEAN_DISPOSABLE),
         Leaf::new(&["clean", "merged"])
             .examples(&[Example::new(
                 &["--dry-run"],
                 "Print which merged workspaces would be archived",
             )])
             .effects(Effects::destructive().idempotent().per_item())
-            .document(CLEAN),
+            .document(CLEAN_MERGED),
         Leaf::new(&["clean", "orphans"])
             .examples(&[Example::new(
                 &["--dry-run"],
                 "Print orphaned run files, run records, and service data that no record names",
             )])
             .effects(Effects::destructive().idempotent().per_item())
-            .document(CLEAN),
+            .document(CLEAN_ORPHANS),
         Leaf::new(&["reclaim"])
             .examples(&[Example::new(
                 &["--need", "memory=2GiB", "--dry-run"],

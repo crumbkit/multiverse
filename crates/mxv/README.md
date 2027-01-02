@@ -4173,7 +4173,8 @@ why in `warnings`.
 
 ### Cleaning workspaces and orphans
 
-`mxv clean` has four subcommands, all reporting rows in `mxv/clean/v4`:
+`mxv clean` has four subcommands (`mxv/clean-all/v1`,
+`mxv/clean-disposable/v1`, `mxv/clean-merged/v1`, and `mxv/clean-orphans/v1`):
 
 1. `mxv clean all` runs all three safe passes in one step: derived orphan state
    (run files and phase run records, leaving orphan service data and legacy

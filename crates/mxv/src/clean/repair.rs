@@ -13,8 +13,10 @@ use super::CleanRow;
 use crate::archive;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::units::Size;
 
-/// Derived-state leftovers planned for deletion during `mxv reclaim --need disk`.
+/// Derived-state leftovers planned for deletion during `mxv clean all` and
+/// `mxv reclaim --need disk`.
 #[derive(Default)]
 pub(super) struct DerivedOrphans {
     /// Leftovers that are mxv's or phase's derived state.
@@ -22,11 +24,57 @@ pub(super) struct DerivedOrphans {
 }
 
 impl DerivedOrphans {
+    /// Returns whether there are no derived-state leftovers to delete.
+    pub(super) const fn is_empty(&self) -> bool {
+        self.derived.is_empty()
+    }
+
+    /// Returns whether any planned leftover is a phase run record whose sweep
+    /// stops the processes it names.
+    pub(super) fn has_run_records(&self) -> bool {
+        self.derived
+            .iter()
+            .any(|orphan| matches!(orphan.kind, OrphanKind::RunRecord { .. }))
+    }
+
     /// Returns the bytes that the derived state takes.
     pub(super) fn bytes(&self) -> u64 {
         self.derived
             .iter()
             .fold(0_u64, |sum, orphan| sum.saturating_add(orphan.bytes))
+    }
+
+    /// Returns the question sentence for deleting these derived-state
+    /// leftovers, or `None` when there are none.
+    pub(super) fn question_line(&self) -> Option<String> {
+        if self.derived.is_empty() {
+            return None;
+        }
+        let size = Size(self.bytes());
+        Some(if self.has_run_records() {
+            format!(
+                "Delete {size} of orphaned run files and phase run records that no record names (stopping any processes they name)."
+            )
+        } else {
+            format!("Delete {size} of orphaned run files that no record names.")
+        })
+    }
+
+    /// Returns the `a_yes` clause and prompt question for deleting these
+    /// derived-state leftovers, or `None` when there are none.
+    pub(super) fn yes_clause(&self) -> Option<(String, &'static str)> {
+        if self.derived.is_empty() {
+            return None;
+        }
+        let size = Size(self.bytes());
+        let clause = if self.has_run_records() {
+            format!(
+                "deletes {size} of orphaned run files and phase run records and stops their processes"
+            )
+        } else {
+            format!("deletes {size} of orphaned run files")
+        };
+        Some((clause, "Delete them?"))
     }
 }
 

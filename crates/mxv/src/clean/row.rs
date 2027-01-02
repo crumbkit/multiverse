@@ -19,9 +19,9 @@ pub(crate) enum CleanState {
     Archived,
     /// A dry run would archive the workspace.
     WouldArchive,
-    /// The run deleted an orphaned item (`--orphans`).
+    /// The run deleted an orphaned item (`mxv clean orphans`).
     Deleted,
-    /// A dry run would delete an orphaned item (`--orphans`).
+    /// A dry run would delete an orphaned item (`mxv clean orphans`).
     WouldDelete,
     /// The run kept the workspace or orphaned item, for the reason that the
     /// row gives.
@@ -31,7 +31,7 @@ pub(crate) enum CleanState {
 /// One workspace or orphan item, as `mxv clean` prints it.
 #[derive(Debug, Serialize, JsonSchema, Row)]
 pub(crate) struct CleanRow {
-    /// The workspace's name, or the orphan's path for `--orphans`.
+    /// The workspace's name, or the orphan's path for `mxv clean orphans`.
     // A person copies the name into the next command.
     #[row(column, uncut)]
     pub(crate) name: String,
@@ -46,7 +46,7 @@ pub(crate) struct CleanRow {
     #[row(column)]
     pub(crate) freed: Size,
     /// The bytes that the workspace's disposable directories took on disk
-    /// before the run (0 for `--merged` and `--orphans`).
+    /// before the run (0 for `mxv clean merged` and `mxv clean orphans`).
     #[row(column)]
     pub(super) disposable: Size,
     /// When a file or directory of the workspace's checkouts outside the
