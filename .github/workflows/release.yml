@@ -1,24 +1,16 @@
 # The binary release. It runs the advisory check and the relay-code check,
-# builds `mxv` for macOS and Linux, checks that each binary prints the
-# release's version, and attaches the archives to a GitHub release with
-# SHA256SUMS and a build provenance attestation for each archive.
+# builds `mxv` for macOS and Linux, runs the end-to-end release-binary smoke
+# journey (`scripts/release-smoke.sh`) on each target, and attaches the
+# archives to a GitHub release with SHA256SUMS and a build provenance
+# attestation for each archive.
 #
 # A push of the tag `v<version>` releases that tag, where <version> is the
 # workspace version in Cargo.toml. A manual run with a tag releases that
 # existing tag. For a tag from before the relay-code check, start the manual
 # run from that tag, whose own workflow has no such job, because the check
 # fails on a commit without its test. A manual run without a tag, and a pull
-# request that changes this file, build the archives and release nothing.
-#
-# Before the pull request that moves the workspace version merges, its
-# branch runs `RELEASED_SHAPES=freeze cargo test -p mxv released` and commits
-# the files that it changes under crates/mxv/tests. The released shape check
-# of crates/mxv/tests/conventions.rs then compares each later schema with
-# the schemas of that release (crumbkit's KIT-4). In
-# crates/mxv/tests/released-breaks.json, a removed, renamed or retyped field,
-# a new required field, or a new key of mxv.toml or config.toml needs a dated
-# entry, and the id of a new document stands under `unreleased` until a release
-# holds it. The failed test prints what to add.
+# request that changes this file or `scripts/release-smoke.sh`, build the
+# archives and release nothing.
 #
 # mxv has no Windows build, because phase supervises an app's processes with
 # Unix process groups and signals, and reads the process table only on macOS
@@ -32,7 +24,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [.github/workflows/release.yml]
+    paths: [.github/workflows/release.yml, scripts/release-smoke.sh]
   workflow_dispatch:
     inputs:
       tag:
@@ -160,13 +152,11 @@ jobs:
           fallback: none
       # BASE-30: the binary records the dependency versions it contains.
       - run: cargo auditable build --release --locked --package mxv --target "$TARGET"
-      - name: version
-        run: |
-          printed=$("target/$TARGET/release/mxv" --version)
-          if [ "$printed" != "mxv $VERSION" ]; then
-            echo "the binary printed '$printed', and the release is $VERSION" >&2
-            exit 1
-          fi
+      # Verify the built release binary end-to-end across workspace creation,
+      # process supervision, tasks, archive/restore, cleanup subcommands, and
+      # removal before packaging it for release.
+      - name: release smoke journey
+        run: bash scripts/release-smoke.sh "target/$TARGET/release/mxv" "$VERSION"
       # The archive holds mxv and mxv-forward, the forwarder's helper,
       # which mxv finds beside itself. `mxv proxy forward` uses it on macOS
       # only, and the Linux archives carry it too so every archive lists

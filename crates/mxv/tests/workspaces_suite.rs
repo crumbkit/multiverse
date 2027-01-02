@@ -27,6 +27,8 @@ mod clean_all;
 mod disk;
 #[path = "workspaces_suite/from.rs"]
 mod from;
+#[path = "workspaces_suite/journey.rs"]
+mod journey;
 #[path = "workspaces_suite/list_page.rs"]
 mod list_page;
 #[path = "workspaces_suite/misplaced.rs"]
