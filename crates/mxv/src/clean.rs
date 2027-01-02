@@ -44,7 +44,7 @@ pub(crate) const CLEAN_ALL: Document<Batch<CleanRow, crumbkit::Error>> = Documen
     "mxv",
     "clean-all",
     1,
-    "Each workspace or derived-orphan failure that `mxv clean all` considered, with what it cleaned or archived, or would on a dry run, and the bytes that this freed, or why it kept the workspace.",
+    "Each workspace or derived-orphan failure that the run considered, with what it cleaned or archived, or would on a dry run, and the bytes that this freed, or why it kept the workspace.",
 );
 
 /// The document that `mxv clean disposable` prints.
@@ -52,7 +52,7 @@ pub(crate) const CLEAN_DISPOSABLE: Document<Batch<CleanRow, crumbkit::Error>> = 
     "mxv",
     "clean-disposable",
     1,
-    "Each workspace that `mxv clean disposable` considered, with the disposable directories it deleted, or would delete on a dry run, and the bytes that this freed, or why it kept the workspace.",
+    "Each workspace that the run considered, with the disposable directories it deleted, or would delete on a dry run, and the bytes that this freed, or why it kept the workspace.",
 );
 
 /// The document that `mxv clean merged` prints.
@@ -60,7 +60,7 @@ pub(crate) const CLEAN_MERGED: Document<Batch<CleanRow, crumbkit::Error>> = Docu
     "mxv",
     "clean-merged",
     1,
-    "Each live workspace that `mxv clean merged` considered, whether it archived the workspace, would archive it on a dry run, or kept it for the reason that the row gives, and the bytes that this freed.",
+    "Each live workspace that the run considered, whether it archived the workspace, would archive it on a dry run, or kept it for the reason that the row gives, and the bytes that this freed.",
 );
 
 /// The document that `mxv clean orphans` prints.
@@ -68,7 +68,7 @@ pub(crate) const CLEAN_ORPHANS: Document<Batch<CleanRow, crumbkit::Error>> = Doc
     "mxv",
     "clean-orphans",
     1,
-    "Each orphaned item that `mxv clean orphans` found, whether it deleted it, would delete it on a dry run, or kept it for the reason that the row gives, and the bytes that this freed.",
+    "Each orphaned item that the run found, whether it deleted it, would delete it on a dry run, or kept it for the reason that the row gives, and the bytes that this freed.",
 );
 
 /// Returns the document definition for `command`.
@@ -285,11 +285,13 @@ fn plan_merged_for_all(
             merged::PlannedArchive::Ready { manifest } => {
                 if hold.is_some() && !manifest.is_empty() {
                     let paths = declared_paths(manifest.len()).unwrap_or_default();
+                    let archive = calls::archive(workspace.name.as_str());
                     planned.refused.insert(
                         name,
                         format!(
-                            "its branch merged, but archiving would delete {paths}; run {} or pass --disposable",
-                            calls::ticked(&calls::archive(workspace.name.as_str()))
+                            "its branch merged, but archiving would delete {paths}; {} says what goes; {}",
+                            calls::ticked(&calls::dry_run(archive.clone())),
+                            calls::left_to_person(&archive, "those paths")
                         ),
                     );
                 } else {

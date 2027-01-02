@@ -261,7 +261,7 @@ pub(super) fn archive_merged(
 enum MergedItem {
     /// Merged and ready to archive.
     Ready {
-        workspace: Workspace,
+        workspace: Box<Workspace>,
         tips: MergeTips,
         manifest: Vec<String>,
     },
@@ -284,7 +284,7 @@ pub(super) fn run(
         .map(|(workspace, decision)| match decision {
             Decision::Merged(tips) => match plan_archive(environment, &workspaces, &workspace) {
                 PlannedArchive::Ready { manifest } => MergedItem::Ready {
-                    workspace,
+                    workspace: Box::new(workspace),
                     tips,
                     manifest,
                 },
