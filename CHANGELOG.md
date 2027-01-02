@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.35.0] - 2027-01-02
+
 ### Changed
 
 - Consolidated cleanup commands into `mxv clean` subcommands and removed
